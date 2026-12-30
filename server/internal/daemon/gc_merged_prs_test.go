@@ -669,3 +669,79 @@ func TestGC_KeepsFilesSavedDuringEarlyCleanup(t *testing.T) {
 		}
 	}
 }
+
+// The task directory can be moved away and another one put in its place while
+// GC takes its last look at the files. Only a directory still proven to be the
+// task's own may be removed.
+func TestGC_KeepsDirectorySwappedInDuringLastLook(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// run starts the removal and calls lastLook during the inspection that
+		// comes right before it.
+		run func(d *Daemon, taskDir string, lastLook func())
+	}{
+		{"whole directory", func(d *Daemon, taskDir string, lastLook func()) {
+			d.cleanTaskDirIf(taskDir, func() bool {
+				safe := inspectTaskWorkdir(context.Background(), taskDir, nil).allCleanAndPushed()
+				lastLook()
+				return safe
+			})
+		}},
+		{"single checkouts", func(d *Daemon, taskDir string, lastLook func()) {
+			looks := 0
+			d.cleanWorkdirCheckouts(context.Background(), taskDir, func(s checkoutGitState) bool {
+				if looks++; looks == 2 {
+					lastLook()
+				}
+				return s.isCleanAndPushed()
+			}, false)
+		}},
+		{"quota, single checkouts", func(d *Daemon, taskDir string, lastLook func()) {
+			looks, used := 0, int64(1<<30)
+			rc := newGCRunContext(false, 1, &ManualGCReport{})
+			d.evictQuotaCheckouts(context.Background(), taskDir, rc, nil, func(s checkoutGitState) bool {
+				if looks++; looks == 2 {
+					lastLook()
+				}
+				return s.isCleanAndPushed()
+			}, "test", &used)
+		}},
+	} {
+		for _, swap := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/swapped=%v", tc.name, swap), func(t *testing.T) {
+				t.Parallel()
+				d := newGCTestDaemon(t, http.NewServeMux())
+				taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", nil)
+				checkout := filepath.Join(taskDir, "workdir", "repo")
+				pushedGCRepo(t, checkout)
+				replacement := filepath.Join(t.TempDir(), "replacement")
+				writeFile(t, filepath.Join(replacement, "workdir", "repo", "keep.txt"), 64)
+
+				looked := false
+				tc.run(d, taskDir, func() {
+					looked = true
+					if !swap {
+						return
+					}
+					if err := os.Rename(taskDir, taskDir+".moved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(replacement, taskDir); err != nil {
+						t.Fatal(err)
+					}
+				})
+				if !looked {
+					t.Fatal("no last look before the removal")
+				}
+				if swap {
+					if _, err := os.Stat(filepath.Join(checkout, "keep.txt")); err != nil {
+						t.Fatalf("removed a directory that is not the task's: %v", err)
+					}
+				} else if _, err := os.Stat(checkout); err == nil {
+					t.Fatal("checkout was kept")
+				}
+			})
+		}
+	}
+}

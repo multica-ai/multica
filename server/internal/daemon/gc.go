@@ -1527,18 +1527,18 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 // stillSafe repeats the check of the local work once the directory has been
 // measured, so that files saved in the meantime are kept.
 func (d *Daemon) cleanTaskDirIf(taskDir string, stillSafe func() bool) (bytes int64, removed bool) {
-	// Measure first, prove ownership second. dirSize walks the entire tree,
-	// which on a large task directory takes long enough for the validated
-	// directory to be replaced underneath us — checking before that walk would
-	// hand RemoveAll a path last proven ours tens of seconds earlier. This is
-	// the defense-in-depth check, so it sits immediately before the removal.
+	// Measure and inspect first, prove ownership last. Both walk the entire
+	// tree, which on a large task directory takes long enough for the validated
+	// directory to be replaced underneath us — checking before them would hand
+	// RemoveAll a path last proven ours tens of seconds earlier. This is the
+	// defense-in-depth check, so it sits immediately before the removal.
 	bytes = dirSize(taskDir)
+	if stillSafe != nil && !stillSafe() {
+		return 0, false
+	}
 	owner, ownerErr := d.gcTaskDirOwner(taskDir)
 	if ownerErr != nil {
 		d.logger.Warn("gc: refusing to remove unowned task directory", "dir", taskDir, "error", ownerErr)
-		return 0, false
-	}
-	if stillSafe != nil && !stillSafe() {
 		return 0, false
 	}
 	if err := execenv.RemoveCursorMcpAuthLink(taskDir, d.cfg.Profile); err != nil {
