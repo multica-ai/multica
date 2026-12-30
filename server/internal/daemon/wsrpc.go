@@ -560,18 +560,31 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		}
 		return result, nil
 	}
+	// Keep the lost-claim recovery contract for every failed batch request.
+	// A response error can arrive after the server committed the claim, so the
+	// next claim must carry held_task_ids even when the compatibility fallback
+	// below manages to claim another task.
+	if ctx.Err() == nil && !isBatchClaimUnsupported(err) {
+		d.markClaimRecoveryPending()
+	}
 	// A transient 5xx from the machine-wide endpoint must not strand every
 	// runtime behind one failing batch. The per-runtime endpoint is the safe
 	// compatibility path for this case because each claim is independently
 	// authorized and committed. Keep the batch error as the fallback result when
 	// the legacy pass also fails so the next poll retains normal retry behavior.
-	if ctx.Err() == nil && isBatchClaimTransient(err) {
+	if ctx.Err() == nil && !sentRecovery && isBatchClaimTransient(err) {
 		d.logger.Warn("batch claim returned server error; falling back to per-runtime claims", "error", err)
 		legacyTasks, legacyErr := d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
-		if legacyErr == nil {
+		if legacyErr == nil && len(legacyTasks) > 0 {
 			return claimTasksResult{Tasks: legacyTasks}, nil
 		}
-		err = legacyErr
+		// An empty or failed legacy pass did not recover the poll. Keep the
+		// original batch error so callers retain the normal retry/backoff path.
+		// In particular, do not let a legacy 404 make the batch route look
+		// unsupported and permanently switch transports.
+		if legacyErr != nil {
+			d.logger.Debug("per-runtime claim fallback failed", "error", legacyErr)
+		}
 	}
 	// Server has no batch route (404): freeze the old API contract by falling
 	// back to the legacy per-runtime claim loop, and remember it so we don't
@@ -584,10 +597,6 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		// so report ABSENT (nil) and let the caller drop it (pre-#7452 behaviour)
 		// rather than re-force it forever.
 		return claimTasksResult{Tasks: tasks}, legacyErr
-	}
-	if ctx.Err() == nil {
-		// A timeout or dropped connection can follow the server's commit.
-		d.markClaimRecoveryPending()
 	}
 	return claimTasksResult{}, err
 }

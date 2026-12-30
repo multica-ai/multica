@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,10 +25,17 @@ type claimBodyRecorder struct {
 func (r *claimBodyRecorder) handler(w http.ResponseWriter, req *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(req.Body).Decode(&body)
-	r.mu.Lock()
-	r.bodies = append(r.bodies, body)
-	r.mu.Unlock()
-	if r.failN.Add(-1) >= 0 {
+	// The daemon may probe the legacy per-runtime route after a transient
+	// batch failure. Keep this recorder focused on batch requests so that
+	// compatibility probes do not consume the injected batch failures or shift
+	// the recovery assertions below.
+	isBatch := strings.HasSuffix(req.URL.Path, "/api/daemon/tasks/claim")
+	if isBatch {
+		r.mu.Lock()
+		r.bodies = append(r.bodies, body)
+		r.mu.Unlock()
+	}
+	if isBatch && r.failN.Add(-1) >= 0 {
 		http.Error(w, "boom", http.StatusInternalServerError)
 		return
 	}
