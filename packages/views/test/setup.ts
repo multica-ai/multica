@@ -2,6 +2,7 @@
 // runtime module is loaded only where there is a DOM for it to assert on.
 import type {} from "@testing-library/jest-dom/vitest";
 import "@multica/vitest-setup/web-storage";
+import "@multica/vitest-setup/react-console-guard";
 
 if (typeof window !== "undefined") {
   await import("@testing-library/jest-dom/vitest");

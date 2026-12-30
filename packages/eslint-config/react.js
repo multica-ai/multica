@@ -3,6 +3,7 @@ import reactPlugin from "eslint-plugin-react";
 import reactHooksPlugin from "eslint-plugin-react-hooks";
 import a11yPlugin from "./icon-button-name.js";
 import imePlugin from "./ime-composition-guard.js";
+import reactKeysPlugin from "./no-duplicate-sibling-key.js";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
@@ -10,13 +11,19 @@ export default [
   // React rules (JSX only)
   {
     files: ["**/*.{jsx,tsx}"],
-    plugins: { react: reactPlugin, "multica-a11y": a11yPlugin, "multica-ime": imePlugin },
+    plugins: {
+      react: reactPlugin,
+      "multica-a11y": a11yPlugin,
+      "multica-ime": imePlugin,
+      "multica-react": reactKeysPlugin,
+    },
     rules: {
       ...reactPlugin.configs.recommended.rules,
       ...reactPlugin.configs["jsx-runtime"].rules,
       "react/prop-types": "off",
       "react/no-unknown-property": "off",
       "multica-a11y/icon-button-name": "error",
+      "multica-react/no-duplicate-sibling-key": "error",
     },
     settings: {
       react: { version: "detect" },

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./web-storage": "./web-storage.ts"
+    "./web-storage": "./web-storage.ts",
+    "./react-console-guard": "./react-console-guard.ts"
   }
 }
