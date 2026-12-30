@@ -1555,9 +1555,6 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 	projectID pgtype.UUID,
 	targetChatSessionID pgtype.UUID,
 ) (pgtype.UUID, bool) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return pgtype.UUID{}, false
-	}
 	if !projectID.Valid {
 		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
 		return pgtype.UUID{}, false

@@ -56,18 +56,6 @@ func (h *Handler) requireMulticaV1Enabled(w http.ResponseWriter, r *http.Request
 	return true
 }
 
-func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
-	return featureflags.ProjectWorkbenchEnabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
-}
-
-func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
-	if !h.projectWorkbenchEnabledForRequest(r) {
-		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "project workbench is not enabled for this workspace")
-		return false
-	}
-	return true
-}
-
 // projectChatViewer is the person whose own lead, chat and check-in a project
 // response carries: the caller, or for a run in somebody's project chat the
 // owner of that chat. Any other agent request gets nobody's.
@@ -646,7 +634,7 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 // EditProjectDescription applies targeted old_string -> new_string edits to a
 // project's Overview/Brief under row lock + optional description revision check.
 func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request) {
-	if !h.requireProjectWorkbenchEnabled(w, r) || !h.allowCheckinWrite(w, r) {
+	if !h.allowCheckinWrite(w, r) {
 		return
 	}
 	id := chi.URLParam(r, "id")
@@ -786,9 +774,6 @@ func (h *Handler) allowCheckinWrite(w http.ResponseWriter, r *http.Request) bool
 
 // ProjectCheckin serves the owner's private status and the explicit Run now action.
 func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return
-	}
 	workspaceID := h.resolveWorkspaceID(r)
 	ws, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
@@ -814,7 +799,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 	if !h.requireProjectVisible(w, r, workspaceID, id, http.StatusNotFound, "project not found") {
 		return
 	}
-	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+	svc := service.ProjectCheckinService{Tasks: h.TaskService}
 	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost, requestCookieLocale(r))
 	switch {
 	case err == nil:
@@ -845,9 +830,6 @@ type CompactProjectChatResponse struct {
 // conversation into the rolling summary and rotate to a fresh underlying model
 // session without breaking the visible chat timeline (MUL-11913).
 func (h *Handler) CompactProjectChat(w http.ResponseWriter, r *http.Request) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return
-	}
 	workspaceID := h.resolveWorkspaceID(r)
 	ws, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
@@ -940,7 +922,7 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	svc := &service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+	svc := &service.ProjectCheckinService{Tasks: h.TaskService}
 	updated, err := svc.RecordSilentCheckin(r.Context(), task, projectID, body.Note)
 	if err != nil {
 		if errors.Is(err, service.ErrProjectCheckinInput) {
@@ -1288,12 +1270,6 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	requestLocales ...string,
 ) {
 	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
-		return
-	}
-	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: uuidToString(project.WorkspaceID),
-	})
-	if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 		return
 	}
 	// Verify Lead Agent invocation permission AND private-project scope for

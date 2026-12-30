@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
@@ -13,29 +13,21 @@ import type { HeldRun } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@multica/ui/components/ui/dialog";
+import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { KeyRound } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { useT } from "../i18n";
 import { plainTriggerSummary } from "../issues/components/task-run-labels";
 import { AppLink } from "../navigation";
+import { FormError, StepBody } from "../settings/components/two-factor-dialog-parts";
 import {
-  FormError,
-  ProofInstruction,
-  SPINNER,
-  StepBody,
-} from "../settings/components/two-factor-dialog-parts";
-import { SecondFactorFields, useSecondFactor } from "./second-factor";
-
-const FORM_ID = "held-runs";
+  SECOND_FACTOR_DIALOG,
+  SecondFactorFields,
+  SecondFactorHeader,
+  SecondFactorSubmit,
+  useSecondFactor,
+} from "./second-factor";
 
 /**
  * The viewer's runs that wait for their two-step verification. One answer
@@ -56,7 +48,6 @@ export function HeldRunsModal({
   data: Record<string, unknown> | null;
 }) {
   const { t } = useT("agents");
-  const { t: tAuth } = useT("auth");
   const wsId = useWorkspaceId();
   const query = useQuery(runVerificationOptions(wsId));
   const release = useReleaseHeldRuns(wsId);
@@ -76,10 +67,9 @@ export function HeldRunsModal({
   );
 
   const factor = useSecondFactor((proof) => release.mutateAsync({ taskIds, proof }).then(onClose));
-  const { method } = factor.entry;
   const busy = release.isPending || factor.entry.busy;
   const asks = runs.length > 0 && !verified;
-  const passkey = asks && method === "passkey";
+  const popupRef = useRef<HTMLDivElement>(null);
   const start = () => {
     if (verified) release.mutateAsync({ taskIds }).then(onClose, () => {});
     else factor.entry.submit();
@@ -93,19 +83,18 @@ export function HeldRunsModal({
       }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>{tAuth(($) => $.two_factor.title)}</DialogTitle>
-          {asks ? (
-            <DialogDescription>
-              {factor.state === "ready" && method ? (
-                <ProofInstruction method={method} />
-              ) : (
-                tAuth(($) => $.second_factor.description)
-              )}
-            </DialogDescription>
-          ) : null}
-        </DialogHeader>
+      <DialogContent
+        ref={popupRef}
+        initialFocus={popupRef}
+        className={cn("sm:max-w-md", SECOND_FACTOR_DIALOG)}
+        showCloseButton={false}
+      >
+        <SecondFactorHeader
+          factor={factor}
+          asks={asks}
+          closeLabel={t(($) => $.held_runs.close)}
+          closable={!busy}
+        />
 
         {query.isPending ? (
           <Skeleton className="h-14 w-full" />
@@ -120,14 +109,13 @@ export function HeldRunsModal({
           <p className="text-body text-muted-foreground">{t(($) => $.held_runs.empty)}</p>
         ) : (
           <form
-            id={FORM_ID}
             className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!busy && taskIds.length > 0) start();
             }}
           >
-            <ul className="max-h-[40vh] overflow-y-auto rounded-lg bg-muted/50 p-1">
+            <ul className="max-h-[40vh] overflow-y-auto rounded-lg border border-surface-border bg-muted/40 p-1">
               {runs.map((run) => (
                 <HeldRunRow
                   key={run.task_id}
@@ -146,36 +134,26 @@ export function HeldRunsModal({
             </ul>
             {asks ? (
               <StepBody step={factor.state}>
-                <SecondFactorFields factor={factor} onLeave={onClose} instruction={false} />
+                <SecondFactorFields
+                  factor={factor}
+                  onLeave={onClose}
+                  submitLabel={t(($) => $.held_runs.verify_and_start)}
+                  busy={busy}
+                  disabled={taskIds.length === 0}
+                />
               </StepBody>
-            ) : null}
-            {verified && release.isError ? (
-              <FormError className="text-left">{t(($) => $.held_runs.start_failed)}</FormError>
-            ) : null}
+            ) : (
+              <div className="flex flex-col gap-4">
+                <SecondFactorSubmit busy={busy} disabled={taskIds.length === 0}>
+                  {t(($) => $.held_runs.start, { count: taskIds.length })}
+                </SecondFactorSubmit>
+                {release.isError ? (
+                  <FormError>{t(($) => $.held_runs.start_failed)}</FormError>
+                ) : null}
+              </div>
+            )}
           </form>
         )}
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-            {t(($) => $.held_runs.close)}
-          </Button>
-          {runs.length > 0 && (verified || factor.state === "ready") ? (
-            <Button
-              // A new button per method, so picking the passkey hands it the focus.
-              key={passkey ? "passkey" : "other"}
-              type="submit"
-              form={FORM_ID}
-              autoFocus={passkey}
-              disabled={busy || taskIds.length === 0 || (!verified && !factor.entry.canSubmit)}
-              aria-busy={busy || undefined}
-            >
-              {busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
-              {verified
-                ? t(($) => $.held_runs.start, { count: taskIds.length })
-                : t(($) => $.held_runs.verify_and_start)}
-            </Button>
-          ) : null}
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

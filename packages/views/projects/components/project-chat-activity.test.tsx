@@ -92,7 +92,7 @@ it("only reads the matching reply after returning to chat and seeing the message
   }
 });
 
-it("enables project activity dots under standalone new_project and stays idle when both flags are off", async () => {
+it("shows project activity dots on the classic layout and never asks a server without the new Projects", async () => {
   workspaceFlags.current = { new_project: true, multica_v1: false };
   const view = show(<ProjectReplyMark projectId="reply" />);
   expect(await screen.findByRole("img", { name: "New reply from lead" })).toBeInTheDocument();

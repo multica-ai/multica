@@ -54,7 +54,6 @@ func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 		t.Skip("database not available")
 	}
 	h, _ := newWorkbenchHandler(t, true)
-	off, _ := newWorkbenchHandler(t, false)
 	other := createWorkspaceMemberUser(t, "Other member", fmt.Sprintf("compact-%d@example.test", time.Now().UnixNano()))
 	rt := dbfx.Runtime(t, "Compact runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
 	lead := dbfx.Agent(t, "Compact Lead", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
@@ -95,8 +94,7 @@ func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 		return body
 	}
 
-	// Feature flag off -> 403; another member -> 403.
-	callCompact(off, testUserID, http.StatusForbidden)
+	// Another member -> 403.
 	callCompact(h, other, http.StatusForbidden)
 
 	// Owner succeeds -> rotates session and emits canonical divider notice.
