@@ -404,3 +404,83 @@ describe("request timeouts", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("api.answerCommentQuestion", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("posts answers and validates the returned question + answer comments", async () => {
+    const response = {
+      question: {
+        id: "comment-q1",
+        issue_id: "issue-1",
+        author_type: "agent",
+        author_id: "agent-1",
+        content: "Choose mode",
+        type: "comment",
+        parent_id: null,
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:00:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        resolved_at: null,
+        resolved_by_type: null,
+        resolved_by_id: null,
+        question_answered_at: "2026-12-25T10:02:00Z",
+        question_answer_comment_id: "comment-a1",
+      },
+      answer: {
+        id: "comment-a1",
+        issue_id: "issue-1",
+        author_type: "member",
+        author_id: "user-1",
+        content: "Canary",
+        type: "comment",
+        parent_id: "comment-q1",
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:02:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        resolved_at: null,
+        resolved_by_type: null,
+        resolved_by_id: null,
+        question_answer: {
+          question_comment_id: "comment-q1",
+          answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+        },
+      },
+      agent_started: true,
+    };
+    const fetchMock = vi.fn(async () => Response.json(response));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await api.answerCommentQuestion("comment-q1", [
+      { question_id: "q1", option_ids: ["opt-a"] },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/api/comments/comment-q1/question-answer",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ answers: [{ question_id: "q1", option_ids: ["opt-a"] }] }),
+      }),
+    );
+    await api.answerCommentQuestion("comment-q1", [], "Please use the default");
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/comments/comment-q1/question-answer",
+      expect.objectContaining({ body: JSON.stringify({ answers: [], note: "Please use the default" }) }),
+    );
+    expect(result.agent_started).toBe(true);
+    expect(result.question.question_answer_comment_id).toBe("comment-a1");
+    expect(result.answer.question_answer?.answers).toEqual([
+      { question_id: "q1", option_ids: ["opt-a"] },
+    ]);
+  });
+});

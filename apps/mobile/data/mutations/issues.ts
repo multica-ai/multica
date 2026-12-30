@@ -16,6 +16,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   Comment,
+  AgentQuestionAnswerItem,
   CreateIssueRequest,
   Issue,
   IssueReaction,
@@ -54,6 +55,10 @@ import {
   patchIssueLabels,
   replaceCommentTimelineEntry,
 } from "@/data/realtime/issue-ws-updaters";
+import {
+  refreshInboxList,
+  refreshInboxUnreadSummary,
+} from "@/data/realtime/inbox-ws-updaters";
 
 export type ToggleCommentReactionVars = {
   commentId: string;
@@ -757,6 +762,56 @@ export function useCancelTask(issueId: string) {
       if (!context) return;
       qc.invalidateQueries({ queryKey: context.activeKey });
       qc.invalidateQueries({ queryKey: context.tasksKey });
+    },
+  });
+}
+
+/**
+ * submit a structured answer to an agent question card on
+ * mobile. Mirrors packages/core/issues/mutations.ts `useAnswerCommentQuestion`.
+ */
+export function useAnswerCommentQuestion(issueId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
+
+  return useMutation({
+    mutationFn: ({
+      commentId,
+      answers,
+      note,
+    }: {
+      commentId: string;
+      answers: AgentQuestionAnswerItem[];
+      note?: string;
+    }) => api.answerCommentQuestion(commentId, answers, note),
+    onMutate: () => ({
+      wsId,
+      timelineKey: issueKeys.timeline(wsId, issueId),
+      tasksKey: issueKeys.tasks(wsId, issueId),
+      activeTasksKey: issueKeys.activeTasks(wsId, issueId),
+    }),
+    onSuccess: ({ question, answer }, _vars, context) => {
+      if (!context) return;
+      if (context.wsId) void refreshInboxList(qc, context.wsId);
+      void refreshInboxUnreadSummary(qc);
+      qc.invalidateQueries({ queryKey: context.tasksKey });
+      qc.invalidateQueries({ queryKey: context.activeTasksKey });
+      if (!context.wsId || !question.id || !answer.id) {
+        qc.invalidateQueries({ queryKey: context.timelineKey });
+        return;
+      }
+      const questionEntry = commentToTimelineEntry(question);
+      const answerEntry = commentToTimelineEntry(answer);
+      replaceCommentTimelineEntry(qc, context.wsId, issueId, questionEntry);
+      appendTimelineEntry(qc, context.wsId, issueId, answerEntry);
+    },
+    onError: (err, _vars, context) => {
+      if (!context) return;
+      if (typeof err === "object" && err && "status" in err && err.status === 409) {
+        if (context.wsId) void refreshInboxList(qc, context.wsId);
+        void refreshInboxUnreadSummary(qc);
+      }
+      qc.invalidateQueries({ queryKey: context.timelineKey });
     },
   });
 }

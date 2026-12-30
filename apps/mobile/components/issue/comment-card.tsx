@@ -72,6 +72,11 @@ import { cn } from "@/lib/utils";
 import { continuousCorners } from "@/lib/radius";
 import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
+import {
+  commentQuestion,
+  AgentQuestionAnswerBody,
+  AgentQuestionBody,
+} from "./agent-question-card";
 import { ReactionBar } from "./reaction-bar";
 import { useCommentLongPress } from "./comment-context-menu";
 import { useCommentSelectStore } from "@/data/comment-select-store";
@@ -874,6 +879,7 @@ function CommentBody({
     );
   }
 
+  const question = commentQuestion(entry);
   const body = (
     <View className="gap-2">
       <View className="flex-row items-center gap-2 min-w-0">
@@ -893,7 +899,24 @@ function CommentBody({
           {edited ? " · (edited)" : ""}
         </Text>
       </View>
-      {entry.content ? (
+      {question ? (
+        <AgentQuestionBody
+          key={entry.id}
+          issueId={issueId}
+          entry={entry}
+          question={question}
+          attachments={attachments}
+          selectable={isSelecting}
+        />
+      ) : entry.question_answer ? (
+        <AgentQuestionAnswerBody
+          key={entry.id}
+          issueId={issueId}
+          entry={entry}
+          attachments={attachments}
+          selectable={isSelecting}
+        />
+      ) : entry.content ? (
         <Markdown
           content={entry.content}
           attachments={attachments}
