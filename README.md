@@ -336,8 +336,8 @@ For live co-editing in Docs, start with [`make up`](CONTRIBUTING.md#environments
 runs the collaboration service.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow, worktree support, testing, and
-troubleshooting. The iOS client lives in [`apps/mobile/`](apps/mobile/) — its
-[README](apps/mobile/README.md) covers building it onto your own device.
+troubleshooting. The iOS and Android clients live in [`apps/mobile/`](apps/mobile/) — its
+[README](apps/mobile/README.md) covers building them onto your own device.
 
 We release most weekdays, so `main` moves quickly — pull often.
 

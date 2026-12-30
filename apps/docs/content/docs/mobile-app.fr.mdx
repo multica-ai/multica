@@ -1,12 +1,12 @@
 ---
-title: Application mobile (iOS)
-description: Installez Multica sur votre iPhone à partir des sources, et connectez-vous à Cloud ou à une instance auto-hébergée.
+title: Application mobile
+description: Installez Multica sur votre iPhone ou appareil Android à partir des sources, et connectez-vous à Cloud ou à une instance auto-hébergée.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Le client iOS de Multica n'est pas encore disponible sur l'App Store. Vous pouvez compiler une version Release à partir du dépôt de code source public sur un Mac et l'installer sur votre propre iPhone. Il n'existe pas encore de client Android.
+Les clients mobiles de Multica ne sont pas encore disponibles sur l'App Store ni sur le Play Store. Vous pouvez compiler une version Release à partir du dépôt de code source public et l'installer sur votre propre iPhone ou appareil Android.
 
 L'application installée se connecte par défaut à Multica Cloud ; connectez-vous avec votre compte existant. Les espaces de travail, les tâches, les commentaires et l'historique des exécutions sont tous stockés sur le serveur : rien n'a besoin d'être synchronisé depuis le web ou Desktop.
 
@@ -104,6 +104,18 @@ Modifier directement `.env.production` change la configuration de production de 
 </Callout>
 
 Pour le développement mobile, l'utilisation du Simulateur ou la connexion à l'environnement de staging, consultez [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) dans le dépôt.
+
+## Installation sur Android
+
+Il vous faut Android Studio ou les outils en ligne de commande du SDK Android, un JDK, le NDK `28.2.13676358`, ainsi qu'un émulateur ou un appareil USB avec le débogage USB activé. Depuis la racine du dépôt :
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+Cette commande compile un APK Release et l'installe sur l'appareil connecté. Les builds Debug utilisent Metro ; les builds Release intègrent l'adresse de l'API comme sur iOS. La connexion utilise le même e-mail et le même code de vérification que sur iOS.
+
+Pour pointer un build Android personnel vers une instance auto-hébergée, utilisez les mêmes valeurs `.env.production.local` décrites plus haut, puis recompilez.
 
 ## Étapes suivantes
 

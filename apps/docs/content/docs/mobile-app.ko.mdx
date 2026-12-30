@@ -1,12 +1,12 @@
 ---
-title: 모바일 앱(iOS)
-description: 소스에서 Multica를 빌드해 iPhone에 설치하고 Cloud 또는 자체 호스팅 인스턴스에 연결합니다.
+title: 모바일 앱
+description: 소스에서 Multica를 빌드해 iPhone 또는 Android 기기에 설치하고 Cloud 또는 자체 호스팅 인스턴스에 연결합니다.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica iOS 클라이언트는 아직 App Store에 출시되지 않았습니다. Mac에서 공개 소스 저장소의 Release 버전을 빌드해 자신의 iPhone에 설치할 수 있습니다. Android 클라이언트는 아직 제공하지 않습니다.
+Multica 모바일 클라이언트는 아직 App Store나 Play Store에 출시되지 않았습니다. 공개 소스 저장소에서 Release 버전을 빌드해 자신의 iPhone 또는 Android 기기에 설치할 수 있습니다.
 
 설치된 앱은 기본적으로 Multica Cloud에 연결되며 기존 계정으로 로그인하면 됩니다. 워크스페이스, 태스크, 댓글, 실행 기록은 모두 서버에 저장되므로 Web이나 Desktop에서 동기화할 필요가 없습니다.
 
@@ -104,6 +104,18 @@ EXPO_PUBLIC_WEB_URL=https://app.example.com
 </Callout>
 
 모바일 개발, Simulator 사용, staging 연결 방법은 저장소의 [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md)를 참고하세요.
+
+## Android에 설치
+
+Android Studio 또는 Android SDK 명령줄 도구, JDK, NDK `28.2.13676358`, 그리고 에뮬레이터 또는 USB 디버깅을 켠 실제 기기가 필요합니다. 저장소 루트에서 다음을 실행하세요.
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+이 명령은 Release APK를 빌드해 연결된 기기에 설치합니다. Debug 빌드는 Metro를 사용하고, Release 빌드는 iOS와 같이 API 주소를 앱에 넣습니다. 로그인은 iOS와 같이 이메일과 인증 코드를 사용합니다.
+
+개인 Android 빌드를 자체 호스팅 인스턴스에 연결하려면 위의 `.env.production.local` 값을 설정한 뒤 다시 빌드하세요.
 
 ## 다음 단계
 

@@ -1,12 +1,12 @@
 ---
-title: モバイルアプリ (iOS)
-description: ソースコードから Multica を iPhone にインストールし、Cloud またはセルフホストインスタンスに接続します。
+title: モバイルアプリ
+description: ソースコードから Multica を iPhone または Android デバイスにインストールし、Cloud またはセルフホストインスタンスに接続します。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica の iOS クライアントはまだ App Store にありません。Mac で公開されているソースリポジトリから Release 版をビルドし、自分の iPhone にインストールできます。Android クライアントはまだ提供されていません。
+Multica のモバイルクライアントはまだ App Store にも Play Store にもありません。公開されているソースリポジトリから Release 版をビルドし、自分の iPhone または Android デバイスにインストールできます。
 
 インストールしたアプリはデフォルトで Multica Cloud に接続し、既存のアカウントでそのままサインインできます。ワークスペース、タスク、コメント、実行履歴はすべてサーバー側に保存されるため、Web や Desktop から同期する必要はありません。
 
@@ -104,6 +104,18 @@ EXPO_PUBLIC_WEB_URL=https://app.example.com
 </Callout>
 
 モバイルの開発、Simulator の使用、staging への接続については、リポジトリの [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) を参照してください。
+
+## Android へのインストール
+
+Android Studio または Android SDK コマンドラインツール、JDK、NDK `28.2.13676358`、およびエミュレーターまたは USB デバッグを有効にした実機が必要です。リポジトリのルートで次を実行します。
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+これにより Release APK がビルドされ、接続中のデバイスにインストールされます。Debug ビルドは Metro を使います。Release ビルドは iOS と同様に API アドレスをアプリへ埋め込みます。サインインは iOS と同じく、メールアドレスと確認コードを使います。
+
+個人の Android ビルドをセルフホストインスタンスへ向ける場合は、上記と同じ `.env.production.local` を設定してから再ビルドしてください。
 
 ## 次のステップ
 

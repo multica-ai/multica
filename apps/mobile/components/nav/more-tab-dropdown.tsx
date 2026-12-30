@@ -23,8 +23,8 @@
  * leaves the real tab button entirely alone.
  *
  * Visual conventions inside the popover:
- *   - All glyphs are SF Symbols rendered via expo-image (`sf:` source),
- *     so they share the visual language of the bottom tab bar icons.
+ *   - Glyphs use SF Symbols on iOS and Ionicons fallbacks on Android,
+ *     matching the bottom tab bar icons.
  *   - All colours route through THEME tokens (foreground /
  *     mutedForeground / secondary), so dark mode is automatic.
  *   - Workspace is collapsed to a single `<WorkspaceCard>` row (icon +
@@ -36,7 +36,10 @@
  */
 import { useMemo } from "react";
 import { Image, Pressable, View } from "react-native";
-import { Image as ExpoImage } from "expo-image";
+import {
+  PlatformSymbol,
+  type IoniconsName,
+} from "@/components/ui/platform-symbol";
 import { router, usePathname } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -69,16 +72,33 @@ const TAB_BAR_HEIGHT = 49;
 
 interface NavItem {
   labelKey: "more_menu.pinned" | "more_menu.issues" | "more_menu.projects";
-  /** SF Symbol name, rendered via expo-image `source: "sf:<name>"`. */
+  /** SF Symbol name, rendered natively on iOS. */
   icon: string;
+  /** Ionicons fallback used on Android. */
+  fallbackIcon: IoniconsName;
   /** Path under /:slug/ — final href is `/${slug}${path}`. */
   path: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { labelKey: "more_menu.pinned", icon: "pin", path: "/more/pins" },
-  { labelKey: "more_menu.issues", icon: "list.bullet", path: "/more/issues" },
-  { labelKey: "more_menu.projects", icon: "square.stack", path: "/more/projects" },
+  {
+    labelKey: "more_menu.pinned",
+    icon: "pin",
+    fallbackIcon: "pin-outline",
+    path: "/more/pins",
+  },
+  {
+    labelKey: "more_menu.issues",
+    icon: "list.bullet",
+    fallbackIcon: "list-outline",
+    path: "/more/issues",
+  },
+  {
+    labelKey: "more_menu.projects",
+    icon: "square.stack",
+    fallbackIcon: "layers-outline",
+    path: "/more/projects",
+  },
 ];
 
 export function MoreTabDropdownAnchor({
@@ -161,10 +181,11 @@ export function MoreTabDropdownAnchor({
                 isActive(item.path) && "bg-secondary",
               )}
             >
-              <ExpoImage
-                source={`sf:${item.icon}`}
-                tintColor={theme.foreground}
-                style={{ width: 18, height: 18 }}
+              <PlatformSymbol
+                sf={item.icon}
+                fallback={item.fallbackIcon}
+                size={18}
+                color={theme.foreground}
               />
               <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
                 {t(item.labelKey)}
@@ -229,10 +250,11 @@ function UserCard({
           </Text>
         ) : null}
       </View>
-      <ExpoImage
-        source="sf:chevron.right"
-        tintColor={chevronTint}
-        style={{ width: 12, height: 12 }}
+      <PlatformSymbol
+        sf="chevron.right"
+        fallback="chevron-forward"
+        size={12}
+        color={chevronTint}
       />
     </DropdownMenuItem>
   );
@@ -293,10 +315,11 @@ function WorkspaceCard({
         </Text>
       </View>
       {canSwitch ? (
-        <ExpoImage
-          source="sf:chevron.right"
-          tintColor={chevronTint}
-          style={{ width: 12, height: 12 }}
+        <PlatformSymbol
+          sf="chevron.right"
+          fallback="chevron-forward"
+          size={12}
+          color={chevronTint}
         />
       ) : null}
     </DropdownMenuItem>

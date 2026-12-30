@@ -62,6 +62,18 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           ? (process.env.EXPO_BUNDLE_IDENTIFIER_STAGING ?? "ai.multica.mobile.staging")
           : (process.env.EXPO_BUNDLE_IDENTIFIER_DEV ?? "ai.multica.mobile.dev"),
     },
+    android: {
+      package: isProd
+        ? (process.env.EXPO_ANDROID_PACKAGE_PROD ?? "ai.multica.mobile")
+        : isStaging
+          ? (process.env.EXPO_ANDROID_PACKAGE_STAGING ?? "ai.multica.mobile.staging")
+          : (process.env.EXPO_ANDROID_PACKAGE_DEV ?? "ai.multica.mobile.dev"),
+      adaptiveIcon: {
+        foregroundImage: "./assets/icon.png",
+        backgroundColor: "#FFFFFF",
+      },
+      softwareKeyboardLayoutMode: "resize",
+    },
     plugins: [
       "expo-router",
       "expo-image",
@@ -91,6 +103,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             // Keep this in prebuild config so clean native generations retain it.
             enableSceneSupport: true,
           },
+        },
+      ],
+      // React Native 0.86.3's prebuilt libfbjni.so needs NDK r28c libc++.
+      // Expo SDK 57 still defaults to NDK 27.1, which crashes on launch.
+      [
+        "./plugins/with-android-ndk",
+        {
+          ndkVersion: "28.2.13676358",
         },
       ],
     ],

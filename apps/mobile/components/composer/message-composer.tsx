@@ -14,7 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ActionSheetIOS, Alert, Keyboard, Pressable, TextInput, View } from "react-native";
+import { Alert, Keyboard, Pressable, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -37,6 +37,7 @@ import {
   type MentionChip,
 } from "@/components/issue/composer-attachment-row";
 import { useT } from "@/lib/i18n";
+import { showActionSheet } from "@/lib/action-sheet";
 import { isStorageLimitReached } from "@/lib/upload-error";
 
 export interface MessageComposerReplyTarget {
@@ -318,7 +319,7 @@ export function MessageComposer({
   const showAlternate = useCallback(() => {
     if (!offersAlternate || !queueAction || !canSend) return;
     Haptics.selectionAsync().catch(() => {});
-    ActionSheetIOS.showActionSheetWithOptions(
+    showActionSheet(
       {
         options: [
           alternateQueues ? queueAction.queueLabel : queueAction.steerLabel,

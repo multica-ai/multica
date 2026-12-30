@@ -1,12 +1,12 @@
 ---
-title: Mobile app (iOS)
-description: Install Multica on your iPhone from source, and connect to Cloud or a self-hosted instance.
+title: Mobile app
+description: Install Multica on your iPhone or Android device from source, and connect to Cloud or a self-hosted instance.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-The Multica iOS client is not on the App Store yet. You can build a Release version from the public source repository on a Mac and install it on your own iPhone. There is no Android client yet.
+The Multica mobile clients are not on the App Store or Play Store yet. You can build a Release version from the public source repository and install it on your own iPhone or Android device.
 
 The installed app connects to Multica Cloud by default; sign in with your existing account. Workspaces, issues, comments, and run history all live on the server, so nothing needs to be synced from web or Desktop.
 
@@ -104,6 +104,18 @@ Editing `.env.production` directly changes the production configuration of the c
 </Callout>
 
 For mobile development, using the Simulator, or connecting to staging, see [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) in the repository.
+
+## Installing on Android
+
+You need Android Studio or the Android SDK command-line tools, a JDK, NDK `28.2.13676358`, and either an emulator or a USB device with USB debugging enabled. Then from the repo root:
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+This builds a Release APK and installs it on the connected device. Debug builds use Metro; Release builds bake the API address into the app the same way iOS Release builds do. Sign in with the same email and verification code used on iOS.
+
+To point a personal Android build at a self-hosted instance, use the same `.env.production.local` values described above, then rebuild.
 
 ## Next steps
 

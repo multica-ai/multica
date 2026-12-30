@@ -5,7 +5,7 @@ These rules apply only to `apps/mobile/`, in addition to the [root instructions]
 ## Sharing and Dependencies
 
 - Mobile owns its UI, state, hooks, providers, API client, QueryClient, i18n, and build/release workflow, and pins Expo/React Native dependencies locally. Runtime imports from `@multica/core` are limited to pure utilities and platform-independent schemas through each module's own subpath (enforced by `eslint.config.js`); add missing subpaths to `packages/core/package.json`.
-- Install SDK-aligned native packages with `pnpm exec expo install <package>` from `apps/mobile/`. Keep iOS runs routed through `scripts/ios-run.sh` (preserves `APP_ENV` and config plugins; avoid clean prebuilds in normal edit loops). Check new source paths with `git check-ignore -v <path>` against root ignore rules (`data/`, `build/`, `bin/`).
+- Install SDK-aligned native packages with `pnpm exec expo install <package>` from `apps/mobile/`. Keep iOS runs routed through `scripts/ios-run.sh` and Android runs through `scripts/android-run.sh` (both preserve `APP_ENV` and config plugins; avoid clean prebuilds in normal edit loops). Check new source paths with `git check-ignore -v <path>` against root ignore rules (`data/`, `build/`, `bin/`).
 
 ## Behavioral Parity
 
@@ -38,4 +38,4 @@ These rules apply only to `apps/mobile/`, in addition to the [root instructions]
 
 ## Verification
 
-From the repository root: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test` (root frontend checks exclude mobile). Preserve `scripts/ios-run.test.sh` coverage when editing the native build wrapper, and report unavailable simulator/device or cross-client checks honestly.
+From the repository root: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test` (root frontend checks exclude mobile). Preserve `scripts/ios-run.test.sh` and `scripts/android-run.test.sh` coverage when editing the native build wrappers, and report unavailable simulator/device or cross-client checks honestly.
