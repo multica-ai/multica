@@ -231,6 +231,23 @@ func (h *Handler) BatchUpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		agentUUIDs[i] = u
 	}
 
+	if !req.DryRun && h.runVerificationEnabled(r) {
+		// One second factor covers the batch.
+		var runtimeIDs []pgtype.UUID
+		for _, agentUUID := range agentUUIDs {
+			agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: agentUUID, WorkspaceID: wsUUID})
+			if err == nil && agent.RuntimeID.Valid && canManageAgentEnv(agent, member) {
+				runtimeIDs = append(runtimeIDs, agent.RuntimeID)
+			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				h.runVerificationReadFailed(w, r, err)
+				return
+			}
+		}
+		if !h.requireSecondFactorOnProtected(w, r, runtimeIDs...) {
+			return
+		}
+	}
+
 	results := make([]BatchAgentEnvResult, len(agentUUIDs))
 	for i, agentUUID := range agentUUIDs {
 		if err := r.Context().Err(); err != nil {

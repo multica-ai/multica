@@ -161,6 +161,7 @@ export type {
   PasskeyRegistration,
   PasskeySignInAnswer,
 } from "./two-factor";
+export type { HeldRun, RunVerification, RunVerificationMachine } from "./run-verification";
 export type {
   PluginInstallation,
   PluginConfigField,
@@ -319,6 +320,8 @@ export type {
 export type {
   VCSProvider,
   VCSConnection,
+  VCSRepository,
+  ListVCSRepositoriesResponse,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,

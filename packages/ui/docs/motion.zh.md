@@ -89,7 +89,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 
 动画容器不能破坏里面的控件，动的时候不能，停下来之后也不能。
 
-- 只在尺寸变化期间裁切。常驻的 `overflow-hidden` 会裁掉里面各行的焦点环和拖放 ring。`packages/views/layout/panel-nav.tsx` 中的 `PanelDisclosure` 按展开完成与退场状态切换 `overflow-hidden`，确保打开稳定后彻底清除裁切且不会阻断内部 `position: sticky`（避免混合 JS + WAAPI 动画使用 `transitionEnd: { overflow: "visible" }` 残留）；`packages/views/chat/components/chat-bar.tsx` 中的 `ChatBarChip` 在 `initial` 和 `exit` 中设置 `overflow: "hidden"` 并以 `transitionEnd: { overflow: "visible" }` 收尾。`CollapsibleContent` 已经只在高度变化期间裁切。本身就要裁切的容器，比如从边缘滑入的抽屉、带圆角的卡片，要把行放在它们自己的滚动区域里，并给焦点环留出空间。
+- 只在尺寸变化期间裁切。常驻的 `overflow-hidden` 会裁掉里面各行的焦点环和拖放 ring。`packages/views/layout/panel-nav.tsx` 中的 `PanelDisclosure` 按展开完成与退场状态切换 `overflow-hidden`，确保打开稳定后彻底清除裁切且不会阻断内部 `position: sticky`。自己写的 motion 容器，比如 `packages/views/chat/components/chat-bar.tsx` 中的 `ChatBarChip`，在 `initial` 和 `exit` 中设置 `overflow: "hidden"`，并在 `animate` 中展开 `UI_CLIP_UNTIL_SETTLED`。不要手写 `transitionEnd: { overflow: "visible" }`：目标值里没有 `overflow` 时，Motion 不会渲染这次变化，容器会一直裁切。`packages/views` 的 lint 规则会拦截这种写法。`CollapsibleContent` 已经只在高度变化期间裁切。本身就要裁切的容器，比如从边缘滑入的抽屉、带圆角的卡片，要把行放在它们自己的滚动区域里，并给焦点环留出空间。
 - 正在退场的内容不接受点击，也不能获得焦点。在 `AnimatePresence` 渲染的组件中读取 `useIsPresent()`，给退场元素加 `inert={!isPresent}`。只加 `pointer-events-none` 时，Tab 仍然能落到它上面。`CollapsibleContent` 在折叠期间是 inert 的。
 - motion 动画的尺寸，全程由 motion 接管。motion 把 `width` 和 `height` 写成内联样式，优先级高于同一属性的 Tailwind class，比如 `max-md:w-full`。尺寸随断点变化时，按断点选择 motion 的目标值（`useIsMobile()`），参考 `packages/views/common/task-transcript/agent-transcript-dialog.tsx` 中的 `StepInspectorDrawer`。
 - 焦点环先要画得出来，才谈得上完整。在 Tailwind v4 中，`outline-none` 同时会把 `--tw-outline-style` 设为 `none`，而 `focus-visible:outline-2` 读取的正是这个变量，两者在同一个元素上什么都画不出来。要加上 `focus-visible:outline-solid`，参考 `packages/views/layout/panel-nav.tsx` 中的 `PANEL_ROW_CLASS`。画在 `::after` 上的焦点环（`focus-visible:after:outline-2`）不受影响，因为这个变量不继承。`pnpm check:ui-outlines` 会报出缺了样式的宽度写法。
@@ -125,6 +125,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 
 | 需求 | 使用 | 位置 |
 | --- | --- | --- |
+| 只在尺寸变化期间裁切 motion 容器 | `UI_CLIP_UNTIL_SETTLED` | `packages/ui/lib/motion.ts` |
 | 时长和曲线 | `UI_MOTION_DURATION`、`UI_EASE_OUT`、`UI_EASE_IN`、`UI_INDICATOR_SPRING`、`UI_SPRING_SNAPPY`、`UI_SPRING_PANEL`、`UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
 | `@multica/ui` 内的减少动态效果 | `ReducedMotionProvider`、`useUIReducedMotion`（由 `MotionProvider` 注入） | `packages/ui/lib/reduced-motion.tsx` |
 | 浮层进退场 | 浮层组件；Dialog 的 `--dialog-*` token | `packages/ui/components/ui/`、`packages/ui/styles/tokens.css` |
@@ -161,7 +162,7 @@ jsdom 没有布局，单元测试只能覆盖接线和减少动态效果的分�
 
 - 需要等动画结束的测试，用真实计时器配合 `waitFor`。Motion 的帧循环由整个测试文件共享：如果它第一次是在 `vi.useFakeTimers()` 下启动的，切回 `vi.useRealTimers()` 后仍会卡住，这个文件里之后的动画也都不会结束。假计时器只用于减少动态效果的分支，那里没有动画。
 - `duration: 0` 的值在 Motion 的下一帧才写到元素的 style 上，不在同一次提交里。断言前先等一帧。
-- jsdom 从不应用 `transitionEnd` 中的离散值，比如 `overflow`、`display`。这部分在真实应用里检查。
+- 只有同一个属性也写在目标值里时，jsdom 才会应用 `transitionEnd` 中的离散值，比如 `overflow`，`UI_CLIP_UNTIL_SETTLED` 就是这样写的。测试里一直等不到的值，在真实应用里多半也会卡住。
 
 UI PR 只要包含改变尺寸、位置或显示内容的交互，就附上这段交互的 GIF，以及在真实应用中逐帧采样的结果。`scripts/motion/capture.mjs` 在 `make up` 环境中完成这两件事；`scripts/motion/inbox-tabs.mjs` 是可以照着写的完整场景：
 

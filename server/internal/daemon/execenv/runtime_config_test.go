@@ -941,6 +941,15 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	if !strings.Contains(out, "`multica app list` / `multica app feishu <args...>`") {
 		t.Errorf("brief Available Commands must include static multica app command pointer\n---\n%s", out)
 	}
+	for _, want := range []string{
+		"When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly",
+		"check `multica app list` if unsure",
+		"when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief Available Commands missing local lark-cli condition %q\n---\n%s", want, out)
+		}
+	}
 }
 
 func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {

@@ -1,0 +1,187 @@
+---
+title: First project tutorial
+description: Take a small sample app from a one-sentence goal to a feature you have checked yourself, with your own Lead Agent.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+This tutorial takes one [project](/projects) from start to finish. You ask for a CSV export in a sample app, confirm the plan, make one product decision along the way, and check the exported file yourself. Your Lead Agent does the splitting, assigning, and following up.
+
+## Before you start
+
+- A computer that shows **Online** under **Team → Runtimes**, with an AI coding tool signed in. See [Daemon and runtimes](/daemon-runtimes).
+- An agent you can use, listed under **Team → Agents**. See [Create an agent](/agents-create).
+- Git and Node.js 18 or later on your computer, to run the sample app.
+
+## 1. Set up the sample app
+
+Beacon Feedback is a small feedback list with 12 fictional entries. You can filter it, but not export it. Adding the export is the exercise.
+
+<Steps>
+<Step>
+
+Copy the app out of the Multica repository into a repository of its own:
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-examples
+git -C multica-examples sparse-checkout set examples/feedback-list
+cp -R multica-examples/examples/feedback-list feedback-list
+cd feedback-list
+git init -b main
+git add .
+git commit -m "Add the sample app"
+```
+
+</Step>
+<Step>
+
+Run `npm start` and open `http://127.0.0.1:4173`. You see 12 entries and two filters, and no export button. Press `Ctrl+C` to stop the app.
+
+</Step>
+<Step>
+
+Push it to an empty private GitHub repository that your runtime can access. With [GitHub connected](/github-integration), pull requests also show up on the project's issues.
+
+If you use Multica Desktop and don't want a remote repository, skip this step. You will attach the folder directly.
+
+</Step>
+</Steps>
+
+## 2. Create the project
+
+<Steps>
+<Step>
+
+Open **All projects** and click **New project**. If you see a short introduction to Projects first, **Create a project** opens the same dialog. On other pages the introduction shows **Explore Projects** instead: click it to go to the list, then click **New project**.
+
+</Step>
+<Step>
+
+Title it **Feedback list CSV export** and add the context every run should know:
+
+```text
+Sample feedback app.
+Add CSV export to the feedback list and deliver a version I can run locally.
+Do not deploy or publish anything.
+```
+
+</Step>
+<Step>
+
+Attach the code:
+
+- **Repos**: paste the URL of your test repository.
+- **Local folder** (Desktop only): choose the `feedback-list` folder and **Run in parallel**, so agents work on their own branch. Only agents on this computer can use the folder.
+
+</Step>
+<Step>
+
+Under **Your Lead Agent**, choose the agent you will talk to. Nothing is preselected, and the choice affects only you. Leave **Lead** and **Access** as they are. [They mean something different](/projects#project-lead).
+
+</Step>
+<Step>
+
+Click **Create project**. Your private **Chat** opens on the left, with the shared **Issues** and **Overview** on the right. If your Lead Agent is online, it writes first. If not, leave a message and it replies once its runtime is back.
+
+</Step>
+</Steps>
+
+## 3. State the goal and confirm the plan
+
+Say what you want and where to stop. You don't need to write a task list:
+
+```text
+Add CSV export to the feedback list.
+Give me a version I can try, and don't ship it yet.
+Suggest how to split the work first, and wait for my OK before creating issues.
+```
+
+Before you agree, check that the plan:
+
+- stops at a version you can try, with no deployment;
+- gives each issue one assignee and a clear result.
+
+Then confirm:
+
+```text
+Looks good.
+Create the issues and start.
+Ask me when a product decision comes up.
+```
+
+The new issues appear on the right for everyone who can access the project. Your chat stays private.
+
+## 4. Decide what to export
+
+Go do something else, and keep the computer that runs the work online. In the sidebar, a blue dot on the project means a new reply, and a red dot means a failed run.
+
+The goal left one question open: should the file contain all feedback, or only what the filters show? Your Lead Agent may ask. If it doesn't, tell it anyway:
+
+```text
+Export only the rows the current filters show, in the same order.
+Leave out a full export for now.
+```
+
+Open the issue and check that it now says so.
+
+<Callout type="info">
+An agent working on an issue can also ask there. That question arrives in your [Inbox](/inbox), and everyone who can see the issue can see your answer.
+</Callout>
+
+## 5. Check the result yourself
+
+When your Lead Agent says the version is ready, open the real thing instead of relying on the summary.
+
+<Steps>
+<Step>
+
+Get the code and run `npm start`:
+
+- **GitHub repository**: check out the pull request's branch in your copy.
+- **Local folder, Run in parallel**: the changes are on an `agent/…` branch in your folder. Copy the branch name from the run's **Run details** and check it out. For more, open the **worktree (Parallel)** tab under [How runs share the directory](/project-resources#how-runs-share-the-directory).
+- **Local folder, Edit directly**: the changes are already in the folder.
+
+</Step>
+<Step>
+
+Set **Status** to `Open` and **Category** to `Billing`. The page shows `Showing 3 of 12 items`: `FB-101`, `FB-106`, and `FB-111`.
+
+</Step>
+<Step>
+
+Click the export button and open the file in a spreadsheet. If everything lands in one column, your spreadsheet expects another separator. Read the file with this command instead, using your file's path:
+
+```bash
+python3 -c 'import csv, sys; [print(row) for row in csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline=""))]' feedback.csv
+```
+
+</Step>
+<Step>
+
+Compare the file with the page:
+
+- It has a header and 3 records, not 12, in the same order as the page.
+- The title of `FB-101` contains a comma and still sits in one cell.
+- After you change a filter and export again, the file changes too.
+
+</Step>
+</Steps>
+
+If something is off, describe what you expected in the chat, and your Lead Agent sends it back. When it is right, merge the pull request or branch and mark the issues done.
+
+## 6. Come back later
+
+Your conversation is still there when you reopen the project, and the project opens on the view you last chose. **Overview** and **Activity** show what the whole team sees.
+
+For work that runs longer, click **Check-in** (the clock) in the chat header, turn on **Automatic check-ins**, and choose how often. Your Lead Agent then reviews the project on that schedule and writes only when there is something to say. See [Project check-ins](/projects#project-check-ins).
+
+## 7. Bring in a teammate
+
+Send a teammate the project link. If the project is private, add them under **Access** first. They see the same Overview, issues, and resources, but not your chat, drafts, or check-ins. To steer work themselves, they choose their own Lead Agent. See [What is private and what is shared](/projects#private-chat-and-shared-boundaries).
+
+## Next steps
+
+- [Projects](/projects) — every setting, permissions, and troubleshooting.
+- [Project resources](/project-resources) — repositories, branches, and local folders.
+- [Workflows](/workflows) — hand issues over automatically, step by step.

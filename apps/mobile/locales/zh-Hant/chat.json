@@ -62,7 +62,8 @@
     "searching_code": "正在搜尋程式碼",
     "making_edits": "正在修改",
     "searching_web": "正在搜尋網頁",
-    "retrying": "重試中"
+    "retrying": "重試中",
+    "needs_verification": "請在網頁或桌面端完成兩步驟驗證"
   },
   "alerts": {
     "no_permission_title": "無權執行該 AI 代理",
@@ -125,6 +126,8 @@
     "runtime_access_denied": "無法存取該 AI 代理的私有執行時，暫時無法回覆。請將該執行時設為公開，或將 AI 代理綁定到可用的執行時。",
     "runtime_access_revoked": "執行時存取權限已被撤銷。再次執行前，請為 AI 代理綁定可用的執行時。",
     "project_access_revoked": "已失去專案存取權限。發起這次執行的人或 AI 代理的所有者已無法查看該專案。",
+    "verification_expired": "這次執行在 24 小時內沒有完成兩步驟驗證，已取消。",
+    "verification_unattributed": "這台機器需要兩步驟驗證，但找不到可以為這次執行驗證的人。",
     "invalid_task_identity": "執行身份不匹配",
     "agent_error_provider_auth_or_access": "提供商認證或存取失敗。請檢查帳號登入狀態和資源權限。",
     "agent_error_provider_quota_limit": "提供商配額已用盡",

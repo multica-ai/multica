@@ -1871,12 +1871,15 @@ type McpOauthToken struct {
 }
 
 type Member struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Role        string             `json:"role"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	PinnedAt    pgtype.Timestamptz `json:"pinned_at"`
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	Role         string             `json:"role"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	PinnedAt     pgtype.Timestamptz `json:"pinned_at"`
+	JoinSource   pgtype.Text        `json:"join_source"`
+	JoinSourceID pgtype.UUID        `json:"join_source_id"`
+	InvitedBy    pgtype.UUID        `json:"invited_by"`
 }
 
 type MemberDelegationDay struct {
@@ -2554,6 +2557,38 @@ type ThemeStoreDownload struct {
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TwoFactorGrant struct {
+	ID         pgtype.UUID        `json:"id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	PeriodID   pgtype.UUID        `json:"period_id"`
+	TargetType string             `json:"target_type"`
+	OwnerID    pgtype.UUID        `json:"owner_id"`
+	TargetID   string             `json:"target_id"`
+	Method     string             `json:"method"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type TwoFactorPolicy struct {
+	TargetType    string             `json:"target_type"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
+	TargetID      string             `json:"target_id"`
+	WindowSeconds int32              `json:"window_seconds"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type TwoFactorPolicyChange struct {
+	ID            pgtype.UUID        `json:"id"`
+	TargetType    string             `json:"target_type"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
+	TargetID      string             `json:"target_id"`
+	WindowSeconds pgtype.Int4        `json:"window_seconds"`
+	ChangedBy     pgtype.UUID        `json:"changed_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type User struct {
 	ID                      pgtype.UUID        `json:"id"`
 	Name                    string             `json:"name"`
@@ -2583,6 +2618,21 @@ type User struct {
 	SuspendedAt           pgtype.Timestamptz `json:"suspended_at"`
 	SuspendedBy           pgtype.Text        `json:"suspended_by"`
 	SuspendedReason       pgtype.Text        `json:"suspended_reason"`
+}
+
+type UserAcquisition struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	Channel       string             `json:"channel"`
+	UtmSource     pgtype.Text        `json:"utm_source"`
+	UtmMedium     pgtype.Text        `json:"utm_medium"`
+	UtmCampaign   pgtype.Text        `json:"utm_campaign"`
+	UtmContent    pgtype.Text        `json:"utm_content"`
+	UtmTerm       pgtype.Text        `json:"utm_term"`
+	ReferrerHost  pgtype.Text        `json:"referrer_host"`
+	LandingPath   pgtype.Text        `json:"landing_path"`
+	SignupSurface string             `json:"signup_surface"`
+	RawSource     pgtype.Text        `json:"raw_source"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type UserComposioConnection struct {

@@ -1417,6 +1417,34 @@ func (q *Queries) IssueHasDuplicates(ctx context.Context, arg IssueHasDuplicates
 	return has_duplicates, err
 }
 
+const issueParentWouldCycle = `-- name: IssueParentWouldCycle :one
+WITH RECURSIVE ancestors(id) AS (
+    SELECT $2::uuid
+    UNION
+    SELECT i.parent_issue_id FROM issue AS i
+    JOIN ancestors AS a ON i.id = a.id
+    WHERE i.workspace_id = $3 AND i.parent_issue_id IS NOT NULL
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $1::uuid)::boolean
+`
+
+type IssueParentWouldCycleParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Whether making parent_id the parent of issue_id would put issue_id under
+// itself. Walks the whole chain; UNION drops ids already visited, so the walk
+// ends even on a tree that already has a loop. A write checks this under
+// LockIssueBlockerGraph.
+func (q *Queries) IssueParentWouldCycle(ctx context.Context, arg IssueParentWouldCycleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueParentWouldCycle, arg.IssueID, arg.ParentID, arg.WorkspaceID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listChildIssues = `-- name: ListChildIssues :many
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue
 WHERE parent_issue_id = $1

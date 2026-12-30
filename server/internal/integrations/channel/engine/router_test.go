@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -343,6 +344,7 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	held                bool
 	runtimeOffline      bool
 	runtimeErr          error
 }
@@ -396,6 +398,9 @@ func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pg
 	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsVerification(context.Context, pgtype.UUID) (bool, error) {
+	return f.held, nil
+}
 func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
 	return f.runtimeOffline, f.runtimeErr
 }
@@ -1251,6 +1256,31 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := notices(); got != 1 {
 		t.Fatalf("waiting notices = %d, want 1", got)
+	}
+}
+
+// A run that waits for the sender's two-step verification answers them with
+// where to verify, and nothing else: it is not being worked on.
+func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.router.appURL = "https://app.example"
+	h.tasks.held = true
+	h.tasks.runtimeOffline = true
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
+		t.Fatal("the sender was not told")
+	}
+	replies := h.replier.calls()
+	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("replies = %+v, want one needs_verification", replies)
+	}
+	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
+		t.Fatalf("verify URL = %q", replies[0].VerifyURL)
 	}
 }
 
