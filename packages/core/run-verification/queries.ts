@@ -1,0 +1,39 @@
+import { queryOptions } from "@tanstack/react-query";
+import { api } from "../api";
+import type { RunVerification } from "../types";
+
+export const runVerificationKeys = {
+  all: (wsId: string) => ["run-verification", wsId] as const,
+};
+
+/**
+ * The protected machines in this workspace, and the viewer's own runs that
+ * wait for their two-step verification. Task and daemon events refresh it.
+ * The server refuses it to guests, who never start runs: what they see too
+ * enables it only once the viewer's role is known.
+ */
+export function runVerificationOptions(wsId: string, enabled = true) {
+  return queryOptions({
+    queryKey: runVerificationKeys.all(wsId),
+    queryFn: () => api.getRunVerification(),
+    enabled: enabled && Boolean(wsId),
+  });
+}
+
+/** Whether the run waits for somebody's two-step verification. */
+export function isHeldRun(task: { status?: string; needs_verification_from?: string }): boolean {
+  return task.status === "deferred" && Boolean(task.needs_verification_from);
+}
+
+/** Whether every one of these runtimes is covered by the viewer's verification now. */
+export function isVerifiedFor(
+  data: RunVerification | undefined,
+  runtimeIds: readonly string[],
+  now: number,
+): boolean {
+  return runtimeIds.every((id) => {
+    const machine = data?.machines.find((m) => m.runtime_id === id);
+    // A machine that stopped asking for it needs none.
+    return !machine || (machine.verified_until !== null && Date.parse(machine.verified_until) > now);
+  });
+}

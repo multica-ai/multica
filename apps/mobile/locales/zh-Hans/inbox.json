@@ -93,6 +93,8 @@
     "question_follow_up": "待跟进",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
+    "run_verification_required": "需要两步验证",
+    "run_verification_expired": "运行已取消：未及时验证",
     "app_action_result": "应用操作结果",
     "issue_snoozed": "延后提醒"
   },

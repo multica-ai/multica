@@ -41,8 +41,7 @@ import (
 //     workspaces and removes the remaining personal data.
 
 const (
-	accountDeletionCodeTTL      = 10 * time.Minute
-	accountDeletionCodeInterval = 60 * time.Second
+	accountDeletionCodeTTL = 10 * time.Minute
 	// accountDeletionPlanAttempts bounds how often a deletion re-runs its
 	// checks because its workspaces changed under it.
 	accountDeletionPlanAttempts = 3
@@ -351,32 +350,8 @@ func (h *Handler) SendAccountDeletionCode(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
-		Email: email, Purpose: auth.VerificationPurposeAccountDeletion,
-	})
-	if err == nil && time.Since(latest.CreatedAt.Time) < accountDeletionCodeInterval {
-		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
-		return
-	}
-
-	code, err := generateCode()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate code")
-		return
-	}
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
-		Email: email, Purpose: auth.VerificationPurposeAccountDeletion,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
-		return
-	}
-	if _, err := h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
-		Email:     email,
-		CodeHash:  auth.HashVerificationCodeFor(auth.VerificationPurposeAccountDeletion, email, code),
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(accountDeletionCodeTTL), Valid: true},
-		Purpose:   auth.VerificationPurposeAccountDeletion,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
+	code, ok := h.issueVerificationCode(w, r, auth.VerificationPurposeAccountDeletion, email, accountDeletionCodeTTL)
+	if !ok {
 		return
 	}
 
@@ -638,7 +613,7 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	for _, inv := range invitations {
-		rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+		rows, err := qtx.DeletePendingInvitation(ctx, inv.ID)
 		if err != nil {
 			return out, err
 		}
@@ -721,6 +696,10 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		}
 	}
 
+	// Before the codes, the order storeVerificationCode locks them in.
+	if err := qtx.DeleteVerificationCodeSendsByEmail(ctx, verificationCodeLimitEmail(email)); err != nil {
+		return out, err
+	}
 	used, err := qtx.MarkVerificationCodeUsed(ctx, codeID)
 	if err != nil {
 		return out, err
@@ -750,6 +729,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	if _, err := twofactor.Remove(ctx, qtx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteTwoFactorRunDataForUser(ctx, userID); err != nil {
 		return out, err
 	}
 	rawReport, err := json.Marshal(report)
@@ -865,7 +847,7 @@ func (h *Handler) closeWorkspaceToJoins(ctx context.Context, qtx *db.Queries, ws
 	}
 	var revoked []revokedInvitation
 	for _, inv := range into {
-		rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+		rows, err := qtx.DeletePendingInvitation(ctx, inv.ID)
 		if err != nil {
 			return 0, nil, err
 		}

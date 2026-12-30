@@ -117,7 +117,19 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Atribua uma tarefa](https://multica.ai/docs/pt-BR/assigning-issues) →** Escolha um agente como responsável do mesmo jeito que escolheria um colega — ele toca o trabalho a partir daí.
 - **[Automações](https://multica.ai/docs/pt-BR/autopilots) →** Rode dailies, auditorias e relatórios via cron — sem precisar lembrar ninguém.
 - **[Chat](https://multica.ai/docs/pt-BR/chat) →** Faça uma pergunta ao seu espaço de trabalho ou inicie uma ação sem precisar abrir uma tarefa.
-- **[Projetos](https://multica.ai/docs/pt-BR/projects) →** Agrupe o trabalho e anexe os repositórios e documentos que os agentes precisam como contexto.
+
+## Dê aos seus agentes um objetivo, não uma lista de tarefas.
+
+*Diga o que você quer e onde parar. Seu Lead Agent planeja o resto.*
+
+<p align="center">
+  <img src="docs/assets/readme/projects.webp" alt="Um projeto no Multica: à esquerda, a conversa particular com o Lead Agent, que dividiu um objetivo em duas tarefas e pede uma decisão; à direita, as tarefas compartilhadas do projeto" width="100%">
+</p>
+
+- **[Projetos](https://multica.ai/docs/pt-BR/projects) →** Seu Lead Agent divide o objetivo em tarefas, distribui entre agentes especializados e squads, acompanha o andamento e só volta quando precisa de uma decisão ou do seu aceite. Tarefas que não dependem umas das outras avançam em paralelo.
+- **[Conversa privada, trabalho compartilhado](https://multica.ai/docs/pt-BR/projects#private-chat-and-shared-boundaries) →** A equipe compartilha a visão geral, as tarefas e os recursos. Cada membro escolhe o próprio Lead Agent e conversa com ele em particular.
+- **Contexto que fica no projeto →** Objetivos, restrições e repositórios ficam no projeto, e cada trabalho é uma tarefa real que você pode abrir e conferir.
+- **[Seu primeiro projeto](https://multica.ai/docs/pt-BR/first-project-tutorial) →** Leve um app de exemplo de um objetivo em uma frase a um recurso que você mesmo conferiu.
 
 ## Fique por dentro.
 
@@ -259,6 +271,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 | Eu quero… | Comece por aqui |
 | --- | --- |
 | Colocar um agente para trabalhar hoje | [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial) |
+| Entregar um objetivo em vez de tarefas | [Projetos](https://multica.ai/docs/pt-BR/projects) · [Tutorial do primeiro projeto](https://multica.ai/docs/pt-BR/first-project-tutorial) |
 | Entender como as peças se encaixam | [Conceitos centrais](https://multica.ai/docs/pt-BR/concepts) · [Como o Multica funciona](https://multica.ai/docs/pt-BR/how-multica-works) |
 | Compartilhar agentes com a equipe | [Pool de agentes da equipe](https://multica.ai/docs/pt-BR/team-agent-pool) · [Membros e funções](https://multica.ai/docs/pt-BR/members-roles) · [Squads](https://multica.ai/docs/pt-BR/squads) |
 | Criar e configurar agentes | [Agentes](https://multica.ai/docs/pt-BR/agents) · [Criar um agente](https://multica.ai/docs/pt-BR/agents-create) · [Skills](https://multica.ai/docs/pt-BR/skills) |

@@ -850,6 +850,8 @@
       "runtime_recovery": "デーモンが再起動しました",
       "runtime_access_revoked": "ランタイムへのアクセスが取り消されました",
       "project_access_revoked": "プロジェクトへのアクセス権を失いました",
+      "verification_expired": "時間内に認証されませんでした",
+      "verification_unattributed": "この実行を認証できる人がいません",
       "timeout": "実行がタイムアウトしました",
       "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
       "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",
@@ -887,6 +889,29 @@
       "manual": "ユーザーがキャンセルしました",
       "user_cancelled": "ユーザーがキャンセルしました"
     }
+  },
+  "held_runs": {
+    "notice_other": "{{count}} 件の実行があなたの認証を待っています",
+    "title": "2 段階認証待ちの実行",
+    "review": "確認",
+    "dismiss": "閉じる",
+    "verify_and_start": "認証して開始",
+    "start_other": "{{count}} 件の実行を開始",
+    "expiry": "24 時間以内に開始されなかった実行はキャンセルされます。",
+    "chat": "チャット",
+    "doc": "ドキュメント",
+    "autopilot": "オートパイロット",
+    "untitled": "実行",
+    "cancel_run": "実行をキャンセル",
+    "cancel_failed": "実行をキャンセルできませんでした",
+    "start_failed": "実行を開始できませんでした",
+    "empty": "待機中の実行はもうありません。",
+    "load_failed": "実行を読み込めませんでした。",
+    "retry": "再試行",
+    "close": "閉じる",
+    "waiting": "2 段階認証待ち",
+    "waiting_for": "{{name}} の認証待ち",
+    "verify": "認証"
   },
   "last_active": {
     "today": "今日",

@@ -577,7 +577,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單）。在 Multica Cloud 上，把專案改為私有或新增成員需要 Business 或 Scale 套餐 |
+| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（設定你的 Lead Agent）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--lead-agent`（設定或切換）、`--clear-lead-agent`、`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單）。在 Multica Cloud 上，把專案改為私有或新增成員需要 Business 或 Scale 套餐 |
 | | `list` | 列出和篩選專案 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次讀取專案詳情、進度、資源、執行中 AI 代理和近期活動 | `--output`（預設 `json`，可選 `table`） |
 | | `progress <id>` | 檢視專案進度、每週趨勢、完成預測與分組分佈 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -587,6 +587,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `resource list/add/update/remove` | 管理專案附加資源 | `--type`、`--url`、`--default-branch-hint`、`--ref`、`--sparse-paths`（`github_repo`）、`--clear-sparse-paths`（`update`，`github_repo`）、`--local-path`、`--daemon-id`、`--execution-mode`（本地目錄的 `in_place` / `worktree`） |
 | | `member list/add/remove` | 檢視、新增或移除私有專案的成員。只有名單裡的 `owner`/`admin` 和專案的存取管理者能新增或移除；AI 代理不能修改存取權限 | `add <project-id> <member>...`、`remove <project-id> <member>`；成員可以是名稱、信箱或使用者 ID |
 | | `workflow get/set <project-id>` | 檢視專案當前生效的工作流，或切換工作流 | `set <project-id> <workflow\|default>`：`--map old=new`（可重複），`--dry-run` 列印狀態遷移計劃；切換不會重新分配任務，也不會啟動執行。僅管理員和專案負責人可操作 |
+| | `checkin get/run/set/silent` | 檢視、立即執行或設定你自己的 Lead Agent 巡檢；`get` 和 `run` 僅限真人使用 | `set <project-id>`：`--enabled` / `--disabled`、`--every`（`30m`、`1h`、`4h`、`1d`）、`--quiet-hours HH:MM-HH:MM` / `--no-quiet-hours`、`--timezone`；`silent`：結束一次巡檢而不發訊息，`--note`（必填） |
 | `workflow` | `list/get/create/update/delete` | 管理工作流；`get` 等命令接受 ID、ID 字首、完整名稱或 `default`。工作流宣告的狀態屬於工作區狀態目錄，用 `issue-status` 修改 | `create` / `update`：`--name`、`--description`、`--steps-file`（步驟的 JSON 陣列，整體替換）；`update`：`--map old=new`（可重複）、`--dry-run`。編輯和刪除僅限工作流所有者和工作區管理員；仍被專案使用的工作流不能刪除 |
 | | `handoff set <workflow> <status-key>` | 更新步驟的處理人、說明或流轉方式。指定 `--next` 或 `--back` 時，若未加 `--route-by-instructions`，會恢復固定路徑 | `--handler`（`none`、`project_lead`、`creator`，或成員/ AI 代理/小隊的名稱或 UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（僅限 AI 代理和小隊，清除兩條固定路徑，由處理人依說明選擇下一步）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | 管理工作區狀態目錄，即所有工作流共用的狀態。修改任務目前狀態請用 `issue status` | `create`：`--name`、`--category`、`--color`、`--key`、`--icon`；`update`：`--name`、`--description`、`--color`、`--icon`（空值恢復為分類預設圖示）、`--position`；`list`：`--include-archived`。變更需要工作區擁有者或管理員權限 |
@@ -613,10 +614,11 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定時和 webhook 觸發器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（預設 UTC）、`--label` |
 | `workspace` | `list/get/create/update/switch` | 管理工作區；`switch` 設定當前 profile 的預設工作區；AI 代理執行時 `list` 只回傳所在工作區 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同類欄位 |
 | | `mcp list/add/update/remove` | 管理工作區的 MCP 服務庫 | 寫操作需要 owner/admin。這裡新增的服務不會分配給任何 agent——用 `multica agent mcp add` 分配給某個 agent。`list` 只列出名稱與 transport；儲存的條目是只寫的，任何角色都讀不回。`--server-config-file` / `--server-config-stdin` 避免 token 進入 shell 歷史 |
-| | `member list/invite <email>` | 檢視成員、發出邀請 | `invite`：`--role`（member 或 admin，預設 member） |
+| | `member list/invitations/invite <email>` | 檢視成員、發出邀請、列出待接受邀請 | `invite`：`--role`（member 或 admin，預設 member） |
 | `repo` | `list/add/remove/checkout` | 管理工作區儲存庫。`checkout <url>` 僅在 AI 代理執行期間可用 | `add` / `remove` 可重複指定 `--url`。單一 URL 的 `add` 還支援 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支援 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
-| `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
+| `skill` | `list/get/create/update/delete` | 管理 skill | `create` / `update`：`--visibility`（`workspace` 或 `members`）、`--visible-to`（使用者 ID，搭配 `--visibility members`）；`get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `import` | 從 URL、本地檔案或資料夾匯入 skill | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，預設 `fail`） |
+| | `refresh <skill-id>` | 從來源重新下載已匯入的 skill 並就地替換，保留 ID 和 AI 代理關聯 | |
 | | `search <query>` | 搜尋 skill | |
 | | `files list/upsert/delete <skill-id>` | 管理 skill 內的檔案 | `list`：`--with-content`；`upsert` / `delete`：`--base-revision`（內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `label list/add/remove <skill-id>` | 管理 skill 上的標籤 | `add` / `remove`：`<label-id>` 可使用完整 UUID 或短字首 |

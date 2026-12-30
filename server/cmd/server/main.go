@@ -1051,6 +1051,11 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
 	}
+	// MUL-12583: cancels runs nobody verified for a day. It does not depend on
+	// the feature switch, so turning that off leaves no run waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(taskSvc.ExpireHeldRuns)); err != nil {
+		slog.Error("scheduler: register held run expiry", "error", err)
+	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)
 	}()

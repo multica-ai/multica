@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/rand"
 	"net"
@@ -1372,6 +1373,12 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 	healed, ok := d.resolvedPaths[provider]
 	d.resolvedPathsMu.RUnlock()
 	if ok && agentExecutablePresent(healed.path) {
+		// The original entry point is gone for good and its verified replacement
+		// is what will launch, so failing to resolve the former is not a reason
+		// to refuse the latter. Any other failure still blocks the launch.
+		if errors.Is(launchOutcome.failure, fs.ErrNotExist) && !agentExecutablePresent(entry.Path) {
+			launchOutcome.failure = nil
+		}
 		entry.Path = healed.path
 		launchOutcome.adopted = healed
 		return entry, healed.version, launchOutcome
@@ -4962,11 +4969,13 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 // with runtimes and account-scoped WS support use a thirty-minute jittered
 // consistency check; daemons talking to older servers retain a five-minute
 // fallback. Bootstrap daemons without runtimes keep the shorter interval needed
-// to discover their first workspace. Account-scoped WS hints trigger an
-// immediate minimal sync, while a WS reconnect also reconciles settings and
-// runtime profiles changed during the connection gap.
+// to discover their first workspace, except that a daemon whose user belongs to
+// no workspace relaxes to five minutes while the WS that announces the first
+// one is connected (see workspaceSyncBaseInterval). Account-scoped WS hints
+// trigger an immediate minimal sync, while a WS reconnect also reconciles
+// settings and runtime profiles changed during the connection gap.
 func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
-	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval()))
+	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval(false)))
 	defer timer.Stop()
 
 	var reconcileCh <-chan struct{}
@@ -4979,8 +4988,8 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	}
 
 	var consecutiveFailures int
-	resetTimer := func() {
-		interval := workspaceSyncBackoff(d.workspaceSyncBaseInterval(), consecutiveFailures)
+	resetTimer := func(settled bool) {
+		interval := workspaceSyncBackoff(d.workspaceSyncBaseInterval(settled), consecutiveFailures)
 		if !timer.Stop() {
 			select {
 			case <-timer.C:
@@ -4995,7 +5004,7 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	// it, runs as a reconcile and the catch-up for the connection gap is not
 	// lost.
 	reconcileOwed := false
-	syncNow := func(reconcile bool) {
+	syncNow := func(reconcile, fromTimer bool) {
 		reconcile = reconcile || reconcileOwed
 		if err := d.syncWorkspacesFromAPI(ctx, reconcile); err != nil {
 			consecutiveFailures++
@@ -5005,7 +5014,7 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			consecutiveFailures = 0
 			reconcileOwed = false
 		}
-		resetTimer()
+		resetTimer(fromTimer && consecutiveFailures == 0)
 	}
 
 	for {
@@ -5019,21 +5028,35 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			// A settings or profile edit made while the websocket was down
 			// produced a hint nobody received. Reconnecting is the daemon's
 			// chance to catch up on it; the sync re-reads what changed.
-			syncNow(true)
+			syncNow(true, false)
 		case <-workspaceChangesCh:
 			// The hint fires for membership changes AND for workspace edits,
 			// including settings. Refresh cached settings for the workspaces
 			// we already track before reconciling the membership set.
 			d.refreshTrackedWorkspaceSettings(ctx)
-			syncNow(false)
+			syncNow(false, false)
 		case <-timer.C:
-			syncNow(false)
+			syncNow(false, true)
 		}
 	}
 }
 
-func (d *Daemon) workspaceSyncBaseInterval() time.Duration {
+// workspaceSyncBaseInterval returns the wait before the next timer sync.
+//
+// settled means the last sync succeeded and was started by the timer. Tracking
+// no workspace after a success means the server listed none, and a connected WS
+// announces the first one, so polling fast adds nothing. A sync started by a
+// hint or a reconnect does not count: the server may answer it from a read
+// replica that has not caught up with the change it announced, so one more
+// short interval has to confirm the empty list.
+//
+// A workspace without runtimes keeps the short interval: it is waiting for a
+// registration retry, which no hint announces.
+func (d *Daemon) workspaceSyncBaseInterval(settled bool) time.Duration {
 	if len(d.allRuntimeIDs()) == 0 {
+		if settled && d.trackedWorkspaceCount() == 0 && d.wsRPC.connected() && !d.client.usesLegacyWorkspaceEndpoint() {
+			return DefaultWorkspaceLegacySyncInterval
+		}
 		return DefaultWorkspaceBootstrapSyncInterval
 	}
 	if d.client.usesLegacyWorkspaceEndpoint() {
@@ -7002,9 +7025,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// fires only after execenv.Prepare/Reuse has put env.WorkDir on disk,
 	// so consumers that read status==running can resolve the workdir path
 	// without racing the daemon's os.MkdirAll.
-	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
-	if abort {
-		terminalSummaryPhase = "cancelled"
+	localRelease, abortPhase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
+	if abortPhase != "" {
+		terminalSummaryPhase = abortPhase
 		return
 	}
 	if localRelease != nil {
@@ -7369,14 +7392,13 @@ func withoutWorktreePreserved(err error) error {
 
 // acquireLocalDirectoryLockIfNeeded inspects the task's project resources for
 // a local_directory pinned to this daemon, validates the path, and takes the
-// path mutex. Returns a release callback (nil when no local_directory
-// resource applies) and abort=true when the caller must bail without
-// starting the task (the helper has already reported the failure to the
-// server).
+// path mutex. A non-empty abortPhase tells the caller to stop before
+// starting the runner and record that phase in recent tasks. Otherwise
+// the caller must defer release if a lock was acquired.
 //
-// The helper covers four distinct failure modes:
+// The helper covers four cases:
 //
-//  1. The project_resource JSON is structurally broken — fail the task fast.
+//  1. The resource is invalid or its execution mode is unsupported — fail fast.
 //  2. The path fails validation (missing, not a directory, no R/W, system
 //     blacklist) — fail the task fast with a user-facing reason; a missing
 //     directory gets its own local_directory_missing reason.
@@ -7384,11 +7406,11 @@ func withoutWorktreePreserved(err error) error {
 //     so the row flips to waiting_local_directory while we block on the
 //     lock, returning execution capacity during the wait. Reacquire capacity
 //     before returning the path release callback.
-//  4. The blocking wait is cancelled (daemon shutdown, server-side cancel)
-//     — fail the task with the ctx error.
-func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abort bool) {
+//  4. The wait is interrupted — keep the local cancellation summary even
+//     when shutdown requires a recovery report to the server.
+func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abortPhase string) {
 	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
-		return nil, false
+		return nil, ""
 	}
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
@@ -7401,10 +7423,10 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory resolve error", "error", failErr)
 		}
-		return nil, true
+		return nil, "failed"
 	}
 	if assignment == nil {
-		return nil, false
+		return nil, ""
 	}
 	taskLog = taskLog.With("local_directory", assignment.AbsPath)
 	// Check the mode before the path: a mode this daemon can't honour is a
@@ -7420,7 +7442,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory mode check", "error", failErr)
 		}
-		return nil, true
+		return nil, "failed"
 	}
 	reportInvalidPath := func(err error) {
 		taskLog.Error("local_directory: path validation failed", "error", err)
@@ -7439,7 +7461,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	}
 	if err := validateLocalPath(assignment.AbsPath); err != nil {
 		reportInvalidPath(err)
-		return nil, true
+		return nil, "failed"
 	}
 
 	// Worktree mode is the whole point of not serialising: each task gets its
@@ -7450,7 +7472,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// registrations into the user's repo.
 	if assignment.UsesWorktree() {
 		taskLog.Info("local_directory: worktree mode, skipping path mutex")
-		return nil, false
+		return nil, ""
 	}
 
 	// A conversation is not a second writer. Everything above still applied —
@@ -7462,7 +7484,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// slot.
 	if localDirectoryLockExempt(task) {
 		taskLog.Info("local_directory: chat task, skipping path mutex")
-		return nil, false
+		return nil, ""
 	}
 
 	// While the lock is contended the daemon would otherwise sit blocked on
@@ -7581,14 +7603,16 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			select {
 			case <-cancelledByPoll:
 				taskLog.Info("local_directory: wait aborted by server-side terminal state")
-				return nil, true
+				return nil, "cancelled"
 			default:
 			}
 		}
 		taskLog.Error("local_directory: lock acquire failed", "error", err)
+		abortPhase = "failed"
 		failureReason := "local_directory_error"
 		errorMessage := fmt.Sprintf("local_directory wait cancelled: %s", err.Error())
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			abortPhase = "cancelled"
 			failureReason = "cancelled"
 			if errors.Is(ctx.Err(), context.Canceled) {
 				// Shutdown can stop the wait poller before it observes a user
@@ -7597,7 +7621,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 				defer finalCancel()
 				if status, statusErr := d.client.GetTaskStatus(finalCtx, task.ID); shouldInterruptAgent(status, statusErr) {
 					taskLog.Info("local_directory: wait aborted by server-side terminal state", "status", status, "error", statusErr)
-					return nil, true
+					return nil, "cancelled"
 				}
 				failureReason = taskfailure.ReasonRuntimeRecovery.String()
 				errorMessage = "daemon shut down while task was waiting for its local directory lock"
@@ -7611,7 +7635,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory lock cancel", "error", failErr)
 		}
-		return nil, true
+		return nil, abortPhase
 	}
 	// The linked directory can move while this task is queued. Check again
 	// before execution setup creates context files at the old path.
@@ -7619,11 +7643,11 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		if err := validateLocalPath(assignment.AbsPath); err != nil {
 			release()
 			reportInvalidPath(err)
-			return nil, true
+			return nil, "failed"
 		}
 	}
 	taskLog.Info("local_directory: lock acquired")
-	return release, false
+	return release, ""
 }
 
 // reportTaskResult writes the final task disposition back to the server.
@@ -9945,6 +9969,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			if pluginHookHandler != nil {
 				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
+			}
+			if provider == "claude" {
+				agentMcpConfig = normalizeClaudeMcpTransports(agentMcpConfig)
 			}
 			effectiveMcpConfig = agentMcpConfig
 			if provider == "claude" && task.Agent.AppsOverlayMerged &&

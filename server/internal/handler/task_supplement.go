@@ -274,6 +274,16 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			kept = append(kept, trigger)
 			continue
 		}
+		// On a machine that asks for two-step verification only the author's
+		// own verified session adds to a running turn; the rest waits as a run.
+		var author pgtype.UUID
+		if actorType == "member" {
+			author = comment.AuthorID
+		}
+		if !h.TaskService.MayReachTask(ctx, author, taskID) {
+			kept = append(kept, trigger)
+			continue
+		}
 		// The comment is its own request id: it binds to a turn at most once.
 		var leaderSquadID pgtype.UUID
 		if trigger.Squad != nil {
@@ -409,6 +419,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check additional-message support")
+		return
+	}
+	if !h.requireMachineGrant(w, r, task.RuntimeID) {
 		return
 	}
 

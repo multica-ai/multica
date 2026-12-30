@@ -18,7 +18,6 @@ func TestTraePromptResourceAccess(t *testing.T) {
 		{"missing data", prompt + ")", ReasonAgentProviderServerError},
 		{"malformed data", prompt + ", data=" + denial + ")", ReasonAgentProviderServerError},
 		{"unrelated field", prompt + `, data={"input":"` + denial + `"})`, ReasonAgentProviderServerError},
-		{"other method", `traecli session/load failed: session/load: Internal error (code=-32603, data={"message":"` + denial + `"})`, ReasonAgentProviderServerError},
 		{"tool output", "Tool output: " + deniedPrompt, ReasonAgentProviderServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -29,6 +28,13 @@ func TestTraePromptResourceAccess(t *testing.T) {
 				t.Errorf("NormalizeDaemonReason = %q, want %q", got, tc.want)
 			}
 		})
+	}
+	const deniedLoad = `traecli session/load failed: session/load: Internal error (code=-32603, data={"message":"` + denial + `"})`
+	if got := Classify(deniedLoad); got != ReasonAgentProviderServerError {
+		t.Errorf("Classify(session/load) = %q, want %q", got, ReasonAgentProviderServerError)
+	}
+	if got := NormalizeDaemonReason(ReasonAgentProviderServerError.String(), deniedLoad); got != ReasonAgentUnknown {
+		t.Errorf("NormalizeDaemonReason(session/load) = %q, want %q", got, ReasonAgentUnknown)
 	}
 	if got := NormalizeDaemonReason(ReasonRuntimeAccessDenied.String(), deniedPrompt); got != ReasonRuntimeAccessDenied {
 		t.Errorf("NormalizeDaemonReason changed the structured reason to %q", got)

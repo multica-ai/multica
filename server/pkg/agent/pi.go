@@ -722,6 +722,32 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
+		var ompSessionPath string
+		ompSessionReported := false
+		var lastOmpProbe time.Time
+		const ompDeltaProbeInterval = 200 * time.Millisecond
+		discoverAndLockOmpSession := func(evtType string) string {
+			if ompSessionPath != "" {
+				return ompSessionPath
+			}
+			// Throttle directory scans across consecutive text deltas while
+			// still checking immediately on lifecycle and tool events.
+			if evtType == "message_update" && !lastOmpProbe.IsZero() && time.Since(lastOmpProbe) < ompDeltaProbeInterval {
+				return ""
+			}
+			lastOmpProbe = time.Now()
+			path, err := findOmpSessionFile(sessionDir)
+			if err != nil {
+				return ""
+			}
+			lock, locked, err := tryLockPiSessionFile(path)
+			if err != nil || !locked {
+				return ""
+			}
+			sessionLock = lock
+			ompSessionPath = path
+			return ompSessionPath
+		}
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -758,6 +784,18 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			turnErrors.observeEvent(evt.Type)
 			cleanup.observe(evt.Type)
 
+			// A fresh OMP run chooses its own transcript path and persists the
+			// file lazily. Lock and report it as soon as the private directory
+			// holds one unambiguous transcript, so an interrupted first run can
+			// resume without a follow-up run racing the still-exiting process.
+			// If the message queue is full, keep the lock and retry on a later
+			// event.
+			if sessionDir != "" && !ompSessionReported {
+				if path := discoverAndLockOmpSession(evt.Type); path != "" && evt.Type != "agent_start" {
+					ompSessionReported = trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: path})
+				}
+			}
+
 			switch evt.Type {
 			case "agent_settled":
 				settled, settledAborted = true, evt.Aborted
@@ -782,9 +820,17 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 				// Report the session path once Pi has accepted it so the daemon
 				// can pin the resume pointer mid-run (PinTaskSession). Fresh
-				// omp runs leave sessionPath empty until discovery on exit, and
-				// rejected resumes exit before emitting agent_start.
-				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionPath})
+				// omp runs report only a transcript that already exists and has
+				// been locked; later events retry if OMP has not persisted it
+				// yet or the message queue was full. Rejected resumes exit
+				// before emitting agent_start.
+				startSessionID := sessionPath
+				if sessionDir != "" {
+					startSessionID = ompSessionPath
+				}
+				if trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: startSessionID}) && sessionDir != "" && startSessionID != "" {
+					ompSessionReported = true
+				}
 
 			case "turn_start":
 				output.Reset()
