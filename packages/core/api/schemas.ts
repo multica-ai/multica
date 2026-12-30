@@ -80,6 +80,8 @@ import type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -105,6 +107,8 @@ import type {
   ListIssuesResponse,
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
+  ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ListLabelsResponse,
   ListWebhookDeliveriesResponse,
   IssueStatusEntry,
@@ -433,6 +437,44 @@ export const EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE: ListGitHubRepositoriesResp
   repositories: [],
   total_count: 0,
   next_page: null,
+};
+
+export const ListVCSConnectionsResponseSchema = z.object({
+  connections: lenientArray(z.object({
+    id: z.string(),
+    workspace_id: z.string(),
+    provider: z.enum(["forgejo", "gitea", "gitlab"]),
+    instance_url: z.string(),
+    account_login: z.string(),
+    webhook_url: z.string().default(""),
+    webhook_path: z.string().default(""),
+    created_at: z.string(),
+    repository_browse_configured: z.boolean().catch(false),
+  }).loose()),
+  available: z.boolean().optional(),
+  configured: z.boolean().catch(false),
+  can_manage: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_LIST_VCS_CONNECTIONS_RESPONSE: ListVCSConnectionsResponse = {
+  connections: [], configured: false, can_manage: false,
+};
+
+export const ListVCSRepositoriesResponseSchema = z.object({
+  repositories: lenientArray(z.object({
+    id: z.number().int().positive(),
+    full_name: z.string(),
+    clone_url: z.string(),
+    description: z.string().nullable().default(null),
+    private: z.boolean(),
+    archived: z.boolean(),
+  }).loose()),
+  next_page: z.number().int().positive().nullable().catch(null),
+  url_mismatch_count: z.number().int().nonnegative().catch(0),
+}).loose();
+
+export const EMPTY_LIST_VCS_REPOSITORIES_RESPONSE: ListVCSRepositoriesResponse = {
+  repositories: [], next_page: null, url_mismatch_count: 0,
 };
 
 export const GitHubPullRequestSchema = z.object({
@@ -5748,6 +5790,39 @@ export const EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE: RedeemTelegramBinding
   workspace_id: "",
   installation_id: "",
   telegram_user_id: "",
+};
+
+export const ChannelBindingPreviewSchema = z.object({
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  workspace_name: z.string().default(""),
+  agent_name: z.string().default(""),
+}).loose();
+
+export const EMPTY_CHANNEL_BINDING_PREVIEW: ChannelBindingPreview = {
+  channel_user_id: "",
+  channel_user_name: "",
+  workspace_name: "",
+  agent_name: "",
+};
+
+const MyChannelBindingSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  workspace_name: z.string().default(""),
+  channel_type: z.string().default(""),
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  agent_name: z.string().default(""),
+  bound_at: z.string().default(""),
+}).loose();
+
+export const ListMyChannelBindingsResponseSchema = z.object({
+  bindings: z.array(MyChannelBindingSchema),
+}).loose();
+
+export const EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE: ListMyChannelBindingsResponse = {
+  bindings: [],
 };
 
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from

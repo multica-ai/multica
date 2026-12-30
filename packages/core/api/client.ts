@@ -273,6 +273,7 @@ import type {
   GitHubConnectResponse,
   GitHubInstallation,
   ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
   ListLarkInstallationsResponse,
@@ -321,6 +322,9 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -590,6 +594,10 @@ import {
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
+  ChannelBindingPreviewSchema,
+  ListMyChannelBindingsResponseSchema,
+  EMPTY_CHANNEL_BINDING_PREVIEW,
+  EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
   EMPTY_BILLING_BALANCE,
   EMPTY_BILLING_TRANSACTIONS_PAGE,
   EMPTY_BILLING_BATCHES_PAGE,
@@ -692,6 +700,10 @@ import {
   EMPTY_GITHUB_CONNECT_RESPONSE,
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
+  ListVCSConnectionsResponseSchema,
+  ListVCSRepositoriesResponseSchema,
+  EMPTY_LIST_VCS_CONNECTIONS_RESPONSE,
+  EMPTY_LIST_VCS_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
@@ -7417,7 +7429,25 @@ export class ApiClient {
 
   // VCS integration (Forgejo / Gitea / GitLab)
   async listVCSConnections(workspaceId: string): Promise<ListVCSConnectionsResponse> {
-    return this.fetch(`/api/workspaces/${workspaceId}/vcs/connections`);
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/vcs/connections`);
+    return parseWithFallback(raw, ListVCSConnectionsResponseSchema, EMPTY_LIST_VCS_CONNECTIONS_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections",
+    });
+  }
+
+  async listVCSConnectionRepositories(
+    workspaceId: string,
+    connectionId: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<ListVCSRepositoriesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/vcs/connections/${connectionId}/repositories?page=${page}`,
+      { signal },
+    );
+    return parseWithFallback(raw, ListVCSRepositoriesResponseSchema, EMPTY_LIST_VCS_REPOSITORIES_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections/:connectionId/repositories",
+    });
   }
 
   async connectVCS(
@@ -8079,5 +8109,33 @@ export class ApiClient {
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
     );
+  }
+
+  // The token travels in the body: a query string would put it in access logs.
+  async previewChannelBinding(
+    platform: ChannelBindingPlatform,
+    token: string,
+  ): Promise<ChannelBindingPreview> {
+    const raw = await this.fetch<unknown>(`/api/channel-binding/preview`, {
+      method: "POST",
+      body: JSON.stringify({ channel_type: platform, token }),
+    });
+    return parseWithFallback(raw, ChannelBindingPreviewSchema, EMPTY_CHANNEL_BINDING_PREVIEW, {
+      endpoint: "POST /api/channel-binding/preview",
+    });
+  }
+
+  async listMyChannelBindings(): Promise<ListMyChannelBindingsResponse> {
+    const raw = await this.fetch<unknown>(`/api/me/channel-bindings`);
+    return parseWithFallback(
+      raw,
+      ListMyChannelBindingsResponseSchema,
+      EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
+      { endpoint: "GET /api/me/channel-bindings" },
+    );
+  }
+
+  async deleteMyChannelBinding(bindingId: string): Promise<void> {
+    await this.fetch(`/api/me/channel-bindings/${bindingId}`, { method: "DELETE" });
   }
 }

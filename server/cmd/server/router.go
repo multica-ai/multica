@@ -1685,6 +1685,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Use(chimw.Recoverer)
 	r.Use(h.PluginSurfaceHostBoundary)
 	r.Use(middleware.ContentSecurityPolicy)
+	r.Use(middleware.SecurityHeaders)
 
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
@@ -2277,8 +2278,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
-					// VCS connect / disconnect / webhook regeneration (admin-only).
+					// VCS management and repository discovery (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
+					r.Get("/vcs/connections/{connectionId}/repositories", h.ListVCSConnectionRepositories)
 					r.Put("/qoder", h.SaveQoderConnection)
 					r.Post("/qoder/check", h.CheckQoderConnection)
 					r.Post("/qoder/environments", h.ListQoderEnvironments)
@@ -2380,6 +2382,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 			})
 		})
+
+		// The caller's own chat-account links. Like two-step verification, the
+		// handlers also refuse personal access tokens.
+		r.With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
+		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
 
 		// Binding redemption ties a chat-platform account to the caller, so only
 		// the person may redeem; an agent run would bind it to its runtime owner.

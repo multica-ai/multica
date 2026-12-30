@@ -88,7 +88,7 @@ By default it pulls the latest stable release images from GHCR. To build the bac
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-If the default package sources are slow or blocked on your network, set any of these in `.env` or the environment before `make selfhost-build`. Unset or empty values use the default:
+If the default package sources are slow or blocked on your network, set any of these for `make selfhost-build`. For a first build, pass them as environment variables, for example `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Do not create a `.env` that holds only these settings: an existing `.env` is reused as is, so the required secrets are not generated and startup fails. Add them to `.env` only once it has been initialized. Unset or empty values use the default:
 
 | Variable | Default | Used for |
 |---|---|---|
@@ -577,6 +577,8 @@ Pin `MULTICA_IMAGE_TAG` in `.env` to an exact version like `v0.2.4` if you want 
 If the selected GHCR tag has not been published yet, fall back to `make selfhost-build` or `docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build`.
 
 > **Upgrading from `v0.3.4` to `v0.3.5+` fails with `refusing to drop legacy daily rollups: ...`?** That's migration `103`'s fail-closed guard: it requires `task_usage_hourly` to be seeded before the legacy daily rollups are dropped. As of MUL-2957 `migrate up` runs that backfill automatically right before applying `103`, so the upgrade completes in a single invocation. If you are still on a pre-MUL-2957 binary or the auto-hook fails, run `backfill_task_usage_hourly` manually first, then re-run the upgrade. Full instructions in [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup).
+
+> **Multica no longer loads inside another site's page after an upgrade?** Its pages can no longer be embedded from another origin by default. To allow a portal you trust, see [Advanced Configuration → Embedding Multica in Another Site](SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
 
 > **Backend restarting with `password authentication failed for user "multica"` after an upgrade or a second `make selfhost`?** Installs first started by an older `make selfhost` or `make selfhost-build` initialized PostgreSQL with the default password instead of the generated `POSTGRES_PASSWORD` in `.env`, so the backend is rejected once the containers are recreated. Set the database password to the value in `.env`; this keeps your data:
 >

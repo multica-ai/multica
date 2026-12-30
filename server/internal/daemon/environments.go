@@ -291,6 +291,14 @@ func (s *environmentService) nudge() {
 	}
 }
 
+// LoadLocalEnvironmentsReadOnly loads live persisted environments without disk writes or goroutines.
+func (d *Daemon) LoadLocalEnvironmentsReadOnly() error {
+	if d == nil || d.environments == nil || d.environments.manager == nil {
+		return nil
+	}
+	return d.environments.manager.LoadReadOnly()
+}
+
 func (s *environmentService) run(ctx context.Context) {
 	if s == nil {
 		return

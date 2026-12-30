@@ -1134,7 +1134,7 @@ func (s *ChatWakeupService) ReauthorizeForAgentSwap(
 				}
 			}
 			if endReason == "" {
-				allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, newAgent.ID, w.RequesterID)
+				allowed, err := memberMayInvokeAgent(ctx, qtx, newAgent, w.RequesterID, newAgent.WorkspaceID)
 				if err != nil {
 					return err
 				}
@@ -1542,19 +1542,19 @@ func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UU
 			}
 			return err
 		}
-		allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, w.AgentID, w.RequesterID)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return errChatWakeupForbidden
-		}
 		agent, err := qtx.GetAgent(ctx, w.AgentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errChatWakeupForbidden
 		}
 		if err != nil {
 			return err
+		}
+		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, w.RequesterID, agent.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errChatWakeupForbidden
 		}
 		if session.ProjectID.Valid {
 			principals := []pgtype.UUID{w.RequesterID, agent.OwnerID}

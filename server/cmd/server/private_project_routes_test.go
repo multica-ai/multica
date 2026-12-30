@@ -131,6 +131,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"pins/{itemId}":                  {why: "the caller's own pin, removed without reading what it names"},
 	"app-requests/{id}":              {why: "an app action request, answered only by the human it was raised for"},
 	"connections/{id}":               {why: "an app or Composio connection"},
+	"channel-bindings/{bindingId}":   {why: "the caller's own chat account link"},
 	"connections/{connectionId}":     {why: "a VCS connection"},
 	"installations/{installationId}": {why: "a chat or VCS integration installation"},
 	"plugins/{installationId}":       {why: "a plugin installation"},

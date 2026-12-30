@@ -57,6 +57,52 @@ describe("daemon requests sent to the website", () => {
   });
 });
 
+describe("security response headers", () => {
+  it("does not name the framework", () => {
+    expect(nextConfig.poweredByHeader).toBe(false);
+  });
+
+  it("covers the pages of this app and leaves proxied paths to their server", async () => {
+    const entries = (await nextConfig.headers?.()) ?? [];
+    expect(entries).toHaveLength(1);
+    const { source, headers } = entries[0]!;
+    expect(Object.fromEntries(headers.map(({ key, value }) => [key, value]))).toEqual({
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
+    });
+
+    // Next anchors a header source and allows a trailing slash.
+    const matches = (pathname: string) => new RegExp(`^${source}(?:/)?$`, "i").test(pathname);
+    for (const page of [
+      "/",
+      "/login",
+      "/acme/issues",
+      "/oauth/authorize",
+      "/auth/callback",
+      "/apiary/issues",
+      "/docs-team/issues",
+      "/mcp/issues",
+    ]) {
+      expect(matches(page), page).toBe(true);
+    }
+    for (const proxied of [
+      "/api",
+      "/api/tasks",
+      "/v1/events",
+      "/ws",
+      "/collab",
+      "/health",
+      "/mcp",
+      "/docs/cli",
+      "/.well-known/openid-configuration",
+    ]) {
+      expect(matches(proxied), proxied).toBe(false);
+    }
+  });
+});
+
 describe("NEXT_SKIP_TYPECHECK", () => {
   it("keeps Next.js build typechecking enabled by default", () => {
     expect(nextConfig.typescript?.ignoreBuildErrors).toBeUndefined();

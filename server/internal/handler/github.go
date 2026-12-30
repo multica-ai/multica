@@ -861,11 +861,11 @@ func (h *Handler) ListGitHubInstallationRepositories(w http.ResponseWriter, r *h
 		writeFeatureDisabled(w, "github_repository_browsing_not_configured", "github repository browsing is not configured")
 		return
 	}
-	page, ok := parseGitHubPageParam(w, r, "page", 1, 1, 100000)
+	page, ok := parseRepositoryPageParam(w, r, "page", 1, 1, 100000)
 	if !ok {
 		return
 	}
-	perPage, ok := parseGitHubPageParam(w, r, "per_page", 100, 1, 100)
+	perPage, ok := parseRepositoryPageParam(w, r, "per_page", 100, 1, 100)
 	if !ok {
 		return
 	}
@@ -884,7 +884,7 @@ func (h *Handler) ListGitHubInstallationRepositories(w http.ResponseWriter, r *h
 	writeJSON(w, http.StatusOK, repositories)
 }
 
-func parseGitHubPageParam(
+func parseRepositoryPageParam(
 	w http.ResponseWriter,
 	r *http.Request,
 	name string,
@@ -2062,7 +2062,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		touched := map[pgtype.UUID]struct{}{}
 		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
-			linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
+			linkedIssueIDs, touched = reconcileAutoLinks(ctx, h.Queries, ws, pr.ID, state, prAutoLinkInput{
 				idents:    idents,
 				permits:   func(id string) bool { return linkPolicy.permits(id, workspaceID) },
 				ambiguous: func(id string) bool { return linkPolicy.ambiguous[id] },
@@ -2126,15 +2126,16 @@ type prAutoLinkInput struct {
 //   - An automatic link for an identifier that turned out to be ambiguous
 //     across bound workspaces is always dropped (see prLinkPolicy).
 //
-// Manual links are never touched here.
-func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID pgtype.UUID, state string, in prAutoLinkInput) ([]string, map[pgtype.UUID]struct{}) {
+// Manual links are never touched here. q and the callbacks in in must share a
+// transaction when the caller holds one.
+func reconcileAutoLinks(ctx context.Context, q *db.Queries, ws db.Workspace, prID pgtype.UUID, state string, in prAutoLinkInput) ([]string, map[pgtype.UUID]struct{}) {
 	touched := map[pgtype.UUID]struct{}{}
 	linked := make([]string, 0)
 	claimed := map[pgtype.UUID]struct{}{}
 	ambiguousIssues := map[pgtype.UUID]struct{}{}
 	prefix := issuePrefixForWorkspace(ws)
 	for _, id := range in.idents {
-		issue, ok := h.lookupIssueByIdentifier(ctx, ws.ID, prefix, id)
+		issue, ok := lookupIssueByIdentifier(ctx, q, ws.ID, prefix, id)
 		if !ok {
 			continue
 		}
@@ -2144,7 +2145,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 			}
 			continue
 		}
-		excluded, err := h.Queries.IsPullRequestExcludedFromIssue(ctx, db.IsPullRequestExcludedFromIssueParams{IssueID: issue.ID, PullRequestID: prID})
+		excluded, err := q.IsPullRequestExcludedFromIssue(ctx, db.IsPullRequestExcludedFromIssueParams{IssueID: issue.ID, PullRequestID: prID})
 		if err != nil {
 			slog.Warn("pr link: exclusion lookup failed", "err", err)
 			continue
@@ -2153,6 +2154,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 			continue
 		}
 		claimed[issue.ID] = struct{}{}
+		//txconn:ignore the caller's callback uses the handle it passed as q
 		rows, err := in.link(issue.ID)
 		if err != nil {
 			slog.Warn("pr link: link failed", "err", err)
@@ -2165,6 +2167,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 	}
 
 	terminal := state == "merged" || state == "closed"
+	//txconn:ignore the caller's callback uses the handle it passed as q
 	current, err := in.listAuto()
 	if err != nil {
 		slog.Warn("pr link: list auto links failed", "err", err)
@@ -2178,6 +2181,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		if terminal && !ambiguous {
 			continue
 		}
+		//txconn:ignore the caller's callback uses the handle it passed as q
 		rows, err := in.unlink(issueID)
 		if err != nil {
 			slog.Warn("pr link: unlink failed", "err", err)
@@ -2374,12 +2378,12 @@ func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
 // lookupIssueByIdentifier looks up an issue in the given workspace by its
 // "PREFIX-NUMBER" identifier. Returns the row + true if the prefix matches
 // the workspace's configured prefix and the number resolves to a real issue.
-func (h *Handler) lookupIssueByIdentifier(ctx context.Context, workspaceID pgtype.UUID, prefix, identifier string) (db.Issue, bool) {
+func lookupIssueByIdentifier(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, prefix, identifier string) (db.Issue, bool) {
 	number, ok := issueNumberForPrefix(identifier, prefix)
 	if !ok {
 		return db.Issue{}, false
 	}
-	issue, err := h.Queries.GetIssueByNumber(ctx, db.GetIssueByNumberParams{
+	issue, err := q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{
 		WorkspaceID: workspaceID,
 		Number:      number,
 	})

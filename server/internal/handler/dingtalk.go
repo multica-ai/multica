@@ -775,6 +775,7 @@ func (h *Handler) RedeemDingTalkBindingToken(w http.ResponseWriter, r *http.Requ
 	h.publish(protocol.EventDingTalkAccountBindingUpdated, uuidToString(redeemed.WorkspaceID), "user", userID, map[string]any{
 		"id": uuidToString(redeemed.InstallationID),
 	})
+	h.notifyChannelAccountLinked(r.Context(), userUUID, redeemed.InstallationID, redeemed.DingTalkUserID)
 	writeJSON(w, http.StatusOK, RedeemDingTalkBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),
