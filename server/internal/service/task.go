@@ -758,15 +758,19 @@ type ActingRun struct {
 // a human are not a match: who answers for them can differ.
 func (s *TaskService) attributionForIssueActor(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actor RunActor) attribution.Result {
 	attr := s.attributionForIssueTask(ctx, issue, triggerCommentID, agentAuthoredSource, actor.UserID)
-	if actor.Run == nil || (attr.UserID.Valid && attr.UserID == actor.Run.OriginatorUserID) {
+	if actor.Run == nil {
 		return attr
 	}
-	return attribution.ClassifyActingRun(attribution.ActingRunFacts{
-		IssueID:     issue.ID,
-		TaskID:      actor.Run.TaskID,
-		Originator:  actor.Run.OriginatorUserID,
-		Accountable: actor.Run.AccountableUserID,
-	})
+	if !attr.UserID.Valid || attr.UserID != actor.Run.OriginatorUserID {
+		attr = attribution.ClassifyActingRun(attribution.ActingRunFacts{
+			IssueID:     issue.ID,
+			TaskID:      actor.Run.TaskID,
+			Originator:  actor.Run.OriginatorUserID,
+			Accountable: actor.Run.AccountableUserID,
+		})
+	}
+	attr.ActingTaskID = actor.Run.TaskID
+	return attr
 }
 
 // ruleOwnerAttribution resolves the rule_owner attribution for an autopilot run

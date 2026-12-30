@@ -2392,6 +2392,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 		})
 
+		// The caller's own chat-account links. Like two-step verification, the
+		// handlers also refuse personal access tokens.
+		r.With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
+		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
+
 		// Binding redemption ties a chat-platform account to the caller, so only
 		// the person may redeem; an agent run would bind it to its runtime owner.
 		//
@@ -3024,6 +3030,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Runtimes
 			r.With(handler.RequireHumanActor).Get("/api/run-verification", h.GetRunVerification)
 			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/run-verification/release", h.ReleaseHeldRuns)
+			r.With(handler.RequireHumanActor).Get("/api/instruction-changes/{id}", h.GetInstructionChange)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/instruction-changes/{id}/confirm", h.ConfirmInstructionChange)
+			r.With(handler.RequireHumanActor).Post("/api/instruction-changes/{id}/reject", h.RejectInstructionChange)
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)

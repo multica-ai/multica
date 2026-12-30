@@ -136,6 +136,7 @@ func issueSlashCmd() slack.SlashCommand {
 		APIAppID:    "A1",
 		TeamID:      "T1",
 		UserID:      "U1",
+		UserName:    "alice",
 		ChannelID:   "C1",
 		ResponseURL: "https://hooks.slack.test/response",
 	}
@@ -228,8 +229,8 @@ func TestSlashHandle_UnboundUserGetsLink(t *testing.T) {
 	if tasks.calls != 0 {
 		t.Fatalf("unbound user must not enqueue a task")
 	}
-	if bind.calls != 1 {
-		t.Fatalf("expected a binding token to be minted, got %d", bind.calls)
+	if bind.calls != 1 || bind.gotName != "alice" {
+		t.Fatalf("expected one binding token minted for alice, got %d for %q", bind.calls, bind.gotName)
 	}
 	if !strings.Contains(*captured, "link your account") || !strings.Contains(*captured, "TOKEN123") {
 		t.Fatalf("reply missing bind link: %q", *captured)

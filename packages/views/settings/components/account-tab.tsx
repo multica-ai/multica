@@ -12,6 +12,7 @@ import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useT } from "../../i18n";
 import { DeleteAccountDialog } from "./delete-account-dialog";
 import { GitIdentitySection } from "./git-identity-section";
+import { LinkedChatAccountsSection } from "./linked-chat-accounts-section";
 import {
   SETTINGS_ANCHOR_ATTR,
   SettingsCard,
@@ -210,6 +211,8 @@ export function AccountTab() {
       </SettingsSection>
 
       <GitIdentitySection />
+
+      <LinkedChatAccountsSection />
 
       <TwoFactorSection />
 

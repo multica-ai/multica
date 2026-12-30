@@ -247,6 +247,23 @@ describe("getInboxNoticeBody", () => {
     });
   });
 
+  it("sends the person to web or desktop for new instructions, which a phone cannot confirm", () => {
+    const notice = item({
+      issue_id: null,
+      type: "instruction_change_requested",
+      title: "Server fallback",
+      body: "Server fallback",
+      details: { change_id: "change-1", agent_id: "agent-1" },
+    });
+
+    expect(getInboxDisplayTitle(notice)).toBe("Confirm new instructions");
+    expect(getInboxNoticeBody(notice)).toContain("on the web or desktop");
+    expect(getInboxNavigationTarget(notice, "acme", "history-1")).toEqual({
+      pathname: "/[workspace]/inbox/[id]",
+      params: { workspace: "acme", id: "inbox-1" },
+    });
+  });
+
   it("keeps the server body when the name is missing, and other notices as they were", () => {
     expect(getInboxNoticeBody(joined(null))).toBe("Server fallback");
     expect(

@@ -25,18 +25,21 @@ export interface InboxAnchorOptions {
 }
 
 /**
- * The timeline entry a notification is about: its comment, or the failed run
- * it reports, which the timeline addresses by task id like a comment.
+ * The timeline entry a notification is about: its comment, or the run it
+ * reports (one that failed, or that waits for the viewer's verification),
+ * which the timeline addresses by task id like a comment.
  */
 function inboxTimelineTarget(item: InboxItem): string | undefined {
   if (item.details?.comment_id) return item.details.comment_id;
-  if (item.type === "task_failed" && item.details?.task_id) return item.details.task_id;
+  if ((item.type === "task_failed" || item.type === "run_verification_required") && item.details?.task_id) {
+    return item.details.task_id;
+  }
   return undefined;
 }
 
 /** Where on its issue a notification points; nothing for one about the issue itself. */
 export interface InboxItemTarget {
-  /** A timeline entry: a comment, or a failed run by its task id. */
+  /** A timeline entry: a comment, or a run by its task id. */
   commentId?: string;
   appRequestId?: string;
 }

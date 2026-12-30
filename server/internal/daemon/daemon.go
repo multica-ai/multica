@@ -9721,6 +9721,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		skills = task.Agent.Skills
 		instructions = task.Agent.Instructions
 	}
+	// One decision for the brief, the per-turn message and the context ledger,
+	// so a run can never get the minimal brief with the full message.
+	minimalBrief := minimalBriefCoversTask(task) && minimalBriefFromRuntimeConfig(task.Agent.RuntimeConfig, taskLog)
+	if minimalBrief {
+		taskLog.Info("runtime brief: minimal (agent runtime_config)", "provider", provider)
+	}
 
 	// Prepare isolated execution environment.
 	// Repos are passed as metadata only — the agent checks them out on demand
@@ -9743,6 +9749,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AgentID:                       task.AgentID,
 		AgentName:                     agentName,
 		AgentInstructions:             instructions,
+		MinimalBrief:                  minimalBrief,
 		AgentSkills:                   convertSkillsForEnv(skills),
 		DisabledRuntimeSkills:         convertDisabledRuntimeSkillsForEnv(task.Agent, task.RuntimeID, provider),
 		ChatSessionID:                 task.ChatSessionID,
@@ -10839,6 +10846,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
 	var promptOptions []PromptOption
+	if minimalBrief {
+		promptOptions = append(promptOptions, WithMinimalBrief())
+	}
 	if localAssignment == nil && env.WorkDir == filepath.Join(env.RootDir, "workdir") && task.PriorWorkDir == "" {
 		if draft := stageQuickCreateRequest(env.WorkDir, task); draft != "" {
 			defer os.Remove(filepath.Join(env.WorkDir, draft))
@@ -11775,7 +11785,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// cancel-ack (or the fail callback on daemon shutdown) carries it.
 	if retiredSessionID == "" {
 		silent, wasSilent := outputObserver.silentFor()
-		if shouldRetireSilentResume(result.Status, task.PriorSessionID, silent, wasSilent) {
+		if shouldRetireSilentResume(provider, result.Status, task.PriorSessionID, silent, wasSilent) {
 			taskLog.Warn("resumed session produced no output before cancellation; retiring it so the next run starts fresh",
 				"session_id", task.PriorSessionID,
 				"silent_for", silent.Round(time.Second).String(),
@@ -11834,7 +11844,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if initialPriorSessionID != "" && initialPriorSessionID != result.SessionID {
 			d.contextLedger().Delete(provider, initialPriorSessionID)
 		}
-		d.contextLedger().Record(provider, result.SessionID, curContextSnap)
+		// A minimal turn leaves these blocks out, so it has nothing to record;
+		// what an earlier full turn recorded for this session stands. The few
+		// minimal-brief turns that fall back to the standard message only cost
+		// a repeat of the blocks on a later full turn.
+		if !minimalBrief {
+			d.contextLedger().Record(provider, result.SessionID, curContextSnap)
+		}
 	} else {
 		// Any failed, cancelled, timed-out, poisoned, compacted, or rollout-missing
 		// turn may have delivered partial context changes or dropped earlier

@@ -395,18 +395,6 @@ func (h *Handler) requireSecondFactor(w http.ResponseWriter, r *http.Request) (d
 	return user, period, proof.Method, true
 }
 
-// requireSecondFactorOnProtected asks for a fresh second factor when any of
-// these runtimes is on a protected machine. It guards settings that decide
-// what later runs do there.
-func (h *Handler) requireSecondFactorOnProtected(w http.ResponseWriter, r *http.Request, runtimeIDs ...pgtype.UUID) bool {
-	protected, ok := h.anyProtectedMachine(w, r, runtimeIDs)
-	if !ok || !protected {
-		return ok
-	}
-	_, _, _, ok = h.requireSecondFactor(w, r)
-	return ok
-}
-
 func (h *Handler) anyProtectedMachine(w http.ResponseWriter, r *http.Request, runtimeIDs []pgtype.UUID) (protected, ok bool) {
 	if len(runtimeIDs) == 0 || !h.runVerificationEnabled(r) {
 		return false, true
@@ -419,13 +407,33 @@ func (h *Handler) anyProtectedMachine(w http.ResponseWriter, r *http.Request, ru
 	return protected, true
 }
 
-// requireSecondFactorForAgentUpdate guards the settings in an agent update that
-// decide what its runs do on the machine it will be on, and moving it onto that
-// machine. It compares with what is stored: older clients send every field.
-func (h *Handler) requireSecondFactorForAgentUpdate(w http.ResponseWriter, r *http.Request, existing db.Agent, targetRuntimeID pgtype.UUID, req UpdateAgentRequest, mcpConfig json.RawMessage, mcpConfigSent bool) bool {
+// verifyAgentUpdate guards an agent update that decides what runs do on a
+// protected machine. Changed settings need a running verification for the
+// machine, as starting a run does. Moving the agent there from another machine
+// needs a fresh second factor. It compares with what is stored: older clients
+// send every field.
+func (h *Handler) verifyAgentUpdate(w http.ResponseWriter, r *http.Request, existing db.Agent, targetRuntimeID pgtype.UUID, req UpdateAgentRequest, mcpConfig json.RawMessage, mcpConfigSent bool) bool {
 	protected, ok := h.anyProtectedMachine(w, r, []pgtype.UUID{targetRuntimeID})
 	if !ok || !protected {
 		return ok
+	}
+	if targetRuntimeID != existing.RuntimeID {
+		to, err := h.Queries.GetMachineForRuntime(r.Context(), targetRuntimeID)
+		var from db.GetMachineForRuntimeRow
+		if err == nil && existing.RuntimeID.Valid {
+			from, err = h.Queries.GetMachineForRuntime(r.Context(), existing.RuntimeID)
+			if isNotFound(err) {
+				err = nil
+			}
+		}
+		if err != nil {
+			h.runVerificationReadFailed(w, r, err)
+			return false
+		}
+		if from != to {
+			_, _, _, ok = h.requireSecondFactor(w, r)
+			return ok
+		}
 	}
 	changed := req.Instructions != nil && *req.Instructions != existing.Instructions
 	if req.RuntimeConfig != nil {
@@ -448,26 +456,7 @@ func (h *Handler) requireSecondFactorForAgentUpdate(w http.ResponseWriter, r *ht
 		}
 		changed = changed || !sameJSON(mcpConfig, stored)
 	}
-	if !changed && targetRuntimeID != existing.RuntimeID {
-		to, err := h.Queries.GetMachineForRuntime(r.Context(), targetRuntimeID)
-		var from db.GetMachineForRuntimeRow
-		if err == nil && existing.RuntimeID.Valid {
-			from, err = h.Queries.GetMachineForRuntime(r.Context(), existing.RuntimeID)
-			if isNotFound(err) {
-				err = nil
-			}
-		}
-		if err != nil {
-			h.runVerificationReadFailed(w, r, err)
-			return false
-		}
-		changed = from != to
-	}
-	if !changed {
-		return true
-	}
-	_, _, _, ok = h.requireSecondFactor(w, r)
-	return ok
+	return !changed || h.requireMachineGrant(w, r, targetRuntimeID)
 }
 
 // sameJSON compares two documents by value. An empty one equals null.
@@ -496,14 +485,20 @@ func (h *Handler) requireSecondFactorForProfile(w http.ResponseWriter, r *http.R
 		h.runVerificationReadFailed(w, r, err)
 		return false
 	}
-	return h.requireSecondFactorOnProtected(w, r, runtimeIDs...)
+	protected, ok := h.anyProtectedMachine(w, r, runtimeIDs)
+	if !ok || !protected {
+		return ok
+	}
+	_, _, _, ok = h.requireSecondFactor(w, r)
+	return ok
 }
 
 // requireMachineGrant admits a person's own action on a machine: anything when
 // the machine is not protected, otherwise a valid verification, or a second
-// factor with this request, which starts one.
-func (h *Handler) requireMachineGrant(w http.ResponseWriter, r *http.Request, runtimeID pgtype.UUID) bool {
-	_, ok := h.machineGrants(w, r, []pgtype.UUID{runtimeID})
+// factor with this request, which starts one. With several runtimes it asks for
+// every protected machine among them.
+func (h *Handler) requireMachineGrant(w http.ResponseWriter, r *http.Request, runtimeIDs ...pgtype.UUID) bool {
+	_, ok := h.machineGrants(w, r, runtimeIDs)
 	return ok
 }
 

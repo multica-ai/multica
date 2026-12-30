@@ -50,7 +50,16 @@ export function useSecondFactor(onProof: (proof: TwoFactorVerification) => Promi
 }
 
 /** The body of a dialog that asks: the question, or what to do before it can be asked. */
-export function SecondFactorFields({ factor, onLeave }: { factor: SecondFactor; onLeave: () => void }) {
+export function SecondFactorFields({
+  factor,
+  onLeave,
+  instruction,
+}: {
+  factor: SecondFactor;
+  onLeave: () => void;
+  /** See `ProofFields`. */
+  instruction?: boolean;
+}) {
   const { t } = useT("auth");
   const paths = useWorkspacePaths();
   switch (factor.state) {
@@ -66,7 +75,7 @@ export function SecondFactorFields({ factor, onLeave }: { factor: SecondFactor; 
         </div>
       );
     case "ready":
-      return <ProofFields entry={factor.entry} />;
+      return <ProofFields entry={factor.entry} instruction={instruction} />;
     default:
       return (
         <div className="flex flex-col items-center gap-3 text-center text-body text-pretty text-muted-foreground">
