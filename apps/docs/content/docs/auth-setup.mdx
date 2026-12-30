@@ -14,7 +14,7 @@ People can also protect their own account with a passkey or an authenticator app
 
 After the user enters an email address, Multica sends a 6-digit verification code (at most one code per 60 seconds per email, and one per hour after 10 codes within 24 hours; signing in with a code starts the count over, and `+tag` variants of an address count together; requesting a new code invalidates earlier unused ones). The code is valid for 10 minutes and allows up to 5 verification attempts; 10 consecutive failed attempts across codes lock verification for that email for 15 minutes. Codes are stored as HMAC-SHA256 digests bound to the email (`MULTICA_VERIFICATION_CODE_SECRET`, or derived from `JWT_SECRET` when unset). Once the code verifies, the browser receives a sign-in cookie.
 
-Email can be delivered through Resend or SMTP. When both are configured, `SMTP_HOST` takes priority.
+Email can be delivered through SMTP, Resend, or the Mailgun HTTP API. Multica selects the first configured provider in this order — `SMTP_HOST`, `RESEND_API_KEY`, then `MAILGUN_API_KEY`. A delivery error does not trigger a switch to another provider.
 
 ### Using Resend
 
@@ -42,6 +42,21 @@ Restart the API service.
 </Steps>
 
 `RESEND_FROM_EMAIL` must belong to a domain already verified in Resend.
+
+### Using Mailgun
+
+Verify a sending domain in [Mailgun](https://www.mailgun.com/) and create an API key with permission to send messages for that domain. Set the following variables and restart the API service.
+
+```dotenv
+MAILGUN_API_KEY=<mailgun-api-key>
+MAILGUN_DOMAIN=mail.example.com
+MAILGUN_FROM_EMAIL=noreply@mail.example.com
+MAILGUN_REGION=us
+```
+
+Both `MAILGUN_API_KEY` and `MAILGUN_DOMAIN` are required. If only one is set and SMTP and Resend are unset, sending returns a configuration error and does not write the code to the log.
+
+Set `MAILGUN_REGION=eu` for a domain hosted in the EU region. The default is `us`. If `MAILGUN_FROM_EMAIL` is empty, the sender defaults to `noreply@<MAILGUN_DOMAIN>`. Leave `SMTP_HOST` and `RESEND_API_KEY` empty to select Mailgun. Delivery uses HTTPS, so no SMTP connection is needed.
 
 ### Using SMTP
 
@@ -77,7 +92,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 The server still starts, but verification codes and invitation links are written to the log; no email is sent. This mode is only suitable for local development. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 
-The startup log states whether the current mode is `Resend API`, `SMTP relay`, or `DEV mode`.
+The startup log states whether the current mode is `Resend API`, `Mailgun API`, `SMTP relay`, or `DEV mode`.
 
 ## Fixed local verification code
 

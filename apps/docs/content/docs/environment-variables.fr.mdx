@@ -95,6 +95,8 @@ Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette
 
 ## E-mail et connexion
 
+Les e-mails peuvent être envoyés via SMTP, Resend ou l’API HTTP de Mailgun. Multica choisit le premier service configuré dans l’ordre `SMTP_HOST`, `RESEND_API_KEY`, puis `MAILGUN_API_KEY`. Un échec d’envoi ne déclenche aucun changement de service.
+
 ### Resend
 
 | Variable | Valeur par défaut | Description |
@@ -102,9 +104,20 @@ Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette
 | `RESEND_API_KEY` | vide | Sa définition active Resend |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | Adresse de l'expéditeur ; doit appartenir à un domaine vérifié |
 
+### Mailgun
+
+`MAILGUN_API_KEY` et `MAILGUN_DOMAIN` sont tous deux obligatoires. Si un seul est défini et que SMTP et Resend ne sont pas configurés, l’envoi renvoie une erreur de configuration et le code n’est pas écrit dans les journaux.
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `MAILGUN_API_KEY` | vide | Active Mailgun si SMTP et Resend ne sont pas configurés |
+| `MAILGUN_DOMAIN` | vide | Domaine d’envoi Mailgun vérifié, obligatoire lorsque Mailgun est sélectionné |
+| `MAILGUN_FROM_EMAIL` | `noreply@<MAILGUN_DOMAIN>` | Adresse de l’expéditeur |
+| `MAILGUN_REGION` | `us` | Région du domaine Mailgun, `us` ou `eu` |
+
 ### SMTP
 
-SMTP est prioritaire sur Resend dès que `SMTP_HOST` n'est pas vide.
+SMTP est prioritaire sur Resend et Mailgun dès que `SMTP_HOST` n’est pas vide.
 
 | Variable | Valeur par défaut | Description |
 |---|---|---|

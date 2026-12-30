@@ -261,7 +261,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 [DEV] Verification code for you@example.com: 123456
 ```
 
-コードを入力して、最初のワークスペースを作成します。Resend または SMTP を設定すると認証コードはメールで送信され、メンバーがコンテナログを読む必要はなくなります。詳しくは[ログインとサインアップ設定](/auth-setup)を参照してください。
+コードを入力して、最初のワークスペースを作成します。SMTP、Resend、または Mailgun を設定すると認証コードはメールで送信され、メンバーがコンテナログを読む必要はなくなります。詳しくは[ログインとサインアップ設定](/auth-setup)を参照してください。
 
 <Callout type="warning">
 セルフホストのデプロイはデフォルトで `APP_ENV=production` を使い、固定の認証コードは有効になりません。公開インスタンスで `MULTICA_DEV_VERIFICATION_CODE` を設定しないでください。
@@ -486,7 +486,7 @@ Helm には独自のアップグレード経路があります。values ファ�
 | 症状 | まず確認すること |
 |---|---|
 | `/readyz` が `ok` を返さない | `docker compose -f docker-compose.selfhost.yml logs backend postgres` を実行する。 |
-| 認証コードが届かない | SMTP または Resend を設定している場合はメールの配信状況を確認します。どちらも未設定の場合のみ、バックエンドのログで `Verification code` を検索します。 |
+| 認証コードが届かない | SMTP、Resend、または Mailgun を設定している場合はメールの配信状況を確認します。メールサービスがすべて未設定の場合のみ、バックエンドのログで `Verification code` を検索します。 |
 | `setup self-host` が server に到達できないと報告する | CLI を実行するコンピュータから `<server-url>/health` にアクセスし、HTTP 200 と `"status":"ok"` を含む JSON が返ることを確認します。[トラブルシューティング](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)を参照してください。 |
 | デーモンが `Agents` を表示しない | AI コーディングツールが `PATH` にありログイン済みであることを確認し、`multica daemon restart` を実行する。 |
 | タスクがキューにとどまり続ける | `multica daemon status` を実行し、デーモンが起動していてワークスペースに接続していることを確認する。 |

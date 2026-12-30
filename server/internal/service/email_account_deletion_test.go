@@ -88,6 +88,8 @@ func TestAccountDeletionEmailsUseTheSenderOverride(t *testing.T) {
 func TestAccountDeletionCodeIsLoggedOnlyWithoutAnEmailBackend(t *testing.T) {
 	t.Setenv("RESEND_API_KEY", "")
 	t.Setenv("SMTP_HOST", "")
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("MAILGUN_DOMAIN", "")
 	svc := NewEmailService()
 	out := captureStdout(t, func() {
 		_ = svc.SendAccountDeletionCode(AccountDeletionCodeEmail{To: "a@example.com", Code: "654321"})

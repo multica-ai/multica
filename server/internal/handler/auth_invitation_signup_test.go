@@ -31,6 +31,8 @@ func restrictSignupHandler(t *testing.T) *Handler {
 	// Keep email delivery local even when the developer has configured a provider.
 	t.Setenv("RESEND_API_KEY", "")
 	t.Setenv("SMTP_HOST", "")
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("MAILGUN_DOMAIN", "")
 	h := *testHandler
 	h.cfg = Config{AllowSignup: false}
 	emailSvc := service.NewEmailService()

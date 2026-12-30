@@ -256,6 +256,8 @@ func TestNewEmailService_FromEmailResolution(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("RESEND_API_KEY", "")
 			t.Setenv("SMTP_HOST", tt.smtpHost)
+			t.Setenv("MAILGUN_API_KEY", "")
+			t.Setenv("MAILGUN_DOMAIN", "")
 			t.Setenv("SMTP_USERNAME", tt.smtpUsername)
 			t.Setenv("SMTP_FROM_EMAIL", tt.smtpFromEmail)
 			t.Setenv("RESEND_FROM_EMAIL", tt.resendFrom)

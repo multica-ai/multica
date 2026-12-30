@@ -95,6 +95,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 ## 郵件與登入
 
+郵件可以透過 SMTP、Resend 或 Mailgun HTTP API 傳送。Multica 依 `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` 的順序選擇第一個已設定的服務。傳送失敗時不會自動切換到其他服務。
+
 ### Resend
 
 | 變數 | 預設值 | 說明 |
@@ -102,9 +104,20 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `RESEND_API_KEY` | 空 | 設定後啟用 Resend |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | 發件地址，必須屬於已驗證網域 |
 
+### Mailgun
+
+`MAILGUN_API_KEY` 和 `MAILGUN_DOMAIN` 必須同時設定。如果只設定其中一項，且未設定 SMTP 和 Resend，傳送時會傳回設定錯誤，不會將驗證碼寫入日誌。
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MAILGUN_API_KEY` | 空 | 未設定 SMTP 和 Resend 時，設定後啟用 Mailgun |
+| `MAILGUN_DOMAIN` | 空 | 已驗證的 Mailgun 發信網域，使用 Mailgun 時必填 |
+| `MAILGUN_FROM_EMAIL` | `noreply@<MAILGUN_DOMAIN>` | 寄件地址 |
+| `MAILGUN_REGION` | `us` | Mailgun 網域所在區域，可選 `us` 或 `eu` |
+
 ### SMTP
 
-只要 `SMTP_HOST` 非空，SMTP 就會優先於 Resend。
+只要 `SMTP_HOST` 非空，SMTP 就會優先於 Resend 和 Mailgun。
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|

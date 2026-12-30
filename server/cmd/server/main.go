@@ -411,8 +411,9 @@ func main() {
 	if os.Getenv("JWT_SECRET") == "" {
 		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is a dev/test environment).", "app_env", os.Getenv("APP_ENV"))
 	}
-	if os.Getenv("RESEND_API_KEY") == "" && strings.TrimSpace(os.Getenv("SMTP_HOST")) == "" {
-		slog.Warn("no email backend configured (RESEND_API_KEY and SMTP_HOST both empty) — verification codes will be printed to the log instead of emailed.")
+	if os.Getenv("RESEND_API_KEY") == "" && strings.TrimSpace(os.Getenv("SMTP_HOST")) == "" &&
+		strings.TrimSpace(os.Getenv("MAILGUN_API_KEY")) == "" && strings.TrimSpace(os.Getenv("MAILGUN_DOMAIN")) == "" {
+		slog.Warn("no email backend configured (SMTP, Resend or Mailgun) — verification codes will be printed to the log instead of emailed.")
 	}
 	if os.Getenv("MULTICA_DEV_VERIFICATION_CODE") != "" {
 		if !auth.IsDevEnv(os.Getenv("APP_ENV")) {

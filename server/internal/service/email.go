@@ -29,6 +29,7 @@ const maxSubjectFieldRunes = 60
 
 type EmailService struct {
 	client          *resend.Client
+	mailgun         *mailgunSender
 	fromEmail       string
 	smtpHost        string
 	smtpPort        string
@@ -246,8 +247,15 @@ func NewEmailService() *EmailService {
 	}
 
 	var client *resend.Client
+	var mailgun *mailgunSender
 	if apiKey != "" {
 		client = resend.NewClient(apiKey)
+	} else if smtpHost == "" {
+		var sender string
+		mailgun, sender = newMailgunSender()
+		if mailgun != nil {
+			from = sender
+		}
 	}
 
 	switch {
@@ -259,12 +267,19 @@ func NewEmailService() *EmailService {
 		fmt.Printf("EmailService: SMTP relay %s:%s (%s) from=%s\n", smtpHost, smtpPort, tlsLabel, from)
 	case client != nil:
 		fmt.Printf("EmailService: Resend API from=%s\n", from)
+	case mailgun != nil:
+		if mailgun.configErr != nil {
+			fmt.Printf("EmailService: Mailgun API configuration error: %v\n", mailgun.configErr)
+		} else {
+			fmt.Printf("EmailService: Mailgun API from=%s\n", from)
+		}
 	default:
 		fmt.Println("EmailService: DEV mode — codes printed to stdout (set MULTICA_DEV_VERIFICATION_CODE in .env for a fixed local code)")
 	}
 
 	return &EmailService{
 		client:          client,
+		mailgun:         mailgun,
 		fromEmail:       from,
 		smtpHost:        smtpHost,
 		smtpPort:        smtpPort,
@@ -362,10 +377,7 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 
 // SendVerificationCode sends a one-time login code. The code is server-generated
 // (6-digit numeric) so no user-controlled text reaches the email body here.
-// Delivery priority: test override → SMTP relay → Resend API → stdout fallback
-// (when no email backend is configured, preserving single-machine self-host
-// log-based first sign-in; production deployments configure SMTP or Resend so
-// this fallback is never reached).
+// Only installations without an email backend print generated codes.
 func (s *EmailService) SendVerificationCode(to, code string) error {
 	s.codeSenderMu.RLock()
 	sender := s.codeSender
@@ -382,21 +394,8 @@ func (s *EmailService) SendVerificationCode(to, code string) error {
 			<p style="color: #666; font-size: 14px;">If you didn't request this code, you can safely ignore this email.</p>
 		</div>`, code)
 
-	if s.smtpHost != "" {
-		return s.sendSMTP(to, "Your Multica verification code", body)
-	}
-	if s.client == nil {
-		fmt.Printf("[DEV] Verification code for %s: %s\n", to, code)
-		return nil
-	}
-	params := &resend.SendEmailRequest{
-		From:    s.fromEmail,
-		To:      []string{to},
-		Subject: "Your Multica verification code",
-		Html:    body,
-	}
-	_, err := s.client.Emails.Send(params)
-	return err
+	return s.deliver(OutboundEmail{To: to, Subject: "Your Multica verification code", HTML: body},
+		fmt.Sprintf("[DEV] Verification code for %s: %s", to, code))
 }
 
 // SendInvitationEmail notifies the invitee that they have been invited to a workspace.
@@ -408,17 +407,28 @@ func (s *EmailService) SendInvitationEmail(to, inviterName, workspaceName, invit
 	}
 	inviteURL := fmt.Sprintf("%s/invite/%s", appURL, invitationID)
 
-	if s.smtpHost != "" {
-		params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
-		return s.sendSMTP(to, params.Subject, params.Html)
-	}
-	if s.client == nil {
-		fmt.Printf("[DEV] Invitation email to %s: %s invited you to %s — %s\n", to, inviterName, workspaceName, inviteURL)
+	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
+	return s.deliver(OutboundEmail{To: to, Subject: params.Subject, HTML: params.Html},
+		fmt.Sprintf("[DEV] Invitation email to %s: %s invited you to %s — %s", to, inviterName, workspaceName, inviteURL))
+}
+
+// Select one provider for all transactional mail. A delivery error must
+// never cause a second send or fall through to the self-host log fallback.
+func (s *EmailService) deliver(msg OutboundEmail, devLine string) error {
+	switch {
+	case s.smtpHost != "":
+		return s.sendSMTP(msg.To, msg.Subject, msg.HTML)
+	case s.client != nil:
+		_, err := s.client.Emails.Send(&resend.SendEmailRequest{
+			From: s.fromEmail, To: []string{msg.To}, Subject: msg.Subject, Html: msg.HTML,
+		})
+		return err
+	case s.mailgun != nil:
+		return s.mailgun.send(s.fromEmail, msg)
+	default:
+		fmt.Println(devLine)
 		return nil
 	}
-	params := buildInvitationParams(s.fromEmail, to, inviterName, workspaceName, inviteURL)
-	_, err := s.client.Emails.Send(params)
-	return err
 }
 
 // buildInvitationParams assembles the email request for an invitation.

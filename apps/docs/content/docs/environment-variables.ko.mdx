@@ -95,6 +95,8 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 
 ## 이메일과 로그인
 
+이메일은 SMTP, Resend 또는 Mailgun HTTP API로 보낼 수 있습니다. Multica는 `SMTP_HOST`, `RESEND_API_KEY`, `MAILGUN_API_KEY` 순서로 처음 설정된 서비스를 선택합니다. 전송 오류가 발생해도 다른 서비스로 자동 전환하지 않습니다.
+
 ### Resend
 
 | 변수 | 기본값 | 설명 |
@@ -102,9 +104,20 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 | `RESEND_API_KEY` | 비어 있음 | 설정하면 Resend 활성화 |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | 발신 주소. 인증된 도메인에 속해야 함 |
 
+### Mailgun
+
+`MAILGUN_API_KEY`와 `MAILGUN_DOMAIN`은 모두 필수입니다. 하나만 설정하고 SMTP와 Resend를 설정하지 않으면 전송 시 설정 오류가 반환되며 인증 코드를 로그에 기록하지 않습니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MAILGUN_API_KEY` | 비어 있음 | SMTP와 Resend가 설정되지 않은 경우 Mailgun 활성화 |
+| `MAILGUN_DOMAIN` | 비어 있음 | 인증된 Mailgun 발신 도메인. Mailgun 사용 시 필수 |
+| `MAILGUN_FROM_EMAIL` | `noreply@<MAILGUN_DOMAIN>` | 발신 주소 |
+| `MAILGUN_REGION` | `us` | Mailgun 도메인 리전. `us` 또는 `eu` |
+
 ### SMTP
 
-`SMTP_HOST`가 비어 있지 않으면 SMTP가 Resend보다 우선합니다.
+`SMTP_HOST`가 비어 있지 않으면 SMTP가 Resend와 Mailgun보다 우선합니다.
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
