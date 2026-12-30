@@ -45,7 +45,6 @@ import { useTabStore, useActiveGroup, type Tab } from "@/stores/tab-store";
 import { openIssueTab, useIssueTabTitle } from "@/stores/issue-tabs";
 import { useTabAttention, useTabAttentionStore } from "@/stores/tab-attention-store";
 import { useTabAttentionSync } from "@/hooks/use-tab-attention-sync";
-import { paths } from "@multica/core/paths";
 import { useT } from "@multica/views/i18n";
 import {
   useTabPresentation,
