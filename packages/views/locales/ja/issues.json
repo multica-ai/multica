@@ -2355,5 +2355,20 @@
     "banner_unavailable": "{{name}} は「{{status}}」で待機中です（ランタイム利用不可）",
     "banner_move_and_start": "Todoに移動して開始",
     "banner_move_to_todo": "Todoに移動"
+  },
+  "run_error": {
+    "view_details": "エラー詳細を表示",
+    "title": "エラー詳細",
+    "action_required_title": "設定の変更が必要",
+    "copy": "コピー",
+    "copied": "コピー済み",
+    "copy_failed": "エラー詳細をコピーできませんでした",
+    "copy_aria": "エラー詳細の全文をコピー",
+    "expand": "すべて表示",
+    "collapse": "折りたたむ",
+    "stderr_hint": "プロセス stderr（{{source}}）を含む — クリックして展開",
+    "stderr_hint_generic": "プロセス stderr を含む — クリックして展開",
+    "stderr_heading": "プロセス stderr（{{source}}）",
+    "stderr_heading_generic": "プロセス stderr"
   }
 }

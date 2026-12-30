@@ -2355,5 +2355,20 @@
     "banner_unavailable": "{{name}} 在 {{status}} 中處於待命狀態（目前無可用執行環境）",
     "banner_move_and_start": "移至待辦並開始",
     "banner_move_to_todo": "移至待辦"
+  },
+  "run_error": {
+    "view_details": "查看技術詳情",
+    "title": "錯誤詳情",
+    "action_required_title": "需要調整設定",
+    "copy": "複製",
+    "copied": "已複製",
+    "copy_failed": "複製錯誤詳情失敗",
+    "copy_aria": "複製完整錯誤詳情",
+    "expand": "展開全文",
+    "collapse": "收起",
+    "stderr_hint": "另有行程日誌（{{source}} stderr），點擊展開查看",
+    "stderr_hint_generic": "另有行程日誌（stderr），點擊展開查看",
+    "stderr_heading": "行程日誌（{{source}} stderr）",
+    "stderr_heading_generic": "行程日誌（stderr）"
   }
 }

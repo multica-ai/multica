@@ -2467,5 +2467,20 @@
     "banner_unavailable": "{{name}} está en pausa en {{status}} (entorno no disponible)",
     "banner_move_and_start": "Mover a Por hacer e iniciar",
     "banner_move_to_todo": "Mover a Por hacer"
+  },
+  "run_error": {
+    "view_details": "Ver detalles del error",
+    "title": "Detalles del error",
+    "action_required_title": "Se requiere configuración",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "copy_failed": "No se pudieron copiar los detalles del error",
+    "copy_aria": "Copiar detalles completos del error",
+    "expand": "Expandir",
+    "collapse": "Contraer",
+    "stderr_hint": "Incluye stderr del proceso ({{source}}) — haz clic para expandir",
+    "stderr_hint_generic": "Incluye stderr del proceso — haz clic para expandir",
+    "stderr_heading": "stderr del proceso ({{source}})",
+    "stderr_heading_generic": "stderr del proceso"
   }
 }

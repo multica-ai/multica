@@ -2467,5 +2467,20 @@
     "banner_unavailable": "{{name}} est en pause dans {{status}} (runtime indisponible)",
     "banner_move_and_start": "Passer à Faire et démarrer",
     "banner_move_to_todo": "Passer à Faire"
+  },
+  "run_error": {
+    "view_details": "Afficher les détails de l'erreur",
+    "title": "Détails de l'erreur",
+    "action_required_title": "Configuration requise",
+    "copy": "Copier",
+    "copied": "Copié",
+    "copy_failed": "Impossible de copier les détails de l'erreur",
+    "copy_aria": "Copier tous les détails de l'erreur",
+    "expand": "Développer",
+    "collapse": "Réduire",
+    "stderr_hint": "Inclut stderr du processus ({{source}}) — cliquer pour développer",
+    "stderr_hint_generic": "Inclut stderr du processus — cliquer pour développer",
+    "stderr_heading": "stderr du processus ({{source}})",
+    "stderr_heading_generic": "stderr du processus"
   }
 }

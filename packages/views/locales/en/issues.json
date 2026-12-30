@@ -2467,5 +2467,20 @@
     "banner_unavailable": "{{name}} is paused in {{status}} (runtime unavailable)",
     "banner_move_and_start": "Move to Todo & start",
     "banner_move_to_todo": "Move to Todo"
+  },
+  "run_error": {
+    "view_details": "View error details",
+    "title": "Error details",
+    "action_required_title": "Configuration required",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copy_failed": "Could not copy error details",
+    "copy_aria": "Copy full error details",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "stderr_hint": "Includes process stderr ({{source}}) — click to expand",
+    "stderr_hint_generic": "Includes process stderr — click to expand",
+    "stderr_heading": "Process stderr ({{source}})",
+    "stderr_heading_generic": "Process stderr"
   }
 }

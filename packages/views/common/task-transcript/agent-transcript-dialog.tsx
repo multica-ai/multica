@@ -441,6 +441,8 @@ export function AgentTranscriptDialog({
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
+  const [copiedDiagnostics, showCopiedDiagnostics] = useCopyFeedback();
+  const redactedTaskError = useMemo(() => (task.error ? redactSecrets(task.error) : ""), [task.error]);
   const [agentInfo, setAgentInfo] = useState<Agent | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<AgentRuntime | null>(null);
   const workdirCopyTarget = useMemo(
@@ -960,6 +962,17 @@ export function AgentTranscriptDialog({
     });
   }, [displayRows, showCopied, getActorName, tIssues]);
 
+  const handleCopyDiagnostics = useCallback(() => {
+    if (!redactedTaskError) return;
+    void copyText(redactedTaskError).then((ok) => {
+      if (!ok) {
+        toast.error(tIssues(($) => $.run_error.copy_failed));
+        return;
+      }
+      showCopiedDiagnostics();
+    });
+  }, [redactedTaskError, showCopiedDiagnostics, tIssues]);
+
   const handlePurge = useCallback(() => {
     setPurging(true);
     api
@@ -1318,13 +1331,16 @@ export function AgentTranscriptDialog({
                     {completedLabel && (
                       <RunDetailRow label={t(($) => $.transcript.details_completed)} value={completedLabel} />
                     )}
-                    {task.error && (
+                    {redactedTaskError && (
                       <>
                         <div className="my-2 h-px bg-border" />
                         <RunDetailRow
                           label={t(($) => $.transcript.details_diagnostics)}
-                          value={task.error}
+                          value={redactedTaskError}
                           mono
+                          onCopy={handleCopyDiagnostics}
+                          copied={copiedDiagnostics}
+                          copyTitle={tIssues(($) => $.run_error.copy_aria)}
                         />
                       </>
                     )}

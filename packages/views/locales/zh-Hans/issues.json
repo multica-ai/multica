@@ -2355,5 +2355,20 @@
     "banner_unavailable": "{{name}} 在 {{status}} 中处于待命状态（当前无可用运行时）",
     "banner_move_and_start": "移至待办并开始",
     "banner_move_to_todo": "移至待办"
+  },
+  "run_error": {
+    "view_details": "查看技术详情",
+    "title": "错误详情",
+    "action_required_title": "需要调整配置",
+    "copy": "复制",
+    "copied": "已复制",
+    "copy_failed": "复制错误详情失败",
+    "copy_aria": "复制完整错误详情",
+    "expand": "展开全文",
+    "collapse": "收起",
+    "stderr_hint": "另有进程日志（{{source}} stderr），点击展开查看",
+    "stderr_hint_generic": "另有进程日志（stderr），点击展开查看",
+    "stderr_heading": "进程日志（{{source}} stderr）",
+    "stderr_heading_generic": "进程日志（stderr）"
   }
 }

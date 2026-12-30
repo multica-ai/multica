@@ -1422,6 +1422,30 @@ describe("AgentTranscriptDialog — reason vs raw diagnostics", () => {
     expect(screen.getByText(rawError)).toBeInTheDocument();
   });
 
+  it("redacts secrets in Technical details and copies the redacted diagnostics on click", async () => {
+    renderDialog(items, {
+      task: {
+        ...baseTask,
+        status: "failed",
+        error: "Upstream rejected token sk-ant-api03-secret1234567890abcdef",
+        failure_reason: "agent_error.unknown",
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Run details" }));
+
+    const row = screen.getByText("Technical details").closest("button");
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("Upstream rejected token");
+    expect(row?.textContent).not.toContain("sk-ant-api03-secret1234567890abcdef");
+
+    await userEvent.click(row as HTMLElement);
+    expect(copyTextMock).toHaveBeenCalledTimes(1);
+    const copied = copyTextMock.mock.calls[0]![0] as string;
+    expect(copied).toContain("Upstream rejected token");
+    expect(copied).not.toContain("sk-ant-api03-secret1234567890abcdef");
+  });
+
   it("shows no diagnostics section for a run that persisted no error", async () => {
     renderDialog(items, {
       task: { ...baseTask, status: "completed", error: null },

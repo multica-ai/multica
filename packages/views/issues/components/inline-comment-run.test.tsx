@@ -518,6 +518,30 @@ describe("InlineCommentRun", () => {
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 
+  it("renders RunErrorCard for failed runs: preview for generic failures and collapsed bar for known reasons", () => {
+    const { rerender } = setup(task({
+      id: "task-generic-fail",
+      status: "failed",
+      failure_reason: "agent_error.process_failure",
+      error: "codex exited with status 1: unexpected EOF; codex stderr: panic: runtime error",
+      completed_at: "2026-09-07T00:00:06Z",
+    }));
+    const previewCard = document.querySelector("[data-run-raw-error]");
+    expect(previewCard).toHaveAttribute("data-run-error-state", "preview");
+    expect(previewCard).toHaveTextContent("codex exited with status 1: unexpected EOF");
+
+    rerender(task({
+      id: "task-known-timeout",
+      status: "failed",
+      failure_reason: "codex_semantic_inactivity",
+      error: "codex stopped making progress; codex stderr: WARN deprecated",
+      completed_at: "2026-09-07T00:00:06Z",
+    }));
+    const collapsedCard = document.querySelector("[data-run-raw-error]");
+    expect(collapsedCard).toHaveAttribute("data-run-error-state", "collapsed");
+    expect(screen.getByRole("button", { name: "View error details" })).toBeInTheDocument();
+  });
+
   it("offers retry beside a reply only when that reply is the run's failure notice", () => {
     const client = new QueryClient();
     const failed = task({ status: "failed", failure_reason: "timeout", error: "run timed out" });

@@ -2697,5 +2697,20 @@
     "banner_unavailable": "{{name}} на паузе в «{{status}}» (среда недоступна)",
     "banner_move_and_start": "В «К выполнению» и запустить",
     "banner_move_to_todo": "В «К выполнению»"
+  },
+  "run_error": {
+    "view_details": "Показать детали ошибки",
+    "title": "Детали ошибки",
+    "action_required_title": "Требуется настройка",
+    "copy": "Копировать",
+    "copied": "Скопировано",
+    "copy_failed": "Не удалось скопировать детали ошибки",
+    "copy_aria": "Скопировать полные детали ошибки",
+    "expand": "Развернуть",
+    "collapse": "Свернуть",
+    "stderr_hint": "Содержит stderr процесса ({{source}}) — нажмите, чтобы развернуть",
+    "stderr_hint_generic": "Содержит stderr процесса — нажмите, чтобы развернуть",
+    "stderr_heading": "stderr процесса ({{source}})",
+    "stderr_heading_generic": "stderr процесса"
   }
 }

@@ -2355,5 +2355,20 @@
     "banner_unavailable": "{{name}}이(가) {{status}}에서 대기 중입니다 (런타임 사용 불가)",
     "banner_move_and_start": "할 일로 이동 후 시작",
     "banner_move_to_todo": "할 일로 이동"
+  },
+  "run_error": {
+    "view_details": "오류 상세 보기",
+    "title": "오류 상세",
+    "action_required_title": "설정 변경 필요",
+    "copy": "복사",
+    "copied": "복사됨",
+    "copy_failed": "오류 상세를 복사하지 못했습니다",
+    "copy_aria": "전체 오류 상세 복사",
+    "expand": "펼치기",
+    "collapse": "접기",
+    "stderr_hint": "프로세스 stderr({{source}}) 포함 — 클릭하여 펼치기",
+    "stderr_hint_generic": "프로세스 stderr 포함 — 클릭하여 펼치기",
+    "stderr_heading": "프로세스 stderr({{source}})",
+    "stderr_heading_generic": "프로세스 stderr"
   }
 }
