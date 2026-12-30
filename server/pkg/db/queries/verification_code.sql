@@ -94,21 +94,21 @@ WHERE email = $1;
 
 -- name: DeleteStaleVerificationCodeSends :execrows
 -- Deletes one bounded batch of rows that no longer limit anything, oldest
--- window first. Run by the scheduler, never by a request: it reads across
--- every address. idx_verification_code_send_window_started_at keeps it to the
--- windows that are over; a row a request holds is left for the next batch.
+-- window first. Run by the scheduler, never by a request: it looks across
+-- every address. idx_verification_code_send_window_started_at finds the
+-- windows that are over, and the rows found are deleted by ctid, so neither
+-- step reads the rows still in use. A row a request holds is left for the next
+-- batch.
 DELETE FROM verification_code_send AS s
-USING (
-    SELECT stale.email, stale.purpose
+WHERE s.ctid = ANY(ARRAY(
+    SELECT stale.ctid
     FROM verification_code_send AS stale
     WHERE stale.window_started_at <= now() - interval '24 hours'
       AND stale.next_send_at <= now()
     ORDER BY stale.window_started_at
     LIMIT sqlc.arg(batch_size)
     FOR UPDATE SKIP LOCKED
-) AS doomed
-WHERE s.email = doomed.email
-  AND s.purpose = doomed.purpose;
+));
 
 -- name: DeleteVerificationCodesByEmail :exec
 -- Every purpose: used when the account behind the email is deleted.
@@ -124,6 +124,10 @@ SELECT * FROM verification_code_lockout
 WHERE email = $1;
 
 -- name: RecordVerificationCodeFailure :one
+-- Counts one more failure for the address. The count starts over at 1 once a
+-- lock has ended, and once failures that never led to a lock are 24 hours old.
+-- It decides that from the row itself, so the result is the same whether or not
+-- DeleteExpiredVerificationCodeLockouts has removed the old row yet.
 INSERT INTO verification_code_lockout (email, consecutive_failures, locked_until, updated_at)
 VALUES (
     sqlc.arg(email),
@@ -134,11 +138,13 @@ VALUES (
 ON CONFLICT (email) DO UPDATE SET
     consecutive_failures = CASE
         WHEN verification_code_lockout.locked_until IS NOT NULL AND verification_code_lockout.locked_until <= now() THEN 1
+        WHEN verification_code_lockout.locked_until IS NULL AND verification_code_lockout.updated_at < now() - interval '24 hours' THEN 1
         ELSE verification_code_lockout.consecutive_failures + 1
     END,
     locked_until = CASE
         WHEN (CASE
             WHEN verification_code_lockout.locked_until IS NOT NULL AND verification_code_lockout.locked_until <= now() THEN 1
+            WHEN verification_code_lockout.locked_until IS NULL AND verification_code_lockout.updated_at < now() - interval '24 hours' THEN 1
             ELSE verification_code_lockout.consecutive_failures + 1
         END) >= sqlc.arg(lockout_threshold)::integer THEN now() + make_interval(secs => sqlc.arg(lockout_seconds)::double precision)
         ELSE NULL
