@@ -423,39 +423,8 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Rate limit: max 1 code per 60 seconds per email
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
-		Email: email, Purpose: auth.VerificationPurposeLogin,
-	})
-	if err == nil && time.Since(latest.CreatedAt.Time) < 60*time.Second {
-		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
-		return
-	}
-
-	code, err := generateCode()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate code")
-		return
-	}
-
-	// Invalidate prior unused codes for this email so only the newest code can
-	// be redeemed.
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
-		Email: email, Purpose: auth.VerificationPurposeLogin,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
-		return
-	}
-
-	codeHash := auth.HashVerificationCode(email, code)
-	_, err = h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
-		Email:     email,
-		CodeHash:  codeHash,
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
-		Purpose:   auth.VerificationPurposeLogin,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
+	code, ok := h.issueVerificationCode(w, r, auth.VerificationPurposeLogin, email, 10*time.Minute)
+	if !ok {
 		return
 	}
 
@@ -465,8 +434,9 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort cleanup of expired codes and stale lockout rows.
+	// Best-effort cleanup of expired codes and stale send and lockout rows.
 	_ = h.Queries.DeleteExpiredVerificationCodes(r.Context())
+	_ = h.Queries.DeleteStaleVerificationCodeSends(r.Context())
 	_ = h.Queries.DeleteExpiredVerificationCodeLockouts(r.Context())
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
@@ -551,9 +521,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "email", email, "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeLogin, email)
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {

@@ -11,6 +11,59 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimVerificationCodeSend = `-- name: ClaimVerificationCodeSend :execrows
+INSERT INTO verification_code_send AS s (email, purpose, window_started_at, sent_count, next_send_at)
+VALUES (
+    $1, $2, now(), 1,
+    now() + make_interval(secs => $3::double precision)
+)
+ON CONFLICT (email, purpose) DO UPDATE SET
+    window_started_at = CASE
+        WHEN s.window_started_at <= now() - interval '24 hours' THEN now()
+        ELSE s.window_started_at
+    END,
+    sent_count = CASE
+        WHEN s.window_started_at <= now() - interval '24 hours' THEN 1
+        ELSE s.sent_count + 1
+    END,
+    next_send_at = now() + make_interval(secs => CASE
+        WHEN s.window_started_at > now() - interval '24 hours'
+            AND s.sent_count + 1 >= $4::integer
+            THEN $5::double precision
+        ELSE $3::double precision
+    END)
+WHERE s.next_send_at <= now()
+`
+
+type ClaimVerificationCodeSendParams struct {
+	Email               string  `json:"email"`
+	Purpose             string  `json:"purpose"`
+	MinIntervalSeconds  float64 `json:"min_interval_seconds"`
+	DailyLimit          int32   `json:"daily_limit"`
+	SlowIntervalSeconds float64 `json:"slow_interval_seconds"`
+}
+
+// Claims the right to email one code to an address for one purpose. 0 rows
+// means the next code is not due yet. Either way the row stays locked until the
+// caller's transaction ends.
+//
+// daily_limit codes go out min_interval_seconds apart within 24 hours of the
+// first one. After that they are slow_interval_seconds apart until the 24 hours
+// are over.
+func (q *Queries) ClaimVerificationCodeSend(ctx context.Context, arg ClaimVerificationCodeSendParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimVerificationCodeSend,
+		arg.Email,
+		arg.Purpose,
+		arg.MinIntervalSeconds,
+		arg.DailyLimit,
+		arg.SlowIntervalSeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeVerificationCodeAttempt = `-- name: ConsumeVerificationCodeAttempt :one
 UPDATE verification_code
 SET attempts = attempts + 1
@@ -111,6 +164,44 @@ func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) error {
 	return err
 }
 
+const deleteStaleVerificationCodeSends = `-- name: DeleteStaleVerificationCodeSends :exec
+DELETE FROM verification_code_send
+WHERE window_started_at <= now() - interval '24 hours'
+  AND next_send_at <= now()
+`
+
+func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteStaleVerificationCodeSends)
+	return err
+}
+
+const deleteVerificationCodeSend = `-- name: DeleteVerificationCodeSend :exec
+DELETE FROM verification_code_send
+WHERE email = $1
+  AND purpose = $2
+`
+
+type DeleteVerificationCodeSendParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) DeleteVerificationCodeSend(ctx context.Context, arg DeleteVerificationCodeSendParams) error {
+	_, err := q.db.Exec(ctx, deleteVerificationCodeSend, arg.Email, arg.Purpose)
+	return err
+}
+
+const deleteVerificationCodeSendsByEmail = `-- name: DeleteVerificationCodeSendsByEmail :exec
+DELETE FROM verification_code_send
+WHERE email = $1
+`
+
+// Every purpose: used when the account behind the email is deleted.
+func (q *Queries) DeleteVerificationCodeSendsByEmail(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, deleteVerificationCodeSendsByEmail, email)
+	return err
+}
+
 const deleteVerificationCodesByEmail = `-- name: DeleteVerificationCodesByEmail :exec
 DELETE FROM verification_code
 WHERE email = $1
@@ -120,36 +211,6 @@ WHERE email = $1
 func (q *Queries) DeleteVerificationCodesByEmail(ctx context.Context, email string) error {
 	_, err := q.db.Exec(ctx, deleteVerificationCodesByEmail, email)
 	return err
-}
-
-const getLatestCodeByEmail = `-- name: GetLatestCodeByEmail :one
-SELECT id, email, code, expires_at, used, created_at, attempts, code_hash, purpose FROM verification_code
-WHERE email = $1
-  AND purpose = $2
-ORDER BY created_at DESC
-LIMIT 1
-`
-
-type GetLatestCodeByEmailParams struct {
-	Email   string `json:"email"`
-	Purpose string `json:"purpose"`
-}
-
-func (q *Queries) GetLatestCodeByEmail(ctx context.Context, arg GetLatestCodeByEmailParams) (VerificationCode, error) {
-	row := q.db.QueryRow(ctx, getLatestCodeByEmail, arg.Email, arg.Purpose)
-	var i VerificationCode
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.Code,
-		&i.ExpiresAt,
-		&i.Used,
-		&i.CreatedAt,
-		&i.Attempts,
-		&i.CodeHash,
-		&i.Purpose,
-	)
-	return i, err
 }
 
 const getLatestVerificationCode = `-- name: GetLatestVerificationCode :one
@@ -198,6 +259,30 @@ func (q *Queries) GetVerificationCodeLockout(ctx context.Context, email string) 
 		&i.ConsecutiveFailures,
 		&i.LockedUntil,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getVerificationCodeSend = `-- name: GetVerificationCodeSend :one
+SELECT email, purpose, window_started_at, sent_count, next_send_at FROM verification_code_send
+WHERE email = $1
+  AND purpose = $2
+`
+
+type GetVerificationCodeSendParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) GetVerificationCodeSend(ctx context.Context, arg GetVerificationCodeSendParams) (VerificationCodeSend, error) {
+	row := q.db.QueryRow(ctx, getVerificationCodeSend, arg.Email, arg.Purpose)
+	var i VerificationCodeSend
+	err := row.Scan(
+		&i.Email,
+		&i.Purpose,
+		&i.WindowStartedAt,
+		&i.SentCount,
+		&i.NextSendAt,
 	)
 	return i, err
 }

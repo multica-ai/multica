@@ -85,6 +85,7 @@ export class TestApiClient {
       // Keep each E2E login isolated so previous test runs do not trip the
       // per-email send-code rate limit or email lockout.
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_send WHERE email = $1", [email]);
       await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       // Step 1: Send verification code
@@ -142,6 +143,7 @@ export class TestApiClient {
       }
 
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_send WHERE email = $1", [email]);
       await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       return data;
