@@ -157,10 +157,9 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	}
 
 	// Unknown suffixed variants must NOT borrow a 5.6 tier — the alias is an
-	// anchored exact match, mirroring the frontend's exact-match resolver.
-	// The dash-normalized ids (`gpt-5-6-luna`) must also miss: the real Codex
-	// slug is always dotted and the frontend does not dash-normalize, so both
-	// sides surface these as unmapped instead of silently pricing them.
+	// anchored exact match. The dash-normalized ids (`gpt-5-6-luna`) must also
+	// miss: the real Codex slug is always dotted, so dashed spellings stay
+	// unmapped instead of silently pricing them.
 	for _, model := range []string{
 		"gpt-6-astra-pro",
 		"gpt-6.3-astra-pro",
@@ -255,8 +254,8 @@ func TestPriceForModelAliasGrok(t *testing.T) {
 	// `grok-composer-*` ships in the Grok Build catalog but xAI publishes no
 	// rate for it, so it must stay unmapped rather than inherit grok-4.5's.
 	// Suffixed and dash-spelled variants must miss for the same reason the
-	// gpt-5.6 rows do: the frontend resolver is an exact match that does not
-	// dash-normalize non-Anthropic ids, so both sides agree on "unmapped".
+	// gpt-5.6 rows do: non-Anthropic ids are matched strictly without
+	// dash-normalization, so unknown forms stay unmapped.
 	for _, model := range []string{
 		"grok-composer-2.5-fast",
 		"grok-composer-2.5",
@@ -427,8 +426,7 @@ func TestPriceForModelAliasAlibabaMoonshotVolcengine(t *testing.T) {
 		{
 			// `custom:anthropic/claude-opus-4.7` (provider prefix + nested
 			// slash path) must still resolve to the anthropic Opus tier via
-			// substring matching, mirroring the frontend stripProvider
-			// regression case.
+			// substring matching.
 			model: "custom:anthropic/claude-opus-4.7",
 			want:  ModelPrice{Provider: "anthropic", Model: "claude-opus-4.7", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
 		},
@@ -501,9 +499,9 @@ func TestPriceForModelAliasGLM53AndKimiK31Pro(t *testing.T) {
 // TestPriceForModelAliasNoFalseBorrowing guards the anchored rules: a preview
 // SKU must not inherit the GA tier, a distinct CodeBuddy SKU must not inherit
 // Kimi K3, unknown suffixed variants must stay unmapped, empty bracket tags
-// (`qwen3.7-plus[]` etc.) must stay unmapped to match the frontend's
-// `\[[^\]]+\]$` tag stripping, and the Volcengine `ark-code-latest` rolling
-// alias must stay unmapped.
+// (`qwen3.7-plus[]` etc.) must stay unmapped under `\[[^\]]+\]$` tag
+// stripping, and the Volcengine `ark-code-latest` rolling alias must stay
+// unmapped.
 func TestPriceForModelAliasNoFalseBorrowing(t *testing.T) {
 	for _, model := range []string{
 		"qwen3.8-max-preview",
@@ -545,8 +543,8 @@ func TestPriceForModelAliasNoFalseBorrowing(t *testing.T) {
 		"qwen3.6-flash-extra",
 		"qwen3.8-max-preview-extra",
 		"custom:ark-code-latest",
-		// Empty bracket tags: the frontend's `\[[^\]]+\]$` tag stripper
-		// leaves these unmapped, so the backend must too.
+		// Empty bracket tags: `\[[^\]]+\]$` requires at least one character, so
+		// empty tags stay unmapped.
 		"qwen3.7-plus[]",
 		"qwen3.6-flash[]",
 		"qwen3.8-max[]",
@@ -563,8 +561,7 @@ func TestPriceForModelAliasNoFalseBorrowing(t *testing.T) {
 // Kimi rules that do not carry a per-rule optional bracket group. Claude Code
 // (and other harnesses) append a context-window tag such as `[1m]` to the
 // model id; it is the same SKU at the same tier, so the row must price instead
-// of falling into the unpriced bucket in RecordLLMUsage. Mirrors the frontend's
-// `stripContextTag` (`\[[^\]]+\]$`) in packages/views/runtimes/utils.ts.
+// of falling into the unpriced bucket in RecordLLMUsage or POST /api/usage/prices.
 func TestPriceForModelAliasContextTagStripping(t *testing.T) {
 	cases := []struct {
 		model string
@@ -596,8 +593,7 @@ func TestPriceForModelAliasContextTagStripping(t *testing.T) {
 
 	// The tag stripper is anchored at end-of-string with a non-empty tag, so it
 	// must not turn these misses into hits: a trailing bracket that is not a
-	// complete end-of-string tag, and an empty tag, both stay unmapped — the
-	// same guard the frontend keeps.
+	// complete end-of-string tag, and an empty tag, both stay unmapped.
 	for _, model := range []string{
 		"grok-4.5[1m]-extra",
 		"gpt-5.6-luna[]",
@@ -633,11 +629,8 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 		// Fable 5 must keep resolving to its own row, including its 1M form.
 		{model: "claude-fable-5", want: fable5},
 		{model: "claude-fable-5[1m]", want: fable5},
-		// The frontend resolver strips a trailing date snapshot / `-latest`
-		// before its exact-key lookup (`stripDate` in
-		// packages/views/runtimes/utils.ts), so these forms price there. Both
-		// rules have to admit them too, otherwise the dashboard and
-		// RecordLLMUsage disagree on the same id.
+		// Trailing date snapshots and `-latest` aliases normalize to the base SKU
+		// so RecordLLMUsage and POST /api/usage/prices agree on the same id.
 		{model: "claude-fable-5-20260401", want: fable5},
 		{model: "claude-fable-5-2026-04-01", want: fable5},
 		{model: "claude-fable-5-latest", want: fable5},
@@ -681,10 +674,8 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 
 	// An admitted suffix only counts when it ENDS the id. These rules are
 	// substring matches, so a terminator whose alternatives are not anchored
-	// still fires on anything that merely starts with one — an unknown
-	// qualifier would silently borrow the tier of whichever row it prefixed,
-	// while the frontend (which anchors both `stripDate` and the bracket tag)
-	// leaves it unmapped. Same id, two different costs.
+	// would fire on anything that merely starts with one and let an unknown
+	// qualifier silently borrow the tier of whichever row it prefixed.
 	for _, model := range []string{
 		"claude-fable-5-1-latest-preview",
 		"claude-fable-5-1-20260901x",
@@ -701,9 +692,7 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 
 	// A doubly-tagged id must not sneak back in through the tag-stripping
 	// retry: peeling `[2m]` leaves `[1m]`, which the rule above rejected on
-	// the raw form for good reason. The frontend strips one tag and does not
-	// re-strip, so pricing these here would put two different costs on one
-	// usage row.
+	// the raw form for good reason. Only a single trailing tag is stripped.
 	for _, model := range []string{
 		"claude-fable-5[1m][2m]",
 		"claude-fable-5-1[1m][2m]",
@@ -840,8 +829,8 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 		{model: "claude-opus-5-5-20260901", want: opus55},
 		{model: "claude-opus-5-5-latest", want: opus55},
 		{model: "claude-opus-5-5-20260901[1m]", want: opus55},
-		// Opus 5 must keep resolving to its own row in every suffix form the
-		// frontend resolver also strips.
+		// Opus 5 must keep resolving to its own row across every admitted
+		// suffix form.
 		{model: "claude-opus-5", want: opus5},
 		{model: "claude-opus-5[1m]", want: opus5},
 		{model: "claude-opus-5-20260401", want: opus5},
@@ -859,8 +848,7 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	}
 
 	// Another Opus 5 minor is a distinct SKU at an unknown rate: it must stay
-	// unmapped rather than borrow Opus 5's or 5.5's tier, matching the
-	// frontend's exact-key lookup.
+	// unmapped rather than borrow Opus 5's or 5.5's tier.
 	for _, model := range []string{
 		"claude-opus-5-1",
 		"claude-opus-5-7",

@@ -67,7 +67,7 @@ var modelPrices = map[string]ModelPrice{
 	"anthropic:claude-sonnet-5":   {Provider: "anthropic", Model: "claude-sonnet-5", InputPerM: 2.00, CacheReadPerM: 0.20, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	"anthropic:claude-sonnet-5-6": {Provider: "anthropic", Model: "claude-sonnet-5-6", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	"anthropic:claude-sonnet-5-5": {Provider: "anthropic", Model: "claude-sonnet-5-5", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
-	// Haiku 5.5 uses the <=100K prompt tier, matching the frontend estimate.
+	// Haiku 5.5 uses the <=100K prompt tier.
 	// Above 100K (including cache reads/writes), all four rates are 5x higher.
 	// Usage aggregates lack per-request prompt sizes, so long requests are underestimated.
 	"anthropic:claude-haiku-5-5": {Provider: "anthropic", Model: "claude-haiku-5-5", InputPerM: 0.10, CacheReadPerM: 0.01, CacheWritePerM: 0.125, OutputPerM: 0.50},
@@ -94,7 +94,7 @@ var modelPrices = map[string]ModelPrice{
 	// The English sheet supplies USD; the Chinese sheet lists CNY. Use peak
 	// USD rates because rollups lack each request's pricing window. Off-peak
 	// costs half as much; reseller prices can also differ. Cache writes bill
-	// as ordinary input. Mirror packages/views/runtimes/utils.ts.
+	// as ordinary input.
 	"deepseek:v4.1-flash": {Provider: "deepseek", Model: "v4.1-flash", InputPerM: 0.30, CacheReadPerM: 0.006, CacheWritePerM: 0.30, OutputPerM: 1.20},
 	// MiniMax-M4 flat list rate (https://platform.minimax.io/docs/pricing/overview).
 	"minimax:m4": {Provider: "minimax", Model: "m4", InputPerM: 0.80, CacheReadPerM: 0.05, CacheWritePerM: 0.80, OutputPerM: 3.10},
@@ -103,7 +103,6 @@ var modelPrices = map[string]ModelPrice{
 	// inputs. As with xAI below, use the standard tier; long requests may be
 	// underestimated. Cache writes mirror input for newly cached input tokens,
 	// not an additional write fee (https://platform.minimax.io/docs/api-reference/text-prompt-caching).
-	// MiniMax rows mirror packages/views/runtimes/utils.ts.
 	"minimax:m3": {Provider: "minimax", Model: "m3", InputPerM: 0.30, CacheReadPerM: 0.06, CacheWritePerM: 0.30, OutputPerM: 1.20},
 	// MiniMax-M3.1-Flash flat list rate (https://platform.minimax.io/docs/pricing/overview).
 	"minimax:m3.1-flash":     {Provider: "minimax", Model: "m3.1-flash", InputPerM: 0.15, CacheReadPerM: 0.015, CacheWritePerM: 0.15, OutputPerM: 0.60},
@@ -111,7 +110,7 @@ var modelPrices = map[string]ModelPrice{
 	"minimax:m2.7-highspeed": {Provider: "minimax", Model: "m2.7-highspeed", InputPerM: 0.60, CacheReadPerM: 0.06, CacheWritePerM: 0.375, OutputPerM: 2.40},
 	// Google standard token prices: ai.google.dev/gemini-api/docs/pricing
 	// (2026-10-19; Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and
-	// Carbon 2026-12-01). Mirror packages/views/runtimes/utils.ts.
+	// Carbon 2026-12-01).
 	// Flash 3.6/3.8, Robotics and 3.8 TTS promotions expire 2026-12-31.
 	// Update these static rows at expiry.
 	// As documented at ai.google.dev/gemini-api/docs/deprecations, 3.5 Flash
@@ -156,8 +155,7 @@ var modelPrices = map[string]ModelPrice{
 	// individual request hit — pricing the standard tier under-estimates a
 	// long-context turn by at most 50% instead of over-estimating a short one
 	// by 100%. xAI publishes no separate cache-write rate (writes bill as
-	// normal input), so CacheWrite mirrors Input. These rows mirror
-	// packages/views/runtimes/utils.ts; keep the two tables in sync.
+	// normal input), so CacheWrite mirrors Input.
 	// `grok-composer-*` ships in the Grok Build catalog but is absent from the
 	// price sheet, so it stays unmapped rather than inheriting a guessed rate.
 	"xai:grok-4.6":                     {Provider: "xai", Model: "grok-4.6", InputPerM: 2.00, CacheReadPerM: 0.50, CacheWritePerM: 2.00, OutputPerM: 6.00},
@@ -177,8 +175,7 @@ var modelPrices = map[string]ModelPrice{
 	// qwencloud.com/models/qwen3.8-max page (the source models.dev cites);
 	// qwen3.8-max-preview is served through the Alibaba Token Plan
 	// subscription, which does not bill per token, so it stays at 0 (same
-	// convention as the free GLM flash tiers). Mirror
-	// packages/views/runtimes/utils.ts.
+	// convention as the free GLM flash tiers).
 	"alibaba:qwen3.7-plus":        {Provider: "alibaba", Model: "qwen3.7-plus", InputPerM: 0.40, CacheReadPerM: 0.04, CacheWritePerM: 0.50, OutputPerM: 1.60},
 	"alibaba:qwen3.6-flash":       {Provider: "alibaba", Model: "qwen3.6-flash", InputPerM: 0.25, CacheReadPerM: 0.025, CacheWritePerM: 0.3125, OutputPerM: 1.50},
 	"alibaba:qwen3.8-max":         {Provider: "alibaba", Model: "qwen3.8-max", InputPerM: 2.00, CacheReadPerM: 0.17, CacheWritePerM: 2.50, OutputPerM: 6.00},
@@ -215,21 +212,18 @@ var modelPrices = map[string]ModelPrice{
 	// a guessed rate (same convention as xAI's `grok-composer-*`).
 }
 
-// claudeVersionEnd terminates a Claude family rule: at most one suffix that
-// the frontend resolver normalizes away, and then the END of the id. Appending
-// it keeps a rule from swallowing a later SKU in the same family — without it
-// `claude-fable-5` also matches `claude-fable-5-1`, whose cache reads are a
-// quarter of Fable 5's, so those reads bill at 4x.
+// claudeVersionEnd terminates a Claude family rule: at most one normalized
+// suffix (date snapshot, `-latest`, or context tag), and then the END of the
+// id. Appending it keeps a rule from swallowing a later SKU in the same family
+// — without it `claude-fable-5` also matches `claude-fable-5-1`, whose cache
+// reads are a quarter of Fable 5's, so those reads bill at 4x.
 //
-// The admitted suffixes are exactly what `stripContextTag` and `stripDate`
-// remove in packages/views/runtimes/utils.ts before its exact-key lookup, so
-// both sides accept the same suffix forms. (Only the suffixes: the Claude
-// rules are still substring matches, so a malformed PREFIX is out of scope
-// here.) The trailing `$` is what makes that true and is not optional: these rules are substring matches, so an
-// alternative that merely starts a suffix still matches when arbitrary text
-// follows it (`claude-fable-5-1-latest-preview`, `claude-fable-5-1[1m]junk`),
-// which is the silent tier-borrowing this constant exists to prevent. The
-// bracket form requires a complete tag for the same reason.
+// (Only the suffixes: the Claude rules are still substring matches, so a
+// malformed PREFIX is out of scope here.) The trailing `$` is what keeps a
+// rule from matching arbitrary trailing text (`claude-fable-5-1-latest-preview`,
+// `claude-fable-5-1[1m]junk`), which is the silent tier-borrowing this constant
+// exists to prevent. The bracket form requires a complete tag for the same
+// reason.
 //
 // A date snapshot carrying a context tag (`claude-fable-5-20260401[1m]`) is
 // covered by the tag-stripping retry in PriceForModelAlias, so it does not
@@ -237,8 +231,7 @@ var modelPrices = map[string]ModelPrice{
 //
 // Anything else — another version digit, a `-preview`-style qualifier — is a
 // distinct SKU at an unknown rate and stays unmapped until it gets a row of
-// its own, the same "every catalog SKU needs its own row" rule the frontend
-// table states.
+// its own.
 const claudeVersionEnd = `(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest|\[[^\]]+\])?$`
 
 // dateOrLatestEnd admits an optional trailing date snapshot or `-latest` tag on
@@ -253,9 +246,8 @@ var modelAliasRules = []struct {
 	// model id is the bare slug. Anchoring to `$` keeps unknown variants
 	// (`gpt-5.6-luna-pro`, `gpt-5.6-luna/x`) out of these rows. The `.` is a
 	// LITERAL dot, not the `[.-]` class the older rows use — the real Codex
-	// slug is always dotted (`gpt-5.6-luna`), and the frontend resolver in
-	// utils.ts does NOT dash-normalize, so a dashed `gpt-5-6-luna` must surface
-	// as unmapped on both sides rather than silently borrowing a tier here.
+	// slug is always dotted (`gpt-5.6-luna`), so a dashed `gpt-5-6-luna` stays
+	// unmapped rather than silently borrowing a tier here.
 	{regexp.MustCompile(`(^|/|:)gpt-6-astra$`), "openai:gpt-6-astra"},
 	{regexp.MustCompile(`(^|/|:)gpt-6\.3-astra$`), "openai:gpt-6.3-astra"},
 	{regexp.MustCompile(`(^|/|:)gpt-6\.2-astra$`), "openai:gpt-6.2-astra"},
@@ -314,7 +306,7 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(?:claude-haiku-3[-.]5|claude-3[-.]5-haiku)` + claudeVersionEnd), "anthropic:claude-haiku-3.5"},
 	// The official Flash name and retired v4 aliases serve V4.1-Flash-1017.
 	// Preserve chat/reasoner's existing Flash routing. Only known spellings
-	// and the 1017 snapshot resolve, matching the frontend's exact keys.
+	// and the 1017 snapshot resolve.
 	{regexp.MustCompile(`(^|/|:)deepseek-(?:flash|v4-flash(?:-vision-exp)?|v4\.1-flash(?:-1017)?|chat|reasoner)$`), "deepseek:v4.1-flash"},
 	{regexp.MustCompile(`deepseek-v4-pro`), "deepseek:v4-pro"},
 	{regexp.MustCompile(`(^|/|:)minimax-m4$`), "minimax:m4"},
@@ -353,9 +345,8 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)gemini-3\.5-transcribe-live$`), "google:gemini-3.5-transcribe-live"},
 	{regexp.MustCompile(`(^|/|:)gemini-3\.5-live-translate-preview$`), "google:gemini-3.5-live-translate-preview"},
 	// Anchored exact-match, dotted spelling only — same rule as the gpt-5.6
-	// rows above. The frontend resolver does not dash-normalize non-Anthropic
-	// ids, so a dashed `grok-4-5` must surface as unmapped on both sides
-	// rather than silently borrowing a tier here.
+	// rows above. Non-Anthropic ids are not dash-normalized, so a dashed
+	// `grok-4-5` stays unmapped rather than silently borrowing a tier here.
 	{regexp.MustCompile(`(^|/|:)grok-4\.6$`), "xai:grok-4.6"},
 	{regexp.MustCompile(`(^|/|:)grok-4\.5$`), "xai:grok-4.5"},
 	{regexp.MustCompile(`(^|/|:)grok-4\.3$`), "xai:grok-4.3"},
@@ -366,9 +357,7 @@ var modelAliasRules = []struct {
 	// Alibaba Qwen. All rules are anchored so unknown suffixed variants
 	// (`qwen3.7-plus-extra`, `qwen3.8-max-preview-extra`) stay unmapped;
 	// an optional complete bracket tag `[…]` with at least one character
-	// inside is admitted to match the frontend's behavior of stripping the
-	// context tag (`\[[^\]]+\]$` in packages/views/runtimes/utils.ts), so
-	// empty tags like `qwen3.7-plus[]` stay unmapped on both sides.
+	// inside is admitted, so empty tags like `qwen3.7-plus[]` stay unmapped.
 	// qwen3.8-max stays anchored so `qwen3.8-max-preview` (and its `[1m]`
 	// variant) never borrows the GA tier.
 	{regexp.MustCompile(`(^|/|:)qwen3[.-]7-plus(\[[^\]]+\])?$`), "alibaba:qwen3.7-plus"},
@@ -405,10 +394,8 @@ var modelAliasRules = []struct {
 
 // contextTagRe matches a trailing context-window variant tag such as the
 // `[1m]` Claude Code appends to the model id. A complete bracket tag with at
-// least one character inside, anchored at the end — the same shape the
-// frontend's `stripContextTag` strips (`\[[^\]]+\]$` in
-// packages/views/runtimes/utils.ts), so empty tags (`model[]`) and non-tag
-// trailing brackets (`model[`) stay unmapped on both sides.
+// least one character inside, anchored at the end — empty tags (`model[]`)
+// and non-tag trailing brackets (`model[`) stay unmapped.
 var contextTagRe = regexp.MustCompile(`\[[^\]]+\]$`)
 
 // Antigravity reports a display label or an effort-suffixed model ID. Effort
@@ -426,7 +413,7 @@ var geminiEffortSuffixRe = regexp.MustCompile(`((?:^|/|:)gemini-[0-9]+(?:\.[0-9]
 // Anthropic bills thinking tokens as output at the model's own rate. Scoped
 // to the Antigravity runtime because Cursor ids carry the same suffixes at
 // Cursor-specific rates and a bare `claude-opus-5-5-high` elsewhere stays
-// unmapped. Mirrors pricingCandidates in packages/views/runtimes/utils.ts.
+// unmapped.
 var antigravityClaudeDisplayRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*claude (opus|sonnet|haiku|fable) ([0-9]+(?:[.-][0-9]+)?)(?: \((?:minimal|low|medium|high|thinking)\))?$`)
 var antigravityClaudeEffortRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:[.-][0-9]+)?)-(?:minimal|low|medium|high|thinking)$`)
 
@@ -459,8 +446,8 @@ func matchModelAlias(model string) (ModelPrice, bool) {
 }
 
 // Bedrock Anthropic ids may follow routing prefixes such as `custom:bedrock/`.
-// Accept the same routing segments as the frontend's stripProvider, and only
-// normalize Claude ids under the recognized Bedrock vendor/region prefixes.
+// Accept routing segments (`provider/` or `provider:`), and only normalize
+// Claude ids under the recognized Bedrock vendor/region prefixes.
 var bedrockAnthropicIDRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-)`)
 
 // Preserve a single context tag for the existing matcher while removing the
@@ -471,9 +458,7 @@ var bedrockVersionSuffixRe = regexp.MustCompile(`-v\d+:\d+(\[[^\]]+\])?$`)
 // catalog id the price rows are keyed by, so `us.anthropic.claude-sonnet-5`
 // prices as `claude-sonnet-5` — the same SKU. It is a no-op for every other id,
 // including non-Anthropic Bedrock models (`us.amazon.nova-*`), which stay
-// unmapped rather than inheriting a Claude rate. Keep in step with
-// `stripBedrock` in packages/views/runtimes/utils.ts: the dashboard and this
-// metric must agree on what is priced.
+// unmapped rather than inheriting a Claude rate.
 func normalizeBedrockID(model string) string {
 	if !bedrockAnthropicIDRe.MatchString(model) {
 		return model
@@ -494,13 +479,11 @@ func PriceForModelAlias(model string) (ModelPrice, bool) {
 	// in RecordLLMUsage. Only ever turns a miss into a hit — the raw form is
 	// tried first, so an explicit bracketed rule still wins.
 	//
-	// Exactly ONE tag, matching the frontend: `canonicalCandidates` in
-	// packages/views/runtimes/utils.ts strips a single trailing tag and does
-	// not re-strip the result. Retrying a doubly-tagged id would peel `[2m]`
-	// off `claude-fable-5[1m][2m]` and let the leftover `[1m]` satisfy a rule
-	// that already, correctly, rejected the raw form — the dashboard leaves
-	// that id unmapped, so pricing it here would put two different costs on
-	// one usage row. A second tag means the id is not a shape we recognise.
+	// Exactly ONE tag: stripping a single trailing tag must not re-strip a
+	// second one. Retrying a doubly-tagged id would peel `[2m]` off
+	// `claude-fable-5[1m][2m]` and let the leftover `[1m]` satisfy a rule
+	// that already, correctly, rejected the raw form. A second tag means the
+	// id is not a shape we recognise.
 	if stripped := contextTagRe.ReplaceAllString(model, ""); stripped != model {
 		if contextTagRe.MatchString(stripped) {
 			return ModelPrice{}, false

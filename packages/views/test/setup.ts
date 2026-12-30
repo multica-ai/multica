@@ -5,7 +5,7 @@ import "@multica/vitest-setup/web-storage";
 import {
   setServerPriceResolverForTest,
   type ModelPricingTier,
-} from "@multica/core/runtimes/server-pricing-store";
+} from "@multica/core/runtimes/server-pricing";
 import serverPricesFixture from "../runtimes/test-fixtures/server-prices.json";
 
 // Seed the server pricing cache from the Go-verified fixture so view and

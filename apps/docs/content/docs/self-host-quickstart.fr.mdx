@@ -369,6 +369,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## Mise à niveau
 
+<Callout type="info">
+**Ordre de mise à niveau :** mettez à niveau le serveur auto-hébergé avant de mettre à jour les clients de bureau. Les estimations de coût sont récupérées auprès du serveur (`POST /api/usage/prices`) ; une application de bureau plus récente connectée à un serveur plus ancien affiche `—` pour les coûts estimés par modèle jusqu'à la mise à niveau du serveur.
+</Callout>
+
 <Steps>
 <Step>
 

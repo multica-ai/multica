@@ -55,7 +55,7 @@ import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { RuntimeListVisibility } from "./runtime-list-visibility";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import {
   computeCostInWindow,
   computeWindowCostCompleteness,
@@ -311,11 +311,11 @@ export function CostCell({
   const { t, i18n } = useT("runtimes");
   const tz = useViewingTimezone();
   const locales = i18n.resolvedLanguage ?? i18n.language;
-  const pricing = usePricingSnapshot();
   const { data: usage = [] } = useQuery({
     ...runtimeUsageOptions(runtimeId, COST_CELL_DAYS, tz),
     enabled,
   });
+  const pricing = usePricingSnapshot(usage);
   const cost7d = useMemo(() => {
     void pricing;
     return computeCostInWindow(usage, 7, tz);

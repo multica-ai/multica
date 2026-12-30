@@ -47,7 +47,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import { installDefaultServerPriceResolver } from "../../test/setup";
 import { ApiClient, setApiInstance } from "@multica/core/api";
 

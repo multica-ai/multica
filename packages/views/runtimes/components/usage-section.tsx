@@ -23,7 +23,7 @@ import {
   runtimeUsageByAgentOptions,
 } from "@multica/core/runtimes/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import {
   cacheHitRatePercent,
@@ -95,12 +95,12 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
     runtimeUsageOptions(runtimeId, 180, tz),
   );
   const [days, setDays] = useState<TimeRange>(30);
-  // Subscribe so the KPI cards (which call estimateCost at render-time, not
-  // through a memo) re-evaluate when server prices resolve or the user saves
-  // a custom rate. The aggregate sub-components (WhenChart, CostByBlock,
-  // ActivityHeatmap) each subscribe on their own and pass the snapshot as a
-  // memo dep there.
-  usePricingSnapshot();
+  // Observe server-resolved rates for the runtime's usage rows so the KPI
+  // cards (which call estimateCost at render-time) re-evaluate when rates
+  // resolve, retry, or change. The aggregate sub-components (WhenChart,
+  // CostByBlock, ActivityHeatmap) each subscribe on their own and pass the
+  // snapshot as a memo dep there.
+  usePricingSnapshot(usage);
 
   if (loading) return <UsageSkeleton />;
   if (usage.length === 0) return <UsageEmpty />;
@@ -312,7 +312,7 @@ function WhenChart({
   // Memo dep — the aggregates below run `estimateCost`, which consults the
   // server pricing cache and local custom overrides. Without listing pricing
   // here the memos cache stale totals when query data hasn't changed.
-  const pricing = usePricingSnapshot();
+  const pricing = usePricingSnapshot(usage);
 
   const { dailyCostStack, dailyTokens } = useMemo(() => {
     void pricing;
@@ -527,9 +527,9 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
 function CustomPricingBar({ usage }: { usage: RuntimeUsage[] }) {
   const { t } = useT("runtimes");
   const [dialogOpen, setDialogOpen] = useState(false);
-  // Subscribe to server pricing resolutions as well as custom overrides so the
+  // Observe server pricing resolutions as well as custom overrides so the
   // bar appears only after the server confirms a model has no rate.
-  usePricingSnapshot();
+  usePricingSnapshot(usage);
   // Boolean (not the object) so the selector stays referentially stable.
   const hasOverrides = useCustomPricingStore(
     (s) => Object.keys(s.pricings).length > 0,
@@ -628,16 +628,20 @@ function CostByBlock({
 }) {
   const { t } = useT("runtimes");
   const [tab, setTab] = useState<"agent" | "model">("agent");
-  // Memo dep — same reason as WhenChart: aggregateCostBy{Agent,Model} call
-  // estimateCost, which consults the server pricing cache and override store.
-  const pricing = usePricingSnapshot();
-
   // by-agent is server-side aggregation (fetched lazily on tab activation).
   // by-model derives from the daily cache the parent already has — free.
   const { data: byAgentRows = [] } = useQuery({
     ...runtimeUsageByAgentOptions(runtimeId, days, tz),
     enabled: tab === "agent",
   });
+
+  // Memo dep — same reason as WhenChart: aggregateCostBy{Agent,Model} call
+  // estimateCost, which consults the server pricing cache and override store.
+  const pricingSubjects = useMemo(
+    () => [...usage, ...byAgentRows],
+    [usage, byAgentRows],
+  );
+  const pricing = usePricingSnapshot(pricingSubjects);
 
   const wsId = useWorkspaceId();
   const { data: agents = [] } = useQuery(agentListOptions(wsId));

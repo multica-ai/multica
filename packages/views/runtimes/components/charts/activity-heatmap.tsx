@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { RuntimeUsage } from "@multica/core/types";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import {
   COMPLETE_COST_COMPLETENESS,
   addDaysIso,
@@ -87,7 +87,7 @@ export function ActivityHeatmap({
   // Memo dep — estimateCost (called inside the body below) consults the
   // server pricing cache and custom override store, so resolved rates must
   // invalidate the cells.
-  const pricing = usePricingSnapshot();
+  const pricing = usePricingSnapshot(usage);
   const { cells, monthLabels, insights } = useMemo(() => {
     void pricing;
     // Sum priced cost per day. Cost (not tokens) gives the colour scale a

@@ -39,7 +39,7 @@ import {
   useDashboardHistoryLimit,
 } from "@multica/core/dashboard";
 import { toast } from "sonner";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PageHeader } from "../../layout/page-header";
@@ -255,10 +255,6 @@ export function DashboardPage() {
     navigation.replace(query ? `${navigation.pathname}?${query}` : navigation.pathname);
   };
 
-  // Recompute cost aggregates whenever server-resolved rates arrive or the
-  // user saves a custom rate override from the runtimes page.
-  const pricing = usePricingSnapshot();
-
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const agentsQuery = useQuery(agentListOptions(wsId));
   const agents = agentsQuery.data ?? EMPTY_AGENTS;
@@ -390,6 +386,14 @@ export function DashboardPage() {
   const dailyUsage = dailyQuery.data ?? EMPTY_DAILY;
   const byAgentUsage = byAgentQuery.data ?? EMPTY_BY_AGENT;
   const bySquadUsage = bySquadQuery.data ?? EMPTY_BY_SQUAD;
+  // Observe server-resolved rates for every (provider, model) pair on the
+  // dashboard and recompute cost aggregates whenever rates arrive, retry,
+  // or custom overrides change.
+  const pricingSubjects = useMemo(
+    () => [...dailyUsage, ...byAgentUsage, ...bySquadUsage],
+    [dailyUsage, byAgentUsage, bySquadUsage],
+  );
+  const pricing = usePricingSnapshot(pricingSubjects);
   const runTimeRows = runTimeQuery.data ?? EMPTY_RUNTIME;
   const squadRunTimeRows = squadRunTimeQuery.data ?? EMPTY_SQUAD_RUNTIME;
   const runTimeDailyRows = runTimeDailyQuery.data ?? EMPTY_RUNTIME_DAILY;

@@ -7,7 +7,7 @@ import { getCustomPricing } from "@multica/core/runtimes/custom-pricing-store";
 import {
   lookupServerPrice,
   type ModelPricingTier,
-} from "@multica/core/runtimes/server-pricing-store";
+} from "@multica/core/runtimes/server-pricing";
 
 // A live local daemon re-registers itself within seconds of a server-side
 // delete (daemon self-heal, #2404), so deleting an online local runtime from
@@ -216,7 +216,7 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 //
 // Canonical per-million-token USD rates live on the server
 // (server/internal/metrics/pricing.go and cursor_pricing.go) and are fetched
-// lazily via POST /api/usage/prices through server-pricing-store.
+// via POST /api/usage/prices through TanStack Query (`server-pricing.ts`).
 //
 // Precedence:
 //   1. Provider-reported authoritative cost (`cost_usd_ticks`) covers the

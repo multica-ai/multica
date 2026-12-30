@@ -3,7 +3,6 @@ import type { PasskeySignInAnswer, User, StorageAdapter, TwoFactorVerification }
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
 import type { ApiClient, LoginResponse, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
-import { clearServerPricing } from "../runtimes/server-pricing-store";
 
 export interface AuthStoreOptions {
   api: ApiClient;
@@ -85,7 +84,6 @@ export function createAuthStore(options: AuthStoreOptions) {
       storage.setItem("multica_token", token);
       api.setToken(token);
     }
-    clearServerPricing();
     onLogin?.();
     identifyAnalytics(user.id, { email: user.email, name: user.name });
     store.setState({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
@@ -129,7 +127,6 @@ export function createAuthStore(options: AuthStoreOptions) {
       storage.setItem("multica_token", token);
       api.setToken(token);
       const user = await api.getMe();
-      clearServerPricing();
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
       set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
@@ -144,7 +141,6 @@ export function createAuthStore(options: AuthStoreOptions) {
       storage.removeItem("multica_token");
       api.setToken(null);
       setCurrentWorkspace(null, null);
-      clearServerPricing();
       resetAnalytics();
       onLogout?.();
       set({
@@ -205,7 +201,6 @@ export function createAuthStore(options: AuthStoreOptions) {
       // workspace identity and the login route overwrites it on the next
       // entry. Mirrors AuthInitializer's boot-time rejection.
       if (!cookieAuth) setCurrentWorkspace(null, null);
-      clearServerPricing();
       resetAnalytics();
       (onSessionExpired ?? onLogout)?.();
       set({

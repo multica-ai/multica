@@ -8,7 +8,7 @@ import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import type { AgentTask } from "@multica/core/types";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
@@ -96,7 +96,6 @@ export function ExecutionLogSection({
   const setIncludeSubIssues = useExecutionLogStore((s) => s.setIncludeSubIssues);
   const scopeLabelId = useId();
   const includeDescendants = hasChildren && includeSubIssues;
-  const pricing = usePricingSnapshot();
 
   // Cache key registered in `issueKeys.tasks` (packages/core/issues/queries.ts)
   // so the global useRealtimeSync `task:` prefix path invalidates it via
@@ -106,6 +105,11 @@ export function ExecutionLogSection({
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeDescendants),
   );
+  const usageRows = useMemo(
+    () => tasks.flatMap((task) => task.usage ?? []),
+    [tasks],
+  );
+  const pricing = usePricingSnapshot(usageRows);
 
   const activeTasks = useMemo(
     () =>
@@ -449,7 +453,7 @@ function QueuedTasksGroup({ tasks, issueId, showIssue }: { tasks: AgentTask[]; i
 
 function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueId: string; showIssue?: boolean }) {
   const { t } = useT("issues");
-  usePricingSnapshot();
+  usePricingSnapshot(task.usage);
   const formatSpend = useFormatSpend();
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();

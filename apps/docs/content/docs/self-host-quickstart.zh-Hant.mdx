@@ -368,6 +368,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## 升級
 
+<Callout type="info">
+**升級順序：** 請先升級自託管服務端，再更新桌面用戶端。費用估算從服務端拉取（`POST /api/usage/prices`）；較新的桌面應用連線舊版服務端時，按模型計價的費用會顯示為 `—`，待服務端升級後恢復正常。
+</Callout>
+
 <Steps>
 <Step>
 

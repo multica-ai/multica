@@ -19,7 +19,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { TranscriptButton } from "../../common/task-transcript";
@@ -154,10 +154,15 @@ function IssueRunsDialogContent({
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
   );
-  // `estimateCost` reads server prices and custom rates imperatively out of
-  // the pricing stores, so subscribe to the combined snapshot and carry it
-  // into every memo that prices usage — same reason usage-section.tsx does.
-  const pricing = usePricingSnapshot();
+  // `estimateCost` reads server prices from the TanStack Query cache and
+  // custom overrides imperatively, so observe all task usage rows and carry
+  // the snapshot into every memo that prices usage — same reason
+  // usage-section.tsx does.
+  const usageRows = useMemo(
+    () => tasks.flatMap((task) => task.usage ?? []),
+    [tasks],
+  );
+  const pricing = usePricingSnapshot(usageRows);
   // Active runs stretch to "now". The clock is re-read when the task list
   // changes or the dialog mounts rather than ticking: the bars move by
   // minutes, and a live timer already runs in the sidebar row.

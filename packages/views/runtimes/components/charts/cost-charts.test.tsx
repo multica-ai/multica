@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import type { DashboardUsageDaily, RuntimeUsage } from "@multica/core/types";
 import { installDefaultServerPriceResolver } from "../../../test/setup";
 import { aggregateDailyCost } from "../../../dashboard/utils";

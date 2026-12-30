@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import type { AgentRuntime, RuntimeUsage } from "@multica/core/types";
 import { installDefaultServerPriceResolver } from "../test/setup";
 

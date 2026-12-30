@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import type { AgentRuntime } from "@multica/core/types";
-import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { installDefaultServerPriceResolver } from "../../test/setup";
 import enCommon from "../../locales/en/common.json";

@@ -113,9 +113,7 @@ func TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor(t *testing.T) {
 // Claude are stripped, the version is a major or major.minor number, and
 // only the antigravity provider gets the rewrite — the non-Antigravity rows
 // stay pinned unmapped by
-// TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor. Mirrors the
-// antigravity branch of pricingCandidates in
-// packages/views/runtimes/utils.ts.
+// TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor.
 func TestPriceForRuntimeModelAntigravityClaudeEffort(t *testing.T) {
 	for _, tc := range []struct {
 		model string
