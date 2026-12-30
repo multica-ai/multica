@@ -511,3 +511,14 @@
   max-width: 100%;
   max-height: 7.5rem;
 }
+
+/* Cap very tall images in read-only comment surfaces only */
+[data-comment-images] .image-figure img {
+  max-height: 40vh;
+  height: auto;
+}
+
+/* Ensure click-to-open full preview still works - the lightbox opens original */
+[data-clickable="true"] {
+  cursor: zoom-in;
+}
