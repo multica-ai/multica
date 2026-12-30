@@ -90,6 +90,20 @@ const copy = {
       cancelled: { label: "Annulée", detail: "Arrêtée manuellement. Le statut de la tâche ne change pas et la relance reste possible." },
     } as Record<StateId, { label: string; detail: string }>,
   },
+  "pt-BR": {
+    kicker: "MÁQUINA DE ESTADOS",
+    title: "Ciclo de vida da execução e caminhos de repetição",
+    retryLabel: "Tentar novamente → nova execução",
+    stopLabel: "Parar",
+    states: {
+      queued: { label: "Na fila", detail: "Criada por atribuição, @menção, chat ou automação. Aguarda até o runtime vinculado ao agente ficar online e livre." },
+      dispatched: { label: "Iniciando", detail: "O runtime online assumiu a execução, preparou o diretório de trabalho e está iniciando a ferramenta de código com IA local." },
+      running: { label: "Trabalhando", detail: "A ferramenta está em execução. As etapas ao vivo aparecem no registro de execução; você pode direcionar no meio do processo ou parar." },
+      completed: { label: "Concluída", detail: "Esta execução terminou sem erros. Uma execução concluída não marca automaticamente a tarefa como Concluído — o status segue o fluxo de trabalho." },
+      failed: { label: "Falhou", detail: "Interrompida por um erro (ex.: limite de taxa do provedor ou erro de autenticação). O registro com falha fica em Recentes; Tentar novamente cria uma nova execução." },
+      cancelled: { label: "Cancelada", detail: "Interrompida manualmente por um membro. Cancelar mantém o status da tarefa inalterado e permite tentar novamente a qualquer momento." },
+    } as Record<StateId, { label: string; detail: string }>,
+  },
 };
 
 export function RunLifecycleDemo() {

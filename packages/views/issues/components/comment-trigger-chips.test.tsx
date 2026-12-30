@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, CommentTriggerPreviewAgent } from "@multica/core/types";
 import {
   recipientActions,
@@ -15,8 +16,9 @@ vi.mock("@multica/core/agents", () => ({
   useAgentPresenceDetail: () => ({ availability: "online", workload: "idle" }),
 }));
 
+const listAgents = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/api", () => ({
-  api: { getBaseUrl: () => "https://api.example.test" },
+  api: { getBaseUrl: () => "https://api.example.test", listAgents },
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -112,7 +114,7 @@ describe("CommentTriggerChips", () => {
     fireEvent.click(screen.getByRole("button", { name: "Walt trigger: Add to current run" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Running")).toBeInTheDocument();
-    expect(within(menu).getByText("Walt reads it after the current step and keeps working on the original task. Text only.")).toBeInTheDocument();
+    expect(within(menu).getByText("Walt reads it after the current step and keeps working on the original task.")).toBeInTheDocument();
     expect(within(menu).getByText("Stops the current run now and starts over from this message.")).toBeInTheDocument();
     fireEvent.click(within(menu).getByRole("menuitemradio", { name: /Start after this run/ }));
     expect(onActionChange).toHaveBeenCalledWith("agent-1", "after_run");
@@ -214,5 +216,35 @@ describe("CommentTriggerChips", () => {
     expect(screen.getByText("Not found or no permission")).toBeInTheDocument();
     expect(screen.getByText("Ops")).toBeInTheDocument();
     expect(screen.getByText("Runtime offline")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["issue_assignee", "Assigned agent"],
+    ["thread_parent", "Agent you replied to"],
+  ])("names a refused %s from the agent directory, or by its role", async (source, role) => {
+    const chips = (
+      <CommentTriggerChips
+        recipients={[]}
+        blocked={[
+          { target_type: "agent", target_id: "agent-1", status: "blocked", reason_code: "invocation_not_allowed", source },
+        ]}
+        draftContent="no mention here"
+        onActionChange={vi.fn()}
+      />
+    );
+    const show = (agents: unknown[]) => {
+      listAgents.mockResolvedValue(agents);
+      return renderWithI18n(<QueryClientProvider client={new QueryClient()}>{chips}</QueryClientProvider>);
+    };
+
+    const visible = show([{ id: "agent-1", name: "Walt" }]);
+    expect(await screen.findByText("Walt")).toBeInTheDocument();
+    expect(screen.getByText("No permission to use")).toBeInTheDocument();
+    visible.unmount();
+
+    show([]);
+    expect(screen.getByText(role)).toBeInTheDocument();
+    expect(screen.getByText("No permission to use")).toBeInTheDocument();
+    expect(screen.queryByText("Not found or no permission")).not.toBeInTheDocument();
   });
 });

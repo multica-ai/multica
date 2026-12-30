@@ -53,7 +53,7 @@ export function SkillMultiSelect({
         <button
           type="button"
           onClick={() => setExpanded(true)}
-          className="mt-1.5 flex w-full items-center gap-2.5 rounded-lg border bg-card px-3 py-3 text-left transition-colors hover:border-primary/40 hover:bg-accent/40"
+          className="mt-1.5 flex w-full items-center gap-2 rounded-lg border bg-card px-3 py-3 text-left transition-colors hover:border-primary/40 hover:bg-accent/40"
         >
           <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1 truncate text-body text-muted-foreground">

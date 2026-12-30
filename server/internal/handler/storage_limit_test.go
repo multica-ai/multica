@@ -22,7 +22,8 @@ func storageLimitWorkspace(t *testing.T, usedBytes int64) (workspaceID, attachme
 	t.Helper()
 	workspaceID = memberLimitWorkspace(t, 0)
 	dbfx.Cleanup(t, `DELETE FROM attachment WHERE workspace_id = $1`, workspaceID)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE workspace_id = $1`, workspaceID)
 	attachmentID = dbfx.Insert(t, "attachment", testutil.Cols{
 		"workspace_id": workspaceID, "uploader_type": "member", "uploader_id": testUserID,
 		"filename": "existing.bin", "url": "https://cdn.example.com/workspaces/" + workspaceID + "/existing.bin",
@@ -34,7 +35,11 @@ func storageLimitWorkspace(t *testing.T, usedBytes int64) (workspaceID, attachme
 func useStorageLimit(t *testing.T, workspaceID string, action entitlement.Action, limit int) *entitlementtest.Stub {
 	t.Helper()
 	stub := entitlementtest.New()
-	stub.Set(uuid.MustParse(workspaceID), entitlement.GateStorageBytes, memberLimitDecision(action, limit))
+	decision := memberLimitDecision(action, limit)
+	if action == entitlement.ActionEnforce {
+		decision.Gate.Notifications = &entitlement.NotificationPolicy{OnRejection: entitlement.NotificationFirstRejectionPerLimit}
+	}
+	stub.Set(uuid.MustParse(workspaceID), entitlement.GateStorageBytes, decision)
 	prior := testHandler.Entitlements
 	testHandler.Entitlements = stub
 	t.Cleanup(func() { testHandler.Entitlements = prior })
@@ -79,17 +84,25 @@ func storageOverageOf(t *testing.T, workspaceID string) memberLimitOverage {
 	return o
 }
 
+// storageNotices counts the owner's storage limit notices.
+func storageNotices(t *testing.T, workspaceID string) int {
+	t.Helper()
+	return dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id = $1 AND recipient_id = $2 AND type = 'storage_quota_exceeded'`,
+		workspaceID, testUserID)
+}
+
 type storageLimitBody struct {
-	Code       string `json:"code"`
-	UsedBytes  int64  `json:"used_bytes"`
-	LimitBytes int64  `json:"limit_bytes"`
+	RequestedBytes int64  `json:"requested_bytes"`
+	Code           string `json:"code"`
+	UsedBytes      int64  `json:"used_bytes"`
+	LimitBytes     int64  `json:"limit_bytes"`
 }
 
 func wantStorageLimitReached(t *testing.T, resp *testutil.Response, used, limit int64) {
 	t.Helper()
 	var body storageLimitBody
 	resp.Want(http.StatusForbidden).JSON(&body)
-	if body.Code != storageLimitReachedCode || body.UsedBytes != used || body.LimitBytes != limit {
+	if body.Code != storageLimitReachedCode || body.RequestedBytes <= 0 || body.UsedBytes != used || body.LimitBytes != limit {
 		t.Fatalf("body = %+v, want %s with used %d of %d", body, storageLimitReachedCode, used, limit)
 	}
 }
@@ -104,12 +117,13 @@ func attachmentCount(t *testing.T, workspaceID string) int {
 // object is written and records.
 func TestUploadFileUnderEachStorageLimitAction(t *testing.T) {
 	for _, tc := range []struct {
-		action entitlement.Action
-		record memberLimitOverage
+		action  entitlement.Action
+		record  memberLimitOverage
+		notices int
 	}{
-		{entitlement.ActionOff, memberLimitOverage{}},
-		{entitlement.ActionObserve, memberLimitOverage{limit: 1000, peak: 1100, observed: 1}},
-		{entitlement.ActionEnforce, memberLimitOverage{limit: 1000, peak: 1100, enforced: 1}},
+		{entitlement.ActionOff, memberLimitOverage{}, 0},
+		{entitlement.ActionObserve, memberLimitOverage{limit: 1000, peak: 1100, observed: 1}, 0},
+		{entitlement.ActionEnforce, memberLimitOverage{limit: 1000, peak: 1100, enforced: 1}, 1},
 	} {
 		t.Run(string(tc.action), func(t *testing.T) {
 			workspaceID, _ := storageLimitWorkspace(t, 900)
@@ -131,7 +145,25 @@ func TestUploadFileUnderEachStorageLimitAction(t *testing.T) {
 			if got := storageOverageOf(t, workspaceID); got != tc.record {
 				t.Fatalf("overage = %+v, want %+v", got, tc.record)
 			}
+			if got := storageNotices(t, workspaceID); got != tc.notices {
+				t.Fatalf("owner notices = %d, want %d", got, tc.notices)
+			}
 		})
+	}
+}
+
+// A notice that cannot be written changes nothing for the uploader.
+func TestUploadFileRefusalSurvivesANoticeFailure(t *testing.T) {
+	workspaceID, _ := storageLimitWorkspace(t, 900)
+	useStorageLimit(t, workspaceID, entitlement.ActionEnforce, 1000)
+	useMockStorage(t)
+	prior := testHandler.TxStarter
+	testHandler.TxStarter = commentDeliveryBeginFailure{}
+	t.Cleanup(func() { testHandler.TxStarter = prior })
+
+	wantStorageLimitReached(t, uploadBytes(t, workspaceID, "design-v3.fig", 200), 900, 1000)
+	if got := storageNotices(t, workspaceID); got != 0 {
+		t.Fatalf("owner notices = %d, want none", got)
 	}
 }
 
@@ -246,7 +278,7 @@ func TestStorageUsageDropsWhenAnIssueIsDeleted(t *testing.T) {
 	if got := getStorageUsage(t, workspaceID); got.UsedBytes == nil || *got.UsedBytes != 900 {
 		t.Fatalf("before delete = %+v, want 900", got)
 	}
-	fx.Exec(t, `DELETE FROM issue WHERE id = $1`, issueID)
+	fx.Exec(t, testutil.DeleteIssueByID, issueID)
 	if got := getStorageUsage(t, workspaceID); got.UsedBytes == nil || *got.UsedBytes != 100 {
 		t.Fatalf("after delete = %+v, want 100", got)
 	}
@@ -299,6 +331,9 @@ func TestCommentSubIssueRefusedWhenCopyWouldExceedStorage(t *testing.T) {
 	if got := storageOverageOf(t, workspaceID); got.enforced != 1 || got.peak != 1000 {
 		t.Fatalf("overage = %+v, want one refusal at 1000", got)
 	}
+	if got := storageNotices(t, workspaceID); got != 1 {
+		t.Fatalf("owner notices = %d, want 1", got)
+	}
 
 	useStorageLimit(t, workspaceID, entitlement.ActionEnforce, 1000)
 	var created IssueResponse
@@ -340,6 +375,9 @@ func TestUploadFileRefusesAGuestWithoutTheFigures(t *testing.T) {
 	got := testutil.Call(t, testHandler.UploadFile, req).Want(http.StatusForbidden).Map()
 	if got["code"] != storageLimitReachedCode {
 		t.Fatalf("body = %v, want %s", got, storageLimitReachedCode)
+	}
+	if _, ok := got["requested_bytes"]; ok {
+		t.Fatalf("guest refusal carries requested_bytes: %v", got)
 	}
 	if _, ok := got["used_bytes"]; ok {
 		t.Fatalf("guest refusal carries used_bytes: %v", got)

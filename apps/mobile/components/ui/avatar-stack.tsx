@@ -1,7 +1,7 @@
 /**
  * Overlapping avatar stack — mobile equivalent of web's
  * `packages/ui/components/ui/avatar.tsx` `AvatarGroup`. Mobile cannot import
- * the web component (sharing rules in apps/mobile/CLAUDE.md), so this is a
+ * the web component, so this is a
  * native re-implementation built on top of ActorAvatar.
  *
  * Dedupes input by `${type}:${id}` before slicing — multiple active tasks
@@ -11,6 +11,7 @@
 import { View } from "react-native";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { Text } from "@/components/ui/text";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 export interface StackActor {
   type: "member" | "agent" | null | undefined;
@@ -47,7 +48,11 @@ export function AvatarStack({ actors, max = 3, size = 24 }: Props) {
             style={{ width: size, height: size, borderRadius: size / 2 }}
             className="items-center justify-center bg-muted"
           >
-            <Text className="text-[10px] font-medium text-muted-foreground">
+            <Text
+              className="text-[10px] font-medium text-muted-foreground"
+              numberOfLines={1}
+              style={TABULAR_NUMS}
+            >
               +{overflow}
             </Text>
           </View>

@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Envoyer un message", "Exécution", "Réponse structurée"],
     caption: "Chaque message lance une exécution privée sur le runtime de l'agent sans créer de tâche.",
   },
+  "pt-BR": {
+    title: "Conversar 1:1 com um agente",
+    chapters: ["Enviar prompt", "Agente executa", "Resposta estruturada"],
+    caption: "Cada mensagem no chat inicia uma execução privada no runtime local do agente sem criar uma tarefa.",
+  },
 };
 
 export function ChatDemo() {

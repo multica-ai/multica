@@ -5,6 +5,7 @@ import {
   AppShellProvider,
   useAppShell,
   useListColumnCollapsed,
+  useV1DocsTreeVisible,
 } from "./app-shell-context";
 
 const navigation = vi.hoisted(() => ({ pathname: "/acme/issues", search: "" }));
@@ -210,5 +211,15 @@ describe("AppShellProvider", () => {
     expect(shell!.space).toBe("chat");
     expect(shell!.hasPanel).toBe(false);
     expect(shell!.spaceHref("work", "/acme/issues")).toBe("/acme/issues");
+  });
+
+  it("returns false from useV1DocsTreeVisible outside a v1 shell without sidebar or auth providers", () => {
+    let visible = true;
+    function DocsProbe() {
+      visible = useV1DocsTreeVisible();
+      return null;
+    }
+    render(<DocsProbe />);
+    expect(visible).toBe(false);
   });
 });

@@ -76,16 +76,15 @@ describe("IssueChip", () => {
     });
   });
 
-  it("truncates unresolved fallback labels inside the chip width", () => {
-    render(
-      <IssueChip
-        issueId="missing-issue"
-        fallbackLabel="MUL-999999999999999999999999999999999"
-      />,
-    );
+  it("is marked as awaiting its size only while the issue loads", () => {
+    mockUseQuery.mockReturnValue({ data: undefined, isLoading: true } as ReturnType<typeof useQuery>);
+    const { container, rerender } = render(<IssueChip issueId="issue-1" fallbackLabel="MUL-3405" />);
+    expect(container.querySelector("[data-awaiting-size]")).not.toBeNull();
 
-    expect(screen.getByText("MUL-999999999999999999999999999999999"))
-      .toHaveClass("min-w-0", "truncate");
+    // Gone, or no access: the label is final.
+    mockUseQuery.mockReturnValue({ data: undefined, isLoading: false } as ReturnType<typeof useQuery>);
+    rerender(<IssueChip issueId="issue-1" fallbackLabel="MUL-3405" />);
+    expect(container.querySelector("[data-awaiting-size]")).toBeNull();
   });
 
   it("paints a custom status with its catalog color instead of the category token", () => {
@@ -103,5 +102,16 @@ describe("IssueChip", () => {
       "data-color",
       "#f97316",
     );
+  });
+
+  it("emphasizes the identifier and fallback label when selected", () => {
+    const { rerender } = render(<IssueChip issueId="issue-1" />);
+    expect(screen.getByText("MUL-3405")).toHaveClass("font-medium", "text-muted-foreground");
+
+    rerender(<IssueChip issueId="issue-1" selected />);
+    expect(screen.getByText("MUL-3405")).toHaveClass("font-semibold", "text-foreground");
+
+    rerender(<IssueChip issueId="missing-issue" fallbackLabel="MUL-99" selected />);
+    expect(screen.getByText("MUL-99")).toHaveClass("font-semibold", "text-foreground");
   });
 });

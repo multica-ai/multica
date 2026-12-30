@@ -22,11 +22,11 @@ These have sensible defaults and only need to be set when tuning a large or cons
 |----------|-------------|---------|
 | `DATABASE_MAX_CONNS` | pgxpool max connections per pod. `pod_count × DATABASE_MAX_CONNS` should stay well below the Postgres `max_connections` ceiling. With a connection pooler (PgBouncer / RDS Proxy / Supavisor) in front, this can be raised significantly. | `25` |
 | `DATABASE_MIN_CONNS` | pgxpool warm baseline connections per pod. Auto-clamped to `DATABASE_MAX_CONNS`. | `5` |
-| `DATABASE_REPLICA_URL` | Optional PostgreSQL read-only replica connection string. New connections are validated as read-only, but no business traffic uses the replica until a read path explicitly opts in. | - |
+| `DATABASE_REPLICA_URL` | Optional PostgreSQL read-only replica connection string. New connections are validated as read-only. Eligible eventual-consistency read paths (issue lists/search/comments/blockers, inbox reads, agent/run history and presence, chat session lists, and selected background scans) route to the replica; consistency-sensitive reads and writes stay on primary. | - |
 | `DATABASE_REPLICA_MAX_CONNS` | Maximum replica connections per pod. This budget is independent of `DATABASE_MAX_CONNS`. | `10` |
 | `DATABASE_REPLICA_MIN_CONNS` | Warm replica connections per pod. | `0` |
 
-Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes explicitly opted-in reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Existing read paths remain primary-only until migrated individually. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
+Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling, plus one connection per pod when data key encryption (`MULTICA_DATA_KEY_KMS_KEY_ID`) is enabled. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
 
 ### Email (Required for Authentication)
 
@@ -47,15 +47,16 @@ Use this option when your deployment cannot reach the public internet or you alr
 |----------|-------------|----------|
 | `SMTP_HOST` | SMTP relay hostname (setting this activates SMTP mode) | - |
 | `SMTP_PORT` | SMTP port | `25` |
+| `SMTP_FROM_EMAIL` | Sender for both the SMTP envelope and the `From` header. Sending fails if both sender variables are empty. | `RESEND_FROM_EMAIL` (the self-hosted Compose file sets it to `noreply@multica.ai` by default) |
 | `SMTP_USERNAME` | SMTP username (leave empty for unauthenticated relay) | - |
 | `SMTP_PASSWORD` | SMTP password | - |
-| `SMTP_TLS` | TLS mode. `implicit` (aliases `smtps`, `ssl`) forces SMTPS on connect; port `465` auto-enables it. Unset / `starttls` upgrades via STARTTLS | `starttls` |
+| `SMTP_TLS` | `implicit` (aliases `smtps`, `ssl`) starts TLS on connect. `starttls` upgrades if the relay advertises STARTTLS, even on port `465`. | `implicit` on port `465`, `starttls` otherwise |
 | `SMTP_TLS_INSECURE` | Set `true` to skip TLS certificate verification (self-signed / private CA certs) | `false` |
 | `SMTP_EHLO_NAME` | EHLO/HELO name announced to the relay. Set a real FQDN when a strict relay (e.g. Google Workspace) rejects the default greeting from a public IP | machine hostname |
 
-STARTTLS is used automatically when advertised by the server. Port 465 (SMTPS / implicit TLS) is supported and auto-enables implicit TLS; set `SMTP_TLS=implicit` (aliases `smtps`, `ssl`) to force it on a non-standard port.
+For authenticated relays outside localhost, use TLS. If the relay advertises `LOGIN` but not `PLAIN`, Multica uses `LOGIN` directly. Otherwise it tries `PLAIN` first and reconnects with `LOGIN` only if the relay advertises it and rejects `PLAIN` as unsupported, not for an incorrect password.
 
-> **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and keep `APP_ENV` non-production. The Docker self-host stack pins `APP_ENV=production`, so the shortcut is ignored there. **Never enable a fixed code on a publicly reachable instance.**
+> **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
 ### Google OAuth (Optional)
 
@@ -76,6 +77,7 @@ Changes take effect after restarting the backend / compose stack. The web UI rea
 | `ALLOWED_EMAILS` | Optional comma-separated allowlist of exact email addresses |
 | `DISABLE_WORKSPACE_CREATION` | Set to `true` to make `POST /api/workspaces` return 403 for every caller — users can only join workspaces they were invited to |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | Optional comma-separated list of exact email addresses allowed to create workspaces. When set, everyone else gets 403 from `POST /api/workspaces`. Ignored when `DISABLE_WORKSPACE_CREATION=true` |
+| `ACCESS_ALLOWED_EMAILS` | Optional comma-separated list of accounts allowed to sign in and call the API: exact addresses or `*@domain` wildcards. When set, everyone else gets 403 on every API call |
 
 Changes take effect after restarting the backend / compose stack. The web UI reads `ALLOW_SIGNUP` and `DISABLE_WORKSPACE_CREATION` from `/api/config` at runtime, so no web rebuild is needed.
 
@@ -111,10 +113,55 @@ Things to know:
 
 > Note: setting `ALLOW_SIGNUP=false` enables invite-only account creation. A new user with a live pending workspace invitation can create an account with the invited email; users without an allowlist match or a valid invitation remain blocked. Invitations also permit emails outside configured allowlists when `ALLOW_SIGNUP=true`. Revocation does not delete accounts already created using an invitation or prevent those accounts from signing in. Combine this with `DISABLE_WORKSPACE_CREATION=true` when invitees must join an existing workspace instead of creating their own.
 
+#### Restricting the whole instance to selected accounts
+
+To let only certain people use the instance at all, set `ACCESS_ALLOWED_EMAILS`. Each entry is either an exact address or `*@domain` for every address on that domain:
+
+```dotenv
+ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
+```
+
+- Empty (the default) → no restriction.
+- Otherwise, sign-in (verification code and Google) is refused for any other email, and every authenticated API request from any other account returns 403 with code `access_not_allowed`. This covers browser sessions, personal access tokens, daemon tokens, and agent task tokens. A browser that is already signed in is signed out and told the account is not allowed.
+- Bound IM channel messages and Slack slash commands from excluded accounts are refused before creating chats, issues, or agent runs. Queued tasks originated by an excluded account are failed when a daemon picks them up, before they start.
+- WebSocket connections are refused too: a handshake authenticated by the session cookie gets 403, and a client that authenticates in its first message gets an error message and the connection is closed.
+- Unlike `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS`, it applies to existing accounts too, and an invitation does not bypass it. Removing someone from the list cuts off their API access after a restart. File-download cookies (CloudFront signed cookies, when configured) that were already issued stay valid until they expire.
+- `*@example.com` does not match subdomains such as `dev.example.com`; list them separately. Internationalized domains must be written in their ASCII form (`xn--...`).
+- A malformed entry (for example `example.com` without `*@`, or a domain containing a space) stops the backend from starting.
+
 ### File Storage (Optional)
 
 Uploads and attachments are written to local disk by default. Set `S3_BUCKET` to
 use S3-compatible object storage instead.
+
+`MULTICA_MAX_PREVIEW_SIZE` limits the stored file size for text and HTML
+previews (default `2MiB`, maximum `16MiB`) with either storage backend.
+Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
+`16MiB` preview limit. A value below `2MiB` lowers both limits to that
+value. Restart the API to apply changes.
+
+#### Moving existing local attachments to object storage
+
+Setting `S3_BUCKET` selects the object-storage backend; it does not copy files
+from the uploads volume. Before switching, back up the uploads volume and keep
+the same Compose project and volume names during upgrades.
+
+For attachment records with site-relative `/uploads/<key>` URLs, copy each file
+relative to `LOCAL_UPLOAD_DIR` to the same `<key>` in the private bucket. For
+example, `workspaces/<workspace-id>/<attachment-id>.png` must retain the entire
+workspace path. The S3 reader strips only `/uploads/` from these records, so the
+existing attachment IDs and Markdown download links can stay unchanged. Do not
+flatten objects to their filenames. URLs written with an absolute
+`LOCAL_UPLOAD_BASE_URL` need a separately verified mapping before migration.
+
+Compare byte counts and SHA-256 hashes between source files and downloaded
+objects; exclude `.meta.json` sidecars and `.tmp` staging files from the copy.
+Keep the original volume and a separate backup until authenticated downloads,
+workspace/private-project denial cases, and anonymous object-access denial pass.
+Record which objects were copied or missing. A database backup alone does not
+contain the uploaded file bytes. Keep the bucket private and use `proxy` or
+`presign`; exposing `/uploads/` through a static file server bypasses attachment
+authorization.
 
 #### Local disk (default)
 
@@ -173,11 +220,11 @@ existed are fixed without a backfill.
 
 | Variable | Description |
 |----------|-------------|
-| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). Only set it when the frontend and backend sit on different subdomains of one registered domain (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
+| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). For browser requests to a separate API subdomain, use the narrowest shared parent (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
 
 The `Secure` flag on session cookies is derived automatically from the scheme of `FRONTEND_ORIGIN`: HTTPS origins get `Secure` cookies; plain-HTTP origins (LAN / private-network self-host) get non-secure cookies so the browser can actually store them.
 
-If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN` is **required**, not optional: the browser must be able to read the `multica_csrf` cookie from the page's own origin to send the `X-CSRF-Token` header, and without it every write request fails with `403 {"error":"CSRF validation failed"}`. Scope it to the narrowest parent domain that covers both hosts — it also shares the `multica_auth` session cookie with every host under that domain. See [Reverse Proxy](#reverse-proxy) for the full split-domain configuration and its trust requirements.
+Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI and API, even if daemons use a separate API host. When the browser calls a different API host directly, it needs a shared cookie domain to read the CSRF value and send the `X-CSRF-Token` header on writes. That domain also shares the `multica_auth` session cookie with every host under it. See [Reverse Proxy](#reverse-proxy) for the split-domain configuration and its trust requirements.
 
 ### Server
 
@@ -188,6 +235,9 @@ If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN`
 | `METRICS_ADDR` | empty | Optional Prometheus metrics listener, for example `127.0.0.1:9090` |
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
+| `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
+| `WEB_PUSH_PRIVATE_KEY` | empty (off) | Optional raw base64url P-256 EC private key (API only) for Web Push browser notifications after the page closes; the server derives the public key. Keep the same key across API replicas of one deployment; see [Browser notifications](#browser-notifications). |
+| `WEB_PUSH_CONTACT` | empty (off) | Monitored administrator email address (plain address without `mailto:`) paired with `WEB_PUSH_PRIVATE_KEY`. Both must be valid or browser push stays disabled; see [Browser notifications](#browser-notifications). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
@@ -213,7 +263,6 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FF_DOCS_V1` | off | Workspace Docs. |
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
 
@@ -225,20 +274,24 @@ With Helm, list flags by key under `backend.config.featureFlags`; each becomes `
 backend:
   config:
     featureFlags:
-      docs_v1: true
       local_search_index: false
 ```
 
 ### Live Doc Co-editing (Optional)
 
-Docs (`FF_DOCS_V1=true`, see [Feature Flags](#feature-flags-optional)) work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type, and the editor shows **Live**. Editors never connect to it directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
+Docs work without it: every edit saves through the API. The `collab` service adds live co-editing, where everyone in a doc sees each other's cursors and changes as they type. Docs over 65,536 characters still use the revision-checked API, up to the storage limit of 262,144 characters. Editors never connect to `collab` directly. They open a WebSocket to `/collab` on the backend, the same way they reach `/ws`, and the backend forwards it.
 
 | Variable | Service | Description |
 |----------|---------|-------------|
 | `COLLAB_SECRET` | backend, collab | Shared secret that signs editor tickets and authenticates the backend and collab to each other. Generate with `openssl rand -hex 32`. In `docker-compose.selfhost.yml`, setting it is also what points the backend at the collab service. |
 | `COMPOSE_PROFILES` | Compose | Add `collab` to start the collab service (`COMPOSE_PROFILES=collab`). |
 | `COLLAB_INTERNAL_URL` | backend | Where the backend reaches collab. Compose derives `http://collab:8095` from `COLLAB_SECRET`; set it only when collab runs elsewhere. Live editing is off whenever this or `COLLAB_SECRET` is empty. |
-| `MULTICA_API_URL` | collab | Where collab reaches the backend to load and store docs. Compose sets `http://backend:8080`. |
+| `COLLAB_CALLBACK_ADDR` | backend | Listen address of the backend's collab callbacks, where collab loads and stores docs (default `:8096`). It is separate from the public port so that no reverse proxy or published port reaches it: anyone who can call it with the secret reads and writes every workspace's docs. The public port answers these paths with 403. |
+| `MULTICA_API_URL` | collab | Where collab reaches those callbacks. Compose sets `http://backend:8096`. |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses `MULTICA_TRUSTED_PROXIES` to find the client IP behind a proxy. |
+| `COLLAB_MAX_CONNECTIONS_PER_ACTOR`, `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | Live connections one person or agent may hold (default 100), and docs one workspace may keep open at once (default 500). Past either, new joins fall back to saving through the API. |
+| `COLLAB_MAX_HEAP_RATIO` | collab | Share of the Node heap limit past which collab loads no further docs (default 0.8). Set the heap limit below the container's memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>`. |
+| `COLLAB_MAX_MESSAGE_BYTES` | collab | Largest WebSocket message accepted, before authentication too (default 8 MiB). |
 | `MULTICA_CDN_DOMAIN` | collab | Must equal the CDN domain the backend reports, so links to uploaded files become the same nodes the editor makes. That is `CLOUDFRONT_DOMAIN` with S3 storage, and the host of `LOCAL_UPLOAD_BASE_URL` with local uploads (empty when that is unset). Compose fills it from `CLOUDFRONT_DOMAIN`. |
 | `MULTICA_COLLAB_IMAGE` | Compose | Image repository; the tag follows `MULTICA_IMAGE_TAG`. |
 
@@ -249,7 +302,7 @@ COLLAB_SECRET=<openssl rand -hex 32>
 COMPOSE_PROFILES=collab
 ```
 
-Set them together. A secret with no running collab service leaves every editor waiting 8 seconds before it falls back to saving through the API. Run exactly one collab instance: each open doc lives in that one process's memory. A reverse proxy needs a `/collab` route next to `/ws` (see [Reverse Proxy](#reverse-proxy)).
+Set them together. A secret with no running collab service leaves every editor waiting 8 seconds before it falls back to saving through the API. Run exactly one collab instance: each open doc lives in that one process's memory. Use a secret of its own for every deployment, and rotate it (restarting backend and collab together) whenever it may have leaked. Keep the collab service and the backend's callback port (`COLLAB_CALLBACK_ADDR`) off any network other than the one they share; the Helm chart can enforce that with `collab.networkPolicy.enabled`. A reverse proxy needs a `/collab` route next to `/ws` (see [Reverse Proxy](#reverse-proxy)).
 
 ### Private CA Certificates (Optional)
 
@@ -343,6 +396,30 @@ Things to know:
   not cover the host name in the URL, is still rejected; fix the certificate
   itself.
 
+### Agent Secret Encryption
+
+Agent environment variables, custom launch arguments and MCP server configs
+often hold API keys. By default they are stored as plain JSON and the backend
+logs a warning at startup. The codes of general invite links are stored in
+plaintext by default too, and encrypted along with these settings.
+
+To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
+live in the `data_encryption_key` table wrapped by a KMS key, and the backend
+unwraps them with `kms:Decrypt`. Set `MULTICA_DATA_KEY_KMS_KEY_ID` to the KMS
+key ARN, add a data key to the table, then encrypt the settings that already
+exist:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets encrypt
+docker compose -f docker-compose.selfhost.yml exec backend ./agent_secrets status
+```
+
+`agent_secrets` prints counts only and is safe to rerun. Once the table holds a
+key or any value is encrypted, the backend refuses to start without the KMS
+configuration. To go back to a release older than this feature, run
+`./agent_secrets decrypt` first. Adding keys, rotation and rollback are
+described in [docs/agent-secret-encryption.md](docs/agent-secret-encryption.md).
+
 ### WeCom frame tracing
 
 | Variable | Default | Description |
@@ -374,19 +451,25 @@ These are configured on each user's machine, not on the server:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MULTICA_SERVER_URL` | `ws://localhost:8080/ws` | WebSocket URL for daemon → server connection |
-| `MULTICA_APP_URL` | `http://localhost:3000` | Frontend URL for CLI login flow |
+| `MULTICA_APP_URL` | `FRONTEND_ORIGIN`, then the profile’s `app_url` | Web address for browser sign-in. If none is set, run `multica setup self-host` first. Local setup defaults to `http://localhost:3000`. |
 | `MULTICA_DAEMON_POLL_INTERVAL` | `30s` | Catch-up poll for tasks; WebSocket wake signals normally deliver work sooner |
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter keeps normal polls at `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Heartbeat frequency |
 
-Browser login callbacks accept only `localhost`, `127.0.0.1`, and RFC 1918
-IPv4 addresses. If route detection selects an unsupported virtual-adapter
-address (for example `198.18.0.1`), login stops before opening the browser.
-When the browser and CLI run on the same machine, retry with
-`multica login --callback-host 127.0.0.1`. For a browser on another LAN machine,
-use `--callback-host <CLI-machine-LAN-IPv4>`; SSH-only machines can use token
-login or the printed SSH tunnel instructions. The login page reports invalid
-callback links instead of treating them as ordinary web sign-ins.
+Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
+`[::1]`) by default. For a browser on another LAN machine, enable
+`ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
+strictly parsed RFC 1918 IPv4 literals) and run
+`multica login --callback-host <CLI-machine-LAN-IPv4>`. With that setting on and
+a private-IP app URL, `multica login` over SSH on the server machine uses the
+server's LAN IPv4 without the flag. If route detection
+selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
+stops before opening the browser. When the browser and CLI run on the same
+machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
+can use `multica login --remote` (open the printed URL on any device and paste
+back the code it shows), token login (`multica login --token`), or the printed
+SSH tunnel instructions. The login page reports invalid callback links instead of treating
+them as ordinary web sign-ins.
 
 Agent-specific overrides:
 
@@ -396,6 +479,7 @@ Agent-specific overrides:
 | `MULTICA_CLAUDE_MODEL` | Override the Claude model used |
 | `MULTICA_CODEX_PATH` | Custom path to the `codex` binary |
 | `MULTICA_CODEX_MODEL` | Override the Codex model used |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | Set `1` or `0` to override the daemon profile’s [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) setting (off by default). Restart the daemon after changes. Enabling it lets runs started by other members on shared runtimes trigger your hooks. |
 | `MULTICA_COPILOT_PATH` | Custom path to the `copilot` (GitHub Copilot CLI) binary |
 | `MULTICA_COPILOT_MODEL` | Override the Copilot model used (note: GitHub Copilot routes models through your account entitlement, so this may not be honoured) |
 | `MULTICA_OPENCODE_PATH` | Custom path to the `opencode` binary |
@@ -435,12 +519,12 @@ Migrations reference four extensions:
 and in the official `postgres:17` image), so neither hard requirement needs a
 custom image.
 
-`pg_bigm` is optional and only affects **CJK search quality** — bigram indexes
-are far more selective than trigram ones for Chinese, Japanese, and Korean text.
-Search works without it: migrations 138–142 install portable `pg_trgm` fallback
-indexes covering every column the search handlers touch. Installing `pg_bigm`
-does require a custom image or a source build — the bundled
-`pgvector/pgvector:pg17` image does not ship it either.
+Search works without `pg_bigm`. Its bigram indexes help with short search terms,
+including Chinese, Japanese, and Korean text. The bundled `pgvector/pgvector:pg17`
+image uses `pg_trgm` fallbacks. For issue titles, project titles, and project
+descriptions, the migration runner drops a fallback only when the corresponding
+bigram index is usable. If you later remove that index, follow the
+[rebuild instructions](server/cmd/migrate/README.md#title-search-trigram-fallback-retirement).
 
 > Because `pg_bigm` and `pg_cron` are installed conditionally, a row in
 > `schema_migrations` proves the migration ran, not that its objects exist. Run
@@ -482,15 +566,27 @@ The Usage and Runtime dashboards read from `task_usage_hourly`, a derived table 
 
 ### How the in-process scheduler works
 
-Every backend replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan in `sys_cron_executions`. The unique key `(job_name, scope_kind, scope_id, plan_time)` makes the claim a single-winner contest across all replicas, so multi-instance deployments do not double-write. The handler then calls `SELECT rollup_task_usage_hourly()`; the SQL function holds advisory lock `4246` internally, so a stray `pg_cron` job or manual call can run alongside the scheduler without ever colliding on the rollup itself. Inspect the audit table for steady-state operation:
+Every backend replica checks for work every 30 seconds. One replica claims each five-minute UTC plan in `sys_cron_executions`. The first call, `rollup_task_usage_hourly()`, advances the watermark by up to one day, stopping five minutes short of the present. It recomputes at most six distinct hourly buckets and queues the rest in `task_usage_hourly_dirty`.
+
+For up to two minutes from the start of that call, the scheduler can start additional batches with `rollup_task_usage_hourly_drain()`. Each batch recomputes up to six hours in a separate transaction. Both functions take advisory lock `4246`. If another writer holds the lock, the first call returns zero and the drain returns `NULL`.
+
+A `SUCCESS` row can still leave work for the next run. Compare the watermark across runs and check for queued rows older than it. The `drain_batches` count excludes the first call.
 
 ```sql
 SELECT plan_time, status, attempt, runner_id,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches,
        error_code, error_msg, started_at, finished_at
   FROM sys_cron_executions
  WHERE job_name = 'rollup_task_usage_hourly'
  ORDER BY plan_time DESC
  LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
 ### Compatibility — existing `pg_cron` registrations
@@ -502,11 +598,11 @@ SELECT cron.unschedule('rollup_task_usage_hourly')
   FROM cron.job WHERE jobname = 'rollup_task_usage_hourly';
 ```
 
-External cron / systemd / Kubernetes `CronJob` setups that call `SELECT rollup_task_usage_hourly()` directly are also still valid — they were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler.
+An external cron job, systemd timer, or Kubernetes `CronJob` that calls `SELECT rollup_task_usage_hourly()` runs just the first batch. Keep the built-in scheduler running to process the remaining queue.
 
 ### Standalone backfill command
 
-`rollup_task_usage_hourly()` only processes new buckets after it starts running. If you already have `task_usage` rows from before the rollup was claimed for the first time — most commonly when upgrading from `v0.3.4` to `v0.3.5+` on a database that already has months of usage — you can run `backfill_task_usage_hourly` to seed historical buckets:
+The scheduler revisits queued hours, including historical hours affected by a project move. If older usage predates the watermark and is missing from both the rollup and the queue, use `backfill_task_usage_hourly` to rebuild historical buckets.
 
 ```bash
 # Docker Compose
@@ -568,6 +664,34 @@ REMOTE_API_URL=http://localhost:8080 pnpm start
 
 In production, put a reverse proxy in front of both the backend and frontend to handle TLS and routing.
 
+### Auth rate limiting behind a proxy
+
+The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
+using an in-memory limiter. By default it uses the connecting peer's address,
+so clients behind the same proxy share a limit.
+
+If the browser signs in on the app domain, route `POST /auth/*` directly
+from Caddy to the backend, even if daemons use a separate API domain.
+Use the auth block in the single-domain example on the app host. This keeps
+`GET /auth/callback` on the frontend. If the browser calls the API domain
+directly, the API proxy already forwards those requests to the backend.
+
+Set `MULTICA_TRUSTED_PROXIES` on the backend to a comma-separated list
+of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
+replace client-supplied forwarding headers with the verified client address.
+If there are multiple proxies, verify each trusted hop in the chain.
+
+Every trusted proxy must write plain IP addresses to `X-Forwarded-For`, without
+a port. The backend reads the chain from right to left and stops at the first
+entry that is blank or not an IP address, such as `203.0.113.50:4711` or
+`unknown`. It then limits by the connecting proxy's address, so clients behind
+that proxy share a limit.
+
+For a container deployment, check the proxy's peer IP as seen by the backend.
+Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
+the entire Docker subnet, which could also include the frontend and other
+containers. Recheck the address after recreating the proxy.
+
 ### Caddy (Recommended)
 
 **Single-domain layout** — frontend and backend served on the same hostname (this is what `docker-compose.selfhost.yml` defaults to):
@@ -575,11 +699,20 @@ In production, put a reverse proxy in front of both the backend and frontend to 
 ```
 multica.example.com {
     # WebSocket route — must come before the catch-all
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
         }
+    }
+
+    # Send auth API requests directly to the backend for per-IP limits.
+    @multica_auth {
+        method POST
+        path /auth/*
+    }
+    handle @multica_auth {
+        reverse_proxy localhost:8080
     }
 
     # Everything else → frontend
@@ -597,7 +730,7 @@ app.example.com {
 }
 
 api.example.com {
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
@@ -649,7 +782,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # WebSocket support
+    # Daemon WebSocket
+    location = /api/daemon/ws {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 86400;
+    }
+
+    # Browser WebSocket
     location /ws {
         proxy_pass http://localhost:8080;
         proxy_http_version 1.1;
@@ -676,6 +819,8 @@ When using separate domains for frontend and backend, set these environment vari
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=.example.com           # narrowest parent covering both hosts — read the scope warning below
 
@@ -689,9 +834,9 @@ NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
 >
 > This bites on upgrade: before v0.4.10 `NEXT_PUBLIC_API_URL` was inert in the published images, so a wrong value sat in `.env` doing nothing. v0.4.10 wired it through, and the stale value took effect. If you upgraded and the UI loads but nothing else does, check this variable first, then recreate the frontend container (`docker compose ... up -d --force-recreate frontend`) so the new value is picked up.
 
-> **`COOKIE_DOMAIN` is required in this setup — omitting it breaks every write.** The web app authenticates with an HttpOnly `multica_auth` cookie plus a JS-readable `multica_csrf` cookie, and sends the CSRF value as an `X-CSRF-Token` header on every non-GET request. Both cookies are host-only unless `COOKIE_DOMAIN` is set, so a frontend on `app.example.com` cannot read a cookie issued by `api.example.com`. The header is then never sent and the backend rejects the request with `403 {"error":"CSRF validation failed"}` — while GET requests keep working, so the app renders but nothing can be created or edited.
+> **Set `COOKIE_DOMAIN` when the browser calls the API subdomain directly.** The web app uses an HttpOnly `multica_auth` cookie and reads `multica_csrf_session` (falling back to `multica_csrf`) to set the `X-CSRF-Token` header. Without a shared cookie domain, the page on `app.example.com` cannot read CSRF cookies issued by `api.example.com`. Reads can work while writes fail with `403 {"error":"CSRF validation failed"}`.
 >
-> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth` / `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
+> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth`, `multica_csrf_session`, and `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
 
 > **Scope `COOKIE_DOMAIN` as narrowly as possible.** The same value also scopes `multica_auth`, the session JWT, and the browser then sends it to **every** host under that domain. `HttpOnly` only stops page scripts from reading the cookie — it does not stop the server behind a sibling subdomain from receiving it on every request. Use the narrowest parent that still covers both hosts: for `agent.example.com` + `api.agent.example.com` that is `.agent.example.com`, **not** `.example.com`, which would also hand your users' session cookie to unrelated hosts such as a separately deployed `docs.example.com`.
 
@@ -709,19 +854,32 @@ A separate API domain is not required. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUB
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://app.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=                       # empty: cookies are host-only on app.example.com, which is correct here
 
 # Frontend
 NEXT_PUBLIC_API_URL=                 # empty: the client uses relative /api paths on the page origin
 NEXT_PUBLIC_WS_URL=                  # empty
-REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth and /health
+REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth, /health, and the MCP/OAuth paths listed below
 ```
 
-Serve everything from the single `app.example.com` vhost. HTTP works out of the box, because the frontend forwards `/v1`, `/api`, `/auth` and `/health` to `REMOTE_API_URL`. WebSockets do **not** go through those rewrites, so add a block for `/ws` and `/collab` to the frontend vhost that reaches the backend directly:
+Serve everything from the single `app.example.com` vhost. The frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app).
+
+Route WebSockets directly to the backend for browsers (`/ws`), live document editing (`/collab`) and daemons (`/api/daemon/ws`). If the daemon cannot establish its WebSocket connection, it falls back to polling. If you set `MULTICA_DAEMON_SERVER_URL`, it overrides `MULTICA_PUBLIC_URL` for daemon setup. Make sure the host it names also forwards `/api/daemon/ws`.
 
 ```nginx
 # Add to the app.example.com server block above
+location = /api/daemon/ws {
+    proxy_pass http://localhost:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 86400;
+}
+
 location /ws {
     proxy_pass http://localhost:8080;
     proxy_http_version 1.1;
@@ -745,6 +903,28 @@ location /collab {
 See [WebSocket for LAN / Non-localhost Access](#websocket-for-lan--non-localhost-access) for why the rewrites cannot carry the `Upgrade` handshake.
 
 This keeps cookies, CORS, and the WebSocket origin check on a single origin. It is both the configuration least likely to break and the safer one: the session cookie stays host-only, so no sibling subdomain can ever receive it. An `api.example.com` vhost can still be kept for CLI and daemon use: those clients authenticate with a `mul_` personal access token over `Authorization: Bearer`, which never goes through the cookie or CSRF path.
+
+### Embedding Multica in Another Site
+
+Browsers refuse to show Multica inside a page on another origin, because its pages send `X-Frame-Options: SAMEORIGIN`. An internal portal that embeds Multica in an `<iframe>` shows the browser's own "refused to connect" message instead. Opening Multica directly is not affected.
+
+To allow a portal you trust, add a `Content-Security-Policy` with `frame-ancestors` in the proxy in front of the frontend. Browsers follow `frame-ancestors` and ignore `X-Frame-Options` when both are present.
+
+```
+# Caddy: replace the reverse_proxy line for the frontend
+reverse_proxy localhost:3000 {
+    header_down +Content-Security-Policy "frame-ancestors 'self' https://portal.example.com"
+}
+```
+
+```nginx
+# Nginx: add to the frontend's "location /" block
+add_header Content-Security-Policy "frame-ancestors 'self' https://portal.example.com" always;
+```
+
+- **Add the header, do not replace it.** API responses that pass through the frontend carry their own `Content-Security-Policy`. In Caddy, the leading `+` keeps it.
+- **List only sites you trust.** A site that can embed Multica can trick a signed-in user into clicking something in it.
+- **The portal must share a parent domain and scheme with Multica**, such as `https://portal.example.com` and `https://multica.example.com`. The session cookie is `SameSite=Strict`, so on an unrelated domain the embedded page is always signed out.
 
 ## LAN / Non-localhost Access
 
@@ -790,7 +970,7 @@ The backend exposes public health endpoints:
 
 ```text
 GET /health
-→ {"status":"ok"}
+→ {"status":"ok","pid":1234,"commit":"unknown","started_at":"2026-01-01T00:00:00Z"}
 
 GET /readyz
 → {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
@@ -799,10 +979,11 @@ GET /healthz
 → same response as /readyz
 ```
 
-Use `/health` for basic liveness / reachability checks. Use `/readyz` for
-dependency-aware readiness probes and external monitoring that should fail when
-the database is unavailable or migrations are not fully applied. `/healthz` is
-kept as an alias for operator familiarity.
+Use `/health` for liveness. The process ID, build commit and start time in the
+example identify the responding process. Use `/readyz` (or its alias `/healthz`)
+for readiness. On HTTP 503, a failed database check reports `db` as `error`
+and `migrations` as `unknown`. A missing migration reports `migrations` as
+`out_of_date`. The server caches readiness results for three seconds.
 
 ## Prometheus Metrics
 
@@ -863,3 +1044,19 @@ docker compose -f docker-compose.selfhost.yml up -d
 
 Pin `MULTICA_IMAGE_TAG` in `.env` to an exact release like `v0.2.4` if you want to stay on a specific version. Migrations run automatically on backend startup. They are idempotent — running them multiple times has no effect.
 If the selected GHCR tag has not been published yet, fall back to `docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build`.
+
+## Browser notifications
+
+Online alerts use the existing realtime connection. To also deliver notifications after the page closes, serve the web app over HTTPS and configure Web Push on the API. Keep the same private key on every API replica of a deployment, and generate a different key for each independent deployment. No Multica relay or additional worker service is needed.
+
+1. Generate a private key once on a trusted machine. Save its output as a secret.
+
+   ```sh
+   node -e 'console.log(require("node:crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"jwk"}).d)'
+   ```
+
+2. Set `WEB_PUSH_PRIVATE_KEY` to that base64url value and `WEB_PUSH_CONTACT` to a monitored administrator email address (without a mailto prefix). The server derives the public key. With Compose, set both in the deployment environment and recreate the API container. Never expose the private key to the frontend or commit it.
+3. Allow outbound HTTPS on port 443 to `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com` and `*.notify.windows.com` (Windows Push Notification Services for Edge). Preserve the public origin and serve `/notifications.js` as JavaScript without a login redirect. In split-host setups the browser and API need working session cookies and CSRF configuration. Use separate web origins for separate installations.
+4. Sign in on the site and enable push under **Settings → Notifications**. On iOS or iPadOS 16.4+, first install to the Home Screen and launch from there. Close the page and trigger a mention from a different account. Check that the alert opens the right site and workspace.
+
+If only online alerts are available, check HTTPS, both server settings, the browser's notification permission and the service worker registration. Sign out and back in to replace a legacy token session. Unsupported push providers cannot register. After key rotation, reopen the site and enable push again. A normal HTTP LAN address does not support Web Push. Push delivery is best effort. Browser and OS settings, network restrictions, provider availability and server restarts can delay or drop alerts. The inbox remains available independently.

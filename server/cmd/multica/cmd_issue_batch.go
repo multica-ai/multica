@@ -60,7 +60,7 @@ func addIssueBatchUpdateFlags(cmd *cobra.Command) {
 	f.String("start-date", "", "Start date (YYYY-MM-DD; pass empty string to clear)")
 	f.String("due-date", "", "Due date (YYYY-MM-DD; pass empty string to clear)")
 	f.String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
-	f.Int("stage", 0, "Stage ordinal (>=1) for sub-issues; see `issue create --stage`")
+	f.Int("stage", 0, "Stage ordinal (>=1) for sub-issues; see issue create --stage")
 	f.StringArray("add-label", nil, "Label name or UUID to add (repeatable)")
 	f.StringArray("remove-label", nil, "Label name or UUID to remove (repeatable)")
 	f.Bool("clear-labels", false, "Remove every label before --add-label is applied")
@@ -92,13 +92,15 @@ type issueBatchResponse struct {
 // they ignore labels, properties and dry_run, so a dry run there would write.
 func requireIssueBatchOps(ctx context.Context, client *cli.APIClient) error {
 	var config struct {
-		Supported bool `json:"issue_batch_ops_supported"`
+		Supported     bool   `json:"issue_batch_ops_supported"`
+		ServerVersion string `json:"server_version"`
 	}
 	if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 		return fmt.Errorf("check batch support: %w", err)
 	}
 	if !config.Supported {
-		return errors.New("this server version does not support batch results or dry runs; update the server, or change issues one at a time with `multica issue update`")
+		return fmt.Errorf("this server version does not support batch results or dry runs%s; update the server, or change issues one at a time with `multica issue update`",
+			cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 	}
 	return nil
 }

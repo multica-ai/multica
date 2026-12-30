@@ -82,6 +82,38 @@ describe("resolveTimelineHighlight", () => {
 });
 
 describe("getInboxDisplayTitle", () => {
+  it("shows the issue's current title once it has been renamed", () => {
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: "After rename" })),
+    ).toBe("After rename");
+    expect(getInboxDisplayTitle(item({ title: "Before rename" }))).toBe("Before rename");
+  });
+
+  it("shows a renamed quick-create issue's current title as is", () => {
+    const quickCreate = {
+      type: "quick_create_done" as const,
+      title: "Created OPS-42: Old",
+      details: { identifier: "OPS-42" },
+    };
+    expect(getInboxDisplayTitle(item({ ...quickCreate, issue_title: "New name" }))).toBe("New name");
+    expect(
+      getInboxDisplayTitle(item({ ...quickCreate, issue_title: "Created OPS-42: Investigate timeout" })),
+    ).toBe("Created OPS-42: Investigate timeout");
+    expect(getInboxDisplayTitle(item(quickCreate))).toBe("Old");
+  });
+
+  it("caps a long quick-create prompt title like web", () => {
+    const title = getInboxDisplayTitle(
+      item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "a".repeat(200) } }),
+    );
+    expect(title).toBe(`${"a".repeat(80)}…`);
+    expect(
+      getInboxDisplayTitle(
+        item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "Fix login" } }),
+      ),
+    ).toBe("Fix login");
+  });
+
   it("uses the same stable quota title as web instead of backend fallback copy", () => {
     expect(
       getInboxDisplayTitle(
@@ -176,6 +208,25 @@ describe("getAutopilotQuotaBody", () => {
 });
 
 describe("getInboxNoticeBody", () => {
+  it("writes the storage limit notice from its figures, else keeps the server's copy", () => {
+    const notice = (details: InboxItem["details"]) =>
+      item({
+        issue_id: null,
+        type: "storage_quota_exceeded",
+        title: "Server title",
+        body: "Server body",
+        details,
+      });
+    const full = notice({ used_bytes: "9600000000", limit_bytes: "10000000000" });
+
+    expect(getInboxDisplayTitle(full)).toBe("Attachment storage limit reached");
+    expect(getInboxNoticeBody(full)).toContain("9.6 GB of its 10 GB");
+    expect(getInboxNoticeBody(notice({ limit_bytes: "1000" }))).toBe("Server body");
+    expect(getInboxNavigationTarget(full, "acme", "history-1")).toMatchObject({
+      pathname: "/[workspace]/inbox/[id]",
+    });
+  });
+
   const joined = (details: InboxItem["details"]) =>
     item({
       issue_id: null,

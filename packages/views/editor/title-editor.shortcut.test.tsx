@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { Editor } from "@tiptap/core";
 import {
   configureShortcutPlatform,
   createShortcutChord,
@@ -83,5 +84,35 @@ describe("TitleEditor send chord (real editor)", () => {
 
     pressEnter();
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #12001: with no history registered, ProseMirror swallowed Mod-z and nothing
+// was undone.
+describe("TitleEditor undo and redo (real editor)", () => {
+  // ProseMirror reads `Mod` from navigator.platform, not from our shortcut store.
+  const MOD: KeyboardEventInit = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
+    ? { metaKey: true }
+    : { ctrlKey: true };
+
+  it("undoes an edit, but not the title it started from, and redoes it", async () => {
+    render(<TitleEditor defaultValue="A title" />);
+    await screen.findByText("A title");
+    const field = document.querySelector<HTMLElement & { editor: Editor }>(".title-editor")!;
+    const press = (key: string, options: KeyboardEventInit = {}) =>
+      act(() => { fireEvent.keyDown(field, { key, ...MOD, ...options }); });
+    act(() => { field.editor.commands.insertContentAt(8, " typo"); });
+    expect(field).toHaveTextContent("A title typo");
+
+    press("z");
+    expect(field).toHaveTextContent(/^A title$/);
+    press("z");
+    expect(field).toHaveTextContent(/^A title$/);
+
+    press("z", { shiftKey: true });
+    expect(field).toHaveTextContent("A title typo");
+    press("z");
+    press("y");
+    expect(field).toHaveTextContent("A title typo");
   });
 });

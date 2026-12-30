@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // Real Lark/飞书 Open Platform HTTP APIClient.
@@ -164,11 +166,26 @@ func (c HTTPClientConfig) withDefaults() HTTPClientConfig {
 // tenant_access_token across calls to the same app.
 func NewHTTPAPIClient(cfg HTTPClientConfig) APIClient {
 	cfg = cfg.withDefaults()
-	return &httpAPIClient{cfg: cfg, tokens: make(map[string]*cachedToken)}
+	return &httpAPIClient{cfg: cfg, uploads: uploadClient(cfg.ResourceHTTPClient), tokens: make(map[string]*cachedToken)}
+}
+
+// uploadClient is base without HTTP/2. Feishu gives each HTTP/2 stream a
+// 64 KiB window, so from a server 200 ms away a 15 MB file would not get
+// through within the transfer timeout.
+func uploadClient(base *http.Client) *http.Client {
+	client := *base
+	if client.Transport == nil {
+		client.Transport = http.DefaultTransport
+	}
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		client.Transport = httptransport.HTTP1Only(tr)
+	}
+	return &client
 }
 
 type httpAPIClient struct {
-	cfg HTTPClientConfig
+	cfg     HTTPClientConfig
+	uploads *http.Client // for Feishu and Lark themselves; see uploadClientFor
 
 	mu sync.Mutex
 	// tokens caches tenant_access_token keyed by app_id only — NOT by
@@ -266,6 +283,16 @@ func (c *httpAPIClient) resolveBaseURL(creds InstallationCredentials) string {
 		return c.cfg.BaseURL
 	}
 	return creds.Region.OpenPlatformBaseURL()
+}
+
+// uploadClientFor keeps HTTP/2 available to a custom BaseURL: a reverse proxy
+// there sets its own stream window and may accept nothing but HTTP/2.
+func (c *httpAPIClient) uploadClientFor(baseURL string) *http.Client {
+	switch baseURL {
+	case defaultLarkBaseURL, larkInternationalOpenBaseURL:
+		return c.uploads
+	}
+	return c.cfg.ResourceHTTPClient
 }
 
 // invalidateToken drops the cached token for an app_id. Called when
@@ -415,11 +442,19 @@ func (c *httpAPIClient) SendTextMessage(ctx context.Context, p SendTextParams) (
 	return resp.Data.MessageID, nil
 }
 
-func markdownCardContent(markdown, summary string) (string, error) {
-	return markdownCardJSON(markdownImageLinks(markdown), summary)
+// Fence excess tables before resolving images on both the initial send and
+// each patch. References inside fences cannot display an image, so the patch
+// must still append those attachments outside the code block.
+func markdownCardContent(markdown, summary string, images []uploadedCardImage) (string, error) {
+	markdown = downgradeExcessMarkdownTables(markdown)
+	if len(images) == 0 {
+		return markdownCardJSON(markdownImageLinks(markdown), summary)
+	}
+	return markdownCardJSON(mixedMediaMarkdown(markdown, images), summary)
 }
 
-// Only callers holding uploaded image keys may bypass URL-image degradation.
+// markdownCardJSON encodes prepared card content. Only uploaded image keys
+// may appear as image destinations.
 func markdownCardJSON(markdown, summary string) (string, error) {
 	card := map[string]any{
 		"schema": "2.0",
@@ -462,7 +497,7 @@ func (c *httpAPIClient) SendMarkdownCard(ctx context.Context, p SendMarkdownCard
 	if p.Markdown == "" {
 		return "", errors.New("lark http client: missing markdown body")
 	}
-	content, err := markdownCardContent(p.Markdown, p.Summary)
+	content, err := markdownCardContent(p.Markdown, p.Summary, nil)
 	if err != nil {
 		return "", err
 	}
@@ -626,7 +661,10 @@ func (c *httpAPIClient) GetBotInfo(ctx context.Context, creds InstallationCreden
 // forward sentinel followed by the bundled child messages for a
 // `merge_forward`. We pass user_id_type=open_id so sender.id and
 // mentions[].id come back as open_ids, matching the identifiers the
-// rest of the package keys on.
+// rest of the package keys on. card_msg_content_type=user_card_content
+// returns an interactive card as the JSON its sender posted; without it a
+// schema-2.0 card (every Bot markdown reply) comes back with no readable
+// body, so a quote of the Bot's own reply lost its text and images.
 //
 // body.content is forwarded verbatim (the raw, JSON-encoded, msg_type-
 // specific string Lark double-encodes); the enricher's flattener owns
@@ -640,6 +678,7 @@ func (c *httpAPIClient) GetMessage(ctx context.Context, creds InstallationCreden
 	}
 	q := url.Values{}
 	q.Set("user_id_type", "open_id")
+	q.Set("card_msg_content_type", "user_card_content")
 	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "?" + q.Encode()
 
 	var resp struct {
@@ -771,13 +810,20 @@ func (c *httpAPIClient) DownloadMessageResourceStream(ctx context.Context, creds
 	if p.FileKey == "" {
 		return DownloadedResourceStream{}, errors.New("lark http client: missing file_key")
 	}
-	q := url.Values{}
-	if p.Type != "" {
-		q.Set("type", p.Type)
-	}
-	path := "/open-apis/im/v1/messages/" + url.PathEscape(p.MessageID) + "/resources/" + url.PathEscape(p.FileKey)
-	if encoded := q.Encode(); encoded != "" {
-		path += "?" + encoded
+	var path string
+	if p.Type == larkFetchTypeBotImage {
+		// Card images are not message resources (234043); the image
+		// endpoint serves them, but only for keys this app uploaded.
+		path = "/open-apis/im/v1/images/" + url.PathEscape(p.FileKey)
+	} else {
+		q := url.Values{}
+		if p.Type != "" {
+			q.Set("type", p.Type)
+		}
+		path = "/open-apis/im/v1/messages/" + url.PathEscape(p.MessageID) + "/resources/" + url.PathEscape(p.FileKey)
+		if encoded := q.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
 	}
 
 	// Same refresh-and-retry contract as doAuthedJSON: Lark rejects a bad

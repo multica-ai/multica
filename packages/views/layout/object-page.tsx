@@ -8,8 +8,10 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { ChevronRight, PanelRight, type IconComponent } from "@multica/ui/icons";
+import { useDefaultLayout } from "react-resizable-panels";
+import { useReducedMotion } from "@multica/core/appearance";
+import { ChevronRight, type IconComponent } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -36,7 +38,7 @@ import { PanelDisclosure } from "./panel-nav";
 
 /** The reading column of an object page; the header above it stays full width. */
 export const OBJECT_PAGE_BODY =
-  "mx-auto w-full max-w-[var(--object-page-max-width,760px)] px-[var(--space-lg,1.5rem)] py-[var(--space-xl,2rem)]";
+  "mx-auto w-full max-w-[var(--object-page-max-width,760px)] px-[var(--reading-gutter-compact,var(--space-lg,1.5rem))] py-[var(--detail-page-padding-y,var(--space-xl,2rem))] space-y-[var(--detail-section-gap,2rem)]";
 
 const OBJECT_PAGE_SCROLL_KEY = "object";
 
@@ -77,16 +79,16 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
   const { t } = useT("layout");
   const isMobile = useIsMobile();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: layoutId });
-  const panelRef = usePanelRef();
   const shortcutTargetRef = useRef<HTMLDivElement | null>(null);
   // Desktop and mobile keep separate state: a mobile sheet that shared the
   // desktop's open default would mount open over the page.
   const {
     open: desktopOpen,
-    visualOpen,
-    motionEnabled,
-    beginToggle,
-    handleResize,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
+    handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(getAnimatedRightSidebarInitialOpen(true, defaultLayout));
   const [mobileOpen, setMobileOpen] = useState(false);
   const open = isMobile ? mobileOpen : desktopOpen;
@@ -100,15 +102,8 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
       setMobileOpen((value) => !value);
       return;
     }
-    const sidebar = panelRef.current;
-    if (!sidebar) return;
-    const nextOpen = sidebar.isCollapsed();
-    beginToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) sidebar.expand();
-      else sidebar.collapse();
-    });
-  }, [beginToggle, isMobile, panelRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, isMobile]);
 
   useRightSidebarShortcut(shortcutTargetRef, toggle);
 
@@ -136,11 +131,13 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
                 label={t(($) => $.object_page.toggle_panel)}
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
-                variant={open ? "secondary" : "ghost"}
-                className={open ? undefined : "text-muted-foreground"}
+                variant="ghost"
+                aria-expanded={open}
+                data-sidebar-open={open ? "true" : "false"}
+                className={open ? "text-foreground" : "text-muted-foreground"}
                 onClick={toggle}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={open} />
               </IconButton>
             ) : null}
           </>
@@ -153,7 +150,7 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
     <div
       ref={attachBody}
       data-tab-scroll-root={OBJECT_PAGE_SCROLL_KEY}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]"
     >
       {children}
     </div>
@@ -185,16 +182,15 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
           <ResizablePanel
             id="sidebar"
             {...rightSidebarPanelMotionProps}
-            data-right-sidebar-motion={motionEnabled ? "enabled" : undefined}
-            defaultSize={desktopOpen ? 300 : 0}
+            defaultSize={sidebarDefaultOpen ? 300 : 0}
             minSize={260}
             maxSize={420}
             collapsible
             groupResizeBehavior="preserve-pixel-size"
-            panelRef={panelRef}
-            onResize={handleResize}
+            panelRef={sidebarRef}
+            onResize={handleDesktopSidebarResize}
           >
-            <AnimatedRightSidebar open={visualOpen} motionEnabled={motionEnabled}>
+            <AnimatedRightSidebar open={desktopOpen} contentRef={sidebarContentRef}>
               {panel}
             </AnimatedRightSidebar>
           </ResizablePanel>
@@ -282,6 +278,17 @@ export function ObjectSection({
 }) {
   const [stateOpen, setOpen] = useState(defaultOpen);
   const open = !collapsible || stateOpen;
+  // Clip only while closed or mid-transition so focus rings on interactive
+  // descendants (inputs, editors, buttons) stay whole at rest (motion.md).
+  const [settledOpen, setSettledOpen] = useState(open);
+  const reduceMotion = useReducedMotion();
+  const isSettledOpen = open && (reduceMotion || settledOpen);
+
+  const toggleOpen = () => {
+    const next = !stateOpen;
+    if (!next) setSettledOpen(false);
+    setOpen(next);
+  };
   return (
     <section className={cn(!collapsible && "space-y-2", className)}>
       <div className="flex h-7 items-center gap-2">
@@ -294,13 +301,13 @@ export function ObjectSection({
                 "-ml-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent/70",
                 !open && "text-muted-foreground hover:text-foreground",
               )}
-              onClick={() => setOpen(!open)}
+              onClick={toggleOpen}
             >
               {title}
               <ChevronRight
                 aria-hidden="true"
                 className={cn(
-                  "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                  "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                   open && "rotate-90",
                 )}
               />
@@ -320,12 +327,20 @@ export function ObjectSection({
           aria-hidden={!open}
           inert={!open}
           style={{ visibility: open ? "visible" : "hidden" }}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && open) {
+              setSettledOpen(true);
+            }
+          }}
           className={cn(
-            "grid transition-[grid-template-rows,opacity,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "grid grid-cols-1 transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
             open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0",
           )}
         >
-          <div className="overflow-hidden">
+          {/* Lock inline sizing (`grid-cols-1` + `min-w-0`) so dropping
+              `overflow-hidden` at rest never lets intrinsic child widths
+              expand the grid track past the reading column (MUL-11739). */}
+          <div className={cn("min-h-0 min-w-0", !isSettledOpen && "overflow-hidden")}>
             <div className="pt-2">{children}</div>
           </div>
         </div>
@@ -388,7 +403,7 @@ export function ObjectSectionEmpty({
       data-mc="empty-state"
       data-variant="section"
       className={cn(
-        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input py-2.5 pr-2.5 pl-3.5 text-muted-foreground",
+        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input px-3 py-2 text-muted-foreground",
         className,
       )}
     >
@@ -431,7 +446,7 @@ export function ObjectPanelSection({
           {title}
           <ChevronRight
             className={cn(
-              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               open && "rotate-90",
             )}
           />

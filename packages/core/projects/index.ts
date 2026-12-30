@@ -1,5 +1,7 @@
 export { canDeleteProject } from "./deletion-permissions";
 export { projectLastActivityAt } from "./activity";
+export { projectChoiceOrder, recentProjectIds, recordProjectUse } from "./recent-projects";
+export { isProjectActivityShown, useShowsProjectActivity } from "./activity-refresh";
 export {
   PROJECTS_PAGE_SCOPE,
   projectsPagePrefsFromDoc,
@@ -14,9 +16,11 @@ export {
   useArchiveProject,
   useRestoreProject,
   useSetProjectSubscription,
+  useCompactProjectChat,
   ProjectDeletionOfflineError,
 } from "./mutations";
 export { isProjectArchived, selectableProjects } from "./archive";
+export { createOverviewDraft } from "./overview-draft";
 export { useProjectDraftStore } from "./draft-store";
 export {
   useProjectViewStore,
@@ -31,6 +35,14 @@ export {
   type ProjectColumnKey,
   type ProjectListFilters,
 } from "./stores/view-store";
+export {
+  PROJECTS_FEATURE_INTRO_STORAGE_KEY,
+  isStandaloneNewProjectWorkspace,
+  subscribeProjectsFeatureIntroStorage,
+  useProjectsFeatureIntroSeen,
+  useProjectsFeatureIntroStore,
+  type ProjectsFeatureIntroState,
+} from "./feature-intro-store";
 export {
   projectResourceKeys,
   projectResourcesOptions,

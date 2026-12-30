@@ -31,7 +31,13 @@ export function RunCancelButton({ taskId, issueId }: { taskId: string; issueId: 
     : disabled ? t("cancel.stopping") : t("common:actions.cancel");
 
   return (
-    <View className="items-end gap-1 shrink max-w-[50%]">
+    <View
+      className={
+        mutation.isPaused
+          ? "items-end gap-1 shrink max-w-[50%]"
+          : "items-end gap-1 shrink-0 max-w-[50%]"
+      }
+    >
       <Pressable
         onPress={onPress}
         disabled={disabled}
@@ -40,7 +46,12 @@ export function RunCancelButton({ taskId, issueId }: { taskId: string; issueId: 
         accessibilityState={{ disabled, busy: mutation.isPending }}
         className="px-3 py-1.5 rounded-md bg-secondary active:opacity-70"
       >
-        <Text className="text-xs font-medium text-foreground">{label}</Text>
+        <Text
+          className="text-xs font-medium text-foreground"
+          numberOfLines={mutation.isPaused ? 2 : 1}
+        >
+          {label}
+        </Text>
       </Pressable>
       {mutation.isError ? (
         <Text accessibilityRole="alert" className="text-xs text-destructive">

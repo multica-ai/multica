@@ -330,6 +330,23 @@ func (h *Handler) DeleteLabel(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// DeleteLabel is :one RETURNING id — ErrNoRows means the label wasn't in
+	// this workspace (404). Any other error is a real 500.
+	//
+	// The label goes first: every attach locks it FOR KEY SHARE, so holding it
+	// makes the cleanups below complete (see DeleteLabel).
+	if _, err := qtx.DeleteLabel(r.Context(), db.DeleteLabelParams{
+		ID: idUUID, WorkspaceID: wsUUID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "label not found")
+			return
+		}
+		slog.Warn("DeleteLabel failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete label")
+		return
+	}
+
 	// Keep every relationship cleanup and the catalog deletion atomic. The
 	// resource-label junctions intentionally use application-level cleanup
 	// rather than database cascades.
@@ -342,20 +359,6 @@ func (h *Handler) DeleteLabel(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to remove label assignments")
 			return
 		}
-	}
-
-	// DeleteLabel is :one RETURNING id — ErrNoRows means the label wasn't in
-	// this workspace (404). Any other error is a real 500.
-	if _, err := qtx.DeleteLabel(r.Context(), db.DeleteLabelParams{
-		ID: idUUID, WorkspaceID: wsUUID,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "label not found")
-			return
-		}
-		slog.Warn("DeleteLabel failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to delete label")
-		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit label deletion")
@@ -481,11 +484,18 @@ func (h *Handler) AttachLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := labelsToResponse(labels)
+	workspaceID := uuidToString(issue.WorkspaceID)
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if attached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, uuidToString(issue.WorkspaceID), "member", userID, map[string]any{
+		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
 			"issue_id":       uuidToString(issue.ID),
 			"labels":         resp,
 			"issue_revision": attached.IssueRevision,
+		})
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
+			"label_id":    uuidToString(label.ID),
+			"label_name":  label.Name,
+			"label_color": label.Color,
 		})
 	}
 	payload := map[string]any{"labels": resp}
@@ -553,11 +563,18 @@ func (h *Handler) DetachLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := labelsToResponse(labels)
+	workspaceID := uuidToString(issue.WorkspaceID)
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if detached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, uuidToString(issue.WorkspaceID), "member", userID, map[string]any{
+		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
 			"issue_id":       uuidToString(issue.ID),
 			"labels":         resp,
 			"issue_revision": detached.IssueRevision,
+		})
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
+			"label_id":    uuidToString(label.ID),
+			"label_name":  label.Name,
+			"label_color": label.Color,
 		})
 	}
 	payload := map[string]any{"labels": resp}

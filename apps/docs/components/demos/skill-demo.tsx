@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Liste des Skills", "Détail SKILL.md", "Agents associés"],
     caption: "Chaque Skill regroupe SKILL.md et ses fichiers annexes, synchronisés automatiquement à chaque exécution.",
   },
+  "pt-BR": {
+    title: "Inspecione e reutilize Skills do espaço de trabalho",
+    chapters: ["Skills do espaço", "SKILL.md e arquivos", "Agentes vinculados"],
+    caption: "Cada skill empacota o SKILL.md e arquivos de apoio opcionais; vinculá-la sincroniza o método automaticamente em cada execução.",
+  },
 };
 
 export function SkillDemo() {

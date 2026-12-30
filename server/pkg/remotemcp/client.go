@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/publicip"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
@@ -56,17 +57,12 @@ func ValidatePublicHTTPSEndpoint(ctx context.Context, raw string, allowedHosts [
 	if len(allowedHosts) > 0 && !hostAllowed(host, allowedHosts) {
 		return nil, errors.New("endpoint host is outside the Plugin endpoint policy")
 	}
-	if resolver == nil {
-		resolver = net.DefaultResolver
+	_, err = publicip.Lookup(ctx, resolver, host)
+	if errors.Is(err, publicip.ErrNonPublic) {
+		return nil, fmt.Errorf("endpoint host resolves to %w", err)
 	}
-	addresses, err := resolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(addresses) == 0 {
+	if err != nil {
 		return nil, fmt.Errorf("resolve endpoint host: %w", err)
-	}
-	for _, address := range addresses {
-		if !isPublicAddress(address.Unmap()) {
-			return nil, fmt.Errorf("endpoint host resolves to non-public address %s", address)
-		}
 	}
 	return endpoint, nil
 }
@@ -85,32 +81,6 @@ func hostAllowed(host string, policies []string) bool {
 		}
 	}
 	return false
-}
-
-func isPublicAddress(address netip.Addr) bool {
-	if !address.IsValid() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() {
-		return false
-	}
-	// IANA special-purpose and metadata ranges not covered by netip's helpers.
-	blocked := []netip.Prefix{
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("192.0.2.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("198.51.100.0/24"),
-		netip.MustParsePrefix("203.0.113.0/24"),
-		netip.MustParsePrefix("224.0.0.0/4"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("2001:db8::/32"),
-		netip.MustParsePrefix("fc00::/7"),
-		netip.MustParsePrefix("fe80::/10"),
-	}
-	for _, prefix := range blocked {
-		if prefix.Contains(address) {
-			return false
-		}
-	}
-	return address.IsGlobalUnicast()
 }
 
 func NewSecureHTTPClient(endpoint *url.URL) *http.Client {
@@ -137,19 +107,21 @@ func NewSecureHTTPClient(endpoint *url.URL) *http.Client {
 		if !strings.EqualFold(strings.TrimSuffix(host, "."), strings.TrimSuffix(endpoint.Hostname(), ".")) {
 			return nil, errors.New("remote MCP redirect changed endpoint host")
 		}
-		addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil || len(addresses) == 0 {
+		var addresses []netip.Addr
+		if devOrigin {
+			// The host pin above still applies to the operator's dev origin.
+			addresses, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		} else {
+			addresses, err = publicip.Lookup(ctx, net.DefaultResolver, host)
+			if errors.Is(err, publicip.ErrNonPublic) {
+				return nil, errors.New("remote MCP endpoint resolved to a non-public address")
+			}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("resolve endpoint host: %w", err)
 		}
 		for _, candidate := range addresses {
-			candidate = candidate.Unmap()
-			// The host pin above still holds for a dev origin, so a redirect
-			// pointing somewhere else is refused either way. What this skips is
-			// only "the address must be on the public internet".
-			if !devOrigin && !isPublicAddress(candidate) {
-				return nil, errors.New("remote MCP endpoint resolved to a non-public address")
-			}
-			connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.String(), port))
+			connection, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.Unmap().String(), port))
 			if dialErr == nil {
 				return connection, nil
 			}
@@ -258,7 +230,7 @@ func Discover(ctx context.Context, rawEndpoint string, allowedHosts, protocolVer
 			return nil, "", errors.New("remote MCP returned an invalid or duplicate tool name")
 		}
 		seen[tool.Name] = true
-		canonical, err := canonicalJSON(tool.InputSchema)
+		canonical, err := CanonicalInputSchema(tool.InputSchema)
 		if err != nil {
 			return nil, "", fmt.Errorf("tool %q input schema: %w", tool.Name, err)
 		}
@@ -396,8 +368,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // readSSEResponse dispatches SSE events per the WHATWG framing and returns the
-// data of the first message event that answers requestID. Notifications,
-// server requests, other event types and responses to other IDs are skipped.
+// first JSON-RPC response that answers requestID, looking inside batched
+// events too. Notifications, server requests, other event types and responses
+// to other IDs are skipped; data that is not a JSON-RPC message is an error.
 func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	wantID := bytes.TrimSpace(requestID)
 	if isNullJSON(wantID) {
@@ -409,11 +382,35 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	scanner.Split(scanSSELines())
 
 	var (
-		eventType    string
-		dataLines    [][]byte
-		firstInvalid []byte
-		sawResponse  bool
+		eventType   string
+		dataLines   [][]byte
+		sawInvalid  bool
+		sawResponse bool
 	)
+	match := func(payload []byte) bool {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			sawInvalid = true
+			return false
+		}
+		if msg.Method != "" {
+			return false
+		}
+		if len(msg.Result) == 0 && len(msg.Error) == 0 {
+			sawInvalid = true
+			return false
+		}
+		if len(wantID) > 0 && !sameJSONRPCID(msg.ID, wantID) && !(isNullJSON(msg.ID) && len(bytes.TrimSpace(msg.Error)) > 0) {
+			sawResponse = true
+			return false
+		}
+		return true
+	}
 	dispatch := func() ([]byte, bool) {
 		defer func() {
 			eventType = ""
@@ -426,25 +423,21 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 		if len(payload) == 0 {
 			return nil, false
 		}
-		var msg struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-			Error  json.RawMessage `json:"error"`
+		if payload[0] != '[' {
+			return payload, match(payload)
 		}
-		if err := json.Unmarshal(payload, &msg); err != nil {
-			if firstInvalid == nil {
-				firstInvalid = payload
+		// Protocol 2025-03-26 allows one event to carry a JSON-RPC batch.
+		var batch []json.RawMessage
+		if err := json.Unmarshal(payload, &batch); err != nil {
+			sawInvalid = true
+			return nil, false
+		}
+		for _, item := range batch {
+			if item = bytes.TrimSpace(item); match(item) {
+				return item, true
 			}
-			return nil, false
 		}
-		if msg.Method != "" {
-			return nil, false
-		}
-		if len(wantID) > 0 && !sameJSONRPCID(msg.ID, wantID) && !(isNullJSON(msg.ID) && len(bytes.TrimSpace(msg.Error)) > 0) {
-			sawResponse = true
-			return nil, false
-		}
-		return payload, true
+		return nil, false
 	}
 
 	for scanner.Scan() {
@@ -479,8 +472,8 @@ func readSSEResponse(r io.Reader, requestID json.RawMessage) ([]byte, error) {
 	if payload, ok := dispatch(); ok {
 		return payload, nil
 	}
-	if firstInvalid != nil {
-		return firstInvalid, nil
+	if sawInvalid {
+		return nil, errors.New("remote MCP SSE response contained invalid JSON-RPC data")
 	}
 	if sawResponse {
 		return nil, errors.New("remote MCP SSE response contained no matching JSON-RPC response")
@@ -545,7 +538,9 @@ func sameJSONRPCID(a, b json.RawMessage) bool {
 	}
 }
 
-func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
+// CanonicalInputSchema is the one normalization approval digests are computed
+// over; discovery and the daemon broker must share it. Omitted means any object.
+func CanonicalInputSchema(raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{"type":"object"}`)
 	}
@@ -560,7 +555,7 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 func ToolSetDigest(tools []Tool) (string, error) {
 	copyTools := append([]Tool(nil), tools...)
 	for i := range copyTools {
-		canonical, err := canonicalJSON(copyTools[i].InputSchema)
+		canonical, err := CanonicalInputSchema(copyTools[i].InputSchema)
 		if err != nil {
 			return "", fmt.Errorf("tool %q input schema: %w", copyTools[i].Name, err)
 		}

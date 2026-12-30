@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
-import { issueKeys } from "@multica/core/issues/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
-import type { AgentTask, TimelineEntry } from "@multica/core/types";
+import type { AgentTask } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
+import { useModalStore } from "@multica/core/modals";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest } from "../../test/session";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
+import type { CommentRun, DeliveredSteer } from "./comment-runs";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -23,7 +25,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActo
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
 vi.mock("../../editor", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock("../../common/task-transcript/agent-transcript-dialog", () => ({
-  AgentTranscriptDialog: ({ contentState, isLive }: { contentState?: ReactNode; isLive?: boolean }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}</div>,
+  AgentTranscriptDialog: ({ contentState, isLive, steers }: { contentState?: ReactNode; isLive?: boolean; steers?: readonly DeliveredSteer[] }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}{steers?.map((steer) => <div key={steer.id}>{steer.content}</div>)}</div>,
   StepBody: ({ item }: { item: { content?: string; output?: string } }) => <div data-testid="step-body">{item.content ?? item.output}</div>,
 }));
 
@@ -37,16 +39,17 @@ const messages: TaskMessagePayload[] = [
   { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Checking navigation." },
   { task_id: id, issue_id: "issue", seq: 2, type: "tool_use", tool: "exec_command", input: { command: "pnpm test" } },
 ];
+beforeEach(() => { signInForTest({ userId: "user-1" }); });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline") {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} />
+      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply, steers }} presentation={presentation} />
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -54,6 +57,19 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("offers to verify a held run to the person it waits for, with no log to open yet", () => {
+    const held = { status: "deferred", started_at: null } as const;
+    const { rerender } = setup(task({ ...held, needs_verification_from: "user-1" }));
+    expect(screen.getByText("Waiting for two-step verification")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /full log/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: [id] } });
+
+    rerender(task({ ...held, needs_verification_from: "user-2" }));
+    expect(screen.getByText("Waiting for Reviewer to verify")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+  });
+
   it("shows a clipped tool name and its summary when the activity step is focused", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     vi.mocked(api.listTaskMessages).mockResolvedValue([
@@ -82,11 +98,9 @@ describe("InlineCommentRun", () => {
       { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "exec_command", output: "ok", created_at: "2026-09-07T00:00:06Z" },
       { task_id: id, issue_id: "issue", seq: 3, type: "text", content: "Only touching web now.", created_at: "2026-09-07T00:00:20Z" },
     ]);
-    const { client } = setup(task());
-    client.setQueryData<TimelineEntry[]>(issueKeys.timeline("issue"), [{
-      id: "steer", type: "comment", actor_type: "member", actor_id: "user",
-      content: "Leave desktop alone.", created_at: "2026-09-07T00:00:08Z",
-      supplements: [{ task_id: id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:00:10Z" }],
+    setup(task(), false, "inline", [{
+      id: "steer", actorType: "member", actorId: "user",
+      content: "Leave desktop alone.", deliveredAt: "2026-09-07T00:00:10Z",
     }]);
     await screen.findByText("Only touching web now.");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
@@ -124,6 +138,34 @@ describe("InlineCommentRun", () => {
     await waitFor(() => expect(preview).toHaveTextContent("Checking the PR changes."));
     fireEvent.click(preview.closest("summary")!, { detail: 0 });
     expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the PR changes. Reviewing migration safety.");
+  });
+
+  it("lists a runtime notice as a step but never as what the agent is doing", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Checking navigation." },
+      { task_id: id, issue_id: "issue", seq: 2, type: "notice", content: "Warning: MCP server docs failed to start." },
+    ]);
+    setup(task());
+    expect(await screen.findByText("Checking navigation.")).toBeInTheDocument();
+    expect(screen.queryByText(/MCP server docs/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    expect((await screen.findByText(/MCP server docs/)).closest("summary")).not.toBeNull();
+  });
+
+  it("says a tool call's details are hidden instead of opening empty bodies", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "Bash", details_hidden: true },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "Bash", output: "", details_hidden: true },
+    ]);
+    setup(task());
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    const hidden = await screen.findByText("Hidden");
+    const summary = hidden.closest("summary")!;
+    expect(summary).toHaveTextContent("Bash");
+    fireEvent.click(summary, { detail: 0 });
+    expect(await screen.findByText("Tool input and output are hidden")).toBeInTheDocument();
+    expect(screen.getByText("Only this agent's owner and workspace admins can see them.")).toBeInTheDocument();
+    expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
   });
 
   it("shows the first file in a collapsed Grok read_file group and retains its step count", async () => {
@@ -287,6 +329,19 @@ describe("InlineCommentRun", () => {
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");
   });
+  it("loads an ended run's log once however often it is reopened", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" }));
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+    const toggle = screen.getByRole("button", { name: /View activity/ });
+    fireEvent.click(toggle);
+    await screen.findByText("Checking navigation.");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+    await act(async () => {});
+    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+  });
   it.each(["running", "completed", "failed"] as const)("opens the full log from the %s run row without expanding it", async (status) => {
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     setup(task({ status, completed_at: status === "running" ? null : "2026-09-07T00:01:23Z" }));
@@ -313,8 +368,9 @@ describe("InlineCommentRun", () => {
     expect(progress).not.toHaveClass("shimmer-text");
     expect(progress.closest("[data-run-summary]")).toHaveClass("h-[1lh]", "overflow-hidden");
     expect(document.querySelector("[data-run-loading-indicator]")).toHaveClass(
-      "motion-safe:animate-spin",
-      "motion-safe:[animation-duration:900ms]",
+      "animate-spin",
+      "[animation-duration:900ms]",
+      "motion-reduce:animate-none",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /View activity/ });
@@ -458,7 +514,7 @@ describe("InlineCommentRun", () => {
   it("keeps the raw error in view when recovery needs a configuration change", () => {
     setup(task({ status: "failed", failure_reason: "agent_error.provider_auth_or_access",
       error: "Invalid API key · Please run /login", completed_at: "2026-09-07T00:00:06Z" }));
-    expect(screen.getByText("Provider auth failed")).toBeInTheDocument();
+    expect(screen.getByText("Provider authentication or access failed")).toBeInTheDocument();
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 
@@ -509,8 +565,21 @@ describe("InlineCommentRun", () => {
         if (!clipped(el)) return style;
         return { overflowX: "hidden", overflowY: "hidden" } as CSSStyleDeclaration;
       });
+      // An observer reports an element's size once after layout, as browsers do.
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe(target: Element) {
+            queueMicrotask(() => this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver));
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
     });
     afterEach(() => {
+      vi.unstubAllGlobals();
       vi.mocked(window.getComputedStyle).mockRestore();
       for (const [key, descriptor] of Object.entries(descriptors)) {
         if (descriptor) Object.defineProperty(Element.prototype, key, descriptor);
@@ -531,7 +600,7 @@ describe("InlineCommentRun", () => {
 
       rerender({ ...current, status: "completed", completed_at: "2026-09-07T00:01:23Z" }, true);
       await screen.findByText("Completed");
-      expect(status()).toHaveAttribute("tabindex", "0");
+      await waitFor(() => expect(status()).toHaveAttribute("tabindex", "0"));
 
       (document.activeElement as HTMLElement).blur();
       await user.tab();
@@ -593,4 +662,15 @@ describe("PlacedInlineCommentRun below a published reply", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
+});
+
+
+it.each(["inline", "header"] as const)("passes steering replies to the %s full log", async (presentation) => {
+  vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+  setup(task(), false, presentation, [{
+    id: "reply-1", actorType: "user", actorId: "user-1",
+    content: "Check the boundary case.", deliveredAt: "2026-09-07T00:00:10Z",
+  }]);
+  fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Check the boundary case.");
 });

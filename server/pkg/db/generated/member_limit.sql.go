@@ -22,20 +22,38 @@ SELECT
       WHERE wi.workspace_id = $1
         AND wi.status = 'pending'
         AND wi.expires_at > now()
-        AND wi.role <> 'guest')::bigint AS pending_invitations
+        AND wi.role <> 'guest')::bigint AS pending_invitations,
+    (SELECT count(*)
+       FROM member m
+      WHERE m.workspace_id = $1
+        AND m.role = 'guest')::bigint AS guests,
+    (SELECT count(*)
+       FROM workspace_invitation wi
+      WHERE wi.workspace_id = $1
+        AND wi.status = 'pending'
+        AND wi.expires_at > now()
+        AND wi.role = 'guest')::bigint AS pending_guest_invitations
 `
 
 type CountWorkspaceMemberSlotsRow struct {
-	Members            int64 `json:"members"`
-	PendingInvitations int64 `json:"pending_invitations"`
+	Members                 int64 `json:"members"`
+	PendingInvitations      int64 `json:"pending_invitations"`
+	Guests                  int64 `json:"guests"`
+	PendingGuestInvitations int64 `json:"pending_guest_invitations"`
 }
 
-// Members and live pending invitations that take a member slot. Guests take
-// none.
+// Members and guests, each with the live pending invitations that take a
+// slot of their kind. A guest takes no member slot, and a member no guest
+// slot.
 func (q *Queries) CountWorkspaceMemberSlots(ctx context.Context, workspaceID pgtype.UUID) (CountWorkspaceMemberSlotsRow, error) {
 	row := q.db.QueryRow(ctx, countWorkspaceMemberSlots, workspaceID)
 	var i CountWorkspaceMemberSlotsRow
-	err := row.Scan(&i.Members, &i.PendingInvitations)
+	err := row.Scan(
+		&i.Members,
+		&i.PendingInvitations,
+		&i.Guests,
+		&i.PendingGuestInvitations,
+	)
 	return i, err
 }
 
@@ -44,9 +62,9 @@ const lockWorkspaceMemberAdmission = `-- name: LockWorkspaceMemberAdmission :exe
 SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':member_admission', 0))
 `
 
-// Member limit (entitlement gate "members").
-// Serializes member-limit admissions within one workspace so the count and
-// the write it guards see the same members and invitations.
+// Member and guest limits (entitlement gates "members" and "guest_count").
+// Serializes member and guest admissions within one workspace so the count
+// and the write it guards see the same members and invitations.
 func (q *Queries) LockWorkspaceMemberAdmission(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockWorkspaceMemberAdmission, workspaceID)
 	return err

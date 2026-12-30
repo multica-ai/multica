@@ -56,6 +56,7 @@ type persistedTerminalTaskReport struct {
 	DurableWorkDir        string    `json:"durable_work_dir,omitempty"`
 	FailureReason         string    `json:"failure_reason,omitempty"`
 	NoToolCallsStarted    bool      `json:"no_tool_calls_started,omitempty"`
+	ProcessCleanupCheck   bool      `json:"process_cleanup_check,omitempty"`
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
 
@@ -95,17 +96,14 @@ type terminalReportStore struct {
 }
 
 func newTerminalReportStore(cfg Config) *terminalReportStore {
-	if strings.TrimSpace(cfg.WorkspacesRoot) == "" {
+	dir := daemonStateDir(cfg, ".pending-terminal-reports")
+	if dir == "" {
 		return nil
 	}
-	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
-	sum := sha256.Sum256([]byte(identity))
-	namespace := hex.EncodeToString(sum[:16])
-	root := filepath.Join(cfg.WorkspacesRoot, ".pending-terminal-reports", "v1")
 	return &terminalReportStore{
-		root:      root,
-		namespace: namespace,
-		dir:       filepath.Join(root, namespace),
+		root:      filepath.Dir(dir),
+		namespace: filepath.Base(dir),
+		dir:       dir,
 	}
 }
 
@@ -148,6 +146,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		DurableWorkDir:        report.durableWorkDir,
 		FailureReason:         report.failureReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		ProcessCleanupCheck:   report.processCleanupCheck,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 	}, nil
@@ -180,6 +179,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		durableWorkDir:        record.DurableWorkDir,
 		failureReason:         record.FailureReason,
 		noToolCallsStarted:    record.NoToolCallsStarted,
+		processCleanupCheck:   record.ProcessCleanupCheck,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 	}, nil

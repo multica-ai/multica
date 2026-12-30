@@ -1,0 +1,187 @@
+---
+title: Tutorial do primeiro projeto
+description: Parta de um objetivo em uma frase, adicione um recurso a um app de exemplo com seu Lead Agent e confira o resultado você mesmo.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Este tutorial conduz um [projeto](/projects) do início ao fim. Você pede uma exportação em CSV em um app de exemplo, confirma o plano, toma uma decisão de produto no meio do caminho e confere o arquivo exportado. Dividir, atribuir e acompanhar o trabalho fica com seu Lead Agent.
+
+## Antes de começar
+
+- Um computador que apareça como **Online** em **Equipe → Runtimes**, com uma ferramenta de programação com IA conectada. Consulte [Daemon e runtimes](/daemon-runtimes).
+- Um agente que você possa usar, listado em **Equipe → Agentes**. Consulte [Criar e configurar um agente](/agents-create).
+- Git e Node.js 18 ou mais recente no seu computador, para rodar o app de exemplo.
+
+## 1. Prepare o app de exemplo
+
+O Beacon Feedback é uma pequena lista com 12 feedbacks fictícios. Dá para filtrar, mas não exportar. O exercício é adicionar essa exportação.
+
+<Steps>
+<Step>
+
+Copie o app do repositório do Multica para um repositório próprio:
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-examples
+git -C multica-examples sparse-checkout set examples/feedback-list
+cp -R multica-examples/examples/feedback-list feedback-list
+cd feedback-list
+git init -b main
+git add .
+git commit -m "Add the sample app"
+```
+
+</Step>
+<Step>
+
+Execute `npm start` e abra `http://127.0.0.1:4173`. Você verá 12 feedbacks e dois filtros, sem botão de exportar. Pressione `Ctrl+C` para parar o app.
+
+</Step>
+<Step>
+
+Envie-o para um repositório privado e vazio do GitHub que seu runtime consiga acessar. Com o [GitHub conectado](/github-integration), os pull requests também aparecem nas tarefas do projeto.
+
+Se você usa o Multica Desktop e não quer um repositório remoto, pule esta etapa. Você vai vincular a pasta diretamente.
+
+</Step>
+</Steps>
+
+## 2. Crie o projeto
+
+<Steps>
+<Step>
+
+Abra **Todos os projetos** e clique em **Novo projeto**. Se aparecer antes uma breve apresentação dos projetos, **Criar projeto** abre a mesma caixa de diálogo. Em outras páginas, o botão é **Explorar projetos**: clique nele para ir à lista e depois em **Novo projeto**.
+
+</Step>
+<Step>
+
+Use o título **Exportação CSV da lista de feedbacks** e adicione o contexto que toda execução deve conhecer:
+
+```text
+App de exemplo com uma lista de feedbacks.
+Adicionar exportação em CSV à lista e entregar uma versão que eu possa rodar localmente.
+Não implantar nem publicar nada.
+```
+
+</Step>
+<Step>
+
+Vincule o código:
+
+- **Repositórios**: cole a URL do seu repositório de teste.
+- **Pasta local** (somente no Desktop): escolha a pasta `feedback-list` e **Executar em paralelo**, para que os agentes trabalhem em um branch próprio. Só os agentes deste computador podem usar a pasta.
+
+</Step>
+<Step>
+
+Em **Seu Lead Agent**, escolha o agente com quem você vai conversar. Nada vem selecionado, e a escolha vale só para você. Deixe **Líder** e **Acesso** como estão. [O líder e o Lead Agent são coisas diferentes](/projects#project-lead).
+
+</Step>
+<Step>
+
+Clique em **Criar projeto**. Sua **Conversa** particular abre à esquerda, com **Tarefas** e **Visão geral** compartilhadas à direita. Se o Lead Agent estiver online, ele escreve primeiro. Se não, deixe uma mensagem, e ele responde quando o runtime voltar.
+
+</Step>
+</Steps>
+
+## 3. Diga o objetivo e confirme o plano
+
+Diga o que você quer e onde parar. Não é preciso escrever uma lista de tarefas:
+
+```text
+Adicione exportação em CSV à lista de feedbacks.
+Quero uma versão para testar, sem colocar em produção ainda.
+Primeiro sugira como dividir o trabalho e espere meu ok antes de criar tarefas.
+```
+
+Antes de concordar, confira se o plano:
+
+- para em uma versão para testar, sem implantação;
+- dá a cada tarefa um único responsável e um resultado claro.
+
+Depois, confirme:
+
+```text
+Pode seguir.
+Crie as tarefas e comece.
+Me pergunte quando surgir uma decisão de produto.
+```
+
+As novas tarefas aparecem à direita para todos que têm acesso ao projeto. Sua conversa continua privada.
+
+## 4. Decida o que exportar
+
+Vá fazer outra coisa e deixe online o computador que executa o trabalho. Na barra lateral, um ponto azul no projeto indica uma nova resposta, e um vermelho, uma execução com falha.
+
+O objetivo deixou uma pergunta em aberto: exportar todos os feedbacks ou só os que os filtros mostram? Seu Lead Agent pode perguntar. Se não perguntar, avise mesmo assim:
+
+```text
+Exporte apenas as linhas que os filtros atuais mostram, na mesma ordem.
+Deixe a exportação completa de fora por enquanto.
+```
+
+Abra a tarefa e confira se ela já diz isso.
+
+<Callout type="info">
+Um agente que trabalha em uma tarefa também pode perguntar ali mesmo. A pergunta chega à sua [caixa de entrada](/inbox), e todos que podem ver a tarefa veem sua resposta.
+</Callout>
+
+## 5. Confira o resultado você mesmo
+
+Quando o Lead Agent disser que a versão está pronta, abra o app de verdade em vez de confiar no resumo.
+
+<Steps>
+<Step>
+
+Obtenha o código e execute `npm start`:
+
+- **Repositório do GitHub**: mude para o branch do pull request na sua cópia.
+- **Pasta local, Executar em paralelo**: as mudanças estão em um branch `agent/…` na sua pasta. Copie o nome do branch em **Detalhes da execução** e mude para ele. Para saber mais, abra a aba **worktree (Paralelo)** em [Como as execuções compartilham o diretório](/project-resources#how-runs-share-the-directory).
+- **Pasta local, Editar diretamente**: as mudanças já estão na pasta.
+
+</Step>
+<Step>
+
+Defina **Status** como `Open` e **Category** como `Billing`. A página mostra `Showing 3 of 12 items`: `FB-101`, `FB-106` e `FB-111`.
+
+</Step>
+<Step>
+
+Clique no botão de exportar e abra o arquivo em uma planilha. Se tudo cair em uma única coluna, sua planilha espera outro separador. Nesse caso, leia o arquivo com este comando, trocando o caminho no final pelo do seu arquivo:
+
+```bash
+python3 -c 'import csv, sys; [print(row) for row in csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline=""))]' feedback.csv
+```
+
+</Step>
+<Step>
+
+Compare o arquivo com a página:
+
+- Há um cabeçalho e 3 registros, não 12, na mesma ordem da página.
+- O título de `FB-101` contém uma vírgula e ocupa uma única célula.
+- Ao mudar um filtro e exportar de novo, o arquivo também muda.
+
+</Step>
+</Steps>
+
+Se algo estiver errado, descreva na conversa o que você esperava, e o Lead Agent devolve a tarefa. Quando estiver certo, faça o merge do pull request ou do branch e marque as tarefas como concluídas.
+
+## 6. Volte mais tarde
+
+Ao reabrir o projeto, sua conversa continua lá e a última visualização escolhida é exibida. **Visão geral** e **Atividade** mostram o que toda a equipe vê.
+
+Para trabalhos mais longos, clique em **Verificação** (o relógio) no cabeçalho da conversa, ative **Verificações automáticas** e escolha a frequência. Seu Lead Agent passa a revisar o projeto nesse ritmo e só escreve quando tem algo a dizer. Consulte [Verificações do projeto](/projects#project-check-ins).
+
+## 7. Convide um colega
+
+Envie o link do projeto. Se o projeto for privado, adicione a pessoa em **Acesso** antes. Ela vê a mesma visão geral, as mesmas tarefas e os mesmos recursos, mas não sua conversa, seus rascunhos nem suas verificações. Para conduzir o próprio trabalho, ela escolhe o Lead Agent dela. Consulte [O que é privado e o que é compartilhado](/projects#private-chat-and-shared-boundaries).
+
+## Próximos passos
+
+- [Projetos](/projects) — todas as configurações, permissões e solução de problemas.
+- [Recursos do projeto](/project-resources) — repositórios, branches e pastas locais.
+- [Fluxos de trabalho](/workflows) — passe tarefas adiante automaticamente, etapa por etapa.

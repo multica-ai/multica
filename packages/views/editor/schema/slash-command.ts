@@ -18,7 +18,7 @@ export const SlashCommandSchema = Mention.extend({
         this.options.HTMLAttributes,
         HTMLAttributes,
       ),
-      `/${formatSlashCommandLabel(node.attrs.label)}`,
+      `$${formatSlashCommandLabel(node.attrs.label)}`,
     ];
   },
 
@@ -36,12 +36,12 @@ export const SlashCommandSchema = Mention.extend({
     start(src: string) {
       // Backslash is excluded from the char class so "\x" runs can only be
       // consumed by \\. — overlapping alternatives backtrack in 2^n ways
-      // (ReDoS, GitHub #4881).
-      return src.search(/\[\/(?:\\.|[^\]\\])+\]\(slash:\/\/skill\//);
+      // (ReDoS, GitHub #4881). Accepts both legacy `[/label]` and `[$label]`.
+      return src.search(/\[[/$](?:\\.|[^\]\\])+\]\(slash:\/\/skill\//);
     },
     tokenize(src: string) {
       const match = src.match(
-        /^\[\/((?:\\.|[^\]\\])+)\]\(slash:\/\/skill\/([^)]+)\)/,
+        /^\[[/$]((?:\\.|[^\]\\])+)\]\(slash:\/\/skill\/([^)]+)\)/,
       );
       if (!match) return undefined;
       // Reverse escapeMarkdownLabel: unescape \[ \] \\ \( \). Must mirror the

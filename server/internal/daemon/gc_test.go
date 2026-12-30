@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -904,6 +906,225 @@ func TestGCWorkspace_BatchFailureDoesNotFanOutOrClean(t *testing.T) {
 	}
 	if stats.cleaned != 0 || stats.orphaned != 0 || stats.skipped != 1 {
 		t.Fatalf("unexpected stats after failure: %+v", stats)
+	}
+}
+
+// gcParentFixture is one chat, autopilot run, or quick-create task dir and
+// whether a GC pass must reclaim it.
+type gcParentFixture struct {
+	dir         string
+	meta        execenv.GCMeta
+	wantRemoved bool
+}
+
+func createGCParentFixtures(t *testing.T, root, workspaceID string, fixtures []gcParentFixture) map[string]string {
+	t.Helper()
+	paths := make(map[string]string, len(fixtures))
+	for _, f := range fixtures {
+		meta := f.meta
+		meta.WorkspaceID = workspaceID
+		meta.CompletedAt = time.Now()
+		paths[f.dir] = createTaskDir(t, root, workspaceID, f.dir, &meta)
+	}
+	return paths
+}
+
+func assertGCParentFixtures(t *testing.T, paths map[string]string, fixtures []gcParentFixture) {
+	t.Helper()
+	for _, f := range fixtures {
+		_, err := os.Stat(paths[f.dir])
+		if removed := os.IsNotExist(err); removed != f.wantRemoved {
+			t.Errorf("%s: removed = %v, want %v (stat err %v)", f.dir, removed, f.wantRemoved, err)
+		}
+	}
+}
+
+// TestGCWorkspace_BatchesNonIssueChecks pins MUL-11125: chat, autopilot run,
+// and quick-create task dirs are reconciled with one workspace request instead
+// of one gc-check per dir, and each kind keeps its per-dir decision — a
+// hard-deleted chat goes at once, a missing autopilot run waits for the
+// orphan TTL, terminal runs and tasks go, live ones stay.
+func TestGCWorkspace_BatchesNonIssueChecks(t *testing.T) {
+	const ws = "ws-parents"
+	statuses := map[string]map[string]any{
+		"chat-active":   {"found": true, "status": "active", "updated_at": time.Now()},
+		"chat-archived": {"found": true, "status": "archived", "updated_at": time.Now().Add(-10 * 24 * time.Hour)},
+		"chat-deleted":  {"found": false},
+		"run-done":      {"found": true, "status": "completed"},
+		"run-running":   {"found": true, "status": "running"},
+		"run-missing":   {"found": false},
+		"task-done":     {"found": true, "status": "completed"},
+		"task-running":  {"found": true, "status": "running"},
+	}
+	fixtures := []gcParentFixture{
+		{dir: "chat-active", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat-active"}},
+		{dir: "chat-archived-a", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat-archived"}, wantRemoved: true},
+		{dir: "chat-archived-b", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat-archived"}, wantRemoved: true},
+		{dir: "chat-deleted", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat-deleted"}, wantRemoved: true},
+		{dir: "run-done", meta: execenv.GCMeta{Kind: execenv.GCKindAutopilotRun, AutopilotRunID: "run-done"}, wantRemoved: true},
+		{dir: "run-running", meta: execenv.GCMeta{Kind: execenv.GCKindAutopilotRun, AutopilotRunID: "run-running"}},
+		{dir: "run-missing", meta: execenv.GCMeta{Kind: execenv.GCKindAutopilotRun, AutopilotRunID: "run-missing"}},
+		{dir: "task-done", meta: execenv.GCMeta{Kind: execenv.GCKindQuickCreate, TaskID: "task-done"}, wantRemoved: true},
+		{dir: "task-running", meta: execenv.GCMeta{Kind: execenv.GCKindQuickCreate, TaskID: "task-running"}},
+	}
+	var batchRequests, legacyRequests int
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon/workspaces/"+ws+"/gc-check", func(w http.ResponseWriter, r *http.Request) {
+		batchRequests++
+		if r.Method != http.MethodPost {
+			t.Errorf("batch method = %s, want POST", r.Method)
+		}
+		var body WorkspaceGCCheckRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode batch request: %v", err)
+		}
+		for kind, got := range map[string][]string{
+			"chat_session_ids":  body.ChatSessionIDs,
+			"autopilot_run_ids": body.AutopilotRunIDs,
+			"task_ids":          body.TaskIDs,
+		} {
+			sorted := slices.Sorted(slices.Values(got))
+			want := map[string][]string{
+				"chat_session_ids":  {"chat-active", "chat-archived", "chat-deleted"},
+				"autopilot_run_ids": {"run-done", "run-missing", "run-running"},
+				"task_ids":          {"task-done", "task-running"},
+			}[kind]
+			if !slices.Equal(sorted, want) {
+				t.Errorf("%s = %v, want %v (deduplicated)", kind, sorted, want)
+			}
+		}
+		results := func(ids []string) []map[string]any {
+			out := make([]map[string]any, 0, len(ids))
+			for _, id := range ids {
+				result := map[string]any{"id": id}
+				maps.Copy(result, statuses[id])
+				out = append(out, result)
+			}
+			return out
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"chat_sessions":  results(body.ChatSessionIDs),
+			"autopilot_runs": results(body.AutopilotRunIDs),
+			"tasks":          results(body.TaskIDs),
+		})
+	})
+	for _, prefix := range []string{"/api/daemon/chat-sessions/", "/api/daemon/autopilot-runs/", "/api/daemon/tasks/"} {
+		mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
+			legacyRequests++
+			http.Error(w, "per-ID endpoint must not be called", http.StatusInternalServerError)
+		})
+	}
+
+	d := newGCTestDaemon(t, mux)
+	paths := createGCParentFixtures(t, d.cfg.WorkspacesRoot, ws, fixtures)
+	stats := &gcStats{byPattern: map[string]int{}}
+	d.gcWorkspace(context.Background(), filepath.Join(d.cfg.WorkspacesRoot, ws), stats)
+
+	if batchRequests != 1 || legacyRequests != 0 {
+		t.Fatalf("requests: batch=%d per-ID=%d, want batch=1 per-ID=0", batchRequests, legacyRequests)
+	}
+	assertGCParentFixtures(t, paths, fixtures)
+	if stats.cleaned != 5 || stats.skipped != 4 {
+		t.Fatalf("stats = cleaned:%d skipped:%d, want 5/4", stats.cleaned, stats.skipped)
+	}
+}
+
+// TestGCWorkspace_NonIssueBatchOldServerFallbackIsCached: a server without
+// the workspace gc-check route answers with the router's plain 404. The daemon
+// probes it once, then uses the per-ID endpoints for the rest of the process,
+// where a 404 still means "not found" (a deleted chat is reclaimed at once).
+func TestGCWorkspace_NonIssueBatchOldServerFallbackIsCached(t *testing.T) {
+	var batchRequests, legacyRequests int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon/workspaces/", func(w http.ResponseWriter, r *http.Request) {
+		batchRequests++
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/daemon/chat-sessions/", func(w http.ResponseWriter, r *http.Request) {
+		legacyRequests++
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/daemon/autopilot-runs/", func(w http.ResponseWriter, r *http.Request) {
+		legacyRequests++
+		json.NewEncoder(w).Encode(map[string]any{"status": "running"})
+	})
+	mux.HandleFunc("/api/daemon/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		legacyRequests++
+		json.NewEncoder(w).Encode(map[string]any{"status": "failed"})
+	})
+
+	d := newGCTestDaemon(t, mux)
+	for _, ws := range []string{"ws-legacy-parents-a", "ws-legacy-parents-b"} {
+		fixtures := []gcParentFixture{
+			{dir: "chat", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat-" + ws}, wantRemoved: true},
+			{dir: "run", meta: execenv.GCMeta{Kind: execenv.GCKindAutopilotRun, AutopilotRunID: "run-" + ws}},
+			{dir: "task", meta: execenv.GCMeta{Kind: execenv.GCKindQuickCreate, TaskID: "task-" + ws}, wantRemoved: true},
+		}
+		paths := createGCParentFixtures(t, d.cfg.WorkspacesRoot, ws, fixtures)
+		d.gcWorkspace(context.Background(), filepath.Join(d.cfg.WorkspacesRoot, ws), &gcStats{byPattern: map[string]int{}})
+		assertGCParentFixtures(t, paths, fixtures)
+	}
+
+	if batchRequests != 1 {
+		t.Fatalf("batch requests = %d, want 1 capability probe", batchRequests)
+	}
+	if legacyRequests != 6 {
+		t.Fatalf("per-ID requests = %d, want 6", legacyRequests)
+	}
+}
+
+// TestGCWorkspace_NonIssueBatchFailureDoesNotFanOutOrClean: any batch failure
+// other than an old server's missing route — a 5xx, or the JSON 404 a current
+// server returns when the caller lost workspace access — skips the cycle for
+// these dirs without falling back to per-ID requests.
+func TestGCWorkspace_NonIssueBatchFailureDoesNotFanOutOrClean(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(http.ResponseWriter)
+	}{
+		{name: "server error", fail: func(w http.ResponseWriter) {
+			http.Error(w, "temporary failure", http.StatusInternalServerError)
+		}},
+		{name: "workspace access denied", fail: func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"not found"}`))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const ws = "ws-parents-fail"
+			var batchRequests, legacyRequests int
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/daemon/workspaces/"+ws+"/gc-check", func(w http.ResponseWriter, r *http.Request) {
+				batchRequests++
+				tc.fail(w)
+			})
+			for _, prefix := range []string{"/api/daemon/chat-sessions/", "/api/daemon/autopilot-runs/", "/api/daemon/tasks/"} {
+				mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
+					legacyRequests++
+					http.NotFound(w, r)
+				})
+			}
+
+			d := newGCTestDaemon(t, mux)
+			fixtures := []gcParentFixture{
+				{dir: "chat", meta: execenv.GCMeta{Kind: execenv.GCKindChat, ChatSessionID: "chat"}},
+				{dir: "run", meta: execenv.GCMeta{Kind: execenv.GCKindAutopilotRun, AutopilotRunID: "run"}},
+				{dir: "task", meta: execenv.GCMeta{Kind: execenv.GCKindQuickCreate, TaskID: "task"}},
+			}
+			paths := createGCParentFixtures(t, d.cfg.WorkspacesRoot, ws, fixtures)
+			stats := &gcStats{byPattern: map[string]int{}}
+			d.gcWorkspace(context.Background(), filepath.Join(d.cfg.WorkspacesRoot, ws), stats)
+
+			if batchRequests != 1 || legacyRequests != 0 {
+				t.Fatalf("requests: batch=%d per-ID=%d, want batch=1 per-ID=0", batchRequests, legacyRequests)
+			}
+			assertGCParentFixtures(t, paths, fixtures)
+			if stats.cleaned != 0 || stats.orphaned != 0 || stats.skipped != 3 {
+				t.Fatalf("unexpected stats after failure: %+v", stats)
+			}
+		})
 	}
 }
 
@@ -1811,23 +2032,75 @@ func TestPruneWorktree_RemovesOnlyStaleAgentBranches(t *testing.T) {
 func TestMaintainRepoCacheRunsLightCleanupWhileTaskActive(t *testing.T) {
 	t.Parallel()
 
-	d := newGCTestDaemon(t, http.NewServeMux())
-	sourceRepo := createGCGitRepo(t)
-	barePath := filepath.Join(t.TempDir(), "cache.git")
-	runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
-	const staleBranch = "agent/stale/87654321"
-	runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+	t.Run("defers heavy maintenance when active task uses same repo", func(t *testing.T) {
+		d := newGCTestDaemon(t, http.NewServeMux())
+		sourceRepo := createGCGitRepo(t)
+		barePath := filepath.Join(t.TempDir(), "cache.git")
+		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
 
-	d.activeTasks.Add(1)
-	defer d.activeTasks.Add(-1)
-	d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+		activeTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "active-task")
+		activeWT := filepath.Join(activeTaskDir, "workdir", "repo")
+		if err := os.MkdirAll(filepath.Dir(activeWT), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGitForGC(t, "", "-C", barePath, "worktree", "add", "-b", "agent/active/11111111", activeWT, "HEAD")
 
-	if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
-		t.Fatalf("expected stale branch %q to be deleted while a task is active", staleBranch)
-	}
-	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
-		t.Fatalf("heavy maintenance should remain pending while a task is active: %v", err)
-	}
+		const staleBranch = "agent/stale/87654321"
+		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+
+		defer d.markActiveEnvRoot(activeTaskDir)()
+		d.activeTasks.Add(1)
+		defer d.activeTasks.Add(-1)
+		d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+
+		if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
+			t.Fatalf("expected stale branch %q to be deleted while a task is active", staleBranch)
+		}
+		if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+			t.Fatalf("heavy maintenance should remain pending while this repo has an active worktree: %v", err)
+		}
+	})
+
+	t.Run("runs heavy maintenance on idle repo while another repo has an active task", func(t *testing.T) {
+		d := newGCTestDaemon(t, http.NewServeMux())
+		sourceRepo := createGCGitRepo(t)
+		barePath := filepath.Join(t.TempDir(), "idle-cache.git")
+		runGitForGC(t, "", "clone", "--bare", sourceRepo, barePath)
+
+		const staleBranch = "agent/stale/87654321"
+		runGitForGC(t, "", "-C", barePath, "branch", staleBranch, "HEAD")
+		// 10 days old: exceeds the tightened 7-day prune horizon, whereas a
+		// 3-day-old loose object must still be preserved (possibly repacked
+		// into a cruft pack by `git gc`, so verify object reachability via
+		// `git cat-file -e` rather than loose file presence).
+		prunableBlob := writeOldLooseBlob(t, barePath, "prunable-10d-blob", 10*24*time.Hour)
+		recentBlob := writeOldLooseBlob(t, barePath, "recent-3d-blob", 3*24*time.Hour)
+		prunableSHA := filepath.Base(filepath.Dir(prunableBlob)) + filepath.Base(prunableBlob)
+		recentSHA := filepath.Base(filepath.Dir(recentBlob)) + filepath.Base(recentBlob)
+
+		unrelatedTaskDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1", "other-task")
+		if err := os.MkdirAll(unrelatedTaskDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		defer d.markActiveEnvRoot(unrelatedTaskDir)()
+		d.activeTasks.Add(1)
+		defer d.activeTasks.Add(-1)
+
+		d.maintainRepoCache(context.Background(), barePath, &gcStats{})
+
+		if gitRefExists(t, barePath, "refs/heads/"+staleBranch) {
+			t.Fatalf("expected stale branch %q to be deleted", staleBranch)
+		}
+		if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+			t.Fatalf("heavy maintenance on idle repo should complete even while another task is active, stat err=%v", err)
+		}
+		if err := exec.Command("git", "-C", barePath, "cat-file", "-e", prunableSHA).Run(); err == nil {
+			t.Fatalf("expected 10-day-old unreachable blob %s to be pruned under 7d horizon", prunableSHA)
+		}
+		if err := exec.Command("git", "-C", barePath, "cat-file", "-e", recentSHA).Run(); err != nil {
+			t.Fatalf("expected 3-day-old unreachable blob %s to be preserved under 7d horizon: %v", recentSHA, err)
+		}
+	})
 }
 
 // TestPruneWorktree_IgnoresLiteralAgentBranch ensures the GC pattern is scoped
@@ -2091,7 +2364,14 @@ func TestPruneWorktreePreemptionCleansGitArtifactsBeforeTaskStarts(t *testing.T)
 	binDir := t.TempDir()
 	fakeGit := filepath.Join(binDir, "git")
 	script := `#!/bin/sh
-if [ "$3" = "gc" ]; then
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
   : > "$2/refs/remotes/origin/main.lock"
   : > "$2/objects/pack/tmp_pack_new"
   trap 'exit 143' TERM INT
@@ -2144,6 +2424,161 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 	}
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("fetch did not recover after preempted maintenance cleanup: %v", err)
+	}
+}
+
+func TestPruneWorktree_PartialCloneWithLocalCommitCompletesWithoutTempPackLeak(t *testing.T) {
+	t.Parallel()
+
+	// Build a filterable source repository with two commits so older blobs
+	// remain unfetched on the promisor remote after a linked checkout.
+	srcDir := t.TempDir()
+	runGitForGC(t, srcDir, "init", "-b", "main")
+	runGitForGC(t, srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "b.txt"), []byte("initial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt", "b.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "update a")
+
+	slashSrc := filepath.ToSlash(srcDir)
+	if !strings.HasPrefix(slashSrc, "/") {
+		slashSrc = "/" + slashSrc
+	}
+	remoteURL := "file://" + slashSrc
+
+	// Seed a bare --filter=blob:none cache directly without repack.writeBitmaps
+	// in its config, matching pre-existing partial-clone caches already on disk.
+	barePath := filepath.Join(t.TempDir(), "partial-cache.git")
+	runGitForGC(t, "", "clone", "--bare", "--filter=blob:none", remoteURL, barePath)
+	runGitForGC(t, barePath, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	runGitForGC(t, barePath, "fetch", "--prune", "origin")
+
+	// Create a linked worktree and write a local commit so the bare cache holds
+	// non-promisor objects whose parent lives in the promisor pack. Then remove
+	// the worktree so the repo is idle while keeping the local branch reachable.
+	wtPath := filepath.Join(t.TempDir(), "wt")
+	runGitForGC(t, barePath, "worktree", "add", "-b", "local-work", wtPath, "refs/remotes/origin/main")
+	if err := os.WriteFile(filepath.Join(wtPath, "local.txt"), []byte("local change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, wtPath, "add", "local.txt")
+	runGitForGC(t, wtPath, "-c", "commit.gpgsign=false", "commit", "-m", "local commit")
+	runGitForGC(t, barePath, "worktree", "remove", wtPath)
+
+	// Create a stale agent branch so pruneWorktree deletes it and runs heavy GC.
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "refs/remotes/origin/main")
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	d.pruneWorktree(barePath)
+
+	if gitRefExists(t, barePath, "refs/heads/agent/stale/87654321") {
+		t.Fatal("expected stale agent branch to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+		t.Fatalf("expected heavy maintenance on partial clone bare cache to complete and clear marker, stat err = %v", err)
+	}
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		t.Fatalf("read pack dir: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, "tmp_") {
+			t.Errorf("temporary pack artifact leaked in %s: %s", packDir, name)
+		}
+	}
+
+	countOut := runGitForGC(t, barePath, "count-objects", "-v")
+	if !strings.Contains(countOut, "garbage: 0") {
+		t.Fatalf("expected zero garbage objects after partial-clone maintenance, got:\n%s", countOut)
+	}
+	if !gitRefExists(t, barePath, "refs/heads/local-work") {
+		t.Fatal("expected non-agent local branch to be preserved")
+	}
+}
+
+func TestPruneWorktree_OrdinaryFailurePreservesConcurrentGitArtifacts(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skipf("requires a POSIX shell: %v", err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skipf("git not found: %v", err)
+	}
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	sourceRepo := createGCGitRepo(t)
+	cache := repocache.New(filepath.Join(d.cfg.WorkspacesRoot, ".repos"), slog.Default())
+	if err := cache.Sync("ws1", []repocache.RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("cache sync failed: %v", err)
+	}
+	d.repoCache = cache
+	barePath := cache.Lookup("ws1", sourceRepo)
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "HEAD")
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		gcPIDContent   = "424242 concurrent-gc-test.invalid"
+		tmpPackContent = "in-progress-pack"
+	)
+
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	script := `#!/bin/sh
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
+  # Simulate another Git process acquiring gc.pid and starting a repack after
+  # pruneWorktreeLocked took its before-snapshot, then let real git gc fail
+  # with exit 128 ("gc is already running").
+  printf '%s' "$MULTICA_TEST_GC_PID_CONTENT" > "$2/gc.pid"
+  printf '%s' "$MULTICA_TEST_TMP_PACK_CONTENT" > "$2/objects/pack/tmp_pack_concurrent"
+fi
+exec "$MULTICA_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MULTICA_TEST_REAL_GIT", realGit)
+	t.Setenv("MULTICA_TEST_GC_PID_CONTENT", gcPIDContent)
+	t.Setenv("MULTICA_TEST_TMP_PACK_CONTENT", tmpPackContent)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	d.pruneWorktree(barePath)
+
+	// Ordinary maintenance failures keep the pending marker for retry and must
+	// not delete artifacts that appeared after the snapshot, because they may
+	// belong to a concurrent Git process outside the daemon's maintenance gate.
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+		t.Fatalf("expected pending marker to remain after failed maintenance: %v", err)
+	}
+	gcPIDPath := filepath.Join(barePath, "gc.pid")
+	if got, err := os.ReadFile(gcPIDPath); err != nil || string(got) != gcPIDContent {
+		t.Errorf("concurrent gc.pid must survive ordinary git gc failure: got=%q err=%v", got, err)
+	}
+	tmpPackPath := filepath.Join(packDir, "tmp_pack_concurrent")
+	if got, err := os.ReadFile(tmpPackPath); err != nil || string(got) != tmpPackContent {
+		t.Errorf("concurrent temp pack must survive ordinary git gc failure: got=%q err=%v", got, err)
 	}
 }
 

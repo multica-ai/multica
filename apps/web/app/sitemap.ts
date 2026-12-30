@@ -14,6 +14,7 @@ const HINTS: Readonly<Record<string, SitemapHints>> = {
   "/download": { changeFrequency: "weekly", priority: 0.8 },
   "/licensing": { changeFrequency: "monthly", priority: 0.6 },
   "/privacy": { changeFrequency: "yearly", priority: 0.3 },
+  "/terms": { changeFrequency: "yearly", priority: 0.3 },
 };
 
 /** Pages that list recent releases change with each one. */

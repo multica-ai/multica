@@ -3,14 +3,18 @@ package service
 import (
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
 	"mime"
 	"mime/quotedprintable"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -33,6 +37,19 @@ type EmailService struct {
 	smtpTLSInsecure bool
 	smtpTLSImplicit bool
 	smtpEHLOName    string
+
+	codeSenderMu  sync.RWMutex
+	codeSender    func(to, code string) error
+	accountSender func(OutboundEmail) error
+}
+
+// SetVerificationCodeSender installs an optional override for verification code
+// delivery (intended for tests to capture generated codes without persisting
+// plaintext in the database or logging them to stdout). Passing nil clears it.
+func (s *EmailService) SetVerificationCodeSender(fn func(to, code string) error) {
+	s.codeSenderMu.Lock()
+	s.codeSender = fn
+	s.codeSenderMu.Unlock()
 }
 
 type smtpAuthClient interface {
@@ -94,18 +111,27 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 }
 
 func smtpAuthWithFallback(c smtpAuthClient, host, username, password string) (bool, error) {
+	ok, authLine := c.Extension("AUTH")
+	mechs := strings.Fields(strings.ToUpper(authLine))
+	supportsLogin := ok && slices.Contains(mechs, "LOGIN")
+	if supportsLogin && !slices.Contains(mechs, "PLAIN") {
+		return false, c.Auth(&loginAuth{username: username, password: password, host: host})
+	}
+
 	plainErr := c.Auth(smtp.PlainAuth("", username, password, host))
 	if plainErr == nil {
 		return false, nil
 	}
 
-	msg := strings.ToLower(plainErr.Error())
-	if !strings.Contains(msg, "unrecognized authentication type") && !strings.Contains(msg, "504 5.7.4") {
+	// 504 is the RFC 4954 reply for an unsupported mechanism; providers word
+	// its text differently, so match the code rather than the message.
+	var tpErr *textproto.Error
+	is504 := errors.As(plainErr, &tpErr) && tpErr.Code == 504
+	if !is504 && !strings.Contains(strings.ToLower(plainErr.Error()), "unrecognized authentication type") {
 		return false, plainErr
 	}
 
-	ok, authLine := c.Extension("AUTH")
-	if !ok || !strings.Contains(strings.ToUpper(authLine), "LOGIN") {
+	if !supportsLogin {
 		return false, plainErr
 	}
 	return true, plainErr
@@ -336,8 +362,18 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody string) error {
 
 // SendVerificationCode sends a one-time login code. The code is server-generated
 // (6-digit numeric) so no user-controlled text reaches the email body here.
-// Delivery priority: SMTP relay → Resend API → DEV stdout.
+// Delivery priority: test override → SMTP relay → Resend API → stdout fallback
+// (when no email backend is configured, preserving single-machine self-host
+// log-based first sign-in; production deployments configure SMTP or Resend so
+// this fallback is never reached).
 func (s *EmailService) SendVerificationCode(to, code string) error {
+	s.codeSenderMu.RLock()
+	sender := s.codeSender
+	s.codeSenderMu.RUnlock()
+	if sender != nil {
+		return sender(to, code)
+	}
+
 	body := fmt.Sprintf(
 		`<div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
 			<h2>Your verification code</h2>

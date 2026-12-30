@@ -11,16 +11,30 @@ import { useT } from "../../i18n";
 import { ChannelConnectDialog } from "./channel-connect-dialog";
 import { ChannelDisconnectDialog } from "./channel-disconnect-dialog";
 import { IntegrationChannelIcon } from "./integration-channel-icon";
-import { SettingsCard, SettingsSection, SettingsTab } from "./settings-layout";
+import {
+  SETTINGS_ANCHOR_ATTR,
+  SettingsCard,
+  SettingsTab,
+} from "./settings-layout";
 import {
   CHANNEL_INTEGRATIONS,
   type ChannelIntegration,
   settingsHref,
+  showWecomInSettings,
 } from "./settings-navigation";
 import {
   useMessagingChannels,
   type ChannelConnection,
 } from "./use-messaging-channels";
+
+// Channels where an agent owner (not only a workspace admin) can connect/manage
+// their own agent's bot — mirrors `useMessagingChannels().canManage`.
+const OWNER_OR_ADMIN_CHANNELS = new Set<ChannelIntegration>([
+  "lark",
+  "slack",
+  "dingtalk",
+  "weixin",
+]);
 
 export function ChannelsTab() {
   const { t } = useT("settings");
@@ -45,13 +59,12 @@ export function ChannelsTab() {
   return (
     <SettingsTab title={t(($) => $.page.tabs.channels)} scope="workspace">
       <SettingsCard>
-        {CHANNEL_INTEGRATIONS.filter(
-          (id) =>
-            isAdmin ||
-            queries[id].data?.configured ||
-            queries[id].isPending ||
-            queries[id].isError,
-        ).map((id) => {
+        {CHANNEL_INTEGRATIONS.filter((id) => {
+          const query = queries[id];
+          if (query.isError) return true;
+          if (id === "wecom") return showWecomInSettings(queries.wecom.data);
+          return isAdmin || query.data?.configured || query.isPending;
+        }).map((id) => {
           const query = queries[id];
           const orphaned =
             isAdmin && agentsQuery.isSuccess
@@ -73,22 +86,32 @@ export function ChannelsTab() {
           return (
             <div
               key={id}
-              className="flex flex-wrap items-center gap-3 px-4 py-4"
+              {...{ [SETTINGS_ANCHOR_ATTR]: id }}
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
-              <IntegrationChannelIcon channel={id} />
-              <span className="w-24 shrink-0 text-body font-medium">
-                {t(($) => $[id].section_title)}
-              </span>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-1 basis-48 items-center gap-3 sm:flex-initial">
+                <IntegrationChannelIcon channel={id} />
+                <div className="min-w-0 flex-1">
+                  <span className="block text-body font-medium leading-5">
+                    {t(($) => $[id].section_title)}
+                  </span>
+                  <span className="block text-caption leading-4 text-muted-foreground">
+                    {OWNER_OR_ADMIN_CHANNELS.has(id)
+                      ? t(($) => $.channels.owner_or_admin)
+                      : t(($) => $.channels.admin_only)}
+                  </span>
+                </div>
+              </div>
+              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right sm:flex-1 sm:basis-40">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"
-                    className="text-caption text-muted-foreground"
+                    className="whitespace-nowrap text-caption text-muted-foreground"
                   >
                     {t(($) => $.integrations.status_unknown)}
                   </span>
                 ) : query.isPending || agentsQuery.isPending ? (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     {t(($) => $.integrations.status_loading)}
                   </span>
                 ) : connectedAgents.length || orphaned.length ? (
@@ -107,15 +130,19 @@ export function ChannelsTab() {
                       <span className="max-w-32 truncate">{agent.name}</span>
                     </AppLink>
                   ))
+                ) : !query.data?.configured && isAdmin ? (
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
+                    {t(($) => $.channels.unavailable)}
+                  </span>
                 ) : (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     {t(($) => $.channels.disconnected)}
                   </span>
                 )}
                 {orphaned.map((entry) => (
                   <span
                     key={entry.installation.id}
-                    className="inline-flex items-center gap-2 text-caption text-muted-foreground"
+                    className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground"
                   >
                     {t(($) => $.channels.agent_unavailable)}
                     <Button
@@ -127,12 +154,13 @@ export function ChannelsTab() {
                     </Button>
                   </span>
                 ))}
-                {!query.isPending &&
+                {(connectedAgents.length > 0 || orphaned.length > 0) &&
+                !query.isPending &&
                 !query.isError &&
                 !query.data?.configured &&
                 isAdmin ? (
-                  <span className="text-caption text-muted-foreground">
-                    {t(($) => $.channels.unavailable)}
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
+                    · {t(($) => $.channels.unavailable)}
                   </span>
                 ) : null}
               </div>
@@ -140,6 +168,7 @@ export function ChannelsTab() {
                 <Button
                   size="xs"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   onClick={() => void query.refetch()}
                 >
                   {t(($) => $.lark.install_retry)}
@@ -148,6 +177,7 @@ export function ChannelsTab() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   disabled={
                     !agents.some(
                       (agent) =>
@@ -166,30 +196,6 @@ export function ChannelsTab() {
           );
         })}
       </SettingsCard>
-      <SettingsSection title={t(($) => $.channels.permissions_title)}>
-        <SettingsCard>
-          <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
-            <span>
-              {t(($) => $.lark.section_title)},{" "}
-              {t(($) => $.dingtalk.section_title)}
-            </span>
-            <span className="text-muted-foreground">
-              {t(($) => $.channels.owner_or_admin)}
-            </span>
-          </div>
-          <div className="flex flex-wrap justify-between gap-2 px-4 py-3 text-caption">
-            <span>
-              {t(($) => $.slack.section_title)},{" "}
-              {t(($) => $.wecom.section_title)},{" "}
-              {t(($) => $.telegram.section_title)},{" "}
-              {t(($) => $.weixin.section_title)}
-            </span>
-            <span className="text-muted-foreground">
-              {t(($) => $.channels.admin_only)}
-            </span>
-          </div>
-        </SettingsCard>
-      </SettingsSection>
       <ChannelConnectDialog
         key={connecting ?? "closed"}
         agents={agents}

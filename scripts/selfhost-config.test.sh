@@ -81,10 +81,10 @@ if grep -q '^  collab:' <<<"$config"; then
 fi
 require_config "$config" 'COLLAB_INTERNAL_URL: ""'
 collab_env="$tmp_dir/.env.collab"
-sed 's/^# COLLAB_SECRET=$/COLLAB_SECRET=collab-secret-from-env/;s/^# COMPOSE_PROFILES=collab$/COMPOSE_PROFILES=collab/;s/^# FF_DOCS_V1=true$/FF_DOCS_V1=true/' \
+sed 's/^# COLLAB_SECRET=$/COLLAB_SECRET=collab-secret-from-env/;s/^# COMPOSE_PROFILES=collab$/COMPOSE_PROFILES=collab/;s/^# FF_ISSUE_DESCRIPTION_LIVE=true$/FF_ISSUE_DESCRIPTION_LIVE=true/' \
   "$tmp_env" >"$collab_env"
 # Feature flags reach the backend only when set: an empty FF_ value pins the
-# flag off (Docs stays off, and a kill switch turns its feature off), so a flag
+# flag off (a kill switch then turns its feature off), so a flag
 # left unset must not appear in the container at all.
 backend_flags() {
   local env_file=$1
@@ -113,7 +113,7 @@ fi
 kill_switch_env="$tmp_dir/.env.kill-switch"
 sed 's/^# FF_LOCAL_SEARCH_INDEX=off$/FF_LOCAL_SEARCH_INDEX=off/' "$tmp_env" >"$kill_switch_env"
 require_env "$(backend_flags "$kill_switch_env")" 'FF_LOCAL_SEARCH_INDEX=off'
-collab_config="$(env -u COLLAB_SECRET -u COLLAB_INTERNAL_URL -u COMPOSE_PROFILES -u FF_DOCS_V1 \
+collab_config="$(env -u COLLAB_SECRET -u COLLAB_INTERNAL_URL -u COMPOSE_PROFILES -u FF_ISSUE_DESCRIPTION_LIVE \
   docker compose --env-file "$collab_env" -f docker-compose.selfhost.yml config --format json)"
 node -e '
   const config = JSON.parse(process.argv[1]);
@@ -126,11 +126,65 @@ node -e '
   want("backend COLLAB_INTERNAL_URL", backend.COLLAB_INTERNAL_URL, "http://collab:8095");
   want("backend COLLAB_SECRET", backend.COLLAB_SECRET, "collab-secret-from-env");
   want("collab COLLAB_SECRET", collab.environment.COLLAB_SECRET, "collab-secret-from-env");
-  want("collab MULTICA_API_URL", collab.environment.MULTICA_API_URL, "http://backend:8080");
+  want("collab MULTICA_API_URL", collab.environment.MULTICA_API_URL, "http://backend:8096");
   want("collab image", collab.image, "ghcr.io/multica-ai/multica-collab:latest");
-  want("backend FF_DOCS_V1", backend.FF_DOCS_V1, "true");
+  want("backend FF_ISSUE_DESCRIPTION_LIVE", backend.FF_ISSUE_DESCRIPTION_LIVE, "true");
   if (collab.ports && collab.ports.length) throw new Error("collab must not publish a port; editors reach it through the backend");
 ' "$collab_config"
+
+# Package mirrors for `make selfhost-build`. Empty values must fall back to the
+# default sources, and a GOPROXY exported for local Go work must not reach the
+# image build.
+mirror_build_args() {
+  local env_file=$1
+  env -u MULTICA_BUILD_GOPROXY -u MULTICA_BUILD_NPM_REGISTRY -u MULTICA_BUILD_ALPINE_MIRROR GOPROXY=off \
+    docker compose --env-file "$env_file" --profile collab \
+    -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml config --format json |
+    node -e '
+let raw = "";
+process.stdin.on("data", (chunk) => (raw += chunk));
+process.stdin.on("end", () => {
+  const { services } = JSON.parse(raw);
+  for (const service of ["backend", "frontend", "collab"]) {
+    for (const name of ["GOPROXY", "NPM_REGISTRY", "ALPINE_MIRROR"]) {
+      const value = services[service].build.args[name];
+      if (value !== undefined) console.log(service + " " + name + "=" + value);
+    }
+  }
+});
+'
+}
+require_mirror_build_args() {
+  local label=$1 env_file=$2 goproxy=$3 npm=$4 alpine=$5 actual expected
+  actual="$(mirror_build_args "$env_file")"
+  expected="backend GOPROXY=$goproxy
+backend ALPINE_MIRROR=$alpine
+frontend NPM_REGISTRY=$npm
+frontend ALPINE_MIRROR=$alpine
+collab NPM_REGISTRY=$npm
+collab ALPINE_MIRROR=$alpine"
+  if [ "$actual" != "$expected" ]; then
+    echo "[$label] Unexpected package mirror build args:"
+    echo "$actual"
+    echo "Expected:"
+    echo "$expected"
+    exit 1
+  fi
+}
+default_mirrors=(https://proxy.golang.org,direct https://registry.npmjs.org https://dl-cdn.alpinelinux.org/alpine)
+custom_mirrors=(https://go.example,direct https://npm.example https://alpine.example/alpine)
+require_mirror_build_args "mirrors unset" "$tmp_env" "${default_mirrors[@]}"
+mirror_env="$tmp_dir/.env.mirror"
+{
+  cat "$tmp_env"
+  printf 'MULTICA_BUILD_GOPROXY=\nMULTICA_BUILD_NPM_REGISTRY=\nMULTICA_BUILD_ALPINE_MIRROR=\n'
+} >"$mirror_env"
+require_mirror_build_args "mirrors empty" "$mirror_env" "${default_mirrors[@]}"
+{
+  cat "$tmp_env"
+  printf 'MULTICA_BUILD_GOPROXY=%s\nMULTICA_BUILD_NPM_REGISTRY=%s\nMULTICA_BUILD_ALPINE_MIRROR=%s\n' "${custom_mirrors[@]}"
+} >"$mirror_env"
+require_mirror_build_args "custom mirrors" "$mirror_env" "${custom_mirrors[@]}"
 
 # The backend environment is an explicit allowlist, so a variable documented in
 # .env.example but missing here silently never reaches the container: the
@@ -206,7 +260,7 @@ server_read_vars="$tmp_dir/server-read-vars"
   LC_ALL=C comm -12 "$documented_vars" "$server_literals"
   grep '^FF_' "$documented_vars" || true
 } | LC_ALL=C sort -u >"$server_read_vars"
-for anchor in DATABASE_URL JWT_SECRET FF_DOCS_V1; do
+for anchor in DATABASE_URL JWT_SECRET FF_ISSUE_DESCRIPTION_LIVE; do
   if ! grep -qx "$anchor" "$server_read_vars"; then
     echo "The server-read scan no longer finds $anchor; this check needs updating."
     exit 1
@@ -796,5 +850,9 @@ for first_run_target in selfhost selfhost-build; do
   done
 done
 rm -f "$recipe_dir/.env.worktree"
+
+# The readiness wait's own failure handling (stopped vs. slow-starting backend)
+# lives in its own suite; run it from here so the script-checks job covers it.
+bash scripts/selfhost-wait.test.sh
 
 echo "self-host env derivation ok"

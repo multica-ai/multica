@@ -47,13 +47,6 @@ SELECT * FROM runtime_profile
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
--- name: ListEnabledRuntimeProfilesForWorkspace :many
--- Daemon-facing list: only enabled profiles are candidates for a daemon to
--- resolve on PATH and register. Ordered for stable output.
-SELECT * FROM runtime_profile
-WHERE workspace_id = $1 AND enabled = true
-ORDER BY created_at ASC;
-
 -- name: ListEnabledRuntimeProfilesForDaemon :many
 -- Legacy profiles may refresh existing instances, but cannot spread further.
 SELECT p.* FROM runtime_profile p
@@ -217,7 +210,9 @@ LIMIT @max_rows::int;
 -- archived-squad / autopilot teardown the runtime-delete path uses before
 -- removing each runtime row — agent.runtime_id is ON DELETE RESTRICT, so a
 -- bare delete would 500 whenever an archived agent still references the row.
+-- Keep these rows stable while allowing in-flight enqueue to finish before
+-- the teardown upgrades the locks.
 SELECT id FROM agent_runtime
 WHERE profile_id = $1 AND workspace_id = $2
 ORDER BY id
-FOR UPDATE;
+FOR NO KEY UPDATE;

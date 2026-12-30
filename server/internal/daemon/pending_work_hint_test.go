@@ -49,14 +49,16 @@ func withPendingWorkHintMinInterval(t *testing.T, d time.Duration) {
 // queued model-list request to wait for the next scheduled tick (up to a full
 // HeartbeatInterval, 15s by default).
 func TestHandlePendingWorkHint_SendsImmediateHeartbeat(t *testing.T) {
-	var gotPath, gotRuntime string
+	var gotPath, gotRuntime, gotReason string
 	d, calls := pendingWorkHintDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		var body struct {
 			RuntimeID string `json:"runtime_id"`
+			Reason    string `json:"reason"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		gotRuntime = body.RuntimeID
+		gotReason = body.Reason
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"runtime_id":"rt-1","status":"ok"}`))
 	})
@@ -71,6 +73,9 @@ func TestHandlePendingWorkHint_SendsImmediateHeartbeat(t *testing.T) {
 	}
 	if gotRuntime != "rt-1" {
 		t.Fatalf("heartbeat runtime_id = %q, want rt-1", gotRuntime)
+	}
+	if gotReason != protocol.HeartbeatReasonPendingWorkHint {
+		t.Fatalf("heartbeat reason = %q, want %q", gotReason, protocol.HeartbeatReasonPendingWorkHint)
 	}
 }
 
