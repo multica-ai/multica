@@ -25,28 +25,20 @@
 // deferred inside one, event listeners reached through an interface rather than
 // *events.Bus, and code after a call to a function that ends the transaction on
 // only some of its paths.
+//
+// What it reports although it cannot happen: a function handed to code outside
+// this module counts as called right there, so wrapping a query with
+// sync.OnceFunc inside a transaction is reported even if the result is only
+// called after the commit. Wrap it after the transaction ends, or silence it.
 package main
 
 import (
 	"fmt"
 	"os"
-	"slices"
 )
 
 // defaultPatterns are the packages that share the server's request pool.
 var defaultPatterns = []string{"./cmd/server", "./internal/...", "./ee/..."}
-
-// pending are functions with a known problem whose fix is in review elsewhere.
-// An entry that is no longer needed is reported but does not fail the check, so
-// the fix and this list can merge in either order.
-//
-// Fixed by #14173.
-var pending = []string{
-	"(*handler.Handler).DeleteDoc",
-	"(*handler.Handler).DeleteDocFolder",
-	"(*handler.Handler).MoveDoc",
-	"(*handler.Handler).MoveDocFolder",
-}
 
 func main() {
 	patterns := os.Args[1:]
@@ -62,21 +54,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "txconncheck: found no transactions; the packages or the pgx types it looks for have moved")
 		os.Exit(2)
 	}
-	problems := 0
-	found := map[string]bool{}
 	for _, f := range result.findings {
-		found[f.function] = true
-		if !slices.Contains(pending, f.function) {
-			problems++
-			fmt.Println(f)
-		}
+		fmt.Println(f)
 	}
-	for _, name := range pending {
-		if !found[name] {
-			fmt.Fprintf(os.Stderr, "txconncheck: %s is fixed; remove it from the pending list\n", name)
-		}
-	}
-	fmt.Fprintf(os.Stderr, "txconncheck: %d transactions, %d problems, %d pending\n", result.transactions, problems, len(result.findings)-problems)
+	problems := len(result.findings)
+	fmt.Fprintf(os.Stderr, "txconncheck: %d transactions, %d problems\n", result.transactions, problems)
 	if problems > 0 {
 		fmt.Fprintln(os.Stderr, "Run these queries on the transaction. See server/cmd/txconncheck/main.go.")
 		os.Exit(1)
