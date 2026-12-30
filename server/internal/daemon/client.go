@@ -762,30 +762,36 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 }
 
 func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, defaultTerminalRetrySchedule)
+	return c.completeTaskWithRetrySchedule(ctx, terminalTaskReport{
+		taskID: taskID, output: output, branchName: branchName, sessionID: sessionID, workDir: workDir,
+		sessionRolloutMissing: sessionRolloutMissing, retiredSessionID: retiredSessionID, durableWorkDir: durableWorkDir,
+	}, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, schedule []time.Duration) error {
-	body := map[string]any{"output": output}
-	if branchName != "" {
-		body["branch_name"] = branchName
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
+	body := map[string]any{"output": report.output}
+	if report.pendingIssueReply.IdempotencyKey != "" {
+		body["pending_issue_reply"] = report.pendingIssueReply
 	}
-	if sessionID != "" {
-		body["session_id"] = sessionID
+	if report.branchName != "" {
+		body["branch_name"] = report.branchName
 	}
-	if workDir != "" {
-		body["work_dir"] = workDir
+	if report.sessionID != "" {
+		body["session_id"] = report.sessionID
 	}
-	if durableWorkDir != "" {
-		body["durable_work_dir"] = durableWorkDir
+	if report.workDir != "" {
+		body["work_dir"] = report.workDir
 	}
-	if sessionRolloutMissing {
+	if report.durableWorkDir != "" {
+		body["durable_work_dir"] = report.durableWorkDir
+	}
+	if report.sessionRolloutMissing {
 		body["session_rollout_missing"] = true
 	}
-	if retiredSessionID != "" {
-		body["retired_session_id"] = retiredSessionID
+	if report.retiredSessionID != "" {
+		body["retired_session_id"] = report.retiredSessionID
 	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", taskID), body, nil, schedule)
+	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID), body, nil, schedule)
 }
 
 func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry) error {

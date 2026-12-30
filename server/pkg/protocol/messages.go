@@ -1,6 +1,10 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+)
 
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
@@ -377,6 +381,30 @@ type TaskCompletedPayload struct {
 	TaskID string `json:"task_id"`
 	PRURL  string `json:"pr_url,omitempty"`
 	Output string `json:"output,omitempty"`
+
+	PendingIssueReply *PendingIssueReply `json:"pending_issue_reply,omitempty"`
+}
+
+// PendingIssueReply is a plain reply whose create request lost its response.
+// Only a task's own issue and reply target can be recovered at completion.
+type PendingIssueReply struct {
+	IssueID        string `json:"issue_id"`
+	ParentID       string `json:"parent_id,omitempty"`
+	Content        string `json:"content"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// TaskCommentKeyPrefix identifies the task CLI's hashed comment keys.
+const TaskCommentKeyPrefix = "cli-task-v1:"
+
+// HasTaskKey rejects arbitrary values, including raw credentials, in a report.
+func (r PendingIssueReply) HasTaskKey() bool {
+	digest, ok := strings.CutPrefix(r.IdempotencyKey, TaskCommentKeyPrefix)
+	if !ok || len(digest) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
 }
 
 // ChatQuickActionsPayload supplements one completed chat turn with the

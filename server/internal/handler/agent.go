@@ -448,6 +448,7 @@ type AgentTaskResponse struct {
 	// waits for (status "deferred"); empty when it waits for none.
 	NeedsVerificationFrom string `json:"needs_verification_from,omitempty"`
 
+	ReplyRecoverySupported   bool                   `json:"reply_recovery_supported,omitempty"`
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`

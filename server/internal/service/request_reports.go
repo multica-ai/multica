@@ -216,7 +216,10 @@ func (r *RequestRuns) missingReplies(ctx context.Context) ([]db.AgentTaskQueue, 
 		if err != nil {
 			return nil, err
 		}
-		if reply != "" {
+		// Only legacy fallback summaries can be missing a reservation. A
+		// CLI key was settled by the completion transaction, even if the
+		// original comment was subsequently deleted.
+		if reply.content != "" && reply.key == "" {
 			missing = append(missing, task)
 		}
 	}

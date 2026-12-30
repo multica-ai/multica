@@ -68,6 +68,17 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 	if err != nil {
 		return err
 	}
+	// An earlier progress update cannot satisfy the reservation for a
+	// specific CLI reply. Only that reply's own idempotency key can.
+	run, err := queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
+		ID: owed.OwedByTaskID, WorkspaceID: owed.WorkspaceID,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && run.IssueID == owed.IssueID && tasks.RetryPendingIssueReply(ctx, run) {
+		return nil
+	}
 	return service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
 		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
 			return err

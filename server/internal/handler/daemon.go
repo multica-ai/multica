@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -3637,6 +3638,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.DispatchedAt = &generation
 		resp.StartClaimSupported = true
 	}
+	// Older servers ignore pending_issue_reply on /complete. Enable a
+	// local handoff only when the claiming server can deliver it.
+	resp.ReplyRecoverySupported = task.IssueID.Valid
 	var issueNumber, parentIssueNumber int32
 	// Claim-only capability: this server resolves the squad-leader role on the
 	// wire (is_leader_task / squad_id), so the daemon must not re-derive it
@@ -6011,16 +6015,20 @@ type TaskCompleteRequest struct {
 	// to report" — this says "never hand this id to a later run". Older
 	// daemons omit it, which is exactly the pre-fix behaviour.
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
+
+	PendingIssueReply *protocol.PendingIssueReply `json:"pending_issue_reply,omitempty"`
 }
 
 // sanitizeTaskCompleteRequest / sanitizeTaskFailRequest scrub every
-// caller-supplied string on a terminal task callback. Both request types are
-// flat bags of strings, so this is exhaustive by construction — but that also
-// means a NEW string field must be added here, or it reopens GH #7098 through a
-// fresh door. The task-row columns these feed (error, work_dir,
+// caller-supplied text on a terminal task callback. Pending reply IDs and the
+// CLI key are validated separately. Add any new text field here to avoid
+// reopening GH #7098. The task-row columns these feed (error, work_dir,
 // durable_work_dir, branch_name, session_id) are all TEXT, and result is
 // JSONB; neither tolerates a NUL.
 func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
+	if reply := req.PendingIssueReply; reply != nil {
+		reply.Content = util.SanitizeTextForPostgres(reply.Content)
+	}
 	req.PRURL = util.SanitizeTextForPostgres(req.PRURL)
 	// The result is stored and returned in run history, and becomes the
 	// fallback comment or chat reply, so it is filtered as those are: decoded
@@ -6047,7 +6055,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 
 	// Verify the caller owns this task's workspace.
-	_, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+	run, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
 	if !ok {
 		return
 	}
@@ -6066,6 +6074,41 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// re-route below feeds req.Output into the failure classifier, and that
 	// classifier must see exactly the text we are going to persist.
 	sanitizeTaskCompleteRequest(&req)
+	attempt := req.PendingIssueReply
+	var replySaved func(context.Context, db.Comment)
+	if reply := attempt; reply != nil {
+		issueID, ok := parseUUIDOrBadRequest(w, reply.IssueID, "pending_issue_reply.issue_id")
+		if !ok {
+			return
+		}
+		var parentID pgtype.UUID
+		if reply.ParentID != "" {
+			parentID, ok = parseUUIDOrBadRequest(w, reply.ParentID, "pending_issue_reply.parent_id")
+			if !ok {
+				return
+			}
+		}
+		if !reply.HasTaskKey() || strings.TrimSpace(reply.Content) == "" {
+			writeError(w, http.StatusBadRequest, "invalid pending issue reply")
+			return
+		}
+		if writeIfFieldTooLong(w, fieldlimit.CheckCommentContent(reply.Content, "")) {
+			return
+		}
+		// Never redirect a draft to a different thread if the task changed.
+		if run.Status != "running" || issueID != run.IssueID || parentID != run.TriggerCommentID {
+			req.PendingIssueReply = nil
+		} else {
+			// Apply the same workspace filters as CreateComment before
+			// either the run history or the retried reply can store a copy.
+			write, saved := h.scanCommentWrite(r.Context(), parseUUID(workspaceID), CommentWrite{
+				Content: reply.Content, AgentWritten: true, MaxRunes: fieldlimit.CommentContentMaxChars,
+			}, false)
+			reply.IssueID = uuidToString(run.IssueID)
+			reply.ParentID = uuidToString(run.TriggerCommentID)
+			reply.Content, replySaved = write.Content, saved
+		}
+	}
 
 	// GH #6402: a daemon whose backend does not (yet) read the provider's
 	// structured terminal reason reports a context-exhausted run as a clean
@@ -6116,10 +6159,31 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !transitioned {
-		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+		// Completion may have committed just before the server stopped.
+		// Only the recorded reply can still owe a handoff on replay.
+		req.PendingIssueReply = service.CommittedIssueReply(*task, attempt)
+		replySaved = nil
+	}
+	var handoffErr error
+	if reply := req.PendingIssueReply; reply != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), taskReplyDispatchTimeout)
+		handoffErr = h.finishPendingIssueReply(ctx, parseUUID(workspaceID), *task, *reply, replySaved)
+		cancel()
+	}
+	if transitioned {
+		h.afterTaskCompletion(r, task)
+	}
+	if handoffErr != nil && !errors.Is(handoffErr, pgx.ErrNoRows) {
+		// Keep the callback in the daemon's outbox on a temporary read
+		// failure. The next attempt checks for an existing handoff first.
+		slog.Warn("finish pending issue reply failed", "task_id", taskID, "error", handoffErr)
+		writeError(w, http.StatusInternalServerError, "failed to confirm issue reply")
 		return
 	}
+	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+}
 
+func (h *Handler) afterTaskCompletion(r *http.Request, task *db.AgentTaskQueue) {
 	h.emitIssueExecutedOnFirstCompletion(r, task)
 
 	// MUL-4195: guarantee at-least-once processing. If a member posted a
@@ -6143,8 +6207,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
-	slog.Info("task completed", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
-	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	slog.Info("task completed", "task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID))
 }
 
 // emitIssueExecutedOnFirstCompletion atomically flips issue.first_executed_at

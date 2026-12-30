@@ -1952,3 +1952,33 @@ func settleRecoveries(t *testing.T, run string) {
 		t.Fatalf("settle recovery signals: %v", err)
 	}
 }
+
+// A progress update is not the final review. If the server stops after it
+// commits the completion, the sweep must deliver the CLI reply it reserved.
+func TestRequestReports_InterruptedCLIReplyAfterProgress(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	me := fx.member(t, "requester", "manual")
+	parent, runs := fx.ask(t, me, "", fx.workerA)
+	run := runs[0]
+	fx.say(t, fx.workerA, run, parent, "Review started")
+	key := protocol.TaskCommentKeyPrefix + strings.Repeat(strings.ReplaceAll(run, "-", ""), 2)
+	fx.f.Cleanup(t, "DELETE FROM comment_idempotency_receipt WHERE issue_id = $1", fx.issueID)
+	result, err := json.Marshal(protocol.TaskCompletedPayload{Output: "done", PendingIssueReply: &protocol.PendingIssueReply{
+		IssueID: fx.issueID, ParentID: parent, IdempotencyKey: key, Content: "Changes requested",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := fx.failWrites(t, "comment", "NEW.source_task_id = '"+run+"'::uuid")
+	svc := service.NewTaskService(db.New(testPool), testPool, nil, fx.bus)
+	if _, err := svc.CompleteTask(t.Context(), parseUUID(run), result, "", "", "", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+	fx.age(t, "5 minutes")
+	sweepReports(t, fx.bus)
+	sweepReports(t, fx.bus)
+	var id string
+	fx.f.QueryRow(t, `SELECT id FROM comment WHERE source_task_id=$1 AND parent_id=$2 AND content='Changes requested'`, run, parent).Scan(&id)
+	fx.wantResults(t, "after restart", me, id)
+}

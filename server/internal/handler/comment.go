@@ -2352,6 +2352,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
 	var sourceTaskID pgtype.UUID
+	originatorUserID := ""
+	if authorType == "member" {
+		originatorUserID = authorID
+	}
 	if authorType == "agent" {
 		if task, ok := taskFromRequestHeader(r, h.Queries); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -2397,6 +2401,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			sourceTaskID = task.ID
+			// Use the same live-run snapshot for the write and its handoff.
+			// Completion waiting on this receipt can commit as soon as the
+			// comment does. A request that starts after completion still
+			// borrows no authority from the finished task.
+			originatorUserID = uuidToString(lentOriginator(task))
 		}
 	}
 
@@ -2562,6 +2571,14 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
+	// The comment and receipt have committed. A disconnected task CLI can
+	// replay that receipt, but a replay never dispatches the handoff again.
+	// Finish routing even if the caller times out while waiting for the POST.
+	if sourceTaskID.Valid && idem != nil && strings.HasPrefix(idem.key.IdempotencyKey, protocol.TaskCommentKeyPrefix) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), taskReplyDispatchTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	comment := created.Comment()
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
@@ -2590,7 +2607,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// must keep the resolved root in sync.
 	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
-	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).

@@ -15,10 +15,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
-	terminalReportRecordVersion = 1
+	terminalReportRecordVersion = 2
 	terminalReportReplayWorkers = 4
 
 	terminalReportReplayInitialBackoff = 5 * time.Second
@@ -39,10 +41,9 @@ const (
 // ACL boundary, so protection comes from the current user's profile/workspace
 // ACL; the queue never carries an auth token on either platform.
 //
-// Version stays at 1 because the rejection fields are additive and older
-// daemons ignore unknown JSON fields. A future incompatible version is left
-// untouched and reported on every replay pass; downgrading must never delete a
-// payload merely because the older binary cannot decode it.
+// Keep ordinary reports readable by v1 daemons. A reply needs v2 so that a
+// downgrade leaves the file untouched: a v1 daemon would otherwise send only
+// the completion and delete the sole remaining copy of the comment.
 type persistedTerminalTaskReport struct {
 	Version               int       `json:"version"`
 	CreatedAt             time.Time `json:"created_at"`
@@ -59,6 +60,8 @@ type persistedTerminalTaskReport struct {
 	ProcessCleanupCheck   bool      `json:"process_cleanup_check,omitempty"`
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
+
+	PendingIssueReply protocol.PendingIssueReply `json:"pending_issue_reply,omitzero"`
 
 	PermanentRejectionCount   int        `json:"permanent_rejection_count,omitempty"`
 	FirstPermanentRejectionAt *time.Time `json:"first_permanent_rejection_at,omitempty"`
@@ -133,12 +136,17 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 	if err != nil {
 		return persistedTerminalTaskReport{}, err
 	}
+	version := 1
+	if report.pendingIssueReply.Content != "" {
+		version = terminalReportRecordVersion
+	}
 	return persistedTerminalTaskReport{
-		Version:               terminalReportRecordVersion,
+		Version:               version,
 		CreatedAt:             createdAt.UTC(),
 		Kind:                  kind,
 		TaskID:                report.taskID,
 		Output:                report.output,
+		PendingIssueReply:     report.pendingIssueReply,
 		BranchName:            report.branchName,
 		ErrorMessage:          report.errorMessage,
 		SessionID:             report.sessionID,
@@ -153,8 +161,14 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 }
 
 func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, error) {
-	if record.Version != terminalReportRecordVersion {
+	if record.Version != 1 && record.Version != terminalReportRecordVersion {
 		return terminalTaskReport{}, fmt.Errorf("unsupported terminal report version %d", record.Version)
+	}
+	if record.Version == 2 {
+		reply := record.PendingIssueReply
+		if record.Kind != "complete" || reply.IssueID == "" || strings.TrimSpace(reply.Content) == "" || !reply.HasTaskKey() {
+			return terminalTaskReport{}, errors.New("terminal report has an invalid pending reply")
+		}
 	}
 	if strings.TrimSpace(record.TaskID) == "" {
 		return terminalTaskReport{}, errors.New("terminal report has no task id")
@@ -172,6 +186,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		kind:                  kind,
 		taskID:                record.TaskID,
 		output:                record.Output,
+		pendingIssueReply:     record.PendingIssueReply,
 		branchName:            record.BranchName,
 		errorMessage:          record.ErrorMessage,
 		sessionID:             record.SessionID,

@@ -5651,9 +5651,9 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// only after the transaction commits.
 	var chatAssistantMsg *db.ChatMessage
 	var chatSupplements ChatSupplementSettlement
-	// The comment to post for an issue run that left none, reserved in the same
-	// transaction and posted after it commits.
-	var finalReply string
+	// Reserve the run's final reply in the same transaction and post it
+	// after the transaction commits.
+	var finalReply issueReply
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -5676,13 +5676,8 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		if err != nil {
 			return err
 		}
-		if finalReply, err = owedFinalReply(ctx, qtx, t); err != nil {
+		if finalReply, err = reserveCompletionReply(ctx, qtx, t); err != nil {
 			return err
-		}
-		if finalReply != "" {
-			if err := reserveFinalReply(ctx, qtx, t); err != nil {
-				return err
-			}
 		}
 
 		// Atomic with the status flip: a crash between the two would leave a
@@ -5807,7 +5802,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	slog.Info("task completed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCompleted(ctx, task)
 
-	if finalReply != "" {
+	if finalReply.content != "" {
 		s.postFinalReply(ctx, task, finalReply)
 	}
 
