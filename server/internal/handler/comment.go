@@ -2353,7 +2353,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// verification (MUL-4857).
 	var sourceTaskID pgtype.UUID
 	if authorType == "agent" {
-		if task, ok := h.taskFromRequestHeader(r); ok {
+		if task, ok := taskFromRequestHeader(r, h.Queries); ok {
 			// Defense against resumed-session drift: when an agent posts from
 			// inside a comment-triggered task AND the comment is being posted on
 			// that same issue, the parent_id must exactly match the task's
@@ -2522,6 +2522,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			err = tx.Commit(r.Context())
+		}
+		if err != nil {
+			// The answers below read again on a connection of their own.
+			_ = tx.Rollback(r.Context())
 		}
 	} else {
 		created, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateCommentRow, error) {

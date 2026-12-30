@@ -382,6 +382,7 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 	if err := memberLimit.lock(r.Context(), qtx); err != nil {
+		_ = tx.Rollback(r.Context())
 		h.compensateCapacityIntent(r.Context(), capacityToken)
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
@@ -470,12 +471,14 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
+			_ = tx.Rollback(r.Context())
 			h.compensateCapacityIntent(r.Context(), capacityToken)
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
 			return
 		}
 		if isNotFound(err) {
 			// The workspace is being deleted with its owner's account.
+			_ = tx.Rollback(r.Context())
 			h.compensateCapacityIntent(r.Context(), capacityToken)
 			writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
 			return
