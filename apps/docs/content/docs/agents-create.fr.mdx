@@ -146,6 +146,8 @@ Pour modifier plusieurs agents à la fois, par exemple pour renouveler une clé 
 
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.
 
+Les arguments réservés par l'adaptateur du runtime sont refusés lors de la création d'un agent, de la modification de ses arguments personnalisés ou d'un changement de runtime. L'erreur indique l'argument en conflit. Par exemple, Multica lance Claude Code avec `--permission-mode bypassPermissions` ; définir `--permission-mode dontAsk` dans les arguments personnalisés est refusé. Si les arguments enregistrés sont en conflit avec le runtime cible, videz-les avec `[]` pour permettre le changement.
+
 <Callout type="warning">
 Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, les réponses d'API masquent en `****` les valeurs ressemblant à des identifiants dans `custom_args` (`custom_args_redacted: true`) pour les appelants qui ne peuvent pas consulter la configuration MCP de l'agent, et les `fixed_args` des profils de runtime personnalisés rejettent d'emblée ces valeurs — mais rien de tout cela ne protège la liste des processus du système d'exploitation.
 </Callout>
