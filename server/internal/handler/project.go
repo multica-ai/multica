@@ -696,14 +696,6 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
-	hasWorkbenchCreateFields := (req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "") ||
-		req.TriggerLeadKickoff ||
-		req.CheckinQuietHours != nil ||
-		req.CheckinEnabled != nil ||
-		req.CheckinIntervalSeconds != nil
-	if hasWorkbenchCreateFields && !h.requireProjectWorkbenchEnabled(w, r) {
-		return
-	}
 	if req.CheckinQuietHours != nil && !req.CheckinQuietHours.Valid() {
 		writeError(w, http.StatusBadRequest, "invalid check-in quiet hours")
 		return
@@ -1053,9 +1045,6 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		instructions = pgtype.Text{String: text, Valid: text != ""}
-	}
-	if (leadAgentSet || checkinSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
-		return
 	}
 	// Only the private owner may authorize handing existing history to a
 	// lead. A task's runtime owner alone does not establish that authority.

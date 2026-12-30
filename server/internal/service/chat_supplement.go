@@ -11,12 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -267,7 +265,7 @@ func requeueChatTaskSupplementsWithService(
 		return out, nil
 	}
 
-	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, s, q, session)
+	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, q, session)
 
 	// Fast path: session is still active and owned by the same agent that ran
 	// the original turn — preserve the exact existing requeue behavior.
@@ -345,13 +343,12 @@ func (s *TaskService) settleRetainedSupplementsWithoutRetryTx(
 		}
 		return out, nil
 	}
-	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, s, q, session)
+	sessionActive, proj, hasProj := checkActiveChatSessionForSupplement(ctx, q, session)
 	return handoffOrRestoreChatSupplementsTx(ctx, s, q, task, session, sessionActive, proj, hasProj, rows, true)
 }
 
 func checkActiveChatSessionForSupplement(
 	ctx context.Context,
-	s *TaskService,
 	q *db.Queries,
 	session db.ChatSession,
 ) (bool, db.Project, bool) {
@@ -360,14 +357,6 @@ func checkActiveChatSessionForSupplement(
 	}
 	if !session.IsProjectMain {
 		return true, db.Project{}, false
-	}
-	if s != nil {
-		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-			WorkspaceID: util.UUIDToString(session.WorkspaceID),
-		})
-		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.FeatureFlags) {
-			return false, db.Project{}, false
-		}
 	}
 	loadedProj, pErr := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
 		ID:          session.ProjectID,
