@@ -121,9 +121,6 @@ export default function InboxNoticeDetail() {
 
   return (
     <View className="flex-1 bg-background" collapsable={false}>
-      {/* RNScreens formSheet looks at native subviews. Keeping this root
-          from flattening leaves the title bar and ScrollView as the two
-          children it lays out, so the body stays below the title. */}
       <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
         <Text className="flex-1 min-w-0 text-lg font-semibold text-foreground">
           {item ? getInboxDisplayTitle(item) : t("detail.notification")}
