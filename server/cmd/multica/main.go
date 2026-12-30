@@ -77,6 +77,8 @@ func init() {
 	daemonCmd.GroupID = groupRuntime
 	runtimeCmd.GroupID = groupRuntime
 	environmentCmd.GroupID = groupRuntime
+	wakeupCmd.GroupID = groupRuntime
+	reportBackCmd.GroupID = groupRuntime
 	mcpCmd.GroupID = groupRuntime
 
 	// Additional commands
