@@ -38,15 +38,18 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
       .filter(Boolean)
   : undefined;
 
-// First path segments that are proxied as a whole (see
-// config/runtime-urls.ts `runtimeRewriteDestination`): the API server and the
-// docs app set their own headers. `/oauth`, `/auth` and `/w` are not here
-// because they also hold pages of this app; a proxied path below them may get
-// these headers twice with the same value, which is harmless.
-const proxiedSegments = ["api", "v1", "ws", "collab", "health", "mcp", "docs", "\\.well-known"];
+// Paths that proxy.ts forwards (see config/runtime-urls.ts
+// `runtimeRewriteDestination`): the API server and the docs app set their own
+// headers. `/oauth`, `/auth` and `/w` are not here because they also hold pages
+// of this app; a proxied path below them may get these headers twice with the
+// same value, which is harmless.
+const proxiedPrefixes = ["api", "v1", "docs", "\\.well-known"];
+// Forwarded only as the exact path. `mcp` is a valid workspace slug, so
+// /mcp/issues is a page.
+const proxiedPaths = ["ws", "collab", "health", "mcp"];
 
 // Whole segments only, so a workspace named /apiary still matches.
-const pageSource = `/((?!(?:${proxiedSegments.join("|")})(?:/|$)).*)`;
+const pageSource = `/((?!(?:${proxiedPrefixes.join("|")})(?:/|$)|(?:${proxiedPaths.join("|")})$).*)`;
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },

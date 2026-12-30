@@ -83,6 +83,7 @@ describe("security response headers", () => {
       "/auth/callback",
       "/apiary/issues",
       "/docs-team/issues",
+      "/mcp/issues",
     ]) {
       expect(matches(page), page).toBe(true);
     }
