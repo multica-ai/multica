@@ -139,11 +139,25 @@
     "app_connect_requested": "Conectar una aplicación",
     "run_verification_required": "Se necesita la verificación en dos pasos",
     "run_verification_expired": "Ejecución cancelada: no se verificó a tiempo",
+    "instruction_change_requested": "Confirma las nuevas instrucciones",
     "app_action_result": "Resultado de la acción de la aplicación",
     "doc_comment": "Nuevo comentario en un documento",
     "doc_mentioned": "Te mencionaron en un documento",
     "blockers_done": "Las tareas en espera terminaron",
     "issue_snoozed": "Recordatorio pospuesto"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} quiere cambiar las instrucciones de {{agent}}.",
+    "asks_self": "{{agent}} quiere cambiar sus propias instrucciones.",
+    "until": "Las actuales se siguen usando hasta que confirmes. Si no respondes en 24 horas, el cambio se descarta.",
+    "confirm": "Confirmar",
+    "reject": "Rechazar",
+    "confirmed": "Confirmado. {{agent}} usará las nuevas instrucciones a partir de su próxima ejecución.",
+    "rejected": "Rechazado. {{agent}} conserva sus instrucciones actuales.",
+    "outdated": "Las instrucciones han cambiado desde entonces, así que este cambio ya no se puede confirmar. Pide a {{submitter}} que lo envíe de nuevo.",
+    "gone": "Este cambio ya no espera tu respuesta. Ya se respondió, lo sustituyó otro más reciente o se descartó tras 24 horas.",
+    "load_failed": "No se pudo cargar el cambio.",
+    "failed": "No se pudo guardar tu respuesta. Inténtalo de nuevo."
   },
   "labels": {
     "set_status_to": "Establecer estado en",

@@ -139,11 +139,25 @@
     "app_connect_requested": "Conectar um app",
     "run_verification_required": "Verificação em duas etapas necessária",
     "run_verification_expired": "Execução cancelada: não verificada a tempo",
+    "instruction_change_requested": "Confirme as novas instruções",
     "app_action_result": "Resultado da ação do app",
     "doc_comment": "Novo comentário em um documento",
     "doc_mentioned": "Mencionado em um documento",
     "blockers_done": "Tarefas aguardadas concluídas",
     "issue_snoozed": "Lembrete adiado"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} quer alterar as instruções de {{agent}}.",
+    "asks_self": "{{agent}} quer alterar as próprias instruções.",
+    "until": "As atuais continuam em uso até você confirmar. Sem resposta em 24 horas, a alteração é descartada.",
+    "confirm": "Confirmar",
+    "reject": "Recusar",
+    "confirmed": "Confirmado. {{agent}} usará as novas instruções a partir da próxima execução.",
+    "rejected": "Recusado. {{agent}} mantém as instruções atuais.",
+    "outdated": "As instruções mudaram desde então, por isso esta alteração não pode mais ser confirmada. Peça a {{submitter}} para enviá-la de novo.",
+    "gone": "Esta alteração não espera mais sua resposta. Ela já foi respondida, substituída por uma mais recente ou descartada após 24 horas.",
+    "load_failed": "Não foi possível carregar a alteração.",
+    "failed": "Não foi possível salvar sua resposta. Tente novamente."
   },
   "labels": {
     "set_status_to": "Definiu o status para",

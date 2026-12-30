@@ -136,11 +136,25 @@
     "app_connect_requested": "请连接应用",
     "run_verification_required": "需要两步验证",
     "run_verification_expired": "运行已取消：未及时验证",
+    "instruction_change_requested": "确认新指令",
     "app_action_result": "应用操作结果",
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",
     "blockers_done": "等待的任务已结束",
     "issue_snoozed": "延后提醒"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} 想修改 {{agent}} 的指令。",
+    "asks_self": "{{agent}} 想修改自己的指令。",
+    "until": "你确认之前，仍使用当前指令。24 小时内没有处理，这次修改会作废。",
+    "confirm": "确认",
+    "reject": "拒绝",
+    "confirmed": "已确认。{{agent}} 从下一次运行起使用新指令。",
+    "rejected": "已拒绝。{{agent}} 继续使用当前指令。",
+    "outdated": "提交之后指令又被改过，这次修改不能再确认。请让 {{submitter}} 重新提交。",
+    "gone": "这次修改已不需要你处理：可能已经处理过、被更新的提交取代，或超过 24 小时作废。",
+    "load_failed": "无法加载这次修改。",
+    "failed": "未能保存你的选择，请重试。"
   },
   "labels": {
     "set_status_to": "状态设为",
