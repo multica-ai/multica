@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  ExternalLink,
   FolderGit2,
   GitBranch,
   Info,
@@ -64,6 +65,7 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import {
   githubInstallationRepositoriesOptions,
   githubInstallationsOptions,
+  githubKeys,
 } from "@multica/core/github";
 import { vcsConnectionsOptions, vcsRepositoriesOptions } from "@multica/core/vcs";
 import { api } from "@multica/core/api";
@@ -74,6 +76,7 @@ import type {
   WorkspaceRepo,
 } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
+import { openExternal } from "../../platform";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import type { useConnectGitHub } from "./use-connect-github";
@@ -123,6 +126,20 @@ export function repositoryIdentity(rawURL: string): string | null {
     .replace(/\.git$/i, "");
   if (!host || !normalizedPath) return null;
   return `${host.toLowerCase()}/${normalizedPath}`;
+}
+
+/** GitHub's settings page for a connected App installation, when the caller can see its numeric id. */
+export function githubInstallationSettingsURL(installation: {
+  account_login: string;
+  account_type?: string;
+  installation_id?: number;
+}): string | null {
+  if (!installation.installation_id) return null;
+  const id = encodeURIComponent(String(installation.installation_id));
+  if (installation.account_type === "Organization") {
+    return `https://github.com/organizations/${encodeURIComponent(installation.account_login)}/settings/installations/${id}`;
+  }
+  return `https://github.com/settings/installations/${id}`;
 }
 
 type PickerSource = "github" | { connectionId: string };
@@ -177,6 +194,8 @@ export function RepositoriesSection({
     Map<number, VCSRepository>
   >(new Map());
   const [repositorySearch, setRepositorySearch] = useState("");
+  const [confirmConnectOpen, setConfirmConnectOpen] = useState(false);
+  const pendingRepositoryRefresh = useRef<{ workspaceId: string; installationId: string } | null>(null);
 
   // Repository IDs are unique within one host, not across connections.
   const openPicker = useCallback((source: PickerSource) => {
@@ -269,6 +288,32 @@ export function RepositoriesSection({
   }, [loadedRepositories, repositorySearch]);
   const showEmptyState = filteredRepositories.length === 0 &&
     (loadedRepositories.length > 0 || urlMismatchCount === 0);
+  const selectedInstallation = githubInstallations.find(
+    (installation) => installation.id === selectedInstallationID,
+  );
+  const selectedInstallationSettingsURL = selectedInstallation
+    ? githubInstallationSettingsURL(selectedInstallation)
+    : null;
+  const selectedRepositorySelection =
+    githubRepositoriesQuery.data?.pages[0]?.repository_selection;
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      const pending = pendingRepositoryRefresh.current;
+      if (!pending) return;
+      pendingRepositoryRefresh.current = null;
+      void queryClient.invalidateQueries({
+        queryKey: githubKeys.repositories(pending.workspaceId, pending.installationId),
+      });
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [queryClient]);
 
   useEffect(() => {
     if (
@@ -474,6 +519,19 @@ export function RepositoriesSection({
     preselectedRepositoryIDs.current.clear();
     setSelections(new Map());
     setRepositorySearch("");
+  };
+  const connectAnotherInstallation = async () => {
+    const ok = await connection.connectExisting();
+    if (ok) closePicker();
+  };
+
+  const requestConnectAnotherInstallation = () => {
+    if (connection.connecting || saving || !githubConnectConfigured) return;
+    if (selectedRepositories.size > 0) {
+      setConfirmConnectOpen(true);
+      return;
+    }
+    void connectAnotherInstallation();
   };
 
   const toggleRepository = (
@@ -924,9 +982,49 @@ export function RepositoriesSection({
                 </Button>
               </div>
             ) : null}
+            {githubPickerOpen && selectedRepositorySelection === "selected" ? (
+              <div className="mx-6 my-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
+                <span>
+                  {t(($) => $.repositories.github_selected_repositories_notice)}
+                </span>
+                {selectedInstallationSettingsURL ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 font-medium"
+                    onClick={() => {
+                      pendingRepositoryRefresh.current = {
+                        workspaceId: wsId,
+                        installationId: selectedInstallationID,
+                      };
+                      openExternal(selectedInstallationSettingsURL);
+                    }}
+                  >
+                    {t(($) => $.repositories.github_update_repository_access)}
+                    <ExternalLink />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            {githubPickerOpen ? (
+              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-6 pt-3 text-caption text-muted-foreground">
+                <span>{t(($) => $.repositories.github_connected_scope_hint)}</span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 font-medium"
+                  disabled={connection.connecting || saving || !githubConnectConfigured}
+                  onClick={requestConnectAnotherInstallation}
+                >
+                  {t(($) => $.github.connect_existing)}
+                </Button>
+              </div>
+            ) : null}
           </div>
 
-          <DialogFooter className="m-0 border-t bg-muted/30 px-6 py-4">
+          <DialogFooter className="m-0 flex-row flex-wrap items-center border-t bg-muted/30 px-6 py-4">
             <p className="mr-auto text-caption text-muted-foreground">
               {t(($) => $.repositories.github_selected_count, {
                 count: selectedRepositories.size,
@@ -945,6 +1043,35 @@ export function RepositoriesSection({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={confirmConnectOpen}
+        onOpenChange={(open) => {
+          if (!open) setConfirmConnectOpen(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t(($) => $.repositories.github_connect_discard_title)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(($) => $.repositories.github_connect_discard_description)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t(($) => $.repositories.github_cancel)}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmConnectOpen(false);
+                void connectAnotherInstallation();
+              }}
+            >
+              {t(($) => $.github.connect_existing)}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={pendingRemovalURL !== null}

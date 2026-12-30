@@ -1699,6 +1699,8 @@
     "github_account": "GitHub 账号",
     "github_selected_repositories_notice": "此安装只能访问在 GitHub 上选定的仓库。更新其仓库访问权限以包含更多仓库。",
     "github_update_repository_access": "更新仓库访问权限",
+    "github_connect_discard_title": "连接另一个安装？",
+    "github_connect_discard_description": "已选择的仓库将被丢弃，连接完成后可以重新选择。",
     "github_search_placeholder": "搜索已加载的仓库",
     "github_connected_scope_hint": "此处仅列出已连接到此工作区的 GitHub 账号和组织下的仓库。",
     "github_loading": "正在加载仓库...",

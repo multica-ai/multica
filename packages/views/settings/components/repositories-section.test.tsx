@@ -10,6 +10,7 @@ const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockConnectGitHub = vi.hoisted(() => vi.fn());
 const mockNavReplace = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
+const mockInvalidateQueries = vi.hoisted(() => vi.fn());
 const workspaceRef = vi.hoisted(() => ({
   current: {
     id: "workspace-1",
@@ -73,7 +74,7 @@ vi.mock("@tanstack/react-query", () => ({
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
   }),
-  useQueryClient: () => ({ setQueryData: vi.fn() }),
+  useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: mockInvalidateQueries }),
   queryOptions: <T,>(options: T) => options,
   infiniteQueryOptions: <T,>(options: T) => options,
 }));
@@ -148,6 +149,7 @@ beforeEach(() => {
   repositorySelectionRef.current = "unknown";
   searchParamsRef.current = new URLSearchParams("tab=code");
   connection.connectedInstallationID = "";
+  connection.connectExisting.mockResolvedValue(true);
   mockUpdateWorkspace.mockImplementation(async (_id: string, payload: object) => ({
     ...workspaceRef.current,
     ...payload,
@@ -563,12 +565,125 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    expect(
-      await screen.findByText(/Only repositories from GitHub accounts and organizations connected/i),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Add account or organization" }));
+    const hint = await screen.findByText(/Only repositories from GitHub accounts and organizations connected/i);
+    expect(hint.closest(".overflow-y-auto")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
     expect(connection.connectExisting).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("asks before discarding selected repositories and keeps them on cancel", async () => {
+    const user = userEvent.setup();
+    githubRef.current.installations = [{ id: "install-1", account_login: "alice" }];
+    githubRepositoriesRef.current = [
+      { id: 1, full_name: "alice/api", clone_url: "https://github.com/alice/api.git", html_url: "https://github.com/alice/api", description: null, private: true, archived: false, default_branch: "main" },
+    ];
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /alice\/api/ }));
+    await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
+
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("Your selected repositories will be discarded.");
+    expect(connection.connectExisting).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /alice\/api/ })).toBeChecked();
+    expect(screen.getByRole("heading", { name: "Choose GitHub repositories" })).toBeInTheDocument();
+  });
+
+  it("keeps the picker and selection when connecting another installation fails", async () => {
+    const user = userEvent.setup();
+    connection.connectExisting.mockResolvedValueOnce(false);
+    githubRef.current.installations = [{ id: "install-1", account_login: "alice" }];
+    githubRepositoriesRef.current = [
+      { id: 1, full_name: "alice/api", clone_url: "https://github.com/alice/api.git", html_url: "https://github.com/alice/api", description: null, private: true, archived: false, default_branch: "main" },
+    ];
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /alice\/api/ }));
+    await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Connect existing installation" }));
+
+    await waitFor(() => expect(connection.connectExisting).toHaveBeenCalledOnce());
+    expect(screen.getByRole("heading", { name: "Choose GitHub repositories" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /alice\/api/ })).toBeChecked();
+  });
+
+  it("discards the selection and closes the picker after confirming", async () => {
+    const user = userEvent.setup();
+    githubRef.current.installations = [{ id: "install-1", account_login: "alice" }];
+    githubRepositoriesRef.current = [
+      { id: 1, full_name: "alice/api", clone_url: "https://github.com/alice/api.git", html_url: "https://github.com/alice/api", description: null, private: true, archived: false, default_branch: "main" },
+    ];
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /alice\/api/ }));
+    await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Connect existing installation" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(connection.connectExisting).toHaveBeenCalledOnce();
+  });
+
+  it("disables connecting another installation while saving repositories", async () => {
+    const user = userEvent.setup();
+    let resolveUpdate: (value: unknown) => void = () => {};
+    mockUpdateWorkspace.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUpdate = resolve;
+      }),
+    );
+    githubRef.current.installations = [{ id: "install-1", account_login: "alice" }];
+    githubRepositoriesRef.current = [
+      { id: 1, full_name: "alice/api", clone_url: "https://github.com/alice/api.git", html_url: "https://github.com/alice/api", description: null, private: true, archived: false, default_branch: "main" },
+    ];
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /alice\/api/ }));
+    await user.click(screen.getByRole("button", { name: "Add 1 repository" }));
+    expect(screen.getByRole("button", { name: "Connect existing installation" })).toBeDisabled();
+    resolveUpdate({ ...workspaceRef.current, repos: [{ url: "https://github.com/alice/api.git" }] });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("disables connecting another installation when GitHub connect is not configured", async () => {
+    const user = userEvent.setup();
+    githubRef.current = { ...githubRef.current, configured: false, installations: [{ id: "install-1", account_login: "alice" }] };
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    expect(await screen.findByRole("button", { name: "Connect existing installation" })).toBeDisabled();
+  });
+
+  it("invalidates the installation's repositories once when the window returns", async () => {
+    const user = userEvent.setup();
+    githubRef.current.installations = [
+      { id: "org-install", account_login: "acme-org", account_type: "Organization", installation_id: 4242 },
+    ];
+    repositorySelectionRef.current = "selected";
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("button", { name: /Update repository access/ }));
+    expect(mockInvalidateQueries).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    expect(mockInvalidateQueries).toHaveBeenCalledTimes(1);
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["github", "workspace-1", "installations", "org-install", "repositories"],
+    });
   });
 });
 

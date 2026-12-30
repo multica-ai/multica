@@ -14,7 +14,7 @@ export function useConnectGitHub(wsId: string) {
     state.connection?.workspaceID === wsId ? state.connection.installationID : "",
   );
 
-  const connectWithMode = async (mode?: "existing" | "install") => {
+  const connectWithMode = async (mode?: "existing" | "install"): Promise<boolean> => {
     setConnecting(true);
     try {
       const response = await api.getGitHubConnectURL(wsId, {
@@ -23,15 +23,17 @@ export function useConnectGitHub(wsId: string) {
       });
       if (!response.configured || !response.url) {
         toast.error(t(($) => $.github.toast_not_configured));
-        return;
+        return false;
       }
       if (isDesktopShell()) {
         useGitHubConnectionStore.getState().begin(wsId, response.connection_id);
       }
       openExternal(response.url, { webTarget: "same-tab" });
+      return true;
     } catch (error) {
       useGitHubConnectionStore.getState().reset(wsId);
       toast.error(error instanceof Error ? error.message : t(($) => $.github.toast_open_failed));
+      return false;
     } finally {
       setConnecting(false);
     }

@@ -1711,6 +1711,8 @@
     "github_account": "GitHub account",
     "github_selected_repositories_notice": "This installation only has access to repositories selected on GitHub. Update its repository access to include more.",
     "github_update_repository_access": "Update repository access",
+    "github_connect_discard_title": "Connect another installation?",
+    "github_connect_discard_description": "Your selected repositories will be discarded. You can select them again after connecting.",
     "github_search_placeholder": "Search loaded repositories",
     "github_connected_scope_hint": "Only repositories from GitHub accounts and organizations connected to this workspace are listed.",
     "github_loading": "Loading repositories...",

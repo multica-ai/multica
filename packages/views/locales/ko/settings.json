@@ -1535,6 +1535,8 @@
     "github_account": "GitHub 계정",
     "github_selected_repositories_notice": "이 설치에는 GitHub에서 선택한 저장소에만 접근할 수 있습니다. 더 많은 저장소를 포함하려면 저장소 접근 권한을 업데이트하세요.",
     "github_update_repository_access": "저장소 접근 권한 업데이트",
+    "github_connect_discard_title": "다른 설치를 연결하시겠습니까?",
+    "github_connect_discard_description": "선택한 저장소가 삭제됩니다. 연결 후 다시 선택할 수 있습니다.",
     "github_search_placeholder": "불러온 저장소 검색",
     "github_connected_scope_hint": "이 작업 공간에 연결된 GitHub 계정 및 조직의 저장소만 표시됩니다.",
     "github_loading": "저장소 불러오는 중…",

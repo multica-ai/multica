@@ -1699,6 +1699,8 @@
     "github_account": "GitHub アカウント",
     "github_selected_repositories_notice": "このインストールは GitHub で選択されたリポジトリにのみアクセスできます。より多くのリポジトリを含めるには、リポジトリのアクセス権を更新してください。",
     "github_update_repository_access": "リポジトリのアクセス権を更新",
+    "github_connect_discard_title": "別のインストールを接続しますか？",
+    "github_connect_discard_description": "選択したリポジトリは破棄されます。接続後に再度選択できます。",
     "github_search_placeholder": "読み込み済みのリポジトリを検索",
     "github_connected_scope_hint": "このワークスペースに接続されている GitHub アカウントと組織のリポジトリのみが表示されます。",
     "github_loading": "リポジトリを読み込み中…",

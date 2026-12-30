@@ -1711,6 +1711,8 @@
     "github_account": "Cuenta de GitHub",
     "github_selected_repositories_notice": "Esta instalación solo tiene acceso a los repositorios seleccionados en GitHub. Actualiza su acceso a repositorios para incluir más.",
     "github_update_repository_access": "Actualizar acceso a repositorios",
+    "github_connect_discard_title": "¿Conectar otra instalación?",
+    "github_connect_discard_description": "Se descartarán los repositorios seleccionados. Puedes volver a seleccionarlos después de conectar.",
     "github_search_placeholder": "Buscar en los repositorios cargados",
     "github_connected_scope_hint": "Solo se muestran los repositorios de las cuentas y organizaciones de GitHub conectadas a este espacio de trabajo.",
     "github_loading": "Cargando repositorios…",

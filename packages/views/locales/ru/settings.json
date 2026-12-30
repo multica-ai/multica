@@ -1735,6 +1735,8 @@
     "github_account": "Аккаунт GitHub",
     "github_selected_repositories_notice": "Эта установка имеет доступ только к репозиториям, выбранным на GitHub. Обновите доступ к репозиториям, чтобы добавить другие.",
     "github_update_repository_access": "Обновить доступ к репозиториям",
+    "github_connect_discard_title": "Подключить другую установку?",
+    "github_connect_discard_description": "Выбранные репозитории будут потеряны. После подключения их можно выбрать снова.",
     "github_search_placeholder": "Поиск среди загруженных репозиториев",
     "github_connected_scope_hint": "Показаны только репозитории подключённых к этому рабочему пространству аккаунтов и организаций GitHub.",
     "github_loading": "Загрузка репозиториев…",
