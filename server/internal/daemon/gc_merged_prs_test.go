@@ -153,6 +153,87 @@ func TestInspectCheckoutGitState_NetZeroLocalCommitsAreUnpushed(t *testing.T) {
 	assertCheckoutState(t, checkout, merged, checkoutStateUnpushed)
 }
 
+// A commit on main that looks like the local one is not proof that the local
+// one was pushed: Git's patch comparison ignores whitespace, for example.
+func TestInspectCheckoutGitState_SimilarCommitOnMainIsNotProof(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		isolated, side bool
+	}{
+		{name: "linked current branch"},
+		{name: "isolated current branch", isolated: true},
+		{name: "isolated other branch", isolated: true, side: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			remoteDir, barePath, cache, checkout := newSquashTestCheckout(t, "ws-similar", false, tc.isolated)
+			taskBranch := strings.TrimSpace(runGitOutputForGC(t, checkout, "symbolic-ref", "--short", "HEAD"))
+			if tc.side {
+				runGitForGC(t, checkout, "checkout", "-b", "side")
+			}
+			commitFileForGC(t, checkout, "app.py", "print(\"a b\")\n", "local only")
+			commitFileForGC(t, remoteDir, "app.py", "print(\"ab\")\n", "independent commit")
+			if err := cache.Fetch(barePath); err != nil {
+				t.Fatalf("cache.Fetch: %v", err)
+			}
+			if tc.isolated {
+				runGitForGC(t, checkout, "fetch", "origin")
+			}
+			if out := runGitOutputForGC(t, checkout, "cherry", "origin/main", "HEAD"); !strings.HasPrefix(out, "- ") {
+				t.Fatalf("git cherry = %q, want the fixture to match", out)
+			}
+			if tc.side {
+				runGitForGC(t, checkout, "checkout", taskBranch)
+			}
+			assertCheckoutState(t, checkout, nil, checkoutStateUnpushed)
+		})
+	}
+}
+
+// Files left in worktree/ without Git metadata cannot be shown to be delivered,
+// so they stay until they expire. An empty directory holds nothing.
+func TestGC_WorktreeWithoutGitMetadata(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		file        bool
+		idle        time.Duration
+		wantRemoved bool
+	}{
+		{name: "files over quota", file: true, idle: time.Hour},
+		{name: "files expired", file: true, idle: 48 * time.Hour, wantRemoved: true},
+		{name: "empty over quota", idle: time.Hour, wantRemoved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := newGCTestDaemon(t, gcParentServer(map[string]any{
+				"id": "issue1", "found": true, "status": "done", "category": "done", "updated_at": time.Now().Add(-tc.idle),
+			}, nil))
+			d.cfg.GCTTL = DefaultGCTTL
+			d.cfg.GCArtifactTTL = 0
+			taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+				Kind: execenv.GCKindIssue, WorkspaceID: "ws1", IssueID: "issue1", TaskID: "task1", CompletedAt: time.Now().Add(-tc.idle),
+			})
+			worktree := filepath.Join(taskDir, execenv.LocalWorktreeDirName)
+			if err := os.MkdirAll(worktree, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(taskDir, "logs", "run.log"), 16)
+			if tc.file {
+				writeFile(t, filepath.Join(worktree, "work.txt"), 16)
+			}
+			if _, _, safe := classifyTaskStorageSafety(context.Background(), taskDir, nil); safe == tc.file {
+				t.Fatalf("storage report safe = %v, want %v", safe, !tc.file)
+			}
+			d.RunManualGC(context.Background(), ManualGCOptions{HasMaxBytes: true, MaxBytes: 1})
+			if _, err := os.Stat(worktree); (err != nil) != tc.wantRemoved {
+				t.Fatalf("worktree removed = %v, want %v", err != nil, tc.wantRemoved)
+			}
+		})
+	}
+}
+
 // Most reported commits were never in this cache. Looking for them must not
 // make a partial clone (the default) fetch them, which the remote here would
 // allow.
@@ -168,7 +249,7 @@ func TestInspectCheckoutGitState_MergedPRLookupNeverFetches(t *testing.T) {
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("cache.Fetch: %v", err)
 	}
-	if !isCheckoutPartialClone(context.Background(), checkout) {
+	if !strings.Contains(runGitOutputForGC(t, checkout, "config", "--get-regexp", `^remote\..*\.promisor$`), "true") {
 		t.Fatal("expected partial clone")
 	}
 	commitFileForGC(t, remoteDir, "other.txt", "other\n", "another PR, never fetched")
@@ -415,5 +496,27 @@ func TestMergedPRHeadsFor(t *testing.T) {
 				t.Fatalf("server asked %d times, want 1", got)
 			}
 		})
+	}
+}
+
+// Once an answer is too old to reuse, a failed refresh must not bring it back.
+func TestMergedPRHeadsFor_FailedRefreshDropsOldAnswer(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", nil)
+	d.mergedPRHeads.byWorkspace = map[string]mergedPRHeadsEntry{
+		"ws1": {heads: []string{"old"}, checked: time.Now().Add(-mergedPRHeadsTTL - time.Minute)},
+	}
+	for range 2 {
+		if got := d.mergedPRHeadsFor(taskDir)(context.Background()); got != nil {
+			t.Fatalf("heads = %v, want none", got)
+		}
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("server asked %d times, want 1", got)
 	}
 }

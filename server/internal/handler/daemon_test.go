@@ -4283,7 +4283,7 @@ func TestBatchWorkspaceGCCheck_MergedPRHeads(t *testing.T) {
 		if table == "vcs_pull_request" {
 			cols["connection_id"], cols["provider"] = testWorkspaceID, "gitlab"
 		} else {
-			cols["installation_id"] = 0
+			cols["installation_id"] = 1
 		}
 		for k, v := range overrides {
 			if k == "connection_id" && table != "vcs_pull_request" {
@@ -4323,6 +4323,140 @@ func TestBatchWorkspaceGCCheck_MergedPRHeads(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("merged_pr_heads = %v, want %v", got, want)
+	}
+}
+
+// mergedPRHeadsAs returns which of the given commits BatchWorkspaceGCCheck
+// reports for req's credential.
+func mergedPRHeadsAs(t *testing.T, req *http.Request, among ...string) []string {
+	t.Helper()
+	var resp struct {
+		MergedPRHeads []string `json:"merged_pr_heads"`
+	}
+	testutil.Call(t, testHandler.BatchWorkspaceGCCheck, withURLParam(req, "workspaceId", testWorkspaceID)).Want(http.StatusOK).JSON(&resp)
+	got := []string{}
+	for _, sha := range among {
+		if slices.Contains(resp.MergedPRHeads, sha) {
+			got = append(got, sha)
+		}
+	}
+	return got
+}
+
+// Daemons delete local work on this evidence. A pull request that only a
+// member's daemon reported must not count for another member, not even after
+// that member rewrites or links it.
+func TestBatchWorkspaceGCCheck_MemberReportedPRs(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	other := createPlainMember(t, "merged-heads-other@multica.test")
+	repo := fmt.Sprintf("reported-%d", time.Now().UnixNano())
+	path := "/api/daemon/workspaces/" + testWorkspaceID
+	sync := func(ownerID, sha string, updatedAt time.Time) {
+		t.Helper()
+		req := newLocalPRDaemonRequest("POST", path+"/github/sync-prs", map[string]any{"pull_requests": []map[string]any{{
+			"repo_owner": "acme", "repo_name": repo, "number": 1, "title": "pr", "state": "merged", "head_sha": sha,
+			"created_at": updatedAt.Format(time.RFC3339), "updated_at": updatedAt.Format(time.RFC3339), "merged_at": updatedAt.Format(time.RFC3339),
+		}}}, testWorkspaceID, "daemon-"+ownerID, ownerID)
+		var body struct {
+			Synced int `json:"synced"`
+		}
+		testutil.Call(t, testHandler.SyncDaemonGitHubPRs, withURLParam(req, "workspaceId", testWorkspaceID)).Want(http.StatusOK).JSON(&body)
+		if body.Synced != 1 {
+			t.Fatalf("synced = %d, want 1", body.Synced)
+		}
+	}
+	first, second := strings.Repeat("a1", 20), strings.Repeat("b2", 20)
+	want := func(when, ownerID string, heads ...string) {
+		t.Helper()
+		body := map[string]any{"include_merged_pr_heads": true}
+		got := mergedPRHeadsAs(t, newLocalPRDaemonRequest("POST", path+"/gc-check", body, testWorkspaceID, "daemon-x", ownerID), first, second)
+		if !slices.Equal(got, append([]string{}, heads...)) {
+			t.Fatalf("%s: heads for owner %q = %v, want %v", when, ownerID, got, heads)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	sync(testUserID, first, now.Add(-time.Hour))
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
+	})
+	want("reported by the owner", testUserID, first)
+	want("reported by the owner", other)
+	want("reported by the owner", "")
+
+	sync(other, second, now)
+	want("rewritten by another member", testUserID)
+	want("rewritten by another member", other, second)
+
+	var prID string
+	dbfx.QueryRow(t, `SELECT id FROM github_pull_request WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo).Scan(&prID)
+	issueID := dbfx.Issue(t, "links another member's pull request")
+	dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{
+		"issue_id": issueID, "pull_request_id": prID, "linked_by_type": "member", "linked_by_id": testUserID,
+	}, "pull_request_id = $1", prID)
+	want("linked by the other member", testUserID)
+
+	// A row from before the reporter was recorded proves nothing.
+	if _, err := testPool.Exec(context.Background(), `UPDATE github_pull_request SET local_reporter_id = NULL WHERE id = $1`, prID); err != nil {
+		t.Fatal(err)
+	}
+	want("unknown reporter", other)
+}
+
+// A member's own credential learns nothing about pull requests that belong only
+// to private projects the member cannot see. A daemon token sees them all: a
+// shared runtime holds the checkouts of such projects.
+func TestBatchWorkspaceGCCheck_MergedPRHeadsHidePrivateProjects(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	now := time.Now()
+	number := 0
+	insert := func(table, linkTable string, issues ...string) string {
+		t.Helper()
+		number++
+		sha := fmt.Sprintf("%032x%08x", now.UnixNano(), number)
+		cols := testutil.Cols{
+			"workspace_id": testWorkspaceID, "repo_owner": "acme", "repo_name": f.marker, "pr_number": number,
+			"title": "pr", "state": "merged", "html_url": "https://git.test/pr", "head_sha": sha,
+			"pr_created_at": now, "pr_updated_at": now, "merged_at": now,
+		}
+		if table == "vcs_pull_request" {
+			cols["connection_id"], cols["provider"] = testWorkspaceID, "gitlab"
+		} else {
+			cols["installation_id"] = 1
+		}
+		prID := dbfx.Insert(t, table, cols)
+		for _, issueID := range issues {
+			dbfx.InsertNoID(t, linkTable, testutil.Cols{"issue_id": issueID, "pull_request_id": prID},
+				"pull_request_id = $1 AND issue_id = $2", prID, issueID)
+		}
+		return sha
+	}
+	var all, visible []string
+	for _, tables := range [][2]string{{"github_pull_request", "issue_pull_request"}, {"vcs_pull_request", "issue_vcs_pull_request"}} {
+		secret := insert(tables[0], tables[1], f.secretIssue)
+		public := insert(tables[0], tables[1], f.publicIssue)
+		both := insert(tables[0], tables[1], f.secretIssue, f.publicIssue)
+		unlinked := insert(tables[0], tables[1])
+		all = append(all, secret, public, both, unlinked)
+		visible = append(visible, public, both, unlinked)
+	}
+	path := "/api/daemon/workspaces/" + testWorkspaceID + "/gc-check"
+	body := map[string]any{"include_merged_pr_heads": true}
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+		want []string
+	}{
+		{"project member", asUser(newRequest("POST", path, body), f.insider), all},
+		{"member outside the project", asUser(newRequest("POST", path, body), f.outsider), visible},
+		{"admin outside the project", asUser(newRequest("POST", path, body), f.outsideAdmin), visible},
+		{"daemon token of a member outside the project", newLocalPRDaemonRequest("POST", path, body, testWorkspaceID, "daemon-x", f.outsider), all},
+	} {
+		if got := mergedPRHeadsAs(t, tc.req, all...); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: heads = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

@@ -7,8 +7,8 @@ import (
 )
 
 // mergedPRHeadsTTL is how long one answer about a workspace's merged pull
-// requests is reused. A merged pull request stays merged, so an older answer
-// can only delay an early cleanup, never cause a wrong one.
+// requests is reused. After that only a new answer counts: checkouts are
+// deleted on this evidence, and the server may no longer vouch for it.
 const mergedPRHeadsTTL = 30 * time.Minute
 
 // mergedPRHeadsCache shares one lookup per workspace between a GC cycle, its
@@ -40,17 +40,15 @@ func (d *Daemon) mergedPRHeadsFor(taskDir string) mergedPRHeads {
 		}
 		heads, err := d.client.GetMergedPRHeads(ctx, owner.WorkspaceID)
 		if ctx.Err() != nil {
-			return entry.heads
+			return nil
 		}
 		if err != nil {
-			// Keep what is already known and wait out the TTL before asking
-			// again, so an unreachable server costs one request and not one
-			// per checkout.
+			// Remember the failure as "none known" for the TTL, so an
+			// unreachable server costs one request and not one per checkout.
 			d.logger.Warn("gc: merged pull request lookup failed", "workspace", owner.WorkspaceID, "error", err)
-		} else {
-			entry.heads = heads
+			heads = nil
 		}
-		entry.checked = time.Now()
+		entry = mergedPRHeadsEntry{heads: heads, checked: time.Now()}
 		if cache.byWorkspace == nil {
 			cache.byWorkspace = make(map[string]mergedPRHeadsEntry)
 		}

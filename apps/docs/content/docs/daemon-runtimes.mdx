@@ -230,7 +230,7 @@ Each run gets a directory under the workspaces root (default `~/multica_workspac
 Whatever started the run, its code is removed in one of two ways:
 
 - **Expiry**: once the retention time in the table passes, the whole directory is removed, **including uncommitted changes and commits that were never pushed**. Push your commits and copy any other files you need out of the directory before then.
-- **Early cleanup**: before that time, or to free disk space, the daemon removes a checkout only when it has no uncommitted changes and every commit was pushed. A commit counts as pushed when it is on a branch that still exists on the remote, or when it is part of a pull request merged in the last 90 days that is recorded in the workspace. This also covers squash merges and deleted branches. Nested repositories and initialized submodules are checked too. If the daemon cannot confirm all of this, the code stays until it expires.
+- **Early cleanup**: before that time, or to free disk space, the daemon removes a checkout only when it has no uncommitted changes and every commit was pushed. A commit counts as pushed when it is on a branch that still exists on the remote, or when it is part of a pull request merged in the last 90 days that Multica knows from a connected Git integration or from your own local `gh`. This also covers squash merges and deleted branches. Nested repositories and initialized submodules are checked too. If the daemon cannot confirm all of this, the code stays until it expires.
 
 The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
 

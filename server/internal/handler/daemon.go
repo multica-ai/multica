@@ -8345,7 +8345,7 @@ type batchGCCheckItem struct {
 // installed daemons call this on a timer.
 //
 // On request it also returns merged_pr_heads: the last commit of each pull
-// request recently merged in the workspace. The daemon matches them against
+// request recently merged in the workspace that the caller may see and rely on. The daemon matches them against
 // its own checkouts, whatever kind of run made them, to tell pushed and merged
 // work from work that exists only on that machine.
 func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
@@ -8435,10 +8435,18 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
 	}
 	if req.IncludeMergedPRHeads {
+		hidden, ok := h.daemonHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		// Invalid (no owner) matches no member-reported row.
+		callerID, _ := util.ParseUUID(authenticatedDaemonOwnerID(r))
 		heads, err := h.Queries.ListMergedPullRequestHeads(ctx, db.ListMergedPullRequestHeadsParams{
-			WorkspaceID: workspaceUUID,
-			MergedSince: pgtype.Timestamptz{Time: time.Now().Add(-mergedPRHeadsWindow), Valid: true},
-			MaxHeads:    maxMergedPRHeads,
+			WorkspaceID:      workspaceUUID,
+			CallerID:         callerID,
+			HiddenProjectIds: hidden.Param(),
+			MergedSince:      pgtype.Timestamptz{Time: time.Now().Add(-mergedPRHeadsWindow), Valid: true},
+			MaxHeads:         maxMergedPRHeads,
 		})
 		if err != nil {
 			slog.Warn("list merged pull request heads failed", "workspace_id", workspaceID, "error", err)

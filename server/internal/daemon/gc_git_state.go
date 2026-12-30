@@ -144,7 +144,8 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool, merged
 		if info, err := os.Lstat(wtPath); err == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
 			if _, err := os.Lstat(filepath.Join(wtPath, ".git")); err == nil {
 				r.others = append(r.others, workdirCheckoutInfo{Path: wtPath, State: inspectCheckoutGitState(ctx, wtPath, merged)})
-			} else if !errors.Is(err, os.ErrNotExist) {
+			} else if entries, err := os.ReadDir(wtPath); err != nil || len(entries) > 0 {
+				// Files without Git metadata cannot be shown to be delivered.
 				r.incomplete = true
 			}
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -393,8 +394,8 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	if isIsolated {
 		// An isolated checkout owns its own refs/heads/* namespace. Refuse to
 		// treat the checkout as clean/reclaimable if another local branch holds
-		// unpushed commits that are not already merged into baseRef.
-		if !isolatedOtherBranchesSafe(ctx, repoDir, branch, baseRef, merged) {
+		// commits that were never pushed.
+		if !isolatedOtherBranchesSafe(ctx, repoDir, branch, merged) {
 			return checkoutStateUnpushed
 		}
 	}
@@ -415,8 +416,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnchanged
 	}
 
-	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") ||
-		commitsInMergedPRs(ctx, repoDir, "HEAD", merged, baseRef) {
+	if commitsInMergedPRs(ctx, repoDir, "HEAD", merged, baseRef) {
 		return checkoutStateMerged
 	}
 
@@ -478,7 +478,7 @@ func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
 	return ""
 }
 
-func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, baseRef string, merged mergedPRHeads) bool {
+func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch string, merged mergedPRHeads) bool {
 	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 	if err != nil {
 		return false
@@ -497,8 +497,7 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 		if err != nil {
 			return false
 		}
-		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) &&
-			!commitsInMergedPRs(ctx, repoDir, ref, merged, "--remotes=origin") {
+		if n > 0 && !commitsInMergedPRs(ctx, repoDir, ref, merged, "--remotes=origin") {
 			return false
 		}
 	}
@@ -545,54 +544,6 @@ func checkoutHadLocalCommits(ctx context.Context, repoDir, branch, baseRef, head
 		}
 	}
 	return false
-}
-
-// isCheckoutPartialClone reports whether repoDir (or its shared bare cache) is
-// configured with any promisor remote. Any lookup error fails closed (returns
-// true) so callers skip commands that could trigger an unlocked lazy fetch.
-func isCheckoutPartialClone(ctx context.Context, repoDir string) bool {
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "config", "--get-regexp", `^remote\..*\.promisor$`)
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return false
-		}
-		return true
-	}
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.EqualFold(fields[len(fields)-1], "true") {
-			return true
-		}
-	}
-	return false
-}
-
-// allCommitsPatchMerged reports whether every commit in baseRef..targetRef has
-// an equivalent patch already present on baseRef (e.g. single-commit squash or
-// cherry-pick merge). Skipped for partial clones because `git cherry` computes
-// patch-ids by lazily fetching missing blobs from the promisor remote without
-// holding the bare repo lock (and would violate --dry-run read-only semantics).
-func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef string) bool {
-	if isCheckoutPartialClone(ctx, repoDir) {
-		return false
-	}
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "cherry", baseRef, targetRef)
-	if err != nil || strings.TrimSpace(out) == "" {
-		return false
-	}
-	seen := 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if !strings.HasPrefix(line, "- ") {
-			return false
-		}
-		seen++
-	}
-	return seen > 0
 }
 
 // mergedPRHeads returns the last commits of the workspace's merged pull
