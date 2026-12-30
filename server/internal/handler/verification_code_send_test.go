@@ -125,18 +125,25 @@ func (c codeRequest) letTimePass(t *testing.T, d time.Duration) {
 	dbfx.Exec(t, `DELETE FROM verification_code WHERE email = $1 AND purpose = $2`, c.email, c.purpose)
 }
 
-func wantRetryAfter(t *testing.T, resp *testutil.Response, atMost time.Duration) time.Duration {
+// wantRetryAfter checks that the request was refused for at most interval, and
+// that an interval longer than the usual one was not mistaken for it.
+func wantRetryAfter(t *testing.T, resp *testutil.Response, interval time.Duration) {
 	t.Helper()
+	// The database sets when the next code is due and the server works out the
+	// wait, so their clocks may differ a little.
+	const clockTolerance = 5 * time.Second
 	resp.Want(http.StatusTooManyRequests)
 	seconds, err := strconv.Atoi(resp.Header().Get("Retry-After"))
 	if err != nil {
 		t.Fatalf("Retry-After = %q: %v", resp.Header().Get("Retry-After"), err)
 	}
 	wait := time.Duration(seconds) * time.Second
-	if wait <= 0 || wait > atMost {
-		t.Fatalf("Retry-After = %s, want at most %s", wait, atMost)
+	if wait <= 0 || wait > interval+clockTolerance {
+		t.Fatalf("Retry-After = %s, want at most %s", wait, interval)
 	}
-	return wait
+	if interval > verificationCodeSendInterval && wait <= verificationCodeSendInterval+clockTolerance {
+		t.Fatalf("Retry-After = %s, want about %s", wait, interval)
+	}
 }
 
 func TestCodeRequestSendsOneCodePerInterval(t *testing.T) {
@@ -174,7 +181,7 @@ func TestCodeRequestSendsOneCodePerInterval(t *testing.T) {
 func TestCodeRequestInterval(t *testing.T) {
 	forEachCodeRequest(t, func(t *testing.T, req codeRequest) {
 		req.send().Want(http.StatusOK)
-		wantRetryAfter(t, req.send(), verificationCodeSendInterval+time.Second)
+		wantRetryAfter(t, req.send(), verificationCodeSendInterval)
 		req.letTimePass(t, verificationCodeSendInterval)
 		req.send().Want(http.StatusOK)
 		if n := req.emails(); n != 2 {
@@ -199,9 +206,7 @@ func TestCodeRequestDailyLimit(t *testing.T) {
 		if n := req.storedCodes(t); n != 0 {
 			t.Fatalf("codes stored = %d, want 0", n)
 		}
-		if wait := wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval); wait <= verificationCodeSendInterval {
-			t.Fatalf("Retry-After over the daily limit = %s", wait)
-		}
+		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
 		req.letTimePass(t, verificationCodeSlowSendInterval)
 		req.send().Want(http.StatusOK)
 		req.letTimePass(t, verificationCodeSendInterval)
@@ -245,8 +250,8 @@ func TestTaggedAddressesShareTheLimit(t *testing.T) {
 	}
 	one := newLoginCodeRequest(t, name+"+one@example.test")
 	one.send().Want(http.StatusOK)
-	wantRetryAfter(t, newLoginCodeRequest(t, name+"+two@example.test").send(), verificationCodeSendInterval+time.Second)
-	wantRetryAfter(t, newLoginCodeRequest(t, name+"@example.test").send(), verificationCodeSendInterval+time.Second)
+	wantRetryAfter(t, newLoginCodeRequest(t, name+"+two@example.test").send(), verificationCodeSendInterval)
+	wantRetryAfter(t, newLoginCodeRequest(t, name+"@example.test").send(), verificationCodeSendInterval)
 
 	// The code itself still belongs to the exact address, and using it lets the
 	// next address ask for one.
