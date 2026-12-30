@@ -159,7 +159,7 @@ func (h *Handler) ListVCSConnections(w http.ResponseWriter, r *http.Request) {
 // ListVCSConnectionRepositories uses the connection's token, so the router
 // restricts this to human workspace owners and admins, like GitHub discovery.
 func (h *Handler) ListVCSConnectionRepositories(w http.ResponseWriter, r *http.Request) {
-	if !h.isVCSAvailable() {
+	if !h.isVCSAvailable(r.Context()) {
 		writeError(w, http.StatusNotFound, "vcs integration is not available on this deployment")
 		return
 	}
