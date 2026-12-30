@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "併發",
+    "minimal_brief_label": "精簡執行說明",
+    "minimal_brief_desc": "處理任務時，執行說明只保留一句使用 Multica CLI 的說明、AI 代理的指令和儲存庫清單，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "建立時間",
     "avatar_label": "頭像",

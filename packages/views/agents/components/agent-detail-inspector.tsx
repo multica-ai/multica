@@ -12,13 +12,16 @@ import {
   AGENT_MAX_CONCURRENT_TASKS_MAX,
   AGENT_MAX_CONCURRENT_TASKS_MIN,
   agentDescriptionLength,
+  hasMinimalRuntimeBrief,
   isAgentDescriptionWithinLimit,
+  withMinimalRuntimeBrief,
 } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
@@ -457,6 +460,26 @@ export function AgentDetailInspector({
                   onSave={(next) => update({ max_concurrent_tasks: next })}
                 />
               </SettingsRow>
+              {qoderRuntime ? null : (
+                <SettingsRow
+                  label={t(($) => $.inspector.minimal_brief_label)}
+                  description={t(($) => $.inspector.minimal_brief_desc)}
+                >
+                  <Switch
+                    checked={hasMinimalRuntimeBrief(agent.runtime_config)}
+                    disabled={!canEdit}
+                    aria-label={t(($) => $.inspector.minimal_brief_label)}
+                    onCheckedChange={(checked) =>
+                      update({
+                        runtime_config: withMinimalRuntimeBrief(
+                          agent.runtime_config,
+                          checked,
+                        ),
+                      })
+                    }
+                  />
+                </SettingsRow>
+              )}
             </SettingsCard>
           </SettingsSection>
 

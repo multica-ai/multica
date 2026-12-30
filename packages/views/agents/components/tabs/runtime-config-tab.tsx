@@ -7,9 +7,11 @@ import {
   OPENCLAW_GATEWAY_TOKEN_MASK,
   type OpenclawRoutingMode,
   type OpenclawRuntimeConfig,
+  hasMinimalRuntimeBrief,
   openclawRuntimeConfigEquals,
   parseOpenclawRuntimeConfig,
   serializeOpenclawRuntimeConfig,
+  withMinimalRuntimeBrief,
 } from "@multica/core/agents";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
@@ -129,7 +131,13 @@ export function RuntimeConfigTab({
     setSaving(true);
     try {
       await onSave({
-        runtime_config: serializeOpenclawRuntimeConfig(currentCfg),
+        // The save replaces the whole runtime_config and this form owns only
+        // the routing keys, so the runtime brief choice made on General is
+        // carried over.
+        runtime_config: withMinimalRuntimeBrief(
+          serializeOpenclawRuntimeConfig(currentCfg),
+          hasMinimalRuntimeBrief(agent.runtime_config),
+        ),
       });
       toast.success(t(($) => $.tab_body.runtime_config.saved_toast));
     } catch (err) {

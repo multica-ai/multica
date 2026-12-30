@@ -169,6 +169,8 @@
     "prop_thinking": "Réflexion",
     "prop_speed": "Vitesse",
     "prop_concurrency": "Parallélisme",
+    "minimal_brief_label": "Instructions d'exécution minimales",
+    "minimal_brief_desc": "Pour les exécutions sur des tâches, réduit les instructions d'exécution à une ligne sur la CLI Multica, aux instructions de l'agent et à la liste des dépôts. Les consignes de workflow de Multica sont omises.",
     "prop_owner": "Propriétaire",
     "prop_created": "Création",
     "avatar_label": "Avatar",
