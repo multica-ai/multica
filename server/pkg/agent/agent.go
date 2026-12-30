@@ -209,6 +209,11 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// ExpectTextReply marks a run whose reader is a person waiting for a
+	// visible reply, such as a direct chat turn; other runs may end silent.
+	// With EnableTaskSupplement the antigravity backend uses it to ask agy for
+	// one more reply when a turn ends on whitespace-only output.
+	ExpectTextReply bool
 	// TraecliHookCommand is the argv of the hook that keeps TRAE subagents in
 	// the foreground (the daemon's own binary followed by
 	// TraecliHookHelperArg). Empty disables them; other providers ignore it.
@@ -286,6 +291,11 @@ func runContext(ctx context.Context, timeout time.Duration) (context.Context, co
 	}
 	return context.WithCancel(ctx)
 }
+
+// ErrSupplementTurnMissed means the adapter can prove the turn finished
+// without consuming the input. A missing acknowledgement is not proof:
+// the server may schedule another run on the strength of this error.
+var ErrSupplementTurnMissed = errors.New("turn finished without consuming the message")
 
 // ErrSupplementTurnEnded is returned (wrapped) by a Session.Supplement whose
 // target turn finished before the provider accepted the message. The daemon

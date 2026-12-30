@@ -67,22 +67,31 @@ func TestCollabListenersRevalidateOnRevocation(t *testing.T) {
 	}
 }
 
-// A deleted account's live editors are closed in every workspace it belonged
-// to as soon as the deletion commits.
+// A deleted or suspended account's live editors are closed in every workspace
+// it belongs to as soon as the change commits.
 func TestCollabListenersRevalidateDeletedAccountEverywhere(t *testing.T) {
+	testCollabListenersCloseAccountEverywhere(t, protocol.EventAccountDeleted)
+}
+
+func TestCollabListenersRevalidateSuspendedAccountEverywhere(t *testing.T) {
+	testCollabListenersCloseAccountEverywhere(t, protocol.EventAccountSuspended)
+}
+
+func testCollabListenersCloseAccountEverywhere(t *testing.T, eventType string) {
+	t.Helper()
 	bus := events.New()
 	got := make(fakeRevalidator, 8)
 	registerCollabListeners(bus, got)
 	bus.Publish(events.Event{
-		Type: protocol.EventAccountDeleted, ActorType: "member", ActorID: "u-deleted",
-		Payload: map[string]any{"user_id": "u-deleted", "workspace_ids": []string{"ws-a", "ws-b"}},
+		Type: eventType, ActorType: "member", ActorID: "u-ended",
+		Payload: map[string]any{"user_id": "u-ended", "workspace_ids": []string{"ws-a", "ws-b"}},
 	})
 	seen := map[string]bool{}
 	for range 2 {
 		select {
 		case req := <-got:
-			if req.Actor == nil || req.Actor.ID != "u-deleted" || req.NotBefore == 0 || !req.Close {
-				t.Fatalf("revalidation = %+v, want the deleted account's connections closed and tickets refused", req)
+			if req.Actor == nil || req.Actor.ID != "u-ended" || req.NotBefore == 0 || !req.Close {
+				t.Fatalf("revalidation = %+v, want the account's connections closed and tickets refused", req)
 			}
 			seen[req.WorkspaceID] = true
 		case <-time.After(2 * time.Second):

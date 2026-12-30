@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -16,17 +15,22 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// expiresInMaxHours is the largest hour count that can be multiplied by
-// time.Hour without overflowing a signed 64-bit time.Duration. Rejecting
-// anything above it prevents expires_in from wrapping to a negative duration
-// (which would make a freshly created link instantly expired).
-const expiresInMaxHours = math.MaxInt64 / int64(time.Hour)
+// A share link lets in anyone who holds it, so every new one ends on its own:
+// a request that leaves a limit out gets the default, and none can go past the
+// maximum. Migration 1069 applies the same values to existing links.
+const (
+	shareLinkDefaultHours = 7 * 24
+	shareLinkMaxHours     = 30 * 24
+	shareLinkDefaultUses  = 100
+	shareLinkMaxUses      = 1000
+)
 
 // ShareLinkResponse is the JSON shape returned for a workspace share link.
 type ShareLinkResponse struct {
@@ -47,8 +51,8 @@ type ShareLinkResponse struct {
 
 type CreateShareLinkRequest struct {
 	Role      string `json:"role"`
-	ExpiresIn *int   `json:"expires_in,omitempty"` // hours from now
-	MaxUses   *int   `json:"max_uses,omitempty"`
+	ExpiresIn *int   `json:"expires_in,omitempty"` // hours from now; default shareLinkDefaultHours
+	MaxUses   *int   `json:"max_uses,omitempty"`   // default shareLinkDefaultUses
 }
 
 type JoinByShareLinkRequest struct {
@@ -89,27 +93,21 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Validate expiry and usage bounds instead of silently treating bad input
-	// as "no limit": zero/negative and overflow-range values are rejected
-	// outright. max_uses is stored as int32, and expires_in is multiplied by
-	// time.Hour into a time.Duration, so both need an explicit upper bound to
-	// avoid wrapping or overflow before conversion.
-	var expiresAt pgtype.Timestamptz
+	expiresIn := shareLinkDefaultHours
 	if req.ExpiresIn != nil {
-		if *req.ExpiresIn <= 0 || int64(*req.ExpiresIn) > expiresInMaxHours {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("expires_in must be between 1 and %d hours", expiresInMaxHours))
-			return
-		}
-		expiresAt = pgtype.Timestamptz{Time: time.Now().Add(time.Duration(*req.ExpiresIn) * time.Hour), Valid: true}
+		expiresIn = *req.ExpiresIn
 	}
-
-	var maxUses pgtype.Int4
+	if expiresIn <= 0 || expiresIn > shareLinkMaxHours {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("expires_in must be between 1 and %d hours", shareLinkMaxHours))
+		return
+	}
+	maxUses := shareLinkDefaultUses
 	if req.MaxUses != nil {
-		if *req.MaxUses <= 0 || *req.MaxUses > math.MaxInt32 {
-			writeError(w, http.StatusBadRequest, "max_uses must be between 1 and 2147483647")
-			return
-		}
-		maxUses = pgtype.Int4{Int32: int32(*req.MaxUses), Valid: true}
+		maxUses = *req.MaxUses
+	}
+	if maxUses <= 0 || maxUses > shareLinkMaxUses {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("max_uses must be between 1 and %d", shareLinkMaxUses))
+		return
 	}
 
 	// Rotating to a new link and deactivating the previous one must be atomic:
@@ -126,6 +124,19 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
+	// Removing a member deactivates the workspace's links after taking the
+	// member's row (revokeMember). Holding that row here means a request still
+	// in flight when its author is removed either commits first and has its
+	// link deactivated, or creates none.
+	if _, err := lockMemberRole(r.Context(), qtx, requester.ID, requester.Role); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMemberRoleChanged) {
+			writeError(w, http.StatusForbidden, "insufficient permissions")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create share link")
+		return
+	}
+
 	if err := qtx.DeactivateWorkspaceShareLinks(r.Context(), requester.WorkspaceID); err != nil {
 		slog.Warn("deactivate share links failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to create share link")
@@ -138,14 +149,22 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create share link")
 		return
 	}
+	plainCode, sealedCode, err := h.sealShareLinkCode(requester.WorkspaceID, code)
+	if err != nil {
+		slog.Warn("seal share code failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create share link")
+		return
+	}
 
 	link, err := qtx.CreateShareLink(r.Context(), db.CreateShareLinkParams{
 		WorkspaceID: requester.WorkspaceID,
-		Code:        code,
+		Code:        plainCode,
+		CodeSealed:  sealedCode,
+		CodeHash:    pgtype.Text{String: auth.HashToken(code), Valid: true},
 		CreatedBy:   requester.UserID,
 		Role:        role,
-		ExpiresAt:   expiresAt,
-		MaxUses:     maxUses,
+		ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(time.Duration(expiresIn) * time.Hour), Valid: true},
+		MaxUses:     pgtype.Int4{Int32: int32(maxUses), Valid: true},
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -165,7 +184,7 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("share link created", append(logger.RequestAttrs(r), "share_link_id", uuidToString(link.ID), "workspace_id", workspaceID)...)
 
-	resp := shareLinkToResponse(link)
+	resp := shareLinkToResponse(link, code)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -186,7 +205,12 @@ func (h *Handler) ListShareLinks(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]ShareLinkResponse, len(rows))
 	for i, row := range rows {
-		resp[i] = shareLinkListToResponse(row)
+		code, err := h.shareLinkCode(row)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list share links")
+			return
+		}
+		resp[i] = shareLinkListToResponse(row, code)
 	}
 	if resp == nil {
 		resp = []ShareLinkResponse{}
@@ -245,9 +269,15 @@ func (h *Handler) GetShareLinkInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	row, err := h.Queries.GetShareLinkInfoByCode(r.Context(), code)
-	if err != nil {
+	row, err := h.Queries.GetShareLinkInfoByCode(r.Context(), db.GetShareLinkInfoByCodeParams{
+		CodeHash: auth.HashToken(code), Code: code,
+	})
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load share link")
 		return
 	}
 
@@ -285,9 +315,15 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	linkPreview, err := h.Queries.GetActiveShareLinkByCode(r.Context(), code)
-	if err != nil {
+	linkPreview, err := h.Queries.GetActiveShareLinkByCode(r.Context(), db.GetActiveShareLinkByCodeParams{
+		CodeHash: auth.HashToken(code), Code: code,
+	})
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
 	}
 	if _, memberErr := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
@@ -352,8 +388,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	link, err := qtx.ClaimShareLinkByID(r.Context(), linkPreview.ID)
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
 	}
 
@@ -421,9 +461,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	member, err := qtx.CreateMember(r.Context(), db.CreateMemberParams{
-		WorkspaceID: link.WorkspaceID,
-		UserID:      user.ID,
-		Role:        link.Role,
+		WorkspaceID:  link.WorkspaceID,
+		UserID:       user.ID,
+		Role:         link.Role,
+		JoinSource:   pgtype.Text{String: memberJoinSourceShareLink, Valid: true},
+		JoinSourceID: link.ID,
+		InvitedBy:    link.CreatedBy,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -512,7 +555,7 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func shareLinkToResponse(link db.WorkspaceShareLink) ShareLinkResponse {
+func shareLinkToResponse(link db.WorkspaceShareLink, code string) ShareLinkResponse {
 	var expiresAt *string
 	if link.ExpiresAt.Valid {
 		s := timestampToString(link.ExpiresAt)
@@ -525,7 +568,7 @@ func shareLinkToResponse(link db.WorkspaceShareLink) ShareLinkResponse {
 	return ShareLinkResponse{
 		ID:          uuidToString(link.ID),
 		WorkspaceID: uuidToString(link.WorkspaceID),
-		Code:        link.Code,
+		Code:        code,
 		CreatedBy:   uuidToString(link.CreatedBy),
 		Role:        link.Role,
 		ExpiresAt:   expiresAt,
@@ -536,7 +579,7 @@ func shareLinkToResponse(link db.WorkspaceShareLink) ShareLinkResponse {
 	}
 }
 
-func shareLinkListToResponse(row db.ListShareLinksByWorkspaceRow) ShareLinkResponse {
+func shareLinkListToResponse(row db.ListShareLinksByWorkspaceRow, code string) ShareLinkResponse {
 	var expiresAt *string
 	if row.ExpiresAt.Valid {
 		s := timestampToString(row.ExpiresAt)
@@ -549,7 +592,7 @@ func shareLinkListToResponse(row db.ListShareLinksByWorkspaceRow) ShareLinkRespo
 	return ShareLinkResponse{
 		ID:           uuidToString(row.ID),
 		WorkspaceID:  uuidToString(row.WorkspaceID),
-		Code:         row.Code,
+		Code:         code,
 		CreatedBy:    uuidToString(row.CreatedBy),
 		Role:         row.Role,
 		ExpiresAt:    expiresAt,

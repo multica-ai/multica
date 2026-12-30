@@ -57,11 +57,11 @@ func prepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 			return nil, fmt.Errorf("mark revoked chat for settlement: %w", err)
 		}
 		if task.StartedAt.Valid {
-			messages, err := qtx.ListTaskMessages(ctx, task.ID)
+			hasMessages, err := qtx.HasTaskMessages(ctx, task.ID)
 			if err != nil {
 				return nil, fmt.Errorf("read revoked chat output: %w", err)
 			}
-			if len(messages) == 0 {
+			if !hasMessages {
 				channelIngested, err := qtx.TaskHasChannelIngestedMessages(ctx, chatInputOwnerID(task))
 				if err != nil {
 					return nil, fmt.Errorf("read revoked chat provenance: %w", err)

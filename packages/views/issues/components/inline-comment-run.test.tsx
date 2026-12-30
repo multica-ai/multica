@@ -8,7 +8,9 @@ import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { AgentTask } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
+import { useModalStore } from "@multica/core/modals";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest } from "../../test/session";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
 import type { CommentRun, DeliveredSteer } from "./comment-runs";
 
@@ -37,6 +39,7 @@ const messages: TaskMessagePayload[] = [
   { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Checking navigation." },
   { task_id: id, issue_id: "issue", seq: 2, type: "tool_use", tool: "exec_command", input: { command: "pnpm test" } },
 ];
+beforeEach(() => { signInForTest({ userId: "user-1" }); });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -54,6 +57,19 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("offers to verify a held run to the person it waits for, with no log to open yet", () => {
+    const held = { status: "deferred", started_at: null } as const;
+    const { rerender } = setup(task({ ...held, needs_verification_from: "user-1" }));
+    expect(screen.getByText("Waiting for two-step verification")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /full log/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: [id] } });
+
+    rerender(task({ ...held, needs_verification_from: "user-2" }));
+    expect(screen.getByText("Waiting for Reviewer to verify")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+  });
+
   it("shows a clipped tool name and its summary when the activity step is focused", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     vi.mocked(api.listTaskMessages).mockResolvedValue([
@@ -122,6 +138,18 @@ describe("InlineCommentRun", () => {
     await waitFor(() => expect(preview).toHaveTextContent("Checking the PR changes."));
     fireEvent.click(preview.closest("summary")!, { detail: 0 });
     expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the PR changes. Reviewing migration safety.");
+  });
+
+  it("lists a runtime notice as a step but never as what the agent is doing", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Checking navigation." },
+      { task_id: id, issue_id: "issue", seq: 2, type: "notice", content: "Warning: MCP server docs failed to start." },
+    ]);
+    setup(task());
+    expect(await screen.findByText("Checking navigation.")).toBeInTheDocument();
+    expect(screen.queryByText(/MCP server docs/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    expect((await screen.findByText(/MCP server docs/)).closest("summary")).not.toBeNull();
   });
 
   it("says a tool call's details are hidden instead of opening empty bodies", async () => {

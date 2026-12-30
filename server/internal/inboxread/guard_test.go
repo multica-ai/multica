@@ -7,10 +7,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type testTx struct{ pgx.Tx }
@@ -41,7 +45,7 @@ func eventually(t *testing.T, condition func() bool) {
 }
 
 func TestBoundedExecutionAndQueue(t *testing.T) {
-	g := New(Config{Concurrency: 2})
+	g := New(Config{Concurrency: 2, QueueLimit: 20})
 	starter := &testStarter{}
 	gate := make(chan struct{})
 	defer close(gate)
@@ -70,6 +74,9 @@ func TestBoundedExecutionAndQueue(t *testing.T) {
 			t.Fatalf("queued cancel = %v", err)
 		}
 	}
+	if len(g.queued) != 0 || starter.calls.Load() != 2 {
+		t.Fatalf("canceled queue kept %d places, %d connections", len(g.queued), starter.calls.Load())
+	}
 	// Already executing SQL owns its permits until the database work finishes.
 	if len(g.active) != 2 {
 		t.Fatal("cancellation released active database capacity")
@@ -87,7 +94,7 @@ func TestBoundedExecutionAndQueue(t *testing.T) {
 }
 
 func TestQueueWaitAndPoolAcquireAreBounded(t *testing.T) {
-	g := New(Config{Concurrency: 1})
+	g := New(Config{Concurrency: 1, RequestTimeout: 4 * time.Second, QueueWait: 200 * time.Millisecond})
 	starter := &testStarter{}
 	release, err := g.acquire(context.Background(), "list")
 	if err != nil {
@@ -155,28 +162,35 @@ func TestSummaryCancellationIsolationAndNoCache(t *testing.T) {
 }
 
 func TestSummaryWaitersRemainBoundedAfterCancellation(t *testing.T) {
-	g := New(Config{Concurrency: 1})
+	g := New(Config{Concurrency: 3, QueueLimit: 1})
 	gate := make(chan struct{})
-	var executions atomic.Int32
-	query := func(context.Context) (any, error) { executions.Add(1); <-gate; return nil, nil }
-	for index := range cap(g.summaryWaiters) {
+	started := make(chan struct{})
+	query := func(context.Context) (any, error) { started <- struct{}{}; <-gate; return nil, nil }
+	for _, user := range []string{"a", "b", "c"} {
 		ctx, cancel := context.WithCancel(context.Background())
 		returned := make(chan error, 1)
-		go func() { _, err := g.Summary(ctx, "same-user", query); returned <- err }()
-		eventually(t, func() bool { return len(g.summaryWaiters) == index+1 })
+		go func() { _, err := g.Summary(ctx, user, query); returned <- err }()
+		<-started
 		cancel()
 		if err := <-returned; !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled waiter = %v", err)
 		}
 	}
-	if _, err := g.Summary(context.Background(), "same-user", query); !errors.Is(err, ErrBusy) {
+	// Their SQL still runs, so the three canceled callers keep their slots.
+	ctx, cancel := context.WithCancel(context.Background())
+	queued := make(chan error, 1)
+	go func() { _, err := g.Summary(ctx, "d", query); queued <- err }()
+	eventually(t, func() bool { return len(g.summaryWaiters) == 4 })
+	if _, err := g.Summary(context.Background(), "d", query); !errors.Is(err, ErrBusy) {
 		t.Fatalf("waiter overflow = %v", err)
+	}
+	// A caller canceled before its generation got a permit leaves at once.
+	cancel()
+	if err := <-queued; !errors.Is(err, context.Canceled) || len(g.summaryWaiters) != 3 {
+		t.Fatalf("queued cancel = %v, waiters = %d", err, len(g.summaryWaiters))
 	}
 	close(gate)
 	eventually(t, func() bool { return len(g.summaryWaiters) == 0 })
-	if executions.Load() > 2 {
-		t.Fatalf("queued callers were not coalesced: %d executions", executions.Load())
-	}
 }
 
 func TestConfigDefaultsAndInvalidValues(t *testing.T) {
@@ -359,4 +373,210 @@ func TestPendingSummaryCallersCountsJoinedGeneration(t *testing.T) {
 	if n := g.PendingSummaryCallers("user"); n != 0 {
 		t.Fatalf("finished pending = %d", n)
 	}
+}
+
+// Clients that reconnect together must all be served by the default queue: 170
+// reads per second for 5 seconds, each holding one of 10 permits for 150ms.
+func TestReconnectBurstWaitsInsteadOfFailing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(Config{Concurrency: 10})
+		starter := &testStarter{}
+		var executing, peak, failed atomic.Int32
+		var wg sync.WaitGroup
+		for range 850 {
+			wg.Go(func() {
+				err := g.Run(t.Context(), "list", starter, func(context.Context, pgx.Tx) error {
+					peak.Store(max(peak.Load(), executing.Add(1)))
+					defer executing.Add(-1)
+					time.Sleep(150 * time.Millisecond)
+					return nil
+				})
+				if err != nil {
+					failed.Add(1)
+				}
+			})
+			time.Sleep(time.Second / 170)
+		}
+		wg.Wait()
+		if failed.Load() != 0 || starter.calls.Load() != 850 || peak.Load() != 10 {
+			t.Fatalf("failed = %d, transactions = %d, peak = %d; want 0, 850, 10", failed.Load(), starter.calls.Load(), peak.Load())
+		}
+	})
+}
+
+// setupDeadlineStarter records how long a read may wait for its connection.
+type setupDeadlineStarter struct{ remaining time.Duration }
+
+func (s *setupDeadlineStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	deadline, _ := ctx.Deadline()
+	s.remaining = time.Until(deadline)
+	return testTx{}, nil
+}
+
+// A read that used up its lookup budget and almost the whole queue wait still
+// gets the same connection and SQL time as one that never waited.
+func TestQueueWaitDoesNotSpendReadBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(Config{Concurrency: 1})
+		ctx, cancel := g.Context(t.Context())
+		defer cancel()
+		time.Sleep(g.requestTimeout) // Permission lookups.
+		release, err := g.acquire(ctx, "list")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(g.queueWait-time.Millisecond, release)
+		starter := &setupDeadlineStarter{}
+		var sql time.Duration
+		err = g.Run(ctx, "list", starter, func(ctx context.Context, _ pgx.Tx) error {
+			deadline, _ := ctx.Deadline()
+			sql = time.Until(deadline)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if starter.remaining != 1250*time.Millisecond || sql != 3500*time.Millisecond {
+			t.Fatalf("connection budget = %s, SQL budget = %s", starter.remaining, sql)
+		}
+	})
+}
+
+// The permit survives a failed replica attempt, so the fallback runs before
+// reads that were already queued.
+func TestAdmitQueuesOnceForSeveralRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(Config{Concurrency: 1})
+		var order []string
+		run := func(ctx context.Context, name string) error {
+			return g.Run(ctx, "list", &testStarter{}, func(context.Context, pgx.Tx) error { order = append(order, name); return nil })
+		}
+		queued := make(chan error, 1)
+		err := g.Admit(t.Context(), "list", func(ctx context.Context) error {
+			go func() { queued <- run(t.Context(), "queued") }()
+			synctest.Wait()
+			if err := g.Run(ctx, "list", blockedStarter{}, nil); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("replica attempt = %v", err)
+			}
+			return run(ctx, "fallback")
+		})
+		if err := errors.Join(err, <-queued); err != nil {
+			t.Fatal(err)
+		}
+		if len(order) != 2 || order[0] != "fallback" || len(g.active) != 0 {
+			t.Fatalf("order = %v, active = %d", order, len(g.active))
+		}
+	})
+}
+
+// A summary waiting for a permit has read nothing yet, so later callers share it.
+func TestQueuedSummaryIsShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(Config{Concurrency: 1})
+		starter := &testStarter{}
+		query := func(ctx context.Context) (any, error) {
+			return "count", g.Run(ctx, "summary", starter, func(context.Context, pgx.Tx) error { return nil })
+		}
+		release, err := g.acquire(t.Context(), "list")
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared := make(chan error, 3)
+		for range 3 {
+			go func() { _, err := g.Summary(t.Context(), "stays", query); shared <- err }()
+		}
+		synctest.Wait()
+		if n := g.PendingSummaryCallers("stays"); n != 3 {
+			t.Fatalf("pending callers = %d, want 3", n)
+		}
+		release()
+		for range 3 {
+			if err := <-shared; err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+		if n := starter.calls.Load(); n != 1 {
+			t.Fatalf("transactions = %d, want one shared read", n)
+		}
+		if len(g.active)+len(g.queued)+len(g.summaryWaiters)+len(g.summaryCalls) != 0 {
+			t.Fatal("capacity leaked")
+		}
+	})
+}
+
+// Summaries whose callers all left while waiting must not keep other reads out
+// of the queue, reach the database, or count as rejected.
+func TestAbandonedSummaryLeavesQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const users = 10
+		g := New(Config{Concurrency: 1, QueueLimit: users})
+		g.Metrics = metrics.NewInboxReadMetrics()
+		registry := prometheus.NewRegistry()
+		registry.MustRegister(g.Metrics.Collectors()...)
+		starter := &testStarter{}
+		gate := make(chan struct{})
+		query := func(ctx context.Context) (any, error) {
+			return "count", g.Run(ctx, "summary", starter, func(context.Context, pgx.Tx) error { <-gate; return nil })
+		}
+		// abandon joins one caller per user, waits until all of them wait, and
+		// cancels them together.
+		abandon := func(names ...string) {
+			t.Helper()
+			ctx, cancel := context.WithCancel(t.Context())
+			left := make(chan error, len(names))
+			for _, name := range names {
+				go func() { _, err := g.Summary(ctx, name, query); left <- err }()
+			}
+			synctest.Wait()
+			cancel()
+			for range names {
+				if err := <-left; !errors.Is(err, context.Canceled) {
+					t.Fatalf("abandoned summary = %v", err)
+				}
+			}
+		}
+		results := make(chan error, 2+users)
+		go func() { _, err := g.Summary(t.Context(), "running", query); results <- err }()
+		synctest.Wait()
+
+		// The follow-up of a running summary never enters the queue.
+		abandon("running")
+		if g.summaryCalls["running"].next != nil {
+			t.Fatal("abandoned follow-up is still scheduled")
+		}
+		names := make([]string, users)
+		for i := range names {
+			names[i] = string(rune('a' + i))
+		}
+		abandon(names...)
+		// Users who come straight back start over instead of joining a canceled read.
+		for _, name := range names[1:] {
+			go func() { _, err := g.Summary(t.Context(), name, query); results <- err }()
+		}
+		synctest.Wait()
+		if len(g.queued) != users-1 || len(g.summaryWaiters) != users {
+			t.Fatalf("queued = %d, waiters = %d; want only live callers", len(g.queued), len(g.summaryWaiters))
+		}
+		go func() {
+			results <- g.Run(t.Context(), "list", starter, func(context.Context, pgx.Tx) error { return nil })
+		}()
+		synctest.Wait()
+		close(gate)
+		for range 1 + users {
+			if err := <-results; err != nil {
+				t.Fatalf("live read = %v", err)
+			}
+		}
+		synctest.Wait()
+		if n := starter.calls.Load(); n != 1+users {
+			t.Fatalf("transactions = %d, want %d", n, 1+users)
+		}
+		if n, err := testutil.GatherAndCount(registry, "multica_inbox_read_rejected_total"); err != nil || n != 0 {
+			t.Fatalf("rejections = %d, %v", n, err)
+		}
+		if len(g.active)+len(g.queued)+len(g.summaryWaiters)+len(g.summaryCalls) != 0 {
+			t.Fatal("capacity leaked")
+		}
+	})
 }

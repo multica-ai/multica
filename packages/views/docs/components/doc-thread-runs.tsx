@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AlertCircle, Loader2, Square } from "@multica/ui/icons";
+import { AlertCircle, CirclePause, Loader2, Square } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { cn } from "@multica/ui/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useCancelDocTaskRun } from "@multica/core/docs";
 import type { AgentTask, DocTaskRun } from "@multica/core/types";
@@ -13,6 +14,7 @@ import { runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { useStatusLabel } from "../../issues/components/task-run-labels";
 import { TerminateTaskConfirmDialog } from "../../issues/components/terminate-task-confirm-dialog";
 import { useT } from "../../i18n";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 
 // Deferred is an automatic retry that has not started yet (waiting for the
 // runtime to reconnect, or a short backoff after a provider network error):
@@ -51,9 +53,10 @@ export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun })
   const name = getActorName("agent", run.agentId);
   const status = useStatusLabel(run.status as AgentTask["status"]);
   const active = isActiveDocRun(run);
+  const held = useHeldRun({ status: run.status, needs_verification_from: run.needsVerificationFrom });
   const outcome = { status: run.status, error: run.error, failure_reason: run.failureReason, cancelled_by: run.cancelledBy };
-  const label = run.status === "deferred"
-    ? tDocs(($) => $.comments.run_waiting_retry)
+  const label = held ? held.label
+    : run.status === "deferred" ? tDocs(($) => $.comments.run_waiting_retry)
     : active ? status : (runOutcomeLabel(outcome, tAgents) ?? status);
   const error = !active && run.error?.trim() ? redactSecrets(run.error.trim()) : "";
   const stopping = cancel.isPending || cancel.isSuccess;
@@ -62,7 +65,9 @@ export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun })
       <ActorAvatar actorType="agent" actorId={run.agentId} size="sm" />
       <span className="truncate font-medium text-foreground">{name}</span>
       <span role="status" className="flex min-w-0 items-center gap-1 text-muted-foreground">
-        {active ? (
+        {held ? (
+          <CirclePause className="size-3.5 shrink-0" />
+        ) : active ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
         ) : (
           <AlertCircle className="size-3.5 shrink-0 text-destructive" />
@@ -79,11 +84,12 @@ export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun })
           <span className="truncate">{label}</span>
         )}
       </span>
+      {held?.mine && <HeldRunVerifyButton taskId={run.id} className="ml-auto shrink-0" />}
       {active && run.canCancel && (
         <IconButton
           size="icon-xs"
           variant="ghost"
-          className="ml-auto text-muted-foreground"
+          className={cn("text-muted-foreground", !held?.mine && "ml-auto")}
           label={stopping ? t(($) => $.inline_run.stopping) : t(($) => $.inline_run.stop)}
           disabled={stopping}
           onClick={() => setConfirmStop(true)}

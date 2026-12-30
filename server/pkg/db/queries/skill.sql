@@ -243,6 +243,17 @@ JOIN skill s ON s.id = ask.skill_id
 WHERE s.workspace_id = $1
 ORDER BY s.name ASC;
 
+-- name: ListAgentSkillSummariesByWorkspace :many
+-- Agent list summary rows carry only each bound skill's id/name/enabled state;
+-- the description is read from the skill itself and need not be de-TOASTed for
+-- every list request.
+SELECT ask.agent_id, s.id, s.name, ''::text AS description, ask.enabled,
+       s.created_by, s.visibility, s.visible_to
+FROM agent_skill ask
+JOIN skill s ON s.id = ask.skill_id
+WHERE s.workspace_id = $1
+ORDER BY s.name ASC;
+
 -- Skill versions
 
 -- name: LockSkillForVersioning :one

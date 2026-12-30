@@ -40,6 +40,42 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("VCS repository import", () => {
+    it("keeps legacy connections visible without enabling discovery", async () => {
+      const connection = {
+        id: "conn", workspace_id: "ws", provider: "gitea", instance_url: "https://git.example.test",
+        account_login: "alice", webhook_url: "", webhook_path: "/hook", created_at: "2026-11-17T00:00:00Z",
+      };
+      stubFetchJson({
+        connections: [{ ...connection, provider: "new-forge" }, connection],
+        configured: true, can_manage: true,
+      });
+      const response = await new ApiClient("https://api.example.test").listVCSConnections("ws");
+      expect(response.connections).toHaveLength(1);
+      expect(response.connections[0]).toMatchObject({ ...connection, repository_browse_configured: false });
+    });
+
+    it("requests a page from the selected connection and tolerates missing fields", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const repo = { id: 7, full_name: "org/api", clone_url: "https://git.example.test/org/api.git", private: true, archived: false };
+      stubFetchJson({ repositories: [repo, { id: "unknown" }], next_page: 3 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 2)).resolves.toEqual({
+        repositories: [{ ...repo, description: null }], next_page: 3, url_mismatch_count: 0,
+      });
+      expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws/vcs/connections/conn/repositories?page=2");
+
+      stubFetchJson({ repositories: [], next_page: 2, url_mismatch_count: 4 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
+        repositories: [], next_page: 2, url_mismatch_count: 4,
+      });
+
+      stubFetchJson({ repositories: [{ id: 7 }], next_page: "bad", url_mismatch_count: -1 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
+        repositories: [], next_page: null, url_mismatch_count: 0,
+      });
+    });
+  });
+
   describe("GitHub repository import", () => {
     it("accepts attributed connections alongside legacy rows without a connector name", async () => {
       const installation = { id: "inst-1", workspace_id: "ws-1", account_login: "alice", account_type: "User", account_avatar_url: null, created_at: "2026-11-17T00:00:00Z" };
@@ -84,6 +120,32 @@ describe("ApiClient schema fallback", () => {
       expect(response.configured).toBe(true);
       expect(response.connection_id).toBe(typeof connectionID === "string" ? connectionID : undefined);
       expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws-1/github/connect?desktop=1");
+    });
+
+    it("sends the confirmed grant and installation, and tolerates a malformed answer", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const installation = {
+        id: "row-1",
+        workspace_id: "ws-1",
+        installation_id: 42,
+        account_login: "acme-org",
+        account_type: "Organization",
+        account_avatar_url: null,
+        created_at: "2026-01-01T00:00:00Z",
+      };
+      stubFetchJson(installation);
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toEqual(installation);
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe("https://api.example.test/api/workspaces/ws-1/github/installations");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ grant: "payload.signature", installation_id: 42 });
+
+      stubFetchJson({ id: 42 });
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toBeNull();
     });
 
     it("uses the unified GitHub connect endpoint", async () => {

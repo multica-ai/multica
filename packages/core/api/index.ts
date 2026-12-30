@@ -2,6 +2,7 @@ export {
   ACCESS_NOT_ALLOWED_CODE,
   ApiClient,
   ApiError,
+  SecondFactorCancelledError,
   BatchOpsUnsupportedError,
   clientErrorMessage,
   dispatchReasonCode,
@@ -13,6 +14,7 @@ export {
 } from "./client";
 export type {
   ApiClientOptions,
+  SecondFactorPrompt,
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,

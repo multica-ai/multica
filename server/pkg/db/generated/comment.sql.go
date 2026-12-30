@@ -2102,28 +2102,33 @@ SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.create
 WHERE c.issue_id = $1
   AND (c.id = ANY($2::uuid[])
        OR comment_thread_root_id(c.id) = $3::uuid
-       -- An agent comment that steered this run but was never read took the
-       -- place of the follow-up its mention would have queued; replay it.
-       OR (c.author_type = 'agent' AND EXISTS (
+       -- A comment that steered this run but was never read took the place of
+       -- the follow-up its trigger would have queued; replay it, whichever
+       -- thread it is in. A member comment needs a confirmed miss.
+       OR EXISTS (
            SELECT 1 FROM task_supplement steered
            WHERE steered.comment_id = c.id AND steered.task_id = $4::uuid
-             AND steered.status <> 'delivered'
-       )))
+             AND ((c.author_type = 'agent' AND steered.status <> 'delivered')
+                  OR (c.author_type = 'member' AND steered.status = 'failed' AND steered.failure_reason = 'turn_missed'))
+       ))
   -- A deleted comment is no longer input, even when replies keep its row.
   AND c.deleted_at IS NULL
   -- A member comment that steered this agent's running turn belongs to that
-  -- turn, regardless of delivery status: failed delivery must not become an
-  -- automatic new run, because the member sees the failure and can retry or
-  -- send it as a new run. No one watches an agent's steering receipt, so an
-  -- agent comment belongs to the turn only once delivered; otherwise it is
-  -- replayed like any other mention. The same comment still reconciles
-  -- normally for any other agent it addressed without steering.
+  -- turn unless this completing run provably missed it (turn_missed). Any
+  -- other failed delivery is ambiguous and must not become an automatic new
+  -- run: the member sees the failure and can retry or send it as a new run.
+  -- No one watches an agent's steering receipt, so an agent comment belongs to
+  -- the turn only once delivered; otherwise it is replayed like any other
+  -- mention. The same comment still reconciles normally for any other agent
+  -- it addressed without steering.
   AND NOT EXISTS (
       SELECT 1 FROM task_supplement s
       JOIN agent_task_queue bound ON bound.id = s.task_id
       WHERE s.comment_id = c.id AND s.workspace_id = c.workspace_id
         AND bound.agent_id = $5
         AND (c.author_type <> 'agent' OR s.status = 'delivered')
+        AND NOT (s.task_id IS NOT DISTINCT FROM $4::uuid
+                 AND s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed')
   )
   -- An explicit member/agent cancellation acknowledges the planned input for
   -- this agent only for completing tasks already in flight at cancellation;

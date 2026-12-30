@@ -117,6 +117,16 @@ Multica 使用 `amp --execute --stream-json --executor local`，透過標準輸�
 用 `codearts run --model provider/model "只回復 OK"` 驗證非互動模式，只驗證 TUI 不夠。當前 CodeArts CLI 可能允許自定義 provider 在 TUI 中工作，但 `run`、`models` 和 `serve` 仍要求配置 [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html)。Multica 可以從 `~/.codeartsdoer/codearts_cli.json` 或 `.jsonc` 發現自定義模型，但每次執行都使用 `codearts run`，因此仍遵循該命令的授權要求。
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+如果你只安裝了 Codex Desktop 而沒有在 `PATH` 上單獨安裝 `codex` CLI，守護程序會自動發現桌面應用程式自帶的 CLI：
+
+- **macOS**：依序檢查 `/Applications` 和 `~/Applications` 中的 `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex` 以及舊版 `Codex.app/Contents/Resources/codex`。
+- **Windows**：先檢查 `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` 下的使用者層級副本（依目錄修改時間由新到舊），再檢查 `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` 下的 MSIX 封裝可執行檔（依版本號由高到低）。
+
+明確設定的 `MULTICA_CODEX_PATH` 以及 `PATH` 上的 `codex` 優先於桌面應用程式自帶路徑。
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
 DSH CLI 有兩種安裝方式：安裝 Node.js 20+ 後執行 `npm install -g @deepseek-ai/dsh`，或者安裝下文介紹的桌面應用程式，它們自帶 CLI。如果終端機的 `PATH` 上沒有 `dsh`，請把下面命令裡的 `dsh` 換成應用程式內啟動指令碼的絕對路徑。然後為它安裝 Multica 執行時 profile。這個 bundle 實現了 Multica 驅動的 `--stdio` 協議，單獨的 `dsh` 因此無法直接使用。啟動守護程序前，設定 `DEEPSEEK_API_KEY`（或儲存在 dsh 自身的設定中）。
@@ -267,4 +277,4 @@ multica daemon restart
 - [守護程序與執行時](/daemon-runtimes) — 瞭解線上狀態、併發和自定義執行時。
 - [AI 程式設計工具對照](/providers) — 比較各工具在 Multica 中的能力。
 
-ZCode Desktop 的 macOS 應用程式包可被自動發現，需要同時安裝 Node.js。Linux 下，守護程序透過 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自動發現 ZCode Desktop，在背景執行內建 CLI，不開啟桌面視窗，無需額外安裝 Node.js 或手動設定環境變數。Windows 下，守護程序只使用 PATH 中的 `zcode`，不會尋找 ZCode Desktop。請在 ZCode 中啟用可用的 API key 連線；透過登入 ZCode 帳號取得的模型無法在 Multica 中執行。模型與思考強度由 ZCode 原生目錄提供。詳見[執行時對照](/providers#zcode)。
+ZCode Desktop 的 macOS 應用程式包可被自動發現，需要同時安裝 Node.js。Linux 下，守護程序透過 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自動發現 ZCode Desktop，在背景執行內建 CLI，不開啟桌面視窗，無需額外安裝 Node.js 或手動設定環境變數。Windows 下，守護程序先使用 PATH 中的 `zcode`，再尋找 `%LOCALAPPDATA%\Programs\ZCode` 或 `%ProgramFiles%\ZCode` 中的 ZCode Desktop，並以同樣方式執行內建 CLI，也無需額外安裝 Node.js。如果 ZCode Desktop 安裝在其他位置，請將 `MULTICA_ZCODE_PATH` 設為其中 `ZCode.exe` 的路徑。請在 ZCode 中啟用可用的 API key 連線；透過登入 ZCode 帳號取得的模型無法在 Multica 中執行。模型與思考強度由 ZCode 原生目錄提供。詳見[執行時對照](/providers#zcode)。

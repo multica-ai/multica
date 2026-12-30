@@ -117,6 +117,16 @@ Se o Droid estiver ausente, instale-o na máquina do daemon ou defina `MULTICA_D
 Verifique o caminho não interativo com `codearts run --model provider/model "Reply OK"`, e não apenas a TUI. A versão atual do CodeArts CLI pode permitir que um provedor personalizado funcione na TUI enquanto `run`, `models` e `serve` ainda exigem [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). O Multica consegue descobrir modelos personalizados em `~/.codeartsdoer/codearts_cli.json` ou `.jsonc`, mas as execuções de agentes usam `codearts run` e, portanto, seguem seus requisitos de autorização.
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+Se você usa o Codex Desktop em vez de instalar uma CLI `codex` separada no `PATH`, o daemon descobre automaticamente a CLI incluída no aplicativo:
+
+- **macOS**: `/Applications` e depois `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex` e o caminho legado `Codex.app/Contents/Resources/codex` (nessa ordem).
+- **Windows**: a cópia por usuário em `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (diretório mais recente primeiro) e, depois, o executável MSIX em `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (versão mais alta do pacote primeiro).
+
+Uma variável `MULTICA_CODEX_PATH` explícita ou um `codex` no `PATH` tem precedência sobre os caminhos incluídos no aplicativo de desktop.
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
 Obtenha a CLI do DSH pelo npm (instale o Node.js 20+ e execute `npm install -g @deepseek-ai/dsh`) ou com um dos aplicativos de desktop descritos abaixo, que já a incluem. Se `dsh` não estiver no `PATH` do seu terminal, substitua-o nos comandos abaixo pelo caminho absoluto do inicializador do aplicativo. Depois, forneça a ela o perfil de runtime do Multica — o bundle que implementa o protocolo `--stdio` acionado pelo Multica, motivo pelo qual um `dsh` puro não pode ser usado sozinho. Defina `DEEPSEEK_API_KEY` (ou armazene-a nas configurações próprias do dsh) antes de iniciar o daemon.
@@ -267,4 +277,4 @@ Se a ferramenta aparecer como online mas as execuções ainda falharem, abra o r
 - [Daemon e runtimes](/daemon-runtimes) — status online, concorrência e runtimes personalizados.
 - [Comparativo de ferramentas de código com IA](/providers) — compare o que cada ferramenta consegue fazer no Multica.
 
-O ZCode Desktop no macOS é descoberto a partir do bundle do aplicativo e requer Node.js. No Linux, o daemon descobre o ZCode Desktop via `zcode` no PATH ou `/opt/ZCode/zcode` e executa a CLI integrada dele sem abrir uma janela desktop. Nenhuma instalação separada de Node.js nem configuração manual de ambiente é necessária no Linux. No Windows, o daemon usa somente o `zcode` no PATH e não procura o ZCode Desktop. Habilite uma conexão por chave de API funcional no ZCode; modelos obtidos ao entrar em uma conta ZCode não podem ser executados no Multica. As escolhas de modelo e raciocínio são fornecidas pelo próprio ZCode; veja [o comparativo de runtimes](/providers#zcode).
+O ZCode Desktop no macOS é descoberto a partir do bundle do aplicativo e requer Node.js. No Linux, o daemon descobre o ZCode Desktop via `zcode` no PATH ou `/opt/ZCode/zcode` e executa a CLI integrada dele sem abrir uma janela desktop. Nenhuma instalação separada de Node.js nem configuração manual de ambiente é necessária no Linux. No Windows, o daemon usa primeiro o `zcode` no PATH e depois o ZCode Desktop em `%LOCALAPPDATA%\Programs\ZCode` ou `%ProgramFiles%\ZCode`, e executa a CLI integrada dele da mesma forma, também sem instalação separada de Node.js. Se o ZCode Desktop estiver instalado em outro local, defina `MULTICA_ZCODE_PATH` com o caminho do `ZCode.exe` dele. Habilite uma conexão por chave de API funcional no ZCode; modelos obtidos ao entrar em uma conta ZCode não podem ser executados no Multica. As escolhas de modelo e raciocínio são fornecidas pelo próprio ZCode; veja [o comparativo de runtimes](/providers#zcode).

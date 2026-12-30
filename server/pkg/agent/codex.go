@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -330,6 +331,10 @@ const codexModelCatalogRefreshFailureSignal = "failed to refresh available model
 const codexModelCatalogRefreshTimeoutSignal = "failed to refresh available models: timeout waiting for child process to exit"
 
 var errCodexProcessExited = errors.New("codex process exited")
+
+// errCodexTurnNotStarted is reported to the daemon as turn_not_started, which
+// leaves the sender a retry.
+var errCodexTurnNotStarted = errors.New("codex turn has not started")
 
 type codexTimeoutKind int
 
@@ -1067,8 +1072,20 @@ func isCodexBareTomlKey(s string) bool {
 	return true
 }
 
+// A catalog retry discards the first thread, including any turn/steer
+// requests it acknowledged before making progress. Keep them local to Execute.
+type codexStartupSupplements struct {
+	busy chan struct{}
+	text strings.Builder
+}
+
+func newCodexStartupSupplements() *codexStartupSupplements {
+	return &codexStartupSupplements{busy: make(chan struct{}, 1)}
+}
+
 func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
-	firstSession, err := b.executeOnce(ctx, prompt, opts, 1)
+	startup := newCodexStartupSupplements()
+	firstSession, err := b.executeOnce(ctx, prompt, opts, 1, startup)
 	if err != nil {
 		return nil, err
 	}
@@ -1076,14 +1093,45 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	resCh := make(chan Result, 1)
 	var sessionMu sync.RWMutex
 	currentSession := firstSession
+	// retryPending marks the gap between a discarded attempt and its
+	// replacement. attemptChanged is closed and replaced whenever the loop
+	// below schedules a retry, installs the replacement or finishes.
+	retryPending := false
+	attemptChanged := make(chan struct{})
+	signalAttemptChanged := func() {
+		close(attemptChanged)
+		attemptChanged = make(chan struct{})
+	}
 	supplement := func(supplementCtx context.Context, instruction string) error {
-		sessionMu.RLock()
-		session := currentSession
-		sessionMu.RUnlock()
-		if session == nil || session.Supplement == nil {
-			return errors.New("codex turn does not accept additional messages")
+		attemptEnded := false
+		for {
+			sessionMu.RLock()
+			session, pending, changed := currentSession, retryPending, attemptChanged
+			sessionMu.RUnlock()
+			if pending {
+				// The task is still running; only this attempt ended. Report a
+				// retryable failure instead of ending the whole run.
+				return errCodexTurnNotStarted
+			}
+			if session == nil && attemptEnded {
+				return ErrSupplementTurnEnded
+			}
+			if session == nil || session.Supplement == nil {
+				return errors.New("codex turn does not accept additional messages")
+			}
+			err := session.Supplement(supplementCtx, instruction)
+			if !errors.Is(err, ErrSupplementTurnEnded) {
+				return err
+			}
+			attemptEnded = true
+			// This attempt ended before the message was sent. Wait for the
+			// loop to decide whether a replacement follows or the run is over.
+			select {
+			case <-changed:
+			case <-supplementCtx.Done():
+				return supplementCtx.Err()
+			}
 		}
-		return session.Supplement(supplementCtx, instruction)
 	}
 	supplementReady := func() bool {
 		sessionMu.RLock()
@@ -1096,6 +1144,8 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		defer func() {
 			sessionMu.Lock()
 			currentSession = nil
+			retryPending = false
+			signalAttemptChanged()
 			sessionMu.Unlock()
 		}()
 		defer close(msgCh)
@@ -1105,13 +1155,15 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		for attempt := 1; attempt <= 2; attempt++ {
 			if attempt > 1 {
 				var err error
-				session, err = b.executeOnce(ctx, prompt, attemptOpts, attempt)
+				session, err = b.executeOnce(ctx, prompt, attemptOpts, attempt, startup)
 				if err != nil {
 					resCh <- Result{Status: "failed", Error: err.Error()}
 					return
 				}
 				sessionMu.Lock()
 				currentSession = session
+				retryPending = false
+				signalAttemptChanged()
 				sessionMu.Unlock()
 			}
 			// Hold back the leading session-pin status messages until this
@@ -1187,6 +1239,10 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 					attemptOpts.ResumeExpected = true
 				}
 			}
+			sessionMu.Lock()
+			retryPending = true
+			signalAttemptChanged()
+			sessionMu.Unlock()
 			b.cfg.Logger.Warn("codex retry scheduled", "reason", retryReason, "attempt", attempt, "next_attempt", attempt+1, "backoff", backoff.String())
 			select {
 			case <-ctx.Done():
@@ -1209,7 +1265,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	return &Session{SleepActivity: sleepActivity, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
 }
 
-func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts ExecOptions, attempt int) (*Session, error) {
+func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts ExecOptions, attempt int, startup *codexStartupSupplements) (*Session, error) {
 	execPath := b.cfg.ExecutablePath
 	if execPath == "" {
 		execPath = "codex"
@@ -1388,6 +1444,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	// chat/channel reply narrows.
 	var output codexOutputSelection
 	var semanticObserved atomic.Bool
+	steering := &codexTurnSteering{client: c, runCtx: runCtx}
+	if attempt == 1 {
+		steering.startup = startup
+	}
 	turnNotificationGate := &codexTurnNotificationGate{}
 	firstItemWait := &codexFirstItemWaitObservation{}
 	turnDone := make(chan bool, 1) // true = aborted
@@ -1667,6 +1727,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// still readable, which this package cannot see (MUL-5722).
 		prompt, opts.SkillInvocation = opts.promptForSession(prompt, resumed)
 		turnPrompt := b.skillTurnPrompt(runCtx, c, prompt, opts)
+		if attempt > 1 {
+			// A steer may be acknowledged as the old process exits. Join it
+			// here, after skill discovery has selected the final prompt.
+			startup.busy <- struct{}{}
+			turnPrompt += startup.text.String()
+			startup.text.Reset()
+			<-startup.busy
+		}
 		turnParams := map[string]any{
 			"threadId": threadID,
 			"input":    opts.codexTurnInput(turnPrompt, resumed),
@@ -1763,7 +1831,6 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		firstTurnNoProgressTimeout := codexFirstTurnNoProgressTimeout(semanticInactivityTimeout, opts.FirstTurnNoProgressTimeout)
 		var firstTurnNoProgressTimer *time.Timer
 		var firstTurnNoProgressTimerC <-chan time.Time
-		firstTurnProgressObserved := false
 		firstTurnArmedAt := time.Now()
 		firstTurnRearmed := false
 		// Codex repeats its offline notice while it cannot connect and says
@@ -1820,8 +1887,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					firstItemWait.start(time.Now(), c.activeTurnID())
 				} else if isCodexFirstTurnProgressActivity(activity) {
 					lastReconnect = ""
-					if !firstTurnProgressObserved {
-						firstTurnProgressObserved = true
+					if !steering.progressed.Load() {
+						steering.progressed.Store(true)
 						if activity == "error:terminal" {
 							finishFirstItemWait("turn_failed")
 						} else {
@@ -1943,6 +2010,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		duration := time.Since(startTime)
 		b.cfg.Logger.Info("codex finished", "pid", proc.cmd.Process.Pid, "warm_hit", warmHit, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
+		steering.ended.Store(true)
 		proc.endTurn()
 		if mcpBinding != nil && mcpBinding.Unbind != nil {
 			mcpBinding.Unbind()
@@ -2008,7 +2076,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// ProcessState check: on Windows the daemon cannot prove the whole tree
 		// is gone, and a surviving app-server would race the retry.
 		startupRefreshRetrySafe := timeoutDiagnostic.Kind == codexTimeoutFirstTurnNoProgress &&
-			!firstTurnProgressObserved &&
+			!steering.progressed.Load() &&
 			modelCatalogFailed &&
 			cleanupConfirmed && codexInitializeRetrySupported()
 		if startupRefreshRetrySafe {
@@ -2116,28 +2184,57 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		}
 	}()
 
-	supplement := func(supplementCtx context.Context, instruction string) error {
-		return supplementCodexTurn(supplementCtx, c, instruction)
-	}
-	supplementReady := func() bool {
-		return c.getThreadID() != "" && c.activeTurnID() != ""
-	}
-	return &Session{SleepActivity: sleep.snapshot, Supplement: supplement, SupplementReady: supplementReady, Messages: msgCh, Result: resCh}, nil
+	return &Session{SleepActivity: sleep.snapshot, Supplement: steering.supplement, SupplementReady: steering.ready, Messages: msgCh, Result: resCh}, nil
 }
 
-func supplementCodexTurn(ctx context.Context, c *codexClient, instruction string) error {
+type codexTurnSteering struct {
+	client     *codexClient
+	runCtx     context.Context
+	startup    *codexStartupSupplements
+	progressed atomic.Bool
+	ended      atomic.Bool
+}
+
+func (s *codexTurnSteering) ready() bool {
+	return s.client.getThreadID() != "" && s.client.activeTurnID() != "" && !s.ended.Load() && s.runCtx.Err() == nil
+}
+
+func (s *codexTurnSteering) supplement(ctx context.Context, instruction string) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	// Serialize startup steers in wire order within the same RPC deadline.
+	// Process teardown stays free to close stdin and unblock a pending RPC.
+	record := s.startup != nil && !s.progressed.Load()
+	if record {
+		select {
+		case s.startup.busy <- struct{}{}:
+			defer func() { <-s.startup.busy }()
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.runCtx.Done():
+			return ErrSupplementTurnEnded
+		}
+	}
+	// Snapshot the target before checking ended. A pooled client can already
+	// belong to another turn by the time a queued steer gets here.
+	c := s.client
 	threadID := c.getThreadID()
 	turnID := c.activeTurnID()
+	if s.ended.Load() || s.runCtx.Err() != nil {
+		return ErrSupplementTurnEnded
+	}
 	if threadID == "" || turnID == "" {
-		return errors.New("codex turn has not started")
+		return errCodexTurnNotStarted
 	}
 	_, err := c.request(ctx, "turn/steer", map[string]any{
 		"threadId":       threadID,
 		"expectedTurnId": turnID,
 		"input":          []map[string]any{{"type": "text", "text": instruction}},
 	})
+	if err == nil && record {
+		s.startup.text.WriteString("\n\n")
+		s.startup.text.WriteString(instruction)
+	}
 	return err
 }
 
@@ -4985,31 +5082,49 @@ func findCodexSessionRollouts(root, threadID string) []string {
 	return matches
 }
 
+// codexRolloutThreadIDMaxBytes bounds how many bytes readCodexRolloutThreadID
+// scans when searching the head of a rollout file for session_meta. Because
+// readAgentStreamLine discards oversized lines rather than stopping on them,
+// the line limit alone would otherwise let a file with few or no newlines turn
+// a fallback lookup into a full-file scan.
+const codexRolloutThreadIDMaxBytes = 64 << 20
+
 // readCodexRolloutThreadID reads only the head of a rollout. Codex writes the
-// canonical session_meta first; the line cap prevents a malformed legacy file
-// without metadata from turning ownership checks into a full multi-GB scan.
+// canonical session_meta first; the line and byte caps prevent a malformed
+// legacy file without metadata from turning ownership checks into a full
+// multi-GB scan.
 func readCodexRolloutThreadID(path string) (string, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
+	return readCodexRolloutThreadIDFrom(f, codexRolloutThreadIDMaxBytes)
+}
 
+func readCodexRolloutThreadIDFrom(r io.Reader, maxBytes int64) (string, bool) {
 	var evt struct {
 		Type    string `json:"type"`
 		Payload *struct {
 			ID string `json:"id"`
 		} `json:"payload"`
 	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for lineCount := 0; lineCount < 64 && scanner.Scan(); lineCount++ {
-		line := scanner.Bytes()
-		if !bytesContainsStr(line, "session_meta") {
-			continue
+	if maxBytes > 0 {
+		r = io.LimitReader(r, maxBytes)
+	}
+	reader := bufio.NewReaderSize(r, 64*1024)
+	for lineCount := 0; lineCount < 64; lineCount++ {
+		line, err := readAgentStreamLine(reader)
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
+			break
 		}
-		if err := json.Unmarshal(line, &evt); err == nil && evt.Type == "session_meta" && evt.Payload != nil && evt.Payload.ID != "" {
-			return evt.Payload.ID, true
+		if line != nil && bytesContainsStr(line, "session_meta") {
+			if unmarshalErr := json.Unmarshal(line, &evt); unmarshalErr == nil && evt.Type == "session_meta" && evt.Payload != nil && evt.Payload.ID != "" {
+				return evt.Payload.ID, true
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
 		}
 	}
 	return "", false
@@ -5106,58 +5221,60 @@ func parseCodexSessionFileSince(path string, startTime time.Time, resumed bool) 
 	finalUsageFound := false
 	afterStartBoundary := false
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+	// Walk with readAgentStreamLine rather than bufio.Scanner: a rollout line
+	// carrying a large tool result or image easily exceeds 1 MiB (and can even
+	// exceed agentStreamMaxLineBytes), and must be discarded rather than ending
+	// the scan and hiding every later turn_context and token_count record.
+	reader := bufio.NewReaderSize(f, 256*1024)
 
-	for scanner.Scan() {
-		line := scanner.Bytes()
-
-		// Fast pre-filter.
-		if !bytesContainsStr(line, "token_count") && !bytesContainsStr(line, "turn_context") {
-			continue
+	for {
+		line, err := readAgentStreamLine(reader)
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
+			slog.Warn("codex session rollout read failed", "path", path, "error", err)
+			return nil
 		}
-
-		var evt codexSessionTokenCount
-		if err := json.Unmarshal(line, &evt); err != nil || evt.Payload == nil {
-			continue
-		}
-		timestampAfterStart := !startTime.IsZero() && !evt.Timestamp.IsZero() && evt.Timestamp.After(startTime)
-		if timestampAfterStart {
-			afterStartBoundary = true
-		}
-
-		// Track model from turn_context events.
-		if evt.Type == "turn_context" && evt.Payload.Model != "" {
-			result.model = evt.Payload.Model
-			continue
-		}
-
-		// Extract token usage from token_count events.
-		if evt.Payload.Type == "token_count" && evt.Payload.Info != nil {
-			afterStart := startTime.IsZero() || timestampAfterStart ||
-				(evt.Timestamp.IsZero() && (!resumed || afterStartBoundary))
-			if usage := evt.Payload.Info.TotalTokenUsage; usage != nil {
-				current := normalizeCodexRawTokenUsage(*usage)
-				if afterStart {
-					delta := current
-					if previousTotalFound {
-						delta = subtractCodexRawTokenUsage(current, previousTotal)
-					}
-					accumulated = addCodexRawTokenUsage(accumulated, delta)
-					finalUsage = accumulated
-					finalUsageFound = true
+		if line != nil && (bytesContainsStr(line, "token_count") || bytesContainsStr(line, "turn_context")) {
+			var evt codexSessionTokenCount
+			if unmarshalErr := json.Unmarshal(line, &evt); unmarshalErr == nil && evt.Payload != nil {
+				timestampAfterStart := !startTime.IsZero() && !evt.Timestamp.IsZero() && evt.Timestamp.After(startTime)
+				if timestampAfterStart {
+					afterStartBoundary = true
 				}
-				previousTotal = current
-				previousTotalFound = true
-			} else if usage := evt.Payload.Info.LastTokenUsage; usage != nil && afterStart {
-				// Preserve event order: a later last_token_usage is the same
-				// fallback the old whole-file parser would have selected.
-				finalUsage = normalizeCodexRawTokenUsage(*usage)
-				finalUsageFound = true
+
+				// Track model from turn_context events.
+				if evt.Type == "turn_context" && evt.Payload.Model != "" {
+					result.model = evt.Payload.Model
+				} else if evt.Payload.Type == "token_count" && evt.Payload.Info != nil {
+					// Extract token usage from token_count events.
+					afterStart := startTime.IsZero() || timestampAfterStart ||
+						(evt.Timestamp.IsZero() && (!resumed || afterStartBoundary))
+					if usage := evt.Payload.Info.TotalTokenUsage; usage != nil {
+						current := normalizeCodexRawTokenUsage(*usage)
+						if afterStart {
+							delta := current
+							if previousTotalFound {
+								delta = subtractCodexRawTokenUsage(current, previousTotal)
+							}
+							accumulated = addCodexRawTokenUsage(accumulated, delta)
+							finalUsage = accumulated
+							finalUsageFound = true
+						}
+						previousTotal = current
+						previousTotalFound = true
+					} else if usage := evt.Payload.Info.LastTokenUsage; usage != nil && afterStart {
+						// Preserve event order: a later last_token_usage is the same
+						// fallback the old whole-file parser would have selected.
+						finalUsage = normalizeCodexRawTokenUsage(*usage)
+						finalUsageFound = true
+					}
+					if evt.Payload.Info.Model != "" {
+						result.model = evt.Payload.Info.Model
+					}
+				}
 			}
-			if evt.Payload.Info.Model != "" {
-				result.model = evt.Payload.Info.Model
-			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
 		}
 	}
 

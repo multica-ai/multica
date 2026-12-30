@@ -346,6 +346,12 @@ function canonicalCandidates(model: string): string[] {
     s.startsWith("claude-") ? s.replace(/\./g, "-") : s;
   const canonMinimax = (s: string) =>
     /^minimax-/i.test(s) ? s.toLowerCase() : s;
+  // Amazon Bedrock prefixes Anthropic ids with a region family (`us.`, `eu.`,
+  // `apac.`, `global.`) and the vendor (`anthropic.`), and appends the
+  // inference-profile version to snapshot ids (`...-20250929-v1:0`). Only the
+  // vendor-prefixed forms are rewritten so local custom-pricing overrides match
+  // the same canonical ids; `us.amazon.nova-*` stays unrewritten. Mirrors
+  // `NormalizeBedrock` in server/pkg/modelid/bedrock.go.
   const stripBedrock = (s: string) => {
     const prefix = /^(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-)/;
     if (!prefix.test(s)) return s;

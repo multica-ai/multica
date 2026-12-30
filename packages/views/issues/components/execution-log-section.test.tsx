@@ -50,6 +50,8 @@ import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-sto
 import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import { installDefaultServerPriceResolver } from "../../test/setup";
 import { ApiClient, setApiInstance } from "@multica/core/api";
+import { useModalStore } from "@multica/core/modals";
+import { signInForTest } from "../../test/session";
 
 function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -73,6 +75,7 @@ function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
+  signInForTest({ userId: "user-1" });
   useExecutionLogStore.setState({ includeSubIssues: false });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-06-08T08:05:04Z"));
@@ -360,6 +363,20 @@ describe("ActiveTaskRow", () => {
     expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
     expect(screen.getByText("View transcript")).toBeInTheDocument();
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+  });
+
+  it("offers to verify a held run only to the person it waits for", () => {
+    const held = { status: "deferred", started_at: null } as const;
+    const { rerender } = renderWithI18n(
+      <ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-1" })} issueId="issue-1" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: ["task-1"] } });
+    expect(screen.queryByText("View transcript")).not.toBeInTheDocument();
+
+    rerender(<ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-2" })} issueId="issue-1" />);
+    expect(screen.queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for Lambda to verify")).toBeInTheDocument();
   });
 
   it("makes the trigger a jump button only when given a jump handler", () => {

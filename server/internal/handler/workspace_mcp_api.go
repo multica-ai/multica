@@ -266,6 +266,19 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 		params.Config, params.ConfigSealed = config, configSealed
 	}
 
+	if params.SetConfig.Bool && h.runVerificationEnabled(r) {
+		runtimeIDs, err := h.Queries.ListRuntimeIDsForMcpServer(r.Context(), db.ListRuntimeIDsForMcpServerParams{
+			ServerID: serverUUID, WorkspaceID: idUUID,
+		})
+		if err != nil {
+			h.runVerificationReadFailed(w, r, err)
+			return
+		}
+		if !h.requireSecondFactorOnProtected(w, r, runtimeIDs...) {
+			return
+		}
+	}
+
 	server, err := h.Queries.UpdateWorkspaceMcpServer(r.Context(), params)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -418,6 +431,9 @@ func (h *Handler) AddAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
+		return
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
@@ -484,6 +500,9 @@ func (h *Handler) SetAgentMcpServerEnabled(w http.ResponseWriter, r *http.Reques
 	}
 	if req.Enabled == nil {
 		writeError(w, http.StatusBadRequest, "enabled is required")
+		return
+	}
+	if *req.Enabled && !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
 		return
 	}
 	rows, err := h.Queries.SetAgentMcpServerEnabled(r.Context(), db.SetAgentMcpServerEnabledParams{

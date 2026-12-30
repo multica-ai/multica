@@ -41,6 +41,8 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  // An upload was refused at the storage limit; sent to owners and admins.
+  | "storage_quota_exceeded"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -57,6 +59,10 @@ export type InboxItemType =
   | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
+  // Two-step verification for runs (MUL-12583): a run the recipient started
+  // waits for them to verify, or was cancelled because they did not in time.
+  | "run_verification_required"
+  | "run_verification_expired"
   | "app_action_result";
 
 /**

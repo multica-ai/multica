@@ -19,6 +19,7 @@
     "project": "Revisión del proyecto",
     "description": "Revisa el proyecto y te envía un informe cuando hay algo que contar.",
     "settings": "Ajustes de la revisión",
+    "more_settings": "Más ajustes de la revisión",
     "back": "Atrás",
     "off": "Desactivada",
     "archived": "Proyecto archivado. Ya no hay revisiones.",
@@ -452,5 +453,32 @@
     "compact_context_busy": "Espera a que termine la respuesta actual antes de organizar el contexto.",
     "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo.",
     "close_panel": "Cerrar"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "Actualización",
+    "close": "Cerrar",
+    "sr_description": "Resumen de la actualización de Multica Projects con chat privado y tareas compartidas.",
+    "confirm": "Entendido",
+    "explore_cta": "Explorar proyectos",
+    "create_cta": "Crear un proyecto",
+    "later": "Más tarde",
+    "preview": {
+      "chat_title": "Chat",
+      "user_message": "Haz el sitio web bilingüe en chino e inglés.",
+      "agent_reply": "Dividido en 3 tareas. La portada ya está traducida y ahora añado el selector de idioma.",
+      "issues_title": "Tareas",
+      "issue_1": "Traducir textos de inicio",
+      "issue_2": "Añadir selector de idioma",
+      "issue_3": "Revisar diseño bilingüe"
+    },
+    "highlights": {
+      "start_title": "Empieza con una frase",
+      "start_body": "Elige un Lead Agent como responsable del proyecto y cuéntale tu objetivo.",
+      "delegate_title": "Deja que divida y siga el avance",
+      "delegate_body": "El responsable reparte las tareas entre agentes y vuelve a consultarte cuando toca decidir.",
+      "private_title": "Chat privado, progreso compartido",
+      "private_body": "Cada miembro elige su responsable y habla en privado, mientras el equipo comparte tareas y resumen."
+    }
   }
 }

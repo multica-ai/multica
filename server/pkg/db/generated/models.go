@@ -1115,18 +1115,19 @@ type EntitlementFeatureAttempt struct {
 }
 
 type EntitlementLimitOverage struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	Gate            string             `json:"gate"`
-	PeriodStart     pgtype.Timestamptz `json:"period_start"`
-	PeriodEnd       pgtype.Timestamptz `json:"period_end"`
-	LimitValue      int64              `json:"limit_value"`
-	PeakUsage       int64              `json:"peak_usage"`
-	ObservedCount   int64              `json:"observed_count"`
-	EnforcedCount   int64              `json:"enforced_count"`
-	FirstExceededAt pgtype.Timestamptz `json:"first_exceeded_at"`
-	LastExceededAt  pgtype.Timestamptz `json:"last_exceeded_at"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	Gate                    string             `json:"gate"`
+	PeriodStart             pgtype.Timestamptz `json:"period_start"`
+	PeriodEnd               pgtype.Timestamptz `json:"period_end"`
+	LimitValue              int64              `json:"limit_value"`
+	PeakUsage               int64              `json:"peak_usage"`
+	ObservedCount           int64              `json:"observed_count"`
+	EnforcedCount           int64              `json:"enforced_count"`
+	FirstExceededAt         pgtype.Timestamptz `json:"first_exceeded_at"`
+	LastExceededAt          pgtype.Timestamptz `json:"last_exceeded_at"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	RejectionNotifiedLimits []int64            `json:"rejection_notified_limits"`
 }
 
 type Feedback struct {
@@ -1870,12 +1871,15 @@ type McpOauthToken struct {
 }
 
 type Member struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Role        string             `json:"role"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	PinnedAt    pgtype.Timestamptz `json:"pinned_at"`
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	UserID       pgtype.UUID        `json:"user_id"`
+	Role         string             `json:"role"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	PinnedAt     pgtype.Timestamptz `json:"pinned_at"`
+	JoinSource   pgtype.Text        `json:"join_source"`
+	JoinSourceID pgtype.UUID        `json:"join_source_id"`
+	InvitedBy    pgtype.UUID        `json:"invited_by"`
 }
 
 type MemberDelegationDay struct {
@@ -2397,6 +2401,7 @@ type StorageCleanupPreviewAttachment struct {
 	AttachmentID pgtype.UUID `json:"attachment_id"`
 	IssueID      pgtype.UUID `json:"issue_id"`
 	CommentID    pgtype.UUID `json:"comment_id"`
+	Unused       bool        `json:"unused"`
 }
 
 type SysCronExecution struct {
@@ -2552,6 +2557,38 @@ type ThemeStoreDownload struct {
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TwoFactorGrant struct {
+	ID         pgtype.UUID        `json:"id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	PeriodID   pgtype.UUID        `json:"period_id"`
+	TargetType string             `json:"target_type"`
+	OwnerID    pgtype.UUID        `json:"owner_id"`
+	TargetID   string             `json:"target_id"`
+	Method     string             `json:"method"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type TwoFactorPolicy struct {
+	TargetType    string             `json:"target_type"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
+	TargetID      string             `json:"target_id"`
+	WindowSeconds int32              `json:"window_seconds"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type TwoFactorPolicyChange struct {
+	ID            pgtype.UUID        `json:"id"`
+	TargetType    string             `json:"target_type"`
+	OwnerID       pgtype.UUID        `json:"owner_id"`
+	TargetID      string             `json:"target_id"`
+	WindowSeconds pgtype.Int4        `json:"window_seconds"`
+	ChangedBy     pgtype.UUID        `json:"changed_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type User struct {
 	ID                      pgtype.UUID        `json:"id"`
 	Name                    string             `json:"name"`
@@ -2578,6 +2615,24 @@ type User struct {
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
 	LayoutTourSeenAt      pgtype.Timestamptz `json:"layout_tour_seen_at"`
+	SuspendedAt           pgtype.Timestamptz `json:"suspended_at"`
+	SuspendedBy           pgtype.Text        `json:"suspended_by"`
+	SuspendedReason       pgtype.Text        `json:"suspended_reason"`
+}
+
+type UserAcquisition struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	Channel       string             `json:"channel"`
+	UtmSource     pgtype.Text        `json:"utm_source"`
+	UtmMedium     pgtype.Text        `json:"utm_medium"`
+	UtmCampaign   pgtype.Text        `json:"utm_campaign"`
+	UtmContent    pgtype.Text        `json:"utm_content"`
+	UtmTerm       pgtype.Text        `json:"utm_term"`
+	ReferrerHost  pgtype.Text        `json:"referrer_host"`
+	LandingPath   pgtype.Text        `json:"landing_path"`
+	SignupSurface string             `json:"signup_surface"`
+	RawSource     pgtype.Text        `json:"raw_source"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 type UserComposioConnection struct {
@@ -2866,7 +2921,7 @@ type WorkspaceObjectPurge struct {
 type WorkspaceShareLink struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Code        string             `json:"code"`
+	Code        pgtype.Text        `json:"code"`
 	CreatedBy   pgtype.UUID        `json:"created_by"`
 	Role        string             `json:"role"`
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
@@ -2874,4 +2929,8 @@ type WorkspaceShareLink struct {
 	UseCount    int32              `json:"use_count"`
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	// Hex SHA-256 of the invite code; joins and previews look links up by it.
+	CodeHash pgtype.Text `json:"code_hash"`
+	// AES-256-GCM sealed invite code (agentsecret v1). Authoritative when non-NULL; code then holds NULL.
+	CodeSealed []byte `json:"code_sealed"`
 }

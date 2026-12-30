@@ -2872,7 +2872,10 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 
 func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (status DispatchStatus, reason DispatchReasonCode, retry bool) {
 	triggerCommentID := obligation.CommentID
-	pending := trigger.AlreadyPending
+	// A run held for two-step verification is outside the pending slot, but a
+	// further comment of the same person joins it rather than waiting twice.
+	pending := trigger.AlreadyPending ||
+		h.TaskService.HasHeldRunInThread(ctx, issue.ID, trigger.Agent.ID, triggerCommentID, obligation.OriginatorUserID)
 	lostRace := false
 	// A failed lookup must not turn a head-scoped merge into a wildcard.
 	// No linked PR is the only lookup failure that permits an empty head.
@@ -3225,6 +3228,7 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewRuntimeMcpOverlay:    overlay,
 		NewRuntimeConnectedApps: connectedApps,
 		HeadSha:                 headSha,
+		Verification:            h.TaskService.MergeVerification(ctx, attr, trigger.Agent.RuntimeID),
 	}
 	var row db.AgentTaskQueue
 	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {

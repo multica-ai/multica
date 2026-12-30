@@ -6,6 +6,8 @@ import { ModalRegistry } from "../../modals/registry";
 import { renderWithI18n } from "../../test/i18n";
 import { InboxSnoozeMenu, SNOOZE_MENU_CLASS } from "./inbox-snooze-menu";
 
+vi.mock("../../run-verification", () => ({ HeldRunsModal: () => null, SecondFactorPromptHost: () => null }));
+
 const onSnooze = vi.fn();
 
 async function findDay(date: Date): Promise<HTMLElement> {

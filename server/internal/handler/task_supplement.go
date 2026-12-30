@@ -128,11 +128,25 @@ type taskSupplementReceiptResponse struct {
 	DeliveredAt   *string `json:"supplement_delivered_at,omitempty"`
 }
 
+// supplementFailureReason maps turn_missed, which only the server and daemon
+// use, to what clients know: still in flight while the run is active, then the
+// ordinary turn_ended failure with its manual resend.
+func supplementFailureReason(status string, reason pgtype.Text) *string {
+	if reason.String != protocol.TaskSupplementFailureTurnMissed {
+		return textToPtr(reason)
+	}
+	if status != "failed" {
+		return nil
+	}
+	ended := protocol.TaskSupplementFailureTurnEnded
+	return &ended
+}
+
 func supplementReceipt(s db.TaskSupplement) taskSupplementReceiptResponse {
 	return taskSupplementReceiptResponse{
 		TaskID:        uuidToString(s.TaskID),
 		Status:        s.Status,
-		FailureReason: textToPtr(s.FailureReason),
+		FailureReason: supplementFailureReason(s.Status, s.FailureReason),
 		DeliveredAt:   timestampToPtr(s.DeliveredAt),
 	}
 }
@@ -166,7 +180,7 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 			TaskID:        uuidToString(row.TaskID),
 			AgentID:       uuidToString(row.AgentID),
 			Status:        row.Status,
-			FailureReason: textToPtr(row.FailureReason),
+			FailureReason: supplementFailureReason(row.Status, row.FailureReason),
 			DeliveredAt:   timestampToPtr(row.DeliveredAt),
 		})
 	}
@@ -257,6 +271,16 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		// Some trigger routes (a worker's reply reaching its assigned leader)
 		// do not pass the invoke gate, so an agent author is re-checked here.
 		if actorType == "agent" && !h.agentMaySteer(ctx, trigger.Agent, actorID, originatorUserID, uuidToString(issue.WorkspaceID)) {
+			kept = append(kept, trigger)
+			continue
+		}
+		// On a machine that asks for two-step verification only the author's
+		// own verified session adds to a running turn; the rest waits as a run.
+		var author pgtype.UUID
+		if actorType == "member" {
+			author = comment.AuthorID
+		}
+		if !h.TaskService.MayReachTask(ctx, author, taskID) {
 			kept = append(kept, trigger)
 			continue
 		}
@@ -395,6 +419,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check additional-message support")
+		return
+	}
+	if !h.requireMachineGrant(w, r, task.RuntimeID) {
 		return
 	}
 
@@ -884,7 +911,8 @@ func stableTaskSupplementFailureReason(reason string) string {
 	reason = strings.TrimSpace(sanitizeNullBytes(reason))
 	switch reason {
 	case protocol.TaskSupplementFailureTurnNotStarted, protocol.TaskSupplementFailureTimeout,
-		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureProviderRejected:
+		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureTurnMissed,
+		protocol.TaskSupplementFailureProviderRejected:
 		return reason
 	default:
 		// Provider and Go errors are private daemon diagnostics. Never persist or

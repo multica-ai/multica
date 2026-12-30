@@ -105,6 +105,8 @@ import type {
   ListIssuesResponse,
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
+  ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ListLabelsResponse,
   ListWebhookDeliveriesResponse,
   IssueStatusEntry,
@@ -135,6 +137,7 @@ import type {
   AccountDeletionBlocker,
   AccountDeletionPreflight,
   TwoFactorChallenge,
+  RunVerification,
   TwoFactorStatus,
 } from "../types";
 import type { CreateFeedbackResponse } from "../feedback/types";
@@ -432,6 +435,44 @@ export const EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE: ListGitHubRepositoriesResp
   repositories: [],
   total_count: 0,
   next_page: null,
+};
+
+export const ListVCSConnectionsResponseSchema = z.object({
+  connections: lenientArray(z.object({
+    id: z.string(),
+    workspace_id: z.string(),
+    provider: z.enum(["forgejo", "gitea", "gitlab"]),
+    instance_url: z.string(),
+    account_login: z.string(),
+    webhook_url: z.string().default(""),
+    webhook_path: z.string().default(""),
+    created_at: z.string(),
+    repository_browse_configured: z.boolean().catch(false),
+  }).loose()),
+  available: z.boolean().optional(),
+  configured: z.boolean().catch(false),
+  can_manage: z.boolean().catch(false),
+}).loose();
+
+export const EMPTY_LIST_VCS_CONNECTIONS_RESPONSE: ListVCSConnectionsResponse = {
+  connections: [], configured: false, can_manage: false,
+};
+
+export const ListVCSRepositoriesResponseSchema = z.object({
+  repositories: lenientArray(z.object({
+    id: z.number().int().positive(),
+    full_name: z.string(),
+    clone_url: z.string(),
+    description: z.string().nullable().default(null),
+    private: z.boolean(),
+    archived: z.boolean(),
+  }).loose()),
+  next_page: z.number().int().positive().nullable().catch(null),
+  url_mismatch_count: z.number().int().nonnegative().catch(0),
+}).loose();
+
+export const EMPTY_LIST_VCS_REPOSITORIES_RESPONSE: ListVCSRepositoriesResponse = {
+  repositories: [], next_page: null, url_mismatch_count: 0,
 };
 
 export const GitHubPullRequestSchema = z.object({
@@ -2862,6 +2903,7 @@ export const AgentTaskSchema = z.object({
   issue_identifier: z.string().optional().catch(undefined),
   issue_title: z.string().optional().catch(undefined),
   status: z.string().default("cancelled"),
+  needs_verification_from: z.string().optional().catch(undefined),
   priority: z.number().default(0),
   dispatched_at: z.string().nullable().default(null),
   started_at: z.string().nullable().default(null),
@@ -2939,6 +2981,16 @@ export const WorkspaceWorkingAgentSchema = z.object({
 
 export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
 
+// Agents the caller meets in content but cannot list (`/api/agent-names` GET).
+// Also parsed by mobile.
+export const AgentNameListSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  }).loose(),
+);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
@@ -2966,7 +3018,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),
@@ -3173,6 +3225,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   task_id: z.string().optional(),
   status: z.string().optional(),
   created_at: z.string().optional(),
+  needs_verification_from: z.string().optional().catch(undefined),
   supports_queue: z.boolean().optional(),
   can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
@@ -4026,6 +4079,54 @@ export const TwoFactorLoginResponseSchema = z
     user: UserSchema,
   })
   .loose();
+
+// Two-step verification for runs on a machine (MUL-12583).
+
+export const RUN_VERIFICATION_UNAVAILABLE: RunVerification = {
+  available: false,
+  machines: [],
+  held_runs: [],
+};
+
+export const RunVerificationSchema = z
+  .object({
+    available: z.boolean().catch(false),
+    machines: lenientArray(
+      z
+        .object({
+          runtime_id: z.string().min(1),
+          window_seconds: z.number().positive(),
+          verified_until: z.string().nullable().catch(null),
+        })
+        .loose(),
+    ),
+    held_runs: lenientArray(
+      z
+        .object({
+          task_id: z.string().min(1),
+          agent_id: z.string().catch(""),
+          runtime_id: z.string().catch(""),
+          issue_id: z.string().nullable().catch(null),
+          issue_identifier: z.string().catch(""),
+          issue_title: z.string().catch(""),
+          chat_session_id: z.string().nullable().catch(null),
+          doc_id: z.string().nullable().catch(null),
+          autopilot: z.boolean().catch(false),
+          summary: z.string().catch(""),
+          created_at: z.string().catch(""),
+          expires_at: z.string().catch(""),
+        })
+        .loose(),
+    ),
+  })
+  .loose();
+
+const SecondFactorRequiredBodySchema = z.object({ code: z.literal("second_factor_required") }).loose();
+
+/** Whether a refusal says the same request goes through with a second step. */
+export function isSecondFactorRequiredBody(body: unknown): boolean {
+  return SecondFactorRequiredBodySchema.safeParse(body).success;
+}
 
 const TWO_FACTOR_DEFAULT_METHODS = ["totp", "recovery_code"];
 
@@ -5116,6 +5217,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5124,6 +5227,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );
@@ -5133,12 +5237,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 

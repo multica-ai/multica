@@ -469,13 +469,14 @@ function handleDeepLink(url: string): void {
       return;
     }
 
-    // multica://open/{issue,chat,project,doc}?url=…
+    // multica://open/{issue,chat,project,doc,settings}?url=…
     if (
       parsed.hostname === "open" &&
       (parsed.pathname === "/issue" ||
         parsed.pathname === "/chat" ||
         parsed.pathname === "/project" ||
-        parsed.pathname === "/doc")
+        parsed.pathname === "/doc" ||
+        parsed.pathname === "/settings")
     ) {
       // Keep the source instance in the payload. The authenticated renderer
       // validates it against runtime config before opening a workspace tab.
@@ -1520,10 +1521,9 @@ function startPrimaryInstance(): void {
         // Fall back to the tray's latest known active count.
       }
       if (activeCount > 0) {
-        const { response } = await dialog.showMessageBox(
-          stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount),
-        );
-        if (response !== 1) return;
+        const options = stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount);
+        const { response } = await dialog.showMessageBox(options);
+        if (response === options.cancelId) return;
       }
       void daemonController.stop();
     };

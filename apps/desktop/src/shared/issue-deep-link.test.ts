@@ -180,3 +180,37 @@ describe("parseIssueDeepLink for docs", () => {
     expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
   });
 });
+
+const settingsLink = (url: string) => `multica://open/settings?url=${encodeURIComponent(url)}`;
+const grant = `eyJ3b3Jrc3BhY2VfaWQiOiIxIn0.${"a1".repeat(32)}`;
+
+describe("parseIssueDeepLink for GitHub confirmations", () => {
+  it("opens Settings → Code with only the grant from the link", () => {
+    expect(
+      parseIssueDeepLink(
+        settingsLink(`http://localhost:3000/multica/acme/settings?tab=members&github_grant=${grant}&x=1#top`),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "settings",
+      workspaceSlug: "acme",
+      path: `/acme/settings?tab=code&github_grant=${grant}`,
+    });
+  });
+
+  it("rejects a grant for a different instance", () => {
+    expect(
+      parseIssueDeepLink(settingsLink(`https://other.example/acme/settings?github_grant=${grant}`), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    settingsLink("https://tasks.example/acme/settings?tab=code"),
+    settingsLink("https://tasks.example/acme/settings?github_grant=not-a-grant"),
+    settingsLink(`https://tasks.example/acme/issues?github_grant=${grant}`),
+    settingsLink(`https://tasks.example/acme%2Fevil/settings?github_grant=${grant}`),
+    link(`https://tasks.example/acme/settings?github_grant=${grant}`),
+  ])("ignores settings links without a grant: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});

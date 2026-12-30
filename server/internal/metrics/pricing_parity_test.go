@@ -263,6 +263,8 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"", "claude-opus-4.7[1m]", 5, 25, 0.5, 6.25},
 		{"", "us.anthropic.claude-sonnet-5", 2, 10, 0.2, 2.5},
 		{"", "us.anthropic.claude-sonnet-4-5-20250929-v1:0[1m]", 3, 15, 0.3, 3.75},
+		{"", "eu.anthropic.claude-sonnet-5-v1:0[1m]", 2, 10, 0.2, 2.5},
+		{"", "custom:bedrock/global.anthropic.claude-opus-4-6-v1:0", 5, 25, 0.5, 6.25},
 		{"", "gpt-5-2025-08-07", 1.25, 10, 0.125, 1.25},
 		{"", "gpt-5-codex-latest", 1.25, 10, 0.125, 1.25},
 		{"", "gpt-4o-2024-11-20", 2.5, 10, 1.25, 2.5},
@@ -315,6 +317,7 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"", "glm-5-extra"},
 		{"", "ark-code-latest"},
 		{"", "us.amazon.nova-pro-v1:0"},
+		{"", "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123def456"},
 		{"", "claude-fable-5[1m][2m]"},
 		{"", "gpt-oss-120b"},
 	}

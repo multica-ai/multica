@@ -121,8 +121,8 @@ export default function InboxNoticeDetail() {
 
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row items-center border-b border-border px-4 py-3">
-        <Text className="flex-1 text-lg font-semibold text-foreground">
+      <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
+        <Text className="flex-1 min-w-0 text-lg font-semibold text-foreground">
           {item ? getInboxDisplayTitle(item) : t("detail.notification")}
         </Text>
         <IconButton

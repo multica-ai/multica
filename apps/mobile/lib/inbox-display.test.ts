@@ -208,6 +208,25 @@ describe("getAutopilotQuotaBody", () => {
 });
 
 describe("getInboxNoticeBody", () => {
+  it("writes the storage limit notice from its figures, else keeps the server's copy", () => {
+    const notice = (details: InboxItem["details"]) =>
+      item({
+        issue_id: null,
+        type: "storage_quota_exceeded",
+        title: "Server title",
+        body: "Server body",
+        details,
+      });
+    const full = notice({ used_bytes: "9600000000", limit_bytes: "10000000000" });
+
+    expect(getInboxDisplayTitle(full)).toBe("Attachment storage limit reached");
+    expect(getInboxNoticeBody(full)).toContain("9.6 GB of its 10 GB");
+    expect(getInboxNoticeBody(notice({ limit_bytes: "1000" }))).toBe("Server body");
+    expect(getInboxNavigationTarget(full, "acme", "history-1")).toMatchObject({
+      pathname: "/[workspace]/inbox/[id]",
+    });
+  });
+
   const joined = (details: InboxItem["details"]) =>
     item({
       issue_id: null,

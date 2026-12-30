@@ -117,6 +117,16 @@ Droid が見つからない場合は、デーモンを実行するマシンに�
 TUI だけでなく、`codearts run --model provider/model "OK とだけ返してください"` で非対話モードを確認してください。現在の CodeArts CLI では、カスタム provider が TUI で動作しても、`run`、`models`、`serve` には引き続き [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html) が必要な場合があります。Multica は `~/.codeartsdoer/codearts_cli.json` または `.jsonc` からカスタムモデルを検出できますが、実行には `codearts run` を使用するため、その認証要件に従います。
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+`PATH` に独立した `codex` CLI を入れず Codex Desktop だけをインストールしている場合でも、デーモンは同梱 CLI を自動検出します。
+
+- **macOS**：`/Applications`、次に `~/Applications` で `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex`、旧 `Codex.app/Contents/Resources/codex` の順に探します。
+- **Windows**：まず `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` のユーザー単位コピー（更新日時が新しいディレクトリ優先）、次に `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` の MSIX パッケージ（バージョンが高い順）を探します。
+
+明示的な `MULTICA_CODEX_PATH` や `PATH` 上の `codex` が、デスクトップアプリ同梱のパスより優先されます。
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
 DSH CLI は、Node.js 20+ をインストールして `npm install -g @deepseek-ai/dsh` を実行するか、CLI を同梱する後述のデスクトップアプリをインストールして入手します。ターミナルの `PATH` に `dsh` がない場合は、以下のコマンドの `dsh` をアプリ内ランチャーの絶対パスに置き換えてください。続いて Multica ランタイムプロファイルを追加します。このバンドルが Multica の利用する `--stdio` プロトコルを提供しており、素の `dsh` だけでは使えない理由でもあります。デーモンを起動する前に `DEEPSEEK_API_KEY` を設定（または dsh の設定に保存）してください。
@@ -267,4 +277,4 @@ multica daemon restart
 - [デーモンとランタイム](/daemon-runtimes) — オンライン状態、同時実行、カスタムランタイムについて確認する
 - [AI コーディングツール比較](/providers) — Multica で使える機能をツールごとに比較する
 
-macOS の ZCode Desktop はアプリケーションバンドルから自動検出され、Node.js のインストールが必要です。Linux では、デーモンが PATH 上の `zcode` または `/opt/ZCode/zcode` から ZCode Desktop を自動検出し、デスクトップウィンドウを開かずに同梱 CLI を実行します。Linux では Node.js の追加インストールや環境変数の手動設定は不要です。Windows では、デーモンは PATH 上の `zcode` だけを使い、ZCode Desktop は検索しません。ZCode で利用可能な API キー接続を有効にしてください。ZCode アカウントへのサインインで使えるモデルは、Multica では実行できません。モデルと推論レベルの選択肢は ZCode が提供します。[ツールの比較](/providers#zcode)を参照してください。
+macOS の ZCode Desktop はアプリケーションバンドルから自動検出され、Node.js のインストールが必要です。Linux では、デーモンが PATH 上の `zcode` または `/opt/ZCode/zcode` から ZCode Desktop を自動検出し、デスクトップウィンドウを開かずに同梱 CLI を実行します。Linux では Node.js の追加インストールや環境変数の手動設定は不要です。Windows では、デーモンはまず PATH 上の `zcode` を使い、なければ `%LOCALAPPDATA%\Programs\ZCode` または `%ProgramFiles%\ZCode` にある ZCode Desktop を検出して、同じ方法で同梱 CLI を実行します。この場合も Node.js の追加インストールは不要です。ZCode Desktop を別の場所にインストールしている場合は、`MULTICA_ZCODE_PATH` にその `ZCode.exe` のパスを設定してください。ZCode で利用可能な API キー接続を有効にしてください。ZCode アカウントへのサインインで使えるモデルは、Multica では実行できません。モデルと推論レベルの選択肢は ZCode が提供します。[ツールの比較](/providers#zcode)を参照してください。

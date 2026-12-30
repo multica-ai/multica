@@ -1,4 +1,4 @@
-import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { onlineManager, useMutation, useMutationState, useQueryClient, type InfiniteData, type Mutation } from "@tanstack/react-query";
 import { api } from "../api";
 import { issueViewPrefKeys } from "../issue-views/preferences";
 import { projectKeys } from "./queries";
@@ -101,23 +101,58 @@ export function useCompactProjectChat(id: string, sessionId: string) {
   });
 }
 
-export function useUpdateProject() {
+const updateProjectKey = (wsId: string) => ["updateProject", wsId] as const;
+
+const pendingUpdates = (wsId: string, projectId: string) => ({
+  mutationKey: updateProjectKey(wsId),
+  status: "pending" as const,
+  predicate: (mutation: Mutation) =>
+    (mutation.state.variables as { id?: string } | undefined)?.id === projectId,
+});
+
+/**
+ * The project with its changes still being saved. A read that lands before the
+ * server has them, such as one an earlier save set off, cannot show old values.
+ */
+export function useProjectWithPendingUpdates(project: Project): Project {
+  const wsId = useWorkspaceId();
+  const pending = useMutationState({
+    filters: pendingUpdates(wsId, project.id),
+    select: (mutation) => mutation.state.variables as UpdateProjectRequest,
+  });
+  return pending.length > 0 ? Object.assign({}, project, ...pending) : project;
+}
+
+/** Given a project, its saves go out one at a time, in the order they were made. */
+export function useUpdateProject(projectId?: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const paint = (id: string, change: UpdateProjectRequest) => {
+    qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+      old ? { ...old, projects: old.projects.map((p) => (p.id === id ? { ...p, ...change } : p)) } : old,
+    );
+    qc.setQueryData<Project>(projectKeys.detail(wsId, id), (old) =>
+      old ? { ...old, ...change } : old,
+    );
+  };
   return useMutation({
+    mutationKey: updateProjectKey(wsId),
+    scope: projectId ? { id: `project:${projectId}` } : undefined,
     mutationFn: ({ id, ...data }: { id: string } & UpdateProjectRequest) =>
       api.updateProject(id, data),
     onMutate: ({ id, ...data }) => {
       qc.cancelQueries({ queryKey: projectKeys.list(wsId) });
+      qc.cancelQueries({ queryKey: projectKeys.detail(wsId, id), exact: true });
       const prevList = qc.getQueryData<ListProjectsResponse>(projectKeys.list(wsId));
       const prevDetail = qc.getQueryData<Project>(projectKeys.detail(wsId, id));
-      qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
-        old ? { ...old, projects: old.projects.map((p) => (p.id === id ? { ...p, ...data } : p)) } : old,
-      );
-      qc.setQueryData<Project>(projectKeys.detail(wsId, id), (old) =>
-        old ? { ...old, ...data } : old,
-      );
+      paint(id, data);
       return { prevList, prevDetail, id };
+    },
+    onSuccess: (_data, { id }) => {
+      // A read between two saves may have put an older project back. Show what
+      // was just saved, and any later change, until the next read.
+      const pending = qc.getMutationCache().findAll(pendingUpdates(wsId, id));
+      paint(id, Object.assign({}, ...pending.map((mutation) => mutation.state.variables)));
     },
     onError: (err, _vars, ctx) => {
       // Undo this project's fields only, and only where it is still cached: a
@@ -134,8 +169,12 @@ export function useUpdateProject() {
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {
-      qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
-      qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      // A later save still under way refetches when it settles; refetching now
+      // could paint this older project over its optimistic one.
+      if (qc.isMutating(pendingUpdates(wsId, vars.id)) <= 1) {
+        qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
+        qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      }
       // A project's status is a filter dimension of the issue table, so
       // changing it moves issues in and out of a filtered window. Nothing
       // in the issue payload changes, so only this invalidation can

@@ -117,6 +117,16 @@ If Droid is missing, install it on the daemon machine or set `MULTICA_DROID_PATH
 Verify the non-interactive path with `codearts run --model provider/model "Reply OK"`, not only the TUI. The current CodeArts CLI can let a custom provider work in the TUI while `run`, `models`, and `serve` still require [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). Multica can discover custom models from `~/.codeartsdoer/codearts_cli.json` or `.jsonc`, but agent runs use `codearts run` and therefore follow its authorization requirements.
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+If you use Codex Desktop instead of installing a standalone `codex` CLI on `PATH`, the daemon discovers the bundled CLI automatically:
+
+- **macOS**: `/Applications` and `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex`, and legacy `Codex.app/Contents/Resources/codex` (in that order).
+- **Windows**: the per-user copy under `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (newest directory first), then the packaged MSIX executable under `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (highest package version first).
+
+An explicit `MULTICA_CODEX_PATH` or a `codex` on `PATH` takes precedence over bundled Desktop locations.
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
 Get the DSH CLI from npm (install Node.js 20+ and run `npm install -g @deepseek-ai/dsh`) or from one of the desktop apps described below, which bundle it. If `dsh` is not on your terminal's `PATH`, replace it in the commands below with the absolute path of the app's launcher. Then give it the Multica runtime profile — the bundle that implements the `--stdio` protocol Multica drives, and the reason a bare `dsh` is not usable on its own. Set `DEEPSEEK_API_KEY` (or store it in dsh's own settings) before starting the daemon.
@@ -267,4 +277,4 @@ If the tool shows as online but runs still fail, open the issue's run record to 
 - [Daemon and runtimes](/daemon-runtimes) — online status, concurrency, and custom runtimes.
 - [AI coding tools comparison](/providers) — compare what each tool can do in Multica.
 
-ZCode Desktop on macOS is discovered from its application bundle and requires Node.js. On Linux, the daemon discovers ZCode Desktop through `zcode` on PATH or `/opt/ZCode/zcode` and runs its bundled CLI without opening a desktop window. No separate Node.js installation or manual environment configuration is needed on Linux. On Windows, the daemon uses only `zcode` on PATH and does not look for ZCode Desktop. Enable a working API-key connection in ZCode; models from a ZCode account sign-in cannot run in Multica. Model and reasoning choices are supplied by ZCode itself; see [the runtime comparison](/providers#zcode).
+ZCode Desktop on macOS is discovered from its application bundle and requires Node.js. On Linux, the daemon discovers ZCode Desktop through `zcode` on PATH or `/opt/ZCode/zcode` and runs its bundled CLI without opening a desktop window. No separate Node.js installation or manual environment configuration is needed on Linux. On Windows, the daemon uses `zcode` on PATH first, then ZCode Desktop in `%LOCALAPPDATA%\Programs\ZCode` or `%ProgramFiles%\ZCode`, and runs its bundled CLI the same way, also without a separate Node.js installation. If ZCode Desktop is installed elsewhere, set `MULTICA_ZCODE_PATH` to its `ZCode.exe`. Enable a working API-key connection in ZCode; models from a ZCode account sign-in cannot run in Multica. Model and reasoning choices are supplied by ZCode itself; see [the runtime comparison](/providers#zcode).

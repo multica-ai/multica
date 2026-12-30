@@ -779,15 +779,22 @@ func main() {
 	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
-	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	dataKeyPool, err := newDataKeyDBPool(context.Background(), dbURL, startupSettings.ConnectTimeout)
+	if err != nil {
+		slog.Error("unable to configure the data key database pool", "error", err)
+		os.Exit(1)
+	}
+	defer dataKeyPool.Close()
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries, db.New(dataKeyPool))
 	if err != nil {
 		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
 		os.Exit(1)
 	}
 
-	// Every credential check refuses a deleted account (MUL-10578). Set
-	// before the router starts serving, like the access allowlist above.
-	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountDeletedLookup(queries)))
+	// Every credential check refuses a deleted (MUL-10578) or suspended
+	// account. Set before the router starts serving, like the access allowlist
+	// above.
+	auth.SetAccountStates(auth.NewAccountStates(cacheRedis, accountStateLookup(queries)))
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
@@ -832,7 +839,7 @@ func main() {
 	srv := newMainHTTPServer(":"+port, r)
 	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
-	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
+	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}), h)
 	if maintenanceErr != nil {
 		slog.Error("maintenance listener disabled", "error", maintenanceErr)
 	}
@@ -1043,6 +1050,11 @@ func main() {
 		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
+	}
+	// MUL-12583: cancels runs nobody verified for a day. It does not depend on
+	// the feature switch, so turning that off leaves no run waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(taskSvc.ExpireHeldRuns)); err != nil {
+		slog.Error("scheduler: register held run expiry", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

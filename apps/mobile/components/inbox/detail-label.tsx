@@ -61,6 +61,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   autopilot_paused: "type.autopilot_paused",
   autopilot_quota_exceeded: "type.autopilot_quota_exceeded",
   app_tool_calls_quota_exceeded: "type.app_tool_calls_quota_exceeded",
+  storage_quota_exceeded: "type.storage_quota_exceeded",
   children_done: "type.children_done",
   blockers_done: "type.blockers_done",
   project_owner_joined: "type.project_owner_joined",
@@ -69,6 +70,8 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   question_follow_up: "type.question_follow_up",
   app_action_reminder: "type.app_action_reminder",
   app_connect_requested: "type.app_connect_requested",
+  run_verification_required: "type.run_verification_required",
+  run_verification_expired: "type.run_verification_expired",
   app_action_result: "type.app_action_result",
 };
 
@@ -103,8 +106,11 @@ export function InboxDetailLabel({
   if (item.type === "status_changed" && details.to) {
     const status = details.to;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_status")}
         </Text>
         <StatusIcon
@@ -113,7 +119,10 @@ export function InboxDetailLabel({
           icon={iconOf(status)} color={colorOf(status)}
           size={12}
         />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {labelOf(status)}
         </Text>
       </View>
@@ -123,12 +132,18 @@ export function InboxDetailLabel({
   if (item.type === "priority_changed" && details.to) {
     const priority = details.to as IssuePriority;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_priority")}
         </Text>
         <PriorityIcon priority={priority} size={12} />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {t(PRIORITY_LABEL[priority])}
         </Text>
       </View>
@@ -181,6 +196,8 @@ export function InboxDetailLabel({
         return t("type.run_limit_blocked");
       case "app_tool_calls_quota_exceeded":
         return t("type.app_tool_calls_limit_blocked");
+      case "storage_quota_exceeded":
+        return t("type.storage_limit_blocked");
       case "children_done": {
         if (details.timing !== "delivered") return t(TYPE_KEY[item.type]);
         const undelivered = Number(details.undelivered) || 0;

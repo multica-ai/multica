@@ -12,6 +12,7 @@ import {
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
 import { useTabStore } from "@/stores/tab-store";
+import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 
 const state = vi.hoisted(() => ({
@@ -147,8 +148,17 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 }));
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("@multica/views/run-verification", () => ({ HeldRunsNotice: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
 vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
+vi.mock("@multica/views/projects/components/projects-feature-intro-modal", () => ({
+  ProjectsFeatureIntroModal: ({ suppressed }: { suppressed?: boolean }) => (
+    <div
+      data-testid="projects-feature-intro-modal"
+      data-suppressed={suppressed ? "true" : "false"}
+    />
+  ),
+}));
 vi.mock("./tab-bar", () => ({
   TabBar: ({ v1 }: { v1?: boolean }) => (
     <div data-testid="tab-bar" data-v1={v1 ? "true" : "false"} />
@@ -407,5 +417,24 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(getByTestId("app-bottom-bar")).toBeInTheDocument();
     expect(getByTestId("floating-chat")).toBeInTheDocument();
     expect(getByTestId("tab-bar")).toHaveAttribute("data-v1", "false");
+    expect(getByTestId("projects-feature-intro-modal")).toHaveAttribute(
+      "data-suppressed",
+      "false",
+    );
+
+    act(() => {
+      useWindowOverlayStore.getState().open({ type: "onboarding" });
+    });
+    expect(getByTestId("projects-feature-intro-modal")).toHaveAttribute(
+      "data-suppressed",
+      "true",
+    );
+    act(() => {
+      useWindowOverlayStore.getState().close();
+    });
+    expect(getByTestId("projects-feature-intro-modal")).toHaveAttribute(
+      "data-suppressed",
+      "false",
+    );
   });
 });

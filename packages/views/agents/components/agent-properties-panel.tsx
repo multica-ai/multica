@@ -27,6 +27,7 @@ import { AgentAppsProperty } from "./agent-apps-property";
 import { AgentPresenceIndicator } from "./agent-presence-indicator";
 import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
+import { RunVerificationMark } from "../../run-verification/run-verification-mark";
 import { RuntimePicker } from "./inspector/runtime-picker";
 import { ThinkingPropRow } from "./inspector/thinking-prop-row";
 import { useExecutionControls } from "./inspector/use-execution-controls";
@@ -133,6 +134,7 @@ export function AgentPropertiesPanel({
             canEdit={canEdit && !qoderRuntime}
             onChange={changeRuntime}
           />
+          <RunVerificationMark runtimeId={agent.runtime_id} />
         </ObjectProperty>
 
         <ObjectProperty label={tr(($) => $.page.columns.harness)}>

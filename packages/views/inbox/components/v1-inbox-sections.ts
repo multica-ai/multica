@@ -103,6 +103,8 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
+  run_verification_required: "ask",
+  run_verification_expired: "ask",
   // Someone called the viewer by name.
   mentioned: "ask",
   doc_mentioned: "ask",
@@ -113,6 +115,7 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   autopilot_paused: "ask",
   autopilot_quota_exceeded: "ask",
   app_tool_calls_quota_exceeded: "ask",
+  storage_quota_exceeded: "ask",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",
   issue_assigned: "ask",

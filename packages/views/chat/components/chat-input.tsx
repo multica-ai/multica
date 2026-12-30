@@ -583,6 +583,8 @@ export function ChatInput({
   // sync effect had already skipped on a dirty editor; and a layout effect is
   // part of the commit, so no pending debounce timer can fire ahead of it.
   const deferredAdoptRef = useRef(false);
+  // Whether a focus request has landed in the loaded draft (see below).
+  const draftFocusedRef = useRef(false);
   useLayoutEffect(() => {
     const loadedKey = editorDraftKeyRef.current;
     if (loadedKey === draftKey) {
@@ -609,6 +611,7 @@ export function ChatInput({
     uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
     editorChatSessionIdRef.current = resolvedChatSessionId;
+    draftFocusedRef.current = false;
     setLoadedDraftKey(draftKey);
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
     if (!deferredAdoptRef.current) {
@@ -629,9 +632,14 @@ export function ChatInput({
   // yet, so this works even on the first render of a freshly-mounted compose
   // box. `0` is inert on purpose. Handled requests are reported back so the
   // owner can stop passing them to a later composer.
+  //
+  // Loading a draft keeps the previous draft's caret offset, so the first focus
+  // after each load goes to the end. Later ones (the window reopening on the
+  // same chat) leave the caret where the person left it.
   useEffect(() => {
     if (!focusRequest) return;
-    editorRef.current?.focus();
+    editorRef.current?.focus(draftFocusedRef.current ? undefined : "end");
+    draftFocusedRef.current = true;
     onFocusRequestApplied?.(focusRequest);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [focusRequest]);
