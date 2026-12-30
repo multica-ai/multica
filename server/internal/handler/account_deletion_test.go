@@ -80,6 +80,7 @@ func newDeletionTestUser(t *testing.T, language string) (userID, email string) {
 	userID = dbfx.User(t, "Deletion Test", email, testutil.Cols{"language": language})
 	dbfx.Cleanup(t, `DELETE FROM account_deletion WHERE user_id = $1`, userID)
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	return userID, email
 }
@@ -237,6 +238,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code WHERE email = $1`, email); n != 0 {
 		t.Fatalf("verification codes left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code_send WHERE email = $1`, email); n != 0 {
+		t.Fatalf("verification code sends left = %d", n)
 	}
 	deletedEmail := outbox.last(t)
 	if deletedEmail.To != email || deletedEmail.Subject != "你的 Multica 账号已删除" {

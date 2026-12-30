@@ -1,0 +1,257 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// codeRequest asks for verification codes of one purpose for one address.
+type codeRequest struct {
+	purpose string
+	email   string
+	send    func() *testutil.Response
+	// emails is how many codes were emailed to the address.
+	emails func() int
+}
+
+func newLoginCodeRequest(t *testing.T, email string) codeRequest {
+	t.Helper()
+	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
+	var sent atomic.Int64
+	testHandler.EmailService.SetVerificationCodeSender(func(to, code string) error {
+		if to == email {
+			sent.Add(1)
+		}
+		return recordTestVerificationCode(to, code)
+	})
+	t.Cleanup(func() { testHandler.EmailService.SetVerificationCodeSender(recordTestVerificationCode) })
+	return codeRequest{
+		purpose: auth.VerificationPurposeLogin,
+		email:   email,
+		send: func() *testutil.Response {
+			return testutil.Call(t, testHandler.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email}))
+		},
+		emails: func() int { return int(sent.Load()) },
+	}
+}
+
+func newAccountDeletionCodeRequest(t *testing.T) codeRequest {
+	t.Helper()
+	outbox := captureAccountEmails(t)
+	userID, email := newDeletionTestUser(t, "en")
+	return codeRequest{
+		purpose: auth.VerificationPurposeAccountDeletion,
+		email:   email,
+		send: func() *testutil.Response {
+			return testutil.Call(t, testHandler.SendAccountDeletionCode, deletionRequest(userID, http.MethodPost, "/api/me/deletion/code", map[string]string{"email": email}))
+		},
+		emails: func() int { return outbox.countTo(email) },
+	}
+}
+
+func newTwoFactorCodeRequest(t *testing.T) codeRequest {
+	t.Helper()
+	enableTwoFactor(t)
+	outbox := captureAccountEmails(t)
+	userID, email := newTwoFactorUser(t)
+	return codeRequest{
+		purpose: auth.VerificationPurposeTwoFactor,
+		email:   email,
+		send: func() *testutil.Response {
+			return testutil.Call(t, testHandler.SendTwoFactorEmailCode, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/email-code", nil))
+		},
+		emails: func() int { return outbox.countTo(email) },
+	}
+}
+
+func (b *accountEmailOutbox) countTo(email string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, msg := range b.sent {
+		if msg.To == email {
+			n++
+		}
+	}
+	return n
+}
+
+// forEachCodeRequest runs test for every endpoint that emails a code.
+func forEachCodeRequest(t *testing.T, test func(t *testing.T, req codeRequest)) {
+	t.Run("sign-in", func(t *testing.T) {
+		test(t, newLoginCodeRequest(t, "code-send-"+uuid.NewString()[:8]+"@example.test"))
+	})
+	t.Run("account deletion", func(t *testing.T) { test(t, newAccountDeletionCodeRequest(t)) })
+	t.Run("two-step verification", func(t *testing.T) { test(t, newTwoFactorCodeRequest(t)) })
+}
+
+func (c codeRequest) storedCodes(t *testing.T) int {
+	t.Helper()
+	return dbfx.Count(t, `SELECT count(*) FROM verification_code WHERE email = $1 AND purpose = $2`, c.email, c.purpose)
+}
+
+// letTimePass moves the address's send record into the past and drops its
+// codes, which are deleted long before the send record is.
+func (c codeRequest) letTimePass(t *testing.T, d time.Duration) {
+	t.Helper()
+	dbfx.Exec(t, `
+		UPDATE verification_code_send
+		SET window_started_at = window_started_at - make_interval(secs => $3),
+		    next_send_at = next_send_at - make_interval(secs => $3)
+		WHERE email = $1 AND purpose = $2`, c.email, c.purpose, d.Seconds())
+	dbfx.Exec(t, `DELETE FROM verification_code WHERE email = $1 AND purpose = $2`, c.email, c.purpose)
+}
+
+func wantRetryAfter(t *testing.T, resp *testutil.Response, atMost time.Duration) time.Duration {
+	t.Helper()
+	resp.Want(http.StatusTooManyRequests)
+	seconds, err := strconv.Atoi(resp.Header().Get("Retry-After"))
+	if err != nil {
+		t.Fatalf("Retry-After = %q: %v", resp.Header().Get("Retry-After"), err)
+	}
+	wait := time.Duration(seconds) * time.Second
+	if wait <= 0 || wait > atMost {
+		t.Fatalf("Retry-After = %s, want at most %s", wait, atMost)
+	}
+	return wait
+}
+
+func TestCodeRequestSendsOneCodePerInterval(t *testing.T) {
+	forEachCodeRequest(t, func(t *testing.T, req codeRequest) {
+		const requests = 40
+		var statuses sync.Map
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range requests {
+			wg.Go(func() {
+				<-start
+				statuses.Store(i, req.send().Code)
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		got := map[int]int{}
+		statuses.Range(func(_, status any) bool {
+			got[status.(int)]++
+			return true
+		})
+		if got[http.StatusOK] != 1 || got[http.StatusTooManyRequests] != requests-1 {
+			t.Errorf("statuses = %v, want one 200 and %d 429", got, requests-1)
+		}
+		if n := req.emails(); n != 1 {
+			t.Errorf("emails sent = %d, want 1", n)
+		}
+		if n := req.storedCodes(t); n != 1 {
+			t.Errorf("codes stored = %d, want 1", n)
+		}
+	})
+}
+
+func TestCodeRequestInterval(t *testing.T) {
+	forEachCodeRequest(t, func(t *testing.T, req codeRequest) {
+		req.send().Want(http.StatusOK)
+		wantRetryAfter(t, req.send(), verificationCodeSendInterval+time.Second)
+		req.letTimePass(t, verificationCodeSendInterval)
+		req.send().Want(http.StatusOK)
+		if n := req.emails(); n != 2 {
+			t.Fatalf("emails sent = %d, want 2", n)
+		}
+	})
+}
+
+func TestCodeRequestDailyLimit(t *testing.T) {
+	forEachCodeRequest(t, func(t *testing.T, req codeRequest) {
+		sendDailyLimit := func() {
+			t.Helper()
+			for range verificationCodeDailyLimit {
+				req.send().Want(http.StatusOK)
+				req.letTimePass(t, verificationCodeSendInterval)
+			}
+		}
+		sendDailyLimit()
+
+		// Over the limit codes are an hour apart, although none of the
+		// earlier ones is stored any more.
+		if n := req.storedCodes(t); n != 0 {
+			t.Fatalf("codes stored = %d, want 0", n)
+		}
+		if wait := wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval); wait <= verificationCodeSendInterval {
+			t.Fatalf("Retry-After over the daily limit = %s", wait)
+		}
+		req.letTimePass(t, verificationCodeSlowSendInterval)
+		req.send().Want(http.StatusOK)
+		req.letTimePass(t, verificationCodeSendInterval)
+		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
+
+		// The next day starts over.
+		req.letTimePass(t, 24*time.Hour)
+		sendDailyLimit()
+		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
+	})
+}
+
+// A send in progress holds up only requests for the same address and purpose,
+// and only that address and purpose uses up its limit.
+func TestCodeRequestsAreIndependent(t *testing.T) {
+	ctx := context.Background()
+	deletion := newAccountDeletionCodeRequest(t)
+	other := newLoginCodeRequest(t, "code-send-"+uuid.NewString()[:8]+"@example.test")
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	claimed, err := testHandler.Queries.WithTx(tx).ClaimVerificationCodeSend(ctx, db.ClaimVerificationCodeSendParams{
+		Email: deletion.email, Purpose: auth.VerificationPurposeLogin, DailyLimit: 1, SlowIntervalSeconds: 3600, MinIntervalSeconds: 3600,
+	})
+	if err != nil || claimed != 1 {
+		t.Fatalf("claim = %d, %v", claimed, err)
+	}
+	other.send().Want(http.StatusOK)
+	deletion.send().Want(http.StatusOK)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	login := newLoginCodeRequest(t, deletion.email)
+	wantRetryAfter(t, login.send(), time.Hour)
+	deletion.letTimePass(t, verificationCodeSendInterval)
+	deletion.send().Want(http.StatusOK)
+}
+
+func TestSendCodeRemovesStaleSendRecords(t *testing.T) {
+	insert := func(name, windowAge, nextSendIn string) string {
+		email := fmt.Sprintf("code-send-%s-%s@example.test", name, uuid.NewString()[:8])
+		dbfx.InsertNoID(t, "verification_code_send", testutil.Cols{
+			"email": email, "purpose": auth.VerificationPurposeLogin, "sent_count": 1,
+			"window_started_at": testutil.Raw("now() - interval '" + windowAge + "'"),
+			"next_send_at":      testutil.Raw("now() + interval '" + nextSendIn + "'"),
+		}, "email = $1", email)
+		return email
+	}
+	stale := insert("stale", "25 hours", "-1 hour")
+	counting := insert("counting", "23 hours", "-1 hour")
+	waiting := insert("waiting", "25 hours", "1 minute")
+
+	newLoginCodeRequest(t, "code-send-"+uuid.NewString()[:8]+"@example.test").send().Want(http.StatusOK)
+
+	for email, want := range map[string]int{stale: 0, counting: 1, waiting: 1} {
+		if n := dbfx.Count(t, `SELECT count(*) FROM verification_code_send WHERE email = $1`, email); n != want {
+			t.Errorf("send records for %s = %d, want %d", email, n, want)
+		}
+	}
+}
