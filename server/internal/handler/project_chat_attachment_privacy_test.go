@@ -688,6 +688,14 @@ func (s *fakeCloudStorage) Upload(_ context.Context, key string, data []byte, _,
 	return s.ObjectURL(key), nil
 }
 
+func (s *fakeCloudStorage) UploadStream(ctx context.Context, key string, r io.Reader, _ int64, contentType, filename string) (string, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	return s.Upload(ctx, key, data, contentType, filename)
+}
+
 func (s *fakeCloudStorage) Delete(_ context.Context, key string) {
 	delete(s.objects, key)
 }

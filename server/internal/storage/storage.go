@@ -8,6 +8,9 @@ import (
 
 type Storage interface {
 	Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error)
+	// UploadStream is Upload without holding the object in memory. sizeBytes
+	// must be the exact length of data.
+	UploadStream(ctx context.Context, key string, data io.Reader, sizeBytes int64, contentType string, filename string) (string, error)
 	Delete(ctx context.Context, key string)
 	// DeleteObject is Delete with the error surfaced — the channel-media
 	// reconciler schedules retries on failure instead of assuming success.

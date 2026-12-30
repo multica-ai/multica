@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -467,8 +468,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		var sizeErr *http.MaxBytesError
+		var tempErr *fs.PathError
 		if errors.As(err, &sizeErr) {
 			writeError(w, http.StatusRequestEntityTooLarge, "file exceeds the 100 MiB upload limit")
+		} else if errors.As(err, &tempErr) {
+			slog.Error("failed to write upload to the temporary directory", "error", err)
+			writeError(w, http.StatusInternalServerError, "upload failed")
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid multipart form")
 		}
@@ -482,14 +487,15 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	// Sniff actual content type from file bytes instead of trusting the client header.
-	buf := make([]byte, 512)
-	n, err := file.Read(buf)
-	if err != nil && err != io.EOF {
+	// The content type and an image's pixel size come from the start of the
+	// file; the rest is only ever streamed to storage.
+	head, err := io.ReadAll(io.LimitReader(file, imagemetadata.HeaderBytes))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read file")
 		return
 	}
-	contentType := http.DetectContentType(buf[:n])
+	// Sniff actual content type from file bytes instead of trusting the client header.
+	contentType := http.DetectContentType(head)
 	// Override with extension-based type when the sniffer gets it wrong.
 	if ct, ok := extContentTypes[strings.ToLower(path.Ext(header.Filename))]; ok {
 		contentType = ct
@@ -497,12 +503,6 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	// Seek back so the full file is uploaded.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read file")
-		return
-	}
-
-	data, err := io.ReadAll(file)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "failed to read file")
 		return
 	}
 
@@ -538,7 +538,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			UploaderID:   parseUUID(uploaderID),
 			Filename:     header.Filename,
 			ContentType:  contentType,
-			SizeBytes:    int64(len(data)),
+			SizeBytes:    header.Size,
 		}
 
 		if (r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") &&
@@ -696,11 +696,11 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if dimensions, ok := imagemetadata.Dimensions(data); ok {
+		if dimensions, ok := imagemetadata.Dimensions(head); ok {
 			params.Width = pgtype.Int4{Int32: dimensions.Width, Valid: true}
 			params.Height = pgtype.Int4{Int32: dimensions.Height, Valid: true}
 		}
-		link, err := h.Storage.Upload(r.Context(), key, data, contentType, header.Filename)
+		link, err := h.Storage.UploadStream(r.Context(), key, file, header.Size, contentType, header.Filename)
 		if err != nil {
 			if writeRequestCancellation(w, r, err) {
 				return
@@ -786,7 +786,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// No workspace context (e.g. avatar upload) — upload directly.
-	link, err := h.Storage.Upload(r.Context(), key, data, contentType, header.Filename)
+	link, err := h.Storage.UploadStream(r.Context(), key, file, header.Size, contentType, header.Filename)
 	if err != nil {
 		if writeRequestCancellation(w, r, err) {
 			return

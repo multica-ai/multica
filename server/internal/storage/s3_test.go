@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -903,4 +909,89 @@ func TestS3StorageGCSConcurrentRequests(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// A file on disk can be rewound, so it uploads with the same signed payload as
+// an in-memory upload and survives a retry. Only a one-shot stream needs the
+// unsigned form.
+func TestS3StorageUploadStreamSeekableFileIsSignedAndRetried(t *testing.T) {
+	payload := bytes.Repeat([]byte("seekable payload "), 1<<14)
+	sum := sha256.Sum256(payload)
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		if got := r.Header.Get("X-Amz-Content-Sha256"); got != hex.EncodeToString(sum[:]) {
+			t.Errorf("payload hash = %q, want the file's SHA-256", got)
+		}
+		if !bytes.Equal(body, payload) {
+			t.Errorf("attempt body has %d bytes, want the whole %d-byte file", len(body), len(payload))
+		}
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "upload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if _, err := file.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+
+	store := newS3SigningTestStore(t, server, server.URL)
+	if _, err := store.UploadStream(context.Background(), "file", file, int64(len(payload)), "application/octet-stream", "file"); err != nil {
+		t.Fatal(err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("attempts = %d, want a retry after the 503", got)
+	}
+}
+
+// Switching a caller from Upload to UploadStream with a file must not change
+// what the object store sees, whichever provider it is.
+func TestS3StorageUploadStreamSeekableMatchesUpload(t *testing.T) {
+	payload := []byte("attachment contents")
+	for _, endpoint := range []string{"", "https://storage.googleapis.com", "https://minio.example.com"} {
+		t.Run("endpoint="+endpoint, func(t *testing.T) {
+			type request struct {
+				header http.Header
+				length int64
+				body   string
+			}
+			observed := make(chan request, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+				}
+				header := r.Header.Clone()
+				for _, perRequest := range []string{"Authorization", "X-Amz-Date", "Amz-Sdk-Invocation-Id"} {
+					header.Del(perRequest)
+				}
+				observed <- request{header, r.ContentLength, string(body)}
+			}))
+			t.Cleanup(server.Close)
+			store := newS3SigningTestStore(t, server, endpoint)
+
+			if _, err := store.Upload(context.Background(), "file", payload, "text/plain", "file.txt"); err != nil {
+				t.Fatal(err)
+			}
+			buffered := <-observed
+			if _, err := store.UploadStream(context.Background(), "file", bytes.NewReader(payload), int64(len(payload)), "text/plain", "file.txt"); err != nil {
+				t.Fatal(err)
+			}
+			if streamed := <-observed; !reflect.DeepEqual(streamed, buffered) {
+				t.Fatalf("streamed request differs from the buffered one:\n%+v\n%+v", streamed, buffered)
+			}
+		})
+	}
 }

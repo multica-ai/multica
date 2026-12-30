@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -26,10 +25,6 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
-
-type sourceContextStreamUploader interface {
-	UploadStream(ctx context.Context, key string, reader io.Reader, sizeBytes int64, contentType string, filename string) (string, error)
-}
 
 var errSourceContextResponseWritten = errors.New("source context response already written")
 var errSourceContextBadRequest = errors.New("source context bad request")
@@ -668,9 +663,8 @@ func (h *Handler) cloneSourceContext(ctx context.Context, workspaceID, userID, c
 		capture, err := service.PrepareSourceContextCapture(build, contextID, workspaceID, userID, time.Now(), nil)
 		return capture, nil, err
 	}
-	uploader, ok := h.Storage.(sourceContextStreamUploader)
-	if h.Storage == nil || !ok {
-		return service.SourceContextCapture{}, nil, errors.New("storage does not support streaming upload")
+	if h.Storage == nil {
+		return service.SourceContextCapture{}, nil, errors.New("storage is not configured")
 	}
 	clones := make([]service.SourceContextClone, 0, len(build.Rows))
 	keys := make([]string, 0, len(build.Rows))
@@ -696,7 +690,7 @@ func (h *Handler) cloneSourceContext(ctx context.Context, workspaceID, userID, c
 			cleanup()
 			return service.SourceContextCapture{}, nil, fmt.Errorf("record source context object intent: %w", err)
 		}
-		url, uploadErr := uploader.UploadStream(ctx, cloneKey, reader, source.SizeBytes, source.ContentType, source.Filename)
+		url, uploadErr := h.Storage.UploadStream(ctx, cloneKey, reader, source.SizeBytes, source.ContentType, source.Filename)
 		closeErr := reader.Close()
 		if uploadErr != nil || closeErr != nil {
 			cleanup()

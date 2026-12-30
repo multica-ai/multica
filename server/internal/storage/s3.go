@@ -484,14 +484,20 @@ func (s *S3Storage) UploadStream(ctx context.Context, key string, data io.Reader
 		CacheControl:       aws.String("max-age=432000,public"),
 		StorageClass:       s.storageClass(),
 	}
-	_, err := s.client.PutObject(ctx, input, func(opts *s3.Options) {
-		// A non-seekable stream cannot be rewound for SigV4 payload hashing.
-		// S3 supports UNSIGNED-PAYLOAD for authenticated requests. Avoid the
-		// optional trailing-checksum path as well: it requires another rewind
-		// or aws-chunked framing that S3-compatible backends handle unevenly.
-		opts.APIOptions = append(opts.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
-		opts.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
-	})
+	// A file on disk can be read twice, so it is signed exactly as Upload
+	// signs an in-memory body.
+	options := s.uploadChecksumOptions()
+	if _, seekable := data.(io.Seeker); !seekable {
+		options = []func(*s3.Options){func(opts *s3.Options) {
+			// A non-seekable stream cannot be rewound for SigV4 payload hashing.
+			// S3 supports UNSIGNED-PAYLOAD for authenticated requests. Avoid the
+			// optional trailing-checksum path as well: it requires another rewind
+			// or aws-chunked framing that S3-compatible backends handle unevenly.
+			opts.APIOptions = append(opts.APIOptions, v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware)
+			opts.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		}}
+	}
+	_, err := s.client.PutObject(ctx, input, options...)
 	if err != nil {
 		return "", fmt.Errorf("s3 PutObject: %w", err)
 	}

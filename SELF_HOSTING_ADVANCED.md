@@ -178,6 +178,11 @@ without `Content-Length`. If you deploy your own reverse proxy or ingress,
 allow request bodies of at least **101 MiB** there too. The upload limit is fixed;
 no upload-size environment variable is supported.
 
+While it receives a file larger than 1 MiB, the backend keeps it in the system
+temporary directory (`/tmp`, or `TMPDIR` when set) and deletes it when the
+request ends. If you run the container with a read-only root filesystem, mount a
+writable volume there, with room for the uploads you expect at the same time.
+
 #### S3 / CloudFront
 
 | Variable | Description |
