@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,14 +8,13 @@ import { api, SecondFactorCancelledError, setApiInstance } from "@multica/core/a
 import { ApiClient } from "@multica/core/api/client";
 import { useModalStore } from "@multica/core/modals";
 import { runVerificationOptions } from "@multica/core/run-verification";
-import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { AgentRuntime, HeldRun, RunVerification } from "@multica/core/types";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { signInForTest } from "../test/session";
 import { renderWithI18n } from "../test/i18n";
+import { RunVerificationNotice } from "../inbox/components/run-verification-notice";
 import { RunVerificationSection } from "../runtimes/components/run-verification-section";
 import { HeldRunsModal } from "./held-runs-modal";
-import { HeldRunsNotice } from "./held-runs-notice";
 import { RunVerificationMark } from "./run-verification-mark";
 import { SecondFactorPromptHost } from "./second-factor-prompt";
 
@@ -31,22 +30,26 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => ({ "agent-1": "Atlas" })[id] ?? "Unknown" }),
 }));
-vi.mock("@multica/core/chat", () => ({
-  useChatStore: (select: (state: unknown) => unknown) => select({ isOpen: false, floatingChatEnabled: true }),
-}));
+vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ pathname: "/acme/issues", push: vi.fn() }),
   AppLink: ({ href, children, ...props }: { href: string; children?: ReactNode }) => (
     <a href={href} {...props}>
       {children}
     </a>
   ),
 }));
+vi.mock("../auth/passkey", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/passkey")>()),
+  passkeysUsable: () => true,
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const TOTP_ON = {
   available: true, enabled: true, totp_available: true, totp_enabled: true, passkeys_available: false, passkeys: [],
 };
+const BOTH_ON = { ...TOTP_ON, passkeys_available: true, passkeys: [{ id: "passkey-1", name: "Laptop" }] };
+/** An answer that comes once the dialog is open, as over a network. */
+const later = (status: object) => new Promise<object>((resolve) => setTimeout(resolve, 50, status));
 const run = (id: string, over: Partial<HeldRun> = {}): HeldRun => ({
   task_id: id, agent_id: "agent-1", runtime_id: "runtime-1",
   issue_id: `issue-${id}`, issue_identifier: `ACM-${id}`, issue_title: `Title ${id}`,
@@ -59,7 +62,7 @@ const server = {
   role: "member",
   /** How often it was asked what it holds. */
   reads: 0,
-  twoFactor: TOTP_ON as object,
+  twoFactor: TOTP_ON as object | Promise<object>,
   state: { available: true, machines: [], held_runs: [] } as RunVerification,
   requests: [] as { method: string; path: string; body: unknown; proof: { code: string } | null }[],
 };
@@ -79,7 +82,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const { pathname } = new URL(url);
     const method = init.method ?? "GET";
-    if (pathname === "/api/me/two-factor") return respond(200, server.twoFactor);
+    if (pathname === "/api/me/two-factor") return respond(200, await server.twoFactor);
     if (pathname === "/api/workspaces/workspace-1/members") {
       return respond(200, [{ id: "member-1", workspace_id: "workspace-1", user_id: "user-1", role: server.role }]);
     }
@@ -100,7 +103,6 @@ beforeEach(() => {
   setApiInstance(new ApiClient("https://api.example.test"));
   signInForTest();
   useModalStore.setState({ modal: null, data: null });
-  useSessionPromptStore.setState({ corner: null, cornerStack: [] });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -167,6 +169,24 @@ describe("the second-step prompt", () => {
     expect(server.requests).toHaveLength(1);
   });
 
+  it("names the passkey, and hands it the focus instead of the other method", async () => {
+    server.twoFactor = later(BOTH_ON);
+    show(<SecondFactorPromptHost />);
+    const saved = save();
+    const passkey = await screen.findByRole("button", { name: "Continue with passkey" });
+    await waitFor(() => expect(passkey).toHaveFocus());
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Confirm with your passkey to continue.");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Use your authenticator app" }));
+    expect(screen.getByRole("textbox", { name: "Authenticator code" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+
+    await press("Use a passkey");
+    expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
+    await press("Cancel");
+    await saved;
+  });
+
   it("sends an account without two-step verification to the settings", async () => {
     server.twoFactor = { ...TOTP_ON, enabled: false, totp_enabled: false };
     show(<SecondFactorPromptHost />);
@@ -216,16 +236,21 @@ describe("the held runs dialog", () => {
     expect(server.requests).toMatchObject([{ body: { task_ids: ["1", "2"] }, proof: null }]);
   });
 
-  it("cancels a run in place, except a chat's", async () => {
+  it("hands the focus to the button that asks for the passkey", async () => {
+    server.twoFactor = later(BOTH_ON);
+    server.state = { available: true, machines: unverified, held_runs: [run("1")] };
+    modal(null);
+    const start = await screen.findByRole("button", { name: "Verify and start" });
+    await waitFor(() => expect(start).toHaveFocus());
+  });
+
+  it("says whose run it is and what was asked, without the comment's markup", async () => {
     server.state = {
       available: true, machines: verified,
-      held_runs: [run("1"), run("2", { issue_id: null, issue_identifier: "", chat_session_id: "chat-1" })],
+      held_runs: [run("1", { summary: "[@Atlas](mention://agent/agent-1) please look" })],
     };
     modal(null);
-    const chat = (await screen.findByRole("link", { name: "Chat" })).closest("li")!;
-    expect(within(chat).queryByRole("button", { name: "Cancel run" })).toBeNull();
-    await press("Cancel run");
-    await waitFor(() => expect(server.requests).toMatchObject([{ method: "POST", path: "/api/tasks/1/cancel" }]));
+    await screen.findByText("Atlas · please look");
   });
 
   it("says so when nothing waits anymore", async () => {
@@ -234,32 +259,18 @@ describe("the held runs dialog", () => {
   });
 });
 
-it("the corner notice opens the dialog, and returns only for a new held run", async () => {
-  server.state = { available: true, machines: [], held_runs: [run("1")] };
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderWithI18n(
-    <QueryClientProvider client={qc}>
-      <HeldRunsNotice />
-    </QueryClientProvider>,
-  );
-  await screen.findByRole("heading", { name: "1 run is waiting for you" });
-  await press("Review");
-  expect(useModalStore.getState().modal).toBe("held-runs");
-  await press("Dismiss");
-  expect(screen.queryByRole("heading")).toBeNull();
-  expect(useSessionPromptStore.getState().cornerStack).toEqual([]);
-  server.state = { ...server.state, held_runs: [run("1"), run("2")] };
-  await act(() => qc.invalidateQueries());
-  await screen.findByRole("heading", { name: "2 runs are waiting for you" });
+it("the inbox notice for runs without an issue opens everything that waits", async () => {
+  show(<RunVerificationNotice />);
+  await press("Verify");
+  expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: null });
 });
 
-// The server refuses it to guests, and the notice is on every page.
+// The server refuses it to guests, who see the mark too.
 it.each([["member", 1], ["guest", 0]])("as a %s, asks what is held %i times", async (role, reads) => {
   server.role = role;
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithI18n(
     <QueryClientProvider client={qc}>
-      <HeldRunsNotice />
       <RunVerificationMark runtimeId="runtime-1" />
     </QueryClientProvider>,
   );
@@ -298,8 +309,17 @@ describe("the machine setting", () => {
     await answer();
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
     expect(server.requests.at(-1)).toMatchObject({
-      method: "PUT", path: "/api/runtimes/runtime-1/run-verification", body: { window_seconds: 1800 },
+      method: "PUT", path: "/api/runtimes/runtime-1/run-verification", body: { window_seconds: 3600 },
     });
+  });
+
+  it("offers 1, 4 and 8 hours, and keeps another time that was saved", async () => {
+    server.state = { ...server.state, machines: [machine] };
+    section();
+    await userEvent.click(await screen.findByRole("combobox", { name: "Ask again after" }));
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "30 minutes", "1 hour", "4 hours", "8 hours", "Custom...",
+    ]);
   });
 
   it("stays off, without an error, when the second step is cancelled", async () => {

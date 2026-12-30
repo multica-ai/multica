@@ -149,6 +149,7 @@ import {
   getInboxDisplayTitle,
   inboxRowHref,
   isAutopilotQuotaNotice,
+  isRunVerificationNotice,
   isTitledByType,
   isQuickCreateOutcome,
   resolveDetailItem,
@@ -156,6 +157,7 @@ import {
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
 import { InstructionChangeNotice } from "./instruction-change-notice";
+import { RunVerificationNotice } from "./run-verification-notice";
 import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
@@ -1857,7 +1859,7 @@ export function InboxPage() {
                 : getInboxDisplayTitle(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
-            {detailItem.type === "instruction_change_requested" ? (
+            {isRunVerificationNotice(detailItem) || detailItem.type === "instruction_change_requested" ? (
               <InboxDetailLabel item={detailItem} />
             ) : (
               typeLabels[detailItem.type]
@@ -1874,6 +1876,8 @@ export function InboxPage() {
         <StorageQuotaNotice item={detailItem} />
       ) : detailItem.type === "instruction_change_requested" ? (
         <InstructionChangeNotice item={detailItem} />
+      ) : isRunVerificationNotice(detailItem) ? (
+        <RunVerificationNotice />
       ) : detailItem.type === "quick_create_failed" ? (
         <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (

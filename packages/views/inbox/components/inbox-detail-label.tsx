@@ -171,6 +171,12 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       return <span>{t(($) => $.labels.app_tool_calls_quota_blocked)}</span>;
     case "storage_quota_exceeded":
       return <span>{t(($) => $.labels.storage_quota_blocked)}</span>;
+    case "run_verification_required":
+    case "run_verification_expired": {
+      // Without an issue the title already says what it is; this says whose run.
+      if (!item.issue_id && item.actor_id) return <span>{getActorName("agent", item.actor_id)}</span>;
+      return <span>{typeLabels[item.type]}</span>;
+    }
     // The title already says what it is; this says whose instructions.
     case "instruction_change_requested":
       return <span>{getActorName("agent", details.agent_id ?? "")}</span>;

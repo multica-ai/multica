@@ -154,7 +154,7 @@
   "run_verification": {
     "title": "Verificación en dos pasos",
     "require": "Verificar antes de iniciar ejecuciones",
-    "scope": "Cada persona verifica sus propias ejecuciones, en todos los espacios de trabajo de esta máquina. Otro usuario del sistema, otra cuenta de Multica o un MULTICA_DAEMON_ID personalizado en este equipo cuenta como otra máquina, sin protección.",
+    "scope": "Cada persona verifica sus propias ejecuciones, en todos los espacios de trabajo.",
     "window": "Volver a pedir después de",
     "custom": "Personalizado...",
     "custom_label": "Minutos ({{min}}-{{max}})",

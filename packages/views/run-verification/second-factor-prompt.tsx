@@ -13,8 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
+import { KeyRound } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import {
+  ProofInstruction,
   SPINNER,
   StepBody,
   TwoFactorDialogShell,
@@ -119,12 +121,20 @@ function PromptFlow({
   const { t } = useT("auth");
   const factor = useSecondFactor(attempt);
   const { entry } = factor;
+  const ready = factor.state === "ready";
+  const passkey = entry.method === "passkey";
   useDialogLock(setLocked, entry.busy);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t(($) => $.two_factor.title)}</DialogTitle>
-        <DialogDescription>{t(($) => $.second_factor.description)}</DialogDescription>
+        <DialogDescription>
+          {ready && entry.method ? (
+            <ProofInstruction method={entry.method} />
+          ) : (
+            t(($) => $.second_factor.description)
+          )}
+        </DialogDescription>
       </DialogHeader>
       <StepBody step={factor.state}>
         <form
@@ -135,22 +145,25 @@ function PromptFlow({
             entry.submit();
           }}
         >
-          <SecondFactorFields factor={factor} onLeave={onClose} />
+          <SecondFactorFields factor={factor} onLeave={onClose} instruction={false} />
         </form>
       </StepBody>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={entry.busy}>
           {t(($) => $.second_factor.cancel)}
         </Button>
-        {factor.state === "ready" ? (
+        {ready ? (
           <Button
+            // A new button per method, so picking the passkey hands it the focus.
+            key={entry.method}
             type="submit"
             form={FORM_ID}
+            autoFocus={passkey}
             disabled={entry.busy || !entry.canSubmit}
             aria-busy={entry.busy || undefined}
           >
-            {entry.busy ? SPINNER : null}
-            {t(($) => $.second_factor.submit)}
+            {entry.busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
+            {passkey ? t(($) => $.two_factor.passkey_button) : t(($) => $.second_factor.submit)}
           </Button>
         ) : null}
       </DialogFooter>

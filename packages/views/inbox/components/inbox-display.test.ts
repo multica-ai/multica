@@ -158,12 +158,14 @@ describe("inbox display helpers", () => {
   });
 
   // Titled in the reader's locale, not by the stored English fallback.
-  it("titles limit notices and new instructions from their type", () => {
-    expect(isTitledByType({ type: "autopilot_quota_exceeded" })).toBe(true);
-    expect(isTitledByType({ type: "app_tool_calls_quota_exceeded" })).toBe(true);
-    expect(isTitledByType({ type: "storage_quota_exceeded" })).toBe(true);
-    expect(isTitledByType({ type: "instruction_change_requested" })).toBe(true);
-    expect(isTitledByType({ type: "autopilot_paused" })).toBe(false);
+  it("titles limit notices, new instructions, and runs without an issue that wait, from their type", () => {
+    expect(isTitledByType(item({ type: "autopilot_quota_exceeded" }))).toBe(true);
+    expect(isTitledByType(item({ type: "app_tool_calls_quota_exceeded" }))).toBe(true);
+    expect(isTitledByType(item({ type: "storage_quota_exceeded" }))).toBe(true);
+    expect(isTitledByType(item({ type: "instruction_change_requested" }))).toBe(true);
+    expect(isTitledByType(item({ type: "autopilot_paused" }))).toBe(false);
+    expect(isTitledByType(item({ type: "run_verification_required", issue_id: null }))).toBe(true);
+    expect(isTitledByType(item({ type: "run_verification_required", issue_id: "issue-1" }))).toBe(false);
   });
 });
 
