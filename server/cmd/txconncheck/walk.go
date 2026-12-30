@@ -19,12 +19,16 @@ const maxStates = 20000
 // non-nil (or a bool known to be true), false for the opposite.
 type facts map[ssa.Value]bool
 
+// visitor is called for each call made while a transaction is open. ending marks
+// the one that ends it, which may use the pool before it does.
+type visitor func(call ssa.CallInstruction, chosen choices, ending bool)
+
 // walkHeld visits every call that can run between begin and the matching
 // commit or rollback. It follows only branches that agree with each other, so
 // after `if err == nil { err = tx.Commit() }` the code under `if err == nil`
 // is known to run after the commit. A nil begin means the transaction is open
 // from the start.
-func (a *analyzer) walkHeld(f *ssa.Function, begin *ssa.Call, block *ssa.BasicBlock, index int, visit func(ssa.CallInstruction, choices)) {
+func (a *analyzer) walkHeld(f *ssa.Function, begin *ssa.Call, block *ssa.BasicBlock, index int, visit visitor) {
 	w := walker{a: a, f: f, held: heldBy(begin), shared: assignedInClosures(f), visit: visit, seen: map[string]bool{}, relevant: relevantValues(f)}
 	known := facts{}
 	if begin != nil {
@@ -38,7 +42,7 @@ type walker struct {
 	f        *ssa.Function
 	held     map[ssa.Value]bool // nil when the transaction was handed in
 	shared   map[ssa.Value]bool // variables a closure assigns
-	visit    func(ssa.CallInstruction, choices)
+	visit    visitor
 	seen     map[string]bool
 	relevant map[ssa.Value]bool
 }
@@ -162,13 +166,12 @@ func (w *walker) walk(b *ssa.BasicBlock, index int, known facts, chosen choices)
 			}
 		case ssa.CallInstruction:
 			if _, deferred := instr.(*ssa.Defer); !deferred {
-				// What a callee does before it ends the transaction is
-				// walked in the callee.
 				callees := w.a.callees(w.f, instr)
 				if w.releases(instr, chosen) {
+					w.visit(instr, chosen, true)
 					return
 				}
-				w.visit(instr, chosen)
+				w.visit(instr, chosen, false)
 				// A closure can assign the variables it shares with f.
 				if slices.ContainsFunc(callees, func(g *ssa.Function) bool { return len(g.FreeVars) > 0 }) || takesClosure(instr) {
 					maps.DeleteFunc(known, func(v ssa.Value, _ bool) bool { return w.shared[v] })

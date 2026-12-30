@@ -4,6 +4,8 @@ package app
 
 import (
 	"errors"
+	"slices"
+	"sync"
 
 	"github.com/multica-ai/multica/server/cmd/txconncheck/testdata/fixture/db"
 	"github.com/multica-ai/multica/server/cmd/txconncheck/testdata/fixture/events"
@@ -559,4 +561,64 @@ func (s *Service) savepointInClosure() {
 	s.queries.GetAgent(1) // want
 	func() { finish(tx) }()
 	s.queries.GetAgent(1)
+}
+
+// The transaction starts here. The callback reads through its argument.
+func callsBack(st txStarter, q *db.Queries, fn func(pgx.Tx, *db.Queries)) {
+	tx, _ := st.Begin()
+	fn(tx, q.WithTx(tx))
+	fn(tx, q) // want
+	tx.Commit()
+}
+
+func givesCallback(st txStarter, q *db.Queries) {
+	callsBack(st, q, func(_ pgx.Tx, arg *db.Queries) { arg.GetAgent(1) })
+}
+
+// What a function reads before it ends the transaction is on its caller, also
+// when that function is a local closure. A read after the commit is fine.
+func readsThenCommits(tx pgx.Tx, q *db.Queries, after *db.Queries) {
+	q.GetAgent(1)
+	tx.Commit()
+	after.GetAgent(2)
+}
+
+func callsReadsThenCommits(st txStarter, q *db.Queries) {
+	tx, _ := st.Begin()
+	readsThenCommits(tx, q, q) // want
+	tx, _ = st.Begin()
+	readsThenCommits(tx, q.WithTx(tx), q)
+}
+
+func closureReadsThenCommits(st txStarter, q *db.Queries) {
+	tx, _ := st.Begin()
+	commit := func() {
+		q.GetAgent(1)
+		tx.Commit()
+	}
+	commit() // want
+	q.GetAgent(2)
+}
+
+// Code outside this module calls the functions it is given.
+
+func inBatches(q *db.Queries, ids []int) {
+	for batch := range slices.Chunk(ids, 2) {
+		q.GetAgent(batch[0])
+	}
+}
+
+func (s *Service) callsForeignCode(ids []int, wg *sync.WaitGroup) {
+	tx, _ := s.starter.Begin()
+	q := s.queries.WithTx(tx)
+	inBatches(q, ids)
+	inBatches(s.queries, ids)        // want
+	for range slices.Chunk(ids, 2) { // want
+		s.queries.GetAgent(1)
+	}
+	slices.SortFunc(ids, func(a, b int) int { q.GetAgent(a); return 0 })
+	slices.SortFunc(ids, func(a, b int) int { s.queries.GetAgent(a); return 0 }) // want
+	wg.Go(func() { s.queries.GetAgent(1) })
+	tx.Commit()
+	inBatches(s.queries, ids)
 }
