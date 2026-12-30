@@ -143,36 +143,58 @@ func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerifica
 	return i, err
 }
 
-const deleteExpiredVerificationCodeLockouts = `-- name: DeleteExpiredVerificationCodeLockouts :exec
+const deleteExpiredVerificationCodeLockouts = `-- name: DeleteExpiredVerificationCodeLockouts :execrows
 DELETE FROM verification_code_lockout
 WHERE (locked_until IS NOT NULL AND locked_until < now() - interval '1 hour')
    OR (locked_until IS NULL AND updated_at < now() - interval '24 hours')
 `
 
-func (q *Queries) DeleteExpiredVerificationCodeLockouts(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredVerificationCodeLockouts)
-	return err
+func (q *Queries) DeleteExpiredVerificationCodeLockouts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVerificationCodeLockouts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteExpiredVerificationCodes = `-- name: DeleteExpiredVerificationCodes :exec
+const deleteExpiredVerificationCodes = `-- name: DeleteExpiredVerificationCodes :execrows
 DELETE FROM verification_code
 WHERE expires_at < now() - interval '1 hour'
 `
 
-func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredVerificationCodes)
-	return err
+func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVerificationCodes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteStaleVerificationCodeSends = `-- name: DeleteStaleVerificationCodeSends :exec
-DELETE FROM verification_code_send
-WHERE window_started_at <= now() - interval '24 hours'
-  AND next_send_at <= now()
+const deleteStaleVerificationCodeSends = `-- name: DeleteStaleVerificationCodeSends :execrows
+DELETE FROM verification_code_send AS s
+USING (
+    SELECT stale.email, stale.purpose
+    FROM verification_code_send AS stale
+    WHERE stale.window_started_at <= now() - interval '24 hours'
+      AND stale.next_send_at <= now()
+    ORDER BY stale.window_started_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+) AS doomed
+WHERE s.email = doomed.email
+  AND s.purpose = doomed.purpose
 `
 
-func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteStaleVerificationCodeSends)
-	return err
+// Deletes one bounded batch of rows that no longer limit anything, oldest
+// window first. Run by the scheduler, never by a request: it reads across
+// every address. idx_verification_code_send_window_started_at keeps it to the
+// windows that are over; a row a request holds is left for the next batch.
+func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context, batchSize int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStaleVerificationCodeSends, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteVerificationCodeSend = `-- name: DeleteVerificationCodeSend :exec

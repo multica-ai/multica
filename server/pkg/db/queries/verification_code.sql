@@ -92,17 +92,30 @@ WHERE email = @email
 DELETE FROM verification_code_send
 WHERE email = $1;
 
--- name: DeleteStaleVerificationCodeSends :exec
-DELETE FROM verification_code_send
-WHERE window_started_at <= now() - interval '24 hours'
-  AND next_send_at <= now();
+-- name: DeleteStaleVerificationCodeSends :execrows
+-- Deletes one bounded batch of rows that no longer limit anything, oldest
+-- window first. Run by the scheduler, never by a request: it reads across
+-- every address. idx_verification_code_send_window_started_at keeps it to the
+-- windows that are over; a row a request holds is left for the next batch.
+DELETE FROM verification_code_send AS s
+USING (
+    SELECT stale.email, stale.purpose
+    FROM verification_code_send AS stale
+    WHERE stale.window_started_at <= now() - interval '24 hours'
+      AND stale.next_send_at <= now()
+    ORDER BY stale.window_started_at
+    LIMIT sqlc.arg(batch_size)
+    FOR UPDATE SKIP LOCKED
+) AS doomed
+WHERE s.email = doomed.email
+  AND s.purpose = doomed.purpose;
 
 -- name: DeleteVerificationCodesByEmail :exec
 -- Every purpose: used when the account behind the email is deleted.
 DELETE FROM verification_code
 WHERE email = $1;
 
--- name: DeleteExpiredVerificationCodes :exec
+-- name: DeleteExpiredVerificationCodes :execrows
 DELETE FROM verification_code
 WHERE expires_at < now() - interval '1 hour';
 
@@ -137,7 +150,7 @@ RETURNING *;
 DELETE FROM verification_code_lockout
 WHERE email = $1;
 
--- name: DeleteExpiredVerificationCodeLockouts :exec
+-- name: DeleteExpiredVerificationCodeLockouts :execrows
 DELETE FROM verification_code_lockout
 WHERE (locked_until IS NOT NULL AND locked_until < now() - interval '1 hour')
    OR (locked_until IS NULL AND updated_at < now() - interval '24 hours');
