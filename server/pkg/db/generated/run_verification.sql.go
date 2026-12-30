@@ -20,6 +20,7 @@ WHERE inbox_item.workspace_id = $1
       SELECT 1 FROM agent a
       JOIN agent_task_queue t ON t.agent_id = a.id
       WHERE a.workspace_id = $1
+        AND t.issue_id IS NOT DISTINCT FROM inbox_item.issue_id
         AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
         AND t.originator_user_id = $2::uuid
   )
@@ -30,8 +31,8 @@ type ArchiveRunVerificationNoticesParams struct {
 	UserID      pgtype.UUID `json:"user_id"`
 }
 
-// The person released their runs: once none is waiting, the inbox rows that
-// asked for it are dealt with.
+// The person released runs: an inbox row that asked for it is dealt with once
+// no run on its issue is waiting. Rows without an issue go together.
 func (q *Queries) ArchiveRunVerificationNotices(ctx context.Context, arg ArchiveRunVerificationNoticesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, archiveRunVerificationNotices, arg.WorkspaceID, arg.UserID)
 	if err != nil {
@@ -289,29 +290,41 @@ func (q *Queries) HasHeldTaskInThread(ctx context.Context, arg HasHeldTaskInThre
 	return held, err
 }
 
-const hasOtherHeldTask = `-- name: HasOtherHeldTask :one
-SELECT EXISTS (
+const hasRunVerificationNotice = `-- name: HasRunVerificationNotice :one
+SELECT (EXISTS (
+    SELECT 1 FROM inbox_item n
+    WHERE n.workspace_id = $1 AND n.recipient_type = 'member' AND n.recipient_id = $2
+      AND n.type = 'run_verification_required' AND NOT n.archived
+      AND n.issue_id IS NOT DISTINCT FROM $3::uuid
+) AND EXISTS (
     SELECT 1 FROM agent a
     JOIN agent_task_queue t ON t.agent_id = a.id
-    WHERE a.workspace_id = $1 AND t.id <> $2
+    WHERE a.workspace_id = $1 AND t.id <> $4
+      AND t.issue_id IS NOT DISTINCT FROM $3::uuid
       AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
-      AND t.originator_user_id = $3::uuid
-)::bool AS held
+      AND t.originator_user_id = $2::uuid
+))::bool AS told
 `
 
-type HasOtherHeldTaskParams struct {
+type HasRunVerificationNoticeParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	TaskID      pgtype.UUID `json:"task_id"`
 	UserID      pgtype.UUID `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
 }
 
-// Whether the person already has another run waiting in the workspace, and so
-// was already told.
-func (q *Queries) HasOtherHeldTask(ctx context.Context, arg HasOtherHeldTaskParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasOtherHeldTask, arg.WorkspaceID, arg.TaskID, arg.UserID)
-	var held bool
-	err := row.Scan(&held)
-	return held, err
+// Whether the person's inbox already asks them to verify for another run on the
+// same issue. Runs without an issue count together.
+func (q *Queries) HasRunVerificationNotice(ctx context.Context, arg HasRunVerificationNoticeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRunVerificationNotice,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.TaskID,
+	)
+	var told bool
+	err := row.Scan(&told)
+	return told, err
 }
 
 const holdClaimedTaskForVerification = `-- name: HoldClaimedTaskForVerification :one

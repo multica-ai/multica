@@ -219,16 +219,22 @@ WHERE a.workspace_id = @workspace_id
 ORDER BY t.created_at, t.id
 LIMIT 200;
 
--- name: HasOtherHeldTask :one
--- Whether the person already has another run waiting in the workspace, and so
--- was already told.
-SELECT EXISTS (
+-- name: HasRunVerificationNotice :one
+-- Whether the person's inbox already asks them to verify for another run on the
+-- same issue. Runs without an issue count together.
+SELECT (EXISTS (
+    SELECT 1 FROM inbox_item n
+    WHERE n.workspace_id = @workspace_id AND n.recipient_type = 'member' AND n.recipient_id = @user_id
+      AND n.type = 'run_verification_required' AND NOT n.archived
+      AND n.issue_id IS NOT DISTINCT FROM sqlc.narg(issue_id)::uuid
+) AND EXISTS (
     SELECT 1 FROM agent a
     JOIN agent_task_queue t ON t.agent_id = a.id
     WHERE a.workspace_id = @workspace_id AND t.id <> @task_id
+      AND t.issue_id IS NOT DISTINCT FROM sqlc.narg(issue_id)::uuid
       AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
       AND t.originator_user_id = sqlc.arg(user_id)::uuid
-)::bool AS held;
+))::bool AS told;
 
 -- name: HasHeldTaskInThread :one
 -- Whether this person has a held run a new comment can join.
@@ -316,8 +322,8 @@ SELECT id FROM agent_task_queue
 WHERE agent_id = @agent_id AND status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL;
 
 -- name: ArchiveRunVerificationNotices :execrows
--- The person released their runs: once none is waiting, the inbox rows that
--- asked for it are dealt with.
+-- The person released runs: an inbox row that asked for it is dealt with once
+-- no run on its issue is waiting. Rows without an issue go together.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE inbox_item.workspace_id = @workspace_id
   AND recipient_type = 'member' AND recipient_id = sqlc.arg(user_id)::uuid
@@ -326,6 +332,7 @@ WHERE inbox_item.workspace_id = @workspace_id
       SELECT 1 FROM agent a
       JOIN agent_task_queue t ON t.agent_id = a.id
       WHERE a.workspace_id = @workspace_id
+        AND t.issue_id IS NOT DISTINCT FROM inbox_item.issue_id
         AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
         AND t.originator_user_id = sqlc.arg(user_id)::uuid
   );

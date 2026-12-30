@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,14 +7,13 @@ import { toast } from "sonner";
 import { api, SecondFactorCancelledError, setApiInstance } from "@multica/core/api";
 import { ApiClient } from "@multica/core/api/client";
 import { useModalStore } from "@multica/core/modals";
-import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { AgentRuntime, HeldRun, RunVerification } from "@multica/core/types";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { signInForTest } from "../test/session";
 import { renderWithI18n } from "../test/i18n";
+import { RunVerificationNotice } from "../inbox/components/run-verification-notice";
 import { RunVerificationSection } from "../runtimes/components/run-verification-section";
 import { HeldRunsModal } from "./held-runs-modal";
-import { HeldRunsNotice } from "./held-runs-notice";
 import { RunVerificationMark } from "./run-verification-mark";
 import { SecondFactorPromptHost } from "./second-factor-prompt";
 
@@ -30,11 +29,8 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => ({ "agent-1": "Atlas" })[id] ?? "Unknown" }),
 }));
-vi.mock("@multica/core/chat", () => ({
-  useChatStore: (select: (state: unknown) => unknown) => select({ isOpen: false, floatingChatEnabled: true }),
-}));
+vi.mock("../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ pathname: "/acme/issues", push: vi.fn() }),
   AppLink: ({ href, children, ...props }: { href: string; children?: ReactNode }) => (
     <a href={href} {...props}>
       {children}
@@ -106,7 +102,6 @@ beforeEach(() => {
   setApiInstance(new ApiClient("https://api.example.test"));
   signInForTest();
   useModalStore.setState({ modal: null, data: null });
-  useSessionPromptStore.setState({ corner: null, cornerStack: [] });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -230,16 +225,13 @@ describe("the held runs dialog", () => {
     await waitFor(() => expect(start).toHaveFocus());
   });
 
-  it("cancels a run in place, except a chat's", async () => {
+  it("says whose run it is and what was asked, without the comment's markup", async () => {
     server.state = {
       available: true, machines: verified,
-      held_runs: [run("1"), run("2", { issue_id: null, issue_identifier: "", chat_session_id: "chat-1" })],
+      held_runs: [run("1", { summary: "[@Atlas](mention://agent/agent-1) please look" })],
     };
     modal(null);
-    const chat = (await screen.findByRole("link", { name: "Chat" })).closest("li")!;
-    expect(within(chat).queryByRole("button", { name: "Cancel run" })).toBeNull();
-    await press("Cancel run");
-    await waitFor(() => expect(server.requests).toMatchObject([{ method: "POST", path: "/api/tasks/1/cancel" }]));
+    await screen.findByText("Atlas · please look");
   });
 
   it("says so when nothing waits anymore", async () => {
@@ -248,32 +240,18 @@ describe("the held runs dialog", () => {
   });
 });
 
-it("the corner notice opens the dialog, and returns only for a new held run", async () => {
-  server.state = { available: true, machines: [], held_runs: [run("1")] };
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  renderWithI18n(
-    <QueryClientProvider client={qc}>
-      <HeldRunsNotice />
-    </QueryClientProvider>,
-  );
-  await screen.findByRole("heading", { name: "1 run is waiting for you" });
-  await press("Review");
-  expect(useModalStore.getState().modal).toBe("held-runs");
-  await press("Dismiss");
-  expect(screen.queryByRole("heading")).toBeNull();
-  expect(useSessionPromptStore.getState().cornerStack).toEqual([]);
-  server.state = { ...server.state, held_runs: [run("1"), run("2")] };
-  await act(() => qc.invalidateQueries());
-  await screen.findByRole("heading", { name: "2 runs are waiting for you" });
+it("the inbox notice for runs without an issue opens everything that waits", async () => {
+  show(<RunVerificationNotice />);
+  await press("Verify");
+  expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: null });
 });
 
-// The server refuses it to guests, and the notice is on every page.
+// The server refuses it to guests, who see the mark too.
 it.each([["member", 1], ["guest", 0]])("as a %s, asks what is held %i times", async (role, reads) => {
   server.role = role;
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithI18n(
     <QueryClientProvider client={qc}>
-      <HeldRunsNotice />
       <RunVerificationMark runtimeId="runtime-1" />
     </QueryClientProvider>,
   );

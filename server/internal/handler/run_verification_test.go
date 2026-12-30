@@ -254,6 +254,41 @@ func TestRunWaitsUntilItsPersonVerifies(t *testing.T) {
 
 // Within the window, only what the person does in their own signed-in session
 // starts right away.
+// Every issue with a held run gets its own inbox row, which leaves the inbox
+// when nothing on that issue waits anymore.
+func TestEachIssueWithAHeldRunIsAnnounced(t *testing.T) {
+	m := newProtectedMachine(t)
+	second := m.addAgent(t, m.runtimeID)
+	one, two := dbfx.Issue(t, "first held issue"), dbfx.Issue(t, "second held issue")
+	wantNotices := func(issueID string, want int) {
+		t.Helper()
+		if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1 AND issue_id = $2 AND type = 'run_verification_required' AND NOT archived`, m.owner, issueID); n != want {
+			t.Fatalf("notices on issue %s = %d, want %d", issueID, n, want)
+		}
+	}
+
+	onOne := mentionRun(t, session(m.owner), m.owner, one, m.agentID)
+	// Starting another agent clears what else the inbox had on the issue.
+	alsoOnOne := mentionRun(t, session(m.owner), m.owner, one, second)
+	onTwo := mentionRun(t, session(m.owner), m.owner, two, m.agentID)
+	wantNotices(one, 1)
+	wantNotices(two, 1)
+
+	// Put away by hand, it returns with the next held run.
+	dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE recipient_id = $1 AND issue_id = $2`, m.owner, two)
+	alsoOnTwo := mentionRun(t, session(m.owner), m.owner, two, second)
+	wantNotices(two, 1)
+
+	release(t, m.owner, m.secret, onTwo, alsoOnTwo).Want(http.StatusOK)
+	wantNotices(two, 0)
+	wantNotices(one, 1)
+	// The verification above still counts, so these take no code.
+	release(t, m.owner, "", onOne).Want(http.StatusOK)
+	wantNotices(one, 1)
+	release(t, m.owner, "", alsoOnOne).Want(http.StatusOK)
+	wantNotices(one, 0)
+}
+
 func TestOnlyThePersonsOwnSessionIsCovered(t *testing.T) {
 	m := newProtectedMachine(t)
 	m.verify(t, m.owner, m.secret)

@@ -306,10 +306,10 @@ func (s *TaskService) runHeld(ctx context.Context, task db.AgentTaskQueue) {
 	if err != nil {
 		return
 	}
-	// One notice covers everything waiting: the list it leads to shows every
-	// held run.
-	told, err := s.Queries.HasOtherHeldTask(ctx, db.HasOtherHeldTaskParams{
-		WorkspaceID: workspaceID, TaskID: task.ID, UserID: task.OriginatorUserID,
+	// One notice per issue, which is where the inbox opens it. Runs without an
+	// issue share one: it leads to the list of every held run.
+	told, err := s.Queries.HasRunVerificationNotice(ctx, db.HasRunVerificationNoticeParams{
+		WorkspaceID: workspaceID, TaskID: task.ID, IssueID: task.IssueID, UserID: task.OriginatorUserID,
 	})
 	if err != nil || told {
 		return
