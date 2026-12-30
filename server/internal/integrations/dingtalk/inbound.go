@@ -28,6 +28,7 @@ type botCallbackData struct {
 	AtUsers           []botCallbackAtUser `json:"atUsers"`
 	ChatbotUserId     string              `json:"chatbotUserId"`
 	SenderStaffId     string              `json:"senderStaffId"`
+	SenderNick        string              `json:"senderNick"`
 	MsgId             string              `json:"msgId"`
 	OriginalMsgId     string              `json:"originalMsgId"`
 	Msgtype           string              `json:"msgtype"`
@@ -261,6 +262,9 @@ func dingTalkQuotedRichTextScalar(raw json.RawMessage) json.RawMessage {
 type dingtalkRawEvent struct {
 	AppID             string `json:"app_id"`
 	ConversationTitle string `json:"conversation_title,omitempty"`
+	// SenderName is the sender's DingTalk nickname, carried for the
+	// account-link confirmation page.
+	SenderName string `json:"sender_name,omitempty"`
 	// CurrentText is the normalized current turn before quoted-message context
 	// is prepended. It preserves adapter-generated media placeholders in their
 	// original order for platform-visible reply rendering.
@@ -361,6 +365,7 @@ func inboundFromCallbackWithBotName(data *botCallbackData, appID, botName string
 	rawEvent := dingtalkRawEvent{
 		AppID:             appID,
 		ConversationTitle: strings.TrimSpace(data.ConversationTitle),
+		SenderName:        strings.TrimSpace(data.SenderNick),
 	}
 	msg := channel.InboundMessage{
 		EventID:        data.MsgId,

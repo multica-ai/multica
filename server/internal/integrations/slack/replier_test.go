@@ -45,12 +45,13 @@ type fakeBindingMinter struct {
 	gotWS   pgtype.UUID
 	gotInst pgtype.UUID
 	gotUser string
+	gotName string
 	calls   int
 }
 
-func (f *fakeBindingMinter) Mint(_ context.Context, ws, inst pgtype.UUID, user string) (BindingToken, error) {
+func (f *fakeBindingMinter) Mint(_ context.Context, ws, inst pgtype.UUID, user, displayName string) (BindingToken, error) {
 	f.calls++
-	f.gotWS, f.gotInst, f.gotUser = ws, inst, user
+	f.gotWS, f.gotInst, f.gotUser, f.gotName = ws, inst, user, displayName
 	return BindingToken{Raw: f.raw, ExpiresAt: time.Unix(0, 0)}, nil
 }
 
@@ -61,6 +62,9 @@ func newTestReplier(binding bindingMinter, sender replySender) *OutboundReplier 
 		AppURL:  "https://multica.example",
 	})
 	r.newSender = func(credentials) replySender { return sender }
+	r.userInfo = func(context.Context, credentials, string) (*slack.User, error) {
+		return nil, errors.New("missing_scope")
+	}
 	return r
 }
 
@@ -160,6 +164,40 @@ func TestReply_NeedsBinding_InDM_PostsPrompt(t *testing.T) {
 	wantLink := "<https://multica.example/slack/bind?token=tok_RAW-123|link your account>"
 	if !strings.Contains(sender.sent.Text, wantLink) {
 		t.Errorf("prompt text = %q, want it to contain %q", sender.sent.Text, wantLink)
+	}
+}
+
+// The name is for the confirmation page only: the link goes out with or
+// without it.
+func TestReply_NeedsBinding_MintsWithTheSendersNameWhenSlackGivesIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		user *slack.User
+		err  error
+		want string
+	}{
+		{name: "display name", user: &slack.User{Name: "alice", RealName: "Alice Liddell", Profile: slack.UserProfile{DisplayName: "Ali"}}, want: "Ali"},
+		{name: "real name", user: &slack.User{Name: "alice", RealName: "Alice Liddell"}, want: "Alice Liddell"},
+		{name: "lookup refused", err: errors.New("missing_scope")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &fakeReplySender{}
+			minter := &fakeBindingMinter{raw: "tok"}
+			r := newTestReplier(minter, sender)
+			r.userInfo = func(_ context.Context, _ credentials, userID string) (*slack.User, error) {
+				if userID != "UALICE" {
+					t.Errorf("looked up %q, want the sender", userID)
+				}
+				return tc.user, tc.err
+			}
+			r.Reply(context.Background(), testResolvedInstallation(t), testInboundForReply(), engine.Result{
+				Outcome: engine.OutcomeNeedsBinding,
+				Sender:  "UALICE",
+			})
+			if minter.gotName != tc.want || sender.ephemeralCalls != 1 {
+				t.Fatalf("minted with name %q and sent %d prompts, want %q and one", minter.gotName, sender.ephemeralCalls, tc.want)
+			}
+		})
 	}
 }
 

@@ -1178,6 +1178,22 @@
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
     },
+    "linked_chats": {
+      "title": "Contas de chat vinculadas",
+      "description": "As mensagens que estas contas enviam a um bot são executadas em seu nome.",
+      "empty": "Nenhuma conta de chat vinculada.",
+      "load_failed": "Não foi possível carregar as contas de chat vinculadas.",
+      "retry": "Tentar novamente",
+      "linked_at": "Vinculada em {{date}}",
+      "unlink": "Desvincular",
+      "unlink_aria": "Desvincular {{name}}",
+      "dialog_title": "Desvincular esta conta de chat?",
+      "dialog_description": "As mensagens de {{account}} não serão mais executadas em seu nome em {{workspace}}.",
+      "dialog_slack": "Isso vale para todos os bots do Slack do espaço de trabalho.",
+      "cancel": "Cancelar",
+      "toast_unlinked": "Conta de chat desvinculada",
+      "toast_failed": "Não foi possível desvincular a conta de chat"
+    },
     "email_label": "E-mail"
   },
   "notifications": {

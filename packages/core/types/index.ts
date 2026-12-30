@@ -400,6 +400,12 @@ export type {
   RedeemTelegramBindingTokenResponse,
 } from "./telegram";
 export type {
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  MyChannelBinding,
+  ListMyChannelBindingsResponse,
+} from "./channel-binding";
+export type {
   Autopilot,
   AutopilotSchedule,
   AutopilotStatus,

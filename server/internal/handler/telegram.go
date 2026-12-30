@@ -257,6 +257,7 @@ func (h *Handler) RedeemTelegramBindingToken(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
+	h.notifyChannelAccountLinked(r.Context(), userUUID, redeemed.InstallationID, redeemed.TelegramUserID)
 	writeJSON(w, http.StatusOK, RedeemTelegramBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),

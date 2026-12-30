@@ -80,6 +80,8 @@ import type {
   TelegramInstallation,
   ListTelegramInstallationsResponse,
   RedeemTelegramBindingTokenResponse,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   GitHubConnectResponse,
   IssuePullRequestsResponse,
   IssueEnvironmentsResponse,
@@ -5784,6 +5786,39 @@ export const EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE: RedeemTelegramBinding
   workspace_id: "",
   installation_id: "",
   telegram_user_id: "",
+};
+
+export const ChannelBindingPreviewSchema = z.object({
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  workspace_name: z.string().default(""),
+  agent_name: z.string().default(""),
+}).loose();
+
+export const EMPTY_CHANNEL_BINDING_PREVIEW: ChannelBindingPreview = {
+  channel_user_id: "",
+  channel_user_name: "",
+  workspace_name: "",
+  agent_name: "",
+};
+
+const MyChannelBindingSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  workspace_name: z.string().default(""),
+  channel_type: z.string().default(""),
+  channel_user_id: z.string().default(""),
+  channel_user_name: z.string().default(""),
+  agent_name: z.string().default(""),
+  bound_at: z.string().default(""),
+}).loose();
+
+export const ListMyChannelBindingsResponseSchema = z.object({
+  bindings: z.array(MyChannelBindingSchema),
+}).loose();
+
+export const EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE: ListMyChannelBindingsResponse = {
+  bindings: [],
 };
 
 // Skills. Introduced for `POST /api/skills/:id/refresh` (update a skill from

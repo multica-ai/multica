@@ -1168,6 +1168,22 @@
       "toast_not_configured": "この環境では GitHub 連携が設定されていません",
       "toast_save_failed": "Git ID の保存に失敗しました"
     },
+    "linked_chats": {
+      "title": "連携済みのチャットアカウント",
+      "description": "これらのアカウントからボットに送ったメッセージは、あなたとして実行されます。",
+      "empty": "連携済みのチャットアカウントはありません。",
+      "load_failed": "連携済みのチャットアカウントを読み込めませんでした。",
+      "retry": "再試行",
+      "linked_at": "{{date}} に連携",
+      "unlink": "連携を解除",
+      "unlink_aria": "{{name}} の連携を解除",
+      "dialog_title": "このチャットアカウントの連携を解除しますか？",
+      "dialog_description": "{{account}} からのメッセージは、{{workspace}} であなたとして実行されなくなります。",
+      "dialog_slack": "ワークスペース内のすべての Slack ボットが対象です。",
+      "cancel": "キャンセル",
+      "toast_unlinked": "チャットアカウントの連携を解除しました",
+      "toast_failed": "チャットアカウントの連携を解除できませんでした"
+    },
     "email_label": "メールアドレス"
   },
   "notifications": {

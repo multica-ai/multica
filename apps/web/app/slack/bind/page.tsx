@@ -2,22 +2,19 @@
 
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { SlackBindPage } from "@multica/views/slack";
+import { ChannelBindPage } from "@multica/views/channel-binding";
 
-// /slack/bind?token=<raw> is the bot's "link your account" destination. Suspense
-// wraps useSearchParams per Next.js 15's CSR-bailout rule; the loading text
-// never paints in practice because the redemption page itself renders the
-// "redeeming…" state immediately.
-function SlackBindPageContent() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get("token");
-  return <SlackBindPage token={token} />;
+// /slack/bind?token=<raw> is where the bot's "link your account" message leads.
+// Suspense wraps useSearchParams per Next.js's CSR-bailout rule.
+function BindPageContent() {
+  const token = useSearchParams().get("token");
+  return <ChannelBindPage platform="slack" token={token} />;
 }
 
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <SlackBindPageContent />
+      <BindPageContent />
     </Suspense>
   );
 }

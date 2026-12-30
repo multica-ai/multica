@@ -320,6 +320,9 @@ import type {
   ListTelegramInstallationsResponse,
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -588,6 +591,10 @@ import {
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
+  ChannelBindingPreviewSchema,
+  ListMyChannelBindingsResponseSchema,
+  EMPTY_CHANNEL_BINDING_PREVIEW,
+  EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
   EMPTY_BILLING_BALANCE,
   EMPTY_BILLING_TRANSACTIONS_PAGE,
   EMPTY_BILLING_BATCHES_PAGE,
@@ -8074,5 +8081,33 @@ export class ApiClient {
       EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/telegram/binding/redeem" },
     );
+  }
+
+  // The token travels in the body: a query string would put it in access logs.
+  async previewChannelBinding(
+    platform: ChannelBindingPlatform,
+    token: string,
+  ): Promise<ChannelBindingPreview> {
+    const raw = await this.fetch<unknown>(`/api/channel-binding/preview`, {
+      method: "POST",
+      body: JSON.stringify({ channel_type: platform, token }),
+    });
+    return parseWithFallback(raw, ChannelBindingPreviewSchema, EMPTY_CHANNEL_BINDING_PREVIEW, {
+      endpoint: "POST /api/channel-binding/preview",
+    });
+  }
+
+  async listMyChannelBindings(): Promise<ListMyChannelBindingsResponse> {
+    const raw = await this.fetch<unknown>(`/api/me/channel-bindings`);
+    return parseWithFallback(
+      raw,
+      ListMyChannelBindingsResponseSchema,
+      EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
+      { endpoint: "GET /api/me/channel-bindings" },
+    );
+  }
+
+  async deleteMyChannelBinding(bindingId: string): Promise<void> {
+    await this.fetch(`/api/me/channel-bindings/${bindingId}`, { method: "DELETE" });
   }
 }
