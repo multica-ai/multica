@@ -1067,11 +1067,6 @@
     }
   },
   "held_runs": {
-    "notice_one": "{{count}} run is waiting for you",
-    "notice_other": "{{count}} runs are waiting for you",
-    "title": "Runs waiting for two-step verification",
-    "review": "Review",
-    "dismiss": "Dismiss",
     "verify_and_start": "Verify and start",
     "start_one": "Start {{count}} run",
     "start_other": "Start {{count}} runs",
@@ -1080,8 +1075,6 @@
     "doc": "Doc",
     "autopilot": "Autopilot",
     "untitled": "Run",
-    "cancel_run": "Cancel run",
-    "cancel_failed": "Failed to cancel run",
     "start_failed": "Couldn't start the runs",
     "empty": "No runs are waiting anymore.",
     "load_failed": "Couldn't load the runs.",

@@ -47,12 +47,3 @@ export function useReleaseHeldRuns(wsId: string) {
       ]),
   });
 }
-
-/** Cancels one of the viewer's held runs. */
-export function useCancelHeldRun(wsId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (taskId: string) => api.cancelTaskById(taskId),
-    onSettled: () => qc.invalidateQueries({ queryKey: runVerificationKeys.all(wsId) }),
-  });
-}

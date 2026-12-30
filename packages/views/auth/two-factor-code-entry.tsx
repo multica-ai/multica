@@ -7,6 +7,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui/input-otp";
 import { ChevronRight, FileText, KeyRound, Smartphone } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../i18n";
 
 /** The methods this client can ask for, in the order they are offered. */
@@ -192,9 +193,9 @@ export function TwoFactorCodeEntry({
 }
 
 /** Why a second step was turned down, under the control it is about. */
-export function TwoFactorError({ children }: { children: ReactNode }) {
+export function TwoFactorError({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p role="alert" className="text-center text-body text-balance text-destructive">
+    <p role="alert" className={cn("text-center text-body text-balance text-destructive", className)}>
       {children}
     </p>
   );

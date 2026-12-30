@@ -184,8 +184,13 @@ type Result struct {
 	// actor, a chat message, a quick-create. It is false for runs derived on a
 	// human's behalf (issue-creator fallback for system wakeups, delegation,
 	// trigger_owner), even though some of those also carry SourceDirectHuman.
-	// Activity reporting only — never consulted for authorization.
+	// Read by activity reporting and by two-step verification for runs. It
+	// never decides whose authority a run has.
 	HumanAction bool
+	// ActingTaskID is the run an agent worked in when its issue write caused this
+	// enqueue. Not stored: the issue's own provenance can name the same human
+	// without naming that run.
+	ActingTaskID pgtype.UUID
 	// HumanActedAt is when that action happened, when it is known to differ from
 	// the enqueue time (a member comment folded or re-enqueued later). Invalid
 	// means "now".
