@@ -154,7 +154,7 @@
   "run_verification": {
     "title": "Validation en deux étapes",
     "require": "Valider avant le début des exécutions",
-    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail de cette machine. Un autre utilisateur système, un autre compte Multica ou un MULTICA_DAEMON_ID personnalisé sur cet ordinateur compte comme une autre machine, non protégée.",
+    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail.",
     "window": "Redemander après",
     "custom": "Personnalisé...",
     "custom_label": "Minutes ({{min}}-{{max}})",

@@ -25,7 +25,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { X } from "@multica/ui/icons";
+import { KeyRound, X } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import { AppLink } from "../navigation";
 import { FormError, SPINNER, StepBody } from "../settings/components/two-factor-dialog-parts";
@@ -73,6 +73,7 @@ export function HeldRunsModal({
 
   const factor = useSecondFactor((proof) => release.mutateAsync({ taskIds, proof }).then(onClose));
   const busy = release.isPending || factor.entry.busy;
+  const passkey = !verified && factor.entry.method === "passkey";
   const start = () => {
     if (verified) release.mutateAsync({ taskIds }).then(onClose, () => {});
     else factor.entry.submit();
@@ -142,7 +143,7 @@ export function HeldRunsModal({
               </StepBody>
             )}
             {verified && release.isError ? (
-              <FormError>{t(($) => $.held_runs.start_failed)}</FormError>
+              <FormError className="text-left">{t(($) => $.held_runs.start_failed)}</FormError>
             ) : null}
           </form>
         )}
@@ -153,12 +154,15 @@ export function HeldRunsModal({
           </Button>
           {runs.length > 0 && (verified || factor.state === "ready") ? (
             <Button
+              // A new button per method, so picking the passkey hands it the focus.
+              key={passkey ? "passkey" : "other"}
               type="submit"
               form={FORM_ID}
+              autoFocus={passkey}
               disabled={busy || taskIds.length === 0 || (!verified && !factor.entry.canSubmit)}
               aria-busy={busy || undefined}
             >
-              {busy ? SPINNER : null}
+              {busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
               {verified
                 ? t(($) => $.held_runs.start, { count: taskIds.length })
                 : t(($) => $.held_runs.verify_and_start)}

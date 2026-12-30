@@ -25,7 +25,7 @@ import { wakeupIntervalLabel } from "../../chat/components/chat-wakeup-timing-ed
 import { useLocale, useT } from "../../i18n";
 import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
 
-const PRESETS_S = [1800, 3600, 28800];
+const PRESETS_S = [3600, 14400, 28800];
 const CUSTOM = "custom";
 const MIN_MINUTES = 5;
 const MAX_MINUTES = 24 * 60;
@@ -87,6 +87,8 @@ export function RunVerificationSection({
               aria-labelledby={labelId}
               checked={Boolean(policy)}
               disabled={save.isPending}
+              // The off track alone barely shows on a light card.
+              className="data-unchecked:border-muted-foreground"
               onCheckedChange={(on) => void change(on ? PRESETS_S[0]! : null)}
             />
           </div>

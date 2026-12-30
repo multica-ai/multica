@@ -41,11 +41,18 @@ vi.mock("../navigation", () => ({
     </a>
   ),
 }));
+vi.mock("../auth/passkey", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/passkey")>()),
+  passkeysUsable: () => true,
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const TOTP_ON = {
   available: true, enabled: true, totp_available: true, totp_enabled: true, passkeys_available: false, passkeys: [],
 };
+const BOTH_ON = { ...TOTP_ON, passkeys_available: true, passkeys: [{ id: "passkey-1", name: "Laptop" }] };
+/** An answer that comes once the dialog is open, as over a network. */
+const later = (status: object) => new Promise<object>((resolve) => setTimeout(resolve, 50, status));
 const run = (id: string, over: Partial<HeldRun> = {}): HeldRun => ({
   task_id: id, agent_id: "agent-1", runtime_id: "runtime-1",
   issue_id: `issue-${id}`, issue_identifier: `ACM-${id}`, issue_title: `Title ${id}`,
@@ -58,7 +65,7 @@ const server = {
   role: "member",
   /** How often it was asked what it holds. */
   reads: 0,
-  twoFactor: TOTP_ON as object,
+  twoFactor: TOTP_ON as object | Promise<object>,
   state: { available: true, machines: [], held_runs: [] } as RunVerification,
   requests: [] as { method: string; path: string; body: unknown; proof: { code: string } | null }[],
 };
@@ -78,7 +85,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const { pathname } = new URL(url);
     const method = init.method ?? "GET";
-    if (pathname === "/api/me/two-factor") return respond(200, server.twoFactor);
+    if (pathname === "/api/me/two-factor") return respond(200, await server.twoFactor);
     if (pathname === "/api/workspaces/workspace-1/members") {
       return respond(200, [{ id: "member-1", workspace_id: "workspace-1", user_id: "user-1", role: server.role }]);
     }
@@ -148,6 +155,24 @@ describe("the second-step prompt", () => {
     expect(server.requests).toHaveLength(1);
   });
 
+  it("names the passkey, and hands it the focus instead of the other method", async () => {
+    server.twoFactor = later(BOTH_ON);
+    show(<SecondFactorPromptHost />);
+    const saved = save();
+    const passkey = await screen.findByRole("button", { name: "Continue with passkey" });
+    await waitFor(() => expect(passkey).toHaveFocus());
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Confirm with your passkey to continue.");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Use your authenticator app" }));
+    expect(screen.getByRole("textbox", { name: "Authenticator code" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+
+    await press("Use a passkey");
+    expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
+    await press("Cancel");
+    await saved;
+  });
+
   it("sends an account without two-step verification to the settings", async () => {
     server.twoFactor = { ...TOTP_ON, enabled: false, totp_enabled: false };
     show(<SecondFactorPromptHost />);
@@ -195,6 +220,14 @@ describe("the held runs dialog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Start 2 runs" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(server.requests).toMatchObject([{ body: { task_ids: ["1", "2"] }, proof: null }]);
+  });
+
+  it("hands the focus to the button that asks for the passkey", async () => {
+    server.twoFactor = later(BOTH_ON);
+    server.state = { available: true, machines: unverified, held_runs: [run("1")] };
+    modal(null);
+    const start = await screen.findByRole("button", { name: "Verify and start" });
+    await waitFor(() => expect(start).toHaveFocus());
   });
 
   it("cancels a run in place, except a chat's", async () => {
@@ -279,8 +312,17 @@ describe("the machine setting", () => {
     await answer();
     await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
     expect(server.requests.at(-1)).toMatchObject({
-      method: "PUT", path: "/api/runtimes/runtime-1/run-verification", body: { window_seconds: 1800 },
+      method: "PUT", path: "/api/runtimes/runtime-1/run-verification", body: { window_seconds: 3600 },
     });
+  });
+
+  it("offers 1, 4 and 8 hours, and keeps another time that was saved", async () => {
+    server.state = { ...server.state, machines: [machine] };
+    section();
+    await userEvent.click(await screen.findByRole("combobox", { name: "Ask again after" }));
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "30 minutes", "1 hour", "4 hours", "8 hours", "Custom...",
+    ]);
   });
 
   it("stays off, without an error, when the second step is cancelled", async () => {
