@@ -6,7 +6,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -130,8 +129,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
 
-	var outputMu sync.Mutex
-	var output strings.Builder
+	var output acpDeliverableTracker
 
 	// streamingCurrentTurn drops history that session/load replays. Otherwise
 	// the previous answer would be repeated in the output, and a long replay
@@ -152,11 +150,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			// hermesClient handles ACP tool names via hermesToolNameFromTitle.
 			// QwenPaw's tool names are already in the standard format, so no
 			// re-normalisation is needed.
-			if msg.Type == MessageText {
-				outputMu.Lock()
-				output.WriteString(msg.Content)
-				outputMu.Unlock()
-			}
+			output.observe(msg)
 			trySend(msgCh, msg)
 		},
 		onPromptDone: func(result hermesPromptResult) {
@@ -355,11 +349,9 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		<-readerDone
 		<-stderrDone
 
-		outputMu.Lock()
-		finalOutput := output.String()
-		outputMu.Unlock()
+		finalOutput, providerErrorOutput := output.result()
 
-		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, finalOutput, providerErr)
+		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
 		// session/prompt also answers successfully for a refused or capped turn;
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("qwenpaw", finalStatus, finalError, promptStopReason)

@@ -374,8 +374,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 
 	var streaming atomic.Bool
 	var sawText, sawTool atomic.Bool
-	var outputMu sync.Mutex
-	var output strings.Builder
+	var output acpDeliverableTracker
 	activity := make(chan struct{}, 1)
 	promptDone := make(chan hermesPromptResult, 1)
 	supplements := &opencodeSupplementSession{ctx: runCtx}
@@ -408,12 +407,10 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			if !streaming.Load() {
 				return
 			}
+			output.observe(msg)
 			switch msg.Type {
 			case MessageText:
 				sawText.Store(true)
-				outputMu.Lock()
-				output.WriteString(msg.Content)
-				outputMu.Unlock()
 			case MessageToolUse:
 				sawTool.Store(true)
 			}
@@ -673,10 +670,8 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		stop(!answered)
 		providerErr.Finalize()
 
-		outputMu.Lock()
-		finalOutput := output.String()
-		outputMu.Unlock()
-		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, finalOutput, providerErr)
+		finalOutput, providerErrorOutput := output.result()
+		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
 		// session/prompt also answers successfully for a refused or capped turn;
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("opencode", finalStatus, finalError, promptStopReason)

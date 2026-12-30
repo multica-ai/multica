@@ -48,6 +48,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"effort","category":"thought_level","currentValue":"high","options":[{"value":"high"},{"value":"default"}]}]}}\n' "$id" ;;
     *'"method":"session/prompt"'*)
       prompt_id=$id
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"narration"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"bash","title":"bash","kind":"execute","status":"pending","rawInput":{"cwd":"/w"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","kind":"execute","title":"sleep 1","rawInput":{"command":"sleep 1","cwd":"/w"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","kind":"execute","title":"sleep 1","rawInput":{"command":"sleep 1","cwd":"/w"}}}}'
@@ -112,7 +113,7 @@ func TestOpencodeACPStreamsToolStartAndSumsTurnUsage(t *testing.T) {
 				t.Fatalf("result = %+v", res)
 			}
 			if res.Output != "parent answer" {
-				t.Fatalf("output = %q: a subagent's text must not reach the parent's output", res.Output)
+				t.Fatalf("output = %q: want only the parent's text after the tool call, without narration or a subagent's text", res.Output)
 			}
 			// The tool is announced once, from the in_progress frame, with the
 			// real input rather than the start frame's placeholder.
