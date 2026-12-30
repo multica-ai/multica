@@ -260,10 +260,11 @@ const MODEL_PRICING: Record<
 
   // -- Google: https://ai.google.dev/gemini-api/docs/pricing (2026-10-19;
   //    Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and Carbon
-  //    2026-12-01).
+  //    2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS use the rates that
+  //    start 2027-01-01, checked 2026-12-30).
   //    Standard API-equivalent token estimates, not subscription charges.
-  //    Flash 3.6/3.8, Robotics and 3.8 TTS promotions end 2026-12-31.
-  //    Update the static rows at expiry.
+  //    Gemini 4 cache writes move to 1.25x input on 2027-01-12. Update the
+  //    static rows then.
   //    Google's deprecations page documents 3.5 Flash -> 3.6 and 3.7 -> 3.8
   //    routing; those aliases use their destination's current rate.
   //    Pro uses the <=200K request tier; totals lack per-request context
@@ -277,10 +278,10 @@ const MODEL_PRICING: Record<
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
   "gemini-4-argon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
   "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
-  "gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-  "gemini-3.7-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-  "gemini-3.6-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-  "gemini-3.5-flash": { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+  "gemini-3.8-flash": { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+  "gemini-3.7-flash": { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+  "gemini-3.6-flash": { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+  "gemini-3.5-flash": { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
   "gemini-3.5-flash-lite": { input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
   "gemini-3.1-flash-lite": { input: 0.25, output: 1.5, cacheRead: 0.025, cacheWrite: 0.25 },
   "gemini-3.1-pro": { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2 },
@@ -291,10 +292,10 @@ const MODEL_PRICING: Record<
   "gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
   "gemini-2.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
   "gemini-2.5-flash-lite": { input: 0.1, output: 0.4, cacheRead: 0.01, cacheWrite: 0.1 },
-  "gemini-robotics-er-2-preview": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1 },
-  "gemini-robotics-er-2-streaming-preview": { input: 1, output: 5, cacheRead: 0, cacheWrite: 0 },
-  "gemini-3.8-flash-tts": { input: 0.5, output: 9, cacheRead: 0, cacheWrite: 0 },
-  "gemini-3.8-flash-lite-tts": { input: 0.5, output: 6, cacheRead: 0, cacheWrite: 0 },
+  "gemini-robotics-er-2-preview": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+  "gemini-robotics-er-2-streaming-preview": { input: 2, output: 10, cacheRead: 0, cacheWrite: 0 },
+  "gemini-3.8-flash-tts": { input: 1, output: 18, cacheRead: 0, cacheWrite: 0 },
+  "gemini-3.8-flash-lite-tts": { input: 1, output: 12, cacheRead: 0, cacheWrite: 0 },
   "gemini-3.1-flash-tts-preview": { input: 1, output: 20, cacheRead: 0, cacheWrite: 0 },
   "gemini-2.5-flash-preview-tts": { input: 0.5, output: 10, cacheRead: 0, cacheWrite: 0 },
   "gemini-2.5-pro-preview-tts": { input: 1, output: 20, cacheRead: 0, cacheWrite: 0 },
@@ -547,8 +548,8 @@ const MODEL_PRICING: Record<
   "cursor/gemini-4-hydrogen":    { input: 1.5,  output: 7.5,  cacheRead: 0.075, cacheWrite: 0 },
   "cursor/gemini-3.8-flash":     { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
   "cursor/gemini-3.7-flash":     { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
-  // Cursor bills 3.6 / 3.5 Flash above Google's current (promotional /
-  // rerouted) rate used by the bare rows; Cursor's sheet is the bill here.
+  // Cursor bills 3.5 Flash output above Google's rerouted rate used by the
+  // bare row; Cursor's sheet is the bill here.
   "cursor/gemini-3.6-flash":     { input: 1.5,  output: 7.5,  cacheRead: 0.15,  cacheWrite: 0 },
   "cursor/gemini-3.5-flash":     { input: 1.5,  output: 9,    cacheRead: 0.15,  cacheWrite: 0 },
   "cursor/gemini-3.1-pro":       { input: 2,    output: 12,   cacheRead: 0.2,   cacheWrite: 0 },

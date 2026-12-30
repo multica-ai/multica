@@ -100,9 +100,11 @@ var modelPrices = map[string]ModelPrice{
 	"minimax:m2.7-highspeed": {Provider: "minimax", Model: "m2.7-highspeed", InputPerM: 0.60, CacheReadPerM: 0.06, CacheWritePerM: 0.375, OutputPerM: 2.40},
 	// Google standard token prices: ai.google.dev/gemini-api/docs/pricing
 	// (2026-10-19; Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and
-	// Carbon 2026-12-01). Mirror packages/views/runtimes/utils.ts.
-	// Flash 3.6/3.8, Robotics and 3.8 TTS promotions expire 2026-12-31.
-	// Update these static rows at expiry.
+	// Carbon 2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS use the rates
+	// that start 2027-01-01, checked 2026-12-30). Mirror
+	// packages/views/runtimes/utils.ts.
+	// Gemini 4 cache writes move to 1.25x input on 2027-01-12. Update these
+	// static rows then.
 	// As documented at ai.google.dev/gemini-api/docs/deprecations, 3.5 Flash
 	// routes to 3.6 and 3.7 routes to 3.8; use the destination's current rate.
 	// Pro estimates use the <=200K prompt tier; Flash/Lite use text/image/video
@@ -115,10 +117,10 @@ var modelPrices = map[string]ModelPrice{
 	"google:gemini-4-hydrogen":                      {Provider: "google", Model: "gemini-4-hydrogen", InputPerM: 1.5, CacheReadPerM: 0.075, CacheWritePerM: 1.5, OutputPerM: 7.5},
 	"google:gemini-4-argon":                         {Provider: "google", Model: "gemini-4-argon", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 4, OutputPerM: 20},
 	"google:gemini-4-carbon":                        {Provider: "google", Model: "gemini-4-carbon", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 4, OutputPerM: 20},
-	"google:gemini-3.8-flash":                       {Provider: "google", Model: "gemini-3.8-flash", InputPerM: 0.75, CacheReadPerM: 0.075, CacheWritePerM: 0.75, OutputPerM: 3.75},
-	"google:gemini-3.7-flash":                       {Provider: "google", Model: "gemini-3.7-flash", InputPerM: 0.75, CacheReadPerM: 0.075, CacheWritePerM: 0.75, OutputPerM: 3.75},
-	"google:gemini-3.6-flash":                       {Provider: "google", Model: "gemini-3.6-flash", InputPerM: 0.75, CacheReadPerM: 0.075, CacheWritePerM: 0.75, OutputPerM: 3.75},
-	"google:gemini-3.5-flash":                       {Provider: "google", Model: "gemini-3.5-flash", InputPerM: 0.75, CacheReadPerM: 0.075, CacheWritePerM: 0.75, OutputPerM: 3.75},
+	"google:gemini-3.8-flash":                       {Provider: "google", Model: "gemini-3.8-flash", InputPerM: 1.5, CacheReadPerM: 0.15, CacheWritePerM: 1.5, OutputPerM: 7.5},
+	"google:gemini-3.7-flash":                       {Provider: "google", Model: "gemini-3.7-flash", InputPerM: 1.5, CacheReadPerM: 0.15, CacheWritePerM: 1.5, OutputPerM: 7.5},
+	"google:gemini-3.6-flash":                       {Provider: "google", Model: "gemini-3.6-flash", InputPerM: 1.5, CacheReadPerM: 0.15, CacheWritePerM: 1.5, OutputPerM: 7.5},
+	"google:gemini-3.5-flash":                       {Provider: "google", Model: "gemini-3.5-flash", InputPerM: 1.5, CacheReadPerM: 0.15, CacheWritePerM: 1.5, OutputPerM: 7.5},
 	"google:gemini-3.5-flash-lite":                  {Provider: "google", Model: "gemini-3.5-flash-lite", InputPerM: 0.3, CacheReadPerM: 0.03, CacheWritePerM: 0.3, OutputPerM: 2.5},
 	"google:gemini-3.1-flash-lite":                  {Provider: "google", Model: "gemini-3.1-flash-lite", InputPerM: 0.25, CacheReadPerM: 0.025, CacheWritePerM: 0.25, OutputPerM: 1.5},
 	"google:gemini-3.1-pro":                         {Provider: "google", Model: "gemini-3.1-pro", InputPerM: 2, CacheReadPerM: 0.2, CacheWritePerM: 2, OutputPerM: 12},
@@ -129,10 +131,10 @@ var modelPrices = map[string]ModelPrice{
 	"google:gemini-2.5-pro":                         {Provider: "google", Model: "gemini-2.5-pro", InputPerM: 1.25, CacheReadPerM: 0.125, CacheWritePerM: 1.25, OutputPerM: 10},
 	"google:gemini-2.5-flash":                       {Provider: "google", Model: "gemini-2.5-flash", InputPerM: 0.3, CacheReadPerM: 0.03, CacheWritePerM: 0.3, OutputPerM: 2.5},
 	"google:gemini-2.5-flash-lite":                  {Provider: "google", Model: "gemini-2.5-flash-lite", InputPerM: 0.1, CacheReadPerM: 0.01, CacheWritePerM: 0.1, OutputPerM: 0.4},
-	"google:gemini-robotics-er-2-preview":           {Provider: "google", Model: "gemini-robotics-er-2-preview", InputPerM: 1, CacheReadPerM: 0.1, CacheWritePerM: 1, OutputPerM: 5},
-	"google:gemini-robotics-er-2-streaming-preview": {Provider: "google", Model: "gemini-robotics-er-2-streaming-preview", InputPerM: 1, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 5},
-	"google:gemini-3.8-flash-tts":                   {Provider: "google", Model: "gemini-3.8-flash-tts", InputPerM: 0.5, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 9},
-	"google:gemini-3.8-flash-lite-tts":              {Provider: "google", Model: "gemini-3.8-flash-lite-tts", InputPerM: 0.5, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 6},
+	"google:gemini-robotics-er-2-preview":           {Provider: "google", Model: "gemini-robotics-er-2-preview", InputPerM: 2, CacheReadPerM: 0.2, CacheWritePerM: 2, OutputPerM: 10},
+	"google:gemini-robotics-er-2-streaming-preview": {Provider: "google", Model: "gemini-robotics-er-2-streaming-preview", InputPerM: 2, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 10},
+	"google:gemini-3.8-flash-tts":                   {Provider: "google", Model: "gemini-3.8-flash-tts", InputPerM: 1, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 18},
+	"google:gemini-3.8-flash-lite-tts":              {Provider: "google", Model: "gemini-3.8-flash-lite-tts", InputPerM: 1, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 12},
 	"google:gemini-3.1-flash-tts-preview":           {Provider: "google", Model: "gemini-3.1-flash-tts-preview", InputPerM: 1, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 20},
 	"google:gemini-2.5-flash-preview-tts":           {Provider: "google", Model: "gemini-2.5-flash-preview-tts", InputPerM: 0.5, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 10},
 	"google:gemini-2.5-pro-preview-tts":             {Provider: "google", Model: "gemini-2.5-pro-preview-tts", InputPerM: 1, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 20},
