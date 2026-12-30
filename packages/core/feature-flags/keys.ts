@@ -17,13 +17,12 @@ export const DASHBOARD_HISTORY_365D_FLAG = "dashboard_history_365d";
 // "skill_access_members" paid feature.
 export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
 // Multica 1.0 (MUL-11612): workspace-scoped rollout flag shared across 1.0
-// capabilities (layout, inbox, automation, tour, and Project workbench),
-// evaluated on the server and returned on Workspace.feature_flags.
+// capabilities (layout, inbox, automation, and tour), evaluated on the server
+// and returned on Workspace.feature_flags.
 export const MULTICA_V1_FLAG = "multica_v1";
-// Standalone Projects workbench rollout (MUL-12443): workspace-scoped flag
-// enabling only the new Projects workbench while preserving classic layout,
-// inbox, automation, onboarding, and ordinary chat. Evaluated on the server
-// and returned on Workspace.feature_flags independently of `multica_v1`.
+// Not a release flag any more (MUL-12655): every current server returns it as
+// true on Workspace.feature_flags. Servers up to v0.19.1 return false unless
+// their operator turned it on, and older ones leave it out.
 export const NEW_PROJECT_FLAG = "new_project";
 // Minimal runtime brief (MUL-12567): whether this deployment offers the
 // per-agent switch that shortens the runtime brief of issue runs. A missing
@@ -32,9 +31,11 @@ export const NEW_PROJECT_FLAG = "new_project";
 export const MINIMAL_RUNTIME_BRIEF_FLAG = "minimal_runtime_brief";
 
 /**
- * Shared client check for whether the new Projects workbench capability is
- * enabled for a workspace (`new_project` standalone OR `multica_v1` full
- * rollout). Never folds into `multica_v1` layout checks.
+ * Whether the server supports the new Projects in this workspace. Clients also
+ * connect to self-hosted servers that have not been upgraded: up to v0.19.1
+ * those answer 403 to project chat, check-in and Lead Agent requests unless
+ * `new_project` or `multica_v1` is on, so without this check their project
+ * pages would only show errors. Says nothing about the `multica_v1` layout.
  */
 export function isProjectWorkbenchEnabled(
   workspace?: { feature_flags?: Record<string, boolean> | null } | null,

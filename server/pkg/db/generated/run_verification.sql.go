@@ -119,6 +119,11 @@ WITH gone AS (
     WHERE two_factor_policy.target_type = 'machine' AND two_factor_policy.owner_id = $2
       AND two_factor_policy.target_id = $3
     RETURNING target_type, owner_id, target_id, window_seconds, created_at, updated_at
+), ended AS (
+    UPDATE two_factor_grant SET revoked_at = now()
+    FROM gone
+    WHERE two_factor_grant.target_type = gone.target_type AND two_factor_grant.owner_id = gone.owner_id
+      AND two_factor_grant.target_id = gone.target_id AND two_factor_grant.revoked_at IS NULL
 )
 INSERT INTO two_factor_policy_change (target_type, owner_id, target_id, window_seconds, changed_by)
 SELECT gone.target_type, gone.owner_id, gone.target_id, NULL, $1::uuid FROM gone
@@ -130,6 +135,9 @@ type DeleteMachinePolicyParams struct {
 	TargetID  string      `json:"target_id"`
 }
 
+// Also ends every verification given for the machine, whoever gave it, so
+// protecting it again starts over. Expired ones too: a run they released may
+// still be waiting to start.
 func (q *Queries) DeleteMachinePolicy(ctx context.Context, arg DeleteMachinePolicyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteMachinePolicy, arg.ChangedBy, arg.OwnerID, arg.TargetID)
 	if err != nil {

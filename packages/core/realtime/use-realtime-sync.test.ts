@@ -915,7 +915,7 @@ describe("handleInboxNew", () => {
     expect(await shown({ multica_v1: true }, waiting)).toBe(0);
     expect(await shown({ multica_v1: true }, inboxItem({ type: "new_comment", details: { squad_result: "true" } }))).toBe(1);
     expect(await shown({ multica_v1: false }, waiting)).toBe(1);
-    // Standalone new_project keeps classic Inbox (no Waiting tab), so banners still show.
+    // The new Projects keep the classic Inbox (no Waiting tab), so banners still show.
     expect(await shown({ new_project: true, multica_v1: false }, waiting)).toBe(1);
     // Someone who went back to the classic layout has no Waiting tab either.
     useV1LayoutOverrideStore.getState().setPreferClassic("member-1", true);

@@ -1,7 +1,18 @@
 import { test, expect } from "@playwright/test";
-import { loginAsDefault, waitForPageText } from "./helpers";
+import type { TestApiClient } from "./fixtures";
+import { createTestApi, loginAsDefault, waitForPageText } from "./helpers";
 
 const REPO = "https://github.com/multica-ai/multica";
+
+let api: TestApiClient;
+
+test.beforeEach(async () => {
+  api = await createTestApi();
+});
+
+test.afterEach(async () => {
+  await api.cleanup();
+});
 
 /**
  * The checkout ref of a github_repo project resource, end to end.
@@ -13,6 +24,8 @@ const REPO = "https://github.com/multica-ai/multica";
  */
 test("pins, edits and clears a repository's checkout ref", async ({ page }) => {
   const slug = await loginAsDefault(page);
+  // A new project needs a Lead Agent.
+  const agent = await api.createAgent(`Release lead ${Date.now()}`);
 
   await page.goto(`/${slug}/projects`, { waitUntil: "domcontentloaded" });
   await waitForPageText(page, "Projects");
@@ -25,14 +38,18 @@ test("pins, edits and clears a repository's checkout ref", async ({ page }) => {
 
   // TitleEditor is a contenteditable, not an <input> with a placeholder attr.
   await page.getByRole("textbox", { name: /project title/i }).fill("Release line");
-  await page.getByRole("button", { name: /more options/i }).click();
-  await page.getByRole("menuitem", { name: /repos/i }).click();
+  await page.getByRole("button", { name: "Repos", exact: true }).click();
   await page.getByPlaceholder(/github\.com\/owner\/repo/i).fill(REPO);
   await page.getByLabel(/starting branch/i).fill("release/2026-09");
   await page.getByRole("button", { name: /^add$/i }).click();
+  await page.getByTestId("create-project-lead-agent-row").click();
+  await page.getByTestId(`lead-agent-option-${agent.id}`).click();
   await page.getByRole("button", { name: /^create project$/i }).click();
 
-  await waitForPageText(page, "Release line");
+  await waitForPageText(page, "This is the start of the project chat.");
+  await page.getByRole("tab", { name: "Overview" }).click();
+  const resources = page.getByRole("button", { name: "Resources", exact: true });
+  await resources.click();
   await expect(page.getByText("release/2026-09")).toBeVisible({ timeout: 15000 });
 
   // Editing an attached resource — the affordance the UI never had.
@@ -52,6 +69,7 @@ test("pins, edits and clears a repository's checkout ref", async ({ page }) => {
   // The saved value survives a reload — i.e. it reached the database, and the
   // URL rode along with it rather than being replaced away.
   await page.reload({ waitUntil: "domcontentloaded" });
+  await resources.click();
   await expect(page.getByText("v1.4.0")).toBeVisible({ timeout: 15000 });
   await expect(page.getByText("multica-ai/multica")).toBeVisible();
 
