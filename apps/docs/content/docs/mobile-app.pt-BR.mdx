@@ -1,12 +1,12 @@
 ---
-title: Aplicativo mobile (iOS)
-description: Instale o Multica no seu iPhone a partir do código-fonte e conecte ao Cloud ou a uma instância self-hosted.
+title: Aplicativo mobile
+description: Instale o Multica no seu iPhone ou dispositivo Android a partir do código-fonte e conecte ao Cloud ou a uma instância self-hosted.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-O cliente iOS do Multica ainda não está na App Store. Você pode compilar uma versão Release a partir do repositório público em um Mac e instalá-la no seu próprio iPhone. Ainda não há cliente para Android.
+Os clientes mobile do Multica ainda não estão na App Store nem na Play Store. Você pode compilar uma versão Release a partir do repositório público e instalá-la no seu próprio iPhone ou dispositivo Android.
 
 O aplicativo instalado conecta-se ao Multica Cloud por padrão; entre com sua conta existente. Espaços de trabalho, tarefas, comentários e histórico de execuções ficam todos no servidor, portanto nada precisa ser sincronizado a partir da web ou do Desktop.
 
@@ -104,6 +104,18 @@ Editar `.env.production` diretamente altera a configuração de produção do ch
 </Callout>
 
 Para desenvolvimento mobile, uso do Simulator ou conexão com staging, consulte [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md) no repositório.
+
+## Instalação no Android
+
+Você precisa do Android Studio ou das ferramentas de linha de comando do Android SDK, de um JDK, do NDK `28.2.13676358` e de um emulador ou dispositivo USB com a depuração USB ativada. Na raiz do repositório:
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+Isso gera um APK Release e o instala no dispositivo conectado. Builds Debug usam o Metro; builds Release gravam o endereço da API no aplicativo, como no iOS. O login usa o mesmo e-mail e código de verificação do iOS.
+
+Para apontar um build Android pessoal para uma instância self-hosted, use os mesmos valores de `.env.production.local` descritos acima e recompile.
 
 ## Próximos passos
 

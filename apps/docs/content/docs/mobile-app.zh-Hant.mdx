@@ -1,12 +1,12 @@
 ---
-title: 移動 App（iOS）
-description: 從原始碼把 Multica 安裝到 iPhone，並連線 Cloud 或自託管例項。
+title: 移動 App
+description: 從原始碼把 Multica 安裝到 iPhone 或 Android 裝置，並連線 Cloud 或自託管例項。
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Multica iOS 客戶端目前還沒有上架 App Store。你可以在 Mac 上從公開的原始碼倉庫構建 Release 版本，再安裝到自己的 iPhone。Android 客戶端暫未提供。
+Multica 移動客戶端目前還沒有上架 App Store 或 Play Store。你可以從公開的原始碼倉庫構建 Release 版本，再安裝到自己的 iPhone 或 Android 裝置。
 
 安裝後的 App 預設連線 Multica Cloud，用已有帳號登入即可。工作區、任務、評論和執行記錄都儲存在服務端，不需要從 Web 或 Desktop 同步。
 
@@ -104,6 +104,18 @@ EXPO_PUBLIC_WEB_URL=https://app.example.com
 </Callout>
 
 開發移動端、使用 Simulator 或連線 staging 的說明見倉庫中的 [`apps/mobile/README.md`](https://github.com/multica-ai/multica/blob/main/apps/mobile/README.md)。
+
+## 安裝到 Android
+
+需要 Android Studio 或 Android SDK 命令列工具、JDK、NDK `28.2.13676358`，以及模擬器或已開啟 USB 偵錯的實機。然後在倉庫根目錄執行：
+
+```bash
+pnpm android:mobile:device:prod:release
+```
+
+這會構建 Release APK 並安裝到已連線的裝置。Debug 構建依賴 Metro；Release 構建會像 iOS 一樣把 API 地址寫入應用。登入方式與 iOS 相同，使用郵箱和驗證碼。
+
+若要把個人 Android 構建指向自託管例項，使用上文相同的 `.env.production.local` 配置後重新構建。
 
 ## 接下來
 
