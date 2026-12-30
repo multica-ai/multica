@@ -882,6 +882,97 @@ func TestOpenclawProcessOutputMultilineJSONWithLeadingLogs(t *testing.T) {
 	close(ch)
 }
 
+func TestOpenclawProcessOutputMultilineJSONWithTrailingAndJSONLogs(t *testing.T) {
+	t.Parallel()
+
+	result := openclawResult{
+		Payloads: []openclawPayload{{Text: "Pretty answer"}},
+		Meta: openclawMeta{
+			DurationMs: 321,
+			AgentMeta: map[string]any{
+				"sessionId": "ses-pretty-1",
+				"model":     "deepseek-chat",
+				"usage": map[string]any{
+					"input":  float64(50),
+					"output": float64(25),
+				},
+			},
+		},
+	}
+	pretty, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "trailing log line after pretty-printed result",
+			input: string(pretty) + "\n[plugin] shutdown complete\n",
+		},
+		{
+			name:  "leading structured JSON log line before pretty-printed result",
+			input: `{"level":"info","msg":"plugin initialized"}` + "\n" + string(pretty) + "\n",
+		},
+		{
+			name:  "both leading JSON log and trailing log around pretty-printed result",
+			input: `{"level":"debug","msg":"boot"}` + "\n" + string(pretty) + "\n(node:1234) DeprecationWarning: cleanup\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Also verify parseWholeBufferOpenclawResult directly since
+			// readOpenclawStdout relies on it to detect completion on lingering
+			// processes.
+			if parsed, ok := parseWholeBufferOpenclawResult([]byte(tc.input)); !ok || len(parsed.Payloads) != 1 || parsed.Payloads[0].Text != "Pretty answer" {
+				t.Fatalf("parseWholeBufferOpenclawResult = (%+v, ok=%v), want Pretty answer", parsed, ok)
+			}
+
+			b := &openclawBackend{cfg: Config{Logger: slog.Default()}}
+			ch := make(chan Message, 16)
+			res := b.processOutput(strings.NewReader(tc.input), ch)
+			close(ch)
+
+			if res.status != "completed" {
+				t.Errorf("status = %q, want completed", res.status)
+			}
+			if res.output != "Pretty answer" {
+				t.Errorf("output = %q, want %q", res.output, "Pretty answer")
+			}
+			if res.sessionID != "ses-pretty-1" {
+				t.Errorf("sessionID = %q, want ses-pretty-1", res.sessionID)
+			}
+			if res.model != "deepseek-chat" {
+				t.Errorf("model = %q, want deepseek-chat", res.model)
+			}
+			if res.usage.InputTokens != 50 || res.usage.OutputTokens != 25 {
+				t.Errorf("usage = %+v, want input=50 output=25", res.usage)
+			}
+		})
+	}
+
+	t.Run("same-line trailing junk after JSON object is rejected", func(t *testing.T) {
+		t.Parallel()
+		if _, ok := parseWholeBufferOpenclawResult([]byte(string(pretty) + "trailing-junk\n")); ok {
+			t.Fatal("expected same-line trailing junk to be rejected")
+		}
+	})
+
+	t.Run("streaming NDJSON events are not bypassed by a trailing result blob", func(t *testing.T) {
+		t.Parallel()
+		stream := `{"type":"text","sessionId":"s1","text":"streamed "}` + "\n" +
+			`{"payloads":[{"text":"final"}],"meta":{"durationMs":10}}` + "\n"
+		if _, ok := parseWholeBufferOpenclawResult([]byte(stream)); ok {
+			t.Fatal("expected NDJSON stream with events to defer to line scanner")
+		}
+	})
+}
+
 // ── openclawInt64 tests ──
 
 func TestOpenclawInt64Float(t *testing.T) {

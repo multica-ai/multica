@@ -645,16 +645,16 @@ func (b *openclawBackend) processOutput(r io.Reader, ch chan<- Message) openclaw
 	}
 }
 
-// parseWholeBufferOpenclawResult attempts to parse the entire stdout buffer
-// as a single openclaw final-result JSON blob (the format openclaw 2026.5.x
-// emits today, almost always pretty-printed across multiple lines).
+// parseWholeBufferOpenclawResult attempts to parse the stdout buffer as a
+// single openclaw final-result JSON blob (the format openclaw 2026.5.x emits
+// today, almost always pretty-printed across multiple lines).
 //
-// It first tries the buffer as-is, then strips any leading non-JSON log
-// lines (lines that don't start with '{' at column 0) so a daemon log
-// preamble doesn't defeat the parse. It does NOT scan into the middle of
-// log lines: only line starts that begin with '{' are considered candidate
-// JSON entry points, mirroring the conservative behaviour of
-// tryParseOpenclawResult.
+// It skips leading non-JSON log lines and non-event JSON log lines (such as
+// `{"level":"info",...}`) and tolerates trailing log lines emitted on lines
+// after the closing `}` of the result blob. It still requires the JSON blob to
+// start at column 0 (`{`) so log lines containing embedded JSON fragments are
+// ignored, and it bails out immediately if it sees a streaming NDJSON event so
+// the line-by-line scanner keeps handling streaming runs.
 func parseWholeBufferOpenclawResult(buf []byte) (openclawResult, bool) {
 	trimmed := strings.TrimSpace(string(buf))
 	if trimmed == "" {
@@ -663,18 +663,54 @@ func parseWholeBufferOpenclawResult(buf []byte) (openclawResult, bool) {
 	if result, ok := tryParseOpenclawResult(trimmed); ok {
 		return result, true
 	}
-	// Strip any leading log lines that precede the JSON blob.
-	lines := strings.Split(trimmed, "\n")
-	for i, line := range lines {
+	for offset := 0; offset < len(trimmed); {
+		lineEnd := strings.IndexByte(trimmed[offset:], '\n')
+		var line string
+		var nextOffset int
+		if lineEnd < 0 {
+			line = trimmed[offset:]
+			nextOffset = len(trimmed)
+		} else {
+			line = trimmed[offset : offset+lineEnd]
+			nextOffset = offset + lineEnd + 1
+		}
 		if len(line) > 0 && line[0] == '{' {
-			candidate := strings.TrimSpace(strings.Join(lines[i:], "\n"))
-			if result, ok := tryParseOpenclawResult(candidate); ok {
+			if _, isEvent := tryParseOpenclawEvent(strings.TrimSpace(line)); isEvent {
+				return openclawResult{}, false
+			}
+			if result, ok := tryDecodeLeadingOpenclawResult(trimmed[offset:]); ok {
 				return result, true
 			}
+		}
+		offset = nextOffset
+	}
+	return openclawResult{}, false
+}
+
+// tryDecodeLeadingOpenclawResult decodes one JSON object starting at byte 0 of
+// candidate and requires any remaining bytes to begin on a subsequent line so
+// trailing log lines after a pretty-printed result do not defeat parsing while
+// same-line trailing garbage is rejected.
+func tryDecodeLeadingOpenclawResult(candidate string) (openclawResult, bool) {
+	if len(candidate) == 0 || candidate[0] != '{' {
+		return openclawResult{}, false
+	}
+	dec := json.NewDecoder(strings.NewReader(candidate))
+	var result openclawResult
+	if err := dec.Decode(&result); err != nil {
+		return openclawResult{}, false
+	}
+	if result.Payloads == nil && result.Meta.DurationMs == 0 {
+		return openclawResult{}, false
+	}
+	rest := candidate[dec.InputOffset():]
+	if rest != "" {
+		rest = strings.TrimLeft(rest, " \t\r")
+		if rest != "" && rest[0] != '\n' {
 			return openclawResult{}, false
 		}
 	}
-	return openclawResult{}, false
+	return result, true
 }
 
 // tryParseOpenclawEvent attempts to parse a line as a streaming NDJSON event.
