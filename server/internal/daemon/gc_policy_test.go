@@ -968,14 +968,14 @@ func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testi
 	}
 
 	meta, _ := execenv.ReadGCMeta(taskDir)
-	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta, d.mergedPRHeadsFor(taskDir)) {
 		t.Fatal("expected clean merged task dir to pass re-verification")
 	}
 	// Introduce an uncommitted edit before removal -> re-verification MUST abort.
 	if err := os.WriteFile(filepath.Join(res.Path, "unsaved.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+	if d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta, d.mergedPRHeadsFor(taskDir)) {
 		t.Fatal("expected dirty checkout to fail merged-branch TOCTOU re-verification")
 	}
 }

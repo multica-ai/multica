@@ -610,13 +610,16 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 			})
 			return 1
 		}
+		var stillSafe func() bool
 		if action == gcActionClean && removal.verifyMergedBeforeClean {
-			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+			ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta, ask) {
 				stats.skipped++
 				return 0
 			}
+			stillSafe = func() bool { return d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta, known) }
 		}
-		bytes, removed := d.cleanTaskDir(taskDir)
+		bytes, removed := d.cleanTaskDirIf(taskDir, stillSafe)
 		if !removed {
 			stats.skipped++
 			return 0
@@ -1517,6 +1520,13 @@ func (d *Daemon) gcTaskDirOwner(taskDir string) (*execenv.EnvRootOwner, error) {
 // reclaimed bytes for the removal log and cycle summary. A failed or
 // refused removal reports removed=false.
 func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
+	return d.cleanTaskDirIf(taskDir, nil)
+}
+
+// cleanTaskDirIf is cleanTaskDir for a removal before the retention ends.
+// stillSafe repeats the check of the local work once the directory has been
+// measured, so that files saved in the meantime are kept.
+func (d *Daemon) cleanTaskDirIf(taskDir string, stillSafe func() bool) (bytes int64, removed bool) {
 	// Measure first, prove ownership second. dirSize walks the entire tree,
 	// which on a large task directory takes long enough for the validated
 	// directory to be replaced underneath us — checking before that walk would
@@ -1526,6 +1536,9 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 	owner, ownerErr := d.gcTaskDirOwner(taskDir)
 	if ownerErr != nil {
 		d.logger.Warn("gc: refusing to remove unowned task directory", "dir", taskDir, "error", ownerErr)
+		return 0, false
+	}
+	if stillSafe != nil && !stillSafe() {
 		return 0, false
 	}
 	if err := execenv.RemoveCursorMcpAuthLink(taskDir, d.cfg.Profile); err != nil {
@@ -2510,16 +2523,21 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 	return runGitCommandContext(ctx, barePath, gitCmdTimeout, args...)
 }
 
+// gitGCReadOnlyEnv keeps inspection commands from writing index.lock or
+// contending with concurrent tasks, from prompting for credentials, and from
+// following refs/replace: a local `git replace` can give a commit any parent,
+// which would make work that was never pushed look reachable from a remote.
+var gitGCReadOnlyEnv = []string{
+	"GIT_OPTIONAL_LOCKS=0",
+	"GIT_TERMINAL_PROMPT=0",
+	"GCM_INTERACTIVE=never",
+	"GIT_NO_REPLACE_OBJECTS=1",
+}
+
 // runGitGCReadOnlyCommandContext executes a read-only Git inspection command
-// with GIT_OPTIONAL_LOCKS=0 so status/inspection probes never write index.lock
-// or contend with concurrent tasks, and with interactive credential prompts
-// disabled.
+// with gitGCReadOnlyEnv.
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
-	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_TERMINAL_PROMPT=0",
-		"GCM_INTERACTIVE=never",
-	}, args...)
+	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, gitGCReadOnlyEnv, args...)
 }
 
 func runGitCommandContext(parent context.Context, barePath string, timeout time.Duration, args ...string) (string, error) {
@@ -2546,7 +2564,7 @@ func runGitCommandWithEnvContext(parent context.Context, dir string, timeout tim
 // the env-root reservation before deleting a whole task directory selected by
 // the merged-branch early reclamation rule, closing any TOCTOU window between
 // decision and removal.
-func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string, checked *execenv.GCMeta) bool {
+func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string, checked *execenv.GCMeta, merged mergedPRHeads) bool {
 	meta, err := execenv.ReadGCMeta(taskDir)
 	if err != nil || meta.LocalDirectory || meta.CompletedAt.IsZero() {
 		return false
@@ -2557,7 +2575,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
 		return false
 	}
-	repos := inspectTaskWorkdir(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
+	repos := inspectTaskWorkdir(ctx, taskDir, merged)
 	if repos.hasNonCheckoutContent || len(repos.checkouts) == 0 || !repos.allCleanAndPushed() {
 		return false
 	}

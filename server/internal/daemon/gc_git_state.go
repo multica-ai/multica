@@ -349,6 +349,11 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	if checkoutHasActiveOperationOrLock(gitDir) {
 		return checkoutStateUnknown
 	}
+	// info/grafts rewrites parents like refs/replace does, but Git has no switch
+	// to ignore it.
+	if _, err := os.Lstat(filepath.Join(absGitPath(repoDir, commonDir), "info", "grafts")); !errors.Is(err, os.ErrNotExist) {
+		return checkoutStateUnknown
+	}
 
 	// --ignore-submodules=none overrides a repository's own submodule ignore
 	// settings. Ignored directories are listed (not descended into) so nested
@@ -580,12 +585,7 @@ func commitsInMergedPRs(ctx context.Context, repoDir, ref string, merged mergedP
 	defer cancel()
 	cmd := exec.Command("git", args...)
 	cmd.Stdin = strings.NewReader(stdin.String())
-	cmd.Env = append(os.Environ(),
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_TERMINAL_PROMPT=0",
-		"GCM_INTERACTIVE=never",
-		"GIT_NO_LAZY_FETCH=1",
-	)
+	cmd.Env = append(append(os.Environ(), gitGCReadOnlyEnv...), "GIT_NO_LAZY_FETCH=1")
 	out, err := processtree.Output(runCtx, cmd, 5*time.Second)
 	return err == nil && strings.TrimSpace(string(out)) == "0"
 }
@@ -682,8 +682,9 @@ func anyCheckoutMatches(checkouts []workdirCheckoutInfo, pred func(checkoutGitSt
 
 // cleanWorkdirCheckouts removes matching checkout directories inside
 // `<taskDir>/workdir`, preserving envRoot metadata, logs/, and output/.
-// The caller must hold the env-root reservation. Each checkout is re-inspected
-// immediately before deletion so concurrent local edits fail closed.
+// The caller must hold the env-root reservation. Each checkout is inspected
+// again after it was measured, immediately before deletion, so files saved in
+// the meantime are kept.
 func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shouldRemove func(checkoutGitState) bool, dryRun bool) (removed []ManualGCItem, totalBytes int64) {
 	if ctx.Err() != nil || taskDir == "" {
 		return nil, 0
@@ -692,7 +693,8 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 	if err != nil {
 		return nil, 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, ask)
 	for _, c := range checkouts {
 		if ctx.Err() != nil {
 			break
@@ -713,6 +715,9 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 			continue
 		}
 		if !dryRun {
+			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !shouldRemove(c.State) {
+				continue
+			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: remove workdir checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue

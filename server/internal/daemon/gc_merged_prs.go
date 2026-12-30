@@ -56,3 +56,17 @@ func (d *Daemon) mergedPRHeadsFor(taskDir string) mergedPRHeads {
 		return entry.heads
 	}
 }
+
+// splitMergedPRHeads returns two views of merged for an inspection that is
+// repeated right before a deletion. ask looks the commits up; known repeats
+// ask's answer without contacting the server, so no slow request comes between
+// the last look at the files and their removal.
+func splitMergedPRHeads(merged mergedPRHeads) (ask, known mergedPRHeads) {
+	var answer []string
+	ask = func(ctx context.Context) []string {
+		answer = merged(ctx)
+		return answer
+	}
+	known = func(context.Context) []string { return answer }
+	return ask, known
+}

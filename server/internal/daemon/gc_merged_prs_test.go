@@ -520,3 +520,152 @@ func TestMergedPRHeadsFor_FailedRefreshDropsOldAnswer(t *testing.T) {
 		t.Fatalf("server asked %d times, want 1", got)
 	}
 }
+
+// A repository can be told locally that a commit has other parents than the
+// ones it was created with. That must not make work that was never pushed look
+// reachable from main or from a merged pull request.
+func TestInspectCheckoutGitState_RewrittenParentsAreNotProof(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []struct {
+		name           string
+		isolated, side bool
+	}{
+		{name: "linked current branch"},
+		{name: "isolated current branch", isolated: true},
+		{name: "isolated other branch", isolated: true, side: true},
+	} {
+		for _, method := range []string{"replace", "grafts file"} {
+			for _, child := range []string{"merged PR", "main"} {
+				t.Run(mode.name+"/"+method+"/"+child, func(t *testing.T) {
+					t.Parallel()
+					remote, bare, cache, checkout := newSquashTestCheckout(t, "ws-rewritten", false, mode.isolated)
+					taskBranch := strings.TrimSpace(runGitOutputForGC(t, checkout, "symbolic-ref", "--short", "HEAD"))
+					if mode.side {
+						runGitForGC(t, checkout, "checkout", "-b", "side")
+					}
+					commitFileForGC(t, checkout, "a.txt", "one\n", "part 1")
+					commitFileForGC(t, checkout, "a.txt", "one\ntwo\n", "part 2")
+					prHead := headSHAForGC(t, checkout)
+					squashMergeIntoRemote(t, remote, checkout)
+					if err := cache.Fetch(bare); err != nil {
+						t.Fatal(err)
+					}
+					if mode.isolated {
+						runGitForGC(t, checkout, "fetch", "origin")
+					}
+					runGitForGC(t, checkout, "reset", "--hard", "origin/main")
+					commitFileForGC(t, checkout, "local.txt", "never pushed\n", "local only")
+
+					target := prHead
+					if child == "main" {
+						target = strings.TrimSpace(runGitOutputForGC(t, checkout, "rev-parse", "origin/main"))
+					}
+					// The local commit becomes a parent of a commit that was pushed.
+					if method == "replace" {
+						runGitForGC(t, checkout, "replace", "--graft", target, "HEAD")
+					} else {
+						common := strings.TrimSpace(runGitOutputForGC(t, checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+						writeFileContent(t, filepath.Join(common, "info", "grafts"), target+" "+headSHAForGC(t, checkout)+"\n")
+						// Without the notice Git prints for a grafts file, nothing
+						// else gives it away.
+						runGitForGC(t, checkout, "config", "advice.graftFileDeprecated", "false")
+					}
+					if mode.side {
+						runGitForGC(t, checkout, "checkout", taskBranch)
+					}
+					for _, merged := range []mergedPRHeads{nil, knownMergedPRs(prHead)} {
+						if got := inspectCheckoutGitState(context.Background(), checkout, merged); got.isCleanAndPushed() {
+							t.Fatalf("state = %s, want the checkout kept", got)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func writeFileContent(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every early removal looks at the files once more right before it, so a file
+// saved while GC was waiting for the server is kept.
+func TestGC_KeepsFilesSavedDuringEarlyCleanup(t *testing.T) {
+	t.Parallel()
+	manual := func(maxBytes int64) func(*testing.T, *Daemon, string) {
+		return func(_ *testing.T, d *Daemon, _ string) {
+			d.RunManualGC(context.Background(), ManualGCOptions{HasMaxBytes: true, MaxBytes: maxBytes})
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		category string
+		idle     time.Duration
+		run      func(t *testing.T, d *Daemon, taskDir string)
+	}{
+		{"periodic", "started", 48 * time.Hour, manual(0)},
+		{"quota, one checkout", "started", time.Hour, manual(1)},
+		{"quota, whole directory", "done", time.Hour, manual(1)},
+		{"single checkouts", "started", time.Hour, func(_ *testing.T, d *Daemon, taskDir string) {
+			d.cleanWorkdirCheckouts(context.Background(), taskDir, checkoutGitState.isCleanAndPushed, false)
+		}},
+		{"merged directory", "started", 48 * time.Hour, func(t *testing.T, d *Daemon, taskDir string) {
+			meta, err := execenv.ReadGCMeta(taskDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.applyGCActionWithChatMeta(context.Background(), taskDir, gcActionClean, &gcStats{}, meta, gcRemovalDetails{verifyMergedBeforeClean: true})
+		}},
+		{"storage panel", "started", time.Hour, func(t *testing.T, d *Daemon, taskDir string) {
+			d.cleanSingleTaskPath(context.Background(), taskDir, "delete", false, false)
+		}},
+	} {
+		for _, save := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/file saved=%v", tc.name, save), func(t *testing.T) {
+				t.Parallel()
+				var checkout, prHead string
+				var asked atomic.Int32
+				parent := gcParentServer(map[string]any{
+					"id": "issue1", "found": true, "status": "s", "category": tc.category, "updated_at": time.Now().Add(-tc.idle),
+				}, nil)
+				mux := http.NewServeMux()
+				mux.Handle("/", parent)
+				mux.HandleFunc("/api/daemon/workspaces/ws1/gc-check", func(w http.ResponseWriter, _ *http.Request) {
+					asked.Add(1)
+					if save {
+						if err := os.WriteFile(filepath.Join(checkout, "new-work.txt"), []byte("just saved\n"), 0o644); err != nil {
+							t.Error(err)
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"merged_pr_heads": []string{prHead}})
+				})
+				d := newGCTestDaemon(t, mux)
+				d.cfg.GCTTL = DefaultGCTTL
+				d.cfg.GCArtifactTTL = 0
+				taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+					Kind: execenv.GCKindIssue, WorkspaceID: "ws1", IssueID: "issue1", TaskID: "task1", CompletedAt: time.Now().Add(-tc.idle),
+				})
+				checkout = filepath.Join(taskDir, "workdir", "repo")
+				pushedGCRepo(t, checkout)
+				runGitForGC(t, checkout, "checkout", "-b", "pr")
+				commitFileForGC(t, checkout, "a.txt", "one\n", "part 1")
+				commitFileForGC(t, checkout, "a.txt", "one\ntwo\n", "part 2")
+				prHead = headSHAForGC(t, checkout)
+
+				tc.run(t, d, taskDir)
+				if asked.Load() != 1 {
+					t.Fatalf("server asked %d times, want 1", asked.Load())
+				}
+				if _, err := os.Stat(checkout); (err == nil) != save {
+					t.Fatalf("checkout kept = %v, want %v", err == nil, save)
+				}
+			})
+		}
+	}
+}

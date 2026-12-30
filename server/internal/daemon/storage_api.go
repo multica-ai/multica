@@ -1118,14 +1118,25 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
 		return res
 	}
-	// Classify once, under the reservation, so no task can start writing here
-	// between this decision and the removal.
-	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
+	// The reservation keeps tasks from writing here between this decision and
+	// the removal. Files a person saves meanwhile are caught by the second look
+	// after measuring, unless they asked to delete whatever is there.
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir, ask)
 	if !safe && !force {
 		return refuseUnsafe(gitState, protReason)
 	}
 
-	bytesReclaimed, removed := d.cleanTaskDir(taskDir)
+	bytesReclaimed, removed := d.cleanTaskDirIf(taskDir, func() bool {
+		if force {
+			return true
+		}
+		gitState, protReason, safe = classifyTaskStorageSafety(ctx, taskDir, known)
+		return safe
+	})
+	if !safe && !force {
+		return refuseUnsafe(gitState, protReason)
+	}
 	res.BytesReclaimed = bytesReclaimed
 	res.Removed = removed
 	res.Reason = gitState
