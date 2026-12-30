@@ -23,7 +23,7 @@ import { useIssuePeekActions } from "../surface/peek-context";
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Attachment, Issue, Label } from "@multica/core/types";
+import type { Attachment, Issue, Label, TimelineEntry } from "@multica/core/types";
 import { configStore } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
