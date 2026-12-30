@@ -1540,7 +1540,7 @@ func TestPiBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
 		}
 	})
 
-	t.Run("fresh omp leaves mid-run session ID empty", func(t *testing.T) {
+	t.Run("fresh omp without a persisted transcript leaves mid-run session ID empty", func(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
 
 		fakePath := filepath.Join(t.TempDir(), "omp")

@@ -1168,6 +1168,22 @@
       "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
       "toast_save_failed": "Git 신원 저장에 실패했습니다"
     },
+    "linked_chats": {
+      "title": "연결된 채팅 계정",
+      "description": "이 계정이 봇에게 보내는 메시지는 내 이름으로 실행됩니다.",
+      "empty": "연결된 채팅 계정이 없습니다.",
+      "load_failed": "연결된 채팅 계정을 불러오지 못했습니다.",
+      "retry": "다시 시도",
+      "linked_at": "{{date}} 연결됨",
+      "unlink": "연결 해제",
+      "unlink_aria": "{{name}} 연결 해제",
+      "dialog_title": "이 채팅 계정의 연결을 해제할까요?",
+      "dialog_description": "{{account}} 계정의 메시지가 더 이상 {{workspace}}에서 내 이름으로 실행되지 않습니다.",
+      "dialog_slack": "워크스페이스의 모든 Slack 봇에 적용됩니다.",
+      "cancel": "취소",
+      "toast_unlinked": "채팅 계정 연결을 해제했습니다",
+      "toast_failed": "채팅 계정 연결을 해제하지 못했습니다"
+    },
     "email_label": "이메일"
   },
   "notifications": {

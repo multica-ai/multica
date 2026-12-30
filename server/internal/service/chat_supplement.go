@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -414,8 +413,11 @@ func handoffOrRestoreChatSupplementsTx(
 	for _, row := range rows {
 		handedOff := false
 		if canHandOffToNewLead {
-			allowed, invErr := s.MemberMayInvokeAgent(ctx, targetAgent.ID, row.AuthorID)
-			if invErr == nil && allowed {
+			allowed, invErr := memberMayInvokeAgent(ctx, q, targetAgent, row.AuthorID, targetAgent.WorkspaceID)
+			if invErr != nil {
+				return out, invErr
+			}
+			if allowed {
 				projectAllowed := true
 				if hasProj && proj.Visibility == projectaccess.VisibilityPrivate {
 					principals := []pgtype.UUID{row.AuthorID}
@@ -428,9 +430,7 @@ func handoffOrRestoreChatSupplementsTx(
 					}
 				}
 				if projectAllowed {
-					prepCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-					prepared, prepErr := s.PrepareChatTaskEnqueue(prepCtx, targetAgent.ID, row.AuthorID)
-					cancel()
+					prepared, prepErr := s.prepareChatTaskEnqueue(ctx, q, targetAgent, row.AuthorID)
 					if prepErr == nil {
 						next, createErr := createReauthorizedChatSupplementTaskTx(
 							ctx, q, session.ID, targetAgent.ID, targetAgent.RuntimeID,

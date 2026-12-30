@@ -160,6 +160,8 @@
     "prop_thinking": "추론",
     "prop_speed": "속도",
     "prop_concurrency": "동시 실행",
+    "minimal_brief_label": "런타임 안내 최소화",
+    "minimal_brief_desc": "태스크 실행에서 런타임 안내를 Multica CLI에 대한 한 문장, 에이전트 지침, 저장소 목록으로 줄입니다. Multica의 워크플로 안내는 포함되지 않습니다.",
     "prop_owner": "소유자",
     "prop_created": "생성일",
     "avatar_label": "아바타",

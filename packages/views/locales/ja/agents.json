@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "同時実行数",
+    "minimal_brief_label": "ランタイム説明を最小限にする",
+    "minimal_brief_desc": "タスクの実行では、ランタイム説明を Multica CLI についての一文、エージェントの指示、リポジトリ一覧だけにします。Multica のワークフロー案内は含まれません。",
     "prop_owner": "オーナー",
     "prop_created": "作成日",
     "avatar_label": "アバター",

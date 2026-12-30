@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "并发",
+    "minimal_brief_label": "精简运行说明",
+    "minimal_brief_desc": "处理任务时，运行说明只保留一句使用 Multica CLI 的说明、智能体指令和仓库列表，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "创建时间",
     "avatar_label": "头像",

@@ -1178,6 +1178,22 @@
       "toast_not_configured": "L'intégration GitHub n'est pas configurée sur ce déploiement",
       "toast_save_failed": "Échec de l'enregistrement de l'identité Git"
     },
+    "linked_chats": {
+      "title": "Comptes de messagerie associés",
+      "description": "Les messages que ces comptes envoient à un bot sont exécutés en votre nom.",
+      "empty": "Aucun compte de messagerie associé.",
+      "load_failed": "Impossible de charger les comptes de messagerie associés.",
+      "retry": "Réessayer",
+      "linked_at": "Associé le {{date}}",
+      "unlink": "Dissocier",
+      "unlink_aria": "Dissocier {{name}}",
+      "dialog_title": "Dissocier ce compte de messagerie ?",
+      "dialog_description": "Les messages de {{account}} ne seront plus exécutés en votre nom dans {{workspace}}.",
+      "dialog_slack": "Cela concerne tous les bots Slack de l'espace de travail.",
+      "cancel": "Annuler",
+      "toast_unlinked": "Compte de messagerie dissocié",
+      "toast_failed": "Impossible de dissocier le compte de messagerie"
+    },
     "email_label": "E-mail"
   },
   "notifications": {

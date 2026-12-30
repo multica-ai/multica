@@ -118,7 +118,7 @@ describe("useOpenAttachmentLink", () => {
       expect(result.current.open(cdnLink)).toBe(true);
     });
 
-    expect(openAt).toHaveBeenCalledWith(ID, { stayOnError: true });
+    expect(openAt).toHaveBeenCalledWith(ID);
     expect(getAttachmentForDownload).not.toHaveBeenCalled();
   });
 
@@ -128,7 +128,7 @@ describe("useOpenAttachmentLink", () => {
     openAt.mockReturnValueOnce(false).mockReturnValueOnce(true);
     const { result } = renderHook(() => useOpenAttachmentLink());
     await act(async () => { result.current.open(cdnLink); });
-    expect(openAt).toHaveBeenLastCalledWith(ID, { stayOnError: true, linkedAttachment: fresh });
+    expect(openAt).toHaveBeenLastCalledWith(ID, { linkedAttachment: fresh });
     expect(tryOpen).not.toHaveBeenCalled();
   });
 
