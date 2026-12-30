@@ -11785,7 +11785,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// cancel-ack (or the fail callback on daemon shutdown) carries it.
 	if retiredSessionID == "" {
 		silent, wasSilent := outputObserver.silentFor()
-		if shouldRetireSilentResume(result.Status, task.PriorSessionID, silent, wasSilent) {
+		if shouldRetireSilentResume(provider, result.Status, task.PriorSessionID, silent, wasSilent) {
 			taskLog.Warn("resumed session produced no output before cancellation; retiring it so the next run starts fresh",
 				"session_id", task.PriorSessionID,
 				"silent_for", silent.Round(time.Second).String(),
