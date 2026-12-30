@@ -70,39 +70,62 @@ export function TwoFactorMethodSwitch({
   method,
   onMethodChange,
   disabled = false,
+  inline = false,
 }: {
   methods: readonly TwoFactorMethod[];
   method: TwoFactorMethod;
   onMethodChange: (method: TwoFactorMethod) => void;
   disabled?: boolean;
+  /** Quiet single-action footer switch instead of stacked rows. */
+  inline?: boolean;
 }) {
   const { t } = useT("auth");
   const others = methods.filter((m) => m !== method);
   if (others.length === 0) return null;
   return (
-    <div data-slot="two-factor-methods" className="flex w-full flex-col gap-0.5">
+    <div
+      data-slot="two-factor-methods"
+      className={inline ? "flex flex-wrap items-center gap-1" : "flex w-full flex-col gap-0.5"}
+    >
       {others.map((other) => {
         const Icon = TWO_FACTOR_METHOD_ICONS[other];
+        const label =
+          other === "passkey"
+            ? t(($) => $.two_factor.use_passkey)
+            : other === "recovery_code"
+              ? t(($) => $.two_factor.use_recovery_code)
+              : t(($) => $.two_factor.use_authenticator);
+        if (inline) {
+          return (
+            <Button
+              key={other}
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onMethodChange(other)}
+              disabled={disabled}
+              className="h-auto min-h-7 justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal text-muted-foreground hover:text-foreground"
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{label}</span>
+            </Button>
+          );
+        }
         return (
           <Button
             key={other}
             type="button"
             variant="ghost"
+            size="sm"
             onClick={() => onMethodChange(other)}
             disabled={disabled}
             // A row, not a pill: the label wraps in the longer languages
             // instead of being cut.
-            className="h-auto min-h-9 w-full justify-start gap-3 px-3 py-2 text-left font-normal whitespace-normal"
+            className="h-auto min-h-8 w-full justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal text-muted-foreground hover:text-foreground"
           >
-            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              {other === "passkey"
-                ? t(($) => $.two_factor.use_passkey)
-                : other === "recovery_code"
-                  ? t(($) => $.two_factor.use_recovery_code)
-                  : t(($) => $.two_factor.use_authenticator)}
-            </span>
-            <ChevronRight className="size-4 text-faint-foreground" aria-hidden="true" />
+            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{label}</span>
+            <ChevronRight className="size-3.5 text-faint-foreground" aria-hidden="true" />
           </Button>
         );
       })}
@@ -164,7 +187,11 @@ export function TwoFactorCodeEntry({
         >
           <InputOTPGroup>
             {Array.from({ length: TWO_FACTOR_TOTP_LENGTH }, (_, index) => (
-              <InputOTPSlot key={index} index={index} />
+              <InputOTPSlot
+                key={index}
+                index={index}
+                className="size-10 text-title-sm font-medium"
+              />
             ))}
           </InputOTPGroup>
         </InputOTP>

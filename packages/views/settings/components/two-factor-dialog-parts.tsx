@@ -27,6 +27,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui
 import { Download, Loader2 } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import {
   TWO_FACTOR_METHOD_ICONS,
   TwoFactorCodeEntry,
@@ -62,10 +63,12 @@ export const SPINNER = (
 export function TwoFactorDialogShell({
   open,
   onOpenChange,
+  className,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  className?: string;
   children: (dialog: { setLocked: (locked: boolean) => void; close: () => void }) => ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
@@ -83,7 +86,7 @@ export function TwoFactorDialogShell({
       <DialogContent
         ref={popupRef}
         initialFocus={popupRef}
-        className="sm:max-w-md"
+        className={cn("sm:max-w-md", className)}
         showCloseButton={!locked}
       >
         {children({ setLocked, close: () => onOpenChange(false) })}
@@ -114,7 +117,7 @@ export function StepBody({ step, children }: { step: string; children: ReactNode
   const reduceMotion = useReducedMotion();
   if (reduceMotion) return <div>{children}</div>;
   return (
-    <AnimatedHeight>
+    <AnimatedHeight reserveHeight>
       <AnimatePresence mode="wait" initial={false}>
         <StepPane key={step}>{children}</StepPane>
       </AnimatePresence>
@@ -298,47 +301,52 @@ export function ProofInstruction({ method }: { method: TwoFactorMethod }) {
 export function ProofFields({
   entry,
   instruction = true,
+  showMethodSwitch = true,
 }: {
   entry: TwoFactorProofEntry;
   /** Off where the dialog's description already is the instruction. */
   instruction?: boolean;
+  /** Off where the dialog places alternative methods in its footer. */
+  showMethodSwitch?: boolean;
 }) {
   const { method } = entry;
   if (method === null) return null;
   const Icon = TWO_FACTOR_METHOD_ICONS[method];
+  const hasSwitch = showMethodSwitch && entry.methods.some((m) => m !== method);
+  if (!instruction && method === "passkey" && !entry.error && !hasSwitch) return null;
   return (
     <div className="flex w-full flex-col gap-3">
       {instruction ? (
-        <p className="flex gap-3 text-body text-pretty text-muted-foreground">
-          <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <p className="flex items-start gap-3 rounded-lg border border-surface-border bg-muted/40 p-3 text-body text-pretty text-foreground">
+          <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0">
             <ProofInstruction method={method} />
           </span>
         </p>
       ) : null}
       {method === "passkey" ? null : (
-        <div className={method === "totp" ? "self-start" : undefined}>
-          <TwoFactorCodeEntry
+        <TwoFactorCodeEntry
+          method={method}
+          code={entry.code}
+          onCodeChange={entry.setCode}
+          disabled={entry.busy}
+          invalid={Boolean(entry.error)}
+          shakeKey={entry.shakeKey}
+          autoFocus
+        />
+      )}
+      {entry.error ? <FormError>{entry.error}</FormError> : null}
+      {/* Pulled out by the rows' own padding, so their icons meet the text's edge. */}
+      {hasSwitch ? (
+        <div className="-mx-2">
+          <TwoFactorMethodSwitch
+            methods={entry.methods}
             method={method}
-            code={entry.code}
-            onCodeChange={entry.setCode}
+            onMethodChange={entry.setMethod}
             disabled={entry.busy}
-            invalid={Boolean(entry.error)}
-            shakeKey={entry.shakeKey}
-            autoFocus
           />
         </div>
-      )}
-      {entry.error ? <FormError className="text-left">{entry.error}</FormError> : null}
-      {/* Pulled out by the rows' own padding, so their icons meet the text's edge. */}
-      <div className="-mx-3 empty:hidden">
-        <TwoFactorMethodSwitch
-          methods={entry.methods}
-          method={method}
-          onMethodChange={entry.setMethod}
-          disabled={entry.busy}
-        />
-      </div>
+      ) : null}
     </div>
   );
 }

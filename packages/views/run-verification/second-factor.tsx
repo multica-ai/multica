@@ -54,17 +54,20 @@ export function SecondFactorFields({
   factor,
   onLeave,
   instruction,
+  showMethodSwitch,
 }: {
   factor: SecondFactor;
   onLeave: () => void;
   /** See `ProofFields`. */
   instruction?: boolean;
+  /** See `ProofFields`. */
+  showMethodSwitch?: boolean;
 }) {
   const { t } = useT("auth");
   const paths = useWorkspacePaths();
   switch (factor.state) {
     case "loading":
-      return <Skeleton className="h-20 w-full" />;
+      return <Skeleton className="h-9 w-full" />;
     case "failed":
       return (
         <div role="alert" className="flex flex-col items-center gap-3 text-body text-muted-foreground">
@@ -75,7 +78,13 @@ export function SecondFactorFields({
         </div>
       );
     case "ready":
-      return <ProofFields entry={factor.entry} instruction={instruction} />;
+      return (
+        <ProofFields
+          entry={factor.entry}
+          instruction={instruction}
+          showMethodSwitch={showMethodSwitch}
+        />
+      );
     default:
       return (
         <div className="flex flex-col items-center gap-3 text-center text-body text-pretty text-muted-foreground">

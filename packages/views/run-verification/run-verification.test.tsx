@@ -177,9 +177,15 @@ describe("the second-step prompt", () => {
     await waitFor(() => expect(passkey).toHaveFocus());
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Confirm with your passkey to continue.");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Use your authenticator app" }));
+    const footer = screen.getByRole("dialog").querySelector('[data-slot="dialog-footer"]');
+    const fallback = await screen.findByRole("button", { name: "Use your authenticator app" });
+    expect(footer).not.toContainElement(passkey);
+    expect(footer).toContainElement(fallback);
+
+    await userEvent.click(fallback);
     expect(screen.getByRole("textbox", { name: "Authenticator code" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    expect(footer).toContainElement(screen.getByRole("button", { name: "Use a passkey" }));
 
     await press("Use a passkey");
     expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
@@ -242,6 +248,9 @@ describe("the held runs dialog", () => {
     modal(null);
     const start = await screen.findByRole("button", { name: "Verify and start" });
     await waitFor(() => expect(start).toHaveFocus());
+    const footer = screen.getByRole("dialog").querySelector('[data-slot="dialog-footer"]');
+    expect(footer).not.toContainElement(start);
+    expect(footer).toContainElement(screen.getByRole("button", { name: "Use your authenticator app" }));
   });
 
   it("says whose run it is and what was asked, without the comment's markup", async () => {

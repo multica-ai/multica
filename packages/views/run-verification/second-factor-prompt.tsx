@@ -14,8 +14,10 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { KeyRound } from "@multica/ui/icons";
+import { TwoFactorCodeEntry, TwoFactorMethodSwitch } from "../auth/two-factor-code-entry";
 import { useT } from "../i18n";
 import {
+  FormError,
   ProofInstruction,
   SPINNER,
   StepBody,
@@ -98,6 +100,7 @@ export function SecondFactorPromptHost() {
     <TwoFactorDialogShell
       key={shown.id}
       open={current === shown}
+      className="sm:max-w-sm"
       onOpenChange={(open) => {
         if (!open) shown.cancel();
       }}
@@ -122,50 +125,99 @@ function PromptFlow({
   const factor = useSecondFactor(attempt);
   const { entry } = factor;
   const ready = factor.state === "ready";
-  const passkey = entry.method === "passkey";
+  const { method } = entry;
+  const passkey = method === "passkey";
+  const hasAlternative = ready && method !== null && entry.methods.some((m) => m !== method);
   useDialogLock(setLocked, entry.busy);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t(($) => $.two_factor.title)}</DialogTitle>
         <DialogDescription>
-          {ready && entry.method ? (
-            <ProofInstruction method={entry.method} />
+          {ready && method ? (
+            <ProofInstruction method={method} />
           ) : (
             t(($) => $.second_factor.description)
           )}
         </DialogDescription>
       </DialogHeader>
       <StepBody step={factor.state}>
-        <form
-          id={FORM_ID}
-          className="flex flex-col items-center gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            entry.submit();
-          }}
-        >
-          <SecondFactorFields factor={factor} onLeave={onClose} instruction={false} />
-        </form>
+        {ready && method ? (
+          <form
+            id={FORM_ID}
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              entry.submit();
+            }}
+          >
+            {passkey ? null : (
+              <TwoFactorCodeEntry
+                method={method}
+                code={entry.code}
+                onCodeChange={entry.setCode}
+                disabled={entry.busy}
+                invalid={Boolean(entry.error)}
+                shakeKey={entry.shakeKey}
+                autoFocus
+              />
+            )}
+            <Button
+              // A new button per method, so picking the passkey hands it the focus.
+              key={method}
+              type="submit"
+              size="lg"
+              className="w-full"
+              autoFocus={passkey}
+              disabled={entry.busy || !entry.canSubmit}
+              aria-busy={entry.busy || undefined}
+            >
+              {entry.busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
+              {passkey
+                ? entry.busy
+                  ? t(($) => $.two_factor.passkey_waiting)
+                  : t(($) => $.two_factor.passkey_button)
+                : t(($) => $.second_factor.submit)}
+            </Button>
+            {entry.error ? <FormError>{entry.error}</FormError> : null}
+          </form>
+        ) : (
+          <SecondFactorFields
+            factor={factor}
+            onLeave={onClose}
+            instruction={false}
+            showMethodSwitch={false}
+          />
+        )}
       </StepBody>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={entry.busy}>
+      <DialogFooter
+        className={
+          hasAlternative
+            ? "flex-row items-center justify-between px-4 sm:justify-between"
+            : "flex-row justify-end px-4"
+        }
+      >
+        {hasAlternative && method ? (
+          <div className="-ml-2 min-w-0">
+            <TwoFactorMethodSwitch
+              methods={entry.methods}
+              method={method}
+              onMethodChange={entry.setMethod}
+              disabled={entry.busy}
+              inline
+            />
+          </div>
+        ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          onClick={onClose}
+          disabled={entry.busy}
+        >
           {t(($) => $.second_factor.cancel)}
         </Button>
-        {ready ? (
-          <Button
-            // A new button per method, so picking the passkey hands it the focus.
-            key={entry.method}
-            type="submit"
-            form={FORM_ID}
-            autoFocus={passkey}
-            disabled={entry.busy || !entry.canSubmit}
-            aria-busy={entry.busy || undefined}
-          >
-            {entry.busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
-            {passkey ? t(($) => $.two_factor.passkey_button) : t(($) => $.second_factor.submit)}
-          </Button>
-        ) : null}
       </DialogFooter>
     </>
   );
