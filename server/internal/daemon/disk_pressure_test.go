@@ -51,19 +51,118 @@ func diskPressureTestDaemon(t *testing.T, handler http.Handler, free *int64) *Da
 	return d
 }
 
+func TestDiskPressureMonitorPausesClaimsDuringGC(t *testing.T) {
+	for _, cycle := range []string{"periodic", "pressure"} {
+		t.Run(cycle, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			var free atomic.Int64
+			free.Store(32 * testGiB)
+			gcStarted := make(chan struct{}, 1)
+			releaseGC := make(chan struct{})
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/daemon/workspaces/ws-pressure/issues/gc-check", func(w http.ResponseWriter, r *http.Request) {
+				gcStarted <- struct{}{}
+				<-releaseGC
+				_, _ = w.Write([]byte(`{"issues":[]}`))
+			})
+			d := newGCTestDaemon(t, mux)
+			d.cfg.GCDiskLowWatermark = 60 * testGiB
+			d.cfg.GCDiskCriticalWatermark = 20 * testGiB
+			d.cfg.GCDiskCriticalWatermarkSet = true
+			d.diskSpaceProbe = func(string) (int64, int64, error) { return free.Load(), 1000 * testGiB, nil }
+			if cycle == "periodic" {
+				d.gcMu.Lock()
+			} else {
+				createTaskDir(t, d.cfg.WorkspacesRoot, "ws-pressure", "t-11111111", &execenv.GCMeta{
+					Kind: execenv.GCKindIssue, IssueID: "iss-pressure", WorkspaceID: "ws-pressure",
+				})
+			}
+
+			ticks := make(chan time.Time)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.monitorDiskPressure(ctx, ticks)
+			}()
+			defer func() {
+				cancel()
+				close(releaseGC)
+				if cycle == "periodic" {
+					d.gcMu.Unlock()
+				}
+				<-done
+				// Let any started pressure cycle finish before the fixture is removed.
+				d.gcMu.Lock()
+				d.gcMu.Unlock()
+			}()
+
+			now := time.Now()
+			tick := func() {
+				t.Helper()
+				now = now.Add(time.Minute)
+				select {
+				case ticks <- now:
+				case <-ctx.Done():
+					t.Fatal("disk monitor stopped accepting ticks during GC")
+				}
+			}
+			tick()
+			if cycle == "pressure" {
+				select {
+				case <-gcStarted:
+				case <-ctx.Done():
+					t.Fatal("pressure GC did not start")
+				}
+			}
+			// The next tick can be accepted only after the low-space tick finishes.
+			tick()
+			if reason := d.claimsPausedForDisk(); reason != "" {
+				t.Fatalf("claims paused above the critical watermark: %s", reason)
+			}
+
+			free.Store(testGiB)
+			tick()
+			tick()
+			if reason := d.claimsPausedForDisk(); !strings.Contains(reason, "1.0 GiB free") {
+				t.Fatalf("pause reason during %s GC = %q, want 1.0 GiB free", cycle, reason)
+			}
+
+			free.Store(32 * testGiB)
+			tick()
+			tick()
+			if reason := d.claimsPausedForDisk(); reason != "" {
+				t.Fatalf("claims still paused after space returned during %s GC: %s", cycle, reason)
+			}
+		})
+	}
+}
+
+// checkDiskPressureAndReclaim runs the monitor's sample, cleanup and completion
+// steps synchronously for tests that assert the result of a single cycle.
+func checkDiskPressureAndReclaim(d *Daemon, now, notBefore time.Time) time.Time {
+	free, low := d.checkDiskPressure(now, &notBefore)
+	if low > 0 {
+		if reclaimed, ran := d.runDiskPressureGC(context.Background(), free, low); ran {
+			return d.finishDiskPressureGC(now, reclaimed)
+		}
+	}
+	return notBefore
+}
+
 func TestCheckDiskPressurePausesClaimsOnlyWhileCritical(t *testing.T) {
 	t.Parallel()
 	free := 100 * testGiB
 	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
 	now := time.Now()
 
-	d.checkDiskPressure(context.Background(), now, time.Time{})
+	checkDiskPressureAndReclaim(d, now, time.Time{})
 	if reason := d.claimsPausedForDisk(); reason != "" {
 		t.Fatalf("claims paused with plenty of space: %q", reason)
 	}
 
 	free = 4 * testGiB
-	d.checkDiskPressure(context.Background(), now, time.Time{})
+	checkDiskPressureAndReclaim(d, now, time.Time{})
 	reason := d.claimsPausedForDisk()
 	if !strings.Contains(reason, "4.0 GiB free") || !strings.Contains(reason, "5.0 GiB") {
 		t.Fatalf("pause reason = %q, want it to name the free space and the minimum", reason)
@@ -73,7 +172,7 @@ func TestCheckDiskPressurePausesClaimsOnlyWhileCritical(t *testing.T) {
 	}
 
 	free = 6 * testGiB
-	d.checkDiskPressure(context.Background(), now, time.Time{})
+	checkDiskPressureAndReclaim(d, now, time.Time{})
 	if reason := d.claimsPausedForDisk(); reason != "" {
 		t.Fatalf("claims still paused after space came back: %q", reason)
 	}
@@ -84,14 +183,14 @@ func TestCheckDiskPressureLeavesStateAloneWhenVolumeIsUnreadable(t *testing.T) {
 	free := 4 * testGiB
 	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
 	now := time.Now()
-	d.checkDiskPressure(context.Background(), now, time.Time{})
+	checkDiskPressureAndReclaim(d, now, time.Time{})
 	if d.claimsPausedForDisk() == "" {
 		t.Fatal("fixture did not pause claims")
 	}
 
 	d.diskSpaceProbe = func(string) (int64, int64, error) { return 0, 0, errors.New("statfs failed") }
 	notBefore := now.Add(time.Hour)
-	if got := d.checkDiskPressure(context.Background(), now, notBefore); !got.Equal(notBefore) {
+	if got := checkDiskPressureAndReclaim(d, now, notBefore); !got.Equal(notBefore) {
 		t.Fatalf("an unreadable volume rescheduled the pressure cycle to %v", got)
 	}
 	if d.claimsPausedForDisk() == "" {
@@ -110,12 +209,12 @@ func TestCheckDiskPressureReclaimsBuildCacheAtOnceAndPacesItself(t *testing.T) {
 
 	// Not yet due: a cycle that just ran is not repeated every minute.
 	notBefore := now.Add(5 * time.Minute)
-	if got := d.checkDiskPressure(context.Background(), now, notBefore); !got.Equal(notBefore) || !pathExists(t, stale) {
+	if got := checkDiskPressureAndReclaim(d, now, notBefore); !got.Equal(notBefore) || !pathExists(t, stale) {
 		t.Fatalf("a pressure cycle ran before it was due (next = %v)", got)
 	}
 
 	// Due and 1 GiB short: the cache is far below its own cap, and is trimmed anyway.
-	next := d.checkDiskPressure(context.Background(), now, time.Time{})
+	next := checkDiskPressureAndReclaim(d, now, time.Time{})
 	if pathExists(t, stale) {
 		t.Fatal("a low disk did not reclaim the idle build cache entry")
 	}
@@ -124,7 +223,7 @@ func TestCheckDiskPressureReclaimsBuildCacheAtOnceAndPacesItself(t *testing.T) {
 	}
 
 	// Still low with nothing left to free: wait for the regular cycle instead.
-	next = d.checkDiskPressure(context.Background(), now, time.Time{})
+	next = checkDiskPressureAndReclaim(d, now, time.Time{})
 	if want := now.Add(d.cfg.GCInterval); !next.Equal(want) {
 		t.Fatalf("next pressure cycle = %v, want %v after a cycle that freed nothing", next, want)
 	}
@@ -141,7 +240,7 @@ func TestCheckDiskPressureReclaimsWheneverClaimsArePaused(t *testing.T) {
 	d.goCacheDir = t.TempDir()
 	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
 
-	d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
 
 	if d.claimsPausedForDisk() == "" {
 		t.Fatal("fixture did not pause claims")
@@ -170,7 +269,7 @@ func TestCheckDiskPressureKeepsClaimingOnASmallVolumeWithRoom(t *testing.T) {
 		{"space back on the 8 GiB disk", testGiB, 8 * testGiB, false},
 	} {
 		free, total = tc.free, tc.total
-		d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+		checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
 		if reason := d.claimsPausedForDisk(); (reason != "") != tc.paused {
 			t.Errorf("%s: pause reason = %q, want paused = %v", tc.name, reason, tc.paused)
 		}
@@ -199,7 +298,7 @@ func TestCheckDiskPressureLevelsOnASmallVolume(t *testing.T) {
 			d.goCacheDir = t.TempDir()
 			stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
 
-			d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+			checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
 
 			if got := !pathExists(t, stale); got != tc.reclaimed {
 				t.Errorf("reclaimed = %v, want %v", got, tc.reclaimed)
@@ -224,7 +323,7 @@ func TestCheckDiskPressureKeepsACriticalWatermarkTheUserSet(t *testing.T) {
 	d.goCacheDir = t.TempDir()
 	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
 
-	d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
 
 	if reason := d.claimsPausedForDisk(); !strings.Contains(reason, "below the 10.0 GiB minimum") {
 		t.Errorf("pause reason = %q, want the 10 GiB the user set", reason)
@@ -270,7 +369,7 @@ func TestCheckDiskPressureDoesNotWaitOutABackoffOnceClaimsPause(t *testing.T) {
 	now := time.Now()
 
 	// Low with nothing to free: wait for the regular interval.
-	next := d.checkDiskPressure(context.Background(), now, time.Time{})
+	next := checkDiskPressureAndReclaim(d, now, time.Time{})
 	if want := now.Add(d.cfg.GCInterval); !next.Equal(want) {
 		t.Fatalf("next pressure cycle = %v, want %v", next, want)
 	}
@@ -279,14 +378,14 @@ func TestCheckDiskPressureDoesNotWaitOutABackoffOnceClaimsPause(t *testing.T) {
 	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
 	free = 4 * testGiB
 	now = now.Add(time.Minute)
-	next = d.checkDiskPressure(context.Background(), now, next)
+	next = checkDiskPressureAndReclaim(d, now, next)
 	if pathExists(t, stale) {
 		t.Fatal("claims paused, but reclaiming waited out the earlier backoff")
 	}
 
 	// Still paused with nothing left: keep trying at the short interval, not every minute.
 	now = next
-	next = d.checkDiskPressure(context.Background(), now, next)
+	next = checkDiskPressureAndReclaim(d, now, next)
 	if want := now.Add(diskPressureGCMinInterval); !next.Equal(want) {
 		t.Fatalf("next pressure cycle while paused = %v, want %v", next, want)
 	}
@@ -300,7 +399,7 @@ func TestCheckDiskPressureDoesNothingAboveTheLowWatermark(t *testing.T) {
 	d.goCacheDir = t.TempDir()
 	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
 
-	if got := d.checkDiskPressure(context.Background(), time.Now(), time.Time{}); !got.IsZero() {
+	if got := checkDiskPressureAndReclaim(d, time.Now(), time.Time{}); !got.IsZero() {
 		t.Fatalf("a pressure cycle was scheduled (%v) with space above the watermark", got)
 	}
 	if !pathExists(t, stale) {
