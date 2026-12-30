@@ -27,6 +27,25 @@ Quando o escopo estiver claro, atribua diretamente ao [agente](/agents) correspo
 
 Criar um squad exige um nome e um líder. O líder do squad se torna membro automaticamente; depois você pode adicionar outros membros e preencher as descrições de papel e as instruções do squad.
 
+## Variáveis de ambiente dos membros [#member-environment-variables]
+
+Cada agente em um squad pode ter suas próprias variáveis de ambiente. Elas são aplicadas por cima das [variáveis de ambiente](/agents-create#environment-variables-and-credentials) do próprio agente, então o mesmo agente pode usar valores diferentes em cada squad a que pertence.
+
+Para editá-las, abra a página do squad, abra **Membros**, abra o menu de uma linha de agente e escolha **Variáveis de ambiente**. Uma alteração vale a partir da próxima execução desse agente para o squad; uma execução já em andamento mantém as variáveis com que começou.
+
+As variáveis de um membro só são aplicadas enquanto o agente executa para esse squad:
+
+| Execução | Variáveis do membro |
+|---|---|
+| O líder em uma tarefa atribuída ao squad, ou em uma criação rápida iniciada com o squad | Aplicadas |
+| Um membro que o líder delegou por `@`-menção, e as respostas que continuam esse trabalho, em qualquer modo de colaboração | Aplicadas |
+| Um membro em uma tarefa atribuída ao squad, inclusive uma passagem para o próximo membro, ou em uma tarefa criada por uma das execuções do líder do squad (como uma subtarefa entregue a um membro) | Aplicadas |
+| O mesmo agente em qualquer outra tarefa, em outro squad, no chat ou para uma automação | Não aplicadas |
+
+Em caso de conflito de nome, a variável do membro sobrepõe a do agente. As restrições de nomes de variáveis são as mesmas das variáveis de ambiente dos agentes.
+
+Os valores seguem as regras dos agentes: apenas um `owner` ou `admin` do espaço de trabalho, ou o dono do agente que também gerencia o squad, pode editá-los, e os agentes não podem lê-los nem alterá-los. Os valores salvos nunca são exibidos: o editor lista os nomes das variáveis e mantém cada valor que você não substitui. Cada leitura e alteração deixa um registro de auditoria. Arquivar um squad desativa suas variáveis de membro; as variáveis próprias dos agentes não são afetadas.
+
 ## Fluxo de execução após a atribuição
 
 Ao atribuir uma tarefa a um squad, o Multica enfileira uma execução para o **agente líder** se o status permitir o início automático e não houver [bloqueios](/issues#relations) pendentes.

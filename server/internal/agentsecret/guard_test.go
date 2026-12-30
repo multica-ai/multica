@@ -25,17 +25,19 @@ var guardedRowFields = map[string][]string{
 	"ListEnabledAgentMcpServersRow": {"Config", "ConfigSealed"},
 	"WorkspaceShareLink":            {"Code", "CodeSealed"},
 	"ListShareLinksByWorkspaceRow":  {"Code", "CodeSealed"},
+	"SquadMember":                   {"CustomEnv", "CustomEnvSealed"},
 }
 
 // guardedParamFields are the query parameters that write those columns. The
 // write paths hand them the codec helpers' output.
 var guardedParamFields = map[string][]string{
-	"CreateAgentParams":              {"CustomEnv", "CustomArgs", "McpConfig", "CustomEnvSealed", "CustomArgsSealed", "McpConfigSealed"},
-	"UpdateAgentParams":              {"CustomArgs", "McpConfig", "CustomArgsSealed", "McpConfigSealed"},
-	"UpdateAgentCustomEnvParams":     {"CustomEnv", "CustomEnvSealed"},
-	"CreateWorkspaceMcpServerParams": {"Config", "ConfigSealed"},
-	"UpdateWorkspaceMcpServerParams": {"Config", "ConfigSealed"},
-	"CreateShareLinkParams":          {"Code", "CodeSealed"},
+	"CreateAgentParams":                {"CustomEnv", "CustomArgs", "McpConfig", "CustomEnvSealed", "CustomArgsSealed", "McpConfigSealed"},
+	"UpdateAgentParams":                {"CustomArgs", "McpConfig", "CustomArgsSealed", "McpConfigSealed"},
+	"UpdateAgentCustomEnvParams":       {"CustomEnv", "CustomEnvSealed"},
+	"UpdateSquadMemberCustomEnvParams": {"CustomEnv", "CustomEnvSealed"},
+	"CreateWorkspaceMcpServerParams":   {"Config", "ConfigSealed"},
+	"UpdateWorkspaceMcpServerParams":   {"Config", "ConfigSealed"},
+	"CreateShareLinkParams":            {"Code", "CodeSealed"},
 }
 
 const codecHelpersFile = "internal/handler/agent_secrets.go"
@@ -47,6 +49,7 @@ var paramWriterFiles = map[string]bool{
 	"internal/handler/agent_env_batch.go":   true,
 	"internal/handler/workspace_mcp_api.go": true,
 	"internal/handler/share_link.go":        true,
+	"internal/handler/squad_env.go":         true,
 }
 
 func allowedAccess(file, typeName string) bool {
