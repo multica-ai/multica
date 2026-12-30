@@ -321,6 +321,50 @@ func (q *Queries) ListAgentPresets(ctx context.Context, workspaceID pgtype.UUID)
 	return items, nil
 }
 
+const listRuntimeIDsForAgentPreset = `-- name: ListRuntimeIDsForAgentPreset :many
+WITH RECURSIVE reached AS (
+    SELECT p.id FROM agent_preset p
+    WHERE p.id = $2 AND p.workspace_id = $1
+    UNION
+    SELECT c.id FROM agent_preset c
+    JOIN reached ON c.parent_id = reached.id
+    WHERE c.workspace_id = $1
+)
+SELECT DISTINCT a.runtime_id::uuid AS runtime_id
+FROM reached
+JOIN agent_preset_binding b ON b.preset_id = reached.id AND b.workspace_id = $1
+JOIN agent a ON a.id = b.agent_id
+WHERE a.runtime_id IS NOT NULL
+`
+
+type ListRuntimeIDsForAgentPresetParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	PresetID    pgtype.UUID `json:"preset_id"`
+}
+
+// Runtimes of the agents whose runs a preset can shape: those bound to it, or
+// to a preset that extends it. Archived agents count, since restoring one
+// brings its presets back. UNION also ends the walk on a parent cycle.
+func (q *Queries) ListRuntimeIDsForAgentPreset(ctx context.Context, arg ListRuntimeIDsForAgentPresetParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listRuntimeIDsForAgentPreset, arg.WorkspaceID, arg.PresetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var runtime_id pgtype.UUID
+		if err := rows.Scan(&runtime_id); err != nil {
+			return nil, err
+		}
+		items = append(items, runtime_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setChatSessionRunPreset = `-- name: SetChatSessionRunPreset :one
 INSERT INTO chat_session_run_preset (chat_session_id, workspace_id, preset_id, set_by)
 VALUES ($1, $2, $3, $4)

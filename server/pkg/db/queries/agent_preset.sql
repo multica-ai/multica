@@ -52,6 +52,24 @@ cleared_chat_selections AS (
 )
 DELETE FROM agent_preset WHERE agent_preset.id IN (SELECT target.id FROM target);
 
+-- name: ListRuntimeIDsForAgentPreset :many
+-- Runtimes of the agents whose runs a preset can shape: those bound to it, or
+-- to a preset that extends it. Archived agents count, since restoring one
+-- brings its presets back. UNION also ends the walk on a parent cycle.
+WITH RECURSIVE reached AS (
+    SELECT p.id FROM agent_preset p
+    WHERE p.id = @preset_id AND p.workspace_id = @workspace_id
+    UNION
+    SELECT c.id FROM agent_preset c
+    JOIN reached ON c.parent_id = reached.id
+    WHERE c.workspace_id = @workspace_id
+)
+SELECT DISTINCT a.runtime_id::uuid AS runtime_id
+FROM reached
+JOIN agent_preset_binding b ON b.preset_id = reached.id AND b.workspace_id = @workspace_id
+JOIN agent a ON a.id = b.agent_id
+WHERE a.runtime_id IS NOT NULL;
+
 -- name: ListAgentPresetBindings :many
 SELECT * FROM agent_preset_binding
 WHERE agent_id = $1

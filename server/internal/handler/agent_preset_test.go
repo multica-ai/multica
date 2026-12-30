@@ -432,3 +432,114 @@ func TestIssueCreateAndUpdateWithRunPreset(t *testing.T) {
 		t.Fatalf("selection survived issue delete: %d", n)
 	}
 }
+
+// Presets carry instructions, model and launch arguments, so on a protected
+// machine changing them asks for the same verification as the agent's own.
+func TestAgentPresetsOnAProtectedMachineNeedAVerification(t *testing.T) {
+	m := newProtectedMachine(t)
+	dbfx.Exec(t, `UPDATE member SET role = 'admin' WHERE user_id = $1 AND workspace_id = $2`, m.owner, testWorkspaceID)
+	endWindow := func() { dbfx.Exec(t, `DELETE FROM two_factor_grant WHERE user_id = $1`, m.owner) }
+	suffix := " " + m.runtimeID[:8]
+	root := createPresetForTest(t, map[string]any{"name": "Gate root" + suffix, "settings": map[string]any{"instructions": "Root."}})
+	base := createPresetForTest(t, map[string]any{"name": "Gate base" + suffix, "parent_id": root.ID})
+	run := createPresetForTest(t, map[string]any{"name": "Gate run" + suffix, "settings": map[string]any{"model": "one"}})
+	other := createPresetForTest(t, map[string]any{"name": "Gate other" + suffix})
+
+	// code is the second factor's secret; empty sends none.
+	bind := func(agentID string, body map[string]any, code string) *testutil.Response {
+		req := inSession(newRequestAs(m.owner, http.MethodPut, "/", body), m.owner)
+		return testutil.Call(t, testHandler.SetAgentPresets, withURLParam(withProof(t, req, m.owner, code), "id", agentID))
+	}
+	edit := func(p AgentPresetResponse, change map[string]any, code string) *testutil.Response {
+		body := map[string]any{"name": p.Name, "parent_id": p.ParentID, "settings": p.Settings}
+		for k, v := range change {
+			body[k] = v
+		}
+		req := inSession(newRequestAs(m.owner, http.MethodPut, "/", body), m.owner)
+		return testutil.Call(t, testHandler.UpdateAgentPreset, withURLParam(withProof(t, req, m.owner, code), "presetId", p.ID))
+	}
+	settings := func(instructions string) map[string]any {
+		return map[string]any{"settings": map[string]any{"instructions": instructions}}
+	}
+	bindings := map[string]any{"base_preset_id": base.ID, "run_preset_ids": []string{run.ID}}
+
+	// No agent on the machine uses the preset yet.
+	edit(root, settings("Root, unused."), "").Want(http.StatusOK)
+
+	t.Run("binding", func(t *testing.T) {
+		endWindow()
+		wantCode(t, bind(m.agentID, bindings, ""), http.StatusForbidden, secondFactorRequiredCode)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_preset_binding WHERE agent_id = $1`, m.agentID); n != 0 {
+			t.Fatalf("a refused request stored %d bindings", n)
+		}
+		bind(m.agentID, bindings, m.secret).Want(http.StatusOK)
+		endWindow()
+		bind(m.agentID, bindings, "").Want(http.StatusOK)
+		for name, body := range map[string]map[string]any{
+			"remove all":       {},
+			"another base":     {"base_preset_id": other.ID, "run_preset_ids": []string{run.ID}},
+			"one more run":     {"base_preset_id": base.ID, "run_preset_ids": []string{run.ID, other.ID}},
+			"kinds exchanged":  {"base_preset_id": run.ID, "run_preset_ids": []string{base.ID}},
+			"run preset swaps": {"base_preset_id": base.ID, "run_preset_ids": []string{other.ID}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				wantCode(t, bind(m.agentID, body, ""), http.StatusForbidden, secondFactorRequiredCode)
+			})
+		}
+	})
+
+	t.Run("editing", func(t *testing.T) {
+		// In this order: the last case takes base away from root.
+		for _, tc := range []struct {
+			name   string
+			preset AgentPresetResponse
+			change map[string]any
+		}{
+			{"base", base, settings("Base, edited.")},
+			{"ancestor", root, settings("Root, edited.")},
+			{"run", run, map[string]any{"settings": map[string]any{"model": "two"}}},
+			{"base parent", base, map[string]any{"parent_id": other.ID}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				endWindow()
+				wantCode(t, edit(tc.preset, tc.change, ""), http.StatusForbidden, secondFactorRequiredCode)
+				m.verify(t, m.owner, m.secret)
+				// The window covers the person, not their tokens.
+				body := map[string]any{"name": tc.preset.Name, "parent_id": tc.preset.ParentID, "settings": tc.preset.Settings}
+				for k, v := range tc.change {
+					body[k] = v
+				}
+				req := withURLParam(newRequestAs(m.owner, http.MethodPut, "/", body), "presetId", tc.preset.ID)
+				wantCode(t, testutil.Call(t, testHandler.UpdateAgentPreset, req), http.StatusForbidden, sessionRequiredCode)
+				edit(tc.preset, tc.change, "").Want(http.StatusOK)
+				endWindow()
+				// The same settings under a new description change no run.
+				change := map[string]any{"description": "noted"}
+				for k, v := range tc.change {
+					change[k] = v
+				}
+				edit(tc.preset, change, "").Want(http.StatusOK)
+			})
+		}
+		endWindow()
+		// base extends other now, no longer root.
+		wantCode(t, edit(other, settings("Reaches base."), ""), http.StatusForbidden, secondFactorRequiredCode)
+		edit(root, settings("Reaches nobody."), "").Want(http.StatusOK)
+	})
+
+	t.Run("archived agents count", func(t *testing.T) {
+		endWindow()
+		dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, m.agentID)
+		wantCode(t, edit(run, map[string]any{"settings": map[string]any{"model": "three"}}, ""), http.StatusForbidden, secondFactorRequiredCode)
+		dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, m.agentID)
+	})
+
+	t.Run("other machines", func(t *testing.T) {
+		endWindow()
+		free := dbfx.Runtime(t, "unprotected", testutil.Cols{"owner_id": m.owner, "daemon_id": "free-" + m.runtimeID, "visibility": "public"})
+		agentID := m.addAgent(t, free)
+		unrelated := createPresetForTest(t, map[string]any{"name": "Gate free" + suffix})
+		bind(agentID, map[string]any{"base_preset_id": unrelated.ID}, "").Want(http.StatusOK)
+		edit(unrelated, settings("Free."), "").Want(http.StatusOK)
+	})
+}

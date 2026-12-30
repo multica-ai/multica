@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -27,6 +28,10 @@ import (
 //   - Selecting a run preset on an issue or a chat session is open to whoever
 //     may edit it, but the preset only applies when the agent that claims the
 //     run allows it. That allow list is how an owner keeps control.
+//   - On a machine whose runs need a second factor, changing what its agents
+//     get from presets needs a running verification, like changing the agents
+//     themselves (verifyAgentUpdate). Selecting an allowed run preset does not:
+//     its settings were verified, and the run itself is still held.
 
 const (
 	agentPresetBindingBase = "base"
@@ -253,6 +258,9 @@ func (h *Handler) UpdateAgentPreset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, service.ErrPresetCycle.Error())
 		return
 	}
+	if !h.verifyPresetUpdate(w, r, existing, parent, stored) {
+		return
+	}
 	p, err := h.Queries.UpdateAgentPreset(r.Context(), db.UpdateAgentPresetParams{
 		ID:          existing.ID,
 		WorkspaceID: wsUUID,
@@ -270,6 +278,23 @@ func (h *Handler) UpdateAgentPreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, agentPresetToResponse(p))
+}
+
+// verifyPresetUpdate guards a preset edit that changes what runs do on a
+// protected machine: it reaches every agent bound to the preset or to one that
+// extends it. A new name or description changes no run.
+func (h *Handler) verifyPresetUpdate(w http.ResponseWriter, r *http.Request, existing db.AgentPreset, parent pgtype.UUID, settings []byte) bool {
+	if !h.runVerificationEnabled(r) || (parent == existing.ParentID && sameJSON(settings, existing.Settings)) {
+		return true
+	}
+	runtimeIDs, err := h.Queries.ListRuntimeIDsForAgentPreset(r.Context(), db.ListRuntimeIDsForAgentPresetParams{
+		PresetID: existing.ID, WorkspaceID: existing.WorkspaceID,
+	})
+	if err != nil {
+		h.runVerificationReadFailed(w, r, err)
+		return false
+	}
+	return h.requireMachineGrant(w, r, runtimeIDs...)
 }
 
 func (h *Handler) DeleteAgentPreset(w http.ResponseWriter, r *http.Request) {
@@ -356,6 +381,28 @@ func (h *Handler) writeAgentPresets(w http.ResponseWriter, r *http.Request, agen
 	writeJSON(w, http.StatusOK, resp)
 }
 
+type presetBinding struct {
+	id   pgtype.UUID
+	kind string
+}
+
+// verifyPresetBindings guards a change of the presets an agent on a protected
+// machine inherits from or allows. Sending the same bindings again is free.
+func (h *Handler) verifyPresetBindings(w http.ResponseWriter, r *http.Request, agent db.Agent, want []presetBinding) bool {
+	if !h.runVerificationEnabled(r) || !agent.RuntimeID.Valid {
+		return true
+	}
+	stored, err := h.Queries.ListAgentPresetBindings(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent presets")
+		return false
+	}
+	same := len(stored) == len(want) && !slices.ContainsFunc(stored, func(b db.AgentPresetBinding) bool {
+		return !slices.Contains(want, presetBinding{id: b.PresetID, kind: b.Kind})
+	})
+	return same || h.requireMachineGrant(w, r, agent.RuntimeID)
+}
+
 func (h *Handler) SetAgentPresets(w http.ResponseWriter, r *http.Request) {
 	agent, ok := h.loadAgentForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -375,11 +422,7 @@ func (h *Handler) SetAgentPresets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	type binding struct {
-		id   pgtype.UUID
-		kind string
-	}
-	var want []binding
+	var want []presetBinding
 	if req.BasePresetID != nil && strings.TrimSpace(*req.BasePresetID) != "" {
 		p, err := h.loadPresetRef(r, agent.WorkspaceID, *req.BasePresetID)
 		if err != nil {
@@ -394,7 +437,7 @@ func (h *Handler) SetAgentPresets(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "base preset: "+err.Error())
 			return
 		}
-		want = append(want, binding{id: p.ID, kind: agentPresetBindingBase})
+		want = append(want, presetBinding{id: p.ID, kind: agentPresetBindingBase})
 	}
 	seen := map[[16]byte]bool{}
 	for _, ref := range req.RunPresetIDs {
@@ -411,7 +454,10 @@ func (h *Handler) SetAgentPresets(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[p.ID.Bytes] = true
-		want = append(want, binding{id: p.ID, kind: agentPresetBindingRun})
+		want = append(want, presetBinding{id: p.ID, kind: agentPresetBindingRun})
+	}
+	if !h.verifyPresetBindings(w, r, agent, want) {
+		return
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
