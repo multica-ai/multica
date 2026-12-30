@@ -20,6 +20,7 @@ WHERE inbox_item.workspace_id = $1
       SELECT 1 FROM agent a
       JOIN agent_task_queue t ON t.agent_id = a.id
       WHERE a.workspace_id = $1
+        AND t.issue_id IS NOT DISTINCT FROM inbox_item.issue_id
         AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
         AND t.originator_user_id = $2::uuid
   )
@@ -30,8 +31,8 @@ type ArchiveRunVerificationNoticesParams struct {
 	UserID      pgtype.UUID `json:"user_id"`
 }
 
-// The person released their runs: once none is waiting, the inbox rows that
-// asked for it are dealt with.
+// The person released runs: an inbox row that asked for it is dealt with once
+// no run on its issue is waiting. Rows without an issue go together.
 func (q *Queries) ArchiveRunVerificationNotices(ctx context.Context, arg ArchiveRunVerificationNoticesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, archiveRunVerificationNotices, arg.WorkspaceID, arg.UserID)
 	if err != nil {
@@ -142,6 +143,8 @@ WITH policies AS (
     DELETE FROM two_factor_policy WHERE two_factor_policy.owner_id = $1
 ), changes AS (
     DELETE FROM two_factor_policy_change WHERE two_factor_policy_change.owner_id = $1 OR two_factor_policy_change.changed_by = $1
+), instruction_changes AS (
+    DELETE FROM agent_instruction_change WHERE agent_instruction_change.user_id = $1
 )
 DELETE FROM two_factor_grant WHERE two_factor_grant.user_id = $1 OR two_factor_grant.owner_id = $1
 `
@@ -176,6 +179,8 @@ type GetMachineForRuntimeRow struct {
 //	                    fire_at, so nothing promotes it.
 //	two_factor_release  {task_id, grant_id, at}. task_id is there because a
 //	                    retry copies its parent's context.
+//	two_factor_requested  {task_id, user_id}: that person asked for the run, so
+//	                    what its agent hands on is theirs too.
 func (q *Queries) GetMachineForRuntime(ctx context.Context, runtimeID pgtype.UUID) (GetMachineForRuntimeRow, error) {
 	row := q.db.QueryRow(ctx, getMachineForRuntime, runtimeID)
 	var i GetMachineForRuntimeRow
@@ -289,29 +294,41 @@ func (q *Queries) HasHeldTaskInThread(ctx context.Context, arg HasHeldTaskInThre
 	return held, err
 }
 
-const hasOtherHeldTask = `-- name: HasOtherHeldTask :one
-SELECT EXISTS (
+const hasRunVerificationNotice = `-- name: HasRunVerificationNotice :one
+SELECT (EXISTS (
+    SELECT 1 FROM inbox_item n
+    WHERE n.workspace_id = $1 AND n.recipient_type = 'member' AND n.recipient_id = $2
+      AND n.type = 'run_verification_required' AND NOT n.archived
+      AND n.issue_id IS NOT DISTINCT FROM $3::uuid
+) AND EXISTS (
     SELECT 1 FROM agent a
     JOIN agent_task_queue t ON t.agent_id = a.id
-    WHERE a.workspace_id = $1 AND t.id <> $2
+    WHERE a.workspace_id = $1 AND t.id <> $4
+      AND t.issue_id IS NOT DISTINCT FROM $3::uuid
       AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
-      AND t.originator_user_id = $3::uuid
-)::bool AS held
+      AND t.originator_user_id = $2::uuid
+))::bool AS told
 `
 
-type HasOtherHeldTaskParams struct {
+type HasRunVerificationNoticeParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	TaskID      pgtype.UUID `json:"task_id"`
 	UserID      pgtype.UUID `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
 }
 
-// Whether the person already has another run waiting in the workspace, and so
-// was already told.
-func (q *Queries) HasOtherHeldTask(ctx context.Context, arg HasOtherHeldTaskParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasOtherHeldTask, arg.WorkspaceID, arg.TaskID, arg.UserID)
-	var held bool
-	err := row.Scan(&held)
-	return held, err
+// Whether the person's inbox already asks them to verify for another run on the
+// same issue. Runs without an issue count together.
+func (q *Queries) HasRunVerificationNotice(ctx context.Context, arg HasRunVerificationNoticeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRunVerificationNotice,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.TaskID,
+	)
+	var told bool
+	err := row.Scan(&told)
+	return told, err
 }
 
 const holdClaimedTaskForVerification = `-- name: HoldClaimedTaskForVerification :one
@@ -1035,6 +1052,24 @@ func (q *Queries) ListRuntimeIDsForProfile(ctx context.Context, arg ListRuntimeI
 	return items, nil
 }
 
+const markRunRequested = `-- name: MarkRunRequested :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('two_factor_requested',
+        jsonb_build_object('task_id', id, 'user_id', originator_user_id))
+WHERE id = $1 AND originator_user_id = $2::uuid
+`
+
+type MarkRunRequestedParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+// Records that the person a run acts for asked for it.
+func (q *Queries) MarkRunRequested(ctx context.Context, arg MarkRunRequestedParams) error {
+	_, err := q.db.Exec(ctx, markRunRequested, arg.TaskID, arg.UserID)
+	return err
+}
+
 const queueReleasedTasks = `-- name: QueueReleasedTasks :many
 WITH due AS (
     SELECT t.id, t.issue_id,
@@ -1158,7 +1193,8 @@ func (q *Queries) QueueReleasedTasks(ctx context.Context, ids []pgtype.UUID) ([]
 const releaseTasksWithGrant = `-- name: ReleaseTasksWithGrant :many
 UPDATE agent_task_queue t
 SET context = (COALESCE(t.context, '{}'::jsonb) - 'two_factor_hold') || jsonb_build_object('two_factor_release',
-        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now())),
+        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now()),
+        'two_factor_requested', jsonb_build_object('task_id', t.id, 'user_id', g.user_id)),
     fire_at = CASE WHEN t.context->>'two_factor_hold' IS NOT NULL THEN now() ELSE t.fire_at END
 FROM two_factor_grant g, agent_runtime r
 WHERE t.id = ANY($1::uuid[])
@@ -1178,7 +1214,8 @@ type ReleaseTasksWithGrantParams struct {
 	GrantID pgtype.UUID   `json:"grant_id"`
 }
 
-// Records the grant on this person's runs that wait to start on its machine.
+// Records the grant on this person's runs that wait to start on its machine,
+// and that they asked for them.
 // A held one becomes due; one that is not held keeps its schedule.
 func (q *Queries) ReleaseTasksWithGrant(ctx context.Context, arg ReleaseTasksWithGrantParams) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, releaseTasksWithGrant, arg.TaskIds, arg.GrantID)
@@ -1286,6 +1323,31 @@ func (q *Queries) RevokeMachineGrants(ctx context.Context, arg RevokeMachineGran
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const runWasRequestedBy = `-- name: RunWasRequestedBy :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.id = $1 AND t.originator_user_id = $2::uuid
+      AND t.context->'two_factor_requested'->>'user_id' = t.originator_user_id::text
+      AND t.context->'two_factor_requested'->>'task_id' IN (t.id::text, t.retry_of_task_id::text)
+)::bool AS requested
+`
+
+type RunWasRequestedByParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+// Whether the person asked for this run, as MarkRunRequested or a release
+// recorded it. originator_source does not say so: runs that a wakeup or an
+// autopilot started can carry 'direct_human' too. An automatic retry is the
+// run it repeats; any other copy of the context counts for nothing.
+func (q *Queries) RunWasRequestedBy(ctx context.Context, arg RunWasRequestedByParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runWasRequestedBy, arg.TaskID, arg.UserID)
+	var requested bool
+	err := row.Scan(&requested)
+	return requested, err
 }
 
 const setMachinePolicy = `-- name: SetMachinePolicy :one

@@ -95,6 +95,7 @@
     "app_connect_requested": "請連線應用",
     "run_verification_required": "需要兩步驟驗證",
     "run_verification_expired": "執行已取消：未及時驗證",
+    "instruction_change_requested": "確認新指令",
     "app_action_result": "應用操作結果",
     "issue_snoozed": "延後提醒"
   },
@@ -103,6 +104,7 @@
     "autopilot_limit": "該工作區已達到當前週期 {{limit}} 次自動化執行的上限。此執行未啟動。額度將在 {{resetAt}} 重置；工作區所有者或管理員也可以升級方案或加購執行次數。",
     "app_tool_calls_limit": "本工作區的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
     "storage_limit": "本工作區的附件儲存空間已用 {{used}}，上限為 {{limit}}。放不下的新檔案無法上傳，請清理空間、升級方案或增加席位。既有附件不受影響。",
+    "instruction_change": "有 AI 代理想修改你管理的一個 AI 代理的指令。你確認之前，仍使用目前的指令。請在 24 小時內到 Multica 網頁端或桌面端確認。",
     "project_owner_joined": "{{name}} 是工作區所有者，已把自己加入這個私有專案，現在可以看到其中的任務、評論和附件。"
   }
 }

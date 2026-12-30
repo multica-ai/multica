@@ -216,7 +216,7 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(audit.added)+len(audit.removed)+len(audit.changed) > 0 && !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
+	if len(audit.added)+len(audit.removed)+len(audit.changed) > 0 && !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 

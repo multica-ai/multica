@@ -154,7 +154,7 @@
   "run_verification": {
     "title": "两步验证",
     "require": "运行开始前需要验证",
-    "scope": "每个人为自己发起的运行验证，对这台机器接入的所有工作区生效。在这台电脑上换用其他系统用户、其他 Multica 账号或自定义 MULTICA_DAEMON_ID，会被视为另一台机器，不受保护。",
+    "scope": "每个人为自己发起的运行验证，对所有工作区生效。",
     "window": "再次验证间隔",
     "custom": "自定义...",
     "custom_label": "分钟（{{min}}-{{max}}）",

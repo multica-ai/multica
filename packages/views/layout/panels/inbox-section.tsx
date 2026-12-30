@@ -43,7 +43,7 @@ import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
-import { getInboxDisplayTitle, inboxRowHref, isQuotaNotice } from "../../inbox/components/inbox-display";
+import { getInboxDisplayTitle, inboxRowHref, isTitledByType } from "../../inbox/components/inbox-display";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "../../inbox/components/inbox-view";
 import { InboxTabs } from "../../inbox/components/inbox-tabs";
 import { InboxArchiveAllDialog } from "../../inbox/components/inbox-archive-all-dialog";
@@ -1666,7 +1666,7 @@ function InboxReturnedLine({ updates }: { updates: number }) {
 }
 
 function inboxRowTitle(item: InboxItem, typeLabels: ReturnType<typeof useTypeLabels>) {
-  return isQuotaNotice(item.type) ? typeLabels[item.type] : getInboxDisplayTitle(item);
+  return isTitledByType(item) ? typeLabels[item.type] : getInboxDisplayTitle(item);
 }
 
 /** The whole notification, shown while a row is hovered. */

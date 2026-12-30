@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, SecondFactorCancelledError } from "@multica/core/api";
+import { runVerificationKeys } from "@multica/core/run-verification";
 import { classifyTwoFactorError, isTwoFactorProofFailure } from "@multica/core/two-factor";
 import type { TwoFactorVerification } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -11,8 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
+import { KeyRound } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import {
+  ProofInstruction,
   SPINNER,
   StepBody,
   TwoFactorDialogShell,
@@ -36,6 +40,7 @@ interface PromptRequest {
  */
 export function SecondFactorPromptHost() {
   const { t } = useT("auth");
+  const qc = useQueryClient();
   const [requests, setRequests] = useState<readonly PromptRequest[]>([]);
   const [shown, setShown] = useState<PromptRequest | null>(null);
   const waiting = useRef(new Map<number, PromptRequest>());
@@ -60,6 +65,8 @@ export function SecondFactorPromptHost() {
                 (answer) => {
                   settle();
                   resolve(answer);
+                  // It may have verified the person for a machine for a while.
+                  void qc.invalidateQueries({ queryKey: runVerificationKeys.everywhere() });
                 },
                 (err: unknown) => {
                   if (isTwoFactorProofFailure(classifyTwoFactorError(err))) throw err;
@@ -80,7 +87,7 @@ export function SecondFactorPromptHost() {
       uninstall();
       for (const request of [...pending.values()]) request.cancel();
     };
-  }, []);
+  }, [qc]);
 
   // The answered request stays on screen while the dialog closes.
   const current = requests[0] ?? null;
@@ -114,12 +121,20 @@ function PromptFlow({
   const { t } = useT("auth");
   const factor = useSecondFactor(attempt);
   const { entry } = factor;
+  const ready = factor.state === "ready";
+  const passkey = entry.method === "passkey";
   useDialogLock(setLocked, entry.busy);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t(($) => $.two_factor.title)}</DialogTitle>
-        <DialogDescription>{t(($) => $.second_factor.description)}</DialogDescription>
+        <DialogDescription>
+          {ready && entry.method ? (
+            <ProofInstruction method={entry.method} />
+          ) : (
+            t(($) => $.second_factor.description)
+          )}
+        </DialogDescription>
       </DialogHeader>
       <StepBody step={factor.state}>
         <form
@@ -130,22 +145,25 @@ function PromptFlow({
             entry.submit();
           }}
         >
-          <SecondFactorFields factor={factor} onLeave={onClose} />
+          <SecondFactorFields factor={factor} onLeave={onClose} instruction={false} />
         </form>
       </StepBody>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={entry.busy}>
           {t(($) => $.second_factor.cancel)}
         </Button>
-        {factor.state === "ready" ? (
+        {ready ? (
           <Button
+            // A new button per method, so picking the passkey hands it the focus.
+            key={entry.method}
             type="submit"
             form={FORM_ID}
+            autoFocus={passkey}
             disabled={entry.busy || !entry.canSubmit}
             aria-busy={entry.busy || undefined}
           >
-            {entry.busy ? SPINNER : null}
-            {t(($) => $.second_factor.submit)}
+            {entry.busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
+            {passkey ? t(($) => $.two_factor.passkey_button) : t(($) => $.second_factor.submit)}
           </Button>
         ) : null}
       </DialogFooter>
