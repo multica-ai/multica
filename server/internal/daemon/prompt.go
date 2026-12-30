@@ -255,6 +255,7 @@ type promptOpts struct {
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
+	mutedMcpLoginNotices        bool
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -277,6 +278,13 @@ func WithInPlaceLocalDirectory() PromptOption {
 // has to be told (issue #7344).
 func WithSharedLocalDirectory() PromptOption {
 	return func(o *promptOpts) { o.sharedLocalDirectory = true }
+}
+
+// WithMutedMcpLoginNotices marks a chat turn whose MCP login notices the
+// operator muted. The user no longer sees why a server's tools are missing, so
+// the agent has to say it when the request needs them (#13995).
+func WithMutedMcpLoginNotices() PromptOption {
+	return func(o *promptOpts) { o.mutedMcpLoginNotices = true }
 }
 
 // WithWorktreeReplayConflicts names the files whose merge this turn has to
@@ -1112,6 +1120,9 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 		// Scoped to process, not results — a completion confirmation IS the deliverable.
 		fmt.Fprintf(&b, "Reply to %s with the final outcome only. Do NOT narrate planned or in-progress steps (\"我先读取…\"); completed actions are part of the outcome.\n", platform)
 		b.WriteString("\n")
+	}
+	if opts.mutedMcpLoginNotices {
+		b.WriteString("MCP login notices are muted in this chat. If the request needs an MCP server whose tools you do not have, tell the user that the server may need a login on the runtime machine and that the daemon log there has the reason. Otherwise do not mention missing MCP tools.\n\n")
 	}
 	refs := opts.chatSkillRefs
 	if refs == nil {

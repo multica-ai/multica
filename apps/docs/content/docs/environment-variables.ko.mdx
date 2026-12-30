@@ -323,6 +323,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_CODEX_MEMORY` | 끔 | `1`, `true`, `yes`, `on` 중 하나로 설정하면 데몬이 관리하는 Codex 실행에서 Codex 기본 메모리를 유지합니다. 기본값은 실행마다 끄는 것입니다. [Codex 기본 메모리와 하위 에이전트](/daemon-runtimes#codex-memory) 참고 |
 | `MULTICA_CODEX_MULTI_AGENT` | 끔 | 값은 위와 같으며 Codex 기본 하위 에이전트를 유지합니다. 상위 스레드가 끝나면 실행이 끝난 것으로 처리되므로 하위 에이전트가 아직 돌려주지 않은 결과는 사라집니다 |
 | `MULTICA_CODEX_INHERIT_USER_HOOKS` | 끔 | `1`, `true`, `yes`, `on` 중 하나를 설정하면 [Codex 사용자 훅을 상속](/daemon-runtimes#codex-hooks)합니다. `0`을 설정하면 프로필의 `codex_inherit_user_hooks`가 켜져 있어도 상속하지 않습니다. 변경 후 데몬을 다시 시작하세요. `daemon start`에는 이 설정에 해당하는 플래그가 없습니다. |
+| `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES` | 켬 | `0`, `false`, `no`, `off` 중 하나를 설정하면 채팅에 [Codex MCP 로그인](/daemon-runtimes#codex-mcp-login) 명령을 표시하지 않습니다. 이슈 실행에는 계속 표시됩니다. 변경 후 데몬을 다시 시작하세요. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 취소 후 Codex app-server가 `turn/interrupt`를 확인하고 `turn/completed`를 보낼 때까지의 유예 시간입니다. 프로세스를 강제 정리하기 전에 최종 토큰 사용량을 보존합니다. 특히 느린 호스트에서는 daemon 로그에 기록된 인터럽트 지연을 기준으로 조정할 수 있습니다 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`, 자체 호스팅 `false` | CLI 자동 확인 및 업데이트 여부 |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 업데이트 확인 간격 |

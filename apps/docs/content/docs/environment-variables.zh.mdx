@@ -323,6 +323,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_CODEX_MEMORY` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 时，在守护进程管理的 Codex 运行中保留 Codex 原生记忆；默认按运行关闭，见 [Codex 原生记忆与子智能体](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | 关闭 | 取值同上，保留 Codex 原生子智能体。父线程结束时运行即判为结束，子智能体未交回的结果会丢失 |
 | `MULTICA_CODEX_INHERIT_USER_HOOKS` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 可[继承 Codex 用户级 Hooks](/daemon-runtimes#codex-hooks)。设为 `0` 可覆盖配置中的 `codex_inherit_user_hooks`，关闭继承。修改后重启守护进程。`daemon start` 没有对应参数。 |
+| `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES` | 开启 | 设为 `0`、`false`、`no` 或 `off` 后，chat 中不再显示 [Codex 的 MCP 登录](/daemon-runtimes#codex-mcp-login)命令，issue 的运行仍会显示。修改后重启守护进程。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任务取消后等待 Codex app-server 确认 `turn/interrupt` 并发出 `turn/completed` 的宽限期，以便在强制清理进程前保留最终 token 用量。主机异常缓慢时，可根据 daemon 日志记录的中断延迟调整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自托管 `false` | 是否自动检查并更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 检查更新的间隔 |

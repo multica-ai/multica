@@ -10870,6 +10870,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
+	muteMcpLoginNotices := provider == "codex" && task.ChatSessionID != "" && d.cfg.MuteCodexMcpChatLoginNotices
+	if muteMcpLoginNotices {
+		promptOptions = append(promptOptions, WithMutedMcpLoginNotices())
+	}
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
 	// Assemble the task environment (including Managed Bot GitHub CLI auth and
@@ -11622,6 +11626,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer stopRateLimitFlush()
 	if provider == "codex" {
 		login := codexMcpLogin{
+			Muted:         muteMcpLoginNotices,
 			TaskCodexHome: env.CodexHome,
 			AuthHome:      codexMcpAuthHome,
 			Host:          d.cfg.DeviceName,

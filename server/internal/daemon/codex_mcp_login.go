@@ -12,6 +12,8 @@ import (
 // codexMcpLogin points the user at the login the agent's Codex runs share when
 // Codex reports an MCP server that needs one.
 type codexMcpLogin struct {
+	// Muted leaves the login command out of the transcript.
+	Muted         bool
 	TaskCodexHome string
 	AuthHome      string
 	// Executable is the codex the daemon launches. Empty falls back to `codex`
@@ -44,6 +46,11 @@ func (l codexMcpLogin) notice(server string) string {
 		l.Log.Warn("codex mcp login unavailable", "server", server, "error", err)
 		b.WriteString("Multica could not set up a login for the agent's runs to share; the daemon log on that machine has the reason.")
 		return b.String()
+	}
+	// Checked after the shared login is prepared, so a login still works while
+	// muted and a setup that needs fixing is still reported.
+	if l.Muted {
+		return ""
 	}
 	if unencrypted {
 		fmt.Fprintf(&b, "The login is saved unencrypted in `%s` so that the agent's runs can share it: anyone who can read that folder can use it. Your own Codex and its logins stay as they are. ", l.AuthHome)

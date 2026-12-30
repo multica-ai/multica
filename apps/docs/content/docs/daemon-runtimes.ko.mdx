@@ -217,6 +217,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 로그인은 에이전트의 다음 실행부터 적용되며, 현재 실행에는 반영되지 않습니다. 브라우저가 없는 컴퓨터에서는 `--no-browser`를 붙이세요. 로그아웃하려면 같은 명령에서 `login`을 `logout`으로 바꾸세요. Windows에서는 Codex 구성에 `mcp_oauth_credentials_store = "keyring"`을 설정하면 실행이 로그인을 함께 쓸 수 없으니, 이 설정을 지우거나 `"auto"`로 바꾸세요.
 
+채팅에 이 명령이 반복해서 표시되지 않게 하려면 데몬에 `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES=0`을 설정하고 다시 시작하세요. 이슈 실행에는 명령이 계속 표시되고, 사용할 수 없는 서버는 모두 데몬 로그에 기록됩니다. 요청에 그 서버가 필요하면 에이전트가 알려 줍니다.
+
 ## 정리와 보존 [#cleanup]
 
 데몬은 시작하고 약 30초 뒤에 처음 정리하고, 그 뒤로는 2시간마다 정리합니다. 진행 중인 실행이 쓰는 디렉터리는 정리하지 않습니다. `multica daemon disk-usage`로 워크스페이스별, 실행별 사용량을 볼 수 있습니다. 아래 기간은 기본값이며 해당 `MULTICA_GC_*` 변수는 [환경 변수](/environment-variables#gc)에 있습니다.
