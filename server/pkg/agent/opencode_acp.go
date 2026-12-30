@@ -375,6 +375,9 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 	var streaming atomic.Bool
 	var sawText, sawTool atomic.Bool
 	var output acpDeliverableTracker
+	// childUpdate is whether the update being handled came from a subagent's
+	// session. Only the stdout reader goroutine touches it.
+	childUpdate := false
 	activity := make(chan struct{}, 1)
 	promptDone := make(chan hermesPromptResult, 1)
 	supplements := &opencodeSupplementSession{ctx: runCtx}
@@ -392,10 +395,11 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		acceptNotification: func(string) bool { return streaming.Load() },
 		acceptUpdate: func(updateType string, update json.RawMessage) bool {
 			supplements.observeUpdate(updateType)
+			childUpdate = opencodeACPChildUpdate(update)
 			if updateType == "tool_call" || updateType == "tool_call_update" {
 				return true
 			}
-			return !opencodeACPChildUpdate(update)
+			return !childUpdate
 		},
 		onActivity: func() {
 			select {
@@ -407,7 +411,11 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			if !streaming.Load() {
 				return
 			}
-			output.observe(msg)
+			// A subagent's tool call says nothing about where the parent's
+			// answer starts, so it must not split the parent's text.
+			if !childUpdate {
+				output.observe(msg)
+			}
 			switch msg.Type {
 			case MessageText:
 				sawText.Store(true)

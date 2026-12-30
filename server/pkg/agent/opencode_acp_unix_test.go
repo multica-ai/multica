@@ -57,6 +57,11 @@ while IFS= read -r line; do
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"CHILD-TEXT"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_fake"}}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"slept"}}],"rawOutput":{"metadata":{"exit":0}}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"parent answer"}}}}'
+      if [ "$FAKE_MODE" = "child-tool" ]; then
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call","toolCallId":"child-1","name":"bash","title":"bash","kind":"execute","status":"pending","rawInput":{"cwd":"/w"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_fake"}}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"child-1","status":"in_progress","kind":"execute","title":"ls","rawInput":{"command":"ls","cwd":"/w"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_fake"}}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":", second half"}}}}'
+      fi
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1}}}\n' "$id" ;;
     *'"method":"session/cancel"'*)
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"failed","content":[{"type":"content","content":{"type":"text","text":"Tool execution interrupted"}}]}}}'
@@ -158,6 +163,31 @@ func TestOpencodeACPStreamsToolStartAndSumsTurnUsage(t *testing.T) {
 				t.Fatalf("export argv = %q", export)
 			}
 		})
+	}
+}
+
+// A subagent can still be working while the parent writes its answer. Its tool
+// calls belong in the transcript, but they are not a boundary in the parent's
+// text and must not cut off the first half of the answer.
+func TestOpencodeACPChildToolDoesNotSplitParentAnswer(t *testing.T) {
+	t.Parallel()
+	backend, _ := newFakeOpencodeACP(t, "opencode v2.2.0", "child-tool")
+	session, err := backend.Execute(t.Context(), "do it", ExecOptions{Cwd: t.TempDir(), Timeout: 15 * time.Second})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	childTools := 0
+	for m := range session.Messages {
+		if m.Type == MessageToolUse && m.CallID == "child-1" {
+			childTools++
+		}
+	}
+	res := <-session.Result
+	if res.Status != "completed" || res.Output != "parent answer, second half" {
+		t.Fatalf("status = %q, output = %q, want the parent's whole answer", res.Status, res.Output)
+	}
+	if childTools != 1 {
+		t.Fatalf("transcript has %d child tool calls, want 1", childTools)
 	}
 }
 
