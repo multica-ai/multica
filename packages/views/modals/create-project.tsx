@@ -1020,7 +1020,13 @@ export function CreateProjectModal({
     return (
       <Dialog
         open={open}
-        onOpenChange={(v) => {
+        onOpenChange={(v, details) => {
+          // Double-clicking the button that opened this dialog lands the
+          // second click on the backdrop; that is not a request to close.
+          if (details.reason === "outside-press" && details.event.detail > 1) {
+            details.cancel();
+            return;
+          }
           if (!v) {
             setLeadAgentPopoverOpen(false);
             onClose();
@@ -1183,7 +1189,7 @@ export function CreateProjectModal({
                         </PillButton>
                       }
                     />
-                    <DropdownMenuContent align="start" className="w-44">
+                    <DropdownMenuContent align="start" className="w-auto min-w-44">
                       {statusItems(updateStatus)}
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -1198,7 +1204,7 @@ export function CreateProjectModal({
                         </PillButton>
                       }
                     />
-                    <DropdownMenuContent align="start" className="w-44">
+                    <DropdownMenuContent align="start" className="w-auto min-w-44">
                       {priorityItems(updatePriority)}
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -1262,7 +1268,7 @@ export function CreateProjectModal({
                     />
                     <DropdownMenuContent
                       align="start"
-                      className="w-48"
+                      className="w-auto min-w-48"
                       finalFocus={() => !moreMenuOpensPicker.current}
                     >
                       {!showsField("status") && (
@@ -1273,7 +1279,7 @@ export function CreateProjectModal({
                             </span>
                             {tProjects(($) => $.table.status)}
                           </DropdownMenuSubTrigger>
-                          <DropdownMenuSubContent className="w-44">
+                          <DropdownMenuSubContent className="w-auto min-w-44">
                             {statusItems((next) => {
                               if (next !== status) revealAfterMenu("status", () => updateStatus(next));
                             })}
@@ -1286,7 +1292,7 @@ export function CreateProjectModal({
                             <PriorityIcon priority={priority} />
                             {tProjects(($) => $.table.priority)}
                           </DropdownMenuSubTrigger>
-                          <DropdownMenuSubContent className="w-44">
+                          <DropdownMenuSubContent className="w-auto min-w-44">
                             {priorityItems((next) => {
                               if (next !== priority) revealAfterMenu("priority", () => updatePriority(next));
                             })}

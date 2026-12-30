@@ -69,10 +69,22 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// agentContentFilterPrefixes are errors our own ACP backends write when the
+// agent identified a provider content filter (GH #13909). A bare refusal counts
+// only for OpenCode, which returns it for nothing else. ACP lets an agent refuse
+// for any reason, and Kimi also does when a local hook blocks the prompt, so
+// Kimi counts only with the filter code from its session log. Installed daemons
+// already send the OpenCode text labelled agent_error.unknown, so changing it
+// would stop NormalizeDaemonReason from correcting them.
+var agentContentFilterPrefixes = []string{
+	"opencode stopped: the provider refused the request",
+	"kimi turn failed: [provider.filtered]",
+}
+
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower)
+	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
 }
 
 // Trae wraps both access denials and unrelated provider failures in the same
@@ -476,6 +488,10 @@ func classifyAgentErrorText(lower string) Reason {
 		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
 		// evidence ahead of it.
 		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
+		// The Codex adapter's tag for a routing timeout in a turn that started
+		// no tool. The bare Codex sentence stays unknown: without the tag
+		// nothing shows that replaying the turn is safe.
+		strings.HasPrefix(lower, CodexRoutingFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -564,10 +580,27 @@ func classifyAgentErrorText(lower string) Reason {
 		"initialize failed",
 	):
 		return ReasonAgentProcessFailure
+
+	// 14. ZCode account sign-in. Last on purpose: the hint only says that
+	//     ZCode's credential request was rejected earlier in the run, so any
+	//     rule above that recognizes the failure itself knows more.
+	case strings.Contains(lower, zcodeAccountSignInHintLower):
+		return ReasonAgentMissingConfig
 	}
 
 	return ReasonAgentUnknown
 }
+
+// ZcodeAccountSignInHint is the sentence the ZCode adapter (pkg/agent/zcode.go)
+// adds to a failure after it rejected ZCode's request to decrypt the stored
+// account credentials. Classify reads it back as missing_config, the reason
+// whose error text clients show without a hover. It is stored in the task's
+// error, so keep it clear of the phrases the other rules and the resume guards
+// match.
+const ZcodeAccountSignInHint = "Models from a ZCode account sign-in can't run in Multica. " +
+	"Use a model from an API-key connection instead: https://multica.ai/docs/providers#zcode"
+
+var zcodeAccountSignInHintLower = strings.ToLower(ZcodeAccountSignInHint)
 
 // providerUnconfiguredPhrase is the runtime's wording for "I resolved no LLM
 // provider at all" — structurally a configuration gap, not a rejected
@@ -877,6 +910,11 @@ func isAntigravityEligibilityEOF(lower string) bool {
 // verbatim.
 const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
 
+// CodexRoutingFailurePrefix opens the error the Codex adapter reports when a
+// turn could not reach the provider and started no tool (pkg/agent/codex.go).
+// Lowercase for the same reason as AntigravityTransientFailurePrefix.
+const CodexRoutingFailurePrefix = "codex could not reach its provider before any tool ran"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -997,7 +1035,8 @@ var legacyTokenRateLimitReasons = map[string]bool{
 //
 // This is a boundary compatibility shim, not internal fallback logic: each rule
 // can be deleted once no daemon old enough to produce its wire shape is still
-// reporting.
+// reporting. The exception is isUnattributedSessionStartFailure, which corrects
+// current daemons too.
 func NormalizeDaemonReason(reason, rawError string) Reason {
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
 	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {
@@ -1161,7 +1200,40 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
 		return ReasonLocalDirectoryMissing
 	}
+	// GH #14212: last, so every rule above that recognizes a cause still wins.
+	if reason == ReasonAgentProviderServerError.String() && isUnattributedSessionStartFailure(lowerError) {
+		return ReasonAgentUnknown
+	}
 	return Reason(reason)
+}
+
+// acpSessionStartErrorRe matches the opening of an ACP adapter's error for a
+// session it could not restore or create, up to the JSON-RPC message:
+//
+//	hermes session/resume failed: session/resume: Internal error (code=-32603, …
+//	dim session/load: session/load: Internal error (code=-32603, …
+//
+// Anchored at the start, so the same text quoted by a tool or a prompt error
+// does not match.
+var acpSessionStartErrorRe = regexp.MustCompile(
+	`^[a-z0-9_-]+ session/(?:resume|load|new)(?: [^:]+)?: session/(?:resume|load|new): internal error \(code=-32603`)
+
+// isUnattributedSessionStartFailure reports whether the agent runtime failed to
+// restore or create a session and only the words "Internal error" put the
+// failure in provider_server_error. That is JSON-RPC's standard text for -32603
+// and names no provider: no prompt has been sent, so the user would be told to
+// wait for a model service that was never called. A 5xx or any other provider
+// wording in the error keeps the provider label.
+//
+// Applied to the final report rather than inside Classify, which the daemon also
+// uses to decide whether to start over in a fresh session (freshSessionMayHelp).
+// The rest of the text only decides whether provider evidence remains. Its own
+// classification is not used: words such as "stream disconnected" would make
+// the failure provider_network, which retries automatically.
+func isUnattributedSessionStartFailure(lower string) bool {
+	return acpSessionStartErrorRe.MatchString(lower) &&
+		classifyAgentErrorText(lower) == ReasonAgentProviderServerError &&
+		classifyAgentErrorText(strings.ReplaceAll(lower, "internal error", "")) != ReasonAgentProviderServerError
 }
 
 // legacyModelUnavailableReasons are the catchall buckets a daemon predating

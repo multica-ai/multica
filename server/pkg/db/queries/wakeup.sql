@@ -2,6 +2,10 @@
 INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,source_task_id,parent_comment_id,instruction,kind,mode,event_types,filter_agent_id,filter_task_id,filter_actor_type,filter_actor_id,interval_seconds,cron_expression,timezone,next_fire_at,expires_at,expiry_seconds,on_timeout,condition,max_fires)
 VALUES(@id,@workspace_id,@issue_id,@agent_id,@created_by,sqlc.narg(source_task_id),sqlc.narg(parent_comment_id),@instruction,@kind,@mode,@event_types,sqlc.narg(filter_agent_id),sqlc.narg(filter_task_id),sqlc.narg(filter_actor_type),sqlc.narg(filter_actor_id),sqlc.narg(interval_seconds),sqlc.narg(cron_expression),@timezone,sqlc.narg(next_fire_at),sqlc.narg(expires_at),sqlc.narg(expiry_seconds),sqlc.narg(on_timeout),sqlc.narg(condition),sqlc.narg(max_fires)) RETURNING *;
 -- name: ListIssueWakeups :many
+-- The last task is looked up by primary key. IS NOT DISTINCT FROM keeps its
+-- issue and agent checks from matching an index: with =, the planner can pick
+-- (agent_id, issue_id) and read every task the agent ran on the issue. Both
+-- wakeup columns are NOT NULL, so the rows are the same.
 SELECT w.id,w.workspace_id,w.issue_id,w.agent_id,w.created_by,w.source_task_id,w.parent_comment_id,w.instruction,
  w.kind,w.mode,w.event_types,w.filter_actor_type,
  (CASE WHEN actor_agent.id IS NOT NULL OR actor_member.user_id IS NOT NULL THEN w.filter_actor_id END)::uuid AS filter_actor_id,
@@ -23,7 +27,7 @@ LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.
 LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id=w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
 LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.workspace_id AND source.id=ANY(@agent_ids::uuid[])
-LEFT JOIN agent_task_queue t ON t.id=w.last_task_id AND t.issue_id=w.issue_id AND t.agent_id=w.agent_id
+LEFT JOIN agent_task_queue t ON t.id=w.last_task_id AND t.issue_id IS NOT DISTINCT FROM w.issue_id AND t.agent_id IS NOT DISTINCT FROM w.agent_id
 WHERE w.workspace_id= @workspace_id AND w.issue_id= @issue_id ORDER BY w.created_at,w.id;
 
 -- name: ListWorkspaceWakeupSummaryRows :many
@@ -282,7 +286,7 @@ WITH groups AS (
     AND t.started_at IS NULL AND t.status NOT IN ('running','completed','failed','cancelled')))::bool AS reserved,
   EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.context->>'wakeup_id'=w.id::text AND t.status='dispatched')::bool AS own_claimed,
   (w.system_rule IS NULL AND EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id=w.issue_id AND t.status='queued'
-    AND t.agent_id=w.agent_id AND t.originator_user_id=w.created_by))::bool AS user_waiting,
+    AND t.context->>'two_factor_release' IS NULL AND t.agent_id=w.agent_id AND t.originator_user_id=w.created_by))::bool AS user_waiting,
   min(r.created_at)::timestamptz AS oldest, count(*)::int AS inputs
  FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id
  WHERE r.processed_at IS NULL
@@ -482,7 +486,10 @@ ORDER BY w.updated_at DESC LIMIT 200;
 -- A run of the agent on the issue that has not been claimed and runs as this
 -- person. A rule that fires meanwhile keeps its inputs for that run instead
 -- of queuing another.
+-- A run released by two-step verification does only what was released, so a
+-- rule does not wait for it.
 SELECT id FROM agent_task_queue WHERE issue_id= @issue_id AND agent_id= @agent_id AND status='queued'
+ AND (@include_released::bool OR context->>'two_factor_release' IS NULL)
  AND originator_user_id= @originator_user_id::uuid ORDER BY created_at,id LIMIT 1;
 
 -- name: ListWaitingWakeups :many

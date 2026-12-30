@@ -43,6 +43,10 @@ func TestMain(m *testing.M) {
 		runFakeAntigravity(record)
 		os.Exit(0)
 	}
+	if mode := os.Getenv(antigravityStdinHelperEnv); mode != "" {
+		runFakeAntigravityStdin(mode)
+		os.Exit(0)
+	}
 	// Cursor lifecycle fixtures re-execute this binary with the CLI's real argv.
 	if mode := os.Getenv(cursorFakeModeEnv); mode != "" {
 		runFakeCursorStream(mode)

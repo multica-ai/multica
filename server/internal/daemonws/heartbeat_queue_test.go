@@ -344,3 +344,52 @@ func TestHeartbeatQueueSkipsRuntimeInvalidatedWhileQueued(t *testing.T) {
 		}
 	}
 }
+
+// TestHeartbeatHandlerPanicKeepsQueueRunning pins that a panic while handling
+// one beat only loses that beat: the worker survives, so beats already queued
+// behind it and beats sent later on the connection are still acknowledged.
+func TestHeartbeatHandlerPanicKeepsQueueRunning(t *testing.T) {
+	M.Reset()
+	defer M.Reset()
+
+	hub := NewHub()
+	release := make(chan struct{})
+	entered := make(chan string, 1)
+	hub.SetHeartbeatHandler(func(_ context.Context, _ ClientIdentity, runtimeID string, _ protocol.DaemonHeartbeatRequestPayload) (*protocol.DaemonHeartbeatAckPayload, error) {
+		if runtimeID == "runtime-panic" {
+			entered <- runtimeID
+			<-release
+			panic("boom")
+		}
+		return &protocol.DaemonHeartbeatAckPayload{RuntimeID: runtimeID, Status: "ok"}, nil
+	})
+	hub.SetRPCHandler(func(context.Context, ClientIdentity, string, json.RawMessage) (int, json.RawMessage, error) {
+		return http.StatusOK, nil, nil
+	})
+	conn := dialRPCTestConn(t, hub, ClientIdentity{RuntimeIDs: []string{"runtime-panic", "runtime-queued", "runtime-later"}})
+	wantAck := func(runtimeID string) {
+		t.Helper()
+		msg := readDaemonFrame(t, conn, 2*time.Second)
+		var ack protocol.DaemonHeartbeatAckPayload
+		if err := json.Unmarshal(msg.Payload, &ack); err != nil {
+			t.Fatalf("unmarshal ack: %v", err)
+		}
+		if msg.Type != protocol.EventDaemonHeartbeatAck || ack.RuntimeID != runtimeID {
+			t.Fatalf("frame = %q for %q, want heartbeat ack for %q", msg.Type, ack.RuntimeID, runtimeID)
+		}
+	}
+
+	writeHeartbeatFrame(t, conn, "runtime-panic")
+	waitForSignal(t, entered, "panicking heartbeat")
+	writeHeartbeatFrame(t, conn, "runtime-queued")
+	// The RPC reply proves the read pump queued the second beat behind the first.
+	writeRPCFrame(t, conn, protocol.RPCRequestPayload{RequestID: "sync-1", Method: "noop"})
+	if msg := readDaemonFrame(t, conn, 2*time.Second); msg.Type != protocol.EventDaemonRPCResponse {
+		t.Fatalf("frame = %q, want rpc response", msg.Type)
+	}
+	close(release)
+	wantAck("runtime-queued")
+
+	writeHeartbeatFrame(t, conn, "runtime-later")
+	wantAck("runtime-later")
+}

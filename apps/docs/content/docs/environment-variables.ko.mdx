@@ -62,7 +62,7 @@ primary와 복제본의 연결 한도는 서로 독립적입니다. 모든 API �
 | `MULTICA_VERIFICATION_CODE_SECRET` | 비어 있음(`JWT_SECRET`에서 파생) | 이메일 인증 코드의 HMAC-SHA256 다이제스트용 전용 시크릿(선택). 비어 있으면 HKDF-SHA256으로 `JWT_SECRET`에서 도메인 분리된 32바이트 키를 파생합니다 |
 | `MULTICA_TWO_FACTOR_SECRET_KEY` | 비어 있음(인증 앱 사용 불가) | [2단계 인증](/two-step-verification#self-hosting)의 인증 앱 시크릿을 암호화하는 base64 인코딩 32바이트 키(`openssl rand -base64 32`). 모든 레플리카에서 같은 키를 사용하세요. 이 키가 없으면 아무도 인증 앱으로 로그인할 수 없습니다 |
 | `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL`의 호스트 | 패스키가 연결되는 도메인. 상위 도메인으로 설정하면 하위 도메인 간에 패스키를 함께 쓸 수 있습니다. 값을 바꾸면 기존 패스키를 모두 사용할 수 없게 됩니다 |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 비어 있음(평문 저장) | 에이전트 `custom_env`, `custom_args`, `mcp_config`, 워크스페이스 MCP 서버 설정, 실행별 MCP 오버레이, 공용 초대 링크 코드의 AES-256-GCM 저장 시 암호화를 활성화하고 `data_encryption_key` 테이블의 행을 복호화할 AWS KMS 키 ARN을 고정합니다. 비어 있으면 경고와 함께 평문 저장합니다(이미 키나 암호문이 있으면 시작을 거부) |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 새로 추가된 키를 확인하기 위해 `data_encryption_key` 테이블을 폴링하는 주기(Go duration, 최소 `1m`) |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 또는 `plaintext`. `plaintext`에서도 암호문은 계속 읽을 수 있으며 롤백용 쓰기 모드로 사용합니다 |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true`로 설정하면 Linux 시작 프로세스 강화(코어 덤프 비활성화 및 non-dumpable 표시)를 끕니다. 디버깅 전용 |
@@ -80,6 +80,8 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 | `CORS_ALLOWED_ORIGINS` | `FRONTEND_ORIGIN`으로 fallback | 허용할 브라우저 origin, 쉼표로 구분. HTTP CORS와 WebSocket origin 검사에 함께 사용. 설정하면 `FRONTEND_ORIGIN`을 대체하므로 프런트엔드 origin도 함께 포함해야 함 |
 | `COOKIE_DOMAIN` | 비어 있음 | 프런트엔드와 backend의 host가 다르고 브라우저가 API 도메인에 직접 접근할 때 필수. 단일 도메인 배포에서는 비워 둠 |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 자체 호스팅 LAN 배포에서 `true`로 설정하면 루프백(`localhost`, `127.0.0.1`, `[::1]`) 외에 엄격하게 파싱된 RFC 1918 IPv4 주소(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)도 브라우저 CLI 로그인 콜백 호스트로 허용합니다. 웹 앱이 런타임에 `/api/config`에서 읽으므로 백엔드만 재시작하면 됩니다 |
+| `WEB_PUSH_PRIVATE_KEY` | 비어 있음(꺼짐) | 페이지를 닫은 뒤에도 Web Push 브라우저 알림을 보내기 위한 선택적 raw base64url 인코딩 P-256 EC 개인 키(API 전용). 서버가 공개 키를 파생합니다. 같은 배포의 모든 API 레플리카에 동일한 키를 사용하고 독립 배포마다 별도 키를 생성하세요. [브라우저 알림](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) 참고 |
+| `WEB_PUSH_CONTACT` | 비어 있음(꺼짐) | `WEB_PUSH_PRIVATE_KEY`와 함께 설정하는 모니터링 대상 관리자 이메일 주소(`mailto:` 접두사 없는 순수 이메일 주소). 둘 다 유효해야 브라우저 푸시가 켜지며, 그렇지 않으면 온라인 알림만 유지됩니다 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL`은 인증이 필요 없는 `/api/config` 엔드포인트에서 반환되며 클라이언트가 읽을 수 있습니다. 공개 설정으로 취급하고 자격 증명, 토큰 또는 기타 비밀을 절대 포함하지 마세요.
@@ -334,12 +336,19 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 업데이트 확인 간격 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 외부에서 교체된 `multica` 바이너리(`brew upgrade`, 재다운로드, 로컬 빌드)로 재시작할지 여부. `MULTICA_DAEMON_AUTO_UPDATE`와 독립적 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 실행용 작업 디렉터리의 루트 |
+| `MULTICA_ENV_PUBLIC_HOST` | `localhost` | 이 컴퓨터의 태스크 환경 링크에 쓰는 호스트 이름 또는 IP 주소. 스킴과 포트는 빼고 적습니다. 접속할 수 있는 사람은 누구나 로그인 없이 열 수 있습니다. [다른 기기에서 환경 열기](/environments#public-host) 참고 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`(Linux/macOS) | Linux/macOS 전용. 실행별 비공개 임시 디렉터리의 상위 디렉터리입니다. 기존의 쓰기 가능한 절대 경로여야 하며, 값이 잘못되면 `/tmp`로 대체하지 않고 실행 시작에 실패합니다. 짧은 경로를 선택하세요. 하위 도구가 그 아래에 AF_UNIX 소켓을 만들 수 있으며 `sun_path` 제한은 Linux에서 108바이트, macOS에서 104바이트입니다 |
 | `MULTICA_CA_BUNDLE` | 비어 있음 | CLI와 데몬이 API에 연결할 때 시스템 인증서 저장소에 더해 신뢰하는 인증 기관(CA) PEM 파일입니다. TLS를 가로채는 프록시 뒤에서 사용합니다. Windows와 macOS에서는 `SSL_CERT_FILE`이 가리키는 CA 파일도 신뢰합니다. 데몬은 이 변수를 실행으로 전달합니다. [문제 해결](/troubleshooting#x509-certificate-signed-by-unknown-authority) 참고 |
 
 데몬이 에이전트 작업에 주입하는 내부 컨텍스트는 [작업 런타임 환경](/daemon-runtimes#작업-런타임-환경)을 참고하세요. `MULTICA_REPO_CHECKOUT_MODE`도 여기에 속합니다. 데몬은 Linux와 Windows의 Codex 실행에서만 이 값을 `isolated`로 설정하며, 직접 설정할 수는 없습니다. 데몬 자체 환경의 `MULTICA_*` 변수는 `MULTICA_CA_BUNDLE`을 제외하고 실행으로 전달되지 않습니다.
 
 우선순위는 명령줄 flag → 환경 변수 → `~/.multica/config.json` → 내장 기본값입니다. watchdog 동작은 [데몬과 런타임](/daemon-runtimes)을 참고하세요.
+
+Linux와 macOS에서 Pi 또는 omp 실행을 취소하면 런타임은 2초 동안 자신의 도구를 중지할 수 있고, 그 뒤에는 강제 종료됩니다. 전체 정리 시간은 최대 10초입니다. 데몬은 분리된 도구를 포함해 관찰한 하위 프로세스도 추적합니다. 식별 확인에는 Linux pidfd(커널 5.3 이상) 또는 지원되는 macOS 커널 기능이 필요합니다. Windows는 Job Object 정리를 사용합니다. 최종 확인에 실패하거나 프로세스가 남아 있으면 실행은 `cleanup_unconfirmed`로 기록됩니다. 정상적으로 완료된 실행의 백그라운드 서비스는 [실행이 시작한 프로세스](/daemon-runtimes#run-processes) 규칙에 따라 중지됩니다. Pi 또는 omp가 실행 종료를 보고한 뒤 프로세스는 30초 안에 종료해야 하며, 넘기면 같은 방식으로 정리됩니다. 정리를 확인할 수 없는 경우가 아니면 이미 보고된 결과가 유지됩니다.
+
+정리가 확인되지 않으면 그 런타임에서 같은 에이전트의 자동 재시도와 이후 시작이 차단됩니다. 남은 프로세스를 데몬이 정확히 알고 있거나, 데몬이 대기를 멈춘 뒤 Pi가 정리 결과를 보고한 경우, 데몬은 최대 30분 동안 계속 확인하고 모두 종료되면 차단을 해제합니다. 실패한 실행은 실패로 남습니다. 확인하는 동안 이후 자동 실행은 실패하지 않고 동시 실행 한도도 쓰지 않은 채 큐에서 기다립니다. 수동 재실행은 바로 시작할 수 있으며, 성공적으로 완료되면 차단도 해제됩니다. 종료를 끝내 확인할 수 없으면 남은 백그라운드 프로세스를 확인한 뒤 수동으로 재실행하세요. 그 실행이 성공적으로 완료되면 차단이 해제됩니다.
+
+하위 프로세스 탐지는 최선의 노력 방식입니다. 관찰 사이에 fork하고 부모가 바뀐 프로세스는 놓칠 수 있습니다. Linux cgroup 같은 운영 체제 수준의 격리가 아닙니다.
 
 ### 정리와 보존 [#gc]
 

@@ -1178,6 +1178,22 @@
       "toast_not_configured": "La integración con GitHub no está configurada en esta instancia",
       "toast_save_failed": "Error al guardar la identidad Git"
     },
+    "linked_chats": {
+      "title": "Cuentas de chat vinculadas",
+      "description": "Los mensajes que estas cuentas envían a un bot se ejecutan en tu nombre.",
+      "empty": "No hay cuentas de chat vinculadas.",
+      "load_failed": "No se han podido cargar las cuentas de chat vinculadas.",
+      "retry": "Reintentar",
+      "linked_at": "Vinculada el {{date}}",
+      "unlink": "Desvincular",
+      "unlink_aria": "Desvincular {{name}}",
+      "dialog_title": "¿Desvincular esta cuenta de chat?",
+      "dialog_description": "Los mensajes de {{account}} ya no se ejecutarán en tu nombre en {{workspace}}.",
+      "dialog_slack": "Se aplica a todos los bots de Slack del espacio de trabajo.",
+      "cancel": "Cancelar",
+      "toast_unlinked": "Cuenta de chat desvinculada",
+      "toast_failed": "No se ha podido desvincular la cuenta de chat"
+    },
     "email_label": "Correo electrónico"
   },
   "notifications": {
@@ -1442,7 +1458,8 @@
       "incomplete_callback": "GitHub devolvió una respuesta de conexión incompleta. Reinicia la conexión desde Configuración → Código.",
       "bad_workspace": "No se encontró el espacio de trabajo de esta conexión. Abre el espacio deseado y reintenta desde Configuración → Código.",
       "verification_failed": "No se pudo verificar tu acceso a la instalación de GitHub. Reintenta; si se repite, pide a tu operador de Multica que revise la configuración de la GitHub App.",
-      "persist_failed": "No se pudo guardar la conexión de GitHub. Reintenta desde Configuración → Código; si se repite, contacta con tu operador de Multica."
+      "persist_failed": "No se pudo guardar la conexión de GitHub. Reintenta desde Configuración → Código; si se repite, contacta con tu operador de Multica.",
+      "admin_required": "Solo un propietario o administrador del espacio de trabajo puede conectar GitHub. Pídele que inicie la conexión desde Configuración → Código."
     },
     "feature_co_author_bot_description": "En modo Bot gestionado, esto solo aplica a repositorios no gestionados (no conectados o Git autoalojado). Los repositorios de GitHub conectados atribuyen al solicitante desde Ajustes → Perfil de forma independiente.",
     "permissions_update_needed": "Se requiere actualizar permisos",
@@ -1459,7 +1476,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Conectar una instalación existente",
-    "install_new": "Instalar en otra cuenta u organización"
+    "install_new": "Instalar en otra cuenta u organización",
+    "connect_confirm_title": "¿Conectar la cuenta de GitHub {{login}} a {{workspace}}?",
+    "connect_choose_title": "Elige una cuenta de GitHub para {{workspace}}",
+    "connect_confirm_description": "Los agentes de este espacio de trabajo podrán usar los repositorios a los que tiene acceso esta instalación de la GitHub App.",
+    "connect_confirm_action": "Conectar",
+    "connect_confirming": "Conectando…"
   },
   "vcs": {
     "section_title": "Proveedores de Git (self-hosted)",
@@ -1693,6 +1715,16 @@
     "description_placeholder": "Descripción (p. ej. backend en Go + frontend en Next.js)",
     "add": "Añadir repositorio",
     "connect_github": "Conectar GitHub",
+    "choose_from_vcs": "Elegir desde {{host}}",
+    "vcs_picker_title": "Elegir repositorios de {{host}}",
+    "vcs_picker_description": "Los repositorios añadidos son visibles para los miembros del espacio de trabajo. Los entornos de ejecución usan sus propias credenciales de Git.",
+    "vcs_load_failed": "No se pudieron cargar los repositorios. Comprueba que la conexión tenga acceso de lectura.",
+    "vcs_access_denied": "Acceso denegado. Comprueba que el token de conexión tenga los permisos read:user y read:repository.",
+    "vcs_url_mismatch": "Se omitieron {{count}} repositorios porque sus URL de clonación usan otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelos por URL.",
+    "vcs_url_mismatch_one": "Se omitió {{count}} repositorio porque su URL de clonación usa otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelo por URL.",
+    "vcs_url_mismatch_other": "Se omitieron {{count}} repositorios porque sus URL de clonación usan otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelos por URL.",
+    "vcs_empty": "No hay repositorios disponibles con esta conexión.",
+    "retry": "Reintentar",
     "choose_from_github": "Elegir desde GitHub",
     "github_browse_not_configured": "Para explorar repositorios se requieren GITHUB_APP_ID y GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "No se ha podido conectar con GitHub. Inténtalo de nuevo.",
@@ -1904,6 +1936,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Inicia el daemon local para consultar el almacenamiento.",
       "error_reveal_failed": "No se pudo abrir esta carpeta.",
+      "error_scan_timeout": "Se agotó el tiempo de espera del análisis de almacenamiento. Intenta actualizar de nuevo.",
+      "scanning_progress": "Comprobando almacenamiento local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1998,7 +2032,6 @@
     "expiry_24h": "24 horas",
     "expiry_7d": "7 días",
     "expiry_30d": "30 días",
-    "expiry_never": "Nunca",
     "email_label": "Correo electrónico",
     "expiry_label": "Caduca después de",
     "invitation_meta": "Enviada {{sent}} · Caduca {{expires}}",
@@ -2014,7 +2047,7 @@
     "role_label": "Rol",
     "search_placeholder": "Buscar por nombre o correo electrónico",
     "seats_used": "{{used}} de {{purchased}} puestos usados",
-    "share_links_description": "Cualquiera con el enlace puede unirse con el rol elegido hasta que caduque o lo revoques.",
+    "share_links_description": "Cualquiera con el enlace puede unirse con el rol elegido hasta que caduque, se hayan unido {{max}} personas o lo revoques.",
     "share_links_label": "Enlaces generales",
     "you": "Tú",
     "member_limit_full_title": "Este plan permite hasta {{limit}} miembros. El espacio de trabajo está lleno.",

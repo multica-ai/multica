@@ -57,11 +57,13 @@ Par défaut, le daemon s'exécute en arrière-plan. Commandes courantes :
 | `multica daemon stop` | Arrêter le daemon |
 | `multica daemon start --foreground` | Exécuter dans le terminal courant, pour le débogage |
 
+Si un processus local détient le verrou du profil et que le point de contrôle d’état est indisponible, `daemon stop` renvoie une erreur. Consultez `daemon status` avant de forcer l’arrêt.
+
 Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt normal avant de forcer l’arrêt. Sur macOS et Linux, après un arrêt forcé, la CLI tente d’arrêter les groupes de processus d’agents enregistrés par ce daemon. Elle signale une erreur si elle ne peut pas confirmer leur arrêt. Après un plantage, le daemon vérifie aussi les groupes restants au démarrage avant de reprendre les exécutions.
 
 Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change. Choisissez un répertoire réservé au daemon, et non un répertoire contenant vos propres fichiers : une fois le daemon démarré, les commandes `multica` que vous lancez n'importe où sous cette racine sont refusées.
 
-Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes. Pour lancer la détection immédiatement, redémarrez le daemon.
+Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes. Sous Windows, chaque vérification prend aussi en compte les répertoires ajoutés au `PATH` de Windows après le démarrage du daemon. Pour lancer la détection immédiatement, redémarrez le daemon.
 
 Pour démarrer, le daemon a besoin de détecter au moins un outil de codage IA intégré pris en charge. Les méthodes d'installation et les noms des exécutables figurent dans [Installer les outils de codage IA](/install-agent-runtime).
 
@@ -169,6 +171,8 @@ Dès qu'un agent a une configuration MCP (même vide), Multica génère une conf
 Antigravity, CodeBuddy, Kimi CLI, OpenCode et Pi chargent eux-mêmes leur configuration de niveau utilisateur au démarrage et la combinent avec ce que Multica envoie ; le daemon ne fusionne donc pas à l'avance pour eux, sinon le même serveur démarrerait deux fois. En cas de nom en double, CodeBuddy garde l'entrée de Multica. Antigravity garde la sienne : lorsqu'un serveur défini dans `~/.gemini/config/mcp_config.json`, ou dans `.agents/mcp_config.json` à la racine du répertoire de travail de l'exécution, porte le même nom qu'un serveur que vous avez configuré dans Multica, l'exécution utilise l'entrée d'Antigravity, avec sa commande et ses identifiants, et la transcription de l'exécution indique le serveur et les fichiers concernés. Pour utiliser le serveur de Multica, renommez-le dans Multica ou supprimez l'entrée de chaque fichier indiqué. S'il s'agit d'un serveur que Multica a lui-même ajouté à l'exécution, celle-ci échoue avant le démarrage d'Antigravity. Les autres outils absents du tableau ne reçoivent que la configuration de l'agent.
 
 La fusion a lieu sur la machine du runtime : les commandes, URL, en-têtes et variables d'environnement des serveurs locaux ne sont jamais envoyés. La liste « Hérité du runtime » de l'onglet **MCP** de l'agent n'affiche que le nom, le transport, la source et l'état activé de chaque serveur ; un serveur masqué par un serveur de l'agent du même nom porte la mention « Remplacé par Multica » (pour Antigravity, « Conflit de nom »). Si un fichier de configuration local ne peut pas être analysé, le daemon consigne un avertissement et l'exécution n'utilise que la configuration de l'agent.
+
+Si Claude Code signale au démarrage qu'un serveur demande une authentification ou n'a pas pu démarrer, l'exécution continue sans les outils de ce serveur et sa transcription affiche un avertissement qui nomme le serveur. L'agent lui-même n'en est pas informé.
 
 ### Connexions MCP de Cursor [#cursor-mcp-login]
 

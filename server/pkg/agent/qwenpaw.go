@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -132,6 +133,11 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	var outputMu sync.Mutex
 	var output strings.Builder
 
+	// streamingCurrentTurn drops history that session/load replays. Otherwise
+	// the previous answer would be repeated in the output, and a long replay
+	// could fill msgCh and lose the only session ID report.
+	var streamingCurrentTurn atomic.Bool
+
 	promptDone := make(chan hermesPromptResult, 1)
 
 	c := &hermesClient{
@@ -139,6 +145,9 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		stdin:        stdin,
 		pending:      make(map[int]*pendingRPC),
 		pendingTools: make(map[string]*pendingToolCall),
+		acceptNotification: func(string) bool {
+			return streamingCurrentTurn.Load()
+		},
 		onMessage: func(msg Message) {
 			// hermesClient handles ACP tool names via hermesToolNameFromTitle.
 			// QwenPaw's tool names are already in the standard format, so no
@@ -299,6 +308,10 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 
 		// 4. Send the prompt and wait for PromptResponse.
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+		streamingCurrentTurn.Store(true)
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{

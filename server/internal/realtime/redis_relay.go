@@ -116,7 +116,7 @@ func (h *Hub) needsLocalDelivery(scope, id string, contains func(string) bool) b
 	case ScopeWorkspace:
 		return hasMemberRemovalMarker(contains)
 	case ScopeUser:
-		return contains(EventAccountDeleted)
+		return contains(EventAccountDeleted) || contains(EventAccountSuspended)
 	default:
 		return false
 	}

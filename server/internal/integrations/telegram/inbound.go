@@ -24,7 +24,7 @@ type telegramRawEvent struct {
 	// EventType is a coarse label for drop audits ("message").
 	EventType string `json:"event_type"`
 	// SenderName is the sender's Telegram display name, carried for
-	// group-context attribution.
+	// group-context attribution and the account-link confirmation page.
 	SenderName string `json:"sender_name,omitempty"`
 	// Media lists the files this message carries for the media resolver to
 	// fetch off the ACK path, in the order their placeholders appear in the

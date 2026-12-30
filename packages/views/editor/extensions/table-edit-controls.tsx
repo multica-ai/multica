@@ -180,7 +180,7 @@ function TableActionMenu({
       <DropdownMenuContent
         align={align}
         side="bottom"
-        className="w-48"
+        className="w-auto min-w-48"
         finalFocus={(closeType) => closeType === "keyboard"}
       >
         {children}

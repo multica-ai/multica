@@ -5,10 +5,10 @@ import { storageUsageKeys } from "./storage-limit";
 
 /**
  * Storage cleanup (MUL-11338): an admin frees attachment storage by deleting
- * the attachments uploaded more than N days ago to issues that are done or
- * closed. One preview reports every offered age and pins what it counted on
- * the server; the cleanup deletes only from that pinned set, so it never
- * deletes more than was previewed.
+ * the attachments uploaded more than N days ago that belong to done or closed
+ * issues or that nothing uses. One preview reports every offered age and pins
+ * what it counted on the server; the cleanup deletes only from that pinned
+ * set, so it never deletes more than was previewed.
  */
 
 /** The ages the cleanup offers, in days. */

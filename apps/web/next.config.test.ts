@@ -57,6 +57,52 @@ describe("daemon requests sent to the website", () => {
   });
 });
 
+describe("security response headers", () => {
+  it("does not name the framework", () => {
+    expect(nextConfig.poweredByHeader).toBe(false);
+  });
+
+  it("covers the pages of this app and leaves proxied paths to their server", async () => {
+    const entries = (await nextConfig.headers?.()) ?? [];
+    expect(entries).toHaveLength(1);
+    const { source, headers } = entries[0]!;
+    expect(Object.fromEntries(headers.map(({ key, value }) => [key, value]))).toEqual({
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
+    });
+
+    // Next anchors a header source and allows a trailing slash.
+    const matches = (pathname: string) => new RegExp(`^${source}(?:/)?$`, "i").test(pathname);
+    for (const page of [
+      "/",
+      "/login",
+      "/acme/issues",
+      "/oauth/authorize",
+      "/auth/callback",
+      "/apiary/issues",
+      "/docs-team/issues",
+      "/mcp/issues",
+    ]) {
+      expect(matches(page), page).toBe(true);
+    }
+    for (const proxied of [
+      "/api",
+      "/api/tasks",
+      "/v1/events",
+      "/ws",
+      "/collab",
+      "/health",
+      "/mcp",
+      "/docs/cli",
+      "/.well-known/openid-configuration",
+    ]) {
+      expect(matches(proxied), proxied).toBe(false);
+    }
+  });
+});
+
 describe("NEXT_SKIP_TYPECHECK", () => {
   it("keeps Next.js build typechecking enabled by default", () => {
     expect(nextConfig.typescript?.ignoreBuildErrors).toBeUndefined();
@@ -79,6 +125,47 @@ describe("NEXT_SKIP_TYPECHECK", () => {
         delete process.env.NEXT_SKIP_TYPECHECK;
       } else {
         process.env.NEXT_SKIP_TYPECHECK = prev;
+      }
+      vi.resetModules();
+    }
+  });
+});
+
+describe("API rewrites with REMOTE_API_URL configured", () => {
+  it("excludes /api/relay/* from backend API rewrites while keeping other API routes proxied", async () => {
+    const prevRemote = process.env.REMOTE_API_URL;
+    try {
+      process.env.REMOTE_API_URL = "https://api.example.test";
+      vi.resetModules();
+      const { default: proxiedConfig } = await import("./next.config");
+      const respond = (url: string) =>
+        getResponseFromNextConfig({ url, nextConfig: proxiedConfig });
+
+      for (const path of [
+        "/api/relay",
+        "/api/relay/",
+        "/api/relay/e",
+        "/api/relay/e/",
+        "/api/relay/static/array.js",
+      ]) {
+        const res = await respond(`https://multica.ai${path}`);
+        expect(res.headers.get("x-middleware-rewrite"), path).toBeNull();
+      }
+
+      for (const [path, want] of [
+        ["/api", "https://api.example.test/api"],
+        ["/api/config", "https://api.example.test/api/config"],
+        ["/api/issues/123", "https://api.example.test/api/issues/123"],
+        ["/api/relay-extra", "https://api.example.test/api/relay-extra"],
+      ] as const) {
+        const res = await respond(`https://multica.ai${path}`);
+        expect(res.headers.get("x-middleware-rewrite"), path).toBe(want);
+      }
+    } finally {
+      if (prevRemote === undefined) {
+        delete process.env.REMOTE_API_URL;
+      } else {
+        process.env.REMOTE_API_URL = prevRemote;
       }
       vi.resetModules();
     }

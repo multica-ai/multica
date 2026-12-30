@@ -41,7 +41,8 @@ Ces participants sont automatiquement abonnés à une tâche :
 - un nouvel assigné ;
 - toute personne qui commente ;
 - toute personne nouvellement @mentionnée dans la description de la tâche ou un commentaire ;
-- les abonnés préconfigurés dans une automatisation.
+- les abonnés préconfigurés dans une automatisation ;
+- le membre dont un agent traite la demande lorsqu'il crée la tâche, y compris après un [réveil](/issue-wakeups) qui se déclenche une seule fois. Les tâches créées par un réveil répété ou par l'exécution d'une automatisation n'abonnent pas la personne qui l'a configuré.
 
 Changer l'assigné ne supprime pas les abonnements existants. Abonnez-vous ou désabonnez-vous à tout moment depuis la page de la tâche ; après le désabonnement, les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions directes vous notifient toujours individuellement.
 
@@ -101,13 +102,13 @@ Cliquez sur une ligne pour ouvrir la notification sur la page Boîte de récepti
 L'en-tête de la tâche reste dédié au traitement de la notification, sans masquer la discussion ni la zone de commentaire, tandis que **Statut**, **Assigné à**, **Actions rapides** (lorsque l'espace de travail en a) et **Projet** s'affichent directement sous le titre tant que le panneau des propriétés est fermé. Sauf sur téléphone, quand le titre sort de l'écran, tous sauf le projet passent dans l'en-tête :
 
 - **Reporter** (`H`, icône d'horloge) retire la tâche de votre boîte de réception jusqu'à l'heure choisie et ouvre la suivante. Voir « Reporter une tâche » ci-dessous.
-- **Marquer comme terminé et archiver** (`D`, icône de coche cerclée) passe la tâche à Terminé, archive la notification et ouvre la suivante. Disponible sur les tâches non terminées que vous pouvez modifier (également dans **⋯**, le menu contextuel et `⌘K`). **Annuler** (`Z`) rétablit à la fois le statut précédent de la tâche (sans lancer d'agent) et la notification.
-- **Archiver** (`E`, icône d'archive) archive la notification et ouvre la suivante. L'archivage ne modifie ni ne supprime la tâche. Pour clore la tâche tout en restant dessus, changez son statut sous le titre (ou dans le panneau des propriétés) ; par défaut, sa notification est archivée elle aussi (voir plus bas quand une notification quitte la boîte de réception).
-- **⋯** regroupe en haut du menu les actions de notification moins fréquentes, au-dessus des actions de la tâche :
+- **Archiver** (`E`, bouton secondaire libellé) archive la notification et ouvre la suivante. L'archivage ne modifie ni ne supprime la tâche. Pour clore la tâche tout en restant dessus, changez son statut sous le titre (ou dans le panneau des propriétés) ; par défaut, sa notification est archivée elle aussi (voir plus bas quand une notification quitte la boîte de réception).
+- **⋯** regroupe en haut du menu les actions de notification moins fréquentes ou à effet de bord, au-dessus des actions de la tâche :
   - **Marquer comme non lu / Marquer comme lu** (`U`) bascule l'état de lecture de la notification ouverte sans la fermer.
-  - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions, si. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans la carte au survol et dans le menu contextuel d'une ligne.
+  - **Marquer comme terminé et archiver** (`D`) passe la tâche à Terminé, archive la notification et ouvre la suivante. Disponible sur les tâches non terminées que vous pouvez modifier (séparé du basculement lu/non lu dans **⋯** et le menu contextuel, et également dans `⌘K`). **Annuler** (`Z`) rétablit à la fois le statut précédent de la tâche (sans lancer d'agent) et la notification.
+  - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions, si. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans le menu contextuel d'une ligne.
 
-Les trois boutons de tri s'affichent comme icônes monochromes cohérentes avec le reste de l'en-tête, tandis que l'identifiant est tronqué proprement sur les en-têtes étroits ; survolez un bouton pour voir son nom et son raccourci.
+Reporter reste un bouton icône discret tandis qu'Archiver affiche son libellé (réduit à l'icône sur téléphone étroit), distinguant les deux d'un coup d'œil tout en évitant de modifier accidentellement le statut de la tâche depuis l'en-tête ; survolez un bouton pour voir son nom et son raccourci.
 
 La suivante est la ligne suivante que la section affiche avec ses filtres actuels : vous parcourez ainsi la boîte de réception sans revenir à la liste. Appuyez sur `J` et `K` pour passer à la notification suivante ou précédente dans l'onglet actif sans archiver.
 
@@ -120,11 +121,11 @@ Dans l'onglet **Boîte de réception**, le menu ⋯ de la section regroupe les a
 - **Archiver les éléments terminés**, pour les tâches des catégories `done` ou `closed` ;
 - **Tout archiver** (demande confirmation avant d'archiver toutes les notifications actives ; les tâches reportées ne sont pas touchées).
 
-L'onglet **Archivées** liste les notifications archivées. D'autres éléments se chargent au fil du défilement, et les filtres s'appliquent à l'ensemble des archives, y compris aux éléments pas encore chargés. Les notifications archivées conservent leur état de lecture : **Remettre dans la boîte de réception**, sur la ligne ou dans le groupe au-dessus d'une notification ouverte (ou `E`), en rétablit une exactement comme vous l'aviez laissée.
+L'onglet **Archivées** liste les notifications archivées. D'autres éléments se chargent au fil du défilement, et les filtres s'appliquent à l'ensemble des archives, y compris aux éléments pas encore chargés. Les notifications archivées conservent leur état de lecture : **Désarchiver** dans le menu contextuel d'une ligne ou **Remettre dans la boîte de réception** dans l'en-tête d'une notification ouverte (ou `E`) en rétablit une exactement comme vous l'aviez laissée.
 
 ## Reporter une tâche
 
-Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisie, puis la fait revenir en haut, non lue — et fonctionne aussi sur n'importe quelle tâche visible même sans notification active. Reportez depuis **Reporter** dans l'en-tête de la boîte de réception (ou avec `H`), depuis le menu `⋯` d'une page de tâche, le menu contextuel d'une liste, d'un tableau ou de la barre latérale, `⌘K`, ou au survol d'une ligne.
+Reporter retire une tâche de votre boîte de réception jusqu'à l'heure choisie, puis la fait revenir en haut, non lue — et fonctionne aussi sur n'importe quelle tâche visible même sans notification active. Reportez depuis **Reporter** dans l'en-tête de la boîte de réception (ou avec `H`), depuis le menu `⋯` d'une page de tâche, le menu contextuel d'une liste, d'un tableau ou de la barre latérale, `⌘K`, ou la carte d'aperçu au survol.
 
 Chaque option affiche la date et l’heure locales de retour. Choisissez **Dans 1 heure**, **Dans 3 heures**, ce matin à 9 h, ce soir à 18 h, ou demain, lundi prochain ou dans un mois à 9 h. Les heures passées et les doublons sont masqués. Le dimanche, **Semaine prochaine** saute le lundi déjà proposé par **Demain**. Si le jour choisi n’existe pas le mois suivant, le dernier jour du mois est retenu.
 
@@ -139,7 +140,7 @@ Tant qu'une tâche est reportée :
 - **Tout marquer comme lu**, **Archiver tout ce qui est lu** et **Tout archiver** ignorent les tâches reportées. **Archiver les éléments terminés** inclut les tâches reportées des catégories `done` ou `closed`. Archiver une tâche met fin au report. La terminer vous-même aussi, si l'option **Archiver les tâches que vous traitez** inclut cette action (par défaut) ;
 - ouvrir directement la page de la tâche ne la marque pas comme lue et ne met pas fin au report ; tant qu'elle est reportée, l'en-tête affiche quand elle revient. Cliquez dessus pour changer l'heure, la faire revenir maintenant (`H`), ou **Annuler le report** (sur un report autonome sans vraie notification, qui le supprime sans l'envoyer dans la boîte de réception).
 
-Le report est personnel : il ne change que votre boîte de réception. Tout ce que vous avez reporté se trouve dans l'onglet **Reportés**, où le bouton de chaque ligne le fait revenir maintenant.
+Le report est personnel : il ne change que votre boîte de réception. Tout ce que vous avez reporté se trouve dans l'onglet **Reportés** ; ouvrez une tâche et cliquez sur l'heure de retour dans l'en-tête pour la faire revenir maintenant (ou appuyez sur `H`).
 
 Si l'onglet **Reportés** ne se charge pas, sélectionnez **Réessayer**. Les éléments déjà chargés restent visibles si l'actualisation échoue.
 

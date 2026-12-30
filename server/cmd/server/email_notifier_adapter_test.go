@@ -107,6 +107,30 @@ func TestEmailNotifierCanSeeIssueRespectsAccessAllowlist(t *testing.T) {
 	}
 }
 
+// A suspended or deleted account (MUL-10296) is refused by the access gate
+// and is emailed nothing, not reported as an error.
+func TestEmailNotifierCanSeeIssueSkipsRefusedAccountStates(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	f.WorkspaceID = f.Workspace(t, "Email account state", "email-account-state-"+uuid.NewString())
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	issue := f.Issue(t, "Account state issue")
+	a := emailNotifierQueries{q: db.New(testPool)}
+	ws := mustParseUUID(t, f.WorkspaceID)
+
+	for _, state := range []auth.AccountState{auth.AccountSuspended, auth.AccountDeleted} {
+		user := f.User(t, "State", "state-"+uuid.NewString()[:8]+"@example.test")
+		f.Member(t, f.WorkspaceID, user, "member")
+		dbfx.SetAccountState(t, user, state)
+		got, err := a.CanSeeIssue(context.Background(), ws, mustParseUUID(t, user), issue)
+		if err != nil || got {
+			t.Errorf("%s account: CanSeeIssue = %v, %v; want false, nil", state, got, err)
+		}
+	}
+}
+
 func mustParseUUID(t *testing.T, s string) pgtype.UUID {
 	t.Helper()
 	id, err := util.ParseUUID(s)

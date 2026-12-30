@@ -1178,6 +1178,22 @@
       "toast_not_configured": "L'intégration GitHub n'est pas configurée sur ce déploiement",
       "toast_save_failed": "Échec de l'enregistrement de l'identité Git"
     },
+    "linked_chats": {
+      "title": "Comptes de messagerie associés",
+      "description": "Les messages que ces comptes envoient à un bot sont exécutés en votre nom.",
+      "empty": "Aucun compte de messagerie associé.",
+      "load_failed": "Impossible de charger les comptes de messagerie associés.",
+      "retry": "Réessayer",
+      "linked_at": "Associé le {{date}}",
+      "unlink": "Dissocier",
+      "unlink_aria": "Dissocier {{name}}",
+      "dialog_title": "Dissocier ce compte de messagerie ?",
+      "dialog_description": "Les messages de {{account}} ne seront plus exécutés en votre nom dans {{workspace}}.",
+      "dialog_slack": "Cela concerne tous les bots Slack de l'espace de travail.",
+      "cancel": "Annuler",
+      "toast_unlinked": "Compte de messagerie dissocié",
+      "toast_failed": "Impossible de dissocier le compte de messagerie"
+    },
     "email_label": "E-mail"
   },
   "notifications": {
@@ -1442,7 +1458,8 @@
       "incomplete_callback": "GitHub a renvoyé une réponse de connexion incomplète. Recommencez depuis Paramètres → Code.",
       "bad_workspace": "L’espace de travail de cette connexion est introuvable. Ouvrez l’espace souhaité et réessayez depuis Paramètres → Code.",
       "verification_failed": "Impossible de vérifier votre accès à l’installation GitHub. Réessayez ; si cela se répète, demandez à votre opérateur Multica de vérifier la configuration de la GitHub App.",
-      "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica."
+      "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica.",
+      "admin_required": "Seul un propriétaire ou un administrateur de l'espace de travail peut connecter GitHub. Demandez-lui de lancer la connexion depuis Paramètres → Code."
     },
     "feature_co_author_bot_description": "En mode Bot géré, ce réglage s'applique uniquement aux dépôts non gérés (non connectés ou Git auto-hébergé). Les dépôts GitHub connectés attribuent indépendamment le déclencheur depuis Paramètres → Profil.",
     "permissions_update_needed": "Mise à jour des permissions requise",
@@ -1459,7 +1476,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Connecter une installation existante",
-    "install_new": "Installer sur un autre compte ou une autre organisation"
+    "install_new": "Installer sur un autre compte ou une autre organisation",
+    "connect_confirm_title": "Connecter le compte GitHub {{login}} à {{workspace}} ?",
+    "connect_choose_title": "Choisissez un compte GitHub pour {{workspace}}",
+    "connect_confirm_description": "Les agents de cet espace de travail pourront alors utiliser les dépôts accessibles à cette installation de la GitHub App.",
+    "connect_confirm_action": "Connecter",
+    "connect_confirming": "Connexion…"
   },
   "vcs": {
     "section_title": "Git auto-hébergé",
@@ -1693,6 +1715,16 @@
     "description_placeholder": "Description (ex. backend Go + frontend Next.js)",
     "add": "Ajouter un dépôt",
     "connect_github": "Connecter GitHub",
+    "choose_from_vcs": "Choisir depuis {{host}}",
+    "vcs_picker_title": "Choisir des dépôts sur {{host}}",
+    "vcs_picker_description": "Les dépôts ajoutés sont visibles par les membres de l’espace de travail. Les environnements d’exécution utilisent leurs propres identifiants Git.",
+    "vcs_load_failed": "Impossible de charger les dépôts. Vérifiez que la connexion dispose d’un accès en lecture.",
+    "vcs_access_denied": "Accès refusé. Vérifiez que le jeton de connexion dispose des autorisations read:user et read:repository.",
+    "vcs_url_mismatch": "{{count}} dépôts ont été ignorés car leurs URL de clonage utilisent un autre hôte, protocole ou port. Vérifiez l’URL de l’instance ou ajoutez les dépôts par URL.",
+    "vcs_url_mismatch_one": "{{count}} dépôt a été ignoré car son URL de clonage utilise un autre hôte, protocole ou port. Vérifiez l’URL de l’instance ou ajoutez le dépôt par URL.",
+    "vcs_url_mismatch_other": "{{count}} dépôts ont été ignorés car leurs URL de clonage utilisent un autre hôte, protocole ou port. Vérifiez l’URL de l’instance ou ajoutez les dépôts par URL.",
+    "vcs_empty": "Aucun dépôt disponible via cette connexion.",
+    "retry": "Réessayer",
     "choose_from_github": "Choisir depuis GitHub",
     "github_browse_not_configured": "Le parcours des dépôts exige GITHUB_APP_ID et GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "Impossible de connecter GitHub. Réessayez.",
@@ -1904,6 +1936,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Démarrez le daemon local pour vérifier le stockage.",
       "error_reveal_failed": "Impossible d'ouvrir ce dossier.",
+      "error_scan_timeout": "L'analyse du stockage a expiré. Essayez d'actualiser à nouveau.",
+      "scanning_progress": "Vérification du stockage local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1998,11 +2032,10 @@
     "expiry_24h": "24 heures",
     "expiry_7d": "7 jours",
     "expiry_30d": "30 jours",
-    "expiry_never": "Jamais",
     "members_label": "Membres",
     "pending_label": "Invitations en attente",
     "share_links_label": "Liens généraux",
-    "share_links_description": "Toute personne disposant du lien peut rejoindre avec le rôle choisi, jusqu'à expiration ou révocation.",
+    "share_links_description": "Toute personne disposant du lien peut rejoindre avec le rôle choisi, jusqu'à ce que le lien expire, que {{max}} personnes l'aient utilisé ou que vous le révoquiez.",
     "search_placeholder": "Rechercher un nom ou un e-mail",
     "no_results": "Aucun membre ne correspond à cette recherche.",
     "no_invitations": "Aucune invitation en attente.",

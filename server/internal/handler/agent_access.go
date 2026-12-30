@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentinvoke"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -50,7 +51,13 @@ import (
 // agent/system principals, but member/team targets fail closed without a
 // matching human.
 func (h *Handler) canInvokeAgent(ctx context.Context, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
-	allowed := h.invokeAgentDecision(ctx, agent, actorType, actorID, originatorUserID, workspaceID)
+	return canInvokeAgentWithQueries(ctx, h.Queries, agent, actorType, actorID, originatorUserID, workspaceID)
+}
+
+// canInvokeAgentWithQueries is canInvokeAgent on q, for a caller that holds a
+// transaction.
+func canInvokeAgentWithQueries(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
+	allowed := agentinvoke.Allowed(ctx, q, agent, actorType, actorID, originatorUserID, workspaceID)
 	if !allowed && actorType != "member" && originatorUserID == "" {
 		// MUL-6490: the wire reason stays the deliberately generic
 		// invocation_not_allowed (dispatch/reason.go — it must not reveal whether a
@@ -71,8 +78,7 @@ func (h *Handler) canInvokeAgent(ctx context.Context, agent db.Agent, actorType,
 	return allowed
 }
 
-// invokeAgentDecision is canInvokeAgent's pure verdict, split out so the gate has
-// exactly one place to observe a denial from.
+// invokeAgentDecision is canInvokeAgent's pure verdict, without the denial log.
 func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
 	return agentinvoke.Allowed(ctx, h.Queries, agent, actorType, actorID, originatorUserID, workspaceID)
 }
@@ -215,22 +221,47 @@ func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget
 // still complete ordinary API work (posting its final comment) without being able
 // to start new work as its human.
 func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorID string) string {
+	return invokeOriginatorWithQueries(r, h.Queries, actorType, actorID)
+}
+
+// invokeOriginatorWithQueries is invokeOriginatorFromRequest on q, for a caller
+// that holds a transaction.
+func invokeOriginatorWithQueries(r *http.Request, q *db.Queries, actorType, actorID string) string {
 	if actorType == "member" {
 		return actorID
 	}
 	if actorType == "agent" {
-		if taskIDHeader := r.Header.Get("X-Task-ID"); taskIDHeader != "" {
-			if taskUUID, err := util.ParseUUID(taskIDHeader); err == nil {
-				if task, err := h.Queries.GetAgentTask(r.Context(), taskUUID); err == nil {
-					if isTerminalTaskStatus(task.Status) {
-						return ""
-					}
-					return uuidToString(task.OriginatorUserID)
-				}
-			}
+		if task, ok := taskFromRequestHeader(r, q); ok {
+			return uuidToString(lentOriginator(task))
 		}
 	}
 	return ""
+}
+
+// lentOriginator is the human a run may still act for: its originator while it
+// is live, nobody once it is terminal.
+func lentOriginator(task db.AgentTaskQueue) pgtype.UUID {
+	if isTerminalTaskStatus(task.Status) {
+		return pgtype.UUID{}
+	}
+	return task.OriginatorUserID
+}
+
+// issueRunActor names who an issue write starts a run for: the member, or the
+// run an agent wrote from. Resolve it once per write and pass it to the decision,
+// the enqueue and the response: the run can end in between, and they must all
+// judge the same human. An agent whose run cannot be read lends nobody.
+func (h *Handler) issueRunActor(r *http.Request, actorType, actorID string) service.RunActor {
+	if actorType != "agent" {
+		return service.RunActor{UserID: memberActorUserID(actorType, actorID)}
+	}
+	run := &service.ActingRun{}
+	if task, ok := taskFromRequestHeader(r, h.Queries); ok {
+		run.TaskID = task.ID
+		run.OriginatorUserID = lentOriginator(task)
+		run.AccountableUserID = task.AccountableUserID
+	}
+	return service.RunActor{Run: run}
 }
 
 // requestRepresentsUser reports whether a request may reach data private to
@@ -305,7 +336,7 @@ func isTerminalTaskStatus(status string) bool {
 // task's own originator (MUL-6951) — a human who already holds those rights —
 // rather than on a same-issue binding standing in for one.
 func (h *Handler) commentSourceTaskID(r *http.Request) pgtype.UUID {
-	task, ok := h.taskFromRequestHeader(r)
+	task, ok := taskFromRequestHeader(r, h.Queries)
 	if !ok {
 		return pgtype.UUID{}
 	}
@@ -315,7 +346,7 @@ func (h *Handler) commentSourceTaskID(r *http.Request) pgtype.UUID {
 // taskFromRequestHeader resolves the agent's currently-executing task from the
 // X-Task-ID header (set by the CLI on every request). Returns ok=false when the
 // header is absent, malformed, or names no existing task.
-func (h *Handler) taskFromRequestHeader(r *http.Request) (db.AgentTaskQueue, bool) {
+func taskFromRequestHeader(r *http.Request, q *db.Queries) (db.AgentTaskQueue, bool) {
 	taskIDHeader := r.Header.Get("X-Task-ID")
 	if taskIDHeader == "" {
 		return db.AgentTaskQueue{}, false
@@ -324,7 +355,7 @@ func (h *Handler) taskFromRequestHeader(r *http.Request) (db.AgentTaskQueue, boo
 	if err != nil {
 		return db.AgentTaskQueue{}, false
 	}
-	task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
+	task, err := q.GetAgentTask(r.Context(), taskUUID)
 	if err != nil {
 		return db.AgentTaskQueue{}, false
 	}

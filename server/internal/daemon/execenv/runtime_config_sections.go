@@ -1,8 +1,10 @@
 package execenv
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -85,7 +87,7 @@ func multicaGHCommand() string {
 func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	if provider == "antigravity" {
-		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
+		b.WriteString("Multica marks the task terminal when the `agy` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else if provider == "claude" {
 		// When Claude Code reports session state, the Claude backend holds a
 		// run open until the non-ambient background tasks it tracks have ended
@@ -214,7 +216,7 @@ func BuildProjectChatMemberLanguageBlock(locale string) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Member UI Language\n\n")
-	fmt.Fprintf(&b, "This member's UI language is %s. Use it as the fallback language for this private project chat when there is no prior conversation language basis yet; otherwise honor this member's explicit reply-language instruction (and its scope) or follow their current conversation language.\n\n", label)
+	fmt.Fprintf(&b, "This member's UI language is %s. It is only the fallback in the **Language** rules of the Project Lead Agent Contract.\n\n", label)
 	return b.String()
 }
 
@@ -244,6 +246,18 @@ const (
 	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
 )
 
+// attributionAt matches every "@", capturing the ones GitHub never reads as a
+// mention: before a domain, whatever precedes it (dev-@example.org), or right
+// after a letter or digit.
+var attributionAt = regexp.MustCompile(`(@[0-9A-Za-z-]+\.[0-9A-Za-z]|[0-9A-Za-z]@)|@`)
+
+// prAttributionName makes an agent, login, display name or autopilot title safe
+// for the PR attribution line: a GitHub mention subscribes that account to the PR and
+// emails it on every later push and comment (MUL-12275).
+func prAttributionName(name string) string {
+	return strings.TrimSpace(attributionAt.ReplaceAllString(sanitizeNameForBriefMarkdown(name), "$1"))
+}
+
 // BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
 // with default GitHub CLI guidance (no managed relay entrypoint).
 func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
@@ -266,20 +280,18 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	b.WriteString("## Managed Git Identity\n\n")
 	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
-	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
-		// No "@": a GitHub mention subscribes the requester to the PR and emails
-		// them on every later push and comment (MUL-12275).
-		parts = append(parts, fmt.Sprintf("Requested by: %s", strings.TrimPrefix(login, "@")))
-	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+	parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
+	if login := prAttributionName(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", login))
+	} else if name := prAttributionName(initiatorName); name != "" {
 		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
-	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+	} else if title := prAttributionName(autopilotTitle); title != "" {
 		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
 	}
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
@@ -601,7 +613,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString(askQuestionCommandLine)
 	}
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n")
-	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy (never run raw `lark-cli` from `PATH`; use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`).\n\n")
+	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy. When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly (check `multica app list` if unsure); when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`. Use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`.\n\n")
 	// Squad maintenance is squad-leader surface: an agent that leads no squad
 	// has no squad to change roles in, so this shipped to every run as dead
 	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
@@ -785,6 +797,37 @@ func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString(commentReceiptRule)
 }
 
+// repositoryBriefLine renders one repository as a brief list item, and reports
+// whether it starts from a pinned ref and whether it lists sparse paths.
+func repositoryBriefLine(repo RepoContextForEnv) (line string, pinned, sparse bool) {
+	line = "- " + repo.URL
+	if repo.Description != "" {
+		line += " — " + repo.Description
+	}
+	// The ref is already applied by the daemon on checkout. It is printed
+	// here so the agent knows which line of work it is on without running
+	// `git branch` first, and — more importantly — so it can target the
+	// same branch when it delivers. Without this the repo reads as if it
+	// were on the default branch.
+	if ref := strings.TrimSpace(repo.Ref); ref != "" {
+		pinned = true
+		line += fmt.Sprintf(" (starts from `%s`)", ref)
+	}
+	if len(repo.SparsePaths) > 0 {
+		quoted := make([]string, 0, len(repo.SparsePaths))
+		for _, p := range repo.SparsePaths {
+			if p = strings.TrimSpace(p); p != "" {
+				quoted = append(quoted, "`"+p+"`")
+			}
+		}
+		if len(quoted) > 0 {
+			sparse = true
+			line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+		}
+	}
+	return line, pinned, sparse
+}
+
 // writeRepositories emits the Repositories section when at least one repo
 // is configured. The closing paragraph from the legacy version is dropped
 // (it re-stated the opening); intro is tightened into one line.
@@ -797,31 +840,9 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	pinned := false
 	hasSparse := false
 	for _, repo := range ctx.Repos {
-		line := "- " + repo.URL
-		if repo.Description != "" {
-			line += " — " + repo.Description
-		}
-		// The ref is already applied by the daemon on checkout. It is printed
-		// here so the agent knows which line of work it is on without running
-		// `git branch` first, and — more importantly — so it can target the
-		// same branch when it delivers. Without this the repo reads as if it
-		// were on the default branch.
-		if ref := strings.TrimSpace(repo.Ref); ref != "" {
-			pinned = true
-			line += fmt.Sprintf(" (starts from `%s`)", ref)
-		}
-		if len(repo.SparsePaths) > 0 {
-			quoted := make([]string, 0, len(repo.SparsePaths))
-			for _, p := range repo.SparsePaths {
-				if p = strings.TrimSpace(p); p != "" {
-					quoted = append(quoted, "`"+p+"`")
-				}
-			}
-			if len(quoted) > 0 {
-				hasSparse = true
-				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
-			}
-		}
+		line, repoPinned, repoSparse := repositoryBriefLine(repo)
+		pinned = pinned || repoPinned
+		hasSparse = hasSparse || repoSparse
 		b.WriteString(line + "\n")
 	}
 	if hasSparse {
@@ -985,7 +1006,7 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- Delegate heavy work (writing/refactoring code, running test suites, deep multi-step investigations) by creating Issues inside this Project (`--project <project_id>`) assigned to the right specialist agent rather than doing heavy implementation inline in chat.\n")
 		b.WriteString("- This chat is private to one member, and other members may have their own Lead Agent in the same project. Issues and the Overview are shared: list the project's issues (`multica issue list --project <project-id>`) before creating any, and build on what is already there instead of duplicating it. Do not copy this conversation into shared issues or the Overview beyond what the work needs.\n")
 		b.WriteString("- Treat conversation rolling summaries as working notes, not authoritative decisions. When a summary conflicts with explicit records (Project Overview, issues, or recent turns), or when a high-impact action (merge, deploy, permission/access change, or scope override) is supported only by a summary, verify the latest effective authorization within your visible scope (`multica chat search \"<keywords>\"`, `multica chat history --around <message_id>`, and the relevant project or issue records) to confirm who authorized it, the exact target, the exact action, and any conditions or timeframe. Authorizations do not carry over across members, issues, or actions (for example, one member approving merge for one issue never authorizes another member, another issue, or deployment). If verification cannot confirm it or a conflict remains unresolved, pause only the disputed action and continue uncontested work; when clear, applicable authorization is already verified, act without re-asking.\n")
-		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, private chat attachments/links, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs.\n")
+		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, links, attachment IDs, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs. Put an attachment from this chat on an issue only when this member asks for it, as a downloaded copy with `--attachment <path>`.\n")
 		b.WriteString("- Whenever you create or reference project issues, include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links so the UI renders live status cards.\n")
 		b.WriteString("- Child issue status changes do NOT automatically interrupt this chat. When you dispatch 1 or a batch of issues whose outcomes you want to review or synthesize, create a native conditional Chat Wakeup BEFORE replying:\n")
 		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
@@ -1254,9 +1275,10 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 	return "", false
 }
 
-// writeSkills keeps native discovery's names-only index, except for TRAE:
-// its task-local skills need descriptions and file-loading instructions when
-// the runtime does not discover them.
+// writeSkills keeps native discovery's names-only index plus the directory the
+// skills are installed in, except for TRAE: its task-local skills need
+// descriptions and file-loading instructions when the runtime does not
+// discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
@@ -1272,6 +1294,14 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
+	// Instructions may name a skill's script without loading the skill, and a
+	// bare name then sends the agent searching the whole filesystem (#13103).
+	// The path stays relative so the brief is identical in every work directory
+	// (MUL-5377). Runtimes that load skills from a private per-task home report
+	// another delivery location and get no hint.
+	if dir := filepath.ToSlash(skillsDirPath("", provider)); dir == SkillDeliveryLocation("", provider) {
+		fmt.Fprintf(b, "Skill files, including scripts, are under `%s/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n", dir)
+	}
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	// One recall hint for the platform skill, because it is the only listed
 	// skill whose trigger is "the platform itself" rather than a task the
@@ -1576,6 +1606,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		start, kind = b.Len(), next
 	}
 	taskKind := classifyTask(ctx)
+	if ctx.MinimalBrief && taskKind == kindIssue {
+		return buildMinimalBriefSegments(ctx)
+	}
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so

@@ -123,10 +123,10 @@ describe("deduplicateInboxItems", () => {
     expect(merged[0]?.details).toEqual({});
   });
 
-  it("opens an unread failed run at the run", () => {
+  it.each(["task_failed", "run_verification_required"] as const)("opens an unread %s at its run", (type) => {
     const merged = deduplicateInboxItems([
       item({ id: "read-comment", read: true, created_at: "2026-06-15T08:00:00Z", details: { comment_id: "comment-1" } }),
-      item({ id: "failed", type: "task_failed", created_at: "2026-06-15T08:02:00Z", details: { task_id: "task-1" } }),
+      item({ id: "run", type, created_at: "2026-06-15T08:02:00Z", details: { task_id: "task-1" } }),
     ]);
 
     expect(merged[0]?.details).toEqual({ task_id: "task-1", comment_id: "task-1" });

@@ -190,8 +190,8 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	tokenString, err := h.issueJWT(user, auth.SessionClientCLICode)
 	if err != nil {
 		switch {
-		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		case errors.Is(err, auth.ErrAccountSuspended):
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 		case errors.Is(err, auth.ErrAccountDeleted):
 			writeError(w, http.StatusBadRequest, invalidCLILoginCodeMessage)
 		default:

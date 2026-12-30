@@ -11,7 +11,7 @@ import {
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import { Archive, ArchiveRestore, MessageCircleQuestion } from "@multica/ui/icons";
+import { MessageCircleQuestion } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import type { InboxView } from "./inbox-view";
 import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
@@ -19,7 +19,7 @@ import {
   getInboxDisplayTitle,
   inboxIssueRef,
   inboxItemIssueHref,
-  isQuotaNotice,
+  isTitledByType,
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -40,7 +40,6 @@ export function InboxListItem({
   settled = false,
   openQuestions = 0,
   onClick,
-  onAction,
 }: {
   item: InboxItem;
   compact?: boolean;
@@ -53,9 +52,6 @@ export function InboxListItem({
   /** Questions still open on the issue that this notification does not show. */
   openQuestions?: number;
   onClick: () => void;
-  // Archive in the main list, unarchive in the archived one — the row action is
-  // always the reversal of the current view, so the two lists share this row.
-  onAction: () => void;
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
@@ -80,7 +76,7 @@ export function InboxListItem({
       : null;
   const menuOptions = { settled, issueHref: issueHref ?? undefined };
   const intentNavigate = useIntentNavigate();
-  const displayTitle = isQuotaNotice(item.type)
+  const displayTitle = isTitledByType(item)
     ? typeLabels[item.type]
     : getInboxDisplayTitle(item);
   const isArchivedView = view === "archived";
@@ -89,10 +85,6 @@ export function InboxListItem({
   // the user cannot clear from this view. Suppress the affordance here only,
   // and on rows kept in place after leaving the list.
   const showUnread = item.read !== true && !isArchivedView && !kept;
-  const ActionIcon = isArchivedView ? ArchiveRestore : Archive;
-  const actionLabel = isArchivedView
-    ? t(($) => $.list.unarchive_tooltip)
-    : t(($) => $.list.archive_tooltip);
   const actorType = item.actor_type ?? item.recipient_type;
   // The glyph is per CATEGORY, so it alone cannot tell "In Review" from a
   // custom "Human Review" — moving between two statuses of the same category
@@ -196,31 +188,7 @@ export function InboxListItem({
             ) : title}
           </div>
           {(!settled || (Boolean(issueHref) && Boolean(openContextMenu))) && (
-            <div className={`flex shrink-0 items-center gap-1 ${compact ? "order-last [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0" : ""}`}>
-              {/* Pointer-only affordance: revealed on hover, and on keyboard
-                  focus anywhere in the row so it is reachable by Tab. Touch has
-                  neither, so it stays hidden on a pointer that cannot hover and
-                  the compact menu below carries the same action. */}
-              {!settled && (
-                <DeferredTooltip
-                  content={actionLabel}
-                  trigger={
-                    <button
-                      type="button"
-                      aria-label={actionLabel}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAction();
-                      }}
-                      className={`hidden rounded-xs p-0.5 text-muted-foreground outline-none ${
-                        compact ? "" : "transition-opacity duration-100 motion-reduce:transition-none "
-                      }hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100`}
-                    >
-                      <ActionIcon className="h-3.5 w-3.5" />
-                    </button>
-                  }
-                />
-              )}
+            <div className={`flex shrink-0 items-center gap-1 ${compact ? "order-last" : ""}`}>
               <InboxRowMenu item={item} view={view} {...menuOptions} />
             </div>
           )}
@@ -283,11 +251,7 @@ export function InboxListItem({
           )}
           <InboxRowTime
             createdAt={item.created_at}
-            className={
-              compact && !settled
-                ? "min-w-5 [@media(hover:hover)]:group-hover:invisible [@media(hover:hover)]:group-focus-within:invisible"
-                : undefined
-            }
+            className={compact ? "min-w-5" : undefined}
           />
         </div>
       </div>

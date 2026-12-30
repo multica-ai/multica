@@ -115,6 +115,9 @@ func TestMain(m *testing.M) {
 	defaultLarkCLIInstaller.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	defaultLarkCLIInstaller.probeBinary = func(context.Context, string) (string, error) { return "", exec.ErrNotFound }
 
+	// Discovery must not extend the test process's PATH with the host's own.
+	persistedPath = func() (string, error) { return "", nil }
+
 	code := m.Run()
 	_ = os.RemoveAll(scratchHome)
 	os.Exit(code)

@@ -80,6 +80,8 @@ O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma
 
 ![Registro de execução: linha do tempo de status, resumo do agente e chamadas individuais de ferramentas](/images/docs/task-transcript.webp)
 
+Quando o Antigravity inicia um subagente, a execução principal registra a delegação como uma chamada de ferramenta.
+
 <Callout type="warning">
 Alterar o responsável ou o status de uma tarefa não interrompe uma execução que já começou; para interrompê-la, pare-a no registro de execução. Excluir uma tarefa cancela suas execuções ativas.
 </Callout>
@@ -108,16 +110,26 @@ Os motivos de falha exibidos no registro de execução e em [Análises](/analyti
 | Motivo | Significado | O que fazer |
 | --- | --- | --- |
 | `runtime_offline` | O runtime ficou offline durante a execução | Restaure o runtime e tente novamente; consulte [Daemon e runtimes](/daemon-runtimes) |
+| `runtime_reconnect_timeout` | Uma nova tentativa automática aguardava o retorno do runtime offline, e o prazo de tolerância de reconexão acabou | Coloque o runtime online novamente e tente de novo |
 | `queued_expired` | O runtime ficou sem enviar heartbeat além do prazo de tolerância de reconexão e a execução também ficou na fila por esse mesmo tempo | Confirme que o runtime está online e tente novamente |
 | `runtime_recovery` | O daemon recuperou uma execução interrompida após reiniciar | Tente novamente diretamente |
+| `runtime_access_denied` | O proprietário do agente não tem permissão para usar o runtime privado ao qual o agente está vinculado | Peça ao proprietário do runtime para [compartilhá-lo](/daemon-runtimes#private-and-public-runtimes) com o proprietário do agente, ou vincule o agente a um runtime que o proprietário possa usar |
+| `runtime_access_revoked` | O proprietário do runtime deixou de compartilhá-lo com o proprietário do agente, e a execução foi cancelada | Vincule o agente a um runtime que o proprietário possa usar e tente novamente |
+| `project_access_revoked` | A pessoa para quem a execução trabalha, ou o proprietário do agente, perdeu o acesso ao [projeto privado](/projects#private-projects) antes do início, e a execução foi cancelada | Peça a quem gerencia o acesso ao projeto para adicioná-la de volta e tente novamente |
+| `skill_bundle_unavailable` | O daemon não conseguiu baixar as skills do agente, e a ferramenta não chegou a iniciar | Há nova tentativa automática; se persistir, verifique a conexão e o proxy entre essa máquina e o servidor Multica |
+| `runtime_cli_timeout` | A CLI local do OpenClaw não respondeu a tempo durante a preparação da execução | Confirme que `openclaw` responde nessa máquina ou aumente `MULTICA_OPENCLAW_CLI_TIMEOUT` (padrão `30s`) para o daemon e tente novamente |
 | `environment_prepare_failed` | O daemon não conseguiu preparar o ambiente de execução para esta rodada — seu diretório de trabalho ou a configuração local do runtime gravada nele | Leia o erro bruto para identificar qual etapa falhou e verifique a máquina: espaço em disco, permissões, diretório ainda em uso ou configuração local da ferramenta de código com IA |
 | `local_directory_missing` | A pasta local vinculada ao projeto não existe mais no computador que executa o agente — foi excluída ou movida depois de vinculada | Restaure a pasta no mesmo caminho e tente novamente. Para usar um novo local, remova a pasta antiga em **Recursos** (menu **⋯** → **Remover**) e vincule a nova pelo Desktop naquele computador — navegadores não conseguem selecionar pastas; consulte [Recursos do projeto](/project-resources) |
+| `local_directory_error` | A pasta local do projeto existe, mas não pode ser usada, ou as alterações de uma execução paralela não puderam ser salvas na branch dela | Leia o erro bruto e corrija o caminho ou as permissões da pasta, ou resolva o problema de Git indicado |
 | `cancelled` | Interrompida manualmente ou cancelada junto com um arquivamento ou exclusão | Nada a fazer |
 | `timeout` | Excedeu o limite de tempo de execução configurado no daemon | Reduza o escopo da tarefa ou ajuste `agent_timeout` no daemon |
 | `iteration_limit` | Atingiu o limite de iterações de uma execução | Reduza o escopo da tarefa |
 | `agent_blocked` | O agente informou que não consegue prosseguir | Forneça o que foi pedido no comentário dele |
 | `api_invalid_request` | A API do modelo recusou esta conversa: a solicitação foi rejeitada como inválida (por exemplo, uma imagem ilegível) ou o modelo se recusou a responder | A próxima execução inicia automaticamente uma nova sessão. Se a mesma solicitação continuar sendo recusada, reformule-a ou troque de modelo |
 | `codex_semantic_inactivity` | O Codex ficou tempo demais sem produzir saída útil e foi considerado travado | Tente novamente ou ajuste o tempo limite de inatividade do Codex |
+| `cleanup_unconfirmed` | O encerramento dos processos desta execução ainda não foi confirmado | Procure processos restantes nessa máquina e tente novamente de forma manual. As próximas execuções do mesmo agente nesse runtime ficam em espera ou bloqueadas até que o encerramento seja confirmado ou uma nova tentativa manual seja bem-sucedida |
+| `cleanup_blocked` | A execução não começou porque o encerramento dos processos de uma execução anterior do mesmo agente nesse runtime ainda não foi confirmado. A execução anterior pode ter falhado ou sido cancelada | Procure processos restantes e tente novamente de forma manual. As execuções automáticas só voltam a funcionar quando essa tentativa for bem-sucedida ou o encerramento for confirmado; uma tentativa que falha não remove o bloqueio |
+| `invalid_task_identity` | A execução deixou de corresponder ao agente ou à pessoa para quem trabalha, por exemplo porque o agente mudou de runtime antes do início, um despertar perdeu a autorização ou uma conta foi desativada | Leia o erro bruto. Se o agente mudou de runtime, tente novamente; caso contrário, restaure primeiro o acesso indicado |
 
 </Tab>
 <Tab value="Lado da ferramenta (agent_error.*)" id="agent-error-reasons">
@@ -203,6 +215,8 @@ Os valores abaixo são os padrões do servidor.
 Em caso de desconexão confirmada do Trae CLI do tipo `llm response empty stream`, a nova tentativa automática também exige que o daemon verifique que nenhuma chamada de ferramenta começou no turno. Se alguma ferramenta tiver sido iniciada ou se o histórico de execução estiver indisponível, confira o registro de execução antes de tentar novamente manualmente.
 
 Um erro `NOT_FOUND (code 404)` do provedor Antigravity só é tratado como interrupção de rede da ferramenta se uma chamada de ferramenta já tiver terminado no mesmo turno. Se o 404 ocorrer antes disso, geralmente indica um modelo incorreto ou falta de acesso. Nesse caso, a execução não é repetida automaticamente.
+
+Um erro `workspace routing discovery timed out` do Codex só é tratado como interrupção de rede da ferramenta se nenhuma chamada de ferramenta tiver começado no turno. Se alguma tiver começado, a execução não é repetida automaticamente; confira o registro de execução antes de tentar novamente manualmente.
 
 A nova tentativa automática cobre apenas as falhas transitórias abaixo e se aplica somente a execuções vinculadas a uma tarefa ou a um chat (excluindo o modo **apenas executar** de Automação):
 

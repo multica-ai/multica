@@ -31,3 +31,22 @@ func IsHelpCommand(body string) bool {
 	_, ok := parseLeadingCommand(body, "/help")
 	return ok
 }
+
+// VerificationNoticeEnglish and VerificationNoticeChinese answer
+// OutcomeNeedsVerification. The link asks for a sign-in, so it is safe in a
+// group.
+func VerificationNoticeEnglish(res Result) string {
+	text := "🔒 This needs your two-step verification before it can run. Verify in Multica"
+	if res.VerifyURL == "" {
+		return text + "."
+	}
+	return text + ":\n" + res.VerifyURL
+}
+
+func VerificationNoticeChinese(res Result) string {
+	text := "🔒 需要你完成两步验证后才会运行，请在 Multica 中验证"
+	if res.VerifyURL == "" {
+		return text + "。"
+	}
+	return text + "：\n" + res.VerifyURL
+}

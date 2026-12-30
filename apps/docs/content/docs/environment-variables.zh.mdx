@@ -62,7 +62,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（从 `JWT_SECRET` 派生） | 可选的专用密钥，用于计算邮箱验证码的 HMAC-SHA256 摘要；未设置时通过 HKDF-SHA256 从 `JWT_SECRET` 派生域隔离的 32 字节密钥 |
 | `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（不提供身份验证器应用） | base64 编码的 32 字节密钥（`openssl rand -base64 32`），用于加密[两步验证](/two-step-verification#self-hosting)中身份验证器应用的密钥。所有副本使用同一把密钥；缺少它时，所有人都无法用身份验证器应用登录 |
 | `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` 的主机名 | 通行密钥绑定的域名。设为父域名后，多个子域名可以共用通行密钥。修改后，所有已有的通行密钥都会失效 |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文存储） | 开启智能体 `custom_env`、`custom_args`、`mcp_config`、工作区 MCP 服务配置及单次运行 MCP 覆盖配置的 AES-256-GCM 静态加密，并固定用于解包 `data_encryption_key` 表数据密钥的 AWS KMS 密钥 ARN。未设置时保持明文存储并在启动时记录告警（若表中已有密钥或已存在密文则拒绝启动） |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文存储） | 开启智能体 `custom_env`、`custom_args`、`mcp_config`、工作区 MCP 服务配置、单次运行 MCP 覆盖配置及通用邀请链接的邀请码的 AES-256-GCM 静态加密，并固定用于解包 `data_encryption_key` 表数据密钥的 AWS KMS 密钥 ARN。未设置时保持明文存储并在启动时记录告警（若表中已有密钥或已存在密文则拒绝启动） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 轮询 `data_encryption_key` 表以加载新增密钥的 Go 时长（最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可读取密文，用于回滚时的写入模式 |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | 设为 `true` 可关闭 Linux 启动进程加固（禁用 core dump 并将进程标记为不可转储）；仅限调试使用 |
@@ -80,6 +80,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允许的浏览器 origin，逗号分隔；同时用于 HTTP CORS 和 WebSocket origin 校验。设置后会替换 `FRONTEND_ORIGIN`，需要把前端地址一起写进去 |
 | `COOKIE_DOMAIN` | 空 | 前后端不同 host 且浏览器直接访问 API 域时必须设置；单域部署保持为空 |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自托管局域网部署可设为 `true`，在回环地址（`localhost`、`127.0.0.1`、`[::1]`）之外额外允许严格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作为浏览器 CLI 登录回调主机。Web 应用运行时从 `/api/config` 读取，修改后重启后端即可，无需重建前端 |
+| `WEB_PUSH_PRIVATE_KEY` | 空（关闭） | 可选的未填充 base64url 编码 P-256 EC 私钥（仅限 API），用于在关闭页面后通过 Web Push 推送浏览器通知；服务端会自动推导公钥。同一部署的每个 API 副本使用相同密钥，不同独立部署请各自生成。详见[浏览器通知](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) |
+| `WEB_PUSH_CONTACT` | 空（关闭） | 与 `WEB_PUSH_PRIVATE_KEY` 配套的受监控管理员邮箱（纯邮箱地址，不要带 `mailto:` 前缀）。两项都有效时才启用浏览器推送，否则仅保留在线提醒 |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` 会由无需认证的 `/api/config` 接口返回，客户端可以读取。请将它视为公开配置，切勿填入凭据、令牌或其他密钥。
@@ -334,12 +336,19 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 检查更新的间隔 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二进制被带外替换（`brew upgrade`、重新下载、本地构建）后重启到新二进制。与 `MULTICA_DAEMON_AUTO_UPDATE` 相互独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 执行工作目录的根目录 |
+| `MULTICA_ENV_PUBLIC_HOST` | `localhost` | 这台电脑上任务环境的链接使用的主机名或 IP 地址，不带协议和端口。能访问它的人不用登录就能打开，见[从其他机器打开环境](/environments#public-host) |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 仅适用于 Linux/macOS。每次运行的私有临时目录的父目录；必须是现有、可写的绝对路径，无效值会使运行启动失败，不会回退到 `/tmp`。请选择较短的路径——子工具可能会在其中绑定 AF_UNIX socket；Linux 的 `sun_path` 上限为 108 字节，macOS 为 104 字节 |
 | `MULTICA_CA_BUNDLE` | 空 | CLI 和守护进程连接 API 时额外信任的证书颁发机构（CA）PEM 文件，在系统证书库之外追加；适用于会拦截 TLS 的代理环境。Windows 和 macOS 上还会信任 `SSL_CERT_FILE` 指向的 CA 文件。守护进程会把这个变量传进运行。见[故障排查](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
 守护进程注入智能体 task 的内部上下文见 [Task 运行时环境](/daemon-runtimes#task-运行时环境)。`MULTICA_REPO_CHECKOUT_MODE` 也属于这类变量：守护进程只在 Linux 和 Windows 的 Codex 运行中把它设为 `isolated`，不需要也无法手动配置。守护进程自身环境里的 `MULTICA_*` 变量不会传进运行，`MULTICA_CA_BUNDLE` 除外。
 
 优先级为命令行 flag → 环境变量 → `~/.multica/config.json` → 内置默认。watchdog 的行为见[守护进程与运行时](/daemon-runtimes)。
+
+在 Linux 和 macOS 上取消 Pi 或 omp 运行时，运行时有 2 秒停止自己的工具，之后会被强制终止；整个清理最多 10 秒。守护进程也会跟踪观察到的子孙进程，包括脱离主进程的工具；身份校验需要 Linux pidfd（内核 5.3 及以上）或受支持的 macOS 内核接口。Windows 沿用 Job Object 清理。最终检查失败或仍有进程存活时，运行记录为 `cleanup_unconfirmed`。正常完成的运行，其后台服务按[运行启动的进程](/daemon-runtimes#run-processes)的规则停止。Pi 或 omp 报告运行结束后，进程有 30 秒退出，超时按同样方式清理；除非清理无法确认，运行保留已报告的结果。
+
+清理未确认时，同一智能体在该运行时上的自动重试和后续启动会被拦住。如果守护进程清楚哪些进程还在，或者 Pi 在守护进程停止等待后才报告清理结果，守护进程会继续检查最多 30 分钟，确认全部退出后解除限制；失败的那次运行仍是失败。检查期间，后续自动运行留在队列里，不占并发，也不会失败；手动重跑仍可立即开始，成功完成后也会解除限制。如果始终无法确认退出，请检查残留的后台进程，再手动重跑；那次运行成功完成后，限制解除。
+
+子孙进程的发现是尽力而为：在两次观察之间 fork 并更换父进程的进程可能漏掉。它不等同于 Linux cgroup 这类操作系统级隔离。
 
 ### 清理与保留 [#gc]
 

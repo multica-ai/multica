@@ -195,6 +195,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "profile",
+        anchor: "linked-chat-accounts",
+        title: tr(($) => $.account.linked_chats.title),
+        description: tr(($) => $.account.linked_chats.description),
+      },
+      {
+        tab: "profile",
         anchor: "delete-account",
         title: tr(($) => $.account.delete.title),
         description: tr(($) => $.account.delete.description),

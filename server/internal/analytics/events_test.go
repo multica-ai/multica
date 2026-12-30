@@ -65,10 +65,15 @@ func TestCommercializationEventsShapeAndPostHogEligibility(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{EventTrialStarted, EventCheckoutStarted, EventCheckoutCompleted} {
+	for _, name := range []string{EventSignup, EventTrialStarted, EventCheckoutStarted, EventCheckoutCompleted} {
 		if IsMetricsOnly(name) {
 			t.Fatalf("%s must ship to PostHog, not be metrics-only", name)
 		}
+	}
+
+	signup := Signup("user-42", "alice@example.com", `{"utm_source":"github"}`)
+	if signup.Name != EventSignup || signup.DistinctID != "user-42" || signup.Properties["$insert_id"] != "signup:user-42" {
+		t.Fatalf("unexpected signup event: %+v", signup)
 	}
 
 	trial := TrialStarted("user-1", "ws-1", "business", "existing_workspace", "web", "launch_offer", 3)

@@ -640,6 +640,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// Assigned after construction: the Handler that dispatches is itself built
 	// from this TaskService.
 	taskSvc.CommentTriggers = h
+	taskSvc.PublishCommentReceipts = h.publishCommentSupplementUpdate
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.
@@ -981,6 +982,8 @@ func requestUserID(r *http.Request) string {
 // unit tests, which set the headers directly.
 //
 // Returns ("agent", agentID) on success, ("member", userID) otherwise.
+//
+//txconn:ignore only in-process callers and unit tests reach the queries; Auth strips both headers or has already resolved them
 func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (actorType, actorID string) {
 	if r.Header.Get("X-Actor-Source") == "task_token" {
 		// Server-set header — the auth middleware stripped whatever the
@@ -1064,6 +1067,8 @@ func workspaceIDFromURL(r *http.Request, param string) string {
 
 // workspaceMember returns the member from middleware context, or falls back to a DB
 // lookup when the handler is called directly (e.g. in tests).
+//
+//txconn:ignore the routes that call this inside a transaction all run RequireWorkspaceMember
 func (h *Handler) workspaceMember(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	if m, ok := ctxMember(r.Context()); ok {
 		return m, true

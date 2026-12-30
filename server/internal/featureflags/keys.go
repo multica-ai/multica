@@ -54,6 +54,19 @@ const (
 	// automation, and tour rollout (MUL-12443). Off by default; FF_NEW_PROJECT
 	// overrides globally.
 	NewProject = "new_project"
+	// TwoFactorRuns lets a machine's owner ask for two-step verification before
+	// agents run on it (MUL-12583). Off by default; FF_TWO_FACTOR_RUNS=true
+	// turns it on. Turning it off stops holding new runs; runs already held
+	// stay held until they are released, cancelled or a day old.
+	TwoFactorRuns = "two_factor_runs"
+	// MinimalRuntimeBrief lets an agent opt into the minimal runtime brief for
+	// its issue runs (MUL-12567): the "Minimal runtime brief" switch in agent
+	// settings and the `runtime_brief` key of runtime_config it saves. Off by
+	// default; FF_MINIMAL_RUNTIME_BRIEF=true turns it on. It is a GLOBAL
+	// switch. While it is off the switch is hidden and a claim leaves the key
+	// out, so every run gets the full brief whatever an agent has saved; the
+	// saved choice is kept and applies again once the flag is on.
+	MinimalRuntimeBrief = "minimal_runtime_brief"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -83,6 +96,7 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	MinimalRuntimeBrief,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -115,6 +129,14 @@ func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 
 func NewProjectEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, NewProject, false)
+}
+
+func TwoFactorRunsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, TwoFactorRuns, false)
+}
+
+func MinimalRuntimeBriefEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, MinimalRuntimeBrief, false)
 }
 
 // ProjectWorkbenchEnabled reports whether the workspace has the new Projects

@@ -1168,6 +1168,22 @@
       "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
       "toast_save_failed": "Git 신원 저장에 실패했습니다"
     },
+    "linked_chats": {
+      "title": "연결된 채팅 계정",
+      "description": "이 계정이 봇에게 보내는 메시지는 내 이름으로 실행됩니다.",
+      "empty": "연결된 채팅 계정이 없습니다.",
+      "load_failed": "연결된 채팅 계정을 불러오지 못했습니다.",
+      "retry": "다시 시도",
+      "linked_at": "{{date}} 연결됨",
+      "unlink": "연결 해제",
+      "unlink_aria": "{{name}} 연결 해제",
+      "dialog_title": "이 채팅 계정의 연결을 해제할까요?",
+      "dialog_description": "{{account}} 계정의 메시지가 더 이상 {{workspace}}에서 내 이름으로 실행되지 않습니다.",
+      "dialog_slack": "워크스페이스의 모든 Slack 봇에 적용됩니다.",
+      "cancel": "취소",
+      "toast_unlinked": "채팅 계정 연결을 해제했습니다",
+      "toast_failed": "채팅 계정 연결을 해제하지 못했습니다"
+    },
     "email_label": "이메일"
   },
   "notifications": {
@@ -1432,7 +1448,8 @@
       "incomplete_callback": "GitHub 연결 응답이 불완전합니다. 설정 → 코드에서 다시 연결하세요.",
       "bad_workspace": "연결할 워크스페이스를 찾을 수 없습니다. 대상 워크스페이스를 열고 설정 → 코드에서 다시 시도하세요.",
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
-      "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
+      "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요.",
+      "admin_required": "워크스페이스 소유자나 관리자만 GitHub를 연결할 수 있습니다. 설정 → 코드에서 연결해 달라고 요청하세요."
     },
     "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다.",
     "permissions_update_needed": "권한 업데이트 필요",
@@ -1449,7 +1466,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "기존 설치 연결",
-    "install_new": "다른 계정 또는 조직에 설치"
+    "install_new": "다른 계정 또는 조직에 설치",
+    "connect_confirm_title": "GitHub 계정 {{login}}을(를) {{workspace}}에 연결할까요?",
+    "connect_choose_title": "{{workspace}}에 연결할 GitHub 계정 선택",
+    "connect_confirm_description": "연결하면 이 워크스페이스의 에이전트가 이 GitHub App 설치에서 접근할 수 있는 저장소를 사용할 수 있습니다.",
+    "connect_confirm_action": "연결",
+    "connect_confirming": "연결 중..."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",
@@ -1518,6 +1540,15 @@
     "description_placeholder": "설명(예: Go 백엔드 + Next.js 프런트엔드)",
     "add": "저장소 추가",
     "connect_github": "GitHub 연결",
+    "choose_from_vcs": "{{host}}에서 선택",
+    "vcs_picker_title": "{{host}}에서 저장소 선택",
+    "vcs_picker_description": "추가한 저장소는 워크스페이스 멤버에게 표시됩니다. 런타임은 자체 Git 자격 증명을 사용합니다.",
+    "vcs_load_failed": "저장소를 불러올 수 없습니다. 연결에 읽기 권한이 있는지 확인하세요.",
+    "vcs_access_denied": "접근이 거부되었습니다. 연결 토큰에 read:user 및 read:repository 권한이 모두 있는지 확인하세요.",
+    "vcs_url_mismatch": "복제 URL의 호스트, 프로토콜 또는 포트가 달라 저장소 {{count}}개를 건너뛰었습니다. 인스턴스 URL을 확인하거나 URL로 저장소를 추가하세요.",
+    "vcs_url_mismatch_other": "복제 URL의 호스트, 프로토콜 또는 포트가 달라 저장소 {{count}}개를 건너뛰었습니다. 인스턴스 URL을 확인하거나 URL로 저장소를 추가하세요.",
+    "vcs_empty": "이 연결에서 사용할 수 있는 저장소가 없습니다.",
+    "retry": "다시 시도",
     "choose_from_github": "GitHub에서 선택",
     "github_browse_not_configured": "저장소를 탐색하려면 GITHUB_APP_ID와 GITHUB_APP_PRIVATE_KEY가 필요합니다.",
     "github_connect_failed": "GitHub에 연결하지 못했습니다. 다시 시도해 주세요.",
@@ -1724,6 +1755,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "스토리지를 확인하려면 로컬 데몬을 시작하세요.",
       "error_reveal_failed": "이 폴더를 열 수 없습니다.",
+      "error_scan_timeout": "스토리지 스캔 시간이 초과되었습니다. 다시 새로고침해 보세요.",
+      "scanning_progress": "로컬 스토리지 확인 중 ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1818,11 +1851,10 @@
     "expiry_24h": "24시간",
     "expiry_7d": "7일",
     "expiry_30d": "30일",
-    "expiry_never": "무기한",
     "members_label": "멤버",
     "pending_label": "대기 중인 초대",
     "share_links_label": "공용 링크",
-    "share_links_description": "링크가 있는 사람은 만료되거나 취소될 때까지 선택한 역할로 참여할 수 있습니다.",
+    "share_links_description": "링크가 있는 사람은 만료되거나 {{max}}명이 참여하거나 취소될 때까지 선택한 역할로 참여할 수 있습니다.",
     "search_placeholder": "이름 또는 이메일 검색",
     "no_results": "일치하는 멤버가 없습니다.",
     "no_invitations": "대기 중인 초대가 없습니다.",

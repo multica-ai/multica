@@ -57,7 +57,7 @@ func (a emailNotifierQueries) GetWorkspaceSlug(ctx context.Context, wsID pgtype.
 // is read (projectaccess.ForMember): a guest sees only its projects' issues
 // and nothing outside a project, anyone else every issue outside the private
 // projects they are not in. An account the instance's access gate refuses
-// (ACCESS_ALLOWED_EMAILS, temporary disables) is emailed nothing, as it can
+// (ACCESS_ALLOWED_EMAILS, suspended or deleted accounts) is emailed nothing, as it can
 // open nothing.
 func (a emailNotifierQueries) CanSeeIssue(ctx context.Context, wsID, userID pgtype.UUID, issueID string) (bool, error) {
 	member, err := a.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
@@ -71,7 +71,8 @@ func (a emailNotifierQueries) CanSeeIssue(ctx context.Context, wsID, userID pgty
 		return false, err
 	}
 	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(userID), ""); err != nil {
-		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrAccountSuspended) ||
+			errors.Is(err, auth.ErrAccountDeleted) {
 			return false, nil
 		}
 		return false, err

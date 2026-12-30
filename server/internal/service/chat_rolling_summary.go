@@ -20,41 +20,44 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Rolling summary & idle session rollover budgets (MUL-11913).
+// Fallback summary & manual compaction budgets (MUL-11913, MUL-12506).
+//
+// Project main chats rely on the underlying provider's warm session and native
+// compaction during normal turns (zero proactive auto-rollover and zero
+// per-turn background rewrites). Platform summarization runs strictly on demand
+// when a warm session cannot continue (context overflow / resume-unsafe
+// failure, Lead hot-swap, isolated check-in cold start) or when the user
+// explicitly clicks "Organize context".
 const (
-	// Keep the latest settled messages verbatim so immediate follow-ups retain
-	// exact wording and tone rather than reading a summary of what was just said.
-	rollingSummaryKeepRecentMessages = 6
-	// Minimum newly-foldable messages required before spending a background LLM
-	// call to refresh the rolling summary.
-	rollingSummaryMinDeltaMessages = 4
+	// Keep the latest settled messages verbatim so cold-start handoffs retain
+	// exact wording, nuance, and attachment context for recent turns without
+	// summarizing what was just said.
+	rollingSummaryKeepRecentMessages = 12
 	// Maximum delta messages folded in a single summarization LLM call.
 	rollingSummaryMaxDeltaMessages = 80
 	// Maximum consecutive summarization batches per pass (5 * 80 = 400 messages)
 	// so large historical backlogs catch up contiguously to the verbatim tail
-	// before any session rollover rotates away a live provider session.
+	// on fallback handoff or manual compaction.
 	rollingSummaryMaxBatchesPerPass = 5
-	// Hard cap on the persisted rolling summary so cold-start injection stays
+	// Hard cap on the persisted fallback summary so cold-start injection stays
 	// compact across arbitrary project lifetimes.
 	rollingSummaryMaxRunes = 3500
 	// Per-message excerpt budget fed into the summarizer.
 	rollingSummaryMsgMaxRunes = 1500
-	// Bounded timeout for one summary LLM call.
-	rollingSummaryTimeout = 15 * time.Second
-	// Process-wide concurrency ceiling for detached rolling summary passes.
+	// Bounded timeout for one summary LLM call. Passive fallback folds up to
+	// 80 accumulated messages per batch (rather than 4-message micro-batches)
+	// and runs strictly off the claim path, so allow 45s per batch (MUL-12506).
+	rollingSummaryTimeout = 45 * time.Second
+	// Process-wide concurrency ceiling for detached post-overflow summary
+	// pre-warm passes.
 	rollingSummaryMaxConcurrent = 8
-
-	// Idle auto-rollover thresholds for Project main chats.
-	// A segment must accumulate at least rolloverMinSegmentMessages settled
-	// messages before auto-rollover can trigger, preventing prompt-cache
-	// thrashing on a single tool-heavy turn in a fresh session.
-	rolloverMinSegmentMessages = 8
-	rolloverMaxSegmentMessages = 24
-	rolloverMaxSegmentChars    = 40_000
-	// High cumulative per-turn input+cache token burn (combined with the
-	// minimum message floor) triggers an idle rollover on token-reporting
-	// providers before the context window degrades or overflows.
-	rolloverTokenThreshold = 400_000
+	// Maximum attachments listed inline per message in summary / handoff metadata.
+	chatAttachmentMetadataLimit = 10
+	// Hard rune cap on a single attachment filename/type token and on the total
+	// inline metadata marker so 12 full-length verbatim messages always fit
+	// inside the cold-start character budget without creating a middle gap.
+	chatAttachmentTokenMaxRunes    = 80
+	chatAttachmentMetadataMaxRunes = 500
 )
 
 var (
@@ -102,201 +105,152 @@ func IsIsolatedProjectCheckinTask(task db.AgentTaskQueue) bool {
 	return payload.IsolatedSession
 }
 
-const chatRollingSummarySystemPrompt = `You maintain a compact rolling summary of an ongoing project conversation between a human and a Project Lead Agent.
-This summary is a working recap injected when the conversation rolls over into a fresh model session — NOT an authoritative record. Fidelity to original intent matters more than brevity.
+const chatRollingSummarySystemPrompt = `You maintain a compact fallback summary of an ongoing project conversation between a human and a Project Lead Agent.
+This summary is a working recap injected only when the conversation starts a fresh model session (after context overflow, Lead swap, isolated check-in, or explicit manual organize) — NOT an authoritative record. Fidelity to original intent matters more than brevity.
 
 Rules:
 - Merge the EXISTING SUMMARY (if present) with the NEW MESSAGES into one updated, concise summary.
 - Separate facts clearly under these headings (in the conversation's primary language):
-  1. Confirmed User Decisions & Authorizations — ONLY decisions, constraints, and authorizations the human explicitly confirmed (including any explicit reply-language or deliverable-language instruction and its scope). Keep who, target/issue, exact action, conditions, and timeframe/release bounds intact (e.g. which issue, whether only implementation vs merge/deploy is approved, temporary vs pre-release).
+  1. Confirmed User Decisions & Authorizations — ONLY decisions, delivery goals, constraints, exclusions, and authorizations the human explicitly confirmed (including any explicit reply-language or deliverable-language instruction and its scope). Keep who, target/issue, exact action, stage boundaries, conditions, and timeframe/release bounds intact (e.g. which issue, whether the user asked to build X after picking a design option, whether only implementation vs merge/deploy is approved, temporary vs pre-release).
   2. Lead Suggestions / Unconfirmed Proposals — options, extensions, or approaches proposed by the Lead Agent that the user has NOT explicitly confirmed. Never promote an unconfirmed suggestion into a confirmed decision or mandatory requirement.
   3. Open Items & Uncertainties — unresolved questions, blockers, pending next steps, and anything lacking clear confirmation. Keep uncertainty explicit instead of guessing.
+- Never downgrade an already-confirmed user delivery goal or staged workflow into Lead Suggestions, and NEVER fabricate unstated denials or prohibitions (for example, do not write "user has not authorized development/implementation" when the user asked to build a feature after picking a design option — record the exact stage boundary instead).
 - Preserve exact polarity, negation, modality, and qualifiers: never flip "remove" vs "keep", "optional / for reference" vs "must follow", or "approved implementation" vs "approved merge / deploy".
 - Latest explicit user correction supersedes older conclusions: when NEW MESSAGES explicitly reverse, narrow, or correct an earlier conclusion (or conflict with EXISTING SUMMARY), replace the old entry with the new decision and drop the superseded claim.
 - Never generalize one-off feedback, a single-issue authorization, or a tentative remark into a standing rule or project-wide policy.
-- Preserve referenced issue identifiers (e.g. MUL-123). Drop greetings, raw logs, and obsolete back-and-forth.
+- Preserve concrete identifiers of referenced issues, cancelled plans, and excluded/legacy assets (e.g. MUL-123, mockup/asset names, attachment filenames). Drop greetings, raw logs, and obsolete back-and-forth.
 - Write in the SAME primary language as the conversation messages below.
 - Keep the entire summary compact (under 600 words / 1200 CJK characters).
 - Output ONLY the updated summary text — no preamble, no meta-commentary.`
 
-// MaintainProjectChatContextAsync runs best-effort background rolling summary
-// maintenance and idle session rollover for a Project main chat after a turn
-// finishes. It never blocks chat completion delivery.
-func (s *TaskService) MaintainProjectChatContextAsync(task db.AgentTaskQueue, completedSessionID string) {
-	if !task.ChatSessionID.Valid || IsIsolatedProjectCheckinTask(task) {
+// acquireRollingSummaryFlight coordinates concurrent fallback summary passes
+// for the same chat session so a fast cold-start claim waits for an in-flight
+// post-overflow pre-warm pass instead of issuing a duplicate LLM call.
+func (s *TaskService) acquireRollingSummaryFlight(ctx context.Context, sessionKey string) (release func(), waited bool, err error) {
+	for {
+		done := make(chan struct{})
+		actual, loaded := s.rollingSummaryInFlight.LoadOrStore(sessionKey, done)
+		if !loaded {
+			return func() {
+				s.rollingSummaryInFlight.Delete(sessionKey)
+				close(done)
+			}, waited, nil
+		}
+		waited = true
+		existingDone, ok := actual.(chan struct{})
+		if !ok {
+			return nil, true, nil
+		}
+		select {
+		case <-existingDone:
+		case <-ctx.Done():
+			return nil, true, ctx.Err()
+		}
+	}
+}
+
+// PrepareProjectChatFallbackSummaryAsync pre-warms the fallback summary in the
+// background right after a Project main chat hits a resume-unsafe failure (such
+// as context_overflow or oversized session rollout) so the next cold-start
+// retry has an up-to-date recap ready with minimal claim latency.
+func (s *TaskService) PrepareProjectChatFallbackSummaryAsync(chatSessionID pgtype.UUID) {
+	if !chatSessionID.Valid || s.RollingSummary == nil || !s.RollingSummary.Enabled() {
 		return
 	}
-	sessionKey := util.UUIDToString(task.ChatSessionID)
+	sessionKey := util.UUIDToString(chatSessionID)
 	if sessionKey == "" {
 		return
 	}
-	if _, loaded := s.rollingSummaryInFlight.LoadOrStore(sessionKey, struct{}{}); loaded {
+	done := make(chan struct{})
+	if _, loaded := s.rollingSummaryInFlight.LoadOrStore(sessionKey, done); loaded {
 		return
 	}
 	if s.rollingSummaryRunning.Add(1) > rollingSummaryMaxConcurrent {
 		s.rollingSummaryRunning.Add(-1)
 		s.rollingSummaryInFlight.Delete(sessionKey)
+		close(done)
 		return
 	}
 
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
-				slog.Error("project chat rolling summary panicked",
+				slog.Error("project chat fallback summary pre-warm panicked",
 					"chat_session_id", sessionKey,
-					"task_id", util.UUIDToString(task.ID),
 					"panic", rec,
 				)
 			}
 			s.rollingSummaryRunning.Add(-1)
 			s.rollingSummaryInFlight.Delete(sessionKey)
+			close(done)
 		}()
 
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(rollingSummaryMaxBatchesPerPass+1)*rollingSummaryTimeout)
 		defer cancel()
 
-		if err := s.MaintainProjectChatContext(ctx, task, completedSessionID); err != nil {
-			slog.Warn("project chat rolling summary maintenance failed",
+		if _, _, err := s.ensureProjectChatFallbackSummaryLocked(ctx, chatSessionID); err != nil {
+			slog.Warn("project chat fallback summary pre-warm failed",
 				"chat_session_id", sessionKey,
-				"task_id", util.UUIDToString(task.ID),
 				"error", err,
 			)
 		}
 	}()
 }
 
-// MaintainProjectChatContext is the synchronous core of background rolling
-// summary refresh and idle rollover for a Project main chat. Exported so tests
-// can exercise the exact production path deterministically.
-func (s *TaskService) MaintainProjectChatContext(ctx context.Context, task db.AgentTaskQueue, completedSessionID string) error {
-	if !task.ChatSessionID.Valid || IsIsolatedProjectCheckinTask(task) {
-		return nil
+// EnsureProjectChatFallbackSummary catches up rolling_summary on demand right
+// before a Project main chat cold-start handoff (after context overflow, Lead
+// swap, isolated check-in, or lost provider session). Normal warm turns never
+// call this. When the session has <= rollingSummaryKeepRecentMessages settled
+// messages beyond the cursor, it makes zero LLM calls.
+func (s *TaskService) EnsureProjectChatFallbackSummary(ctx context.Context, chatSessionID pgtype.UUID) (db.ChatSession, bool, error) {
+	if !chatSessionID.Valid || s.RollingSummary == nil || !s.RollingSummary.Enabled() {
+		return db.ChatSession{}, false, nil
 	}
-	cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
+	sessionKey := util.UUIDToString(chatSessionID)
+	if sessionKey == "" {
+		return db.ChatSession{}, false, nil
+	}
+	release, waited, err := s.acquireRollingSummaryFlight(ctx, sessionKey)
+	if err != nil {
+		return db.ChatSession{}, false, err
+	}
+	if release != nil {
+		defer release()
+	}
+	cs, updated, err := s.ensureProjectChatFallbackSummaryLocked(ctx, chatSessionID)
+	return cs, updated || waited, err
+}
+
+func (s *TaskService) ensureProjectChatFallbackSummaryLocked(ctx context.Context, chatSessionID pgtype.UUID) (db.ChatSession, bool, error) {
+	cs, err := s.Queries.GetChatSession(ctx, chatSessionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return db.ChatSession{}, false, nil
 		}
-		return fmt.Errorf("load chat session: %w", err)
+		return db.ChatSession{}, false, fmt.Errorf("load chat session: %w", err)
 	}
 	if !cs.IsProjectMain || cs.Status != "active" {
-		return nil
+		return cs, false, nil
 	}
-
-	shouldRollover, err := s.shouldAutoRolloverProjectChat(ctx, cs, task.ID, completedSessionID)
-	if err != nil {
-		return err
-	}
-
-	// Automatic idle rollover requires the assist LLM to fold all messages older
-	// than the verbatim tail into rolling_summary before discarding a healthy
-	// warm session. Without an enabled LLM, keep the healthy provider session
-	// intact rather than proactively downgrading it to a truncated tail.
 	if s.RollingSummary == nil || !s.RollingSummary.Enabled() {
-		return nil
+		return cs, false, nil
 	}
 
-	minDelta := rollingSummaryMinDeltaMessages
-	if shouldRollover {
-		minDelta = 1
+	_, updated, foldErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, 1, false)
+	if updated {
+		if refreshed, reloadErr := s.Queries.GetChatSession(ctx, chatSessionID); reloadErr == nil {
+			cs = refreshed
+		}
 	}
-	caughtUp, _, summaryErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, minDelta, false)
-	if summaryErr != nil {
-		slog.Warn("project chat rolling summary generation failed; keeping current session",
-			"chat_session_id", util.UUIDToString(cs.ID),
-			"error", summaryErr,
-		)
-		return nil
+	if foldErr != nil {
+		return cs, updated, foldErr
 	}
-	if !shouldRollover || !caughtUp {
-		// Never discard a healthy warm session while unsummarized messages
-		// older than the verbatim tail remain. Any completed batches are
-		// already persisted, so the next turn will finish catching up.
-		return nil
-	}
-
-	// Step 2: acquire the chat_session row lock FIRST, then check active tasks
-	// in a separate statement so READ COMMITTED is guaranteed to observe any
-	// concurrent SendChatMessage enqueue that held the lock before us.
-	var notice *db.ChatMessage
-	var rotatedSession db.ChatSession
-	rotated := false
-
-	txErr := s.runInTx(ctx, func(qtx *db.Queries) error {
-		locked, err := qtx.LockChatSessionForEnqueue(ctx, cs.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("lock chat session for idle rollover: %w", err)
-		}
-		if !locked.IsProjectMain || locked.Status != "active" ||
-			locked.AgentID != task.AgentID ||
-			!locked.SessionID.Valid || locked.SessionID.String != completedSessionID {
-			return nil
-		}
-		activeNow, err := qtx.HasActiveChatTaskForSession(ctx, locked.ID)
-		if err != nil {
-			return fmt.Errorf("recheck active chat tasks for idle rollover: %w", err)
-		}
-		if activeNow {
-			return nil
-		}
-		// Re-verify contiguous summary coverage INSIDE the row lock using the
-		// latest committed cursor: if another turn completed while the LLM was
-		// running, more than rollingSummaryKeepRecentMessages settled rows may
-		// now sit after the cursor, which would leave a gap on handoff.
-		uncovered, err := qtx.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
-			ChatSessionID: locked.ID,
-			CursorAt:      locked.RollingSummaryCursorAt,
-			CursorID:      locked.RollingSummaryCursorID,
-			RowLimit:      rollingSummaryKeepRecentMessages + 1,
-		})
-		if err != nil {
-			return fmt.Errorf("recheck summary coverage for idle rollover: %w", err)
-		}
-		if len(uncovered) > rollingSummaryKeepRecentMessages {
-			return nil
-		}
-		updated, err := qtx.ForceRotateChatSession(ctx, locked.ID)
-		if err != nil {
-			return fmt.Errorf("rotate chat session: %w", err)
-		}
-		if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-			ChatSessionID: locked.ID,
-			AgentID:       task.AgentID,
-			SessionID:     pgtype.Text{String: completedSessionID, Valid: true},
-			RuntimeID:     task.RuntimeID,
-		}); err != nil {
-			return fmt.Errorf("clear rotated agent state: %w", err)
-		}
-		msg, err := qtx.CreateChatMessage(ctx, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: locked.ID,
-			Role:          "assistant",
-			Content:       protocol.ChatContextCompactedNoticeText,
-			MessageKind:   pgtype.Text{String: protocol.ChatMessageKindProjectNotice, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("insert rollover notice: %w", err)
-		}
-		rotated = true
-		rotatedSession = updated
-		notice = &msg
-		return nil
-	})
-	if txErr != nil {
-		return txErr
-	}
-	if rotated && notice != nil {
-		s.broadcastProjectNoticeMessage(rotatedSession, *notice)
-	}
-	return nil
+	return cs, updated, nil
 }
 
 // CompactProjectChat performs an explicit user-triggered "Organize context"
 // action on a Project's main chat: folds eligible settled messages contiguously
-// into the rolling summary (when the assist LLM is configured), rotates the
+// into the fallback summary (when the assist LLM is configured), rotates the
 // underlying provider session to start fresh on the next turn, and appends a
 // subtle divider notice to the timeline.
 func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgtype.UUID) (CompactProjectChatResult, error) {
@@ -333,9 +287,23 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 	}
 
 	// Fold older messages OUTSIDE any DB row lock so slow upstream LLM calls
-	// never block concurrent readers or writers. Every batch persists via
-	// monotonic CAS.
+	// never block concurrent readers or writers. Coordinate via single-flight
+	// with any post-overflow pre-warm pass; every batch persists via monotonic CAS.
 	if s.RollingSummary != nil && s.RollingSummary.Enabled() {
+		sessionKey := util.UUIDToString(cs.ID)
+		release, waited, flightErr := s.acquireRollingSummaryFlight(ctx, sessionKey)
+		if flightErr != nil {
+			return out, fmt.Errorf("%w: %v", ErrProjectChatSummaryIncomplete, flightErr)
+		}
+		if release != nil {
+			defer release()
+		}
+		if waited {
+			if fresh, reloadErr := s.Queries.GetChatSession(ctx, cs.ID); reloadErr == nil {
+				cs = fresh
+			}
+		}
+
 		caughtUp, updated, foldErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, 1, false)
 		if foldErr != nil || !caughtUp {
 			// Refuse to discard the live provider session while older messages
@@ -438,29 +406,6 @@ func (s *TaskService) CompactProjectChat(ctx context.Context, chatSessionID pgty
 	return out, nil
 }
 
-func (s *TaskService) shouldAutoRolloverProjectChat(ctx context.Context, cs db.ChatSession, taskID pgtype.UUID, completedSessionID string) (bool, error) {
-	if completedSessionID == "" || !cs.SessionID.Valid || cs.SessionID.String != completedSessionID {
-		return false, nil
-	}
-	stats, err := s.Queries.GetChatSessionSegmentStats(ctx, cs.ID)
-	if err != nil {
-		return false, fmt.Errorf("get segment stats: %w", err)
-	}
-	if stats.MessageCount < rolloverMinSegmentMessages {
-		return false, nil
-	}
-	if stats.MessageCount >= rolloverMaxSegmentMessages || stats.TotalChars >= rolloverMaxSegmentChars {
-		return true, nil
-	}
-	usage, err := s.Queries.GetTaskContextTokenUsage(ctx, taskID)
-	if err != nil {
-		// Usage read failure must not block normal maintenance; fall back to
-		// the count/char thresholds already checked above.
-		return false, nil
-	}
-	return usage.MaxModelInputTokens >= rolloverTokenThreshold, nil
-}
-
 // foldRollingSummaryBatches incrementally folds settled messages older than
 // keepRecent (or all settled messages when foldAll=true) into rolling_summary
 // across up to rollingSummaryMaxBatchesPerPass consecutive batches.
@@ -506,8 +451,6 @@ func (s *TaskService) foldRollingSummaryBatches(
 			return true, summaryUpdated, nil
 		}
 		if batchIdx == 0 && len(foldable) < minDelta {
-			// Below the background batch threshold; no gap if not rotating,
-			// but report caughtUp=false so callers know foldable turns remain.
 			return false, summaryUpdated, nil
 		}
 
@@ -516,8 +459,10 @@ func (s *TaskService) foldRollingSummaryBatches(
 			batch = batch[:rollingSummaryMaxDeltaMessages]
 		}
 
+		attsByMsg := s.loadChatMessageAttachmentsMap(ctx, cs.WorkspaceID, batch)
+
 		summaryCtx, cancel := context.WithTimeout(ctx, rollingSummaryTimeout)
-		updated, genErr := s.generateRollingSummary(summaryCtx, curSummary, batch)
+		updated, genErr := s.generateRollingSummary(summaryCtx, curSummary, batch, attsByMsg)
 		cancel()
 		if genErr != nil {
 			return false, summaryUpdated, genErr
@@ -549,14 +494,95 @@ func (s *TaskService) foldRollingSummaryBatches(
 	return false, summaryUpdated, nil
 }
 
+func (s *TaskService) loadChatMessageAttachmentsMap(
+	ctx context.Context,
+	workspaceID pgtype.UUID,
+	messages []db.ListSettledChatMessagesAfterCursorRow,
+) map[pgtype.UUID][]db.Attachment {
+	if len(messages) == 0 || !workspaceID.Valid {
+		return nil
+	}
+	ids := make([]pgtype.UUID, 0, len(messages))
+	for _, m := range messages {
+		if m.ID.Valid {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	atts, err := s.Queries.ListAttachmentsByChatMessageIDs(ctx, db.ListAttachmentsByChatMessageIDsParams{
+		Column1:     ids,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil || len(atts) == 0 {
+		return nil
+	}
+	out := make(map[pgtype.UUID][]db.Attachment, len(atts))
+	for _, a := range atts {
+		if a.ChatMessageID.Valid {
+			out[a.ChatMessageID] = append(out[a.ChatMessageID], a)
+		}
+	}
+	return out
+}
+
+// FormatChatMessageAttachmentMetadata renders a compact, sanitized metadata
+// marker (filenames and MIME types only — never URLs, storage keys, or file
+// contents) so cold-start handoffs and fallback summaries know which visual or
+// document files accompanied a message.
+func FormatChatMessageAttachmentMetadata(atts []db.Attachment) string {
+	if len(atts) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(atts), chatAttachmentMetadataLimit))
+	for _, a := range atts {
+		if len(parts) >= chatAttachmentMetadataLimit {
+			break
+		}
+		name := truncateRollingSummaryRunes(sanitizeAttachmentMetadataToken(a.Filename), chatAttachmentTokenMaxRunes)
+		if name == "" {
+			name = "attachment"
+		}
+		ctype := truncateRollingSummaryRunes(sanitizeAttachmentMetadataToken(a.ContentType), chatAttachmentTokenMaxRunes)
+		if ctype != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s)", name, ctype))
+		} else {
+			parts = append(parts, name)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	suffix := ""
+	if len(atts) > chatAttachmentMetadataLimit {
+		suffix = fmt.Sprintf(", +%d more", len(atts)-chatAttachmentMetadataLimit)
+	}
+	rendered := "[Attachments: " + strings.Join(parts, ", ") + suffix + "]"
+	if utf8.RuneCountInString(rendered) > chatAttachmentMetadataMaxRunes {
+		innerBudget := chatAttachmentMetadataMaxRunes - 2
+		rendered = truncateRollingSummaryRunes(strings.TrimSuffix(rendered, "]"), innerBudget) + "]"
+	}
+	return rendered
+}
+
+func sanitizeAttachmentMetadataToken(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "[", "(")
+	s = strings.ReplaceAll(s, "]", ")")
+	return strings.TrimSpace(s)
+}
+
 func (s *TaskService) generateRollingSummary(
 	ctx context.Context,
 	existingSummary string,
 	messages []db.ListSettledChatMessagesAfterCursorRow,
+	attsByMsg map[pgtype.UUID][]db.Attachment,
 ) (string, error) {
-	prompt := buildRollingSummaryPrompt(existingSummary, messages)
+	prompt := buildRollingSummaryPrompt(existingSummary, messages, attsByMsg)
 	if prompt == "" {
-		return "", nil
+		return strings.TrimSpace(existingSummary), nil
 	}
 	raw, err := s.RollingSummary.GenerateText(ctx, "", chatRollingSummarySystemPrompt, prompt)
 	if err != nil {
@@ -565,7 +591,11 @@ func (s *TaskService) generateRollingSummary(
 	return sanitizeRollingSummary(raw), nil
 }
 
-func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettledChatMessagesAfterCursorRow) string {
+func buildRollingSummaryPrompt(
+	existingSummary string,
+	messages []db.ListSettledChatMessagesAfterCursorRow,
+	attsByMsg map[pgtype.UUID][]db.Attachment,
+) string {
 	if len(messages) == 0 {
 		return ""
 	}
@@ -576,9 +606,11 @@ func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettled
 		b.WriteString("\n\n")
 	}
 	b.WriteString("NEW MESSAGES (chronological, oldest first):\n")
+	wroteAny := false
 	for _, m := range messages {
 		content := strings.TrimSpace(m.Content)
-		if content == "" {
+		attMeta := FormatChatMessageAttachmentMetadata(attsByMsg[m.ID])
+		if content == "" && attMeta == "" {
 			continue
 		}
 		role := "User"
@@ -592,7 +624,19 @@ func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettled
 			header = fmt.Sprintf("%s | %s", role, m.CreatedAt.Time.UTC().Format("2006-01-02 15:04 UTC"))
 		}
 		excerpt := truncateRollingSummaryRunes(content, rollingSummaryMsgMaxRunes)
-		fmt.Fprintf(&b, "[%s] %s\n\n", header, excerpt)
+		body := excerpt
+		if attMeta != "" {
+			if body != "" {
+				body += " " + attMeta
+			} else {
+				body = attMeta
+			}
+		}
+		fmt.Fprintf(&b, "[%s] %s\n\n", header, body)
+		wroteAny = true
+	}
+	if !wroteAny {
+		return ""
 	}
 	return strings.TrimSpace(b.String())
 }

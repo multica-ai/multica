@@ -151,6 +151,20 @@
       "toast_failed": "重命名机器失败"
     }
   },
+  "run_verification": {
+    "title": "两步验证",
+    "require": "运行开始前需要验证",
+    "scope": "每个人为自己发起的运行验证，对所有工作区生效。",
+    "window": "再次验证间隔",
+    "custom": "自定义...",
+    "custom_label": "分钟（{{min}}-{{max}}）",
+    "required": "运行开始前需要验证",
+    "verified_until": "你的验证在 {{time}} 前有效。",
+    "end_now": "立即结束",
+    "save_failed": "无法保存两步验证设置",
+    "end_failed": "无法结束你的验证",
+    "agent_note": "在这台机器上，运行需要通过两步验证后才会开始。"
+  },
   "health": {
     "online": {
       "label": "在线",

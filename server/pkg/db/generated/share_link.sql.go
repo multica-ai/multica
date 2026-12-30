@@ -18,7 +18,7 @@ WHERE id = $1
   AND is_active = true
   AND (expires_at IS NULL OR expires_at > now())
   AND (max_uses IS NULL OR use_count < max_uses)
-RETURNING id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at
+RETURNING id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at, code_hash, code_sealed
 `
 
 // The caller first resolves the opaque code and then atomically consumes the
@@ -38,29 +38,36 @@ func (q *Queries) ClaimShareLinkByID(ctx context.Context, id pgtype.UUID) (Works
 		&i.UseCount,
 		&i.IsActive,
 		&i.CreatedAt,
+		&i.CodeHash,
+		&i.CodeSealed,
 	)
 	return i, err
 }
 
 const createShareLink = `-- name: CreateShareLink :one
-INSERT INTO workspace_share_link (workspace_id, code, created_by, role, expires_at, max_uses)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at
+INSERT INTO workspace_share_link (workspace_id, code, code_sealed, code_hash, created_by, role, expires_at, max_uses)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at, code_hash, code_sealed
 `
 
 type CreateShareLinkParams struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Code        string             `json:"code"`
+	Code        pgtype.Text        `json:"code"`
+	CodeSealed  []byte             `json:"code_sealed"`
+	CodeHash    pgtype.Text        `json:"code_hash"`
 	CreatedBy   pgtype.UUID        `json:"created_by"`
 	Role        string             `json:"role"`
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
 	MaxUses     pgtype.Int4        `json:"max_uses"`
 }
 
+// code and code_sealed come from the agentsecret codec: exactly one is set.
 func (q *Queries) CreateShareLink(ctx context.Context, arg CreateShareLinkParams) (WorkspaceShareLink, error) {
 	row := q.db.QueryRow(ctx, createShareLink,
 		arg.WorkspaceID,
 		arg.Code,
+		arg.CodeSealed,
+		arg.CodeHash,
 		arg.CreatedBy,
 		arg.Role,
 		arg.ExpiresAt,
@@ -78,6 +85,8 @@ func (q *Queries) CreateShareLink(ctx context.Context, arg CreateShareLinkParams
 		&i.UseCount,
 		&i.IsActive,
 		&i.CreatedAt,
+		&i.CodeHash,
+		&i.CodeSealed,
 	)
 	return i, err
 }
@@ -94,15 +103,22 @@ func (q *Queries) DeactivateWorkspaceShareLinks(ctx context.Context, workspaceID
 }
 
 const getActiveShareLinkByCode = `-- name: GetActiveShareLinkByCode :one
-SELECT id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at FROM workspace_share_link
-WHERE code = $1
+SELECT id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at, code_hash, code_sealed FROM workspace_share_link
+WHERE (code_hash = $1::text OR (code_hash IS NULL AND code = $2::text))
   AND is_active = true
   AND (expires_at IS NULL OR expires_at > now())
   AND (max_uses IS NULL OR use_count < max_uses)
 `
 
-func (q *Queries) GetActiveShareLinkByCode(ctx context.Context, code string) (WorkspaceShareLink, error) {
-	row := q.db.QueryRow(ctx, getActiveShareLinkByCode, code)
+type GetActiveShareLinkByCodeParams struct {
+	CodeHash string `json:"code_hash"`
+	Code     string `json:"code"`
+}
+
+// A link created by a build that predates code_hash has none until
+// `agent_secrets encrypt` runs, so it is matched by its code.
+func (q *Queries) GetActiveShareLinkByCode(ctx context.Context, arg GetActiveShareLinkByCodeParams) (WorkspaceShareLink, error) {
+	row := q.db.QueryRow(ctx, getActiveShareLinkByCode, arg.CodeHash, arg.Code)
 	var i WorkspaceShareLink
 	err := row.Scan(
 		&i.ID,
@@ -115,6 +131,8 @@ func (q *Queries) GetActiveShareLinkByCode(ctx context.Context, code string) (Wo
 		&i.UseCount,
 		&i.IsActive,
 		&i.CreatedAt,
+		&i.CodeHash,
+		&i.CodeSealed,
 	)
 	return i, err
 }
@@ -127,10 +145,16 @@ SELECT wsl.role,
 FROM workspace_share_link wsl
 JOIN workspace w ON w.id = wsl.workspace_id
 JOIN "user" u ON u.id = wsl.created_by
-WHERE wsl.code = $1 AND wsl.is_active = true
+WHERE (wsl.code_hash = $1::text OR (wsl.code_hash IS NULL AND wsl.code = $2::text))
+  AND wsl.is_active = true
   AND (wsl.expires_at IS NULL OR wsl.expires_at > now())
   AND (wsl.max_uses IS NULL OR wsl.use_count < wsl.max_uses)
 `
+
+type GetShareLinkInfoByCodeParams struct {
+	CodeHash string `json:"code_hash"`
+	Code     string `json:"code"`
+}
 
 type GetShareLinkInfoByCodeRow struct {
 	Role          string `json:"role"`
@@ -139,8 +163,9 @@ type GetShareLinkInfoByCodeRow struct {
 	CreatorName   string `json:"creator_name"`
 }
 
-func (q *Queries) GetShareLinkInfoByCode(ctx context.Context, code string) (GetShareLinkInfoByCodeRow, error) {
-	row := q.db.QueryRow(ctx, getShareLinkInfoByCode, code)
+// Matches the link the way GetActiveShareLinkByCode does.
+func (q *Queries) GetShareLinkInfoByCode(ctx context.Context, arg GetShareLinkInfoByCodeParams) (GetShareLinkInfoByCodeRow, error) {
+	row := q.db.QueryRow(ctx, getShareLinkInfoByCode, arg.CodeHash, arg.Code)
 	var i GetShareLinkInfoByCodeRow
 	err := row.Scan(
 		&i.Role,
@@ -152,7 +177,7 @@ func (q *Queries) GetShareLinkInfoByCode(ctx context.Context, code string) (GetS
 }
 
 const listShareLinksByWorkspace = `-- name: ListShareLinksByWorkspace :many
-SELECT wsl.id, wsl.workspace_id, wsl.code, wsl.created_by, wsl.role, wsl.expires_at, wsl.max_uses, wsl.use_count, wsl.is_active, wsl.created_at,
+SELECT wsl.id, wsl.workspace_id, wsl.code, wsl.created_by, wsl.role, wsl.expires_at, wsl.max_uses, wsl.use_count, wsl.is_active, wsl.created_at, wsl.code_hash, wsl.code_sealed,
        u.name  AS creator_name,
        u.email AS creator_email
 FROM workspace_share_link wsl
@@ -164,7 +189,7 @@ ORDER BY wsl.created_at DESC
 type ListShareLinksByWorkspaceRow struct {
 	ID           pgtype.UUID        `json:"id"`
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	Code         string             `json:"code"`
+	Code         pgtype.Text        `json:"code"`
 	CreatedBy    pgtype.UUID        `json:"created_by"`
 	Role         string             `json:"role"`
 	ExpiresAt    pgtype.Timestamptz `json:"expires_at"`
@@ -172,6 +197,8 @@ type ListShareLinksByWorkspaceRow struct {
 	UseCount     int32              `json:"use_count"`
 	IsActive     bool               `json:"is_active"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	CodeHash     pgtype.Text        `json:"code_hash"`
+	CodeSealed   []byte             `json:"code_sealed"`
 	CreatorName  string             `json:"creator_name"`
 	CreatorEmail string             `json:"creator_email"`
 }
@@ -196,6 +223,8 @@ func (q *Queries) ListShareLinksByWorkspace(ctx context.Context, workspaceID pgt
 			&i.UseCount,
 			&i.IsActive,
 			&i.CreatedAt,
+			&i.CodeHash,
+			&i.CodeSealed,
 			&i.CreatorName,
 			&i.CreatorEmail,
 		); err != nil {

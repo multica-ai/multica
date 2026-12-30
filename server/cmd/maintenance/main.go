@@ -24,15 +24,36 @@ import (
 var errIncomplete = errors.New("incomplete: run budget exhausted; inspect the persisted job before continuing")
 
 type response struct {
-	Job       *maintenance.Job `json:"job,omitempty"`
-	Error     string           `json:"error,omitempty"`
-	Retryable bool             `json:"retryable,omitempty"`
+	Job       *maintenance.Job     `json:"job,omitempty"`
+	Account   *maintenance.Account `json:"account,omitempty"`
+	Error     string               `json:"error,omitempty"`
+	Retryable bool                 `json:"retryable,omitempty"`
 }
 
 type client struct {
-	base string
-	http *http.Client
-	out  io.Writer
+	base  string
+	token string
+	http  *http.Client
+	out   io.Writer
+}
+
+func newClient(port int, out io.Writer) (client, error) {
+	token, err := maintenance.ReadToken(strconv.Itoa(port))
+	if err != nil {
+		return client{}, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // Loopback never uses an operator's proxy.
+	return client{base: "http://127.0.0.1:" + strconv.Itoa(port), token: token, http: &http.Client{Transport: transport, Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, out: out}, nil
+}
+
+func parsePort(raw string) (int, error) {
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, errors.New("set --port or MAINTENANCE_PORT to 1..65535")
+	}
+	return p, nil
 }
 
 func (c client) call(ctx context.Context, path string, body any) (int, response, error) {
@@ -51,6 +72,7 @@ func (c client) call(ctx context.Context, path string, body any) (int, response,
 		return 0, response{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	res, err := c.http.Do(req)
 	if err != nil {
 		return 0, response{}, err
@@ -60,8 +82,8 @@ func (c client) call(ctx context.Context, path string, body any) (int, response,
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&payload); err != nil {
 		return res.StatusCode, payload, err
 	}
-	if res.StatusCode == 200 && (payload.Job == nil || payload.Job.ID == "") {
-		return res.StatusCode, payload, errors.New("missing job in API response")
+	if res.StatusCode == 200 && payload.Account == nil && (payload.Job == nil || payload.Job.ID == "") {
+		return res.StatusCode, payload, errors.New("missing job or account in API response")
 	}
 	return res.StatusCode, payload, nil
 }
@@ -157,7 +179,10 @@ func (c client) drive(ctx context.Context, path string, batches, retries int, re
 
 func run(ctx context.Context, args []string, envPort string, out, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: maintenance {create|status|run|pause|resume|cancel|configure} [flags]; use COMMAND --help")
+		return errors.New("usage: maintenance {create|status|run|pause|resume|cancel|configure} [flags] or maintenance account {suspend|unsuspend|status} [flags]; use COMMAND --help")
+	}
+	if args[0] == "account" {
+		return runAccount(ctx, args[1:], envPort, out, stderr)
 	}
 	action := args[0]
 	f := flag.NewFlagSet("maintenance "+action, flag.ContinueOnError)
@@ -208,20 +233,20 @@ func run(ctx context.Context, args []string, envPort string, out, stderr io.Writ
 	if invalidFlag != "" {
 		return fmt.Errorf("--%s is not supported by %s", invalidFlag, action)
 	}
-	p, err := strconv.Atoi(*port)
-	if err != nil || p < 1 || p > 65535 {
-		return errors.New("set --port or MAINTENANCE_PORT to 1..65535")
+	p, err := parsePort(*port)
+	if err != nil {
+		return err
 	}
 	if action != "create" {
 		if _, err := uuid.Parse(*jobID); err != nil {
 			return errors.New("--job must be a UUID")
 		}
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil // Loopback never uses an operator's proxy.
-	defer transport.CloseIdleConnections()
-	c := client{base: "http://127.0.0.1:" + strconv.Itoa(p), http: &http.Client{Transport: transport, Timeout: 20 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, out: out}
+	c, err := newClient(p, out)
+	if err != nil {
+		return err
+	}
+	defer c.http.CloseIdleConnections()
 	path := "/maintenance/jobs/" + *jobID
 	if action == "run" {
 		if *maxBatches < 1 || *maxSeconds < 1 || *maxSeconds > 86400 || *retries < 0 || *retries > 10 {

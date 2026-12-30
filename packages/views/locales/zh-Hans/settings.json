@@ -1168,6 +1168,22 @@
       "toast_not_configured": "当前部署未配置 GitHub 集成",
       "toast_save_failed": "保存 Git 身份失败"
     },
+    "linked_chats": {
+      "title": "已绑定的聊天账号",
+      "description": "这些账号发给机器人的消息会以你的身份运行。",
+      "empty": "还没有绑定聊天账号。",
+      "load_failed": "无法加载已绑定的聊天账号。",
+      "retry": "重试",
+      "linked_at": "{{date}} 绑定",
+      "unlink": "解除绑定",
+      "unlink_aria": "解除绑定 {{name}}",
+      "dialog_title": "解除绑定这个聊天账号？",
+      "dialog_description": "{{account}} 发送的消息将不再以你的身份在 {{workspace}} 中运行。",
+      "dialog_slack": "对该工作区的所有 Slack 机器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除绑定聊天账号",
+      "toast_failed": "无法解除绑定聊天账号"
+    },
     "email_label": "邮箱"
   },
   "notifications": {
@@ -1432,7 +1448,8 @@
       "incomplete_callback": "GitHub 返回的连接信息不完整。请从设置 → 代码重新连接。",
       "bad_workspace": "找不到此次连接的工作区。请打开目标工作区，从设置 → 代码重试。",
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
-      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
+      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。",
+      "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
@@ -1449,7 +1466,12 @@
       "statuses": "Commit statuses 只读"
     },
     "connect_existing": "绑定已有安装",
-    "install_new": "安装到其他账号或组织"
+    "install_new": "安装到其他账号或组织",
+    "connect_confirm_title": "把 GitHub 账号 {{login}} 连接到 {{workspace}}？",
+    "connect_choose_title": "选择要连接到 {{workspace}} 的 GitHub 账号",
+    "connect_confirm_description": "连接后，此工作区的智能体可以使用该 GitHub App 安装有权访问的仓库。",
+    "connect_confirm_action": "连接",
+    "connect_confirming": "连接中..."
   },
   "vcs": {
     "section_title": "自托管 Git",
@@ -1682,6 +1704,15 @@
     "description_placeholder": "描述（例如：Go 后端 + Next.js 前端）",
     "add": "添加仓库",
     "connect_github": "连接 GitHub",
+    "choose_from_vcs": "从 {{host}} 选择",
+    "vcs_picker_title": "从 {{host}} 选择仓库",
+    "vcs_picker_description": "添加后，工作区成员都能看到这些仓库。运行环境仍使用自己的 Git 凭据。",
+    "vcs_load_failed": "无法加载仓库。请检查连接是否有读取权限。",
+    "vcs_access_denied": "访问被拒绝。请检查连接令牌是否同时具有 read:user 和 read:repository 权限。",
+    "vcs_url_mismatch": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_url_mismatch_other": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_empty": "此连接没有可用的仓库。",
+    "retry": "重试",
     "choose_from_github": "从 GitHub 选择",
     "github_browse_not_configured": "浏览仓库需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "无法连接 GitHub，请重试。",
@@ -1888,6 +1919,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守护进程未运行，启动后可查看存储占用。",
       "error_reveal_failed": "无法打开此文件夹。",
+      "error_scan_timeout": "存储空间扫描超时，请稍后重试。",
+      "scanning_progress": "正在计算存储占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1982,11 +2015,10 @@
     "expiry_24h": "24 小时",
     "expiry_7d": "7 天",
     "expiry_30d": "30 天",
-    "expiry_never": "永久有效",
     "members_label": "成员",
     "pending_label": "待接受邀请",
     "share_links_label": "通用链接",
-    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期或被撤销。",
+    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期、加入满 {{max}} 人或被撤销。",
     "search_placeholder": "搜索姓名或邮箱",
     "no_results": "没有匹配的成员。",
     "no_invitations": "没有待接受的邀请。",

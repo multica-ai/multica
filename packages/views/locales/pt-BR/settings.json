@@ -1178,6 +1178,22 @@
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
     },
+    "linked_chats": {
+      "title": "Contas de chat vinculadas",
+      "description": "As mensagens que estas contas enviam a um bot são executadas em seu nome.",
+      "empty": "Nenhuma conta de chat vinculada.",
+      "load_failed": "Não foi possível carregar as contas de chat vinculadas.",
+      "retry": "Tentar novamente",
+      "linked_at": "Vinculada em {{date}}",
+      "unlink": "Desvincular",
+      "unlink_aria": "Desvincular {{name}}",
+      "dialog_title": "Desvincular esta conta de chat?",
+      "dialog_description": "As mensagens de {{account}} não serão mais executadas em seu nome em {{workspace}}.",
+      "dialog_slack": "Isso vale para todos os bots do Slack do espaço de trabalho.",
+      "cancel": "Cancelar",
+      "toast_unlinked": "Conta de chat desvinculada",
+      "toast_failed": "Não foi possível desvincular a conta de chat"
+    },
     "email_label": "E-mail"
   },
   "notifications": {
@@ -1442,7 +1458,8 @@
       "incomplete_callback": "O GitHub retornou uma resposta de conexão incompleta. Inicie a conexão novamente em Configurações → Código.",
       "bad_workspace": "Não foi possível encontrar o espaço de trabalho desta conexão. Abra o espaço de trabalho desejado e tente novamente em Configurações → Código.",
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
-      "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
+      "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica.",
+      "admin_required": "Somente um proprietário ou administrador do espaço de trabalho pode conectar o GitHub. Peça a um deles para iniciar a conexão em Configurações → Código."
     },
     "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
     "permissions_update_needed": "Atualização de permissões necessária",
@@ -1459,7 +1476,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Conectar instalação existente",
-    "install_new": "Instalar em outra conta ou organização"
+    "install_new": "Instalar em outra conta ou organização",
+    "connect_confirm_title": "Conectar a conta do GitHub {{login}} a {{workspace}}?",
+    "connect_choose_title": "Escolha uma conta do GitHub para {{workspace}}",
+    "connect_confirm_description": "Os agentes deste espaço de trabalho poderão usar os repositórios que esta instalação do GitHub App pode acessar.",
+    "connect_confirm_action": "Conectar",
+    "connect_confirming": "Conectando..."
   },
   "vcs": {
     "section_title": "Git auto-hospedado",
@@ -1693,6 +1715,16 @@
     "description_placeholder": "Descrição (ex.: backend em Go + frontend em Next.js)",
     "add": "Adicionar repositório",
     "connect_github": "Conectar GitHub",
+    "choose_from_vcs": "Escolher de {{host}}",
+    "vcs_picker_title": "Escolher repositórios de {{host}}",
+    "vcs_picker_description": "Os repositórios adicionados ficam visíveis para os membros do espaço de trabalho. Os ambientes de execução usam suas próprias credenciais do Git.",
+    "vcs_load_failed": "Não foi possível carregar os repositórios. Verifique se a conexão tem acesso de leitura.",
+    "vcs_access_denied": "Acesso negado. Verifique se o token de conexão tem as permissões read:user e read:repository.",
+    "vcs_url_mismatch": "{{count}} repositórios foram ignorados porque as URLs de clonagem usam outro host, protocolo ou porta. Verifique a URL da instância ou adicione os repositórios pela URL.",
+    "vcs_url_mismatch_one": "{{count}} repositório foi ignorado porque a URL de clonagem usa outro host, protocolo ou porta. Verifique a URL da instância ou adicione o repositório pela URL.",
+    "vcs_url_mismatch_other": "{{count}} repositórios foram ignorados porque as URLs de clonagem usam outro host, protocolo ou porta. Verifique a URL da instância ou adicione os repositórios pela URL.",
+    "vcs_empty": "Nenhum repositório disponível nesta conexão.",
+    "retry": "Tentar novamente",
     "choose_from_github": "Escolher do GitHub",
     "github_browse_not_configured": "A navegação por repositórios requer GITHUB_APP_ID e GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "Não foi possível conectar o GitHub. Tente novamente.",
@@ -1904,6 +1936,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Inicie o daemon local para verificar o armazenamento.",
       "error_reveal_failed": "Não foi possível abrir esta pasta.",
+      "error_scan_timeout": "A verificação de armazenamento atingiu o tempo limite. Tente atualizar novamente.",
+      "scanning_progress": "Verificando armazenamento local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1998,11 +2032,10 @@
     "expiry_24h": "24 horas",
     "expiry_7d": "7 dias",
     "expiry_30d": "30 dias",
-    "expiry_never": "Nunca",
     "members_label": "Membros",
     "pending_label": "Convites pendentes",
     "share_links_label": "Links gerais",
-    "share_links_description": "Qualquer pessoa com o link pode entrar com a função escolhida até que ele expire ou você o revogue.",
+    "share_links_description": "Qualquer pessoa com o link pode entrar com a função escolhida até que ele expire, {{max}} pessoas tenham entrado ou você o revogue.",
     "search_placeholder": "Buscar nome ou e-mail",
     "no_results": "Nenhum membro corresponde a esta busca.",
     "no_invitations": "Nenhum convite pendente.",

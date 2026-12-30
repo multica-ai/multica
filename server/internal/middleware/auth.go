@@ -21,12 +21,13 @@ import (
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
 // rejectDeniedUser writes the response and returns true when the
-// authenticated user's account has been deleted, is temporarily disabled, or
-// is outside ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
+// authenticated user's account has been deleted, is suspended, or is outside
+// ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
 // when it carries one; otherwise the allowlist resolves it from userID.
 func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, authPath string) bool {
-	if err := auth.CheckAccountNotDeleted(r.Context(), userID); err != nil {
-		if errors.Is(err, auth.ErrAccountDeleted) {
+	if err := auth.CheckAccountState(r.Context(), userID); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrAccountDeleted):
 			slog.Info(
 				"auth: deleted account rejected",
 				"path", r.URL.Path,
@@ -36,20 +37,18 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(auth.AccountDeletedBody))
-			return true
+		case errors.Is(err, auth.ErrAccountSuspended):
+			slog.Warn(
+				"auth: suspended account rejected",
+				"path", r.URL.Path,
+				"user_id", userID,
+				"auth_path", authPath,
+			)
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
+		default:
+			slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
+			writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
 		}
-		slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
-		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
-		return true
-	}
-	if auth.IsTemporarilyDisabledUser(userID, email) {
-		slog.Warn(
-			"auth: temporarily disabled user rejected",
-			"path", r.URL.Path,
-			"user_id", userID,
-			"auth_path", authPath,
-		)
-		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return true
 	}
 	if err := auth.CheckUserAccess(r.Context(), userID, email); err != nil {
@@ -315,7 +314,7 @@ func extractToken(r *http.Request) (token string, fromCookie bool) {
 }
 
 // resolvePAT validates a raw mul_ Personal Access Token against patCache and
-// Postgres, applies deleted/disabled/allowlist checks, and returns its verified
+// Postgres, applies deleted/suspended/allowlist checks, and returns its verified
 // authorization metadata. Writes an HTTP error and returns ok=false on failure.
 func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, patCache *auth.PATCache, tokenString, authPath string) (PATAuth, bool) {
 	hash := auth.HashToken(tokenString)
