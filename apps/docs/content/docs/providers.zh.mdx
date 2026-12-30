@@ -154,6 +154,8 @@ Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code 和 ZeroClaw 
 
 向 Antigravity 下发受管 MCP 配置需要 `agy` 1.5.31 或更高版本；更早的版本仍可运行未配置 MCP 的智能体。Antigravity 只连接本地（stdio）和 Streamable HTTP 的 MCP server。使用旧版 SSE 传输方式的 MCP server 不会加入这次运行，智能体会收到该 server 不可用的提示。
 
+对于 Claude Code，只写了 `url`、没有写 `type` 的 MCP server 会按 Streamable HTTP 处理。如果 server 使用旧版 SSE 传输方式，请写明 `"type": "sse"`。Claude Code 因配置问题跳过某个 server 时，运行记录会写明是哪个 server 以及原因。
+
 <Callout type="warning">
 MCP server 的命令、参数和环境变量会随智能体配置保存在服务器端。不要把不需要共享的本地凭据直接写入配置。
 </Callout>

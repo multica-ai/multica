@@ -982,6 +982,8 @@ func requestUserID(r *http.Request) string {
 // unit tests, which set the headers directly.
 //
 // Returns ("agent", agentID) on success, ("member", userID) otherwise.
+//
+//txconn:ignore only in-process callers and unit tests reach the queries; Auth strips both headers or has already resolved them
 func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (actorType, actorID string) {
 	if r.Header.Get("X-Actor-Source") == "task_token" {
 		// Server-set header — the auth middleware stripped whatever the
@@ -1065,6 +1067,8 @@ func workspaceIDFromURL(r *http.Request, param string) string {
 
 // workspaceMember returns the member from middleware context, or falls back to a DB
 // lookup when the handler is called directly (e.g. in tests).
+//
+//txconn:ignore the routes that call this inside a transaction all run RequireWorkspaceMember
 func (h *Handler) workspaceMember(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	if m, ok := ctxMember(r.Context()); ok {
 		return m, true
@@ -1103,6 +1107,10 @@ func countOwners(members []db.Member) int {
 }
 
 func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID string) (db.Member, error) {
+	return getWorkspaceMemberWithQueries(ctx, h.Queries, userID, workspaceID)
+}
+
+func getWorkspaceMemberWithQueries(ctx context.Context, q *db.Queries, userID, workspaceID string) (db.Member, error) {
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
 		return db.Member{}, err
@@ -1111,7 +1119,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return db.Member{}, err
 	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
@@ -1120,7 +1128,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	}
 	// A machine credential authenticates as its owner; its role is capped at
 	// what the people behind it could do.
-	return middleware.CapMachineRole(ctx, h.Queries, member)
+	return middleware.CapMachineRole(ctx, q, member)
 }
 
 // patBoundToOtherWorkspace reports whether r was authenticated by a

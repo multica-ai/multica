@@ -144,6 +144,10 @@ Multica 會驗證兩個 token 是否來自同一個 app。連線成功後，頁�
 
 Bot 只會響應明確 @ 它的頻道訊息。執行時，它會在權限允許的範圍內讀取該 thread 的近期上下文。
 
+AI 代理可以用 `multica chat thread [<thread_id>] --output json` 讀取目前頻道裡的 thread。JSON 在可用時包含 Slack `channel_id`，還可能包含 `channel_name` 和 `permalink`。指定 thread ID 會選定那個 thread，每次執行的提示詞則會指明觸發它的訊息或 thread。沒有 thread 的私訊沒有 `thread_id`；沒有具體訊息可連結時，歷史記錄也不帶 permalink。
+
+頻道名稱需要對應的 Slack 對話讀取權限，預設 manifest 不申請。Permalink 由 Slack 提供，存取被拒、訊息已刪除，或 Slack 逾時、限流時可能拿不到。缺少的欄位會被省略，不影響讀取歷史或執行任務，也不需要額外權限或重新安裝。
+
 ### 傳送檔案
 
 在私聊裡，或者在 @ 提及 Bot 的頻道訊息裡直接帶上檔案。檔案會作為附件交給 AI 代理，和訊息一起處理。

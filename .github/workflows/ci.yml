@@ -1079,6 +1079,8 @@ jobs:
   # Its own runner rather than a backend-tests step: a cold darwin vet adds
   # ~1 GB to the build cache that job publishes (see MUL-7547), and here it
   # runs in parallel with the long pole instead of extending it.
+  # The transaction check shares the runner: it also type-checks the whole
+  # module and has nothing to do with the tests either.
   backend-darwin-vet:
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
@@ -1108,6 +1110,12 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: go vet ./...
+
+      # A request that holds a transaction and asks the pool for a second
+      # connection can stall the whole server under load.
+      - name: Check transactions use one connection
+        working-directory: server
+        run: go run ./cmd/txconncheck
 
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.

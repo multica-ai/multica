@@ -110,7 +110,8 @@ func (h *Handler) steerQueuedChat(w http.ResponseWriter, r *http.Request, tx pgx
 	ctx := r.Context()
 	ws := uuidToString(session.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, userID, ws)
-	if agent.ArchivedAt.Valid || session.Status != "active" || !h.canInvokeAgent(ctx, agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), ws) {
+	qtx := h.Queries.WithTx(tx)
+	if agent.ArchivedAt.Valid || session.Status != "active" || !canInvokeAgentWithQueries(ctx, qtx, agent, actorType, actorID, invokeOriginatorWithQueries(r, qtx, actorType, actorID), ws) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 		return
 	}
@@ -170,7 +171,7 @@ func (h *Handler) steerQueuedChat(w http.ResponseWriter, r *http.Request, tx pgx
 		return
 	}
 	message := []db.ChatMessage{{ID: messageID, Content: content, QuotedMessageID: quotedMessageID}}
-	if err := prependChatQuotes(ctx, h.Queries.WithTx(tx), session.ID, session.WorkspaceID, message); err != nil {
+	if err := prependChatQuotes(ctx, qtx, session.ID, session.WorkspaceID, message); err != nil {
 		writeError(w, 500, "could not load quoted chat message")
 		return
 	}

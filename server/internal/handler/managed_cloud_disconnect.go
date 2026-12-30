@@ -238,20 +238,20 @@ func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.Respon
 // connectionManagesRuntime reports whether a runtime belongs to a live managed cloud
 // connection, whose lifecycle is owned by connect and disconnect rather than
 // the generic runtime endpoints.
-func (h *Handler) connectionManagesRuntime(ctx context.Context, rt db.AgentRuntime) (bool, error) {
+func connectionManagesRuntime(ctx context.Context, q dbExecutor, rt db.AgentRuntime) (bool, error) {
 	provider := rt.Provider
 	if !isManagedCloudProvider(provider) {
 		return false, nil
 	}
 	var managed bool
-	err := h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_agent_connection WHERE provider=$2 AND workspace_id=$1)`, rt.WorkspaceID, provider).Scan(&managed)
+	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_agent_connection WHERE provider=$2 AND workspace_id=$1)`, rt.WorkspaceID, provider).Scan(&managed)
 	return managed, err
 }
 
 // refuseConnectionManagedRuntime writes the refusal for generic runtime mutations
 // on a connection-managed runtime and reports whether it did.
-func (h *Handler) refuseConnectionManagedRuntime(w http.ResponseWriter, ctx context.Context, rt db.AgentRuntime, message string) bool {
-	managed, err := h.connectionManagesRuntime(ctx, rt)
+func refuseConnectionManagedRuntime(w http.ResponseWriter, ctx context.Context, q dbExecutor, rt db.AgentRuntime, message string) bool {
+	managed, err := connectionManagesRuntime(ctx, q, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime connection")
 		return true

@@ -4969,11 +4969,13 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 // with runtimes and account-scoped WS support use a thirty-minute jittered
 // consistency check; daemons talking to older servers retain a five-minute
 // fallback. Bootstrap daemons without runtimes keep the shorter interval needed
-// to discover their first workspace. Account-scoped WS hints trigger an
-// immediate minimal sync, while a WS reconnect also reconciles settings and
-// runtime profiles changed during the connection gap.
+// to discover their first workspace, except that a daemon whose user belongs to
+// no workspace relaxes to five minutes while the WS that announces the first
+// one is connected (see workspaceSyncBaseInterval). Account-scoped WS hints
+// trigger an immediate minimal sync, while a WS reconnect also reconciles
+// settings and runtime profiles changed during the connection gap.
 func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
-	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval()))
+	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval(false)))
 	defer timer.Stop()
 
 	var reconcileCh <-chan struct{}
@@ -4986,8 +4988,8 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	}
 
 	var consecutiveFailures int
-	resetTimer := func() {
-		interval := workspaceSyncBackoff(d.workspaceSyncBaseInterval(), consecutiveFailures)
+	resetTimer := func(settled bool) {
+		interval := workspaceSyncBackoff(d.workspaceSyncBaseInterval(settled), consecutiveFailures)
 		if !timer.Stop() {
 			select {
 			case <-timer.C:
@@ -5002,7 +5004,7 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	// it, runs as a reconcile and the catch-up for the connection gap is not
 	// lost.
 	reconcileOwed := false
-	syncNow := func(reconcile bool) {
+	syncNow := func(reconcile, fromTimer bool) {
 		reconcile = reconcile || reconcileOwed
 		if err := d.syncWorkspacesFromAPI(ctx, reconcile); err != nil {
 			consecutiveFailures++
@@ -5012,7 +5014,7 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			consecutiveFailures = 0
 			reconcileOwed = false
 		}
-		resetTimer()
+		resetTimer(fromTimer && consecutiveFailures == 0)
 	}
 
 	for {
@@ -5026,21 +5028,35 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			// A settings or profile edit made while the websocket was down
 			// produced a hint nobody received. Reconnecting is the daemon's
 			// chance to catch up on it; the sync re-reads what changed.
-			syncNow(true)
+			syncNow(true, false)
 		case <-workspaceChangesCh:
 			// The hint fires for membership changes AND for workspace edits,
 			// including settings. Refresh cached settings for the workspaces
 			// we already track before reconciling the membership set.
 			d.refreshTrackedWorkspaceSettings(ctx)
-			syncNow(false)
+			syncNow(false, false)
 		case <-timer.C:
-			syncNow(false)
+			syncNow(false, true)
 		}
 	}
 }
 
-func (d *Daemon) workspaceSyncBaseInterval() time.Duration {
+// workspaceSyncBaseInterval returns the wait before the next timer sync.
+//
+// settled means the last sync succeeded and was started by the timer. Tracking
+// no workspace after a success means the server listed none, and a connected WS
+// announces the first one, so polling fast adds nothing. A sync started by a
+// hint or a reconnect does not count: the server may answer it from a read
+// replica that has not caught up with the change it announced, so one more
+// short interval has to confirm the empty list.
+//
+// A workspace without runtimes keeps the short interval: it is waiting for a
+// registration retry, which no hint announces.
+func (d *Daemon) workspaceSyncBaseInterval(settled bool) time.Duration {
 	if len(d.allRuntimeIDs()) == 0 {
+		if settled && d.trackedWorkspaceCount() == 0 && d.wsRPC.connected() && !d.client.usesLegacyWorkspaceEndpoint() {
+			return DefaultWorkspaceLegacySyncInterval
+		}
 		return DefaultWorkspaceBootstrapSyncInterval
 	}
 	if d.client.usesLegacyWorkspaceEndpoint() {
@@ -9953,6 +9969,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			if pluginHookHandler != nil {
 				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
+			}
+			if provider == "claude" {
+				agentMcpConfig = normalizeClaudeMcpTransports(agentMcpConfig)
 			}
 			effectiveMcpConfig = agentMcpConfig
 			if provider == "claude" && task.Agent.AppsOverlayMerged &&

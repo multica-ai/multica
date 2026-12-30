@@ -144,6 +144,10 @@ Multica 会验证两个 token 是否来自同一个 app。连接成功后，页�
 
 Bot 只会响应明确 @ 它的频道消息。执行时，它会在权限允许的范围内读取该 thread 的近期上下文。
 
+智能体可以用 `multica chat thread [<thread_id>] --output json` 读取当前频道里的 thread。JSON 在可用时包含 Slack `channel_id`，还可能包含 `channel_name` 和 `permalink`。指定 thread ID 会选定那个 thread，每次运行的提示词则会指明触发它的消息或 thread。没有 thread 的私聊没有 `thread_id`；没有具体消息可链接时，历史记录也不带 permalink。
+
+频道名称需要对应的 Slack 会话读取权限，默认 manifest 不申请。Permalink 由 Slack 提供，访问被拒、消息已删除，或 Slack 超时、限流时可能拿不到。缺少的字段会被省略，不影响读取历史或执行任务，也不需要额外权限或重新安装。
+
 ### 发送文件
 
 在私聊里，或者在 @ 提及 Bot 的频道消息里直接带上文件。文件会作为附件交给智能体，和消息一起处理。

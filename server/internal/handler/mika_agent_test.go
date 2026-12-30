@@ -158,6 +158,25 @@ func TestCreateMikaAgent_RepairsOnlyLiveAgentsAPIBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(live.RuntimeConfig), "agent_repaired") {
+		t.Fatal("the original binding was not repaired")
+	}
+	// The provisioning recheck can find an existing agent after taking
+	// the workspace lock. All binding checks must use that transaction.
+	t.Run("repair under the creation lock", func(t *testing.T) {
+		h := oneConnectionHandler(t)
+		req := withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/api/agents/mika", nil))
+		tx, err := h.TxStarter.Begin(req.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(req.Context())
+		w := httptest.NewRecorder()
+		updated, _, ok := h.reuseMikaAgent(w, req, live, "agent_locked", "env_a", tx)
+		if !ok || updated.ID != live.ID || !strings.Contains(string(updated.RuntimeConfig), "agent_locked") {
+			t.Fatalf("binding repair in existing transaction failed: %d", w.Code)
+		}
+	})
 	dbfx.Exec(t, `UPDATE agent SET archived_at=now() WHERE id=$1`, id)
 	// An archive may commit after the handler has already found a live Mika.
 	w := httptest.NewRecorder()
@@ -170,7 +189,7 @@ func TestCreateMikaAgent_RepairsOnlyLiveAgentsAPIBinding(t *testing.T) {
 	}
 	var binding string
 	dbfx.QueryRow(t, `SELECT runtime_config->>'agent_id' FROM agent WHERE id=$1`, id).Scan(&binding)
-	if binding != "agent_repaired" {
+	if binding != "agent_locked" {
 		t.Fatalf("archived Mika binding = %q, want agent_repaired", binding)
 	}
 }

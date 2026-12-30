@@ -152,6 +152,8 @@ La transmission d'une configuration MCP gérée à Pi nécessite Pi 0.99.0 ou un
 
 La transmission d'une configuration MCP gérée à Antigravity nécessite `agy` 1.5.31 ou une version ultérieure ; les versions antérieures continuent d'exécuter les agents sans configuration MCP. Antigravity se connecte uniquement aux serveurs MCP locaux (stdio) et Streamable HTTP. Un serveur qui utilise l'ancien transport SSE est exclu de l'exécution, et l'agent est informé qu'il n'est pas disponible.
 
+Pour Claude Code, un serveur MCP qui a une `url` mais pas de `type` est traité comme un serveur Streamable HTTP. S'il utilise l'ancien transport SSE, indiquez `"type": "sse"`. Lorsque Claude Code ignore un serveur à cause de sa configuration, la transcription de l'exécution indique le serveur concerné et la raison.
+
 <Callout type="warning">
 Les commandes, arguments et variables d'environnement des serveurs MCP sont enregistrés côté serveur avec la configuration de l'agent. N'écrivez pas dans la configuration des identifiants locaux que vous n'avez pas besoin de partager.
 </Callout>

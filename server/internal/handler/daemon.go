@@ -6675,6 +6675,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 	var runtimeProvider string
 	runtimeProviderLoaded := false
 	updated := false
+	var terminalUsage []TaskUsagePayload
 	q := h.Queries
 	var tx pgx.Tx
 	// A delayed receipt may confirm only one bucket. Keep already confirmed
@@ -6701,7 +6702,8 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		provider := normalizeProvider(u.Provider)
 		if provider == "" {
 			if !runtimeProviderLoaded {
-				if rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceTask, task.RuntimeID); err == nil {
+				lookup := service.RuntimeLookup{Queries: q, Metrics: h.Metrics, Source: obsmetrics.RuntimeLookupSourceTask}
+				if rt, err := lookup.Get(r.Context(), task.RuntimeID); err == nil {
 					runtimeProvider = normalizeProvider(rt.Provider)
 				} else {
 					slog.Warn("load runtime provider for usage backfill failed",
@@ -6758,7 +6760,8 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// RecordLLMUsage adds, and each flush would bill the tokens the previous
 		// flush already billed. The terminal report carries them once.
 		if !req.Snapshot {
-			h.TaskService.CaptureTaskUsage(r.Context(), task, provider, u.Model, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUSDTicks)
+			u.Provider = provider
+			terminalUsage = append(terminalUsage, u)
 		}
 
 		// Surface prompt-cache effectiveness per run so cache hit rates are
@@ -6787,6 +6790,10 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "commit usage snapshot")
 			return
 		}
+	}
+	// Metrics may look up the agent through the pool. Never hold a transaction here.
+	for _, u := range terminalUsage {
+		h.TaskService.CaptureTaskUsage(r.Context(), task, u.Provider, u.Model, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CostUSDTicks)
 	}
 	if updated {
 		// This invalidates the existing task and issue-usage queries without

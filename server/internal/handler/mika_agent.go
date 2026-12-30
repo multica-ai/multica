@@ -276,11 +276,22 @@ func (h *Handler) reuseMikaAgent(
 	if agentID == "" {
 		return agent, false, true
 	}
-	runtime, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, agent.RuntimeID)
+	if tx == nil {
+		var err error
+		tx, err = h.TxStarter.Begin(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to start agent update")
+			return db.Agent{}, false, false
+		}
+		defer tx.Rollback(r.Context())
+	}
+	qtx := h.Queries.WithTx(tx)
+	lookup := service.RuntimeLookup{Queries: qtx, Metrics: h.Metrics, Source: obsmetrics.RuntimeLookupSourceRuntimeAPI}
+	runtime, err := lookup.Get(r.Context(), agent.RuntimeID)
 	if err != nil || runtime.Provider != agentsapiruntime.Provider {
 		return agent, false, true
 	}
-	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(agent.WorkspaceID))
+	member, err := getWorkspaceMemberWithQueries(r.Context(), qtx, requestUserID(r), uuidToString(agent.WorkspaceID))
 	if err != nil ||
 		(!roleAllowed(member.Role, "owner", "admin") &&
 			uuidToString(agent.OwnerID) != requestUserID(r)) {
@@ -292,15 +303,6 @@ func (h *Handler) reuseMikaAgent(
 		writeError(w, http.StatusBadRequest, err.Error())
 		return db.Agent{}, false, false
 	}
-	if tx == nil {
-		tx, err = h.TxStarter.Begin(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to start agent update")
-			return db.Agent{}, false, false
-		}
-		defer tx.Rollback(r.Context())
-	}
-	qtx := h.Queries.WithTx(tx)
 	// Archiving, transferring ownership or rebinding the runtime can race the lookup above.
 	current, err := qtx.GetAgentForClaimUpdate(r.Context(), agent.ID)
 	if err != nil {

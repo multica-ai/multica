@@ -34,9 +34,9 @@ import (
 
 const featureLockedCode = "feature_locked"
 
-// featureAdmission is an admitted addition to a paid feature that is being
-// observed. Call admitted once the write has committed; it records the attempt
-// and is a no-op when nothing needs recording.
+// featureAdmission is a decided addition to a paid feature. After an admitted
+// one, call admitted once the write has committed; it records the attempt and is
+// a no-op when nothing needs recording.
 type featureAdmission struct {
 	attempts service.EntitlementFeatureAttempts
 	attempt  service.FeatureAttempt
@@ -47,6 +47,12 @@ func (a featureAdmission) admitted(ctx context.Context) {
 	if a.record {
 		a.attempts.Record(ctx, a.attempt)
 	}
+}
+
+// rejected records an addition that decide refused. The record outlives the
+// refused write and uses its own connection, so end any transaction first.
+func (a featureAdmission) rejected(ctx context.Context) {
+	a.attempts.Record(ctx, a.attempt)
 }
 
 // requireFeatureAddition decides whether the caller may add to feature's
@@ -65,7 +71,7 @@ func (h *Handler) requireFeatureAddition(w http.ResponseWriter, r *http.Request,
 // paidFeature is one paid feature's decision for one workspace, read ahead of
 // the write. A handler that decides whether its write adds only while holding
 // row locks reads it first, so it never waits on Cloud under a lock, then
-// calls addition on the locked state.
+// calls decide on the locked state.
 type paidFeature struct {
 	attempts service.EntitlementFeatureAttempts
 	attempt  service.FeatureAttempt
@@ -89,21 +95,32 @@ func (h *Handler) paidFeature(ctx context.Context, workspaceID pgtype.UUID, feat
 	}
 }
 
-// addition decides one write that adds to the feature. ok=false means the
-// addition is rejected: the rejection is already recorded and the caller
-// answers feature_locked. Otherwise the returned admission records an
+// decide judges one write that adds to the feature. ok=false means the addition
+// is refused: the caller ends its transaction, calls rejected on the returned
+// admission and answers feature_locked. Otherwise the admission records an
 // observed addition once the write commits.
-func (f paidFeature) addition(ctx context.Context, operation string) (featureAdmission, bool) {
+func (f paidFeature) decide(operation string) (featureAdmission, bool) {
 	if !f.active {
 		return featureAdmission{}, true
 	}
-	attempt := f.attempt
-	attempt.Operation = operation
-	if attempt.Decision.Restricted() {
-		f.attempts.Record(ctx, attempt)
+	admission := featureAdmission{attempts: f.attempts, attempt: f.attempt}
+	admission.attempt.Operation = operation
+	if admission.attempt.Decision.Restricted() {
+		return admission, false
+	}
+	admission.record = true
+	return admission, true
+}
+
+// addition is decide for a caller without a transaction: a rejection is already
+// recorded.
+func (f paidFeature) addition(ctx context.Context, operation string) (featureAdmission, bool) {
+	admission, ok := f.decide(operation)
+	if !ok {
+		admission.rejected(ctx)
 		return featureAdmission{}, false
 	}
-	return featureAdmission{attempts: f.attempts, attempt: attempt, record: true}, true
+	return admission, true
 }
 
 func writeFeatureLocked(w http.ResponseWriter, feature entitlement.FeatureName) {

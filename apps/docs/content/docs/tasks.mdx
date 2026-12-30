@@ -110,16 +110,26 @@ The failure reasons shown in the execution log and [Analytics](/analytics#errors
 | Reason | Meaning | What to do |
 | --- | --- | --- |
 | `runtime_offline` | The runtime went offline during the run | Restore the runtime and retry; see [Daemon and runtimes](/daemon-runtimes) |
+| `runtime_reconnect_timeout` | An automatic retry waited for the offline runtime to come back, and the reconnect grace ran out | Bring the runtime back online, then retry |
 | `queued_expired` | The runtime stopped heartbeating for longer than the reconnect grace, and the run had also been queued that long | Confirm the runtime is online, then retry |
 | `runtime_recovery` | The daemon reclaimed an interrupted run after restarting | Retry directly |
+| `runtime_access_denied` | The agent's owner is not allowed to use the private runtime the agent is bound to | Have the runtime owner [share it](/daemon-runtimes#private-and-public-runtimes) with the agent's owner, or bind the agent to a runtime its owner can use |
+| `runtime_access_revoked` | The runtime owner stopped sharing the runtime with the agent's owner, so the run was cancelled | Bind the agent to a runtime its owner can use, then retry |
+| `project_access_revoked` | The person the run works for, or the agent's owner, lost access to the [private project](/projects#private-projects) before the run started, so it was cancelled | Ask someone who manages the project's access to add them back, then retry |
+| `skill_bundle_unavailable` | The daemon could not download the agent's skills, so the tool never started | Retries automatically; if it persists, check the connection and proxy settings between that machine and the Multica server |
+| `runtime_cli_timeout` | The local OpenClaw CLI did not answer in time while the run was being prepared | Check that `openclaw` responds on that machine, or raise `MULTICA_OPENCLAW_CLI_TIMEOUT` (default `30s`) for the daemon, then retry |
 | `environment_prepare_failed` | The daemon could not set up the execution environment for this run — its working directory, or the local runtime config written into it | Read the raw error to see which step failed, then check that machine: disk space, permissions, a directory still in use, or the AI coding tool's local config |
 | `local_directory_missing` | The local folder linked to the project no longer exists on the computer running the agent — it was deleted or moved after it was linked | Restore the folder at the same path, then retry. To use a new location, remove the old folder from **Resources** (its **⋯** menu → **Remove**) and link the new one from Desktop on that computer — browsers cannot pick folders; see [Project resources](/project-resources) |
+| `local_directory_error` | The project's local folder exists but cannot be used, or a parallel run's changes could not be saved to its branch | Read the raw error, then fix the folder's path or permissions, or resolve the Git problem it names |
 | `cancelled` | Stopped manually, or cancelled along with an archive or delete | Nothing to do |
 | `timeout` | Exceeded the daemon's configured execution time limit | Narrow the issue scope, or adjust the daemon's `agent_timeout` |
 | `iteration_limit` | Hit the iteration cap for a run | Narrow the issue scope |
 | `agent_blocked` | The agent reported it cannot proceed | Provide what its comment asked for |
 | `api_invalid_request` | The model API refused this conversation: the request was rejected as invalid (for example an unreadable image), or the model declined to answer | The next run starts a fresh session automatically. If the same request keeps being refused, rephrase it or switch models |
 | `codex_semantic_inactivity` | Codex produced no meaningful output for too long and was judged stalled | Retry, or adjust the Codex inactivity timeout |
+| `cleanup_unconfirmed` | The processes of this run have not been confirmed as exited | Check that machine for leftover processes, then retry manually. Later runs of the same agent on that runtime wait or are blocked until the exit is confirmed or a manual retry succeeds |
+| `cleanup_blocked` | The run did not start because the processes of an earlier run of the same agent on that runtime have not been confirmed as exited. The earlier run may have failed or been cancelled | Check for leftover processes, then retry manually. Automatic runs work again only after that retry succeeds or the exit is confirmed; a failed retry does not lift the block |
+| `invalid_task_identity` | The run no longer matched its agent or the person it works for, for example because the agent moved to another runtime before the run started, a wakeup lost its authorization, or an account was disabled | Read the raw error. If the agent moved, retry; otherwise restore the access it names first |
 
 </Tab>
 <Tab value="Tool side (agent_error.*)" id="agent-error-reasons">
