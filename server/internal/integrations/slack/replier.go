@@ -48,7 +48,7 @@ const (
 // bindingMinter is the binding-token surface the replier needs.
 // *BindingTokenService satisfies it.
 type bindingMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, slackUserID string) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, slackUserID, displayName string) (BindingToken, error)
 }
 
 type controlAckLedger interface {
@@ -60,6 +60,7 @@ type OutboundReplier struct {
 	binding     bindingMinter
 	decrypt     Decrypter
 	newSender   func(creds credentials) replySender
+	userInfo    func(ctx context.Context, creds credentials, userID string) (*slack.User, error)
 	appURL      string
 	bindingPath string
 	logger      *slog.Logger
@@ -111,6 +112,9 @@ func NewOutboundReplier(cfg OutboundReplierConfig) *OutboundReplier {
 	}
 	r.newSender = func(c credentials) replySender {
 		return newSlackSender(c, slack.New(c.BotToken), logger)
+	}
+	r.userInfo = func(ctx context.Context, c credentials, userID string) (*slack.User, error) {
+		return slack.New(c.BotToken).GetUserInfoContext(ctx, userID)
 	}
 	return r
 }
@@ -227,7 +231,7 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	if r.appURL == "" {
 		return errors.New("app url not configured")
 	}
-	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender)
+	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender, r.displayName(ctx, inst, sender))
 	if err != nil {
 		return fmt.Errorf("mint binding token: %w", err)
 	}
@@ -242,7 +246,7 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 		return r.postResult(ctx, inst, msg, res, text)
 	}
 	// In a channel or multi-person DM the link must reach only the sender: the
-	// token binds the sender's Slack id to whichever Multica user opens it
+	// token binds the sender's Slack id to whichever Multica user confirms it
 	// first, so a link visible to others lets them claim the sender's identity.
 	row, ok := inst.Platform.(db.ChannelInstallation)
 	if !ok {
@@ -263,6 +267,27 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 		return fmt.Errorf("private binding prompt failed (%v) and DM notice failed: %w", ephemeralErr, err)
 	}
 	return fmt.Errorf("private binding prompt failed, posted DM notice instead: %w", ephemeralErr)
+}
+
+// displayName looks up what Slack calls the sender, for the confirmation page.
+// Best-effort: empty when the app lacks users:read or Slack does not answer in
+// time.
+func (r *OutboundReplier) displayName(ctx context.Context, inst engine.ResolvedInstallation, sender string) string {
+	row, ok := inst.Platform.(db.ChannelInstallation)
+	if !ok || r.userInfo == nil {
+		return ""
+	}
+	creds, err := decodeCredentials(row.Config, r.decrypt)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, engine.DisplayNameTimeout)
+	defer cancel()
+	user, err := r.userInfo(ctx, creds, sender)
+	if err != nil || user == nil {
+		return ""
+	}
+	return slackDisplayName(*user)
 }
 
 func issueCreatedText(res engine.Result) string {

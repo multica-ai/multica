@@ -82,13 +82,19 @@ Direct each follow-up to the Bot, even in an existing session. The session doesn
 
 For WeChat, scanning the QR code binds that WeChat account to the Multica user who started the connection. Messages use that user's workspace permissions. Scan with your own account and do not share the QR code; other accounts and group messages are not accepted.
 
-For Feishu/Lark, Slack, DingTalk, WeCom, and Telegram, the first time a member messages the Bot, they receive an account binding link. After signing in to Multica, the platform account is linked to their membership in the current workspace.
+For Feishu/Lark, Slack, DingTalk, WeCom, and Telegram, the first time a member messages the Bot, they receive an account binding link. The link opens a page that shows the chat account, the workspace, the agent, and the Multica account they are signed in with. Nothing is linked until they click **Link account**. Before confirming, check that the chat account is your own: once linked, its messages run as you. Multica emails you when an account is linked.
 
 Multica only runs the agent after binding completes. Every message re-checks account binding and workspace membership; after leaving a workspace, the Bot can no longer be used to reach it.
 
 <Callout type="info">
 Account binding only confirms who the sender is. Other members on the chat platform are not automatically added to the Multica workspace.
 </Callout>
+
+### View and unlink your accounts
+
+Open **Settings → Profile** and go to **Linked chat accounts** to see every chat account linked to you, across all your workspaces. Click **Unlink** to stop an account's messages from running as you. Unlinking a Slack account covers every Slack Bot in that workspace.
+
+To link an account again, message the Bot to get a new link. For WeChat, connect again by scanning the QR code.
 
 ## Manage connections
 

@@ -1168,6 +1168,22 @@
       "toast_not_configured": "目前部署未設定 GitHub 整合",
       "toast_save_failed": "儲存 Git 身分失敗"
     },
+    "linked_chats": {
+      "title": "已綁定的聊天帳號",
+      "description": "這些帳號傳給機器人的訊息會以你的身分執行。",
+      "empty": "尚未綁定聊天帳號。",
+      "load_failed": "無法載入已綁定的聊天帳號。",
+      "retry": "重試",
+      "linked_at": "{{date}} 綁定",
+      "unlink": "解除綁定",
+      "unlink_aria": "解除綁定 {{name}}",
+      "dialog_title": "解除綁定這個聊天帳號？",
+      "dialog_description": "{{account}} 傳送的訊息將不再以你的身分在 {{workspace}} 中執行。",
+      "dialog_slack": "對該工作區的所有 Slack 機器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除綁定聊天帳號",
+      "toast_failed": "無法解除綁定聊天帳號"
+    },
     "email_label": "電子郵件"
   },
   "notifications": {

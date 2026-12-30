@@ -1168,6 +1168,22 @@
       "toast_not_configured": "当前部署未配置 GitHub 集成",
       "toast_save_failed": "保存 Git 身份失败"
     },
+    "linked_chats": {
+      "title": "已绑定的聊天账号",
+      "description": "这些账号发给机器人的消息会以你的身份运行。",
+      "empty": "还没有绑定聊天账号。",
+      "load_failed": "无法加载已绑定的聊天账号。",
+      "retry": "重试",
+      "linked_at": "{{date}} 绑定",
+      "unlink": "解除绑定",
+      "unlink_aria": "解除绑定 {{name}}",
+      "dialog_title": "解除绑定这个聊天账号？",
+      "dialog_description": "{{account}} 发送的消息将不再以你的身份在 {{workspace}} 中运行。",
+      "dialog_slack": "对该工作区的所有 Slack 机器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除绑定聊天账号",
+      "toast_failed": "无法解除绑定聊天账号"
+    },
     "email_label": "邮箱"
   },
   "notifications": {
