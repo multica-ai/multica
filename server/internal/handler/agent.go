@@ -2879,7 +2879,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !h.requireSecondFactorForAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
+	if h.submitInstructionChange(w, r, existing, req, rawFields) {
+		return
+	}
+	if !h.verifyAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
 		return
 	}
 

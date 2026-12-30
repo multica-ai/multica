@@ -119,6 +119,7 @@ export function isTitledByType(item: Pick<InboxItem, "type" | "issue_id">): bool
     item.type === "autopilot_quota_exceeded" ||
     item.type === "app_tool_calls_quota_exceeded" ||
     item.type === "storage_quota_exceeded" ||
+    item.type === "instruction_change_requested" ||
     isRunVerificationNotice(item) ||
     (item.type === "run_verification_expired" && !item.issue_id)
   );

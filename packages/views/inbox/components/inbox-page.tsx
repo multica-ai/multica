@@ -156,6 +156,7 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { InstructionChangeNotice } from "./instruction-change-notice";
 import { RunVerificationNotice } from "./run-verification-notice";
 import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
@@ -1858,7 +1859,7 @@ export function InboxPage() {
                 : getInboxDisplayTitle(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
-            {isRunVerificationNotice(detailItem) ? (
+            {isRunVerificationNotice(detailItem) || detailItem.type === "instruction_change_requested" ? (
               <InboxDetailLabel item={detailItem} />
             ) : (
               typeLabels[detailItem.type]
@@ -1873,6 +1874,8 @@ export function InboxPage() {
         <AppCallQuotaNotice item={detailItem} />
       ) : detailItem.type === "storage_quota_exceeded" ? (
         <StorageQuotaNotice item={detailItem} />
+      ) : detailItem.type === "instruction_change_requested" ? (
+        <InstructionChangeNotice item={detailItem} />
       ) : isRunVerificationNotice(detailItem) ? (
         <RunVerificationNotice />
       ) : detailItem.type === "quick_create_failed" ? (
@@ -1903,8 +1906,10 @@ export function InboxPage() {
       <div
         className={cn(
           "flex gap-2",
-          // This notice has its own buttons: keep the two rows apart.
-          isAutopilotQuotaNotice(detailItem.type) ? "mt-8" : "mt-4",
+          // These notices have their own buttons: keep the two rows apart.
+          isAutopilotQuotaNotice(detailItem.type) || detailItem.type === "instruction_change_requested"
+            ? "mt-8"
+            : "mt-4",
         )}
       >
         {(detailItem.type === "doc_comment" || detailItem.type === "doc_mentioned") &&

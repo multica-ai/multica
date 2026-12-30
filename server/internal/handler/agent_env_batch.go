@@ -232,7 +232,7 @@ func (h *Handler) BatchUpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !req.DryRun && h.runVerificationEnabled(r) {
-		// One second factor covers the batch.
+		// One verification covers the batch.
 		var runtimeIDs []pgtype.UUID
 		for _, agentUUID := range agentUUIDs {
 			agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{ID: agentUUID, WorkspaceID: wsUUID})
@@ -243,7 +243,7 @@ func (h *Handler) BatchUpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if !h.requireSecondFactorOnProtected(w, r, runtimeIDs...) {
+		if !h.requireMachineGrant(w, r, runtimeIDs...) {
 			return
 		}
 	}

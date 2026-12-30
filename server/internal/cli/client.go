@@ -263,7 +263,10 @@ var DefaultTransport = sync.OnceValue(func() http.RoundTripper {
 //
 // workspace-guests-v1 keeps guests in workspace member and invitation lists,
 // which the server hides from clients that cannot render the guest role.
-const clientCapabilities = "stable_attachment_urls,workspace-guests-v1"
+//
+// instruction-changes-v1 lets the server store new instructions for a person to
+// confirm instead of refusing them; `agent update` says so.
+const clientCapabilities = "stable_attachment_urls,workspace-guests-v1,instruction-changes-v1"
 
 func (c *APIClient) setHeaders(req *http.Request) {
 	req.Header.Set("X-Client-Capabilities", clientCapabilities)

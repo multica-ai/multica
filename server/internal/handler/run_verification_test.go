@@ -880,11 +880,11 @@ func TestHeldRunIsCancelledAfterADay(t *testing.T) {
 	}
 }
 
-// Settings that decide what later runs do on the machine need a fresh second
-// factor, whoever changes them and whether or not a grant is running.
-func TestAgentSettingsOnAProtectedMachineNeedASecondFactor(t *testing.T) {
+// Settings that decide what later runs do on the machine follow the window, as
+// starting a run does. Moving an agent onto it asks every time.
+func TestAgentSettingsOnAProtectedMachineNeedAVerification(t *testing.T) {
 	m := newProtectedMachine(t)
-	m.verify(t, m.owner, m.secret)
+	endWindow := func() { dbfx.Exec(t, `DELETE FROM two_factor_grant WHERE user_id = $1`, m.owner) }
 	stored := map[string]any{
 		"name": "renamed " + uuid.NewString()[:8], "instructions": "as before", "custom_args": []string{"--fast"},
 		"runtime_config": map[string]any{"mode": "x"}, "mcp_config": map[string]any{"mcpServers": map[string]any{}}, "runtime_id": m.runtimeID,
@@ -896,6 +896,7 @@ func TestAgentSettingsOnAProtectedMachineNeedASecondFactor(t *testing.T) {
 	wantCode(t, update(stored, ""), http.StatusForbidden, secondFactorRequiredCode)
 	update(stored, m.secret).Want(http.StatusOK)
 	// An older client sends every field back.
+	endWindow()
 	stored["name"] = "renamed again " + uuid.NewString()[:8]
 	update(stored, "").Want(http.StatusOK)
 
@@ -907,23 +908,37 @@ func TestAgentSettingsOnAProtectedMachineNeedASecondFactor(t *testing.T) {
 		"clear mcp_config": {"mcp_config": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			endWindow()
 			wantCode(t, update(body, ""), http.StatusForbidden, secondFactorRequiredCode)
+			m.verify(t, m.owner, m.secret)
+			// The window covers the person, not their tokens.
+			req := withURLParam(newRequestAs(m.owner, http.MethodPatch, "/", body), "id", m.agentID)
+			wantCode(t, testutil.Call(t, testHandler.UpdateAgent, req), http.StatusForbidden, sessionRequiredCode)
+			update(body, "").Want(http.StatusOK)
 		})
 	}
+	t.Run("a save starts the window", func(t *testing.T) {
+		endWindow()
+		update(map[string]any{"instructions": "one"}, m.secret).Want(http.StatusOK)
+		update(map[string]any{"instructions": "two"}, "").Want(http.StatusOK)
+	})
 
 	t.Run("environment variables", func(t *testing.T) {
 		env := func(vars map[string]string, secret string) *testutil.Response {
 			req := inSession(newRequestAs(m.owner, http.MethodPut, "/", map[string]any{"custom_env": vars}), m.owner)
 			return testutil.Call(t, testHandler.UpdateAgentEnv, withURLParam(withProof(t, req, m.owner, secret), "id", m.agentID))
 		}
+		endWindow()
 		wantCode(t, env(map[string]string{"A": "1"}, ""), http.StatusForbidden, secondFactorRequiredCode)
 		env(map[string]string{"A": "1"}, m.secret).Want(http.StatusOK)
-		env(map[string]string{"A": "1"}, "").Want(http.StatusOK)
+		env(map[string]string{"A": "2"}, "").Want(http.StatusOK)
 		batch := func(dryRun bool) *testutil.Response {
 			return testutil.Call(t, testHandler.BatchUpdateAgentEnv, inSession(newRequestAs(m.owner, http.MethodPost, "/", map[string]any{
 				"agent_ids": []string{m.agentID}, "set": map[string]string{"B": "2"}, "dry_run": dryRun,
 			}), m.owner))
 		}
+		batch(false).Want(http.StatusOK)
+		endWindow()
 		batch(true).Want(http.StatusOK)
 		wantCode(t, batch(false), http.StatusForbidden, secondFactorRequiredCode)
 	})
@@ -937,6 +952,7 @@ func TestAgentSettingsOnAProtectedMachineNeedASecondFactor(t *testing.T) {
 		wantHeld(t, held, true)
 		update(map[string]any{"runtime_id": free}, "").Want(http.StatusOK)
 		wantHeld(t, held, false)
+		m.verify(t, m.owner, m.secret)
 		wantCode(t, update(map[string]any{"runtime_id": m.runtimeID}, ""), http.StatusForbidden, secondFactorRequiredCode)
 		update(map[string]any{"runtime_id": m.runtimeID}, m.secret).Want(http.StatusOK)
 	})
@@ -951,6 +967,8 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 	}
 
 	t.Run("runtime profile", func(t *testing.T) {
+		// Asks every time, inside the window too.
+		m.verify(t, m.owner, m.secret)
 		body := map[string]any{"display_name": "wrapped " + uuid.NewString()[:8], "protocol_family": "codex", "command_name": "codex-wrapped", "daemon_id": m.daemonID}
 		wantCode(t, call(testHandler.CreateRuntimeProfile, http.MethodPost, body, ""), http.StatusForbidden, secondFactorRequiredCode)
 		var profile struct {
@@ -981,8 +999,12 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 			req := inSession(newRequestAs(m.owner, http.MethodPost, "/", map[string]any{"server_id": created.ID}), m.owner)
 			return testutil.Call(t, testHandler.AddAgentMcpServer, withURLParam(withProof(t, req, m.owner, secret), "id", m.agentID))
 		}
+		endWindow := func() { dbfx.Exec(t, `DELETE FROM two_factor_grant WHERE user_id = $1`, m.owner) }
+		endWindow()
 		wantCode(t, add(""), http.StatusForbidden, secondFactorRequiredCode)
 		add(m.secret).WantOneOf(http.StatusOK, http.StatusCreated)
+		call(testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID).Want(http.StatusOK)
+		endWindow()
 		wantCode(t, call(testHandler.UpdateWorkspaceMcpServer, http.MethodPatch, server, "", "serverId", created.ID),
 			http.StatusForbidden, secondFactorRequiredCode)
 		toggle := func(enabled bool) *testutil.Response {
@@ -991,6 +1013,8 @@ func TestRuntimeProfilesAndMcpServersOnAProtectedMachine(t *testing.T) {
 		}
 		toggle(false).Want(http.StatusOK)
 		wantCode(t, toggle(true), http.StatusForbidden, secondFactorRequiredCode)
+		m.verify(t, m.owner, m.secret)
+		toggle(true).Want(http.StatusOK)
 	})
 }
 

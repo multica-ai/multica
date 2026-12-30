@@ -366,5 +366,7 @@ WITH policies AS (
     DELETE FROM two_factor_policy WHERE two_factor_policy.owner_id = @user_id
 ), changes AS (
     DELETE FROM two_factor_policy_change WHERE two_factor_policy_change.owner_id = @user_id OR two_factor_policy_change.changed_by = @user_id
+), instruction_changes AS (
+    DELETE FROM agent_instruction_change WHERE agent_instruction_change.user_id = @user_id
 )
 DELETE FROM two_factor_grant WHERE two_factor_grant.user_id = @user_id OR two_factor_grant.owner_id = @user_id;

@@ -63,6 +63,10 @@ export type InboxItemType =
   // waits for them to verify, or was cancelled because they did not in time.
   | "run_verification_required"
   | "run_verification_expired"
+  // An agent run changed an agent's instructions on a machine that asks for
+  // two-step verification (MUL-12583); the change waits for the recipient.
+  // Details carry change_id and agent_id, the agent it changes.
+  | "instruction_change_requested"
   | "app_action_result";
 
 /**

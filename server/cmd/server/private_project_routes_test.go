@@ -98,6 +98,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"instruction-changes/{id}":       {why: "new instructions for a workspace agent that wait for the caller"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},

@@ -139,6 +139,7 @@ import type {
   AccountDeletionBlocker,
   AccountDeletionPreflight,
   TwoFactorChallenge,
+  InstructionChange,
   RunVerification,
   TwoFactorStatus,
 } from "../types";
@@ -4120,6 +4121,20 @@ export const RunVerificationSchema = z
         })
         .loose(),
     ),
+  })
+  .loose();
+
+// Both texts are required: what is on screen has to be what a confirmation
+// puts into effect, so a change without them is never shown.
+export const InstructionChangeSchema: z.ZodType<InstructionChange> = z
+  .object({
+    id: z.string().min(1),
+    agent_id: z.string().min(1),
+    agent_name: z.string().catch(""),
+    submitted_by_agent_id: z.string().catch(""),
+    before: z.string(),
+    after: z.string(),
+    outdated: z.boolean().catch(false),
   })
   .loose();
 

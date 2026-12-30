@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api, SecondFactorCancelledError, setApiInstance } from "@multica/core/api";
 import { ApiClient } from "@multica/core/api/client";
 import { useModalStore } from "@multica/core/modals";
+import { runVerificationOptions } from "@multica/core/run-verification";
 import type { AgentRuntime, HeldRun, RunVerification } from "@multica/core/types";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import { signInForTest } from "../test/session";
@@ -139,6 +140,24 @@ describe("the second-step prompt", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(server.requests.map((request) => request.proof?.code)).toEqual([undefined, "000000", "123456"]);
     expect(server.requests.at(-1)?.body).toEqual({ window_seconds: 1800 });
+  });
+
+  it("reads again what the viewer is verified for, since an answer can start that", async () => {
+    const Reader = () => <>{useQuery(runVerificationOptions("workspace-1")).status}</>;
+    show(
+      <>
+        <SecondFactorPromptHost />
+        <Reader />
+      </>,
+    );
+    await screen.findByText("success");
+    const saved = save();
+    await screen.findByRole("textbox", { name: "Authenticator code" });
+    expect(server.reads).toBe(1);
+    await typeCode("123456");
+    await press("Verify");
+    await saved;
+    await waitFor(() => expect(server.reads).toBe(2));
   });
 
   it("gives the request up when it is closed", async () => {

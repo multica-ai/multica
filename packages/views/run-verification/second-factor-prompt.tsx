@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, SecondFactorCancelledError } from "@multica/core/api";
+import { runVerificationKeys } from "@multica/core/run-verification";
 import { classifyTwoFactorError, isTwoFactorProofFailure } from "@multica/core/two-factor";
 import type { TwoFactorVerification } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -38,6 +40,7 @@ interface PromptRequest {
  */
 export function SecondFactorPromptHost() {
   const { t } = useT("auth");
+  const qc = useQueryClient();
   const [requests, setRequests] = useState<readonly PromptRequest[]>([]);
   const [shown, setShown] = useState<PromptRequest | null>(null);
   const waiting = useRef(new Map<number, PromptRequest>());
@@ -62,6 +65,8 @@ export function SecondFactorPromptHost() {
                 (answer) => {
                   settle();
                   resolve(answer);
+                  // It may have verified the person for a machine for a while.
+                  void qc.invalidateQueries({ queryKey: runVerificationKeys.everywhere() });
                 },
                 (err: unknown) => {
                   if (isTwoFactorProofFailure(classifyTwoFactorError(err))) throw err;
@@ -82,7 +87,7 @@ export function SecondFactorPromptHost() {
       uninstall();
       for (const request of [...pending.values()]) request.cancel();
     };
-  }, []);
+  }, [qc]);
 
   // The answered request stays on screen while the dialog closes.
   const current = requests[0] ?? null;
