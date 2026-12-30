@@ -458,7 +458,7 @@ function OptionButton({
         <View className="flex-row items-center gap-1.5 flex-wrap">
           <Text className="text-sm font-medium text-foreground">{label}</Text>
           {recommended ? (
-            <View className="rounded bg-primary/15 px-1.5 py-0.5">
+            <View className="rounded-sm bg-primary/15 px-1.5 py-0.5">
               <Text className="text-[11px] font-medium text-primary">
                 {t("question.recommended")}
               </Text>
