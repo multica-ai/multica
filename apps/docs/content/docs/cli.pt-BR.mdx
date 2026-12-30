@@ -552,6 +552,14 @@ Arquivos de configuração da CLI contêm tokens que podem acessar o Multica com
 
 As tabelas abaixo cobrem todos os comandos de nível superior atuais, agrupados da mesma forma que a própria CLI os agrupa. Todos os comandos aceitam as flags globais `--server-url`, `--workspace-id`, `--profile` e `--debug`. `--output` é registrado por comando e o formato padrão varia: comandos `list` usam tabela por padrão, enquanto comandos `get` e `create` geralmente usam JSON. A lista completa de flags é definida por `multica <command> --help`.
 
+### Diagnosticar erros de login
+
+A mensagem genérica da CLI de sessão expirada ou de usuário sem login corresponde a HTTP 401. Um token ausente, expirado ou revogado pode gerar a mesma resposta. HTTP 403 indica acesso negado e 5xx indica um erro no servidor.
+
+Para uma conta pessoal, execute `multica auth status` no mesmo ambiente, com o mesmo servidor e perfil. Se `MULTICA_TOKEN` tiver um valor não vazio, ele terá prioridade sobre o token salvo. Leia a mensagem mesmo que o código de saída seja zero. Mantenha a saída em sigilo, pois ela pode conter caracteres do token. Se o token de uma tarefa for rejeitado, pare e aguarde um novo token fornecido pelo ambiente de execução. Nunca o substitua por um token pessoal.
+
+Uma verificação posterior bem-sucedida só confirma o acesso naquele momento. Para investigar a falha anterior, anote o horário em UTC e a versão da CLI no momento do erro e peça ao administrador que procure o ID da solicitação nos logs do servidor.
+
 Em caso de erro HTTP 401, 403 ou 5xx da API, compartilhe apenas o trecho de diagnóstico no fim da mensagem, como `(HTTP 401, request_id=…)`, se houver. A CLI dá preferência ao ID da solicitação retornado pelo servidor. Se um servidor antigo não enviar o ID ou um proxy o alterar, ele poderá ser diferente do ID nos logs do servidor. Evite publicar a saída de `--debug`, pois ela pode conter caminhos de URL e corpos de resposta.
 
 ### Anexos de tarefas
