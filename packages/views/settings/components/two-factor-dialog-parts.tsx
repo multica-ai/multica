@@ -64,12 +64,19 @@ export function TwoFactorDialogShell({
   open,
   onOpenChange,
   className,
+  ownCloseButton = false,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   className?: string;
-  children: (dialog: { setLocked: (locked: boolean) => void; close: () => void }) => ReactNode;
+  /** The content draws the close button itself; see `locked` for when to. */
+  ownCloseButton?: boolean;
+  children: (dialog: {
+    setLocked: (locked: boolean) => void;
+    locked: boolean;
+    close: () => void;
+  }) => ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
   // A step that wants focus takes it. Otherwise it stays on the dialog: on the
@@ -87,9 +94,9 @@ export function TwoFactorDialogShell({
         ref={popupRef}
         initialFocus={popupRef}
         className={cn("sm:max-w-md", className)}
-        showCloseButton={!locked}
+        showCloseButton={!ownCloseButton && !locked}
       >
-        {children({ setLocked, close: () => onOpenChange(false) })}
+        {children({ setLocked, locked, close: () => onOpenChange(false) })}
       </DialogContent>
     </Dialog>
   );
@@ -117,7 +124,7 @@ export function StepBody({ step, children }: { step: string; children: ReactNode
   const reduceMotion = useReducedMotion();
   if (reduceMotion) return <div>{children}</div>;
   return (
-    <AnimatedHeight reserveHeight>
+    <AnimatedHeight>
       <AnimatePresence mode="wait" initial={false}>
         <StepPane key={step}>{children}</StepPane>
       </AnimatePresence>
@@ -298,55 +305,41 @@ export function ProofInstruction({ method }: { method: TwoFactorMethod }) {
  * went wrong, and the other methods. It lines up with the dialog's title, and
  * the dialog's own button submits it.
  */
-export function ProofFields({
-  entry,
-  instruction = true,
-  showMethodSwitch = true,
-}: {
-  entry: TwoFactorProofEntry;
-  /** Off where the dialog's description already is the instruction. */
-  instruction?: boolean;
-  /** Off where the dialog places alternative methods in its footer. */
-  showMethodSwitch?: boolean;
-}) {
+export function ProofFields({ entry }: { entry: TwoFactorProofEntry }) {
   const { method } = entry;
   if (method === null) return null;
   const Icon = TWO_FACTOR_METHOD_ICONS[method];
-  const hasSwitch = showMethodSwitch && entry.methods.some((m) => m !== method);
-  if (!instruction && method === "passkey" && !entry.error && !hasSwitch) return null;
   return (
     <div className="flex w-full flex-col gap-3">
-      {instruction ? (
-        <p className="flex items-start gap-3 rounded-lg border border-surface-border bg-muted/40 p-3 text-body text-pretty text-foreground">
-          <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="min-w-0">
-            <ProofInstruction method={method} />
-          </span>
-        </p>
-      ) : null}
+      <p className="flex gap-3 text-body text-pretty text-muted-foreground">
+        <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          <ProofInstruction method={method} />
+        </span>
+      </p>
       {method === "passkey" ? null : (
-        <TwoFactorCodeEntry
-          method={method}
-          code={entry.code}
-          onCodeChange={entry.setCode}
-          disabled={entry.busy}
-          invalid={Boolean(entry.error)}
-          shakeKey={entry.shakeKey}
-          autoFocus
-        />
-      )}
-      {entry.error ? <FormError>{entry.error}</FormError> : null}
-      {/* Pulled out by the rows' own padding, so their icons meet the text's edge. */}
-      {hasSwitch ? (
-        <div className="-mx-2">
-          <TwoFactorMethodSwitch
-            methods={entry.methods}
+        <div className={method === "totp" ? "self-start" : undefined}>
+          <TwoFactorCodeEntry
             method={method}
-            onMethodChange={entry.setMethod}
+            code={entry.code}
+            onCodeChange={entry.setCode}
             disabled={entry.busy}
+            invalid={Boolean(entry.error)}
+            shakeKey={entry.shakeKey}
+            autoFocus
           />
         </div>
-      ) : null}
+      )}
+      {entry.error ? <FormError className="text-left">{entry.error}</FormError> : null}
+      {/* Pulled out by the rows' own padding, so their icons meet the text's edge. */}
+      <div className="-mx-3 empty:hidden">
+        <TwoFactorMethodSwitch
+          methods={entry.methods}
+          method={method}
+          onMethodChange={entry.setMethod}
+          disabled={entry.busy}
+        />
+      </div>
     </div>
   );
 }

@@ -115,6 +115,9 @@ function show(ui: ReactNode) {
 }
 const typeCode = (code: string) => userEvent.type(screen.getByRole("textbox", { name: "Authenticator code" }), code);
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
+/** `second` comes after `first` for a reader, and for the Tab key. */
+const follows = (first: Element, second: Element) =>
+  Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("the second-step prompt", () => {
   const save = () => {
@@ -134,6 +137,8 @@ describe("the second-step prompt", () => {
     await typeCode("000000");
     await press("Verify");
     await screen.findByText("That code didn't work. Try again.");
+    // The input is handed back for the next try, from the button that was pressed.
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Authenticator code" })).toHaveFocus());
     await typeCode("123456");
     await press("Verify");
     expect(await saved).toBe("saved");
@@ -177,15 +182,17 @@ describe("the second-step prompt", () => {
     await waitFor(() => expect(passkey).toHaveFocus());
     expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Confirm with your passkey to continue.");
 
-    const footer = screen.getByRole("dialog").querySelector('[data-slot="dialog-footer"]');
+    // The method in use has the dialog's one solid button; the other comes
+    // after it, under "or".
     const fallback = await screen.findByRole("button", { name: "Use your authenticator app" });
-    expect(footer).not.toContainElement(passkey);
-    expect(footer).toContainElement(fallback);
+    expect(follows(passkey, screen.getByText("or"))).toBe(true);
+    expect(follows(screen.getByText("or"), fallback)).toBe(true);
 
     await userEvent.click(fallback);
     expect(screen.getByRole("textbox", { name: "Authenticator code" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
-    expect(footer).toContainElement(screen.getByRole("button", { name: "Use a passkey" }));
+    const verify = screen.getByRole("button", { name: "Verify" });
+    expect(verify).toBeDisabled();
+    expect(follows(verify, screen.getByRole("button", { name: "Use a passkey" }))).toBe(true);
 
     await press("Use a passkey");
     expect(screen.getByRole("button", { name: "Continue with passkey" })).toHaveFocus();
@@ -248,9 +255,7 @@ describe("the held runs dialog", () => {
     modal(null);
     const start = await screen.findByRole("button", { name: "Verify and start" });
     await waitFor(() => expect(start).toHaveFocus());
-    const footer = screen.getByRole("dialog").querySelector('[data-slot="dialog-footer"]');
-    expect(footer).not.toContainElement(start);
-    expect(footer).toContainElement(screen.getByRole("button", { name: "Use your authenticator app" }));
+    expect(follows(start, screen.getByRole("button", { name: "Use your authenticator app" }))).toBe(true);
   });
 
   it("says whose run it is and what was asked, without the comment's markup", async () => {

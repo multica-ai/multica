@@ -6,27 +6,18 @@ import { api, SecondFactorCancelledError } from "@multica/core/api";
 import { runVerificationKeys } from "@multica/core/run-verification";
 import { classifyTwoFactorError, isTwoFactorProofFailure } from "@multica/core/two-factor";
 import type { TwoFactorVerification } from "@multica/core/types";
-import { Button } from "@multica/ui/components/ui/button";
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@multica/ui/components/ui/dialog";
-import { KeyRound } from "@multica/ui/icons";
-import { TwoFactorCodeEntry, TwoFactorMethodSwitch } from "../auth/two-factor-code-entry";
 import { useT } from "../i18n";
 import {
-  FormError,
-  ProofInstruction,
-  SPINNER,
   StepBody,
   TwoFactorDialogShell,
   useDialogLock,
 } from "../settings/components/two-factor-dialog-parts";
-import { SecondFactorFields, useSecondFactor } from "./second-factor";
-
-const FORM_ID = "second-factor-prompt";
+import {
+  SECOND_FACTOR_DIALOG,
+  SecondFactorFields,
+  SecondFactorHeader,
+  useSecondFactor,
+} from "./second-factor";
 
 interface PromptRequest {
   id: number;
@@ -100,13 +91,14 @@ export function SecondFactorPromptHost() {
     <TwoFactorDialogShell
       key={shown.id}
       open={current === shown}
-      className="sm:max-w-sm"
+      className={`sm:max-w-sm ${SECOND_FACTOR_DIALOG}`}
+      ownCloseButton
       onOpenChange={(open) => {
         if (!open) shown.cancel();
       }}
     >
-      {({ setLocked, close }) => (
-        <PromptFlow attempt={shown.attempt} setLocked={setLocked} onClose={close} />
+      {({ setLocked, locked, close }) => (
+        <PromptFlow attempt={shown.attempt} setLocked={setLocked} locked={locked} onClose={close} />
       )}
     </TwoFactorDialogShell>
   );
@@ -115,110 +107,45 @@ export function SecondFactorPromptHost() {
 function PromptFlow({
   attempt,
   setLocked,
+  locked,
   onClose,
 }: {
   attempt: PromptRequest["attempt"];
   setLocked: (locked: boolean) => void;
+  locked: boolean;
   onClose: () => void;
 }) {
   const { t } = useT("auth");
   const factor = useSecondFactor(attempt);
   const { entry } = factor;
-  const ready = factor.state === "ready";
-  const { method } = entry;
-  const passkey = method === "passkey";
-  const hasAlternative = ready && method !== null && entry.methods.some((m) => m !== method);
   useDialogLock(setLocked, entry.busy);
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t(($) => $.two_factor.title)}</DialogTitle>
-        <DialogDescription>
-          {ready && method ? (
-            <ProofInstruction method={method} />
-          ) : (
-            t(($) => $.second_factor.description)
-          )}
-        </DialogDescription>
-      </DialogHeader>
-      <StepBody step={factor.state}>
-        {ready && method ? (
-          <form
-            id={FORM_ID}
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              entry.submit();
-            }}
-          >
-            {passkey ? null : (
-              <TwoFactorCodeEntry
-                method={method}
-                code={entry.code}
-                onCodeChange={entry.setCode}
-                disabled={entry.busy}
-                invalid={Boolean(entry.error)}
-                shakeKey={entry.shakeKey}
-                autoFocus
-              />
-            )}
-            <Button
-              // A new button per method, so picking the passkey hands it the focus.
-              key={method}
-              type="submit"
-              size="lg"
-              className="w-full"
-              autoFocus={passkey}
-              disabled={entry.busy || !entry.canSubmit}
-              aria-busy={entry.busy || undefined}
-            >
-              {entry.busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
-              {passkey
-                ? entry.busy
-                  ? t(($) => $.two_factor.passkey_waiting)
-                  : t(($) => $.two_factor.passkey_button)
-                : t(($) => $.second_factor.submit)}
-            </Button>
-            {entry.error ? <FormError>{entry.error}</FormError> : null}
-          </form>
-        ) : (
+      <SecondFactorHeader
+        factor={factor}
+        closeLabel={t(($) => $.second_factor.cancel)}
+        closable={!locked}
+      />
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          entry.submit();
+        }}
+      >
+        <StepBody step={factor.state}>
           <SecondFactorFields
             factor={factor}
             onLeave={onClose}
-            instruction={false}
-            showMethodSwitch={false}
+            submitLabel={
+              entry.method === "passkey"
+                ? entry.busy
+                  ? t(($) => $.two_factor.passkey_waiting)
+                  : t(($) => $.two_factor.passkey_button)
+                : t(($) => $.second_factor.submit)
+            }
           />
-        )}
-      </StepBody>
-      <DialogFooter
-        className={
-          hasAlternative
-            ? "flex-row items-center justify-between px-4 sm:justify-between"
-            : "flex-row justify-end px-4"
-        }
-      >
-        {hasAlternative && method ? (
-          <div className="-ml-2 min-w-0">
-            <TwoFactorMethodSwitch
-              methods={entry.methods}
-              method={method}
-              onMethodChange={entry.setMethod}
-              disabled={entry.busy}
-              inline
-            />
-          </div>
-        ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={onClose}
-          disabled={entry.busy}
-        >
-          {t(($) => $.second_factor.cancel)}
-        </Button>
-      </DialogFooter>
+        </StepBody>
+      </form>
     </>
   );
 }

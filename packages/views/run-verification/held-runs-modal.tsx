@@ -13,30 +13,21 @@ import type { HeldRun } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@multica/ui/components/ui/dialog";
+import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { KeyRound } from "@multica/ui/icons";
-import { TwoFactorCodeEntry, TwoFactorMethodSwitch } from "../auth/two-factor-code-entry";
+import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { useT } from "../i18n";
 import { plainTriggerSummary } from "../issues/components/task-run-labels";
 import { AppLink } from "../navigation";
+import { FormError, StepBody } from "../settings/components/two-factor-dialog-parts";
 import {
-  FormError,
-  ProofInstruction,
-  SPINNER,
-  StepBody,
-} from "../settings/components/two-factor-dialog-parts";
-import { SecondFactorFields, useSecondFactor } from "./second-factor";
-
-const FORM_ID = "held-runs";
+  SECOND_FACTOR_DIALOG,
+  SecondFactorFields,
+  SecondFactorHeader,
+  SecondFactorSubmit,
+  useSecondFactor,
+} from "./second-factor";
 
 /**
  * The viewer's runs that wait for their two-step verification. One answer
@@ -57,7 +48,6 @@ export function HeldRunsModal({
   data: Record<string, unknown> | null;
 }) {
   const { t } = useT("agents");
-  const { t: tAuth } = useT("auth");
   const wsId = useWorkspaceId();
   const query = useQuery(runVerificationOptions(wsId));
   const release = useReleaseHeldRuns(wsId);
@@ -77,15 +67,8 @@ export function HeldRunsModal({
   );
 
   const factor = useSecondFactor((proof) => release.mutateAsync({ taskIds, proof }).then(onClose));
-  const { method } = factor.entry;
   const busy = release.isPending || factor.entry.busy;
   const asks = runs.length > 0 && !verified;
-  const passkey = asks && method === "passkey";
-  const hasAlternative =
-    asks &&
-    factor.state === "ready" &&
-    method !== null &&
-    factor.entry.methods.some((m) => m !== method);
   const popupRef = useRef<HTMLDivElement>(null);
   const start = () => {
     if (verified) release.mutateAsync({ taskIds }).then(onClose, () => {});
@@ -103,21 +86,15 @@ export function HeldRunsModal({
       <DialogContent
         ref={popupRef}
         initialFocus={popupRef}
-        className="sm:max-w-md"
-        showCloseButton={!busy}
+        className={cn("sm:max-w-md", SECOND_FACTOR_DIALOG)}
+        showCloseButton={false}
       >
-        <DialogHeader>
-          <DialogTitle>{tAuth(($) => $.two_factor.title)}</DialogTitle>
-          {asks ? (
-            <DialogDescription>
-              {factor.state === "ready" && method ? (
-                <ProofInstruction method={method} />
-              ) : (
-                tAuth(($) => $.second_factor.description)
-              )}
-            </DialogDescription>
-          ) : null}
-        </DialogHeader>
+        <SecondFactorHeader
+          factor={factor}
+          asks={asks}
+          closeLabel={t(($) => $.held_runs.close)}
+          closable={!busy}
+        />
 
         {query.isPending ? (
           <Skeleton className="h-14 w-full" />
@@ -132,8 +109,7 @@ export function HeldRunsModal({
           <p className="text-body text-muted-foreground">{t(($) => $.held_runs.empty)}</p>
         ) : (
           <form
-            id={FORM_ID}
-            className="grid gap-3"
+            className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!busy && taskIds.length > 0) start();
@@ -158,55 +134,19 @@ export function HeldRunsModal({
             </ul>
             {asks ? (
               <StepBody step={factor.state}>
-                {factor.state === "ready" && method ? (
-                  <div className="flex flex-col gap-3">
-                    {method === "passkey" ? null : (
-                      <TwoFactorCodeEntry
-                        method={method}
-                        code={factor.entry.code}
-                        onCodeChange={factor.entry.setCode}
-                        disabled={busy}
-                        invalid={Boolean(factor.entry.error)}
-                        shakeKey={factor.entry.shakeKey}
-                        autoFocus
-                      />
-                    )}
-                    <Button
-                      // A new button per method, so picking the passkey hands it the focus.
-                      key={passkey ? "passkey" : "other"}
-                      type="submit"
-                      size="lg"
-                      className="w-full"
-                      autoFocus={passkey}
-                      disabled={busy || taskIds.length === 0 || !factor.entry.canSubmit}
-                      aria-busy={busy || undefined}
-                    >
-                      {busy ? SPINNER : passkey ? <KeyRound aria-hidden="true" /> : null}
-                      {t(($) => $.held_runs.verify_and_start)}
-                    </Button>
-                    {factor.entry.error ? <FormError>{factor.entry.error}</FormError> : null}
-                  </div>
-                ) : (
-                  <SecondFactorFields
-                    factor={factor}
-                    onLeave={onClose}
-                    instruction={false}
-                    showMethodSwitch={false}
-                  />
-                )}
+                <SecondFactorFields
+                  factor={factor}
+                  onLeave={onClose}
+                  submitLabel={t(($) => $.held_runs.verify_and_start)}
+                  busy={busy}
+                  disabled={taskIds.length === 0}
+                />
               </StepBody>
             ) : (
-              <div className="flex flex-col gap-3">
-                <Button
-                  type="submit"
-                  size="lg"
-                  className="w-full"
-                  disabled={busy || taskIds.length === 0}
-                  aria-busy={busy || undefined}
-                >
-                  {busy ? SPINNER : null}
+              <div className="flex flex-col gap-4">
+                <SecondFactorSubmit busy={busy} disabled={taskIds.length === 0}>
                   {t(($) => $.held_runs.start, { count: taskIds.length })}
-                </Button>
+                </SecondFactorSubmit>
                 {release.isError ? (
                   <FormError>{t(($) => $.held_runs.start_failed)}</FormError>
                 ) : null}
@@ -214,36 +154,6 @@ export function HeldRunsModal({
             )}
           </form>
         )}
-
-        <DialogFooter
-          className={
-            hasAlternative
-              ? "flex-row items-center justify-between px-4 sm:justify-between"
-              : "flex-row justify-end px-4"
-          }
-        >
-          {hasAlternative && method ? (
-            <div className="-ml-2 min-w-0">
-              <TwoFactorMethodSwitch
-                methods={factor.entry.methods}
-                method={method}
-                onMethodChange={factor.entry.setMethod}
-                disabled={busy}
-                inline
-              />
-            </div>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            onClick={onClose}
-            disabled={busy}
-          >
-            {t(($) => $.held_runs.close)}
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

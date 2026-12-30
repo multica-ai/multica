@@ -70,65 +70,71 @@ export function TwoFactorMethodSwitch({
   method,
   onMethodChange,
   disabled = false,
-  inline = false,
+  variant = "rows",
 }: {
   methods: readonly TwoFactorMethod[];
   method: TwoFactorMethod;
   onMethodChange: (method: TwoFactorMethod) => void;
   disabled?: boolean;
-  /** Quiet single-action footer switch instead of stacked rows. */
-  inline?: boolean;
+  /**
+   * `cards` sets them apart under a rule that says "or", each a bordered
+   * option: for a prompt that ends in its own button, which they follow.
+   */
+  variant?: "rows" | "cards";
 }) {
   const { t } = useT("auth");
   const others = methods.filter((m) => m !== method);
   if (others.length === 0) return null;
-  return (
-    <div
-      data-slot="two-factor-methods"
-      className={inline ? "flex flex-wrap items-center gap-1" : "flex w-full flex-col gap-0.5"}
-    >
-      {others.map((other) => {
-        const Icon = TWO_FACTOR_METHOD_ICONS[other];
-        const label =
-          other === "passkey"
+  const cards = variant === "cards";
+  const rows = others.map((other) => {
+    const Icon = TWO_FACTOR_METHOD_ICONS[other];
+    return (
+      <Button
+        key={other}
+        type="button"
+        variant={cards ? "outline" : "ghost"}
+        onClick={() => onMethodChange(other)}
+        disabled={disabled}
+        // A row, not a pill: the label wraps in the longer languages
+        // instead of being cut.
+        className={cn(
+          "h-auto w-full justify-start gap-3 px-3 py-2 text-left font-normal whitespace-normal",
+          cards ? "min-h-13 rounded-xl text-body-lg" : "min-h-9",
+        )}
+      >
+        {cards ? (
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-surface-border bg-muted/60 text-muted-foreground">
+            <Icon className="size-4" aria-hidden="true" />
+          </span>
+        ) : (
+          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+        )}
+        <span className="min-w-0 flex-1">
+          {other === "passkey"
             ? t(($) => $.two_factor.use_passkey)
             : other === "recovery_code"
               ? t(($) => $.two_factor.use_recovery_code)
-              : t(($) => $.two_factor.use_authenticator);
-        if (inline) {
-          return (
-            <Button
-              key={other}
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onMethodChange(other)}
-              disabled={disabled}
-              className="h-auto min-h-7 justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal text-muted-foreground hover:text-foreground"
-            >
-              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{label}</span>
-            </Button>
-          );
-        }
-        return (
-          <Button
-            key={other}
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onMethodChange(other)}
-            disabled={disabled}
-            // A row, not a pill: the label wraps in the longer languages
-            // instead of being cut.
-            className="h-auto min-h-8 w-full justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal text-muted-foreground hover:text-foreground"
-          >
-            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1">{label}</span>
-            <ChevronRight className="size-3.5 text-faint-foreground" aria-hidden="true" />
-          </Button>
-        );
-      })}
+              : t(($) => $.two_factor.use_authenticator)}
+        </span>
+        <ChevronRight className="size-4 text-faint-foreground" aria-hidden="true" />
+      </Button>
+    );
+  });
+  if (!cards) {
+    return (
+      <div data-slot="two-factor-methods" className="flex w-full flex-col gap-0.5">
+        {rows}
+      </div>
+    );
+  }
+  return (
+    <div data-slot="two-factor-methods" className="flex w-full flex-col gap-4">
+      <div className="flex items-center gap-3 text-label text-muted-foreground">
+        <span className="h-px flex-1 bg-surface-border" aria-hidden="true" />
+        {t(($) => $.two_factor.or)}
+        <span className="h-px flex-1 bg-surface-border" aria-hidden="true" />
+      </div>
+      <div className="flex flex-col gap-2">{rows}</div>
     </div>
   );
 }
@@ -149,6 +155,7 @@ export function TwoFactorCodeEntry({
   shakeKey = 0,
   inputRef,
   autoFocus = false,
+  size = "default",
 }: {
   method: TwoFactorCodeMethod;
   code: string;
@@ -161,6 +168,8 @@ export function TwoFactorCodeEntry({
   shakeKey?: number;
   inputRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
+  /** `lg` draws the six boxes as tall as the large button they sit above. */
+  size?: "default" | "lg";
 }) {
   const { t } = useT("auth");
 
@@ -190,7 +199,8 @@ export function TwoFactorCodeEntry({
               <InputOTPSlot
                 key={index}
                 index={index}
-                className="size-10 text-title-sm font-medium"
+                // 40px keeps six of them inside a 320px window.
+                className={size === "lg" ? "size-10 text-title-sm font-medium sm:size-11" : undefined}
               />
             ))}
           </InputOTPGroup>
