@@ -99,7 +99,6 @@ type sessionReportContract struct {
 	serial bool
 	// resumeID builds the ID to resume when it is not an opaque string.
 	resumeID func(t *testing.T) string
-	tune     func(backend Backend, mode string)
 }
 
 func contractSessionFile(t *testing.T) string {
@@ -183,23 +182,13 @@ echo '{"type":"turn_start"}'`),
 			daemonNamesSession: true,
 			resumeID:           contractSessionFile,
 		},
-		// OpenClaw prints nothing until its turn ends.
-		"openclaw": {
-			script:             contractStreamScript(`if [ "$FAKE_MODE" = crash ]; then sleep 1; fi`),
-			resumeKeepsID:      true,
-			daemonNamesSession: true,
-			tune: func(backend Backend, mode string) {
-				if mode != "setup-failure" {
-					backend.(*openclawBackend).sessionReportDelay = time.Millisecond
-				}
-			},
-		},
 	}
 }
 
 // sessionReportExempt lists backends that deliberately break the contract.
 var sessionReportExempt = map[string]string{
-	"museapp": "a restarted daemon blocks automatic retries until the remote worker is confirmed gone, so an early ID would not help one resume",
+	"openclaw": "it prints nothing until its turn ends, so nothing shows mid-run that the session holds any work, and it answers an unknown ID with an empty session instead of an error",
+	"museapp":  "a restarted daemon blocks automatic retries until the remote worker is confirmed gone, so an early ID would not help one resume",
 }
 
 // TestSessionReportContract is the contract every resumable backend owes the
@@ -296,9 +285,6 @@ func (c sessionReportContract) start(t *testing.T, mode, session, resume, model 
 	backend, err := ResolveBackend(c.provider, cfg)
 	if err != nil {
 		t.Fatalf("new %s backend: %v", c.provider, err)
-	}
-	if c.tune != nil {
-		c.tune(backend, mode)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	run, err := backend.Execute(ctx, "long task", ExecOptions{

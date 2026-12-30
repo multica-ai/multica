@@ -54,20 +54,7 @@ var openclawBlockedArgs = map[string]blockedArgMode{
 // stdout — similar to the opencode backend.
 type openclawBackend struct {
 	cfg Config
-	// sessionReportDelay overrides openclawSessionReportDelay in tests.
-	sessionReportDelay time.Duration
 }
-
-// openclawSessionReportDelay is how long a run must stay alive before its
-// session ID is reported as resumable.
-//
-// OpenClaw prints nothing until the turn ends, so uptime is the only sign that
-// it got past startup. Reporting at launch would pin a session that a startup
-// failure, such as a state directory lock, never created. OpenClaw accepts an
-// unknown --session-id and silently starts an empty session, so the next run
-// would be told it is resuming a conversation it does not have. The lock and
-// Gateway connection waits last up to about 18 seconds.
-const openclawSessionReportDelay = 30 * time.Second
 
 func (b *openclawBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	execPath := b.cfg.ExecutablePath
@@ -150,31 +137,7 @@ func (b *openclawBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		defer close(resCh)
 
 		startTime := time.Now()
-
-		// Report the session ID mid-run so the daemon can pin the resume pointer.
-		sessionReported := false
-		outputDone := make(chan struct{})
-		reportDone := make(chan struct{})
-		go func() {
-			defer close(reportDone)
-			delay := b.sessionReportDelay
-			if delay <= 0 {
-				delay = openclawSessionReportDelay
-			}
-			select {
-			case <-time.After(delay):
-				sessionReported = trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
-			case <-outputDone:
-			}
-		}()
-
 		scanResult := b.processOutput(stdout, msgCh)
-		close(outputDone)
-		<-reportDone
-		// An interrupted run prints no result to read the session ID from.
-		if scanResult.sessionID == "" && sessionReported {
-			scanResult.sessionID = sessionID
-		}
 
 		// openclaw delivered a complete result but would not exit. Cancel the
 		// run context so CommandContext kills it and cmd.Wait can return —
