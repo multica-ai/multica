@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 )
 
 type requestMetaContextKey struct{}
@@ -63,10 +64,12 @@ func RequestMetadata(trusted []netip.Prefix) func(http.Handler) http.Handler {
 // X-Request-Id is dropped: the ID ends up in logs and audit records, which
 // must not carry a value the caller chose.
 func ServerRequestID(next http.Handler) http.Handler {
-	withID := chimw.RequestID(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del(chimw.RequestIDHeader)
-		withID.ServeHTTP(w, r)
+		id := uuid.NewString()
+		w.Header().Set(chimw.RequestIDHeader, id)
+		ctx := context.WithValue(r.Context(), chimw.RequestIDKey, id)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
