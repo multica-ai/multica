@@ -943,11 +943,19 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	}
 	metadataTimedOut := metadataCtx.Err() == context.DeadlineExceeded
 	cancelMetadata()
-	if len(models) > 0 {
-		return Catalog{Models: models, Fallback: metadataIncomplete}, nil
+	if len(models) > 0 && !metadataIncomplete {
+		return Catalog{Models: models}, nil
 	}
 
-	// A timed-out metadata probe must not expire the plain listing.
+	// The plain listing is the recovery path for every degraded v2 read, not
+	// only an empty one. `waitForOpenCodeCatalogPlugins` gives up after a few
+	// seconds, but a cold server can still be short of ready past that budget:
+	// a provider declared in the user's config installs its npm package during
+	// activation, and until that lands /api/model answers with the built-in
+	// providers only — a cold probe once reported 9 built-in models where
+	// `opencode models` listed the user's custom provider too. The CLI's own
+	// `models` command synchronizes with its own activation, so it is the only
+	// reader here that can name those late-registering providers.
 	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
 	defer cancelFallback()
 	args := []string{"models"}
@@ -959,14 +967,46 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	}
 	cmd := runtimeCmd.exec(fallbackCtx, args...)
 	hideAgentWindow(cmd)
+	// A stale config can produce a non-zero exit with a usable catalog.
 	out, _ := outputOwned(cmd, runtimeCmd.logger)
-	models = parseOpenCodeModels(string(out))
+	listed := parseOpenCodeModels(string(out))
 	if len(models) == 0 {
-		return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
+		if len(listed) == 0 {
+			return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
+		}
+		// V2's plain listing contains IDs only. It can't validate saved variants
+		// or replace an existing complete catalog, even if the API failed quickly.
+		return Catalog{Models: listed, Fallback: usesV2 || metadataTimedOut}, nil
 	}
-	// V2's plain listing contains IDs only. It can't validate saved variants
-	// or replace an existing complete catalog, even if the API failed quickly.
-	return Catalog{Models: models, Fallback: usesV2 || metadataTimedOut}, nil
+	// Metadata read succeeded but reported itself incomplete. Keep the API
+	// snapshot's reasoning variants and grow it with the listing's extra IDs;
+	// the result stays Fallback because neither read alone verified the whole
+	// catalog. A complete catalog is never reached here, so the listing cannot
+	// downgrade one.
+	if len(listed) == 0 {
+		return Catalog{Models: models, Fallback: true}, nil
+	}
+	return Catalog{Models: mergeOpenCodeListings(models, listed), Fallback: true}, nil
+}
+
+// mergeOpenCodeListings folds a plain `opencode models` listing into a partial
+// API snapshot. The API read owns metadata — reasoning variants the plain v2
+// listing does not carry — so on an ID collision the API entry wins; the
+// listing owns coverage and contributes the IDs the partial snapshot predates.
+func mergeOpenCodeListings(api, listed []Model) []Model {
+	index := make(map[string]int, len(api)+len(listed))
+	for i, model := range api {
+		index[model.ID] = i
+	}
+	merged := api
+	for _, model := range listed {
+		if _, seen := index[model.ID]; seen {
+			continue
+		}
+		index[model.ID] = len(merged)
+		merged = append(merged, model)
+	}
+	return merged
 }
 
 // OpenCode 2.x GET /api/model returns Location.response(Model.Info[]): an

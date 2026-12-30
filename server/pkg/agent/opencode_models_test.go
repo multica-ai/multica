@@ -202,6 +202,162 @@ esac
 	}
 }
 
+// TestDiscoverOpenCodeV2ColdStartMergesCLIListing reproduces the cold-start
+// race that hid custom providers (MUL-9717): the plugin readiness budget
+// expires while a config-declared provider's package is still installing, so
+// /api/model answers with the built-in providers only. Discovery must run the
+// CLI's own listing — which synchronizes with its activation — and fold its
+// extra IDs into the partial snapshot instead of reporting the partial catalog
+// as the best available answer.
+func TestDiscoverOpenCodeV2ColdStartMergesCLIListing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	const partial = `{"data":[{"providerID":"builtin","id":"m1","variants":[{"id":"high"}]}]}`
+	const full = `{"data":[{"providerID":"builtin","id":"m1","variants":[{"id":"high"}]},{"providerID":"agent2api","id":"glm-x"}]}`
+	failedCustom := `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}},{"id":"agent2api","features":{"server":true},"state":{"status":"failed","error":"installing"}}]}`
+	readyPlugins := `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}}]}`
+
+	dir := t.TempDir()
+	trace := filepath.Join(dir, "trace")
+	t.Setenv("OPENCODE_TEST_TRACE", trace)
+	var plugins atomic.Value
+	plugins.Store(failedCustom)
+	// The catalog snapshot the API serves lags the plugin inventory: the first
+	// cold read is partial even though only the CLI's own cold start observes
+	// the finished registration, later reads see the whole provider set.
+	var modelReads atomic.Int32
+	var pluginReads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, ok := r.BasicAuth(); !ok || user != "opencode" || password == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/plugin":
+			// The first cold activation reports a failed custom provider
+			// plugin; by the second discovery's activation it has installed.
+			if pluginReads.Add(1) == 1 {
+				fmt.Fprint(w, plugins.Load().(string))
+				return
+			}
+			fmt.Fprint(w, readyPlugins)
+		case "/api/model":
+			if modelReads.Add(1) == 1 {
+				fmt.Fprint(w, partial)
+				return
+			}
+			fmt.Fprint(w, full)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	fake := filepath.Join(dir, "opencode")
+	writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+case "$1" in
+ --version) echo 'opencode v2.6.7' ;;
+ serve) echo '{"url":"%s"}'; cat >/dev/null ;;
+ api) exit 1 ;;
+ models)
+   echo "$1 $2" >> "$OPENCODE_TEST_TRACE"
+   printf 'builtin/m1\nagent2api/glm-x\n'
+   ;;
+ *) exit 1 ;;
+esac
+`, server.URL)))
+
+	command := Command{Path: fake}
+	key := discoveryCacheKey("opencode", command)
+	modelCacheMu.Lock()
+	delete(modelCache, key)
+	modelCacheMu.Unlock()
+	t.Cleanup(func() {
+		modelCacheMu.Lock()
+		delete(modelCache, key)
+		modelCacheMu.Unlock()
+	})
+
+	// Cold start: the API probe reports itself incomplete, so discovery falls
+	// back to the listing and the merged catalog must NOT be cached.
+	cold, err := ListModels(t.Context(), "opencode", command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cold.Fallback {
+		t.Fatalf("cold-start catalog must stay non-authoritative: %+v", cold)
+	}
+	wantIDs := []string{"builtin/m1", "agent2api/glm-x"}
+	gotIDs := make([]string, 0, len(cold.Models))
+	for _, m := range cold.Models {
+		gotIDs = append(gotIDs, m.ID)
+	}
+	if !reflect.DeepEqual(gotIDs, wantIDs) {
+		t.Fatalf("cold-start models = %q, want %q", gotIDs, wantIDs)
+	}
+	if cold.Models[0].Thinking == nil {
+		t.Fatal("merge lost the API snapshot's reasoning variants")
+	}
+	if cold.Models[1].Thinking != nil {
+		t.Fatalf("listing-only model acquired thinking: %+v", cold.Models[1])
+	}
+	modelCacheMu.Lock()
+	_, cached := modelCache[key]
+	modelCacheMu.Unlock()
+	if cached {
+		t.Fatal("an incomplete catalog must not be cached")
+	}
+
+	// Warm retry: the same request re-probes (nothing was cached) and now sees
+	// the finished activation. The complete catalog is authoritative — and
+	// that is the one the cache accepts.
+	warm, err := ListModels(t.Context(), "opencode", command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warm.Fallback || len(warm.Models) != 2 || warm.Models[1].ID != "agent2api/glm-x" {
+		t.Fatalf("warm catalog = %+v, err = %v", warm, err)
+	}
+	if !warm.Verified() {
+		t.Fatalf("warm catalog should be verified: %+v", warm)
+	}
+	modelCacheMu.Lock()
+	_, cached = modelCache[key]
+	modelCacheMu.Unlock()
+	if !cached {
+		t.Fatal("the complete catalog must be cached")
+	}
+}
+
+func TestMergeOpenCodeListings(t *testing.T) {
+	api := []Model{
+		{ID: "builtin/m1", Label: "builtin/m1", Provider: "builtin",
+			Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "high", Label: "High"}}}},
+		{ID: "builtin/m2", Label: "builtin/m2", Provider: "builtin"},
+	}
+	listed := []Model{
+		{ID: "builtin/m2", Label: "builtin/m2", Provider: "builtin"},
+		{ID: "agent2api/glm-x", Label: "agent2api/glm-x", Provider: "agent2api"},
+	}
+	merged := mergeOpenCodeListings(api, listed)
+	if len(merged) != 3 {
+		t.Fatalf("merged = %+v", merged)
+	}
+	if merged[0].Thinking == nil {
+		t.Fatal("merge dropped the API entry's metadata")
+	}
+	if merged[1].ID != "builtin/m2" {
+		t.Fatalf("merge reordered an API entry: %+v", merged)
+	}
+	if merged[2].ID != "agent2api/glm-x" || merged[2].Thinking != nil {
+		t.Fatalf("listing-only entry damaged: %+v", merged)
+	}
+	if got := mergeOpenCodeListings(api, nil); len(got) != 2 {
+		t.Fatalf("empty listing changed the API snapshot: %+v", got)
+	}
+}
+
 func TestParseOpenCodeV2Models(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/opencode_v2_models.json")
 	if err != nil {
