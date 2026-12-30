@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -676,8 +677,8 @@ func TestOpencodeProcessEventsEmptyLines(t *testing.T) {
 	for m := range ch {
 		msgs = append(msgs, m)
 	}
-	if len(msgs) != 1 || msgs[0].Type != MessageText {
-		t.Errorf("expected 1 text message, got %d: %+v", len(msgs), msgs)
+	if len(msgs) != 2 || msgs[0].Type != MessageStatus || msgs[0].SessionID != "ses_ok" || msgs[1].Type != MessageText || msgs[1].Content != "valid" {
+		t.Errorf("expected status(ses_ok) + text(valid), got %d: %+v", len(msgs), msgs)
 	}
 }
 
@@ -1873,9 +1874,35 @@ func TestOpencodeBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
 			expectPin: true,
 		},
 		{
+			name: "stream without step_start pins on first non-error event",
+			lines: []string{
+				`{"type":"text","timestamp":1,"sessionID":"ses_nostep","part":{"text":"hello"}}`,
+			},
+			wantID:    "ses_nostep",
+			expectPin: true,
+		},
+		{
+			name: "session ID arriving after step_start still pins",
+			lines: []string{
+				`{"type":"step_start","timestamp":1}`,
+				`{"type":"text","timestamp":2,"sessionID":"ses_late","part":{"text":"working"}}`,
+			},
+			wantID:    "ses_late",
+			expectPin: true,
+		},
+		{
 			name: "error event with session_id does not pin",
 			lines: []string{
 				`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"APIError","data":{"message":"bad session"}}}`,
+			},
+			wantID:    "",
+			expectPin: false,
+		},
+		{
+			name: "error-only session_id is not reused on later event without sessionID",
+			lines: []string{
+				`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"APIError","data":{"message":"bad session"}}}`,
+				`{"type":"text","timestamp":2,"part":{"text":"after error"}}`,
 			},
 			wantID:    "",
 			expectPin: false,
@@ -1935,6 +1962,104 @@ func TestOpencodeBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpencodeProcessEventsFallbackStatusSentOnceAndRetriesAfterFullChannel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("fallback sent only once without step_start", func(t *testing.T) {
+		t.Parallel()
+		b := &opencodeBackend{cfg: Config{Logger: slog.Default()}}
+		ch := make(chan Message, 16)
+		lines := strings.Join([]string{
+			`{"type":"text","sessionID":"ses_once","part":{"text":"first "}}`,
+			`{"type":"text","sessionID":"ses_once","part":{"text":"second"}}`,
+			`{"type":"tool_use","sessionID":"ses_once","part":{"tool":"read","callID":"c1","state":{"status":"completed","input":{},"output":"ok"}}}`,
+		}, "\n")
+		b.processEvents(strings.NewReader(lines), ch)
+		close(ch)
+
+		var statusIDs []string
+		for m := range ch {
+			if m.Type == MessageStatus {
+				statusIDs = append(statusIDs, m.SessionID)
+			}
+		}
+		if len(statusIDs) != 1 || statusIDs[0] != "ses_once" {
+			t.Fatalf("status messages = %v, want exactly [ses_once]", statusIDs)
+		}
+	})
+
+	t.Run("id arriving after step_start emits fallback once", func(t *testing.T) {
+		t.Parallel()
+		b := &opencodeBackend{cfg: Config{Logger: slog.Default()}}
+		ch := make(chan Message, 16)
+		lines := strings.Join([]string{
+			`{"type":"step_start"}`,
+			`{"type":"text","sessionID":"ses_late","part":{"text":"part 1"}}`,
+			`{"type":"text","sessionID":"ses_late","part":{"text":"part 2"}}`,
+		}, "\n")
+		b.processEvents(strings.NewReader(lines), ch)
+		close(ch)
+
+		var pinned []string
+		for m := range ch {
+			if m.Type == MessageStatus && m.SessionID != "" {
+				pinned = append(pinned, m.SessionID)
+			}
+		}
+		if len(pinned) != 1 || pinned[0] != "ses_late" {
+			t.Fatalf("pinned status messages = %v, want [ses_late]", pinned)
+		}
+	})
+
+	t.Run("full channel does not consume the fallback attempt", func(t *testing.T) {
+		t.Parallel()
+		b := &opencodeBackend{cfg: Config{Logger: slog.Default()}}
+		ch := make(chan Message, 1)
+		// Fill the channel so the first fallback trySend returns false.
+		ch <- Message{Type: MessageText, Content: "blocker"}
+
+		lines := []string{
+			`{"type":"text","sessionID":"ses_retry","part":{"text":"dropped"}}` + "\n",
+			`{"type":"text","sessionID":"ses_retry","part":{"text":"delivered"}}` + "\n",
+		}
+		step := 0
+		reader := &callbackLineReader{
+			next: func() (string, error) {
+				if step == 1 {
+					// Drain the blocker right before delivering the second event;
+					// the first event has already been processed while ch was full.
+					<-ch
+				}
+				if step >= len(lines) {
+					return "", io.EOF
+				}
+				s := lines[step]
+				step++
+				return s, nil
+			},
+		}
+
+		b.processEvents(reader, ch)
+		close(ch)
+		msg, ok := <-ch
+		if !ok || msg.Type != MessageStatus || msg.SessionID != "ses_retry" {
+			t.Fatalf("after draining channel, got (%+v, ok=%v), want MessageStatus with ses_retry", msg, ok)
+		}
+	})
+}
+
+type callbackLineReader struct {
+	next func() (string, error)
+}
+
+func (r *callbackLineReader) Read(p []byte) (int, error) {
+	s, err := r.next()
+	if err != nil {
+		return 0, err
+	}
+	return copy(p, s), nil
 }
 
 func equalStringSlice(a, b []string) bool {

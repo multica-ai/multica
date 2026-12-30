@@ -447,6 +447,8 @@ type eventResult struct {
 func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventResult {
 	var output strings.Builder
 	var sessionID string
+	var nonErrorSessionID string
+	var sessionReported bool
 	var usage TokenUsage
 	separateReasoning := opencodeSeparatesReasoning(b.cfg)
 	finalStatus := "completed"
@@ -509,9 +511,23 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 
 		if event.SessionID != "" {
 			sessionID = event.SessionID
+			if event.Type != "error" {
+				nonErrorSessionID = event.SessionID
+			}
 			// Publish it for the cancellation handler, which needs a session id
 			// to interrupt a 2.x run server-side. No-op when b has no tracker.
 			b.session.set(event.SessionID)
+		}
+
+		// OpenCode 2.x can stream replies without emitting step_start, or emit
+		// step_start before a session ID is present. Emit a single fallback
+		// running status on the first non-error event carrying its own sessionID
+		// so the daemon pins the resume pointer mid-run. Only mark reported when
+		// trySend succeeds so a momentarily full channel does not burn the attempt.
+		if !sessionReported && event.Type != "error" && event.Type != "step_start" && event.SessionID != "" {
+			if trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: event.SessionID}) {
+				sessionReported = true
+			}
 		}
 
 		switch event.Type {
@@ -545,7 +561,9 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 			stepProducedOutput = false
 			// Include the session ID so the daemon pins the resume pointer while
 			// the turn is in flight (PinTaskSession keys off MessageStatus+SessionID).
-			trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+			if trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: nonErrorSessionID}) && nonErrorSessionID != "" {
+				sessionReported = true
+			}
 		case "step_finish":
 			openStep = false
 			sawStepFinish = true

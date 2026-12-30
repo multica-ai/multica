@@ -132,11 +132,11 @@ func TestOpencodeToolUseCallIDBothMajors(t *testing.T) {
 		for m := range ch {
 			got = append(got, m)
 		}
-		if len(got) != 2 || got[0].Type != MessageToolUse || got[1].Type != MessageToolResult {
+		if len(got) != 3 || got[0].Type != MessageStatus || got[0].SessionID != "s" || got[1].Type != MessageToolUse || got[2].Type != MessageToolResult {
 			t.Fatalf("%s: messages = %+v", name, got)
 		}
-		if got[0].CallID != want[name] || got[1].CallID != want[name] {
-			t.Fatalf("%s: call ids = %q/%q, want %q", name, got[0].CallID, got[1].CallID, want[name])
+		if got[1].CallID != want[name] || got[2].CallID != want[name] {
+			t.Fatalf("%s: call ids = %q/%q, want %q", name, got[1].CallID, got[2].CallID, want[name])
 		}
 	}
 }
