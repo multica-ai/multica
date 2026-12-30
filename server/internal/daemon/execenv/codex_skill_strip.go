@@ -12,7 +12,8 @@ import (
 )
 
 // stripSkillsConfigEntries removes every `[[skills.config]]` array-of-tables
-// block from the given config.toml content.
+// block (and any `skills.config` key assignment) from the given config.toml
+// content.
 //
 // Background: Codex Desktop writes one `[[skills.config]]` entry per skill it
 // knows about — file-backed skills get a `path = "..."` field, while
@@ -29,8 +30,97 @@ import (
 // that directory. The user-level skill registry is irrelevant to a per-task
 // run, so dropping it is both safe and the right scope of isolation.
 //
-// Lines outside `[[skills.config]]` blocks are preserved untouched.
+// Uses go-toml/v2/unstable so inline comments, spacing, quoted keys, multiline
+// values inside `[[skills.config]]`, and unrelated multiline string literals
+// containing `[[skills.config]]` are handled accurately. Falls back to a
+// conservative line-based stripper if the input is not valid TOML.
 func stripSkillsConfigEntries(content string) string {
+	if !strings.Contains(content, "skills") || !strings.Contains(content, "config") {
+		return content
+	}
+
+	data := []byte(content)
+	var parser unstable.Parser
+	parser.Reset(data)
+
+	var (
+		currentPath    []string
+		edits          []byteEdit
+		inSkillsConfig bool
+		tableStart     int
+	)
+	for parser.NextExpression() {
+		expr := parser.Expression()
+		switch expr.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			path := unstableKeyPath(expr)
+			isSkills := isSkillsConfigKeyPath(path)
+			start, _, ok := nodeSpan(expr)
+			if !ok {
+				return stripSkillsConfigEntriesFallback(content)
+			}
+			headerLineStart := lineStartOffset(data, start)
+			if inSkillsConfig && !isSkills {
+				edits = append(edits, byteEdit{start: tableStart, end: headerLineStart})
+				inSkillsConfig = false
+			} else if !inSkillsConfig && isSkills {
+				tableStart = headerLineStart
+				inSkillsConfig = true
+			}
+			currentPath = path
+		case unstable.KeyValue:
+			if inSkillsConfig {
+				continue
+			}
+			keys := unstableKeyPath(expr)
+			fullPath := append(append([]string{}, currentPath...), keys...)
+			if isSkillsConfigKeyPath(fullPath) {
+				start, end, ok := nodeSpan(expr)
+				if !ok {
+					return stripSkillsConfigEntriesFallback(content)
+				}
+				edits = append(edits, byteEdit{
+					start: lineStartOffset(data, start),
+					end:   lineEndOffset(data, end),
+				})
+			}
+		}
+	}
+	if parser.Error() != nil {
+		return stripSkillsConfigEntriesFallback(content)
+	}
+	if inSkillsConfig {
+		edits = append(edits, byteEdit{start: tableStart, end: len(data)})
+	}
+	if len(edits) == 0 {
+		return content
+	}
+
+	out := make([]byte, 0, len(data))
+	cursor := 0
+	for _, e := range edits {
+		if e.start < cursor {
+			continue
+		}
+		out = append(out, data[cursor:e.start]...)
+		if len(e.replacement) > 0 {
+			out = append(out, e.replacement...)
+		}
+		cursor = e.end
+	}
+	out = append(out, data[cursor:]...)
+	trimmed := strings.TrimRight(string(out), "\n")
+	if strings.TrimSpace(trimmed) == "" {
+		return ""
+	}
+	return trimmed + "\n"
+}
+
+func isSkillsConfigKeyPath(path []string) bool {
+	return len(path) >= 2 && path[0] == "skills" && path[1] == "config"
+}
+
+func stripSkillsConfigEntriesFallback(content string) string {
 	if !strings.Contains(content, "[[skills.config]]") {
 		return content
 	}
@@ -41,11 +131,12 @@ func stripSkillsConfigEntries(content string) string {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 
-		// A new TOML header always closes the current `[[skills.config]]`
-		// block, regardless of whether it's another entry of the same array
-		// or a different table.
 		if strings.HasPrefix(trimmed, "[") {
-			if trimmed == "[[skills.config]]" {
+			header := trimmed
+			if idx := strings.IndexByte(header, '#'); idx >= 0 {
+				header = strings.TrimSpace(header[:idx])
+			}
+			if header == "[[skills.config]]" {
 				inSkillsConfig = true
 				continue
 			}
@@ -61,8 +152,6 @@ func stripSkillsConfigEntries(content string) string {
 	}
 
 	stripped := strings.Join(out, "\n")
-	// Collapse the trailing blank-line cluster that the removal can leave
-	// behind so repeated copies don't grow the file unboundedly.
 	stripped = strings.TrimRight(stripped, "\n") + "\n"
 	if strings.TrimSpace(stripped) == "" {
 		return ""

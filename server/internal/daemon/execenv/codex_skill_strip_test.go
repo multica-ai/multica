@@ -105,6 +105,80 @@ enabled = false
 `,
 			want: ``,
 		},
+		{
+			name: "drops headers with inline comments, spacing, or quoted keys",
+			in: `model = "o3"
+
+[[skills.config]] # desktop plugin
+name = "superpowers:brainstorming"
+
+[[ skills.config ]]
+name = "spaced"
+
+[[skills."config"]]
+name = "quoted"
+
+[profiles.default]
+model = "o3"
+`,
+			want: `model = "o3"
+
+[profiles.default]
+model = "o3"
+`,
+		},
+		{
+			name: "preserves multiline string containing literal [[skills.config]]",
+			in: `model = "o3"
+
+[model_providers.custom]
+name = "custom"
+note = '''
+[[skills.config]]
+name = "must-stay"
+'''
+`,
+			want: `model = "o3"
+
+[model_providers.custom]
+name = "custom"
+note = '''
+[[skills.config]]
+name = "must-stay"
+'''
+`,
+		},
+		{
+			name: "drops multiline values starting with [ inside [[skills.config]]",
+			in: `model = "o3"
+
+[[skills.config]]
+name = "superpowers:brainstorming"
+note = """
+[not_a_table]
+still inside skills.config
+"""
+enabled = false
+
+[profiles.default]
+model = "o3"
+`,
+			want: `model = "o3"
+
+[profiles.default]
+model = "o3"
+`,
+		},
+		{
+			name: "drops skills.config key inside [skills] while keeping discovery_path",
+			in: `[skills]
+discovery_path = "skills"
+config = [{ name = "superpowers:brainstorming", enabled = false }]
+`,
+			want: `[skills]
+discovery_path = "skills"
+`,
+		},
 	}
 
 	for _, tt := range tests {
