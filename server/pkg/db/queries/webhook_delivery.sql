@@ -202,3 +202,10 @@ FROM webhook_delivery d
 JOIN autopilot a ON a.id = d.autopilot_id
 WHERE d.autopilot_id = $1
   AND a.workspace_id = $2;
+
+-- name: DeferPullRequestDelivery :execrows
+-- Waiting for a previous review does not consume the transport retry budget.
+UPDATE webhook_delivery
+SET available_at = now() + interval '15 seconds',
+    lease_token = NULL, lease_expires_at = NULL
+WHERE id = $1 AND lease_token = $2 AND status = 'queued';

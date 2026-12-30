@@ -147,6 +147,8 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 	if delivery.ReceivedAt.Valid {
 		envelope.Request.ReceivedAt = delivery.ReceivedAt.Time.UTC().Format(time.RFC3339)
 	}
+	decision := evaluateWebhookTriggerScope(trigger.EventFilters, envelope)
+	envelope.setPullRequestKey(headers, decision)
 	payload, err := json.Marshal(envelope)
 	if err != nil {
 		return true, w.retryOrFail(ctx, delivery, fmt.Errorf("encode envelope: %w", err))
@@ -171,7 +173,7 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 			return true, err
 		}
 	} else if !hasAdmittedRun {
-		if decision := evaluateWebhookTriggerScope(trigger.EventFilters, envelope); !decision.Allowed {
+		if !decision.Allowed {
 			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, decision.storedError(), decision.ReasonCode)
 		}
 	}
@@ -183,6 +185,11 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 		payload,
 		delivery.ID,
 	)
+	if errors.Is(dispatchErr, service.ErrPullRequestReviewBusy) {
+		_, err := w.h.Queries.DeferPullRequestDelivery(ctx, db.DeferPullRequestDeliveryParams{ID: delivery.ID, LeaseToken: delivery.LeaseToken})
+		_, err = handleWebhookLeaseMutation("defer", delivery, err)
+		return true, err
+	}
 	if dispatchErr != nil {
 		var quotaErr *service.AutopilotQuotaExceededError
 		if errors.As(dispatchErr, &quotaErr) {

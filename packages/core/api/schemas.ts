@@ -1205,6 +1205,7 @@ export interface AppConfigResponse {
    * silently ignored the unknown field, so absent must be treated as false. */
   agent_conversation_starters_supported?: boolean;
   webhook_payload_conditions_supported?: boolean;
+  webhook_pr_issue_reuse_supported?: boolean;
   /** Whether issue create atomically validates and persists `properties`.
    * Older servers silently ignore the field, so absent means unsupported. */
   issue_create_properties_supported?: boolean;
@@ -1630,6 +1631,7 @@ export const AppConfigSchema = z.object({
   local_worktree_supported: BooleanWithDefaultSchema(false),
   agent_conversation_starters_supported: BooleanWithDefaultSchema(false),
   webhook_payload_conditions_supported: BooleanWithDefaultSchema(false),
+  webhook_pr_issue_reuse_supported: BooleanWithDefaultSchema(false),
   issue_create_properties_supported: BooleanWithDefaultSchema(false),
   issue_auto_title_supported: BooleanWithDefaultSchema(false),
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
@@ -1657,6 +1659,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   // Fail closed: old servers returned success while dropping the field.
   agent_conversation_starters_supported: false,
   webhook_payload_conditions_supported: false,
+  webhook_pr_issue_reuse_supported: false,
   // Fail closed: old servers returned success while dropping create properties.
   issue_create_properties_supported: false,
   // Fail closed: old servers reject blank titles with 400.

@@ -1407,3 +1407,101 @@ func TestListAutopilotDeliveriesAndRuns_TotalCountsAllRows(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhookPullRequestIssueReuse(t *testing.T) {
+	ctx := t.Context()
+	agent := createWebhookTestAgent(t, "PR review")
+	ap := createWebhookTestAutopilot(t, agent, "active", "create_issue")
+	trigger := createWebhookTriggerWithFilters(t, ap, []WebhookEventFilter{{Event: "pull_request", ReusePRIssue: true}})
+	setTriggerProvider(t, trigger.ID, "github")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := testPool.Exec(context.Background(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		exec(testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), ap)
+		exec(testutil.DeleteIssuesWhere(`origin_id = $1`), ap)
+	})
+	post := func(action string, repo, number, rev int) string {
+		t.Helper()
+		return requireAcceptedWebhookResponse(t, postWebhook(t, *trigger.WebhookToken, map[string]any{
+			"action": action, "repository": map[string]int{"id": repo},
+			"pull_request": map[string]any{"number": number, "head": map[string]string{"sha": fmt.Sprintf("%040x", rev)}},
+		}, map[string]string{"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": uuid.NewString()}))
+	}
+	process := func(delivery string) db.AutopilotRun {
+		t.Helper()
+		d := processQueuedWebhookDelivery(t, delivery)
+		run, err := testHandler.Queries.GetAutopilotRun(ctx, d.AutopilotRunID)
+		if err != nil || !run.IssueID.Valid || !run.TaskID.Valid {
+			t.Fatalf("delivery %s: %s, run %s: %s (%v)", d.Status, d.Error.String, run.Status, run.FailureReason.String, err)
+		}
+		return run
+	}
+	first := process(post("opened", 1, 7, 1))
+	second := post("synchronize", 1, 7, 2)
+	if worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(ctx); err != nil || !worked {
+		t.Fatalf("defer: %v, %v", worked, err)
+	}
+	d, err := testHandler.Queries.GetWebhookDelivery(ctx, parseUUID(second))
+	if err != nil || d.Status != "queued" || d.LeaseToken.Valid || d.DispatchAttempts != 0 || !d.AvailableAt.Time.After(d.ReceivedAt.Time) {
+		t.Fatalf("expected deferred delivery, got %s: %v", d.Status, err)
+	}
+	for _, other := range []string{post("opened", 2, 7, 1), post("opened", 1, 8, 1)} {
+		if process(other).IssueID == first.IssueID {
+			t.Fatal("different PRs shared an issue")
+		}
+	}
+	prev := first
+	for rev := 2; rev <= 3; rev++ {
+		exec(`UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1`, prev.TaskID)
+		exec(`UPDATE autopilot_run SET status='completed',completed_at=now() WHERE id=$1`, prev.ID)
+		delivery := second
+		if rev == 2 {
+			exec(`UPDATE webhook_delivery SET available_at=now() WHERE id=$1`, delivery)
+		} else {
+			delivery = post("synchronize", 1, 7, rev)
+		}
+		run := process(delivery)
+		if run.IssueID != first.IssueID || run.TaskID == prev.TaskID || run.ID == prev.ID {
+			t.Fatal("expected a fresh task and run on the original issue")
+		}
+		task, err := testHandler.Queries.GetAgentTask(ctx, run.TaskID)
+		if err != nil || task.IssueID != first.IssueID || !bytes.Contains(task.Context, []byte(fmt.Sprintf("%040x", rev))) {
+			t.Fatalf("wrong revision: %s (%v)", task.Context, err)
+		}
+		prev = run
+	}
+
+	// Two workers may both observe the first delivery for a previously unseen PR.
+	// Exactly one may create an issue, the other must leave its delivery queued.
+	left, right := post("synchronize", 3, 7, 1), post("synchronize", 3, 7, 2)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(ctx)
+			if !worked && err == nil {
+				err = fmt.Errorf("worker found no delivery")
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	statuses := map[string]int{}
+	for _, delivery := range []string{left, right} {
+		row, err := testHandler.Queries.GetWebhookDelivery(ctx, parseUUID(delivery))
+		if err != nil {
+			t.Fatal(err)
+		}
+		statuses[row.Status]++
+	}
+	if statuses["dispatched"] != 1 || statuses["queued"] != 1 {
+		t.Fatalf("concurrent deliveries: %v", statuses)
+	}
+}

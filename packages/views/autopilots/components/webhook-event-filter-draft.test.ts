@@ -28,6 +28,7 @@ describe("draftsFromEventFilters → resolveEventFilterDrafts", () => {
     const filters: WebhookEventFilter[] = [
       {
         event: "pull_request",
+        reuse_pr_issue: true,
         actions: ["opened", "synchronize"],
         conditions: [
           { path: "pull_request.draft", op: "equals", value: false },

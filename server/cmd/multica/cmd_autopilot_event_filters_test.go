@@ -27,7 +27,7 @@ func resetAutopilotFilterFlags(t *testing.T, cmd *cobra.Command) {
 }
 
 func TestAutopilotEventFiltersRequests(t *testing.T) {
-	const filters = `[{"event":"pull_request_review","actions":["submitted"],"conditions":[{"path":"pull_request.draft","op":"equals","value":false},{"path":"pull_request.base.ref","op":"in","values":["main","release"],"ignore_case":true}]},{"event":"push"}]`
+	const filters = `[{"event":"pull_request_review","actions":["submitted"],"conditions":[{"path":"pull_request.draft","op":"equals","value":false},{"path":"pull_request.base.ref","op":"in","values":["main","release"],"ignore_case":true}]},{"event":"push"},{"event":"pull_request","reuse_pr_issue":true}]`
 	for _, tc := range []struct {
 		name, file, label string
 		create, clear     bool
@@ -71,7 +71,7 @@ func TestAutopilotEventFiltersRequests(t *testing.T) {
 			requests := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet && r.URL.Path == "/api/config" {
-					_ = json.NewEncoder(w).Encode(map[string]bool{"webhook_payload_conditions_supported": true})
+					_ = json.NewEncoder(w).Encode(map[string]bool{"webhook_payload_conditions_supported": true, "webhook_pr_issue_reuse_supported": true})
 					return
 				}
 				requests++

@@ -367,12 +367,14 @@ export function TriggerRow({
   autopilotId,
   canWrite,
   autopilotActive,
+  createsIssues,
   resumeAt = null,
 }: {
   trigger: AutopilotTrigger;
   autopilotId: string;
   canWrite: boolean;
   autopilotActive: boolean;
+  createsIssues?: boolean;
   /** When a used-up run allowance resets; runs due before that are skipped. */
   resumeAt?: string | null;
 }) {
@@ -591,6 +593,7 @@ export function TriggerRow({
       </AlertDialog>
       {isWebhook ? (
         <EditWebhookTriggerDialog
+          createsIssues={createsIssues}
           open={editOpen}
           onOpenChange={setEditOpen}
           autopilotId={autopilotId}
@@ -1317,6 +1320,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
             <ObjectSectionCard>
               {triggers.map((trig) => (
                 <TriggerRow
+                  createsIssues={autopilot.execution_mode === "create_issue"}
                   key={trig.id}
                   trigger={trig}
                   autopilotId={autopilotId}

@@ -921,7 +921,7 @@ func runAutopilotTriggerAdd(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	if err := requireWebhookPayloadConditionsSupport(ctx, client, filters); err != nil {
+	if err := requireWebhookFilterSupport(ctx, client, filters); err != nil {
 		return err
 	}
 
@@ -1051,7 +1051,7 @@ func runAutopilotTriggerUpdate(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	if err := requireWebhookPayloadConditionsSupport(ctx, client, filters); err != nil {
+	if err := requireWebhookFilterSupport(ctx, client, filters); err != nil {
 		return err
 	}
 
@@ -1079,9 +1079,10 @@ func runAutopilotTriggerUpdate(cmd *cobra.Command, args []string) error {
 }
 
 type autopilotEventFilter struct {
-	Event      string                      `json:"event"`
-	Actions    []string                    `json:"actions,omitempty"`
-	Conditions []autopilotPayloadCondition `json:"conditions,omitempty"`
+	ReusePRIssue bool                        `json:"reuse_pr_issue,omitempty"`
+	Event        string                      `json:"event"`
+	Actions      []string                    `json:"actions,omitempty"`
+	Conditions   []autopilotPayloadCondition `json:"conditions,omitempty"`
 }
 
 type autopilotPayloadCondition struct {
@@ -1092,23 +1093,28 @@ type autopilotPayloadCondition struct {
 	IgnoreCase bool   `json:"ignore_case,omitempty"`
 }
 
-func requireWebhookPayloadConditionsSupport(ctx context.Context, client *cli.APIClient, filters []autopilotEventFilter) error {
+func requireWebhookFilterSupport(ctx context.Context, client *cli.APIClient, filters []autopilotEventFilter) error {
+	var conditions, reuse bool
 	for _, filter := range filters {
-		if len(filter.Conditions) == 0 {
-			continue
-		}
+		conditions = conditions || len(filter.Conditions) > 0
+		reuse = reuse || filter.ReusePRIssue
+	}
+	if conditions || reuse {
 		var config struct {
 			Supported     bool   `json:"webhook_payload_conditions_supported"`
+			Reuse         bool   `json:"webhook_pr_issue_reuse_supported"`
 			ServerVersion string `json:"server_version"`
 		}
 		if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 			return fmt.Errorf("check webhook payload condition support: %w", err)
 		}
-		if !config.Supported {
+		if conditions && !config.Supported {
 			return fmt.Errorf("this server version does not support webhook payload conditions%s; update the server before saving them",
 				cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 		}
-		break
+		if reuse && !config.Reuse {
+			return fmt.Errorf("this server does not support reusing issues for GitHub pull requests")
+		}
 	}
 	return nil
 }

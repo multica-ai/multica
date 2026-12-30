@@ -719,6 +719,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
               </div>
             ) : (
               <WebhookSection
+                createsIssues={executionMode === "create_issue"}
                 autopilotId={isCreate ? null : props.autopilotId}
                 webhook={existingWebhook}
                 webhookCount={webhookTriggerCount}
@@ -1079,6 +1080,7 @@ function TriggerKindSection({
 }
 
 function WebhookSection({
+  createsIssues,
   autopilotId,
   webhook,
   webhookCount,
@@ -1088,6 +1090,7 @@ function WebhookSection({
   autopilotId: string | null;
   webhook: AutopilotTrigger | null;
   webhookCount: number;
+  createsIssues: boolean;
 }) {
   const { t } = useT("autopilots");
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -1128,6 +1131,7 @@ function WebhookSection({
             {t(($) => $.dialog.webhook_filters_saved_separately)}
           </p>
           <EditWebhookTriggerDialog
+            createsIssues={createsIssues}
             open={filtersOpen}
             onOpenChange={setFiltersOpen}
             autopilotId={autopilotId}

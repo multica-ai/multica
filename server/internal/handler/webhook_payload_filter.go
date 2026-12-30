@@ -17,9 +17,10 @@ type WebhookPayloadConditionFailure struct {
 }
 
 type webhookFilterDecision struct {
-	Allowed    bool
-	ReasonCode string
-	Failure    *WebhookPayloadConditionFailure
+	ReusePRIssue bool
+	Allowed      bool
+	ReasonCode   string
+	Failure      *WebhookPayloadConditionFailure
 }
 
 func newWebhookPayloadConditionFailure(c WebhookPayloadCondition, payload any, filterIndex, conditionIndex int) *WebhookPayloadConditionFailure {

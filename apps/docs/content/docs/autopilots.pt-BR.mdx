@@ -133,6 +133,10 @@ Um array vazio expandido por `*` satisfaz `not_equals`; um caminho ausente conti
 
 Você também pode configurar esses filtros inteiramente pela CLI com `--event-filters-file`. Atualizar sem nenhuma opção de filtro preserva os filtros existentes; `--clear-event-filters` os remove explicitamente e aceita todos os eventos. Veja os [exemplos de CLI](/cli#webhook-event-filters) para o formato JSON e os comandos.
 
+Após criar o webhook, edite a regra `pull_request` e ative **Reutilizar uma tarefa por PR do GitHub**.
+
+No modo de criação de issues, adicione `"reuse_pr_issue": true` à regra GitHub `pull_request` no arquivo de filtros para reutilizar uma issue por repositório e PR neste piloto automático. Cada evento `opened` ou `synchronize` correspondente gera uma execução separada que aguarda o fim do trabalho em andamento. Por padrão, cada entrega cria uma issue.
+
 ### Proteger a URL do webhook
 
 <Callout type="warning">

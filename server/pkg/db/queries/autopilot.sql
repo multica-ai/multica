@@ -1319,3 +1319,15 @@ SELECT EXISTS (
 -- Powers the per-row can_write flag on the list endpoint without an N+1.
 SELECT autopilot_id FROM autopilot_collaborator
 WHERE user_type = 'member' AND user_id = $1;
+
+-- name: LockAutopilotPullRequestIssue :one
+-- The caller serializes first creation on the same autopilot and PR key.
+SELECT i.id FROM autopilot_run r
+JOIN issue i ON i.id = r.issue_id
+WHERE r.autopilot_id = sqlc.arg(autopilot_id)
+  AND r.source = 'webhook'
+  AND r.trigger_payload ->> 'pullRequestKey' = sqlc.arg(pr_key)::text
+  AND i.workspace_id = sqlc.arg(workspace_id)
+  AND i.origin_type = 'autopilot' AND i.origin_id = r.autopilot_id
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1 FOR NO KEY UPDATE OF i;

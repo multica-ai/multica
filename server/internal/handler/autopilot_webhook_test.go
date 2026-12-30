@@ -565,3 +565,24 @@ func TestWebhookEventAllowedByTriggerScope_GitLabMRActionFilter(t *testing.T) {
 		t.Fatal("GitLab MR close should be filtered out by filter [open, update, reopen]")
 	}
 }
+
+func TestWebhookPullRequestKeyRequiresMatchingRule(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("X-GitHub-Event", "pull_request")
+	body := []byte(`{"action":"synchronize","repository":{"id":42},"pull_request":{"number":7},"pullRequestKey":"forged"}`)
+	for _, tc := range []struct{ rules, want string }{
+		{`[]`, ""},
+		{`[{"event":"pull_request"}]`, ""},
+		{`[{"event":"pull_request","actions":["opened"],"reuse_pr_issue":true},{"event":"pull_request","actions":["synchronize"]}]`, ""},
+		{`[{"event":"pull_request","reuse_pr_issue":true}]`, "github:42:7"},
+	} {
+		env, err := normalizeWebhookPayload(body, headers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.setPullRequestKey(headers, evaluateWebhookTriggerScope([]byte(tc.rules), env))
+		if env.PullRequestKey != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.rules, env.PullRequestKey, tc.want)
+		}
+	}
+}

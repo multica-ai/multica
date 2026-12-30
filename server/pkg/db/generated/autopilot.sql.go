@@ -2169,6 +2169,32 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 	return i, err
 }
 
+const lockAutopilotPullRequestIssue = `-- name: LockAutopilotPullRequestIssue :one
+SELECT i.id FROM autopilot_run r
+JOIN issue i ON i.id = r.issue_id
+WHERE r.autopilot_id = $1
+  AND r.source = 'webhook'
+  AND r.trigger_payload ->> 'pullRequestKey' = $2::text
+  AND i.workspace_id = $3
+  AND i.origin_type = 'autopilot' AND i.origin_id = r.autopilot_id
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1 FOR NO KEY UPDATE OF i
+`
+
+type LockAutopilotPullRequestIssueParams struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	PrKey       string      `json:"pr_key"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// The caller serializes first creation on the same autopilot and PR key.
+func (q *Queries) LockAutopilotPullRequestIssue(ctx context.Context, arg LockAutopilotPullRequestIssueParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockAutopilotPullRequestIssue, arg.AutopilotID, arg.PrKey, arg.WorkspaceID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockAutopilotTriggerForUpdate = `-- name: LockAutopilotTriggerForUpdate :one
 SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at FROM autopilot_trigger
 WHERE id = $1 AND autopilot_id = $2

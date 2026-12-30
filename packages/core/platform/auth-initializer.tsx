@@ -123,6 +123,9 @@ export function AuthInitializer({
           );
         configStore
           .getState()
+          .setWebhookPRIssueReuseSupported(cfg.webhook_pr_issue_reuse_supported === true);
+        configStore
+          .getState()
           .setAgentConversationStartersSupported(
             cfg.agent_conversation_starters_supported === true,
           );

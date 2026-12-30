@@ -87,14 +87,34 @@ const (
 // description appendix) can rely on a stable schema regardless of which
 // provider sent the webhook.
 type WebhookEnvelope struct {
-	Event        string          `json:"event"`
-	EventPayload json.RawMessage `json:"eventPayload"`
-	Request      WebhookRequest  `json:"request"`
+	PullRequestKey string          `json:"pullRequestKey,omitempty"`
+	Event          string          `json:"event"`
+	EventPayload   json.RawMessage `json:"eventPayload"`
+	Request        WebhookRequest  `json:"request"`
 }
 
 type WebhookRequest struct {
 	ReceivedAt  string `json:"receivedAt"`
 	ContentType string `json:"contentType,omitempty"`
+}
+
+// Derive this key from the matched rule and GitHub identifiers only.
+// Never copy an envelope key supplied by the sender.
+func (e *WebhookEnvelope) setPullRequestKey(headers http.Header, decision webhookFilterDecision) {
+	if headers.Get("X-GitHub-Event") != "pull_request" || !decision.ReusePRIssue || (e.Event != "github.pull_request.opened" && e.Event != "github.pull_request.synchronize") {
+		return
+	}
+	var payload struct {
+		Repository struct {
+			ID int64 `json:"id"`
+		} `json:"repository"`
+		PullRequest struct {
+			Number int64 `json:"number"`
+		} `json:"pull_request"`
+	}
+	if json.Unmarshal(e.EventPayload, &payload) == nil && payload.Repository.ID > 0 && payload.PullRequest.Number > 0 {
+		e.PullRequestKey = fmt.Sprintf("github:%d:%d", payload.Repository.ID, payload.PullRequest.Number)
+	}
 }
 
 // normalizeWebhookPayload parses an incoming webhook body and returns a
@@ -447,6 +467,8 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
+	envelope.setPullRequestKey(r.Header, scope)
 	envelopeBytes, err := json.Marshal(envelope)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode envelope")
@@ -465,7 +487,6 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// that steps 8-10 would admit consume the trigger's budget (MUL-4502:
 	// valid deliveries queue, they are not refused while the queue has room).
 	inactiveReason := webhookInactiveReason(trigRow.Enabled, autopilot.Status)
-	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
 	var slot WebhookDispatchSlot
 	if sigStatus != sigStatusInvalid && sigStatus != sigStatusMissing &&
 		inactiveReason == "" && scope.Allowed {
@@ -671,9 +692,10 @@ func webhookInactiveReason(triggerEnabled bool, autopilotStatus string) string {
 // optional payload conditions. A nil/empty Actions means "any action" for
 // this event; every condition must hold for the filter to match.
 type WebhookEventFilter struct {
-	Event      string                    `json:"event"`
-	Actions    []string                  `json:"actions,omitempty"`
-	Conditions []WebhookPayloadCondition `json:"conditions,omitempty"`
+	ReusePRIssue bool                      `json:"reuse_pr_issue,omitempty"`
+	Event        string                    `json:"event"`
+	Actions      []string                  `json:"actions,omitempty"`
+	Conditions   []WebhookPayloadCondition `json:"conditions,omitempty"`
 }
 
 // WebhookPayloadCondition tests one field of the event payload. Path is a
@@ -709,6 +731,9 @@ const (
 // also fails closed on malformed stored conditions.
 func validateWebhookEventFilters(filters []WebhookEventFilter) error {
 	for i, f := range filters {
+		if f.ReusePRIssue && f.Event != "pull_request" {
+			return fmt.Errorf("event_filters[%d].reuse_pr_issue requires pull_request", i)
+		}
 		if strings.TrimSpace(f.Event) == "" {
 			return fmt.Errorf("event_filters[%d].event must not be empty", i)
 		}
@@ -834,7 +859,7 @@ func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) 
 			continue
 		}
 		if len(f.Conditions) == 0 {
-			return webhookFilterDecision{Allowed: true}
+			return webhookFilterDecision{Allowed: true, ReusePRIssue: f.ReusePRIssue}
 		}
 		if len(f.Conditions) > maxWebhookPayloadConditions {
 			decision.ReasonCode = "payload_filtered"
@@ -854,7 +879,7 @@ func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) 
 			}
 		}
 		if failure == nil {
-			return webhookFilterDecision{Allowed: true}
+			return webhookFilterDecision{Allowed: true, ReusePRIssue: f.ReusePRIssue}
 		}
 		if decision.Failure == nil {
 			decision = webhookFilterDecision{ReasonCode: "payload_filtered", Failure: failure}

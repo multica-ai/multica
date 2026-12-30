@@ -447,6 +447,7 @@ Chaque ligne peut aussi contenir des `conditions`, avec les mêmes règles sur l
 ```json
 {
   "event": "pull_request",
+  "reuse_pr_issue": false,
   "conditions": [
     { "path": "pull_request.draft", "op": "equals", "value": false },
     { "path": "pull_request.base.ref", "op": "equals", "value": "main" }

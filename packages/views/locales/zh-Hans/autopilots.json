@@ -349,6 +349,7 @@
     "event_filter_actions_placeholder": "动作（可选）",
     "event_filter_add_rule": "添加规则",
     "event_filter_event_label": "事件",
+    "event_filter_reuse_pr_issue": "同一 GitHub PR 复用同一个任务",
     "event_filter_actions_label": "动作",
     "event_filter_new_rule_label": "新规则",
     "event_filter_condition_label": "条件",

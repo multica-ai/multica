@@ -47,6 +47,7 @@ interface ConfigState {
   // dropping it, so absent must fail closed.
   agentConversationStartersSupported: boolean;
   webhookPayloadConditionsSupported: boolean;
+  webhookPRIssueReuseSupported: boolean;
   // Whether POST /api/issues atomically persists custom-property values.
   // Older servers silently drop the field, so absent must fail closed.
   issueCreatePropertiesSupported: boolean;
@@ -91,6 +92,7 @@ interface ConfigState {
   setLocalWorktreeSupported: (supported?: boolean) => void;
   setAgentConversationStartersSupported: (supported?: boolean) => void;
   setWebhookPayloadConditionsSupported: (supported?: boolean) => void;
+  setWebhookPRIssueReuseSupported: (supported?: boolean) => void;
   setIssueCreatePropertiesSupported: (supported?: boolean) => void;
   setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
@@ -117,6 +119,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   localWorktreeSupported: false,
   agentConversationStartersSupported: false,
   webhookPayloadConditionsSupported: false,
+  webhookPRIssueReuseSupported: false,
   issueCreatePropertiesSupported: false,
   issueAutoTitleSupported: false,
   issueAutoTitleLlmEnabled: false,
@@ -165,6 +168,8 @@ export const configStore = createStore<ConfigState>((set) => ({
     set({ agentConversationStartersSupported: supported === true }),
   setWebhookPayloadConditionsSupported: (supported = false) =>
     set({ webhookPayloadConditionsSupported: supported === true }),
+  setWebhookPRIssueReuseSupported: (supported = false) =>
+    set({ webhookPRIssueReuseSupported: supported === true }),
   setIssueCreatePropertiesSupported: (supported = false) =>
     set({ issueCreatePropertiesSupported: supported === true }),
   setIssueAutoTitleConfig: ({ supported = false, llmEnabled = false }) =>

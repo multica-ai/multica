@@ -105,6 +105,7 @@ type AppConfig struct {
 	AgentConversationStartersSupported bool `json:"agent_conversation_starters_supported"`
 	// Older builds acknowledge trigger writes while dropping conditions.
 	WebhookPayloadConditionsSupported bool `json:"webhook_payload_conditions_supported"`
+	WebhookPRIssueReuseSupported      bool `json:"webhook_pr_issue_reuse_supported"`
 
 	// IssueCreatePropertiesSupported tells independently deployed clients that
 	// POST /api/issues validates and persists the optional properties bag.
@@ -156,6 +157,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		LocalWorktreeSupported:             true,
 		AgentConversationStartersSupported: true,
 		WebhookPayloadConditionsSupported:  true,
+		WebhookPRIssueReuseSupported:       true,
 		IssueCreatePropertiesSupported:     true,
 		IssueBlockersSupported:             true,
 		IssueAutoTitleSupported:            true,

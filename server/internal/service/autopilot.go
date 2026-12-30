@@ -771,6 +771,9 @@ func (s *AutopilotService) dispatchAutopilotRun(
 		if err != nil && healIssueCounterAfterCollision(ctx, s.Queries, autopilot.WorkspaceID, err) {
 			err = s.dispatchCreateIssue(ctx, autopilot, run, triggerTimezone, actorUserID)
 		}
+		if errors.Is(err, ErrPullRequestReviewBusy) {
+			return run, "", err
+		}
 		if errors.Is(err, errWebhookRunAlreadyDispatched) {
 			return run, "", s.ensureWebhookCreateIssueTask(ctx, autopilot, *run)
 		}
@@ -941,6 +944,21 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 		if isAutopilotRunComplete(current) {
 			*run = current
 			return errWebhookRunAlreadyDispatched
+		}
+		var env struct {
+			Key string `json:"pullRequestKey"`
+		}
+		if json.Unmarshal(current.TriggerPayload, &env) == nil && env.Key != "" {
+			if err := qtx.LockIssueDuplicateKey(ctx, util.UUIDToString(ap.ID)+":"+env.Key); err != nil {
+				return err
+			}
+			id, err := qtx.LockAutopilotPullRequestIssue(ctx, db.LockAutopilotPullRequestIssueParams{WorkspaceID: ap.WorkspaceID, AutopilotID: ap.ID, PrKey: env.Key})
+			if err == nil {
+				return s.dispatchPullRequestUpdate(ctx, tx, qtx, currentAutopilot, run, id, leader)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 	} else if duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
 		ctx, qtx, ap.WorkspaceID, ap.ID, projectID, title, autopilotRecentDuplicateWindow,
