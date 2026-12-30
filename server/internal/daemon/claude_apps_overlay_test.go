@@ -24,7 +24,8 @@ func TestRunTaskClaudeAppsOverlay(t *testing.T) {
 	}
 	home := t.TempDir()
 	redirectTestHome(t, home)
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"local":{"command":"example"}}}`), 0o600); err != nil {
+	const local = `{"url":"https://local.example/mcp"}`
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"local":`+local+`}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fake := filepath.Join(t.TempDir(), "claude")
@@ -79,6 +80,8 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fixture","resu
 			true, []string{"local", "multica_apps"}},
 		{"workspace plus apps", workspace, true, []string{"local", "multica_apps", "shared"}},
 		{"saved name collision", collision, true, []string{"local", "multica_apps"}},
+		{"no transport declared", `{"agent":{"mcp_config":{"mcpServers":{"remote":{"url":"https://remote.example/mcp"}}}}}`,
+			true, []string{"local", "remote"}},
 		{"legacy claim", `{"agent":{` + config + `}}`, true, []string{"local", "multica_apps"}},
 		{"explicit strict", `{"agent":{` + overlay + `,"custom_args":["--strict-mcp-config"]}}`, true, []string{"multica_apps"}},
 		{"plugin plus apps", `{"agent":{` + overlay + `},"plugin_hook_tools":[{"name":"example"}]}`,
@@ -125,6 +128,15 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fixture","resu
 			}
 			if got := slices.Sorted(maps.Keys(cfg.Servers)); !slices.Equal(got, tc.servers) {
 				t.Errorf("config servers = %v, want %v", got, tc.servers)
+			}
+			// Claude Code needs the transport spelled out. Only the servers
+			// Multica manages get it; the user's own file is passed on as it is.
+			if got, ok := cfg.Servers["local"]; ok && string(got) != local {
+				t.Errorf("local server = %s, want %s", got, local)
+			}
+			const remote = `{"type":"http","url":"https://remote.example/mcp"}`
+			if got, ok := cfg.Servers["remote"]; ok && string(got) != remote {
+				t.Errorf("remote server = %s, want %s", got, remote)
 			}
 		})
 	}

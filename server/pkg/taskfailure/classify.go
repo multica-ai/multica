@@ -1035,7 +1035,8 @@ var legacyTokenRateLimitReasons = map[string]bool{
 //
 // This is a boundary compatibility shim, not internal fallback logic: each rule
 // can be deleted once no daemon old enough to produce its wire shape is still
-// reporting.
+// reporting. The exception is isUnattributedSessionStartFailure, which corrects
+// current daemons too.
 func NormalizeDaemonReason(reason, rawError string) Reason {
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
 	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {
@@ -1199,7 +1200,40 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
 		return ReasonLocalDirectoryMissing
 	}
+	// GH #14212: last, so every rule above that recognizes a cause still wins.
+	if reason == ReasonAgentProviderServerError.String() && isUnattributedSessionStartFailure(lowerError) {
+		return ReasonAgentUnknown
+	}
 	return Reason(reason)
+}
+
+// acpSessionStartErrorRe matches the opening of an ACP adapter's error for a
+// session it could not restore or create, up to the JSON-RPC message:
+//
+//	hermes session/resume failed: session/resume: Internal error (code=-32603, …
+//	dim session/load: session/load: Internal error (code=-32603, …
+//
+// Anchored at the start, so the same text quoted by a tool or a prompt error
+// does not match.
+var acpSessionStartErrorRe = regexp.MustCompile(
+	`^[a-z0-9_-]+ session/(?:resume|load|new)(?: [^:]+)?: session/(?:resume|load|new): internal error \(code=-32603`)
+
+// isUnattributedSessionStartFailure reports whether the agent runtime failed to
+// restore or create a session and only the words "Internal error" put the
+// failure in provider_server_error. That is JSON-RPC's standard text for -32603
+// and names no provider: no prompt has been sent, so the user would be told to
+// wait for a model service that was never called. A 5xx or any other provider
+// wording in the error keeps the provider label.
+//
+// Applied to the final report rather than inside Classify, which the daemon also
+// uses to decide whether to start over in a fresh session (freshSessionMayHelp).
+// The rest of the text only decides whether provider evidence remains. Its own
+// classification is not used: words such as "stream disconnected" would make
+// the failure provider_network, which retries automatically.
+func isUnattributedSessionStartFailure(lower string) bool {
+	return acpSessionStartErrorRe.MatchString(lower) &&
+		classifyAgentErrorText(lower) == ReasonAgentProviderServerError &&
+		classifyAgentErrorText(strings.ReplaceAll(lower, "internal error", "")) != ReasonAgentProviderServerError
 }
 
 // legacyModelUnavailableReasons are the catchall buckets a daemon predating

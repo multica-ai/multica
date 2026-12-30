@@ -216,6 +216,10 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(audit.added)+len(audit.removed)+len(audit.changed) > 0 && !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
+		return
+	}
+
 	envBytes, err := json.Marshal(merged)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode env")

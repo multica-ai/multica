@@ -123,6 +123,7 @@ func TestTwoFactorEmailsFollowTheUsersLanguage(t *testing.T) {
 	events := []TwoFactorEvent{
 		TwoFactorEnabled, TwoFactorDisabled, TwoFactorRecoveryCodesRenewed, TwoFactorRecoveryCodeUsed,
 		TwoFactorPasskeyAdded, TwoFactorPasskeyRemoved, TwoFactorAuthenticatorAdded, TwoFactorAuthenticatorRemoved,
+		TwoFactorRunsDisabled,
 	}
 	for _, c := range []twoFactorEmailCopy{twoFactorEmailEn, twoFactorEmailZhHans, twoFactorEmailZhHant} {
 		for _, event := range events {

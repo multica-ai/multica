@@ -1268,6 +1268,7 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	}
 	// Only a manual "run now" carries HumanAction; schedule/webhook fires do not.
 	s.TaskSvc.RecordHumanDelegation(ctx, autopilotAttr)
+	s.TaskSvc.releaseOwnRun(ctx, autopilotAttr, task)
 
 	// Update run with task reference.
 	updatedRun, err := s.Queries.UpdateAutopilotRunRunning(ctx, db.UpdateAutopilotRunRunningParams{

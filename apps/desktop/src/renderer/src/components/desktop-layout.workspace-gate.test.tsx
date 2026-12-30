@@ -145,6 +145,7 @@ vi.mock("./update-notification", () => ({
   }),
 }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("@multica/views/run-verification", () => ({ HeldRunsNotice: () => null }));
 vi.mock("@multica/views/projects/components/project-chat-activity", () => ({
   ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

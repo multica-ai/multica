@@ -62,7 +62,8 @@
     "searching_code": "Searching code",
     "making_edits": "Making edits",
     "searching_web": "Searching web",
-    "retrying": "Retrying"
+    "retrying": "Retrying",
+    "needs_verification": "Verify on web or desktop to start"
   },
   "alerts": {
     "no_permission_title": "No permission to run this agent",
@@ -125,6 +126,8 @@
     "runtime_access_denied": "This agent's private runtime isn't accessible, so it couldn't reply. Make the runtime public, or bind the agent to an accessible runtime.",
     "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",
     "project_access_revoked": "Project access was lost. The person who started this run or the agent's owner can no longer see the project.",
+    "verification_expired": "This run was cancelled because it was not verified within 24 hours.",
+    "verification_unattributed": "This machine requires two-step verification, and no one could be asked to verify this run.",
     "invalid_task_identity": "Run identity mismatch",
     "agent_error_provider_auth_or_access": "Provider authentication or access failed. Check account sign-in and resource permissions.",
     "agent_error_provider_quota_limit": "Provider quota exhausted",

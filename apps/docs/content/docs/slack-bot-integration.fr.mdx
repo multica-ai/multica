@@ -144,6 +144,10 @@ Exécutez d'abord `/invite @your-bot` pour ajouter le bot au canal, puis envoyez
 
 Le bot ne répond qu'aux messages de canal qui le @mentionnent explicitement. Lorsqu'il s'exécute, il lit le contexte récent du fil dans les limites des portées que ses permissions autorisent.
 
+Les agents peuvent lire un fil du canal actuel avec `multica chat thread [<thread_id>] --output json`. Le JSON contient le `channel_id` Slack lorsqu'il est disponible, et parfois `channel_name` et `permalink`. Indiquer un ID de fil sélectionne ce fil, tandis que le prompt de chaque exécution précise le message ou le fil qui l'a déclenchée. Un message direct sans fil n'a pas de `thread_id` ; son historique omet le permalink lorsqu'il n'y a pas de message précis vers lequel pointer.
+
+Le nom du canal nécessite la permission Slack de lecture des conversations correspondante, que le manifeste par défaut ne demande pas. Les permalinks viennent de Slack et peuvent manquer si l'accès est refusé, si un message a été supprimé, ou si Slack expire ou limite les requêtes. Les métadonnées absentes sont omises sans empêcher la lecture de l'historique ni l'exécution des tâches ; aucune permission supplémentaire ni réinstallation n'est nécessaire.
+
 ### Envoyer des fichiers
 
 Joignez des fichiers à un message direct, ou à un message de canal qui @mentionne le bot. Ils sont transmis à l'agent en pièces jointes et traités avec le message.

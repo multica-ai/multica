@@ -9,6 +9,7 @@ import { create } from "zustand";
 export type CornerCard =
   | "update"
   | "desktop-handoff"
+  | "held-runs"
   | "whats-new"
   | "star"
   | "trial"
@@ -17,6 +18,7 @@ export type CornerCard =
 const CORNER_PRIORITY: Record<CornerCard, number> = {
   update: 0,
   "desktop-handoff": 0,
+  "held-runs": 0,
   trial: 1,
   star: 2,
   "whats-new": 3,

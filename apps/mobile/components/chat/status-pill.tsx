@@ -154,7 +154,10 @@ function ActiveStatusPill({ pendingTask, taskMessages = [], availability }: Prop
         ? "running"
         : pendingTask?.status;
   const elapsedSec = Math.max(0, Math.floor((now - anchorMs) / 1000));
-  const stage = pickStage(status, taskMessages, availability, t);
+  // This app cannot verify yet, so the line says where to.
+  const stage: Stage = pendingTask?.needs_verification_from
+    ? { label: t("chat:status.needs_verification"), static: true }
+    : pickStage(status, taskMessages, availability, t);
 
   return (
     <View

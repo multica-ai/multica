@@ -69,7 +69,7 @@ func claudeReportsCommandLifecycle(version string) bool {
 // with --output-format stream-json.
 type claudeBackend struct {
 	cfg Config
-	// reportedMCPServers holds each server name and status already reported, so
+	// reportedMCPServers holds each server name and problem already reported, so
 	// a repeated init event or a relaunch within the run stays silent.
 	reportedMCPServers sync.Map
 }
@@ -730,7 +730,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
 		if msg.Subtype == "init" {
-			t.backend.reportMCPStartup(t.msgCh, msg.MCPServers)
+			t.backend.reportMCPStartup(t.msgCh, msg.MCPServers, msg.MCPServerErrors)
 		}
 		if end {
 			t.endTurn(failed)
@@ -1357,37 +1357,56 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 }
 
 // reportMCPStartup posts a notice for each MCP server Claude Code started the
-// session without. The run goes on, and only the init event names the servers.
-func (b *claudeBackend) reportMCPStartup(ch chan<- Message, raw json.RawMessage) {
-	// Only these two fields are read: an entry can also carry the raw error and
+// session without. The run goes on, and only the init event names the servers:
+// rawServers lists the ones it loaded, rawErrors the config entries it skipped.
+func (b *claudeBackend) reportMCPStartup(ch chan<- Message, rawServers, rawErrors json.RawMessage) {
+	// Only these fields are read: an entry can also carry the raw error and
 	// connection details.
 	var servers []struct {
 		Name   string `json:"name"`
 		Status string `json:"status"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &servers) != nil {
-		return
-	}
+	_ = json.Unmarshal(rawServers, &servers)
 	for _, server := range servers {
-		var problem string
 		switch server.Status {
 		case "needs-auth":
-			problem = "requires authentication. Reconnect it before using its tools."
+			b.reportMCPProblem(ch, server.Name, server.Status, "requires authentication. Reconnect it before using its tools.")
 		case "failed":
-			problem = "failed to start."
-		default:
-			continue
+			b.reportMCPProblem(ch, server.Name, server.Status, "failed to start.")
 		}
-		if _, reported := b.reportedMCPServers.LoadOrStore(server.Name+"\x00"+server.Status, struct{}{}); reported {
-			continue
-		}
-		// A name that looks like it holds a credential is left out.
-		label := "An MCP server"
-		if name := strings.TrimSpace(server.Name); name != "" && sanitizeAgentDiagnostic(name) == name && !urlUserinfoRe.MatchString(name) {
-			label = "MCP server " + name
-		}
-		trySend(ch, Message{Type: MessageNotice, Content: "Warning: " + label + " " + problem})
 	}
+
+	var skipped []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(rawErrors, &skipped)
+	for _, server := range skipped {
+		// State the reason without a fix: the entry may be one the user disabled,
+		// and Claude Code would start it once its type is valid.
+		problem := "was skipped because Claude Code rejected its configuration."
+		switch server.Type {
+		case "url_missing_type":
+			problem = `was skipped because its configuration has a "url" but no "type".`
+		case "unknown_type":
+			problem = `was skipped because Claude Code does not support its "type".`
+		}
+		b.reportMCPProblem(ch, server.Name, server.Type, problem)
+	}
+}
+
+// reportMCPProblem posts one notice per server and code for the whole run.
+func (b *claudeBackend) reportMCPProblem(ch chan<- Message, server, code, problem string) {
+	if _, reported := b.reportedMCPServers.LoadOrStore(server+"\x00"+code, struct{}{}); reported {
+		return
+	}
+	// A name that looks like it holds a credential is left out, and so is any
+	// link: its path or query can be the credential.
+	label := "An MCP server"
+	if name := strings.TrimSpace(server); name != "" && sanitizeAgentDiagnostic(name) == name && !strings.Contains(name, "://") && !strings.Contains(name, "?") {
+		label = "MCP server " + name
+	}
+	trySend(ch, Message{Type: MessageNotice, Content: "Warning: " + label + " " + problem})
 }
 
 // ── Claude SDK JSON types ──
@@ -1419,7 +1438,8 @@ type claudeSDKMessage struct {
 	Log *claudeLogEntry `json:"log,omitempty"`
 
 	// system/init fields
-	MCPServers json.RawMessage `json:"mcp_servers,omitempty"`
+	MCPServers      json.RawMessage `json:"mcp_servers,omitempty"`
+	MCPServerErrors json.RawMessage `json:"mcp_server_errors,omitempty"`
 
 	// rate_limit_event fields
 	RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`

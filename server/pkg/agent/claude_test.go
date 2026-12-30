@@ -1650,13 +1650,20 @@ func TestClaudeReportsMCPStartupProblems(t *testing.T) {
 		{"name":"Authorization:example","status":"failed"},
 		{"name":"api-key:example","status":"failed"},
 		{"name":"https://user:example@example.org/mcp","status":"needs-auth"}
+	],"mcp_server_errors":[
+		{"name":"untyped","type":"url_missing_type","message":"private details"},
+		{"name":"alias","type":"unknown_type","message":"private details"},
+		{"name":"broken","type":"invalid_config","message":"private details"},
+		{"name":"api-key:example","type":"url_missing_type"},
+		{"name":"https://example.org/mcp?sig=signature","type":"url_missing_type"},
+		{"name":"example.org/mcp?sig=signature","type":"unknown_type"}
 	]}`)
 	// A later turn of the same run reports the servers again; only the one whose
 	// status changed is news.
 	again := json.RawMessage(`{"type":"system","subtype":"init","session_id":"probe","mcp_servers":[
 		{"name":"claude.ai Google Drive","status":"needs-auth"},
 		{"name":"search","status":"needs-auth"}
-	]}`)
+	],"mcp_server_errors":[{"name":"untyped","type":"url_missing_type"}]}`)
 	result := json.RawMessage(`{"type":"result","subtype":"success","result":"OK","is_error":false,"session_id":"probe"}`)
 	backend := claudeUsageFixtureBackend(t, []json.RawMessage{mustMarshal(t, startup), mustMarshal(t, again)}, result, false)
 	run := func() (notices []string) {
@@ -1686,6 +1693,12 @@ func TestClaudeReportsMCPStartupProblems(t *testing.T) {
 		"Warning: An MCP server failed to start.",
 		"Warning: An MCP server failed to start.",
 		"Warning: An MCP server requires authentication. Reconnect it before using its tools.",
+		`Warning: MCP server untyped was skipped because its configuration has a "url" but no "type".`,
+		`Warning: MCP server alias was skipped because Claude Code does not support its "type".`,
+		"Warning: MCP server broken was skipped because Claude Code rejected its configuration.",
+		`Warning: An MCP server was skipped because its configuration has a "url" but no "type".`,
+		`Warning: An MCP server was skipped because its configuration has a "url" but no "type".`,
+		`Warning: An MCP server was skipped because Claude Code does not support its "type".`,
 		"Warning: MCP server search requires authentication. Reconnect it before using its tools.",
 	}
 	if got := run(); !reflect.DeepEqual(got, want) {

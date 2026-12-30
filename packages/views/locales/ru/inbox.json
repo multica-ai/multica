@@ -143,6 +143,8 @@
     "question_follow_up": "Требует внимания",
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
+    "run_verification_required": "Нужна двухэтапная аутентификация",
+    "run_verification_expired": "Запуск отменён: не подтверждён вовремя",
     "app_action_result": "Результат действия приложения",
     "doc_comment": "Новый комментарий в документе",
     "doc_mentioned": "Вас упомянули в документе",

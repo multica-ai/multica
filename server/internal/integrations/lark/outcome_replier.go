@@ -54,7 +54,7 @@ type noopReplier struct {
 
 func (n *noopReplier) Reply(ctx context.Context, inst Installation, msg InboundMessage, res DispatchResult) {
 	switch res.Outcome {
-	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, Outcome(engine.OutcomeHelp), OutcomeIssueUsage:
+	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, Outcome(engine.OutcomeHelp), Outcome(engine.OutcomeNeedsVerification), OutcomeIssueUsage:
 		n.log.Warn("lark outcome replier: outbound reply skipped (replier not wired)",
 			"outcome", string(res.Outcome),
 			"installation_id", uuidString(inst.ID),
@@ -168,6 +168,14 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 	case OutcomeAgentOffline:
 		if err := r.sendChatNotice(ctx, inst, msg, agentOfflineCopy); err != nil {
 			r.log.Warn("lark outcome replier: offline notice failed",
+				"installation_id", uuidString(inst.ID),
+				"chat_id", string(msg.ChatID),
+				"err", err.Error(),
+			)
+		}
+	case Outcome(engine.OutcomeNeedsVerification):
+		if err := r.sendChatNotice(ctx, inst, msg, engine.VerificationNoticeChinese(engine.Result{VerifyURL: res.VerifyURL})); err != nil {
+			r.log.Warn("lark outcome replier: verification notice failed",
 				"installation_id", uuidString(inst.ID),
 				"chat_id", string(msg.ChatID),
 				"err", err.Error(),

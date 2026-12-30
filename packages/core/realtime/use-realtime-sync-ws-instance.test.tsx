@@ -19,6 +19,7 @@ import { docKeys } from "../docs/queries";
 import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
+import { runVerificationKeys } from "../run-verification";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
@@ -441,6 +442,32 @@ describe("useRealtimeSync — ws instance change", () => {
 
       for (const key of affected) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
       for (const key of untouched) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes held runs for the events that change them, not for every run", async () => {
+    vi.useFakeTimers();
+    try {
+      const key = runVerificationKeys.all("ws-1");
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+      const refreshedBy = async (type: string, payload: object) => {
+        qc.setQueryData(key, { available: true, machines: [], held_runs: [{ task_id: "held" }] });
+        onAny({ type, payload } as never);
+        await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+        return qc.getQueryState(key)?.isInvalidated;
+      };
+
+      expect(await refreshedBy("task:queued", { task_id: "other", status: "queued" })).toBe(false);
+      expect(await refreshedBy("task:completed", { task_id: "other", status: "completed" })).toBe(false);
+      // A run was just held, one was started or cancelled, and the machine's setting changed.
+      expect(await refreshedBy("task:queued", { task_id: "other", status: "deferred" })).toBe(true);
+      expect(await refreshedBy("task:queued", { task_id: "held", status: "queued" })).toBe(true);
+      expect(await refreshedBy("task:cancelled", { task_id: "held", status: "cancelled" })).toBe(true);
+      expect(await refreshedBy("daemon:register", {})).toBe(true);
     } finally {
       vi.useRealTimers();
     }

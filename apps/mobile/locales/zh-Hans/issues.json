@@ -393,6 +393,8 @@
       "runtime_offline": "运行时离线",
       "runtime_access_revoked": "权限已撤销",
       "project_access_revoked": "已失去项目权限",
+      "verification_expired": "未及时完成两步验证",
+      "verification_unattributed": "找不到可以验证的人",
       "runtime_recovery": "运行时重启",
       "timeout": "超时",
       "iteration_limit": "迭代达上限",
