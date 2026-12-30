@@ -93,6 +93,8 @@
     "question_follow_up": "待跟進",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
+    "run_verification_required": "需要兩步驟驗證",
+    "run_verification_expired": "執行已取消：未及時驗證",
     "app_action_result": "應用操作結果",
     "issue_snoozed": "延後提醒"
   },

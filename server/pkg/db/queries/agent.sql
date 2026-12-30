@@ -734,6 +734,7 @@ RETURNING *;
 UPDATE agent_task_queue
 SET status = 'queued', fire_at = now()
 WHERE id = $1 AND issue_id IS NOT NULL AND status = 'deferred'
+  AND context->>'two_factor_hold' IS NULL
 RETURNING *;
 
 -- name: SetDeferredChannelIssueTaskRuntimeOverlay :execrows
@@ -1111,7 +1112,9 @@ INSERT INTO agent_task_queue (
     originator_source, rerun_of_task_id, id
 )
 SELECT
-    p.agent_id, COALESCE(a.runtime_id, p.runtime_id), 'queued', p.priority, p.context,
+    p.agent_id, COALESCE(a.runtime_id, p.runtime_id), 'queued', p.priority,
+    -- A person's release covers the run they released, not one started from it.
+    p.context - 'two_factor_hold' - 'two_factor_release',
     TRUE, p.is_leader_task, p.squad_id, p.usage_squad_id,
     sqlc.arg(actor_user_id), sqlc.arg(actor_user_id),
     sqlc.narg(runtime_mcp_overlay), sqlc.narg(runtime_connected_apps),
@@ -2463,6 +2466,7 @@ WITH head AS MATERIALIZED (
   FROM agent_task_queue AS candidate
   WHERE candidate.chat_session_id = $1
     AND candidate.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+    AND candidate.context->>'two_factor_hold' IS NULL
     AND candidate.regenerate_quick_actions_for IS NULL
   ORDER BY
     CASE
@@ -2522,6 +2526,8 @@ SET agent_id = sqlc.arg('agent_id'),
     runtime_id = sqlc.arg('runtime_id'),
     status = 'queued',
     fire_at = CASE WHEN agent_task_queue.status = 'deferred' THEN now() ELSE agent_task_queue.fire_at END,
+    -- Two-step verification is checked again for the new agent's machine.
+    context = agent_task_queue.context - 'two_factor_hold',
     session_id = NULL,
     work_dir = NULL,
     accountable_user_id = sqlc.narg('accountable_user_id'),
@@ -2768,6 +2774,19 @@ WHERE EXISTS (
       AND (
           t.status = 'queued'
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
+          OR (t.status = 'deferred' AND sqlc.narg('verification')::text = 'held')
+      )
+      -- On a machine that asks for two-step verification, a comment joins only
+      -- a run of the same person in the same state: a comment its author
+      -- verified ('released') never releases a run that is waiting, and one
+      -- that was not ('held') never rides along with a released run.
+      AND (
+          sqlc.narg('verification')::text IS NULL
+          OR (t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
+              AND CASE sqlc.narg('verification')::text
+                  WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
+                  ELSE t.context->>'two_factor_hold' IS NOT NULL
+              END)
       )
       -- Head-scoped (TEN-356, #5914): never fold across HEADs. The physical
       -- unique index is per (issue_id, agent_id, thread), so an insert-race loser can
@@ -3428,8 +3447,10 @@ RETURNING *;
 -- claims it. The queued window can be long when the runtime is offline or
 -- busy on a prior task, and a silent UI during that window looks like the
 -- platform never received the trigger.
+-- A run waiting for two-step verification is 'deferred' and is included too.
 SELECT * FROM agent_task_queue
-WHERE issue_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+WHERE issue_id = $1 AND (status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+  OR (status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL))
 ORDER BY created_at DESC;
 
 -- name: ListActiveTasksByIssueFamily :many
@@ -3589,7 +3610,7 @@ SELECT atq.* FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
   AND atq.status = 'deferred'
-  AND atq.context->>'wakeup_id' IS NOT NULL
+  AND (atq.context->>'wakeup_id' IS NOT NULL OR atq.context->>'two_factor_hold' IS NOT NULL)
 
 UNION ALL
 
@@ -3937,6 +3958,13 @@ WHERE (sqlc.narg('new_trigger_comment_id')::uuid IS NULL OR EXISTS (
       AND t.issue_id = @issue_id::uuid
       AND t.agent_id = @agent_id::uuid
       AND t.status = 'queued'
+      -- See MergeCommentIntoPendingTask.
+      AND (
+          sqlc.narg('verification')::text IS NULL
+          OR (t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
+              AND sqlc.narg('verification')::text = 'released'
+              AND t.context->>'two_factor_release' IS NOT NULL)
+      )
       AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(sqlc.narg('new_trigger_comment_id')::uuid)
       AND (
           COALESCE(sqlc.narg('head_sha')::text, '') = ''

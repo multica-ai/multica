@@ -638,7 +638,7 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	for _, inv := range invitations {
-		rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+		rows, err := qtx.DeletePendingInvitation(ctx, inv.ID)
 		if err != nil {
 			return out, err
 		}
@@ -750,6 +750,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	if _, err := twofactor.Remove(ctx, qtx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteTwoFactorRunDataForUser(ctx, userID); err != nil {
 		return out, err
 	}
 	rawReport, err := json.Marshal(report)
@@ -865,7 +868,7 @@ func (h *Handler) closeWorkspaceToJoins(ctx context.Context, qtx *db.Queries, ws
 	}
 	var revoked []revokedInvitation
 	for _, inv := range into {
-		rows, err := qtx.RevokeInvitation(ctx, inv.ID)
+		rows, err := qtx.DeletePendingInvitation(ctx, inv.ID)
 		if err != nil {
 			return 0, nil, err
 		}

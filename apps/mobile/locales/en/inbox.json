@@ -93,6 +93,8 @@
     "question_follow_up": "Follow up",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
+    "run_verification_required": "Two-step verification needed",
+    "run_verification_expired": "Run cancelled: not verified in time",
     "app_action_result": "App action result",
     "issue_snoozed": "Snooze reminder"
   },

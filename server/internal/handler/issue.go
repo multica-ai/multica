@@ -4921,7 +4921,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// move has overwritten the cached value (MUL-3669 / #4548).
 	_, projectFieldTouched := rawFields["project_id"]
 	projectChanged := projectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
-	descriptionChanged := req.Description != nil && textToPtr(prevIssue.Description) != resp.Description
+	descriptionChanged := req.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
 	titleChanged := req.Title != nil && prevIssue.Title != issue.Title
 	prevStartDate := dateToPtr(prevIssue.StartDate)
 	startDateChanged := prevStartDate != resp.StartDate && (prevStartDate == nil) != (resp.StartDate == nil) ||
@@ -5955,7 +5955,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			_, batchProjectFieldTouched := rawUpdates["project_id"]
 			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
-			descriptionChanged := req.Updates.Description != nil && textToPtr(prevIssue.Description) != resp.Description
+			descriptionChanged := req.Updates.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
 			prevStartDate := dateToPtr(prevIssue.StartDate)
 			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
 				(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)

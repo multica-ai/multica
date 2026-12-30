@@ -461,9 +461,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	member, err := qtx.CreateMember(r.Context(), db.CreateMemberParams{
-		WorkspaceID: link.WorkspaceID,
-		UserID:      user.ID,
-		Role:        link.Role,
+		WorkspaceID:  link.WorkspaceID,
+		UserID:       user.ID,
+		Role:         link.Role,
+		JoinSource:   pgtype.Text{String: memberJoinSourceShareLink, Valid: true},
+		JoinSourceID: link.ID,
+		InvitedBy:    link.CreatedBy,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {

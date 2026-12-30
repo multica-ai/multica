@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -343,6 +344,7 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	held                bool
 	runtimeOffline      bool
 	runtimeErr          error
 }
@@ -396,6 +398,9 @@ func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pg
 	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsVerification(context.Context, pgtype.UUID) (bool, error) {
+	return f.held, nil
+}
 func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
 	return f.runtimeOffline, f.runtimeErr
 }
@@ -1251,6 +1256,34 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := notices(); got != 1 {
 		t.Fatalf("waiting notices = %d, want 1", got)
+	}
+}
+
+// A run that waits for the sender's two-step verification answers them with
+// where to verify, and nothing else: it is not being worked on.
+func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.router.appURL = "https://app.example"
+	h.tasks.held = true
+	h.tasks.runtimeOffline = true
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	// Handle reports ingestion asynchronously. Finish that callback before
+	// firing the timer so the verification notice is checked separately.
+	h.router.replyWg.Wait()
+	if got := h.replier.calls(); len(got) != 1 || got[0].Outcome != OutcomeIngested {
+		t.Fatalf("initial replies = %+v, want one ingested", got)
+	}
+	timers.fireArmed()
+	replies := h.replier.calls()[1:]
+	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("flush replies = %+v, want one needs_verification", replies)
+	}
+	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
+		t.Fatalf("verify URL = %q", replies[0].VerifyURL)
 	}
 }
 

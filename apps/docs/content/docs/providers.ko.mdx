@@ -182,8 +182,8 @@ Codex, Hermes, OpenClaw의 처리는 조금 다릅니다.
 
 ZCode는 네이티브 NDJSON `app-server` 프로토콜로 세션 생성·재개·취소, 모델 검색, 추론 수준, MCP를 지원합니다. 태스크는 yolo 모드로 실행되며 대화형 도구 승인을 기다리지 않습니다. 추론 수준 선택지는 런타임 모델 카탈로그에서 가져오고, 에이전트 생성 시 선택한 모델의 기본값을 유지합니다.
 
-macOS에서는 ZCode Desktop에 포함된 CLI도 자동으로 감지합니다. Node.js가 설치되어 있어야 합니다. Linux에서도 ZCode Desktop을 자동으로 감지하고 데스크톱 창을 열지 않고 내장 CLI를 실행합니다. Node.js를 별도로 설치하거나 환경 변수를 직접 설정할 필요가 없습니다. 데스크톱 앱에서 활성화했고 API 키가 있는 연결(Coding Plan API 키 포함)을 프로세스 전용 임시 설정으로 가져옵니다. 이 설정은 종료 시 삭제되며 원본 파일은 변경하지 않습니다. 모델이 검색되지 않으면 ZCode Desktop에서 작동하는 API 키 연결을 설정하세요.
+macOS에서는 ZCode Desktop에 포함된 CLI도 자동으로 감지합니다. Node.js가 설치되어 있어야 합니다. Linux와 Windows에서도 ZCode Desktop을 자동으로 감지하고 데스크톱 창을 열지 않고 내장 CLI를 실행합니다. Node.js를 별도로 설치하거나 환경 변수를 직접 설정할 필요가 없습니다. 데스크톱 앱에서 활성화했고 API 키가 있는 연결(Coding Plan API 키 포함)을 프로세스 전용 임시 설정으로 가져옵니다. 이 설정은 종료 시 삭제되며 원본 파일은 변경하지 않습니다. 모델이 검색되지 않으면 ZCode Desktop에서 작동하는 API 키 연결을 설정하세요.
 
 **계정 로그인은 지원하지 않습니다.** ZCode 계정에 로그인해서 사용하는 모델(예: Coding Plan 로그인, Start Plan)은 Multica에서 실행할 수 없습니다. ZCode는 이러한 자격 증명을 암호화해 저장하고 호스트 앱에 복호화를 요청하는데, Multica는 이를 지원하지 않습니다. 모델 선택기에는 표시될 수 있지만, 이 모델을 사용하는 실행은 몇 초 안에 실패하고 `Select a model before continuing (code CONFIGURATION_ERROR)` 같은 오류가 표시됩니다. 에이전트의 모델이 비어 있고 ZCode가 기본으로 계정 모델을 선택하는 경우도 마찬가지입니다. Coding Plan에서는 API 키를 발급할 수 있습니다. 이 키로 ZCode에 API 키 연결을 추가한 다음, 에이전트에 해당 연결의 모델을 선택하세요.
 
-**Windows와 실행 스크립트.** Windows에서는 데몬이 ZCode Desktop을 찾지 않고 PATH의 `zcode` 또는 `MULTICA_ZCODE_PATH`에 지정된 경로만 사용합니다. 운영 체제와 관계없이 `zcode`가 실행 스크립트(예: npm이 설치하는 `zcode.cmd`)이면 ZCode Desktop의 연결을 가져오지 않습니다([#10412](https://github.com/multica-ai/multica/issues/10412)). 이 경우 ZCode Desktop에 연결을 추가하는 것만으로는 부족하며, `zcode` CLI 자체에 작동하는 API 키 연결이 있어야 합니다.
+**Windows와 실행 스크립트.** Windows에서는 데몬이 먼저 PATH의 `zcode`를 사용하고, 없으면 기본 설치 폴더에 있는 ZCode Desktop을 감지합니다. ZCode Desktop을 다른 위치에 설치했다면 `MULTICA_ZCODE_PATH`를 해당 `ZCode.exe`의 경로로 설정하세요. 운영 체제와 관계없이 `zcode`가 실행 스크립트(예: npm이 설치하는 `zcode.cmd`)이면 ZCode Desktop의 연결을 가져오지 않습니다([#10412](https://github.com/multica-ai/multica/issues/10412)). 이 경우 ZCode Desktop에 연결을 추가하는 것만으로는 부족하며, `zcode` CLI 자체에 작동하는 API 키 연결이 있어야 합니다.

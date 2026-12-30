@@ -23,6 +23,14 @@ export class ApiError extends Error {
   }
 }
 
+/** The person closed the second step a request asked for, so it was not sent again. */
+export class SecondFactorCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SecondFactorCancelledError";
+  }
+}
+
 /**
  * True only when the server has no such route, which is how a server older than
  * the client answers a newer endpoint: chi's default 404 is plain text.

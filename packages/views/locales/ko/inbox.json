@@ -134,6 +134,8 @@
     "question_follow_up": "후속 조치 필요",
     "app_action_reminder": "확인 곧 만료",
     "app_connect_requested": "앱 연결 요청",
+    "run_verification_required": "2단계 인증이 필요합니다",
+    "run_verification_expired": "실행 취소됨: 제때 인증되지 않음",
     "app_action_result": "앱 작업 결과",
     "doc_comment": "문서에 새 댓글",
     "doc_mentioned": "문서에서 멘션됨",

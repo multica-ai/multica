@@ -137,6 +137,8 @@
     "question_follow_up": "Acompanhar",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
+    "run_verification_required": "Verificação em duas etapas necessária",
+    "run_verification_expired": "Execução cancelada: não verificada a tempo",
     "app_action_result": "Resultado da ação do app",
     "doc_comment": "Novo comentário em um documento",
     "doc_mentioned": "Mencionado em um documento",

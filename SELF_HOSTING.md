@@ -88,6 +88,23 @@ By default it pulls the latest stable release images from GHCR. To build the bac
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
+If the default package sources are slow or blocked on your network, set any of these in `.env` or the environment before `make selfhost-build`. Unset or empty values use the default:
+
+| Variable | Default | Used for |
+|---|---|---|
+| `MULTICA_BUILD_GOPROXY` | `https://proxy.golang.org,direct` | Go modules (backend) |
+| `MULTICA_BUILD_NPM_REGISTRY` | `https://registry.npmjs.org` | pnpm and npm packages (web, collab) |
+| `MULTICA_BUILD_ALPINE_MIRROR` | `https://dl-cdn.alpinelinux.org/alpine` | Alpine packages (all images) |
+
+Use only mirrors you trust, and never put credentials in these URLs. The finished images keep the Alpine mirror for later `apk add` calls, and the URLs can also remain in installed package metadata, image history and build provenance.
+
+With plain `docker build`, pass them as `--build-arg` without the `MULTICA_BUILD_` prefix. Omit an argument to use its default: an empty value is not replaced there and can break the build.
+
+These settings do not cover:
+
+- **Base images.** Use a registry mirror in the Docker daemon configuration.
+- **Web fonts.** The web build downloads fonts from `fonts.googleapis.com` and `fonts.gstatic.com`, and fails if it cannot reach them and has no cached copy.
+
 Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
 
 Check [readiness](SELF_HOSTING_ADVANCED.md#health-check) before signing in. Use the published backend port if you changed it. Wait for HTTP 200 with both `db` and `migrations` set to `ok`.
@@ -161,7 +178,7 @@ You also need at least one AI agent CLI installed:
 - [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)
 - [Oh-My-Pi](https://omp.sh) (`omp` on PATH)
 - [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) (`zeroclaw` 0.8.0+ on PATH)
-- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux)
+- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux/Windows)
 
 ### b) One-command setup
 

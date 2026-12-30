@@ -151,6 +151,20 @@
       "toast_failed": "Falha ao renomear a máquina"
     }
   },
+  "run_verification": {
+    "title": "Verificação em duas etapas",
+    "require": "Verificar antes de iniciar execuções",
+    "scope": "Cada pessoa verifica as próprias execuções, em todos os workspaces desta máquina. Outro usuário do sistema, outra conta Multica ou um MULTICA_DAEMON_ID personalizado neste computador conta como outra máquina, sem proteção.",
+    "window": "Pedir novamente após",
+    "custom": "Personalizado...",
+    "custom_label": "Minutos ({{min}}-{{max}})",
+    "required": "Obrigatória antes de iniciar execuções",
+    "verified_until": "Sua verificação vale até {{time}}.",
+    "end_now": "Encerrar agora",
+    "save_failed": "Não foi possível salvar a verificação em duas etapas",
+    "end_failed": "Não foi possível encerrar sua verificação",
+    "agent_note": "Nesta máquina, as execuções começam após a verificação em duas etapas."
+  },
   "health": {
     "online": {
       "label": "Online",

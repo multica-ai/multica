@@ -1650,6 +1650,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			"agent_id", util.UUIDToString(issue.AssigneeID),
 		)
 		s.RecordHumanDelegation(ctx, attr)
+		s.releaseOwnRun(ctx, attr, task)
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
 	}
@@ -1718,6 +1719,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		"force_fresh_session", forceFreshSession,
 	)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if fireAt.Valid {
 		return task, nil
 	}
@@ -1898,6 +1900,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if workflowHandoff {
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
@@ -2135,6 +2138,7 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	// triggered" because the modal closes immediately and the task
 	// sits in 'queued' until the next sleepWithContextOrWakeup tick.
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, nil
 }
@@ -2208,6 +2212,7 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit source context manual retry: %w", err)
 	}
+	s.releaseOwnRun(ctx, attribution.Result{UserID: requesterID, HumanAction: true}, child)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, child)
 	s.NotifyTaskEnqueued(ctx, child)
 	return &child, nil
@@ -2631,7 +2636,9 @@ func (s *TaskService) FinalizeChatTaskEnqueue(ctx context.Context, task db.Agent
 	// originator (DirectHumanRun); an unresolved sender is unattributed or
 	// owner_fallback and is skipped here.
 	if task.OriginatorSource.String == string(attribution.SourceDirectHuman) && !task.RetryOfTaskID.Valid {
-		s.RecordHumanDelegation(ctx, attribution.Result{UserID: task.OriginatorUserID, HumanAction: true})
+		own := attribution.Result{UserID: task.OriginatorUserID, HumanAction: true}
+		s.RecordHumanDelegation(ctx, own)
+		s.releaseOwnRun(ctx, own, task)
 	}
 	if task.Status == "deferred" {
 		slog.Info("chat task deferred for channel media",
@@ -2966,6 +2973,8 @@ func (s *TaskService) sendDirectChatMessage(
 			// Never steer a message into an outgoing Lead Agent's in-flight run
 			// after a Lead hot-swap.
 			out.Steered = err == nil && task.AgentID == currentSession.AgentID
+			// Without a valid verification the message waits as its own run.
+			out.Steered = out.Steered && s.mayReachMachine(ctx, qtx, attr.UserID, task.RuntimeID)
 			if err == nil && !out.Steered {
 				task = db.AgentTaskQueue{}
 			}
@@ -3131,6 +3140,7 @@ func (s *TaskService) sendDirectChatMessage(
 		"chat_session_id", util.UUIDToString(session.ID),
 		"agent_id", util.UUIDToString(session.AgentID))
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, out.Task)
 	// Notify only after commit. See EnqueueTaskForIssue for ordering rationale.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, out.Task)
 	s.NotifyTaskEnqueued(ctx, out.Task)
@@ -8844,9 +8854,13 @@ func priorityToInt(p string) int32 {
 // TaskService (e.g. AutopilotService.dispatchRunOnly) that insert a
 // row into agent_task_queue directly. Invalidates the empty-claim
 // cache and kicks the daemon WS so the new task is claimed without
-// waiting for the next poll.
+// waiting for the next poll. On a machine that asks for two-step verification
+// it holds a run nobody released instead (see run_verification.go).
 func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQueue) {
 	s.captureTaskQueued(ctx, task)
+	if s.holdUnverifiedRun(ctx, task) {
+		return
+	}
 	s.notifyTaskAvailable(task)
 }
 

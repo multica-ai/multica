@@ -219,6 +219,8 @@ export type TaskFailureReason =
   | "runtime_offline"
   | "runtime_access_revoked"
   | "project_access_revoked"
+  | "verification_expired"
+  | "verification_unattributed"
   | "runtime_reconnect_timeout"
   | "runtime_recovery"
   | "manual";
@@ -354,6 +356,8 @@ export interface AgentTask {
     | "failed"
     | "cancelled";
   agents_api_stop?: "stopping" | "unconfirmed" | "confirmed";
+  /** Whose two-step verification a `deferred` run waits for; absent when it waits for none. */
+  needs_verification_from?: string;
   priority: number;
   dispatched_at: string | null;
   started_at: string | null;

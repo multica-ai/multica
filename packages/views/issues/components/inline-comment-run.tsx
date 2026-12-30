@@ -37,6 +37,7 @@ import { formatDuration } from "../../agents/components/agent-activity-hover-con
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { useRetryChoice } from "./retry-run-button";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
@@ -293,11 +294,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
     : t(($) => $.inline_run.waiting_response);
   const wsId = useWorkspaceId();
   const queuedSummary = useQueuedWaitSummary(wsId, task, name);
-  const summary = task.agents_api_stop && active ? status
+  const held = useHeldRun(task);
+  const summary = held?.label ?? (task.agents_api_stop && active ? status
     : task.status === "queued" ? queuedSummary
     : task.status === "dispatched" ? t(($) => $.inline_run.starting)
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
-    : activitySummary;
+    : activitySummary);
   const showProgress = active && !hasReply;
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
@@ -318,7 +320,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
     <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
-  const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
+  const hasTranscript = !PRE_RUN_STATUSES.includes(task.status) && !held;
   const expandedSteps = expanded && (
     <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
@@ -432,6 +434,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         </button>
         <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
         {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
+        {held?.mine && <HeldRunVerifyButton taskId={task.id} />}
         {hasTranscript && fullLogButton}
         {stopButton}
         {choice.dialog}

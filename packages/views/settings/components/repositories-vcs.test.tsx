@@ -1,0 +1,221 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { api } from "@multica/core/api";
+import { ApiError } from "@multica/core/api/errors";
+import { vcsKeys } from "@multica/core/vcs";
+import enCommon from "../../locales/en/common.json";
+import enSettings from "../../locales/en/settings.json";
+import { RepositoriesSection } from "./repositories-section";
+
+const existing = { url: "git@git.example.org:team/api.git", description: "Keep this" };
+const workspace = { id: "ws", repos: [existing] };
+const forge = {
+  id: "forge", workspace_id: "ws", provider: "forgejo" as const, instance_url: "https://git.example.org",
+  account_login: "alex", webhook_url: "", webhook_path: "", created_at: "", repository_browse_configured: true,
+};
+const connections = { configured: true, can_manage: true, connections: [forge] };
+
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: "admin" }) }));
+vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => workspace }));
+vi.mock("@multica/core/api", () => ({
+  api: {
+    listGitHubInstallations: vi.fn().mockResolvedValue({ installations: [], can_manage: false }),
+    listVCSConnections: vi.fn(),
+    listVCSConnectionRepositories: vi.fn(),
+    updateWorkspace: vi.fn().mockResolvedValue({ id: "ws" }),
+  },
+}));
+vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ searchParams: new URLSearchParams("tab=code") }),
+}));
+
+function setup(
+  vcsAvailable = true,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
+  const user = userEvent.setup();
+  const connection = {
+    connecting: false, connect: vi.fn(), connectExisting: vi.fn(), connectNewInstall: vi.fn(),
+    connectedInstallationID: "", reset: vi.fn(),
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider locale="en" resources={{ en: { common: enCommon, settings: enSettings } }}>
+        <RepositoriesSection connection={connection} vcsAvailable={vcsAvailable} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return user;
+}
+
+const repo = (id: number, name: string) => ({
+  id, full_name: name, clone_url: "https://git.example.org/" + name + ".git",
+  archived: false, private: true, description: null,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.listVCSConnectionRepositories).mockReset();
+  vi.mocked(api.listVCSConnections).mockResolvedValue(connections);
+});
+
+async function openForgePicker() {
+  const user = setup();
+  await user.click(screen.getByRole("button", { name: /Add repository/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /git\.example\.org/ }));
+  return user;
+}
+
+describe("workspace repository discovery", () => {
+  it("distinguishes skipped repositories from an empty page and totals mismatches across pages", async () => {
+    vi.mocked(api.listVCSConnectionRepositories)
+      .mockResolvedValueOnce({ repositories: [], next_page: 2, url_mismatch_count: 1 })
+      .mockResolvedValueOnce({ repositories: [repo(2, "team/web")], next_page: null, url_mismatch_count: 2 });
+    const user = await openForgePicker();
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("Skipped 1 repository");
+    expect(notice).toHaveTextContent(/Check the instance URL.*by URL/);
+    expect(screen.queryByText(enSettings.repositories.vcs_empty)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("checkbox", { name: /team\/web/ })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Skipped 3 repositories");
+    await user.type(screen.getByRole("textbox"), "missing");
+    expect(screen.getByText(enSettings.repositories.github_no_search_results)).toBeInTheDocument();
+  });
+
+  it("shows the empty state when the provider returned no repositories", async () => {
+    vi.mocked(api.listVCSConnectionRepositories)
+      .mockResolvedValueOnce({ repositories: [], next_page: null, url_mismatch_count: 0 });
+    await openForgePicker();
+    expect(await screen.findByText(enSettings.repositories.vcs_empty)).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("names the scopes when the connection token cannot list repositories", async () => {
+    const denied = new ApiError("Denied", 502, "Bad Gateway", { code: "vcs_repository_access_denied" });
+    vi.mocked(api.listVCSConnectionRepositories)
+      .mockRejectedValueOnce(denied)
+      .mockResolvedValueOnce({ repositories: [repo(1, "team/web")], next_page: 2, url_mismatch_count: 0 })
+      .mockRejectedValueOnce(denied);
+    const user = await openForgePicker();
+    expect(await screen.findByText(/read:user.*read:repository/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText(/read:user.*read:repository/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /team\/web/ })).toBeInTheDocument();
+  });
+
+  it("uses the latest name and drops an archived selection when IDs repeat on a later page", async () => {
+    vi.mocked(api.listVCSConnectionRepositories)
+      .mockResolvedValueOnce({ repositories: [repo(1, "team/web"), repo(2, "team/docs")], next_page: 2, url_mismatch_count: 0 })
+      .mockResolvedValueOnce({
+        repositories: [repo(1, "team/site"), { ...repo(2, "team/docs"), archived: true }],
+        next_page: null, url_mismatch_count: 0,
+      });
+    const user = await openForgePicker();
+    await user.click(await screen.findByRole("checkbox", { name: /team\/web/ }));
+    await user.click(screen.getByRole("checkbox", { name: /team\/docs/ }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("checkbox", { name: /team\/site/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /team\/docs/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Add 1 repository" }));
+    await waitFor(() => expect(api.updateWorkspace).toHaveBeenCalledWith("ws", {
+      repos: [existing, { url: "https://git.example.org/team/site.git" }],
+    }));
+  });
+
+  it("loads only on demand, keeps selections across pages and saves once", async () => {
+    const list = vi.mocked(api.listVCSConnectionRepositories);
+    list.mockResolvedValueOnce({
+      repositories: [repo(1, "team/api"), { ...repo(2, "team/old"), archived: true }, repo(3, "team/ui")],
+      next_page: 2, url_mismatch_count: 0,
+    }).mockResolvedValueOnce({
+      repositories: [{ ...repo(4, "team/docs"), description: " Docs " }], next_page: null, url_mismatch_count: 0,
+    });
+    const user = setup();
+    await user.click(screen.getByRole("button", { name: /Add repository/ }));
+    const item = await screen.findByRole("menuitem", { name: /Forgejo.*git\.example\.org/ });
+    expect(list).not.toHaveBeenCalled();
+    await user.click(item);
+    expect(await screen.findByRole("checkbox", { name: /team\/api/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /team\/old/ })).toHaveAttribute("aria-disabled", "true");
+    expect(list).toHaveBeenCalledWith("ws", "forge", 1, expect.anything());
+    await user.click(screen.getByRole("checkbox", { name: /team\/ui/ }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await user.click(await screen.findByRole("checkbox", { name: /team\/docs/ }));
+    expect(list).toHaveBeenLastCalledWith("ws", "forge", 2, expect.anything());
+    await user.type(screen.getByRole("textbox"), "docs");
+    expect(screen.queryByRole("checkbox", { name: /team\/ui/ })).toBeNull();
+    expect(api.updateWorkspace).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Add 2 repositories" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.updateWorkspace).toHaveBeenCalledOnce();
+    expect(api.updateWorkspace).toHaveBeenCalledWith("ws", {
+      repos: [existing, { url: "https://git.example.org/team/ui.git" },
+        { url: "https://git.example.org/team/docs.git", description: "Docs" }],
+    });
+  });
+
+  it("keeps selected rows when the next page fails and retries that page", async () => {
+    const list = vi.mocked(api.listVCSConnectionRepositories);
+    list.mockResolvedValueOnce({ repositories: [repo(1, "team/web")], next_page: 2, url_mismatch_count: 0 })
+      .mockRejectedValueOnce(new Error("temporarily offline"))
+      .mockResolvedValueOnce({ repositories: [repo(1, "team/web"), repo(2, "team/mobile")], next_page: null, url_mismatch_count: 0 });
+    const user = await openForgePicker();
+    await user.click(await screen.findByRole("checkbox", { name: /team\/web/ }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("checkbox", { name: /team\/web/ })).toBeChecked();
+    expect(screen.queryByText(/read:repository/)).toBeNull();
+    await user.click(retry);
+    expect(await screen.findByRole("checkbox", { name: /team\/mobile/ })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /team\/web/ })).toBeChecked();
+    expect(list.mock.calls.map((call) => call[2])).toEqual([1, 2, 2]);
+  });
+
+  it("discards private results and selections when switching between hosts with overlapping IDs", async () => {
+    const other = { ...forge, id: "other", provider: "gitea" as const, instance_url: "https://code.example.org" };
+    vi.mocked(api.listVCSConnections).mockResolvedValue({ ...connections, connections: [forge, other] });
+    vi.mocked(api.listVCSConnectionRepositories)
+      .mockResolvedValueOnce({ repositories: [repo(1, "team/web")], next_page: null, url_mismatch_count: 0 })
+      .mockResolvedValueOnce({ repositories: [repo(1, "team/mobile")], next_page: null, url_mismatch_count: 0 });
+    const client = new QueryClient();
+    const user = setup(true, client);
+    const add = screen.getByRole("button", { name: /Add repository/ });
+    await user.click(add);
+    await user.click(await screen.findByRole("menuitem", { name: /git\.example\.org/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /team\/web/ }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(client.getQueryData(vcsKeys.repositories("ws", "forge"))).toBeUndefined());
+    await user.click(add);
+    await user.click(await screen.findByRole("menuitem", { name: /Gitea.*code\.example\.org/ }));
+    expect(await screen.findByRole("checkbox", { name: /team\/mobile/ })).not.toBeChecked();
+    expect(screen.queryByText("team/web")).toBeNull();
+    expect(api.updateWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("does not request connections when the deployment has disabled VCS", async () => {
+    const user = setup(false);
+    await user.click(screen.getByRole("button", { name: /Add repository/ }));
+    expect(await screen.findByRole("menuitem", { name: /Enter a URL/ })).toBeInTheDocument();
+    expect(api.listVCSConnections).not.toHaveBeenCalled();
+    expect(api.listVCSConnectionRepositories).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...connections, can_manage: false },
+    { ...connections, configured: false },
+    { ...connections, connections: [{ ...forge, repository_browse_configured: undefined }] },
+  ])("hides discovery when the connection cannot be browsed", async (data) => {
+    vi.mocked(api.listVCSConnections).mockResolvedValue(data);
+    const user = setup();
+    await user.click(screen.getByRole("button", { name: /Add repository/ }));
+    expect(await screen.findByRole("menuitem", { name: /Enter a URL/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /git\.example\.org/ })).toBeNull();
+    expect(api.listVCSConnectionRepositories).not.toHaveBeenCalled();
+  });
+});
