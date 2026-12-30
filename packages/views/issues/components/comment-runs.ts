@@ -126,6 +126,7 @@ export function buildCommentRunView(
   const priorAnchors = new Map([...previous.values()].flatMap((runs) => runs.map((run) => [run.task.id, run.anchorCommentId] as const)));
   const placements: CommentRun[] = [];
   const parents = new Map<string, string | undefined>();
+  const activePostReplySteeredTasks = new Set<string>();
   for (const task of [...inlineTasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))) {
     const reply = replies.get(task.id);
     if (isObsoleteCommentRun(task) && !reply) continue;
@@ -150,7 +151,7 @@ export function buildCommentRunView(
         ...supplementsBeforeReply([
           ...(source.supplement_comment_ids ?? []),
           ...(supplementalByTask.get(source.id) ?? []),
-        ], comments, reply, source.id),
+        ], comments, reply, source.id, timelineOrder),
       ];
       const ids = [...new Set(
         rawIds.flatMap((id) => {
@@ -197,8 +198,57 @@ export function buildCommentRunView(
       for (const output of topLevelOutputs.get(task.id) ?? []) parents.set(output.id, anchorId);
       parents.set(reply.id, anchorId);
     }
-    placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
+    // If an active run already published an earlier reply and then received
+    // follow-up guidance (steer) after that reply, display the live execution
+    // block under the latest post-reply steer instead of hiding ongoing work
+    // inside the earlier reply's header icon. The earlier reply stays in place
+    // with an `earlierLogs` header button; once a new reply is posted, the run
+    // collapses back into the new reply's header.
+    let activePostReplyAnchorId: string | undefined;
+    if (reply && isActiveCommentRun(task)) {
+      const postReplyIds = [
+        ...new Set(
+          supplementsAfterReply(
+            [
+              ...(task.supplement_comment_ids ?? []),
+              ...(supplementalByTask.get(task.id) ?? []),
+            ],
+            comments,
+            reply,
+            task.id,
+            timelineOrder,
+          ).flatMap((id) => {
+            if (!id) return [];
+            const resolved = resolveRedirectedAnchorId(id, anchorRedirects);
+            return resolved && comments.has(resolved) ? [resolved] : [];
+          }),
+        ),
+      ];
+      if (postReplyIds.length > 0) {
+        const postReplyComments = postReplyIds
+          .map((id) => comments.get(id)!)
+          .filter((entry) => !isDeletedComment(entry));
+        postReplyComments.sort(
+          (a, b) =>
+            b.created_at.localeCompare(a.created_at) ||
+            (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1),
+        );
+        activePostReplyAnchorId = postReplyComments[0]?.id;
+      }
+    }
+    if (activePostReplyAnchorId) {
+      activePostReplySteeredTasks.add(task.id);
+      placements.push({
+        task,
+        commentId: activePostReplyAnchorId,
+        anchorCommentId: activePostReplyAnchorId,
+        hasReply: false,
+        steers: steersByTask.get(task.id),
+      });
+    } else {
+      placements.push({ task, commentId: reply?.id ?? anchorId,
+        anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
+    }
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -233,7 +283,7 @@ export function buildCommentRunView(
   for (const entry of comments.values()) {
     if (entry.actor_type !== "agent" || !entry.source_task_id || isDeletedComment(entry)) continue;
     const task = byTask.get(entry.source_task_id);
-    if (!task || replies.get(task.id) === entry || isRunFailureNotice(entry, task)) continue;
+    if (!task || (replies.get(task.id) === entry && !activePostReplySteeredTasks.has(task.id)) || isRunFailureNotice(entry, task)) continue;
     const root = projectedRoot(entry.id);
     if (!root) continue;
     const logs = earlierLogs.get(root.id) ?? new Map<string, CommentRunLog>();
@@ -438,6 +488,38 @@ export function orderThreadWithRuns(
   });
 }
 
+function classifySupplementRelativeToReply(
+  comment: TimelineEntry,
+  reply: TimelineEntry,
+  taskId: string,
+  timelineOrder?: ReadonlyMap<string, number>,
+): "before" | "after" | "ignore" {
+  // The API serializes comment times to whole seconds; compare at that grain.
+  const replySecond = Math.floor(Date.parse(reply.created_at) / 1000);
+  const commentSecond = Math.floor(Date.parse(comment.created_at) / 1000);
+  const commentOrder = timelineOrder?.get(comment.id);
+  const replyOrder = timelineOrder?.get(reply.id);
+  const postedAfterReply =
+    commentSecond > replySecond ||
+    (commentSecond === replySecond &&
+      commentOrder !== undefined &&
+      replyOrder !== undefined &&
+      commentOrder > replyOrder);
+
+  const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
+  if (receipt) {
+    if (receipt.status === "failed") return "ignore";
+    if (receipt.status === "pending") {
+      return postedAfterReply ? "after" : "ignore";
+    }
+  }
+  const arrived = receipt?.delivered_at ?? comment.created_at;
+  const arrivedSecond = Math.floor(Date.parse(arrived) / 1000);
+  if (arrivedSecond > replySecond) return "after";
+  if (arrivedSecond === replySecond && postedAfterReply) return "after";
+  return "before";
+}
+
 /**
  * Guidance a member added to a run counts as an input that run answers only
  * when it reached the run before the run's latest comment. A reply posted
@@ -456,16 +538,34 @@ export function supplementsBeforeReply<T extends string | null | undefined>(
   comments: ReadonlyMap<string, TimelineEntry>,
   reply: TimelineEntry | undefined,
   taskId: string,
+  timelineOrder?: ReadonlyMap<string, number>,
 ): T[] {
   if (!reply) return [...supplementIds];
-  // The API serializes comment times to whole seconds; compare at that grain.
-  const replySecond = Math.floor(Date.parse(reply.created_at) / 1000);
   return supplementIds.filter((id) => {
     const comment = id ? comments.get(id) : undefined;
     if (!comment) return true;
-    const receipt = commentSupplementReceipts(comment).find((candidate) => candidate.task_id === taskId);
-    if (receipt && receipt.status !== "delivered") return false;
-    const arrived = receipt?.delivered_at ?? comment.created_at;
-    return Math.floor(Date.parse(arrived) / 1000) <= replySecond;
+    return classifySupplementRelativeToReply(comment, reply, taskId, timelineOrder) === "before";
+  });
+}
+
+/**
+ * Guidance that reached an already-replied run after its latest published reply
+ * (including same-second steers explicitly posted after the reply in timeline
+ * order, and in-flight pending steers posted after the reply). Shares
+ * `classifySupplementRelativeToReply` with `supplementsBeforeReply` so the two
+ * are mutually exclusive for loaded comments.
+ */
+export function supplementsAfterReply<T extends string | null | undefined>(
+  supplementIds: readonly T[],
+  comments: ReadonlyMap<string, TimelineEntry>,
+  reply: TimelineEntry | undefined,
+  taskId: string,
+  timelineOrder?: ReadonlyMap<string, number>,
+): T[] {
+  if (!reply) return [];
+  return supplementIds.filter((id) => {
+    const comment = id ? comments.get(id) : undefined;
+    if (!comment || isDeletedComment(comment)) return false;
+    return classifySupplementRelativeToReply(comment, reply, taskId, timelineOrder) === "after";
   });
 }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
-import { commentRunOutput, buildCommentRunView, isActiveCommentRun, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, supplementsBeforeReply, type CommentRun } from "./comment-runs";
+import { commentRunOutput, buildCommentRunView, isActiveCommentRun, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, supplementsAfterReply, supplementsBeforeReply, type CommentRun } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
 const groupCommentRuns = (...args: Parameters<typeof buildCommentRunView>) => buildCommentRunView(...args).runs;
@@ -875,5 +875,256 @@ describe("supplementsBeforeReply and late guidance anchoring", () => {
     expect(slot && "run" in slot ? slot.replyTo : undefined).toBeUndefined();
     const order = rows.map((row) => ("run" in row ? `run:${row.reply?.id}` : row.id));
     expect(order).toEqual(["run:reply", "late"]);
+  });
+
+  it("shows live run block below the latest post-reply steer while active, then collapses into the next reply", () => {
+    const activeRun = task("run", {
+      status: "running",
+      created_at: "2026-09-07T10:24:15Z",
+      trigger_comment_id: "root",
+      delivered_comment_ids: ["root"],
+      supplement_comment_ids: ["late"],
+    });
+    const steer2 = comment("steer2", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:44:00Z",
+      supplements: [{ task_id: "run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T10:44:01Z" }],
+    });
+
+    // 1. Single post-reply steer while running: live run moves below `late`, earlier `reply` stays in place with earlierLogs.
+    const steeredView = buildCommentRunView([activeRun], [root, reply, late]);
+    expect(steeredView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: late.id,
+      commentId: late.id,
+      hasReply: false,
+    });
+    expect(steeredView.timeline.find((e) => e.id === reply.id)?.parent_id).toBe(root.id);
+    expect(steeredView.earlierLogs.get(root.id)?.get(reply.id)?.task.id).toBe("run");
+    const steeredRows = orderThreadWithRuns(
+      root,
+      steeredView.timeline.filter((e) => e.parent_id === root.id),
+      steeredView.runs.get(root.id) ?? [],
+    );
+    expect(steeredRows.map((row) => ("run" in row ? `live:${row.run.anchorCommentId}` : row.id))).toEqual([
+      "reply",
+      "late",
+      "live:late",
+    ]);
+
+    // 2. Second steer arrives while still running: live run moves below `steer2`.
+    const multiRun = { ...activeRun, supplement_comment_ids: ["late", "steer2"] };
+    const multiView = buildCommentRunView([multiRun], [root, reply, late, steer2], steeredView.runs, undefined, steeredView.earlierLogs);
+    expect(multiView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: steer2.id,
+      commentId: steer2.id,
+      hasReply: false,
+    });
+    const multiRows = orderThreadWithRuns(
+      root,
+      multiView.timeline.filter((e) => e.parent_id === root.id),
+      multiView.runs.get(root.id) ?? [],
+    );
+    expect(multiRows.map((row) => ("run" in row ? `live:${row.run.anchorCommentId}` : row.id))).toEqual([
+      "reply",
+      "late",
+      "steer2",
+      "live:steer2",
+    ]);
+
+    // 3. Agent posts a new reply after steer2: run collapses back into the new reply's header; earlier reply remains in earlierLogs.
+    const reply2 = comment("reply2", {
+      actor_type: "agent",
+      actor_id: "agent",
+      source_task_id: "run",
+      parent_id: "root",
+      created_at: "2026-09-07T10:50:00Z",
+    });
+    const repliedView = buildCommentRunView([multiRun], [root, reply, late, steer2, reply2], multiView.runs, undefined, multiView.earlierLogs);
+    expect(repliedView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: steer2.id,
+      commentId: reply2.id,
+      hasReply: true,
+    });
+    expect(repliedView.earlierLogs.get(root.id)?.has(reply.id)).toBe(true);
+    expect(repliedView.earlierLogs.get(root.id)?.has(reply2.id)).toBe(false);
+    const repliedRows = orderThreadWithRuns(
+      root,
+      repliedView.timeline.filter((e) => e.id !== root.id),
+      repliedView.runs.get(root.id) ?? [],
+    );
+    expect(repliedRows.map((row) => ("run" in row ? `run:${row.reply?.id}` : row.id))).toEqual([
+      "reply",
+      "late",
+      "steer2",
+      "run:reply2",
+    ]);
+  });
+
+  it("handles pending/failed/deleted post-reply steers and top-level assignment steer without cycles", () => {
+    // 1. Failed post-reply steer must NOT detach the run from reply; pending post-reply steer DOES show live run immediately.
+    const failedSteer = comment("failedSteer", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:43:00Z",
+      ...receipt("failed"),
+    });
+    const pendingSteer = comment("pendingSteer", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:43:05Z",
+      ...receipt("pending"),
+    });
+    const deletedSteer = comment("deletedSteer", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:43:10Z",
+      deleted_at: "2026-09-07T10:43:12Z",
+      ...receipt("delivered", "2026-09-07T10:43:11Z"),
+    });
+    const map = new Map([root, reply, failedSteer, pendingSteer, deletedSteer].map((e) => [e.id, e]));
+    expect(supplementsAfterReply(["failedSteer", "deletedSteer"], map, reply, "run")).toEqual([]);
+    expect(supplementsAfterReply(["failedSteer", "pendingSteer", "deletedSteer"], map, reply, "run")).toEqual(["pendingSteer"]);
+
+    // 2. Assignment run whose reply IS the thread root, steered by a reply directly under that root: no cycle, earlierLogs on root, live run under steer.
+    const assigned = task("assigned", { status: "running", kind: "direct", delivered_comment_ids: [] });
+    const rootReply = comment("rootReply", {
+      actor_type: "agent",
+      actor_id: "agent",
+      source_task_id: assigned.id,
+      created_at: "2026-09-07T10:25:00Z",
+    });
+    const followSteer = comment("followSteer", {
+      parent_id: rootReply.id,
+      created_at: "2026-09-07T10:26:00Z",
+      supplements: [{ task_id: assigned.id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T10:26:01Z" }],
+    });
+    const view = buildCommentRunView([assigned], [rootReply, followSteer]);
+    expect(view.standaloneRuns).toEqual([]);
+    expect(view.runs.get(rootReply.id)?.[0]).toMatchObject({
+      anchorCommentId: followSteer.id,
+      commentId: followSteer.id,
+      hasReply: false,
+    });
+    expect(view.earlierLogs.get(rootReply.id)?.get(rootReply.id)?.task.id).toBe(assigned.id);
+    expect(view.timeline.find((e) => e.id === rootReply.id)?.parent_id).toBeUndefined();
+    const rows = orderThreadWithRuns(
+      rootReply,
+      view.timeline.filter((e) => e.parent_id === rootReply.id),
+      view.runs.get(rootReply.id) ?? [],
+    );
+    expect(rows.map((row) => ("run" in row ? `live:${row.run.anchorCommentId}` : row.id))).toEqual([
+      "followSteer",
+      "live:followSteer",
+    ]);
+
+    // 3. Top-level steer comment on an active already-replied run shows live run under that top-level comment without breaking the earlier thread.
+    const topSteer = comment("topSteer", {
+      created_at: "2026-09-07T10:45:00Z",
+      supplements: [{ task_id: "run", agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T10:45:01Z" }],
+    });
+    const activeRun = task("run", {
+      status: "running",
+      created_at: "2026-09-07T10:24:15Z",
+      trigger_comment_id: "root",
+      delivered_comment_ids: ["root"],
+      supplement_comment_ids: ["topSteer"],
+    });
+    const crossThreadView = buildCommentRunView([activeRun], [root, reply, topSteer]);
+    expect(crossThreadView.runs.get(root.id)).toBeUndefined();
+    expect(crossThreadView.earlierLogs.get(root.id)?.get(reply.id)?.task.id).toBe("run");
+    expect(crossThreadView.runs.get(topSteer.id)?.[0]).toMatchObject({
+      anchorCommentId: topSteer.id,
+      commentId: topSteer.id,
+      hasReply: false,
+    });
+    const topSteerRows = orderThreadWithRuns(topSteer, [], crossThreadView.runs.get(topSteer.id) ?? []);
+    expect(topSteerRows.map((row) => ("run" in row ? `live:${row.run.anchorCommentId}` : row.id))).toEqual([
+      "live:topSteer",
+    ]);
+  });
+
+  it("keeps live run under a same-second post-reply steer across pending -> delivered -> reload, preserves earlier-written same-second delivery, and collapses on same-second R2", () => {
+    const activeRun = task("run", {
+      status: "running",
+      created_at: "2026-09-07T10:24:15Z",
+      trigger_comment_id: "root",
+      delivered_comment_ids: ["root"],
+      supplement_comment_ids: ["c2-later"],
+    });
+    const r1 = comment("c1-r1", {
+      actor_type: "agent",
+      actor_id: "agent",
+      source_task_id: "run",
+      parent_id: "root",
+      created_at: "2026-09-07T10:42:00Z",
+    });
+    const laterPending = comment("c2-later", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:42:00Z",
+      ...receipt("pending"),
+    });
+    const laterDeliveredWhole = { ...laterPending, ...receipt("delivered", "2026-09-07T10:42:00Z") };
+    const laterDeliveredMs = { ...laterPending, ...receipt("delivered", "2026-09-07T10:42:00.500Z") };
+
+    // 1. Pending -> delivered (whole second and ms) -> cold reload all keep live run under c2-later and keep c1-r1 under root.
+    const v1 = buildCommentRunView([activeRun], [root, r1, laterPending]);
+    const v2Whole = buildCommentRunView([activeRun], [root, r1, laterDeliveredWhole], v1.runs, undefined, v1.earlierLogs);
+    const v2Ms = buildCommentRunView([activeRun], [root, r1, laterDeliveredMs], v1.runs, undefined, v1.earlierLogs);
+    const coldWhole = buildCommentRunView([activeRun], [root, r1, laterDeliveredWhole]);
+    const coldMs = buildCommentRunView([activeRun], [root, r1, laterDeliveredMs]);
+    for (const view of [v1, v2Whole, v2Ms, coldWhole, coldMs]) {
+      expect(view.runs.get(root.id)?.[0]).toMatchObject({
+        anchorCommentId: "c2-later",
+        commentId: "c2-later",
+        hasReply: false,
+      });
+      expect(view.timeline.find((entry) => entry.id === "c1-r1")?.parent_id).toBe(root.id);
+      expect(view.earlierLogs.get(root.id)?.get("c1-r1")?.task.id).toBe("run");
+    }
+
+    // 2. Earlier-written steer delivered in the same second as r1 still belongs before r1 (not post-reply).
+    const writtenEarlierSameSec = comment("c0-early", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:41:00Z",
+      ...receipt("delivered", "2026-09-07T10:42:00.800Z"),
+    });
+    const earlyRun = { ...activeRun, supplement_comment_ids: ["c0-early"] };
+    const earlyView = buildCommentRunView([earlyRun], [root, writtenEarlierSameSec, r1]);
+    expect(earlyView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: "c0-early",
+      commentId: "c1-r1",
+      hasReply: true,
+    });
+    expect(earlyView.earlierLogs.get(root.id)).toBeUndefined();
+
+    // 3. Same-second R2 published after c2-later collapses cleanly back into R2's header.
+    const r2 = comment("c3-r2", {
+      actor_type: "agent",
+      actor_id: "agent",
+      source_task_id: "run",
+      parent_id: "root",
+      created_at: "2026-09-07T10:42:00Z",
+    });
+    const collapsedView = buildCommentRunView(
+      [activeRun],
+      [root, r1, laterDeliveredMs, r2],
+      v2Ms.runs,
+      undefined,
+      v2Ms.earlierLogs,
+    );
+    expect(collapsedView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: "c2-later",
+      commentId: "c3-r2",
+      hasReply: true,
+    });
+    expect(collapsedView.earlierLogs.get(root.id)?.has("c1-r1")).toBe(true);
+    expect(collapsedView.earlierLogs.get(root.id)?.has("c3-r2")).toBe(false);
+    const collapsedRows = orderThreadWithRuns(
+      root,
+      collapsedView.timeline.filter((e) => e.id !== root.id),
+      collapsedView.runs.get(root.id) ?? [],
+    );
+    expect(collapsedRows.map((row) => ("run" in row ? `run:${row.reply?.id}` : row.id))).toEqual([
+      "c1-r1",
+      "c2-later",
+      "run:c3-r2",
+    ]);
   });
 });
