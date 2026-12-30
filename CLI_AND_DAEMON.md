@@ -726,11 +726,12 @@ multica workspace get <workspace-id> --output json
 
 Passing no `<workspace-id>` resolves to the current default workspace, so `multica workspace get` doubles as "what workspace am I on?".
 
-### List Members
+### Members & Invitations
 
 ```bash
 multica workspace member list <workspace-id>
 multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
+multica workspace member invitations <workspace-id>                  # list pending invitations
 ```
 
 ### Repositories & Sparse Checkout
