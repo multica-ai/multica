@@ -1,7 +1,7 @@
 /**
  * Month-grid helpers for the Android due-date sheet. iOS uses the native
- * inline UIDatePicker; Android's DateTimePicker has no inline calendar, so
- * the sheet draws this grid instead of opening the system dialog.
+ * inline UIDatePicker; Android's DateTimePicker only opens a dialog, so the
+ * sheet draws this grid instead and styles it after the iOS inline calendar.
  */
 
 export type CalendarCell = {
