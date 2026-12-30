@@ -1700,7 +1700,7 @@ export function CreateIssuePanel({
     );
   }
 
-  const showTitle = shouldFocusTitle || !!initialTitle;
+  const showTitle = shouldFocusTitle || !!initialTitle || hasTitle;
   return (
     <div
       ref={tabRoot}

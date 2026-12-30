@@ -3,7 +3,7 @@
 // parent-before-child layout cleanup without mocking the draft store.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
@@ -729,6 +729,26 @@ describe("issue tab composer", () => {
     useDraft.getState().setDraft({ description: "First sentence." });
     renderUi(<CreateIssuePanel tab={{ useDraft, registryKey: "resume", onCreated: vi.fn() }} />);
     await waitFor(() => expect(focusDescription).toHaveBeenCalledWith("end"));
+  });
+
+  it("keeps a typed title visible when auto-title support arrives after the tab opened", async () => {
+    const user = userEvent.setup();
+    const useDraft = createIssueDraftStore("tab-late-config");
+    const tab = { useDraft, registryKey: "late-config", onCreated: vi.fn() };
+    renderUi(<CreateIssuePanel tab={tab} />);
+    await user.type(screen.getByPlaceholderText("Issue title"), "Keep my title");
+
+    act(() => {
+      configStore.getState().setIssueAutoTitleConfig({ supported: true, llmEnabled: false });
+    });
+    await user.click(screen.getByRole("button", { name: "Assign Agent X" }));
+    expect(screen.queryByRole("button", { name: "Add title" })).toBeNull();
+    expect(screen.getByDisplayValue("Keep my title")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Keep my title", assignee_type: "agent", assignee_id: "agent-x" }),
+    ));
   });
 
   it("exposes a required title immediately on servers without auto-title", () => {
