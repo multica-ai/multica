@@ -507,6 +507,19 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 				d.finishClaimRecovery()
 			}
 			resp.ClaimedOverWS = true
+			// A targeted wakeup is an explicit request to re-check that runtime.
+			// If the batch RPC answers successfully but still returns no task,
+			// use the independent per-runtime claim as a bounded recovery path.
+			// This covers stale/incorrect batch empty results without turning
+			// ordinary idle polls into one request per runtime.
+			if len(resp.Tasks) == 0 && len(forceRecheckIDs) > 0 && ctx.Err() == nil {
+				legacyTasks, legacyErr := d.client.claimTasksLegacy(ctx, forceRecheckIDs, maxTasks)
+				if legacyErr == nil && len(legacyTasks) > 0 {
+					d.logger.Warn("batch claim returned empty after targeted wakeup; recovered via per-runtime claims",
+						"runtime_count", len(forceRecheckIDs), "task_count", len(legacyTasks))
+					return claimTasksResult{Tasks: legacyTasks}, nil
+				}
+			}
 			return resp, nil
 		}
 		if !errors.Is(err, errWSRPCUnavailable) && ctx.Err() == nil {
