@@ -143,36 +143,58 @@ func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerifica
 	return i, err
 }
 
-const deleteExpiredVerificationCodeLockouts = `-- name: DeleteExpiredVerificationCodeLockouts :exec
+const deleteExpiredVerificationCodeLockouts = `-- name: DeleteExpiredVerificationCodeLockouts :execrows
 DELETE FROM verification_code_lockout
 WHERE (locked_until IS NOT NULL AND locked_until < now() - interval '1 hour')
    OR (locked_until IS NULL AND updated_at < now() - interval '24 hours')
 `
 
-func (q *Queries) DeleteExpiredVerificationCodeLockouts(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredVerificationCodeLockouts)
-	return err
+func (q *Queries) DeleteExpiredVerificationCodeLockouts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVerificationCodeLockouts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteExpiredVerificationCodes = `-- name: DeleteExpiredVerificationCodes :exec
+const deleteExpiredVerificationCodes = `-- name: DeleteExpiredVerificationCodes :execrows
 DELETE FROM verification_code
 WHERE expires_at < now() - interval '1 hour'
 `
 
-func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredVerificationCodes)
-	return err
+func (q *Queries) DeleteExpiredVerificationCodes(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVerificationCodes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const deleteStaleVerificationCodeSends = `-- name: DeleteStaleVerificationCodeSends :exec
-DELETE FROM verification_code_send
-WHERE window_started_at <= now() - interval '24 hours'
-  AND next_send_at <= now()
+const deleteStaleVerificationCodeSends = `-- name: DeleteStaleVerificationCodeSends :execrows
+DELETE FROM verification_code_send AS s
+WHERE s.ctid = ANY(ARRAY(
+    SELECT stale.ctid
+    FROM verification_code_send AS stale
+    WHERE stale.window_started_at <= now() - interval '24 hours'
+      AND stale.next_send_at <= now()
+    ORDER BY stale.window_started_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED
+))
 `
 
-func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteStaleVerificationCodeSends)
-	return err
+// Deletes one bounded batch of rows that no longer limit anything, oldest
+// window first. Run by the scheduler, never by a request: it looks across
+// every address. idx_verification_code_send_window_started_at finds the
+// windows that are over, and the rows found are deleted by ctid, so neither
+// step reads the rows still in use. A row a request holds is left for the next
+// batch.
+func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context, batchSize int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStaleVerificationCodeSends, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteVerificationCodeSend = `-- name: DeleteVerificationCodeSend :exec
@@ -331,11 +353,13 @@ VALUES (
 ON CONFLICT (email) DO UPDATE SET
     consecutive_failures = CASE
         WHEN verification_code_lockout.locked_until IS NOT NULL AND verification_code_lockout.locked_until <= now() THEN 1
+        WHEN verification_code_lockout.locked_until IS NULL AND verification_code_lockout.updated_at < now() - interval '24 hours' THEN 1
         ELSE verification_code_lockout.consecutive_failures + 1
     END,
     locked_until = CASE
         WHEN (CASE
             WHEN verification_code_lockout.locked_until IS NOT NULL AND verification_code_lockout.locked_until <= now() THEN 1
+            WHEN verification_code_lockout.locked_until IS NULL AND verification_code_lockout.updated_at < now() - interval '24 hours' THEN 1
             ELSE verification_code_lockout.consecutive_failures + 1
         END) >= $2::integer THEN now() + make_interval(secs => $3::double precision)
         ELSE NULL
@@ -350,6 +374,10 @@ type RecordVerificationCodeFailureParams struct {
 	LockoutSeconds   float64 `json:"lockout_seconds"`
 }
 
+// Counts one more failure for the address. The count starts over at 1 once a
+// lock has ended, and once failures that never led to a lock are 24 hours old.
+// It decides that from the row itself, so the result is the same whether or not
+// DeleteExpiredVerificationCodeLockouts has removed the old row yet.
 func (q *Queries) RecordVerificationCodeFailure(ctx context.Context, arg RecordVerificationCodeFailureParams) (VerificationCodeLockout, error) {
 	row := q.db.QueryRow(ctx, recordVerificationCodeFailure, arg.Email, arg.LockoutThreshold, arg.LockoutSeconds)
 	var i VerificationCodeLockout

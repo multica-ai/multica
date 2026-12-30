@@ -434,11 +434,6 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Best-effort cleanup of expired codes and stale send and lockout rows.
-	_ = h.Queries.DeleteExpiredVerificationCodes(r.Context())
-	_ = h.Queries.DeleteStaleVerificationCodeSends(r.Context())
-	_ = h.Queries.DeleteExpiredVerificationCodeLockouts(r.Context())
-
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
 }
 
