@@ -12,7 +12,7 @@ import { renderWithI18n } from "../../../test/i18n";
 
 const { listTimelineMock, openAtMock, tryOpenMock, downloadMock, copyTextMock, toastMock } = vi.hoisted(() => ({
   listTimelineMock: vi.fn(),
-  openAtMock: vi.fn((_key: string, _options?: { stayOnError?: boolean }) => true),
+  openAtMock: vi.fn((_key: string) => true),
   tryOpenMock: vi.fn(() => false),
   downloadMock: vi.fn(),
   copyTextMock: vi.fn(async (_text: string) => true),
@@ -114,8 +114,7 @@ describe("OpenDeliverableOnLoad", () => {
   it("opens the newest version in the page's viewer", () => {
     const { onOpenedInViewer, onDone } = renderOpener({ files: TWO_VERSIONS });
     expect(openAtMock).toHaveBeenCalledTimes(1);
-    // Asks the viewer to stay on the named file if it fails to load.
-    expect(openAtMock).toHaveBeenCalledWith("v2", { stayOnError: true });
+    expect(openAtMock).toHaveBeenCalledWith("v2");
     expect(onOpenedInViewer).toHaveBeenCalledTimes(1);
     // The viewer is still open; the host puts the address back when it closes.
     expect(onDone).not.toHaveBeenCalled();
@@ -123,11 +122,11 @@ describe("OpenDeliverableOnLoad", () => {
 
   it("opens the new version when the same link is visited after a re-upload", () => {
     const first = renderOpener({ files: ONE_VERSION });
-    expect(openAtMock).toHaveBeenLastCalledWith("v1", { stayOnError: true });
+    expect(openAtMock).toHaveBeenLastCalledWith("v1");
     first.unmount();
 
     renderOpener({ files: TWO_VERSIONS });
-    expect(openAtMock).toHaveBeenLastCalledWith("v2", { stayOnError: true });
+    expect(openAtMock).toHaveBeenLastCalledWith("v2");
   });
 
   it("waits for the timeline before deciding", () => {
@@ -137,7 +136,7 @@ describe("OpenDeliverableOnLoad", () => {
     expect(toastMock.error).not.toHaveBeenCalled();
 
     rerender(<OpenDeliverableOnLoad {...props} files={ONE_VERSION} read="ready" />);
-    expect(openAtMock).toHaveBeenCalledWith("v1", { stayOnError: true });
+    expect(openAtMock).toHaveBeenCalledWith("v1");
     expect(toastMock.error).not.toHaveBeenCalled();
   });
 
@@ -300,7 +299,7 @@ describe("a deliverable link with the issue's timeline already cached", () => {
 
     await act(async () => reply.resolve(WITH_V2));
     expect(openAtMock).toHaveBeenCalledTimes(1);
-    expect(openAtMock).toHaveBeenCalledWith("v2", { stayOnError: true });
+    expect(openAtMock).toHaveBeenCalledWith("v2");
     expect(onDone).not.toHaveBeenCalled();
   });
 
@@ -315,7 +314,7 @@ describe("a deliverable link with the issue's timeline already cached", () => {
     expect(openAtMock).not.toHaveBeenCalled();
 
     await act(async () => reply.resolve(WITH_V2));
-    expect(openAtMock).toHaveBeenCalledWith("v2", { stayOnError: true });
+    expect(openAtMock).toHaveBeenCalledWith("v2");
   });
 
   it("does not call a file missing because a cached timeline is empty", async () => {
@@ -329,7 +328,7 @@ describe("a deliverable link with the issue's timeline already cached", () => {
     expect(onDone).not.toHaveBeenCalled();
 
     await act(async () => reply.resolve(WITH_V1));
-    expect(openAtMock).toHaveBeenCalledWith("v1", { stayOnError: true });
+    expect(openAtMock).toHaveBeenCalledWith("v1");
     expect(toastMock.error).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();
   });
