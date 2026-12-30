@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
@@ -1041,10 +1041,10 @@ function RunDetailsDisclosure({ open, children }: { open: boolean; children: Rea
           animate={{
             opacity: 1,
             height: "auto",
-            transitionEnd: { overflow: "visible" },
+            ...UI_CLIP_UNTIL_SETTLED,
           }}
           exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+          transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
         >
           {children}
         </motion.div>
