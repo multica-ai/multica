@@ -861,11 +861,11 @@ func (h *Handler) ListGitHubInstallationRepositories(w http.ResponseWriter, r *h
 		writeFeatureDisabled(w, "github_repository_browsing_not_configured", "github repository browsing is not configured")
 		return
 	}
-	page, ok := parseGitHubPageParam(w, r, "page", 1, 1, 100000)
+	page, ok := parseRepositoryPageParam(w, r, "page", 1, 1, 100000)
 	if !ok {
 		return
 	}
-	perPage, ok := parseGitHubPageParam(w, r, "per_page", 100, 1, 100)
+	perPage, ok := parseRepositoryPageParam(w, r, "per_page", 100, 1, 100)
 	if !ok {
 		return
 	}
@@ -884,7 +884,7 @@ func (h *Handler) ListGitHubInstallationRepositories(w http.ResponseWriter, r *h
 	writeJSON(w, http.StatusOK, repositories)
 }
 
-func parseGitHubPageParam(
+func parseRepositoryPageParam(
 	w http.ResponseWriter,
 	r *http.Request,
 	name string,

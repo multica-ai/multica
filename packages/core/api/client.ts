@@ -271,6 +271,7 @@ import type {
   GitHubConnectResponse,
   GitHubInstallation,
   ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
   ListLarkInstallationsResponse,
@@ -689,6 +690,10 @@ import {
   EMPTY_GITHUB_CONNECT_RESPONSE,
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
+  ListVCSConnectionsResponseSchema,
+  ListVCSRepositoriesResponseSchema,
+  EMPTY_LIST_VCS_CONNECTIONS_RESPONSE,
+  EMPTY_LIST_VCS_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
@@ -7389,7 +7394,25 @@ export class ApiClient {
 
   // VCS integration (Forgejo / Gitea / GitLab)
   async listVCSConnections(workspaceId: string): Promise<ListVCSConnectionsResponse> {
-    return this.fetch(`/api/workspaces/${workspaceId}/vcs/connections`);
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/vcs/connections`);
+    return parseWithFallback(raw, ListVCSConnectionsResponseSchema, EMPTY_LIST_VCS_CONNECTIONS_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections",
+    });
+  }
+
+  async listVCSConnectionRepositories(
+    workspaceId: string,
+    connectionId: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<ListVCSRepositoriesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/vcs/connections/${connectionId}/repositories?page=${page}`,
+      { signal },
+    );
+    return parseWithFallback(raw, ListVCSRepositoriesResponseSchema, EMPTY_LIST_VCS_REPOSITORIES_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections/:connectionId/repositories",
+    });
   }
 
   async connectVCS(
