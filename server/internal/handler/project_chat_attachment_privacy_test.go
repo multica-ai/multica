@@ -26,8 +26,7 @@ import (
 )
 
 // TestProjectChatAttachmentPrivacy_DraftRemovedSentFailedAndRevoked covers
-// MUL-12470 end-to-end across both standalone `new_project` and full
-// `multica_v1` flag modes:
+// MUL-12470 end-to-end with multica_v1 off and on:
 //   - Uploader B in a private project uploads draft files with chat_session_id
 //     (text, binary zip, large PNG with thumbnail).
 //   - Before send (selected unsent draft), after composer removal (unsent),
@@ -48,24 +47,23 @@ func TestProjectChatAttachmentPrivacy_DraftRemovedSentFailedAndRevoked(t *testin
 	}
 
 	modes := []struct {
-		name       string
-		newProject bool
-		multicaV1  bool
+		name      string
+		multicaV1 bool
 	}{
-		{name: "new_project_only", newProject: true, multicaV1: false},
-		{name: "multica_v1", newProject: false, multicaV1: true},
+		{name: "no_flags", multicaV1: false},
+		{name: "multica_v1", multicaV1: true},
 	}
 
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
-			runProjectChatAttachmentPrivacyMatrix(t, mode.newProject, mode.multicaV1)
+			runProjectChatAttachmentPrivacyMatrix(t, mode.multicaV1)
 		})
 	}
 }
 
-func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 bool) {
+func runProjectChatAttachmentPrivacyMatrix(t *testing.T, multicaV1 bool) {
 	t.Helper()
-	h, _, _ := newWorkspaceFlagHandler(t, newProject, multicaV1)
+	h, _ := newWorkbenchHandler(t, multicaV1)
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	h.Storage = storage.NewLocalStorageFromEnv()
@@ -626,7 +624,7 @@ func TestUploadFile_RejectsArchivedProjectChat(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	h, _, _ := newWorkspaceFlagHandler(t, true, false)
+	h, _ := newWorkbenchHandler(t, false)
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	h.Storage = storage.NewLocalStorageFromEnv()
 
@@ -766,7 +764,7 @@ func TestProjectChatAttachment_CloudModesUseRevocableProxyLinks(t *testing.T) {
 
 	for _, cm := range cloudModes {
 		t.Run(cm.name, func(t *testing.T) {
-			h, _, _ := newWorkspaceFlagHandler(t, true, false)
+			h, _ := newWorkbenchHandler(t, false)
 			cloudStore := &fakeCloudStorage{cdnDomain: cm.cdnDomain, objects: map[string][]byte{}}
 			h.Storage = cloudStore
 			h.cfg.PublicURL = "https://app.example.test"
