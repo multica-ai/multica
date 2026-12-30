@@ -89,8 +89,6 @@ describe("subtree execution log", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(issueKeys.tasks("issue-1"), own);
     queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), subtree);
-    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], own);
-    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], subtree);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" hasChildren />
@@ -172,8 +170,6 @@ describe("subtree execution log", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(issueKeys.tasks("issue-1"), [own]);
     queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), [own, child]);
-    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], [own]);
-    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], [own, child]);
     const section = (hasChildren: boolean) => (
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" hasChildren={hasChildren} />
@@ -247,7 +243,7 @@ describe("subtree execution log", () => {
     const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    expect(list).toHaveBeenCalledWith("issue-1", true);
+    expect(list).toHaveBeenCalledWith("issue-1", true, { view: "timeline" });
     expect(within(dialog).getByRole("status", { name: "Loading runs..." })).toBeInTheDocument();
     expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
     await act(async () => { rejectRequest(new Error("unavailable")); });
@@ -609,15 +605,14 @@ describe("per-run token usage", () => {
 
 // Header figures stay readable at every supported sidebar width.
 describe("execution log header geometry", () => {
-  function renderSection(tasks: AgentTask[], seedHistory = true) {
+  function renderSection(tasks: AgentTask[], seedCache = true) {
     // Seed the cache instead of mocking the API: the query is fresh for 30s,
     // so `listTasksByIssue` is never reached and the section renders its real
     // header markup.
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
-    if (seedHistory) queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], tasks);
+    if (seedCache) queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
@@ -625,15 +620,16 @@ describe("execution log header geometry", () => {
     );
   }
 
-  it("requests complete run history only when its dialog opens", async () => {
+  it("shares the sidebar's cached run query when its dialog opens", async () => {
     const client = new ApiClient("http://localhost");
     setApiInstance(client);
     const request = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([]);
     try {
-      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z" })], false);
+      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z", trigger_summary: "Shared run" })]);
       expect(request).not.toHaveBeenCalled();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open timeline" })));
-      expect(request).toHaveBeenCalledWith("issue-1", false);
+      expect(request).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText("Shared run")).toBeInTheDocument();
     } finally { request.mockRestore(); }
   });
 
