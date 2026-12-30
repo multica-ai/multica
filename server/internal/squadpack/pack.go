@@ -481,6 +481,9 @@ func ensureSkillFrontmatter(content, name, description string) string {
 			}
 			return content + "\n"
 		}
+		if merged, ok := mergeSkillFrontmatter(trimmed, name, description); ok {
+			return merged
+		}
 	}
 	doc, err := renderFrontmatterDoc(skillFrontmatter{
 		Name:        name,
@@ -490,4 +493,49 @@ func ensureSkillFrontmatter(content, name, description string) string {
 		return content
 	}
 	return doc
+}
+
+func mergeSkillFrontmatter(trimmed, name, description string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.ReplaceAll(trimmed, "\r\n", "\n"), "---\n")
+	if name = strings.TrimSpace(name); name == "" || !ok {
+		return "", false
+	}
+	lines, block, body := strings.Split(rest, "\n"), "", ""
+	for i, line := range lines {
+		if strings.TrimRight(line, " \t") == "---" {
+			block, body = strings.Join(lines[:i], "\n"), strings.Join(lines[i+1:], "\n")
+			break
+		}
+		if strings.HasPrefix(line, "---") || strings.HasPrefix(line, "...") {
+			if r, _ := utf8.DecodeRuneInString(line[3:]); len(line) == 3 || r == 0 || unicode.IsSpace(r) {
+				return "", false
+			}
+		}
+	}
+	// yaml.Node accepts duplicate keys; decode into a map first to reject them.
+	raw, check, root := []byte(block+"\n"), map[string]any(nil), yaml.Node{}
+	if block == "" || yaml.Unmarshal(raw, &check) != nil || yaml.Unmarshal(raw, &root) != nil ||
+		len(root.Content) != 1 || root.Content[0].Kind != yaml.MappingNode {
+		return "", false
+	}
+	m := root.Content[0]
+	m.Style = 0
+	for _, kv := range [][2]string{{"description", strings.TrimSpace(description)}, {"name", name}} {
+		if kv[1] != "" {
+			var val yaml.Node
+			val.SetString(kv[1])
+			i := 0
+			for ; i+1 < len(m.Content) && (m.Content[i].Kind != yaml.ScalarNode || m.Content[i].Value != kv[0]); i += 2 {
+			}
+			if i+1 >= len(m.Content) {
+				m.Content = append([]*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: kv[0]}, &val}, m.Content...)
+			} else if cur := m.Content[i+1]; cur.Kind == yaml.ScalarNode && (cur.Tag == "!!null" || strings.TrimSpace(cur.Value) == "") && cur.Anchor == "" {
+				*cur = val
+			} else if kv[0] == "name" {
+				return "", false
+			}
+		}
+	}
+	doc, err := renderFrontmatterDoc(m, body)
+	return doc, err == nil
 }

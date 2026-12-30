@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/multica-ai/multica/server/internal/skill"
 )
 
 func TestRenderAndPackZip_DeterministicOpenStandard(t *testing.T) {
@@ -317,5 +319,84 @@ func TestUnpackZipToDir_RejectsNonEmptySquadDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(freshDir, "jsquad", "agents", "lambda.md")); !os.IsNotExist(err) {
 		t.Fatalf("fresh export should not contain excluded member lambda.md")
+	}
+}
+
+func TestRenderFiles_PreservesNamelessSkillFrontmatter(t *testing.T) {
+	t.Parallel()
+	renderSkill := func(sk BundledSkill) (string, map[string]any, string) {
+		t.Helper()
+		entries, err := RenderFiles(Blueprint{Name: "TestSquad", Skills: []BundledSkill{sk}})
+		if err != nil {
+			t.Fatalf("RenderFiles failed: %v", err)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Path, "/SKILL.md") {
+				rest, ok := strings.CutPrefix(e.Content, "---\n")
+				fmRaw, body, ok2 := strings.Cut(rest, "\n---\n")
+				var fm map[string]any
+				if !ok || !ok2 || yaml.Unmarshal([]byte(fmRaw), &fm) != nil {
+					t.Fatalf("invalid frontmatter:\n%s", e.Content)
+				}
+				return e.Content, fm, body
+			}
+		}
+		t.Fatalf("SKILL.md not found")
+		return "", nil, ""
+	}
+
+	cases := []struct {
+		label, name, desc, content, wantDesc, wantBody string
+		wantFirst                                      bool
+	}{
+		{"omitted name", "Deploy: Prod", "Fallback", "---\ndescription: Keep existing\ndisable-model-invocation: true\nallowed-tools:\n  - Read\n  - Grep\nuser-invocable: false\n---\n\n# Body\n\n---\n\nMore\n", "Keep existing", "# Body\n\n---\n\nMore", true},
+		{"null name CRLF", "null-name", "Filled desc", "---\r\nname: null\r\ndisable-model-invocation: true\r\n---\r\n# Body", "Filled desc", "# Body", false},
+		{"quoted empty EOF", "eof-skill", "Filled at EOF", "---\n\"name\": \"\"\ndescription:\ndisable-model-invocation: true\n---", "Filled at EOF", "", false},
+		{"flow mapping", "flow-skill", "", "---\n{description: Flow desc, disable-model-invocation: true}\n---\n# Flow", "Flow desc", "# Flow", true},
+		{"trailing-space close", "trail-skill", "", "---\ndisable-model-invocation: true\n--- \n\n# Part 1\n\n---\n\nPart 2\n", "", "# Part 1\n\n---\n\nPart 2", true},
+		{"anchored description", "anchor-desc", "Keep me", "---\ndescription: &d Keep me\nsummary: *d\ndisable-model-invocation: true\n---\n# Keep\n", "Keep me", "# Keep", true},
+	}
+
+	for _, tc := range cases {
+		out, fm, body := renderSkill(BundledSkill{Slug: "s", Name: tc.name, Description: tc.desc, Content: tc.content})
+		if gotName, gotDesc := skill.ParseSkillFrontmatter(out); gotName != tc.name || gotDesc != tc.wantDesc {
+			t.Fatalf("%s: ParseSkillFrontmatter = (%q, %q), want (%q, %q)\n%s", tc.label, gotName, gotDesc, tc.name, tc.wantDesc, out)
+		}
+		if fm["disable-model-invocation"] != true || (tc.wantFirst && !strings.HasPrefix(out, "---\nname:")) {
+			t.Fatalf("%s: unexpected frontmatter:\n%s", tc.label, out)
+		}
+		if tc.label == cases[0].label {
+			tools, ok := fm["allowed-tools"].([]any)
+			if fm["user-invocable"] != false || !ok || len(tools) != 2 || tools[0] != "Read" || tools[1] != "Grep" {
+				t.Fatalf("%s: lost policy fields: %#v", tc.label, fm)
+			}
+		}
+		if strings.Contains(body, "disable-model-invocation") || strings.TrimSpace(body) != tc.wantBody {
+			t.Fatalf("%s: unexpected body %q:\n%s", tc.label, body, out)
+		}
+		if second := ensureSkillFrontmatter(out, tc.name, tc.desc); second != out {
+			t.Fatalf("%s: not idempotent:\nfirst:\n%s\nsecond:\n%s", tc.label, out, second)
+		}
+	}
+
+	named := "---\nname: author-name\ndisable-model-invocation: true\n---\n# Keep\n"
+	if got, _, _ := renderSkill(BundledSkill{Slug: "s", Name: "other", Content: named}); got != named {
+		t.Fatalf("named skill mutated:\ngot:\n%s\nwant:\n%s", got, named)
+	}
+	for _, raw := range []string{
+		"---\n---\nnote: keep in body\n---\nmore\n",
+		"---\n---   \nnote: keep in body\n---\nmore\n",
+		"---\ndisable-model-invocation: true\n...\n# Part 1\n---\nPart 2\n",
+		"---\ndisable-model-invocation: true\n--- # end\n# Part 1\n---\nPart 2\n",
+		"---\ndescription: unclosed\n# Body\n",
+		"---\ndisable-model-invocation: [unclosed\n---\n# Body\n",
+		"---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n# Body\n",
+		"---\nname: &a \"\"\nref: *a\n---\n# Body\n",
+		"---\nbase: &a \"\"\nname: *a\n---\n# Body\n",
+	} {
+		out, fm, body := renderSkill(BundledSkill{Slug: "fb", Name: "fb", Description: "d", Content: raw})
+		if fm["name"] != "fb" || fm["note"] != nil || fm["ref"] != nil || fm["disable-model-invocation"] != nil || !strings.Contains(body, strings.TrimSpace(raw)) {
+			t.Fatalf("unexpected fallback for %q:\n%s", raw, out)
+		}
 	}
 }
