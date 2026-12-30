@@ -55,6 +55,27 @@ const chatWakeupMaxWatchedIssues = 50
 // Switching between blocked and awaiting_decision is one uninterrupted wait.
 const chatWakeupBlockerPrefix = "issues:watching:"
 
+func chatWakeupBlockerIDs(state string) []string {
+	ids, ok := strings.CutPrefix(state, chatWakeupBlockerPrefix)
+	if !ok {
+		return nil
+	}
+	return strings.Split(ids, ",")
+}
+
+// A poll can see one issue recover and another get blocked at the same time.
+// Record the recovery immediately, even if dispatching the new alert fails.
+func retainedChatWakeupBlockers(previous, current string) string {
+	active := chatWakeupBlockerIDs(current)
+	retained := slices.DeleteFunc(chatWakeupBlockerIDs(previous), func(id string) bool {
+		return !slices.Contains(active, id)
+	})
+	if len(retained) == 0 {
+		return ""
+	}
+	return chatWakeupBlockerPrefix + strings.Join(retained, ",")
+}
+
 // ChatWakeupIssueProgress describes live status of one watched issue for UI display.
 type ChatWakeupIssueProgress struct {
 	IssueID    string `json:"issue_id"`
@@ -457,10 +478,8 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		blockedItems := make([]map[string]any, 0)
 		statusParts := make([]string, 0, len(c.IssueIDs))
 		blockedParts := make([]string, 0)
-		var previous, newlyBlocked []string
-		if c.ContinueOnBlocked {
-			previous = strings.Split(strings.TrimPrefix(w.ConditionState, chatWakeupBlockerPrefix), ",")
-		}
+		previous := chatWakeupBlockerIDs(w.ConditionState)
+		var newlyBlocked []string
 		readyCount := 0
 		for idx, rawID := range c.IssueIDs {
 			fallbackIdent := rawID

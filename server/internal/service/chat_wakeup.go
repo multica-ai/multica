@@ -920,7 +920,9 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 	// Forget resolved blockers even when others remain. New blockers only
 	// become acknowledged in fire, so a failed enqueue can be retried.
 	state := w.ConditionState
-	if !met && !blockerReport {
+	if blockerReport && fires {
+		state = retainedChatWakeupBlockers(w.ConditionState, fingerprint)
+	} else if !met && !blockerReport {
 		state = ""
 	} else if !fires {
 		state = fingerprint

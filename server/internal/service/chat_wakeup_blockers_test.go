@@ -84,9 +84,19 @@ func TestChatWakeupProjectLeadReportsBlockersThenReviews(t *testing.T) {
 
 func TestChatWakeupBlockerDispatchRollback(t *testing.T) {
 	f := newChatWakeupFixture(t)
-	id := f.fx.Issue(t, "Review", testutil.Cols{"status": "blocked"})
-	cond := fmt.Sprintf(`{"type":"issues","issue_ids":[%q],"wake_on_blocked":true,"continue_on_blocked":true}`, id)
+	a := f.fx.Issue(t, "First review", testutil.Cols{"status": "blocked"})
+	b := f.fx.Issue(t, "Second review", testutil.Cols{"status": "in_progress"})
+	cond := fmt.Sprintf(`{"type":"issues","issue_ids":[%q,%q],"wake_on_blocked":true,"continue_on_blocked":true}`, a, b)
 	w := f.create(t, ChatWakeupInput{Condition: json.RawMessage(cond)})
+	f.at(w.NextEvalAt.Time)
+	w = f.process(t, w.ID)
+	first, _ := f.turn(t, w)
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", first.ID)
+
+	// The poll sees A recover just as B gets blocked. Only the dispatch of
+	// B's alert fails, so the observation that A recovered must survive.
+	f.fx.Exec(t, "UPDATE issue SET status='in_progress' WHERE id=$1", a)
+	f.fx.Exec(t, "UPDATE issue SET status='blocked' WHERE id=$1", b)
 	f.at(w.NextEvalAt.Time)
 	commitErr := errors.New("dispatch commit failed")
 	f.svc.Tasks.TxStarter = &afterCommitTxStarter{pool: f.fx.Pool, afterCommit: func() {
@@ -96,13 +106,22 @@ func TestChatWakeupBlockerDispatchRollback(t *testing.T) {
 		t.Fatalf("dispatch error = %v", err)
 	}
 	f.svc.Tasks.TxStarter = f.fx.Pool
+	f.fx.Exec(t, "UPDATE issue SET status='blocked' WHERE id=$1", a)
 	f.at(f.clock.Add(time.Minute))
 	retry := f.process(t, w.ID)
-	task, _ := f.turn(t, retry)
-	if n := f.fx.Count(t, "SELECT count(*) FROM chat_message WHERE wakeup_id=$1", w.ID); n != 1 || retry.Status != "active" {
+	task, msg := f.turn(t, retry)
+	var watched ChatWakeupCondition
+	if err := json.Unmarshal(w.Condition, &watched); err != nil || len(watched.Identifiers) != 2 {
+		t.Fatalf("unexpected watch: %s (%v)", w.Condition, err)
+	}
+	want := fmt.Sprintf(`"newly_blocked":[%q,%q]`, watched.Identifiers[0], watched.Identifiers[1])
+	if !strings.Contains(msg.Content, want) {
+		t.Fatalf("expected both blockers on retry: %s", msg.Content)
+	}
+	if n := f.fx.Count(t, "SELECT count(*) FROM chat_message WHERE wakeup_id=$1", w.ID); n != 2 || retry.Status != "active" {
 		t.Fatalf("got %d blocker turns, status %s", n, retry.Status)
 	}
-	f.fx.Exec(t, "UPDATE issue SET status='in_review' WHERE id=$1", id)
+	f.fx.Exec(t, "UPDATE issue SET status='in_review' WHERE id IN ($1,$2)", a, b)
 	f.at(retry.NextEvalAt.Time)
 	busy := f.process(t, w.ID)
 	if busy.LastTaskID != task.ID || busy.Status != "active" {
