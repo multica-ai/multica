@@ -1739,6 +1739,199 @@ func TestParseAntigravityModelsEmpty(t *testing.T) {
 	}
 }
 
+func TestParseAntigravityEffortHelp(t *testing.T) {
+	t.Parallel()
+
+	help := `Usage of agy:
+  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)
+  --model                         Model for the current CLI session
+`
+	got := parseAntigravityEffortHelp(help)
+	wantFlag := []string{"none", "low", "medium", "high", "xhigh", "max"}
+	if !got.supported || !reflect.DeepEqual(got.flag, wantFlag) {
+		t.Fatalf("parseAntigravityEffortHelp = %+v, want supported=true flag=%v", got, wantFlag)
+	}
+
+	drifted := parseAntigravityEffortHelp("Usage of agy:\n  --effort   Reasoning effort\n")
+	if !drifted.supported || drifted.flag != nil {
+		t.Fatalf("drifted help = %+v, want supported=true flag=nil", drifted)
+	}
+
+	legacy := parseAntigravityEffortHelp("Usage of agy:\n  --model   Model\n")
+	if legacy.supported || legacy.flag == nil || len(legacy.flag) != 0 {
+		t.Fatalf("legacy help = %+v, want supported=false flag=[]", legacy)
+	}
+}
+
+func TestGroupAntigravityModels(t *testing.T) {
+	t.Parallel()
+
+	raw := parseAntigravityModels(strings.Join([]string{
+		"gemini-4-neon-high\tGemini 4 Neon (High)",
+		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+		"gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+		"gemini-4-neon-low\tGemini 4 Neon (Low)",
+		"gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
+		"gemini-3.1-pro-low\tGemini 3.1 Pro (Low)",
+		"gemini-3.6-flash-high\tGemini 3.6 Flash (High)",
+		"claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)",
+	}, "\n"))
+
+	got := groupAntigravityModels(raw, []string{"none", "low", "medium", "high", "xhigh", "max"})
+	want := []Model{
+		{
+			ID:       "gemini-4-neon",
+			Label:    "Gemini 4 Neon",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "medium", Label: "Medium"},
+					{Value: "high", Label: "High"},
+					{Value: "xhigh", Label: "Extra high"},
+				},
+			},
+		},
+		{
+			ID:       "gemini-3.1-pro",
+			Label:    "Gemini 3.1 Pro",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "high", Label: "High"},
+				},
+			},
+		},
+		// Single-variant effort entry and non-effort entry stay verbatim.
+		{ID: "gemini-3.6-flash-high", Label: "Gemini 3.6 Flash (High)", Provider: "antigravity"},
+		{ID: "claude-opus-4-6-thinking", Label: "Claude Opus 4.6 (Thinking)", Provider: "antigravity"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("groupAntigravityModels =\n%#v\nwant:\n%#v", got, want)
+	}
+}
+
+func TestDiscoverAntigravityCatalogRetriesMissingGeminiAPIKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Setenv("GEMINI_API_KEY", "")
+
+	dir := t.TempDir()
+	fakeAgy := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  if [ -z "$GEMINI_API_KEY" ]; then
+    echo 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set.' >&2
+    exit 1
+  fi
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo '  --effort   Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)' >&2
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ID != "gemini-4-neon" {
+		t.Fatalf("unexpected catalog models: %+v", catalog.Models)
+	}
+	wantLevels := []ThinkingLevel{
+		{Value: "low", Label: "Low"},
+		{Value: "high", Label: "High"},
+		{Value: "xhigh", Label: "Extra high"},
+	}
+	if catalog.Models[0].Thinking == nil || !reflect.DeepEqual(catalog.Models[0].Thinking.SupportedLevels, wantLevels) {
+		t.Fatalf("unexpected thinking levels: %+v", catalog.Models[0].Thinking)
+	}
+	wantCLI := []string{"none", "low", "medium", "high", "xhigh", "max"}
+	if !reflect.DeepEqual(catalog.CLIThinkingLevels, wantCLI) {
+		t.Fatalf("CLIThinkingLevels = %v, want %v", catalog.CLIThinkingLevels, wantCLI)
+	}
+}
+
+func TestDiscoverAntigravityCatalogLegacyWithoutEffort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	fakeAgy := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo '  --model   Model for the current CLI session' >&2
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "gemini-4-neon-high" || catalog.Models[0].Thinking != nil {
+		t.Fatalf("legacy CLI should keep ungrouped models without Thinking: %+v", catalog.Models)
+	}
+	if catalog.CLIThinkingLevels == nil || len(catalog.CLIThinkingLevels) != 0 {
+		t.Fatalf("legacy CLI should report empty non-nil CLIThinkingLevels, got %#v", catalog.CLIThinkingLevels)
+	}
+}
+
+func TestDiscoverAntigravityCatalogDoesNotRetryUnrelatedErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Setenv("GEMINI_API_KEY", "")
+
+	dir := t.TempDir()
+	callsFile := filepath.Join(dir, "calls")
+	fakeAgy := filepath.Join(dir, "agy")
+	script := fmt.Sprintf(`#!/bin/sh
+echo "$1:$GEMINI_API_KEY" >> %q
+echo "not logged in" >&2
+exit 1
+`, callsFile)
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+	}
+	if len(catalog.Models) != 0 {
+		t.Fatalf("expected empty catalog on auth failure, got %+v", catalog.Models)
+	}
+	calls, err := os.ReadFile(callsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(calls)), "\n"); len(lines) != 1 {
+		t.Fatalf("unrelated failure should not retry with placeholder GEMINI_API_KEY; calls=%q", string(calls))
+	}
+}
+
 func TestCachedDiscovery(t *testing.T) {
 	calls := 0
 	fn := func() (Catalog, error) {

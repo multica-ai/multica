@@ -1788,6 +1788,7 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 	"--continue":                     blockedStandalone,
 	"--conversation":                 blockedWithValue, // managed via ExecOptions.ResumeSessionID
 	"--model":                        blockedWithValue, // managed via ExecOptions.Model / agent.model
+	"--effort":                       blockedWithValue, // managed via ExecOptions.ThinkingLevel / agent.thinking_level
 	"--output-format":                blockedWithValue, // stream-json is required for token accounting
 	"--input-format":                 blockedWithValue, // carries the stdin prompt frame
 	"--print-timeout":                blockedWithValue,
@@ -1839,8 +1840,21 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 	}
-	if opts.Model != "" {
-		args = append(args, "--model", opts.Model)
+	model := opts.Model
+	if opts.ThinkingLevel != "" && model != "" {
+		// agy rejects `--model <base>-<level> --effort <other>` as a conflict.
+		// Strip a trailing effort suffix from a legacy variant ID so the
+		// explicit ThinkingLevel applies cleanly instead of failing the run.
+		// Note: this assumes real Antigravity base model slugs do not end in
+		// `-none/-low/-medium/-high/-xhigh/-max`; if one ever does, resolve
+		// against the discovered catalog before stripping.
+		model = stripAntigravityEffortSuffix(model)
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if opts.ThinkingLevel != "" {
+		args = append(args, "--effort", opts.ThinkingLevel)
 	}
 	// agy's --print-timeout has NO "disabled" value and DEFAULTS TO 5m when the
 	// flag is omitted, so "no cap" cannot be expressed by dropping it — that
@@ -1910,6 +1924,13 @@ func antigravityModelError(model string, available []Model) error {
 	for _, m := range available {
 		if m.ID == model {
 			return nil
+		}
+		if m.Thinking != nil {
+			for _, lvl := range m.Thinking.SupportedLevels {
+				if m.ID+"-"+lvl.Value == model {
+					return nil
+				}
+			}
 		}
 		ids = append(ids, m.ID)
 	}

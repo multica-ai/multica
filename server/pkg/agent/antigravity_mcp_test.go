@@ -342,11 +342,11 @@ func TestCleanupStaleAntigravityMcpDirs(t *testing.T) {
 func TestBuildAntigravityArgsAddsMcpDir(t *testing.T) {
 	t.Parallel()
 
-	opts := ExecOptions{Cwd: "/work", CustomArgs: []string{"--effort", "high"}}
+	opts := ExecOptions{Cwd: "/work", CustomArgs: []string{"--mode", "plan"}}
 	opts.antigravityMcpDir = "/tmp/multica-agy-mcp-1"
 	args := buildAntigravityArgs("/tmp/agy.log", time.Minute, opts, false, quietAntigravityLogger())
 	tail := args[len(args)-6:]
-	want := []string{"--add-dir", "/work", "--add-dir", "/tmp/multica-agy-mcp-1", "--effort", "high"}
+	want := []string{"--add-dir", "/work", "--add-dir", "/tmp/multica-agy-mcp-1", "--mode", "plan"}
 	if !slices.Equal(tail, want) {
 		t.Fatalf("args tail = %v, want %v", tail, want)
 	}

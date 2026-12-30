@@ -75,6 +75,116 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	}
 }
 
+func TestBuildAntigravityArgsThinkingLevel(t *testing.T) {
+	t.Parallel()
+
+	// Base model + thinking level emits both --model and --effort.
+	args := buildAntigravityArgs(
+		"/tmp/agy.log",
+		20*time.Minute,
+		ExecOptions{Cwd: "/work", Model: "gemini-4-neon", ThinkingLevel: "xhigh"},
+		false, quietAntigravityLogger(),
+	)
+	want := []string{
+		"--input-format", "stream-json",
+		"--dangerously-skip-permissions",
+		"--output-format", "stream-json",
+		"--model", "gemini-4-neon",
+		"--effort", "xhigh",
+		"--print-timeout", "20m0s",
+		"--log-file", "/tmp/agy.log",
+		"--add-dir", "/work",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("base+effort mismatch\n got: %v\nwant: %v", args, want)
+	}
+
+	// Legacy effort-suffixed model + explicit ThinkingLevel strips the suffix so
+	// agy does not reject `--model gemini-4-neon-high --effort low` as a conflict.
+	legacyOverride := buildAntigravityArgs(
+		"/tmp/agy.log",
+		20*time.Minute,
+		ExecOptions{Cwd: "/work", Model: "gemini-4-neon-high", ThinkingLevel: "low"},
+		false, quietAntigravityLogger(),
+	)
+	wantLegacyOverride := []string{
+		"--input-format", "stream-json",
+		"--dangerously-skip-permissions",
+		"--output-format", "stream-json",
+		"--model", "gemini-4-neon",
+		"--effort", "low",
+		"--print-timeout", "20m0s",
+		"--log-file", "/tmp/agy.log",
+		"--add-dir", "/work",
+	}
+	if !slices.Equal(legacyOverride, wantLegacyOverride) {
+		t.Fatalf("legacy+effort mismatch\n got: %v\nwant: %v", legacyOverride, wantLegacyOverride)
+	}
+
+	// Legacy effort-suffixed model with empty ThinkingLevel keeps the exact slug.
+	legacyOnly := buildAntigravityArgs(
+		"/tmp/agy.log",
+		20*time.Minute,
+		ExecOptions{Cwd: "/work", Model: "gemini-4-neon-high"},
+		false, quietAntigravityLogger(),
+	)
+	if !slices.Contains(legacyOnly, "gemini-4-neon-high") || slices.Contains(legacyOnly, "--effort") {
+		t.Fatalf("legacy model without ThinkingLevel should remain verbatim: %v", legacyOnly)
+	}
+
+	// User custom_args cannot smuggle a conflicting --effort flag.
+	withCustom := buildAntigravityArgs(
+		"/tmp/agy.log",
+		20*time.Minute,
+		ExecOptions{Cwd: "/work", Model: "gemini-4-neon", ThinkingLevel: "high", CustomArgs: []string{"--effort", "low", "--sandbox"}},
+		false, quietAntigravityLogger(),
+	)
+	if slices.Contains(withCustom, "low") || !slices.Contains(withCustom, "--sandbox") {
+		t.Fatalf("blocked --effort should be stripped while preserving --sandbox: %v", withCustom)
+	}
+}
+
+func TestAntigravityModelErrorAcceptsGroupedAndLegacyVariants(t *testing.T) {
+	t.Parallel()
+
+	catalog := []Model{
+		{
+			ID:       "gemini-4-neon",
+			Label:    "Gemini 4 Neon",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "high", Label: "High"},
+					{Value: "xhigh", Label: "Extra high"},
+				},
+			},
+		},
+		{
+			ID:       "gemini-3.1-pro",
+			Label:    "Gemini 3.1 Pro",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "high", Label: "High"},
+				},
+			},
+		},
+	}
+
+	for _, okModel := range []string{"gemini-4-neon", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-3.1-pro", "gemini-3.1-pro-low"} {
+		if err := antigravityModelError(okModel, catalog); err != nil {
+			t.Errorf("antigravityModelError(%q) unexpectedly failed: %v", okModel, err)
+		}
+	}
+	for _, badModel := range []string{"gemini-3.1-pro-xhigh", "gemini-4-neon-max", "unknown-model"} {
+		if err := antigravityModelError(badModel, catalog); err == nil {
+			t.Errorf("antigravityModelError(%q) unexpectedly succeeded", badModel)
+		}
+	}
+}
+
 func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 	t.Parallel()
 
