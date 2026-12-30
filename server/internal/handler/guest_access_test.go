@@ -408,7 +408,7 @@ func TestJoinShareLinkWithGuestInvitationTakesANewSlot(t *testing.T) {
 	pendingInvitation(t, workspaceID, "other-"+uuid.NewString()+"@multica.ai", "") // the fifth slot
 	useMemberLimit(t, workspaceID, entitlement.ActionEnforce, 5)
 
-	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code, userID))
+	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code.String, userID))
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID); n != 0 {
 		t.Fatalf("refused join created %d members", n)
 	}

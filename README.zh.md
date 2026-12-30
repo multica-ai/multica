@@ -106,7 +106,19 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[分配任务](https://multica.ai/docs/zh/assigning-issues) →** 像挑同事一样挑个智能体当负责人，剩下的它自己来。
 - **[自动化](https://multica.ai/docs/zh/autopilots) →** 日报、巡检、周报按 cron 自己跑，不用有人催。
 - **[聊天](https://multica.ai/docs/zh/chat) →** 直接问工作区，或者不建任务就把活派出去。
-- **[项目](https://multica.ai/docs/zh/projects) →** 把工作归类，顺手挂上智能体要用的仓库和文档。
+
+## 说清你想要的结果，剩下的交给团队
+
+*告诉 Lead Agent 你要什么、做到哪里为止，怎么拆、谁来做，由它安排。*
+
+<p align="center">
+  <img src="docs/assets/readme/projects.webp" alt="一个 Multica 项目：左侧是和 Lead Agent 的私密对话，它把目标拆成两个任务，并请你做一个决定；右侧是团队共享的项目任务" width="100%">
+</p>
+
+- **[项目](https://multica.ai/docs/zh/projects) →** Lead Agent 把目标拆成任务，派给专业智能体或小队，互不依赖的任务并行处理；它一路跟进，只在需要你拍板或验收时回来找你。
+- **[对话私密，工作共享](https://multica.ai/docs/zh/projects#private-chat-and-shared-boundaries) →** 团队共用同一份概览、任务和资源；每个人选自己的 Lead Agent，对话只有自己能看到。
+- **上下文留在项目里 →** 目标、约束和仓库都跟着项目走，每一项工作都是真实的任务，随时可以点开核对。
+- **[第一个项目](https://multica.ai/docs/zh/first-project-tutorial) →** 用一个示例应用，从一句目标做到你亲手验收的功能。
 
 ## 看得见，也管得住
 
@@ -132,7 +144,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[工作区](https://multica.ai/docs/zh/workspaces) →** 按团队隔离智能体、任务和设置。
 - **[角色](https://multica.ai/docs/zh/members-roles)与[使用权限](https://multica.ai/docs/zh/agents#权限与-access) →** 向访客分享指定项目，管理工作区角色，并设置谁能运行每个智能体。
 - **[安全模型](https://multica.ai/docs/zh/security-model) →** 智能体碰得到什么，碰不到什么。
-- **[Slack、飞书/Lark、钉钉、企业微信、Telegram、微信](https://multica.ai/docs/zh/channels) →** 在团队本来就在聊天的地方，触发和跟进智能体的工作。微信仅接收扫码连接账号的私聊消息。飞书/Lark 目前只开放中国大陆飞书的新连接；钉钉、企业微信、Telegram 和微信由[社区维护](https://multica.ai/docs/zh/community-maintained)。
+- **[Slack、飞书/Lark、钉钉、企业微信、Telegram、微信](https://multica.ai/docs/zh/channels) →** 在团队本来就在聊天的地方，触发和跟进智能体的工作。微信仅接收扫码连接账号的私聊消息。飞书/Lark 目前只开放中国大陆飞书的新连接；企业微信仅支持自托管部署；钉钉、企业微信、Telegram 和微信由[社区维护](https://multica.ai/docs/zh/community-maintained)。
 - **Web、[桌面端](https://multica.ai/docs/zh/desktop-app)、[移动端](https://multica.ai/docs/zh/mobile-app) →** macOS、Windows、Linux、iPhone、iPad，打开都是同一个工作区——iOS App 现在要自己从源码编译安装，还没上 App Store。
 - **[CLI 与 API](https://multica.ai/docs/zh/cli) →** 界面上能点的，CLI 和 API 里都能调。智能体操作 Multica，用的就是你那套 CLI。
 
@@ -237,6 +249,7 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | 我想…… | 从这里看 |
 | --- | --- |
 | 今天就让智能体干点活 | [快速开始](https://multica.ai/docs/zh/cloud-quickstart) · [上手教程](https://multica.ai/docs/zh/tutorial) |
+| 交代目标，而不是一条条派活 | [项目](https://multica.ai/docs/zh/projects) · [第一个项目教程](https://multica.ai/docs/zh/first-project-tutorial) |
 | 搞清楚这套系统怎么运转 | [核心概念](https://multica.ai/docs/zh/concepts) · [Multica 如何工作](https://multica.ai/docs/zh/how-multica-works) |
 | 让团队共用智能体 | [团队共享智能体池](https://multica.ai/docs/zh/team-agent-pool) · [成员与权限](https://multica.ai/docs/zh/members-roles) · [小队](https://multica.ai/docs/zh/squads) |
 | 创建和配置智能体 | [智能体](https://multica.ai/docs/zh/agents) · [创建智能体](https://multica.ai/docs/zh/agents-create) · [Skills](https://multica.ai/docs/zh/skills) |

@@ -210,7 +210,10 @@ func TestMcodeRejectedModelStopsBeforePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	for range session.Messages {
+	for msg := range session.Messages {
+		if msg.Type == MessageStatus && msg.SessionID != "" {
+			t.Errorf("reported session %q for a session that was never prompted", msg.SessionID)
+		}
 	}
 	result := <-session.Result
 	if result.Status != "failed" {

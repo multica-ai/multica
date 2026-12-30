@@ -1,5 +1,23 @@
 # Migration runner operations
 
+## Session timeouts
+
+A `lock_timeout` or `statement_timeout` set on the database or role applies to
+ordinary migrations and backfills. It does not apply to `CREATE INDEX
+CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, or to a runner queued behind
+another one: these wait for as long as they need to. An upgrade that seems
+stuck on an index is usually waiting for an open transaction. List the
+sessions it is waiting for, then end them if that is safe:
+
+```sql
+SELECT waiting.query AS index_statement, blocking.pid, blocking.state,
+       blocking.xact_start, blocking.query
+FROM pg_stat_activity waiting
+JOIN pg_stat_activity blocking
+  ON blocking.pid = ANY (pg_blocking_pids(waiting.pid))
+WHERE waiting.query ILIKE '%INDEX CONCURRENTLY%';
+```
+
 ## Prebuild the per-agent active task index
 
 Migration 789 builds `idx_agent_task_queue_agent_active`, a partial index on

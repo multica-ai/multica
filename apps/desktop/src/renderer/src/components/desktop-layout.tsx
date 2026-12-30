@@ -46,8 +46,10 @@ import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-visibility";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
+import { HeldRunsNotice } from "@multica/views/run-verification";
 import { WhatsNewDeck } from "@multica/views/whats-new";
 import { LayoutTour } from "@multica/views/layout-tour";
+import { ProjectsFeatureIntroModal } from "@multica/views/projects/components/projects-feature-intro-modal";
 import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
 import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
@@ -74,6 +76,7 @@ import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
+import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import {
   UpdatePromptCornerCard,
   UpdatePromptProvider,
@@ -658,6 +661,7 @@ export function DesktopShell() {
   const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
   const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
+  const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
 
   return (
     <DesktopNavigationProvider>
@@ -768,12 +772,18 @@ export function DesktopShell() {
                               (MUL-6404). */}
                           <NavigationProgress />
                           {slug && <WorkspaceTrialNotices />}
+                          {slug && <HeldRunsNotice />}
                           <TabContent />
                           {slug && !isV1Shell && <FloatingChat />}
                           {slug && <UpdatePromptCornerCard />}
                           {slug && <StarPrompt />}
                           {slug && <WhatsNewDeck />}
                           {slug && <LayoutTour />}
+                          {slug && (
+                            <ProjectsFeatureIntroModal
+                              suppressed={hasWindowOverlay}
+                            />
+                          )}
                         </MainCanvas>
                         {slug && !isV1Shell && <AppBottomBar />}
                       </div>

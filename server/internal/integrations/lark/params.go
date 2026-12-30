@@ -66,6 +66,7 @@ type CreateUserBindingParams struct {
 	InstallationID pgtype.UUID
 	ChannelUserID  string
 	UnionID        pgtype.Text
+	DisplayName    string
 }
 
 // GetChatSessionBindingParams looks up a chat binding by its channel chat id.
@@ -118,6 +119,7 @@ type CreateBindingTokenParams struct {
 	WorkspaceID    pgtype.UUID
 	InstallationID pgtype.UUID
 	ChannelUserID  string
+	DisplayName    string
 	ExpiresAt      pgtype.Timestamptz
 }
 

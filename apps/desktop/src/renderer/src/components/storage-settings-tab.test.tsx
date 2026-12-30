@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { toast } from "sonner";
 import { StorageSettingsTab } from "./storage-settings-tab";
 import type { StorageReport } from "../../../shared/daemon-types";
@@ -121,7 +121,8 @@ describe("StorageSettingsTab", () => {
   const revealStoragePath = vi.fn();
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.useRealTimers();
     getStorage.mockResolvedValue({ ok: true, report: sampleReport, source: "daemon" });
     cleanStorage.mockResolvedValue({
       ok: true,
@@ -298,6 +299,10 @@ describe("StorageSettingsTab", () => {
     );
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("avoids duplicate CLI scan when daemon is offline on initial progressive load", async () => {
     getStorage.mockResolvedValue({ ok: true, report: sampleReport, source: "cli" });
 
@@ -305,5 +310,381 @@ describe("StorageSettingsTab", () => {
     await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
 
     expect(getStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails fast on first scan timeout without chaining a second request or showing 0 B placeholder", async () => {
+    getStorage.mockResolvedValueOnce({
+      ok: false,
+      code: "scan_timeout",
+      source: "daemon",
+      error: "Storage scan timed out.",
+    });
+
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("desktop.storage.error_scan_timeout")).toBeTruthy();
+    expect(getStorage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("0 B")).toBeNull();
+    expect(screen.queryByText("desktop.storage.empty_title")).toBeNull();
+
+    // Retry while no report exists should return to skeleton and force refresh=true to clear any sticky daemon error.
+    let resolveRetry!: (value: unknown) => void;
+    getStorage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.retry" }));
+    expect(getStorage).toHaveBeenLastCalledWith({
+      includeGit: false,
+      refresh: true,
+      async: true,
+    });
+    expect(screen.getByRole("status")).toBeTruthy();
+
+    resolveRetry({
+      ok: true,
+      source: "daemon",
+      report: { ...sampleReport, scanning: false, has_snapshot: true, with_git: true },
+    });
+    expect(await screen.findByText("MUL-10841")).toBeTruthy();
+  });
+
+  it("polls async daemon scans, shows progress, and stops polling on unmount", async () => {
+    vi.useFakeTimers();
+    getStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: {
+          ...sampleReport,
+          tasks: [],
+          total_task_count: 0,
+          scanning: true,
+          has_snapshot: false,
+          with_git: false,
+          scan_phase: "disk",
+          scanned_tasks: 12,
+          total_tasks: 40,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: {
+          ...sampleReport,
+          scanning: false,
+          has_snapshot: true,
+          with_git: true,
+        },
+      });
+
+    const { unmount } = render(<StorageSettingsTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText('desktop.storage.scanning_progress:{"scanned":12,"total":40}'),
+    ).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(screen.getByText("MUL-10841")).toBeTruthy();
+    expect(getStorage).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+      await Promise.resolve();
+    });
+    expect(getStorage).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels scheduled async poll when unmounted while still scanning", async () => {
+    vi.useFakeTimers();
+    getStorage.mockResolvedValue({
+      ok: true,
+      source: "daemon",
+      report: {
+        ...sampleReport,
+        tasks: [],
+        scanning: true,
+        has_snapshot: false,
+        scan_phase: "disk",
+        scanned_tasks: 1,
+        total_tasks: 10,
+      },
+    });
+
+    const { unmount } = render(<StorageSettingsTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getStorage).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+      await Promise.resolve();
+    });
+    expect(getStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a non-blocking error banner when legacy daemon second stage fails", async () => {
+    getStorage
+      .mockResolvedValueOnce({ ok: true, report: sampleReport, source: "daemon" })
+      .mockResolvedValueOnce({
+        ok: false,
+        code: "scan_timeout",
+        source: "daemon",
+        error: "Storage scan timed out.",
+      });
+
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("MUL-10841")).toBeTruthy();
+    expect(await screen.findByText("desktop.storage.error_scan_timeout")).toBeTruthy();
+    expect(getStorage).toHaveBeenCalledTimes(2);
+  });
+
+  it("localizes deadline scan_error with existing snapshot on both initial and polled responses", async () => {
+    vi.useFakeTimers();
+    getStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: {
+          ...sampleReport,
+          scanning: true,
+          has_snapshot: true,
+          with_git: true,
+          scanned_tasks: 1,
+          total_tasks: 3,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: {
+          ...sampleReport,
+          scanning: false,
+          has_snapshot: true,
+          with_git: true,
+          scan_error: "context deadline exceeded",
+        },
+      });
+
+    render(<StorageSettingsTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText("MUL-10841")).toBeTruthy();
+    // Existing snapshot refresh should not render skeleton progress copy.
+    expect(screen.queryByText(/desktop\.storage\.scanning_progress/)).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(screen.getByText("MUL-10841")).toBeTruthy();
+    expect(screen.getByText("desktop.storage.error_scan_timeout")).toBeTruthy();
+    expect(screen.queryByText("context deadline exceeded")).toBeNull();
+  });
+
+  it("surfaces scan_error_code on initial non-scanning snapshot response", async () => {
+    getStorage.mockResolvedValueOnce({
+      ok: true,
+      source: "daemon",
+      report: {
+        ...sampleReport,
+        scanning: false,
+        has_snapshot: true,
+        with_git: true,
+        scan_error: "slow disk",
+        scan_error_code: "scan_timeout",
+      },
+    });
+
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("MUL-10841")).toBeTruthy();
+    expect(await screen.findByText("desktop.storage.error_scan_timeout")).toBeTruthy();
+  });
+
+  it("preserves the previous full report during a refresh and sends force=false for clean deletes", async () => {
+    vi.useFakeTimers();
+    const baseReportDuringRefresh: StorageReport = {
+      ...sampleReport,
+      safe_reclaimable_bytes: 0,
+      scanning: true,
+      has_snapshot: true,
+      with_git: false,
+      tasks: sampleReport.tasks.map((task) =>
+        task.is_active
+          ? task
+          : { ...task, git_state: "unknown", safe_to_delete: false, protection_reason: "" },
+      ),
+    };
+    const nextFullReport: StorageReport = {
+      ...sampleReport,
+      scanning: false,
+      has_snapshot: true,
+      with_git: true,
+      tasks: sampleReport.tasks.map((task) =>
+        task.task_short === "mul-10841-22222222"
+          ? { ...task, display_label: "MUL-10841-UPDATED" }
+          : task,
+      ),
+    };
+    getStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: { ...sampleReport, scanning: false, has_snapshot: true, with_git: true },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: baseReportDuringRefresh,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: nextFullReport,
+      });
+    cleanStorage.mockResolvedValueOnce({
+      ok: true,
+      result: { mode: "delete", dry_run: false, items: [], total_items: 1, total_bytes_reclaimed: 4 * 1024 ** 3, skipped: 0 },
+    });
+
+    render(<StorageSettingsTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText("MUL-10841")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.refresh" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Cleanable count must stay 1 (not drop to 0) while base report with unknown Git states is pending.
+    expect(
+      screen.getByRole("tab", { name: /desktop\.storage\.filter_cleanable/ }).textContent,
+    ).toContain("1");
+
+    const deleteButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
+    expect(deleteButtons[0]!.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(deleteButtons[0]!);
+    expect(screen.queryByText("desktop.storage.delete_dirty_warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.confirm_delete" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(cleanStorage).toHaveBeenCalledWith({
+      mode: "delete",
+      target_paths: ["/Users/dev/multica_workspaces/ws-1/mul-10841-22222222"],
+      force: false,
+    });
+
+    // When the new full report arrives, UI updates to the new snapshot.
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    expect(screen.getByText("MUL-10841-UPDATED")).toBeTruthy();
+  });
+
+  it("keeps the previous full report when a refresh fails with a base-only report", async () => {
+    const failedBaseReport: StorageReport = {
+      ...sampleReport,
+      safe_reclaimable_bytes: 0,
+      scanning: false,
+      has_snapshot: true,
+      with_git: false,
+      scan_error: "context deadline exceeded",
+      scan_error_code: "scan_timeout",
+      tasks: sampleReport.tasks.map((task) =>
+        task.is_active
+          ? task
+          : { ...task, git_state: "unknown", safe_to_delete: false, protection_reason: "" },
+      ),
+    };
+    getStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: { ...sampleReport, scanning: false, has_snapshot: true, with_git: true },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: failedBaseReport,
+      });
+    cleanStorage.mockResolvedValueOnce({
+      ok: true,
+      result: { mode: "delete", dry_run: false, items: [], total_items: 1, total_bytes_reclaimed: 4 * 1024 ** 3, skipped: 0 },
+    });
+
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("MUL-10841")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.refresh" }));
+    expect(await screen.findByText("desktop.storage.error_scan_timeout")).toBeTruthy();
+    expect(
+      screen.getByRole("tab", { name: /desktop\.storage\.filter_cleanable/ }).textContent,
+    ).toContain("1");
+
+    const deleteButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
+    fireEvent.click(deleteButtons[0]!);
+    expect(screen.queryByText("desktop.storage.delete_dirty_warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "desktop.storage.confirm_delete" }));
+    await waitFor(() =>
+      expect(cleanStorage).toHaveBeenCalledWith({
+        mode: "delete",
+        target_paths: ["/Users/dev/multica_workspaces/ws-1/mul-10841-22222222"],
+        force: false,
+      }),
+    );
+  });
+
+  it("disables delete on initial load until Git states are known", async () => {
+    vi.useFakeTimers();
+    getStorage
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: {
+          ...sampleReport,
+          scanning: true,
+          has_snapshot: true,
+          with_git: false,
+          tasks: sampleReport.tasks.map((task) =>
+            task.is_active
+              ? task
+              : { ...task, git_state: "unknown", safe_to_delete: false, protection_reason: "" },
+          ),
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        source: "daemon",
+        report: { ...sampleReport, scanning: false, has_snapshot: true, with_git: true },
+      });
+
+    render(<StorageSettingsTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const disabledButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
+    expect(disabledButtons.every((btn) => btn.hasAttribute("disabled"))).toBe(true);
+
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+      await Promise.resolve();
+    });
+    const enabledButtons = screen.getAllByRole("button", { name: "desktop.storage.action_delete" });
+    expect(enabledButtons.every((btn) => !btn.hasAttribute("disabled"))).toBe(true);
   });
 });

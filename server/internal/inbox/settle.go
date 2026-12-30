@@ -14,9 +14,9 @@ import (
 // SettleActorIssueInbox records on the actor's active notifications for an issue
 // that they put an agent to work on it at actedAt, so what those asked stays
 // dealt with after the run is over. It keeps the rows, and whether they were
-// read, as they are. Open questions, notifications that arrived since and other
-// recipients' rows are untouched.
-func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz) {
+// read, as they are. Notifications that arrived since and other recipients' rows
+// are untouched, and so are open questions unless setQuestionsAside is true.
+func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, setQuestionsAside bool) {
 	if actorType != "member" {
 		return
 	}
@@ -32,12 +32,13 @@ func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publish
 	if err != nil {
 		return
 	}
-	count, err := queries.SettleInboxByIssueKeepingQuestions(ctx, db.SettleInboxByIssueKeepingQuestionsParams{
-		WorkspaceID:   wsUUID,
-		RecipientType: "member",
-		RecipientID:   actorUUID,
-		IssueID:       issueUUID,
-		ActedAt:       actedAt,
+	count, err := queries.SettleInboxByIssue(ctx, db.SettleInboxByIssueParams{
+		WorkspaceID:      wsUUID,
+		RecipientType:    "member",
+		RecipientID:      actorUUID,
+		IssueID:          issueUUID,
+		ActedAt:          actedAt,
+		IncludeQuestions: setQuestionsAside,
 	})
 	if err != nil {
 		slog.Error("settle actor issue inbox: query failed",

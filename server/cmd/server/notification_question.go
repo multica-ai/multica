@@ -169,7 +169,7 @@ func runRequester(ctx context.Context, queries *db.Queries, workspaceID, issueID
 		return "", pgtype.UUID{}
 	}
 	facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
-		OriginTaskID: taskID, WorkspaceID: parseUUID(workspaceID), ThroughWakeups: true,
+		OriginTaskID: taskID, WorkspaceID: parseUUID(workspaceID), ThroughAllWakeups: true,
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("resolve run requester failed", "issue_id", issueID, "task_id", util.UUIDToString(taskID), "error", err)

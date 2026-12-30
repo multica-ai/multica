@@ -295,7 +295,7 @@ export function useIssuePeekClick() {
   const openMode = useIssueOpeningStore((s) => s.openMode);
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
-  return useCallback((issue: PeekIssue, event?: React.MouseEvent) => {
+  return useCallback((issue: PeekIssue, event?: React.MouseEvent, options?: IssuePeekOpenOptions) => {
     if (!peek || event?.defaultPrevented) return false;
     const effectiveMode = preferPlainClick ? "peek" : openMode;
     const target = event ? resolveIssueClick(event, effectiveMode) : effectiveMode;
@@ -303,8 +303,14 @@ export function useIssuePeekClick() {
       event?.preventDefault();
       // A plain click opens (or keeps open) the issue. Shift+Click is the
       // explicit preview gesture and toggles it closed again, like Space.
-      if (event?.shiftKey) peek.toggle(issue.id);
-      else peek.open(issue.id);
+      if (event?.shiftKey) {
+        if (options) peek.toggle(issue.id, options);
+        else peek.toggle(issue.id);
+      } else if (options) {
+        peek.open(issue.id, options);
+      } else {
+        peek.open(issue.id);
+      }
       return true;
     }
     if (target === "page" && event?.shiftKey) {

@@ -3,14 +3,17 @@ import type { IssueTreeNode, IssueTreeResponse } from "@multica/core/types";
 
 export const AUTO_COLLAPSE_THRESHOLD = 40;
 export const MIN_TREE_ZOOM = 0.25;
-export const INITIAL_FIT_MIN_ZOOM = 0.6;
+/** The tree never opens smaller than this, so titles stay readable. */
+export const OPENING_MIN_ZOOM = 0.85;
 export const MAX_TREE_ZOOM = 1.5;
 export const TREE_ZOOM_STEP = 0.1;
 
 export interface TreeLayoutMetrics {
   nodeWidth: number;
   nodeHeight: number;
+  /** Space between a parent and its children, where the connectors run. */
   gapX: number;
+  /** Space between neighbors on the same level. */
   gapY: number;
   padTop: number;
   padRight: number;
@@ -21,8 +24,8 @@ export interface TreeLayoutMetrics {
 export const DESKTOP_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 216,
   nodeHeight: 72,
-  gapX: 24,
-  gapY: 68,
+  gapX: 68,
+  gapY: 24,
   padTop: 44,
   padRight: 48,
   padBottom: 32,
@@ -32,23 +35,25 @@ export const DESKTOP_TREE_METRICS: TreeLayoutMetrics = {
 export const TABLET_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 196,
   nodeHeight: 72,
-  gapX: 20,
-  gapY: 56,
+  gapX: 56,
+  gapY: 20,
   padTop: 40,
   padRight: 36,
   padBottom: 28,
   padLeft: 36,
 };
 
+// Tight enough for a parent and its children to fit a 360px window at the
+// opening zoom.
 export const NARROW_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 168,
   nodeHeight: 72,
-  gapX: 16,
-  gapY: 48,
+  gapX: 24,
+  gapY: 16,
   padTop: 32,
-  padRight: 24,
+  padRight: 12,
   padBottom: 24,
-  padLeft: 24,
+  padLeft: 12,
 };
 
 export function getTreeLayoutMetrics(
@@ -213,6 +218,10 @@ export function computeDefaultCollapsedIds(model: IssueTreeModel): Set<string> {
   return collapsed;
 }
 
+/**
+ * Levels grow rightward and siblings stack in a column, so more siblings only
+ * make the tree taller.
+ */
 export function layoutIssueTree(
   root: IssueTreeModelNode,
   collapsedIds: ReadonlySet<string>,
@@ -221,11 +230,11 @@ export function layoutIssueTree(
   const nodes: LayoutTreeNode[] = [];
   const edges: LayoutTreeEdge[] = [];
   const placed = new Set<string>();
-  const ctrlOffset = Math.round(metrics.gapY * 0.58);
+  const ctrlOffset = Math.round(metrics.gapX * 0.58);
 
   let leafIndex = 0;
   let maxDepth = 0;
-  let maxRight = 0;
+  let maxBottom = 0;
   let currentNode: LayoutTreeNode | null = null;
 
   function visit(node: IssueTreeModelNode, depth: number): LayoutTreeNode {
@@ -237,10 +246,10 @@ export function layoutIssueTree(
       ? []
       : node.children.filter((c) => !placed.has(c.data.id));
 
-    let x: number;
+    let y: number;
     const childLayouts: LayoutTreeNode[] = [];
     if (visibleChildren.length === 0) {
-      x = metrics.padLeft + leafIndex * (metrics.nodeWidth + metrics.gapX);
+      y = metrics.padTop + leafIndex * (metrics.nodeHeight + metrics.gapY);
       leafIndex += 1;
     } else {
       for (const child of visibleChildren) {
@@ -248,12 +257,12 @@ export function layoutIssueTree(
       }
       const first = childLayouts[0]!;
       const last = childLayouts[childLayouts.length - 1]!;
-      x = (first.x + last.x) / 2;
+      y = (first.y + last.y) / 2;
     }
 
-    const y = metrics.padTop + depth * (metrics.nodeHeight + metrics.gapY);
-    if (x + metrics.nodeWidth > maxRight) {
-      maxRight = x + metrics.nodeWidth;
+    const x = metrics.padLeft + depth * (metrics.nodeWidth + metrics.gapX);
+    if (y + metrics.nodeHeight > maxBottom) {
+      maxBottom = y + metrics.nodeHeight;
     }
 
     const layoutNode: LayoutTreeNode = {
@@ -268,11 +277,11 @@ export function layoutIssueTree(
       currentNode = layoutNode;
     }
 
-    const sx = x + metrics.nodeWidth / 2;
-    const sy = y + metrics.nodeHeight;
+    const sx = x + metrics.nodeWidth;
+    const sy = y + metrics.nodeHeight / 2;
     for (const childLayout of childLayouts) {
-      const tx = childLayout.x + metrics.nodeWidth / 2;
-      const ty = childLayout.y;
+      const tx = childLayout.x;
+      const ty = childLayout.y + metrics.nodeHeight / 2;
       edges.push({
         id: `${node.data.id}->${childLayout.model.data.id}`,
         parentId: node.data.id,
@@ -281,7 +290,7 @@ export function layoutIssueTree(
         sy,
         tx,
         ty,
-        pathD: `M${sx},${sy} C${sx},${sy + ctrlOffset} ${tx},${ty - ctrlOffset} ${tx},${ty}`,
+        pathD: `M${sx},${sy} C${sx + ctrlOffset},${sy} ${tx - ctrlOffset},${ty} ${tx},${ty}`,
         onCurrentPath: node.onCurrentPath && childLayout.model.onCurrentPath,
       });
     }
@@ -294,8 +303,8 @@ export function layoutIssueTree(
   return {
     nodes,
     edges,
-    width: Math.max(maxRight + metrics.padRight, metrics.padLeft + metrics.nodeWidth + metrics.padRight),
-    height: metrics.padTop + maxDepth * (metrics.nodeHeight + metrics.gapY) + metrics.nodeHeight + metrics.padBottom,
+    width: metrics.padLeft + maxDepth * (metrics.nodeWidth + metrics.gapX) + metrics.nodeWidth + metrics.padRight,
+    height: maxBottom + metrics.padBottom,
     visibleCount: nodes.length,
     maxDepth,
     currentNode,
@@ -323,4 +332,15 @@ export function computeFitZoom(
     (canvasHeight - 16) / treeHeight,
   );
   return clampTreeZoom(raw, minZoom, maxZoom);
+}
+
+/**
+ * Zoom the tree opens at. It fits the levels only and lets siblings scroll like
+ * a list, so a parent with many children does not shrink the text. Rounds down,
+ * so the 16px allowance always has room for a vertical scrollbar.
+ */
+export function computeOpeningZoom(canvasWidth: number, treeWidth: number): number {
+  if (canvasWidth <= 0 || treeWidth <= 0) return 1;
+  const fit = Math.floor(((canvasWidth - 16) / treeWidth) * 100) / 100;
+  return clampTreeZoom(fit, OPENING_MIN_ZOOM, 1);
 }

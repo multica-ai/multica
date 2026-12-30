@@ -20,6 +20,7 @@ func cleanupVerificationTestEmail(t *testing.T, email string) {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		_, _ = testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})

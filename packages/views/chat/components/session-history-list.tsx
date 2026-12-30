@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Virtuoso, type Components } from "react-virtuoso";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import type { ChatSession } from "@multica/core/types";
+import { useRestoredScrollRef } from "../../platform";
 
 type ListContext = { footer?: ReactNode };
 
@@ -58,6 +59,7 @@ export function SessionHistoryList({
   maxHeight,
   estimatedRowHeight = 56,
   animateExit = false,
+  scrollRestoration = false,
 }: {
   sessions: ChatSession[];
   renderRow: (session: ChatSession) => ReactNode;
@@ -66,8 +68,21 @@ export function SessionHistoryList({
   estimatedRowHeight?: number;
   /** Smoothly collapse rows as they leave the list (for small/medium lists). */
   animateExit?: boolean;
+  /**
+   * With `animateExit`: restore the route's saved scroll position on mount.
+   * Off for lists shown over another route (peeks), whose own list has the key.
+   */
+  scrollRestoration?: boolean;
 }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const restoreScrollRef = useRestoredScrollRef("list");
+  const attachScrollEl = useCallback(
+    (el: HTMLDivElement | null) => {
+      setScrollEl(el);
+      if (scrollRestoration) restoreScrollRef(el);
+    },
+    [restoreScrollRef, scrollRestoration],
+  );
   const height =
     maxHeight == null
       ? "100%"
@@ -77,7 +92,8 @@ export function SessionHistoryList({
     const virtualize = sessions.length > SESSION_LIST_VIRTUALIZE_AFTER;
     return (
       <div
-        ref={setScrollEl}
+        ref={attachScrollEl}
+        data-tab-scroll-root={scrollRestoration ? "list" : undefined}
         data-chat-session-scroller=""
         className={cn(
           "overflow-x-hidden overflow-y-auto",

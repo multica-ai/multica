@@ -32,9 +32,10 @@ export interface TraceCallStep {
   durationMs?: number;
 }
 
-/** Agent prose, model thinking, or an error: one message, nothing to pair. */
+/** Agent prose, model thinking, an error, or a runtime notice: one message,
+ *  nothing to pair. */
 export interface TraceMessageStep {
-  kind: "text" | "thinking" | "error";
+  kind: "text" | "thinking" | "error" | "notice";
   seq: number;
   item: TimelineItem;
   startedAt?: string;
@@ -197,7 +198,7 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
   return rows;
 }
 
-// `TraceMessageStep` carries three kinds on one interface, so a `kind` check
+// `TraceMessageStep` carries several kinds on one interface, so a `kind` check
 // alone narrows the property without dropping the constituent. These predicates
 // are what let callers switch on a row and get a usable type back.
 export function isGroupRow(row: TraceRow): row is TraceGroupRow {

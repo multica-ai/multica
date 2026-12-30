@@ -10,7 +10,8 @@ import {
 } from "../../issues/components/issue-agent-activity-indicator";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
-import { Archive, ArchiveRestore } from "@multica/ui/icons";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { MessageCircleQuestion } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import type { InboxView } from "./inbox-view";
 import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
@@ -37,8 +38,8 @@ export function InboxListItem({
   isSelected,
   kept,
   settled = false,
+  openQuestions = 0,
   onClick,
-  onAction,
 }: {
   item: InboxItem;
   compact?: boolean;
@@ -48,10 +49,9 @@ export function InboxListItem({
   kept?: string | null;
   /** Kept after leaving the live Inbox (archived/snoozed), so live row actions are suppressed. */
   settled?: boolean;
+  /** Questions still open on the issue that this notification does not show. */
+  openQuestions?: number;
   onClick: () => void;
-  // Archive in the main list, unarchive in the archived one — the row action is
-  // always the reversal of the current view, so the two lists share this row.
-  onAction: () => void;
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
@@ -85,10 +85,6 @@ export function InboxListItem({
   // the user cannot clear from this view. Suppress the affordance here only,
   // and on rows kept in place after leaving the list.
   const showUnread = item.read !== true && !isArchivedView && !kept;
-  const ActionIcon = isArchivedView ? ArchiveRestore : Archive;
-  const actionLabel = isArchivedView
-    ? t(($) => $.list.unarchive_tooltip)
-    : t(($) => $.list.archive_tooltip);
   const actorType = item.actor_type ?? item.recipient_type;
   // The glyph is per CATEGORY, so it alone cannot tell "In Review" from a
   // custom "Human Review" — moving between two statuses of the same category
@@ -179,11 +175,11 @@ export function InboxListItem({
             {compact ? (
               <DeferredTooltip
                 trigger={title}
-                contentClassName="flex-col items-start break-words"
+                contentClassName="flex-col items-start"
                 content={
                   <>
-                    <span className="block font-medium">{displayTitle}</span>
-                    <span className="text-muted-foreground">
+                    <span className="block max-w-full font-medium">{displayTitle}</span>
+                    <span className="max-w-full text-muted-foreground">
                       {kept ?? <InboxDetailLabel item={item} />}
                     </span>
                   </>
@@ -192,31 +188,7 @@ export function InboxListItem({
             ) : title}
           </div>
           {(!settled || (Boolean(issueHref) && Boolean(openContextMenu))) && (
-            <div className={`flex shrink-0 items-center gap-1 ${compact ? "order-last [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0" : ""}`}>
-              {/* Pointer-only affordance: revealed on hover, and on keyboard
-                  focus anywhere in the row so it is reachable by Tab. Touch has
-                  neither, so it stays hidden on a pointer that cannot hover and
-                  the compact menu below carries the same action. */}
-              {!settled && (
-                <DeferredTooltip
-                  content={actionLabel}
-                  trigger={
-                    <button
-                      type="button"
-                      aria-label={actionLabel}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAction();
-                      }}
-                      className={`hidden rounded-xs p-0.5 text-muted-foreground outline-none ${
-                        compact ? "" : "transition-opacity duration-100 motion-reduce:transition-none "
-                      }hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100`}
-                    >
-                      <ActionIcon className="h-3.5 w-3.5" />
-                    </button>
-                  }
-                />
-              )}
+            <div className={`flex shrink-0 items-center gap-1 ${compact ? "order-last" : ""}`}>
               <InboxRowMenu item={item} view={view} {...menuOptions} />
             </div>
           )}
@@ -229,7 +201,7 @@ export function InboxListItem({
             nor push the time out (MUL-12021). */}
         <div className={compact ? "contents" : "mt-0.5 flex items-center gap-1.5"}>
           {(!compact || kept) && (
-            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : "min-w-8 flex-1 shrink-[9999] basis-20"}`}>
+            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : `min-w-8 flex-1 basis-20 ${openQuestions > 0 ? "shrink-[99999999]" : "shrink-[9999]"}`}`}>
               {kept ? (
                 <span data-slot="inbox-kept-label" title={kept}>
                   {kept}
@@ -238,6 +210,13 @@ export function InboxListItem({
                 <InboxDetailLabel item={item} />
               )}
             </p>
+          )}
+          {openQuestions > 0 && (
+            <OpenQuestionsMark
+              label={t(($) => $.list.open_questions, { count: openQuestions })}
+              count={openQuestions}
+              compact={compact}
+            />
           )}
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"
               is worth showing while triaging; the card behind it adds only
@@ -272,14 +251,49 @@ export function InboxListItem({
           )}
           <InboxRowTime
             createdAt={item.created_at}
-            className={
-              compact && !settled
-                ? "min-w-5 [@media(hover:hover)]:group-hover:invisible [@media(hover:hover)]:group-focus-within:invisible"
-                : undefined
-            }
+            className={compact ? "min-w-5" : undefined}
           />
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * A compact row has no room for the words: it keeps the icon and the number. In
+ * a standard row the mark gives up width after the detail text and before
+ * "Working". Each weight is thousands of times the next, because losing a
+ * fraction of a pixel already draws an "…".
+ */
+function OpenQuestionsMark({ label, count, compact }: { label: string; count: number; compact: boolean }) {
+  const icon = <MessageCircleQuestion aria-hidden="true" className="size-3 shrink-0" />;
+  if (compact) {
+    return (
+      <DeferredTooltip
+        content={label}
+        trigger={
+          <span
+            role="img"
+            aria-label={label}
+            data-slot="inbox-open-questions"
+            className="inline-flex shrink-0 items-center gap-0.5 text-micro tabular-nums text-muted-foreground"
+          >
+            {icon}
+            {count}
+          </span>
+        }
+      />
+    );
+  }
+  return (
+    <span
+      data-slot="inbox-open-questions"
+      className="inline-flex min-w-0 shrink-[9999] items-center gap-1 text-micro tabular-nums text-muted-foreground"
+    >
+      {icon}
+      <TruncatedTooltip content={label}>
+        <span className="truncate">{label}</span>
+      </TruncatedTooltip>
+    </span>
   );
 }

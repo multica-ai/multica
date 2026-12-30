@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -84,6 +85,13 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		h.TaskService.NotifySubIssueInputSettled(ctx, obligation.IssueID)
 		return nil
 	}
+	refuse := func() error {
+		if err := settle(); err != nil {
+			return err
+		}
+		h.revealMissedSteer(ctx, obligation)
+		return nil
+	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 		ID: obligation.CommentID, WorkspaceID: obligation.WorkspaceID,
 	})
@@ -94,7 +102,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if !commentDeliveryInputMatches(obligation, comment) {
-		return settle()
+		return refuse()
 	}
 	issue, err := h.Queries.GetIssue(ctx, obligation.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -116,7 +124,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if agent.ArchivedAt.Valid {
-		return settle()
+		return refuse()
 	}
 	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
@@ -142,7 +150,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return err
 	}
 	if !commentDeliveryInputMatches(obligation, comment) {
-		return settle()
+		return refuse()
 	}
 	var parent *db.Comment
 	if comment.ParentID.Valid {
@@ -184,7 +192,20 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		h.dispatchClaimedCommentDelivery(ctx, obligation, issue, fallback[0])
 		return nil
 	}
-	return settle()
+	return refuse()
+}
+
+// revealMissedSteer announces the receipt that listCommentSupplements hid
+// while a missed steer was accepted input. The hand-off was refused, so the
+// member has to see the failure and may send the comment again.
+func (h *Handler) revealMissedSteer(ctx context.Context, obligation db.CommentDeliveryObligation) {
+	if obligation.ActorType != "member" {
+		return
+	}
+	id := uuidToString(obligation.CommentID)
+	if len(h.listCommentSupplements(ctx, obligation.WorkspaceID, []pgtype.UUID{obligation.CommentID})[id]) > 0 {
+		h.publishCommentSupplementUpdate(ctx, obligation.WorkspaceID, obligation.CommentID)
+	}
 }
 
 // Capture errors even when an existing routing/permission helper returns only
@@ -335,5 +356,6 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 	}); err != nil {
 		return DispatchBlocked, ReasonInternalError
 	}
+	h.revealMissedSteer(ctx, obligation)
 	return status, reason
 }

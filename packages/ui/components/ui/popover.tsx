@@ -10,7 +10,11 @@ import {
   useContextMenuOwnerRef,
 } from "@multica/ui/hooks/use-context-menu-owner"
 
-function Popover({ onOpenChange, ...props }: PopoverPrimitive.Root.Props) {
+// Lets triggers elsewhere in the tree open one popover.
+const createPopoverHandle = PopoverPrimitive.createHandle
+type PopoverHandle<Payload> = PopoverPrimitive.Handle<Payload>
+
+function Popover<Payload>({ onOpenChange, ...props }: PopoverPrimitive.Root.Props<Payload>) {
   const owner = useContextMenuOwner(onOpenChange)
   return (
     <ContextMenuOwnerProvider value={owner.register}>
@@ -23,7 +27,7 @@ function Popover({ onOpenChange, ...props }: PopoverPrimitive.Root.Props) {
   )
 }
 
-function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
+function PopoverTrigger<Payload>({ ...props }: PopoverPrimitive.Trigger.Props<Payload>) {
   return (
     <PopoverPrimitive.Trigger
       data-slot="popover-trigger"
@@ -115,10 +119,12 @@ function PopoverDescription({
 }
 
 export {
+  createPopoverHandle,
   Popover,
   PopoverContent,
   PopoverDescription,
   PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
+  type PopoverHandle,
 }

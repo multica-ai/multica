@@ -75,6 +75,7 @@
     "project_owner_joined": "Owner joined project",
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
+    "storage_quota_exceeded": "Attachment storage limit reached",
     "set_status": "Set status to",
     "set_priority": "Set priority to",
     "assigned_to": "Assigned to {{name}}",
@@ -86,11 +87,14 @@
     "failed_with_detail": "Failed: {{detail}}",
     "run_limit_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_limit_blocked": "Agents can't run app tools until the allowance resets",
+    "storage_limit_blocked": "New files can't be uploaded until there's enough space",
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
     "question_follow_up": "Follow up",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
+    "run_verification_required": "Two-step verification needed",
+    "run_verification_expired": "Run cancelled: not verified in time",
     "app_action_result": "App action result",
     "issue_snoozed": "Snooze reminder"
   },
@@ -98,6 +102,7 @@
     "autopilot_title_limit": "Autopilot \"{{title}}\" was not started because this workspace has reached its limit of {{limit}} runs for the current period. The allowance resets {{resetAt}}; a workspace owner or admin can also upgrade or buy more runs.",
     "autopilot_limit": "This workspace has reached its limit of {{limit}} autopilot runs for the current period. This execution was not started. The allowance resets {{resetAt}}; a workspace owner or admin can also upgrade or buy more runs.",
     "app_tool_calls_limit": "This workspace has used all {{limit}} of its app calls. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
+    "storage_limit": "This workspace has used {{used}} of its {{limit}} of attachment storage. New files that don't fit can't be uploaded until you free up space, upgrade or add seats. Existing attachments aren't affected.",
     "project_owner_joined": "{{name}} is a workspace owner and added themselves to this private project. They can now see its issues, comments, and attachments."
   }
 }

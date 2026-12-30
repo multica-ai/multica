@@ -28,22 +28,27 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 		return
 	}
 	taskIDs := make([]pgtype.UUID, 0, len(tasks))
+	var runningIDs []pgtype.UUID
 	for i := range tasks {
 		if tasks[i].IssueID.Valid || tasks[i].ChatSessionID.Valid {
 			taskIDs = append(taskIDs, tasks[i].ID)
+			if tasks[i].Status == "running" {
+				runningIDs = append(runningIDs, tasks[i].ID)
+			}
 		}
 	}
 	if len(taskIDs) == 0 {
 		return
 	}
-	// Run-history refetches carry this lookup, so it reads the replica when one
-	// is configured. A lagging replica can omit a just-started run's capability
-	// or its newest steering comments; can_supplement is then false until the
-	// next refetch. Steering writes re-check the run and its capability on
-	// primary, so a stale true cannot add a message to a run that cannot take it.
-	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementMetadataRow, error) {
-			return q.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
+	// Run-history refetches carry these lookups, so they read the replica when
+	// one is configured. A lagging replica can omit a just-started run's
+	// capability or its newest steering comments; can_supplement is then false
+	// until the next refetch. Steering writes re-check the run and its capability
+	// on primary, so a stale true cannot add a message to a run that cannot take
+	// it.
+	commentRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCommentIDsRow, error) {
+			return q.ListTaskSupplementCommentIDs(ctx, db.ListTaskSupplementCommentIDsParams{
 				WorkspaceID: workspaceID,
 				TaskIds:     taskIDs,
 			})
@@ -51,9 +56,31 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	if err != nil {
 		return // metadata is optional and must fail closed
 	}
-	byTask := make(map[string]db.ListTaskSupplementMetadataRow, len(rows))
-	for _, row := range rows {
-		byTask[uuidToString(row.TaskID)] = row
+	commentIDs := make(map[pgtype.UUID][]pgtype.UUID, len(commentRows))
+	for _, row := range commentRows {
+		commentIDs[row.TaskID] = row.CommentIds
+	}
+	for i, task := range tasks {
+		resp[i].SupplementCommentIDs = uuidsToStrings(commentIDs[task.ID])
+	}
+
+	// A finished run cannot take a message, so its capability is not looked up.
+	if len(runningIDs) == 0 {
+		return
+	}
+	capabilityRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCapabilitiesRow, error) {
+			return q.ListTaskSupplementCapabilities(ctx, db.ListTaskSupplementCapabilitiesParams{
+				WorkspaceID:    workspaceID,
+				RunningTaskIds: runningIDs,
+			})
+		})
+	if err != nil {
+		return
+	}
+	capabilities := make(map[pgtype.UUID]string, len(capabilityRows))
+	for _, row := range capabilityRows {
+		capabilities[row.TaskID] = row.Capability
 	}
 
 	userID := requestUserID(r)
@@ -66,13 +93,12 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	}
 	permission := make(map[string]bool)
 	for i, task := range tasks {
-		row, ok := byTask[uuidToString(task.ID)]
+		capability, ok := capabilities[task.ID]
 		if !ok {
 			continue
 		}
-		resp[i].SupplementCapability = row.Capability
-		resp[i].SupplementCommentIDs = uuidsToStrings(row.CommentIds)
-		if task.Status != "running" || row.Capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
+		resp[i].SupplementCapability = capability
+		if capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
 			continue
 		}
 		agentID := uuidToString(task.AgentID)
@@ -102,11 +128,25 @@ type taskSupplementReceiptResponse struct {
 	DeliveredAt   *string `json:"supplement_delivered_at,omitempty"`
 }
 
+// supplementFailureReason maps turn_missed, which only the server and daemon
+// use, to what clients know: still in flight while the run is active, then the
+// ordinary turn_ended failure with its manual resend.
+func supplementFailureReason(status string, reason pgtype.Text) *string {
+	if reason.String != protocol.TaskSupplementFailureTurnMissed {
+		return textToPtr(reason)
+	}
+	if status != "failed" {
+		return nil
+	}
+	ended := protocol.TaskSupplementFailureTurnEnded
+	return &ended
+}
+
 func supplementReceipt(s db.TaskSupplement) taskSupplementReceiptResponse {
 	return taskSupplementReceiptResponse{
 		TaskID:        uuidToString(s.TaskID),
 		Status:        s.Status,
-		FailureReason: textToPtr(s.FailureReason),
+		FailureReason: supplementFailureReason(s.Status, s.FailureReason),
 		DeliveredAt:   timestampToPtr(s.DeliveredAt),
 	}
 }
@@ -140,7 +180,7 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 			TaskID:        uuidToString(row.TaskID),
 			AgentID:       uuidToString(row.AgentID),
 			Status:        row.Status,
-			FailureReason: textToPtr(row.FailureReason),
+			FailureReason: supplementFailureReason(row.Status, row.FailureReason),
 			DeliveredAt:   timestampToPtr(row.DeliveredAt),
 		})
 	}
@@ -231,6 +271,16 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		// Some trigger routes (a worker's reply reaching its assigned leader)
 		// do not pass the invoke gate, so an agent author is re-checked here.
 		if actorType == "agent" && !h.agentMaySteer(ctx, trigger.Agent, actorID, originatorUserID, uuidToString(issue.WorkspaceID)) {
+			kept = append(kept, trigger)
+			continue
+		}
+		// On a machine that asks for two-step verification only the author's
+		// own verified session adds to a running turn; the rest waits as a run.
+		var author pgtype.UUID
+		if actorType == "member" {
+			author = comment.AuthorID
+		}
+		if !h.TaskService.MayReachTask(ctx, author, taskID) {
 			kept = append(kept, trigger)
 			continue
 		}
@@ -371,6 +421,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to check additional-message support")
 		return
 	}
+	if !h.requireMachineGrant(w, r, task.RuntimeID) {
+		return
+	}
 
 	// The steering message is an ordinary comment: it is scanned like one
 	// before it is stored, broadcast, or handed to the running turn.
@@ -432,7 +485,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
+	h.archiveActorInboxOnAgentComment(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -654,7 +707,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
 			WorkspaceID: workspaceID,
 		})
-		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return
@@ -858,7 +911,8 @@ func stableTaskSupplementFailureReason(reason string) string {
 	reason = strings.TrimSpace(sanitizeNullBytes(reason))
 	switch reason {
 	case protocol.TaskSupplementFailureTurnNotStarted, protocol.TaskSupplementFailureTimeout,
-		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureProviderRejected:
+		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureTurnMissed,
+		protocol.TaskSupplementFailureProviderRejected:
 		return reason
 	default:
 		// Provider and Go errors are private daemon diagnostics. Never persist or

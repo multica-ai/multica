@@ -11,11 +11,21 @@ import type { Agent, AgentRuntime, IssueWorkflow } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 
+const workspaceFlags = vi.hoisted(() => ({ current: { multica_v1: true } as Record<string, boolean> }));
+
 const mocks = vi.hoisted(() => ({
   listAgents: vi.fn((): Promise<Agent[]> => new Promise(() => {})),
   createProject: vi.fn().mockResolvedValue({ id: "p-new" }),
   push: vi.fn(),
   replace: vi.fn(),
+  dialogOpenChange: {
+    current: undefined as
+      | ((
+          open: boolean,
+          details: { reason: string; event: MouseEvent; cancel: () => void },
+        ) => void)
+      | undefined,
+  },
 }));
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -47,7 +57,7 @@ vi.mock("@multica/core/paths", () => ({
     name: "Test Workspace",
     slug: "test-workspace",
     repos: [],
-    feature_flags: { multica_v1: true },
+    feature_flags: workspaceFlags.current,
   }),
   useWorkspacePaths: () => ({
     projectDetail: (id: string) => `/test-workspace/projects/${id}`,
@@ -139,7 +149,16 @@ vi.mock("../projects/components/project-due-date-picker", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Dialog: ({
+    children,
+    onOpenChange,
+  }: {
+    children: React.ReactNode;
+    onOpenChange: typeof mocks.dialogOpenChange.current;
+  }) => {
+    mocks.dialogOpenChange.current = onOpenChange;
+    return <div>{children}</div>;
+  },
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -421,6 +440,25 @@ beforeEach(() => {
 });
 
 describe("CreateProjectModal workbench flow", () => {
+  it("stays open when the second click of a double-click lands on the backdrop", () => {
+    const onClose = vi.fn();
+    renderModal({ onClose });
+    const press = (detail: number) => {
+      const cancel = vi.fn();
+      mocks.dialogOpenChange.current?.(false, {
+        reason: "outside-press",
+        event: new MouseEvent("click", { detail }),
+        cancel,
+      });
+      return cancel;
+    };
+
+    expect(press(2)).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(press(1)).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("exposes Workflow in the More options menu and submits the chosen workflow_id", async () => {
     const user = userEvent.setup();
     renderModal();
@@ -760,5 +798,25 @@ describe("CreateProjectModal workbench flow", () => {
     await user.click(screen.getByTestId("create-project-submit"));
     expect(mocks.createProject.mock.calls[0]![0].lead_agent_id).toBeUndefined();
     expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/p-new");
+  });
+
+  it("shows the Lead Agent picker when only new_project is enabled (multica_v1 off) and hides it when both are off", async () => {
+    const user = userEvent.setup();
+    workspaceFlags.current = { new_project: true, multica_v1: false };
+    try {
+      useProjectDraftStore.getState().setDraft({ title: "Standalone Project" });
+      const view = renderModal({ agents: [AGENT_1] });
+      await user.click(screen.getByTestId("create-project-lead-agent-row"));
+      await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
+      await user.click(screen.getByTestId("create-project-submit"));
+      expect(mocks.createProject.mock.calls[0]![0].lead_agent_id).toBe(AGENT_1.id);
+      view.unmount();
+
+      workspaceFlags.current = { new_project: false, multica_v1: false };
+      renderModal({ agents: [AGENT_1] });
+      expect(screen.queryByTestId("create-project-lead-agent-row")).toBeNull();
+    } finally {
+      workspaceFlags.current = { multica_v1: true };
+    }
   });
 });

@@ -133,6 +133,7 @@ import {
   partitionV1InboxItems,
   placeV1InboxItem,
   presentV1InboxItem,
+  v1OpenQuestionMarks,
 } from "./v1-inbox-sections";
 import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
@@ -154,6 +155,7 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
@@ -434,6 +436,10 @@ export function InboxPage() {
   const v1LiveSplit = useMemo(
     () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
     [v1Enabled, tab, visibleItems, v1Placement],
+  );
+  const v1OpenQuestions = useMemo(
+    () => (v1LiveSplit ? v1OpenQuestionMarks(v1LiveSplit.updates, v1Placement) : undefined),
+    [v1LiveSplit, v1Placement],
   );
   // The Waiting tab has no filters, and its count shows on every tab, so it is
   // read from the whole Inbox rather than from the rows the filters leave.
@@ -1591,9 +1597,9 @@ export function InboxPage() {
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           keptRow={pageKeptRow}
+          openQuestions={v1OpenQuestions}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
-          onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
           isGuest={isGuest}
@@ -1627,7 +1633,6 @@ export function InboxPage() {
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}
           onSelect={handleSelect}
-          onAction={isArchivedView ? handleUnarchive : handleArchive}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)
@@ -1859,6 +1864,8 @@ export function InboxPage() {
         <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
+      ) : detailItem.type === "storage_quota_exceeded" ? (
+        <StorageQuotaNotice item={detailItem} />
       ) : detailItem.type === "quick_create_failed" ? (
         <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (

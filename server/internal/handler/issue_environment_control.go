@@ -208,6 +208,9 @@ func (h *Handler) environmentRuntime(w http.ResponseWriter, r *http.Request, iss
 		writeError(w, http.StatusConflict, "the machine is offline")
 		return db.AgentRuntime{}, false
 	}
+	if control && !h.requireMachineGrant(w, r, rt.ID) {
+		return db.AgentRuntime{}, false
+	}
 	return rt, true
 }
 

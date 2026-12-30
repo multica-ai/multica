@@ -169,7 +169,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Accordion>
 <Accordion title="不会静默丢东西" id="nothing-is-silently-lost">
 
-在 worktree 运行期间，受跟踪的运行时指令文件（如 `CLAUDE.md` 或 `AGENTS.md`）会在任务独立的索引中标记为 `skip-worktree`，防止注入的简报进入智能体的提交，不影响你的 checkout。对该文件的正常修改会保持未提交状态，直到清理阶段恢复跟踪，再按下面的规则交付。未跟踪的运行时文件和技能目录仍需从智能体的提交中排除。
+在 worktree 运行期间，受跟踪的运行时指令文件（如 `CLAUDE.md` 或 `AGENTS.md`）会在任务独立的索引中标记为 `skip-worktree`，防止注入的简报进入智能体的提交，不影响你的 checkout。对该文件的正常修改会保持未提交状态，直到清理阶段恢复跟踪，再按下面的规则交付。Multica 新增的、仓库没有跟踪的文件（如新建的 `CLAUDE.md` 或 `AGENTS.md`、技能、`.multica/` 下的上下文文件）会被智能体运行的 git 命令忽略，同样不会进入它的提交。智能体自己在这些目录下新建的文件仍可正常提交。如果智能体在 Multica 新建的指令文件里写入自己的内容，这些内容也按下面的规则交付。`.gitignore` 中的否定规则（如 `!CLAUDE.md`）会使忽略失效。
 
 智能体留下的未提交改动不会随 worktree 一起删除，运行中途失败时同样如此。它们去哪里，取决于智能体这次运行有没有自己提交：
 
@@ -177,6 +177,8 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 - **智能体自己提交过：** 只交付它的提交。没提交的部分（生成的产物、临时文件、没提交的修改）存到隐藏 ref `refs/multica/leftovers/<branch>/<task>` 下，不进分支。每次运行开始时都会把这条规则告诉智能体，所以自己提交的智能体决定交付哪些内容。
 
 例外：一开始要先和你的本地改动完成 merge 的运行（见[冲突处理](#conflicts-are-resolved-by-the-agent)）会提交它留下的全部内容，因为这些未提交的改动里有你的修改。
+
+Multica 会按 worktree 记录的提交检出本地可用的 Git 子模块。要把你在子模块里的改动带入运行，请先在子模块中提交。如果是嵌套子模块，还要在每一级中间子模块里提交更新后的子模块引用。交付时，Multica 将智能体的子模块提交保存到本地子模块仓库，并在外层仓库记录对应的提交 ID。要把分支共享到远端，请先发布外层仓库引用的子模块提交。
 
 想看某次运行存下了什么，用 `git for-each-ref refs/multica/leftovers` 列出这些 ref，再用 `git show --stat <ref>` 查看。`git restore --source=<ref> -- <path>` 可以把某个文件取回到你的工作目录。
 
@@ -190,7 +192,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Accordion>
 <Accordion title="留在你仓库里的分支和隐藏 ref" id="what-stays-in-your-repo">
 
-运行结束时，守护进程通常会移除 worktree。同一智能体在同一本地目录继续这段对话时，守护进程可以在原路径重建 worktree，让 CLI 续接会话。为恢复工作而保留的 worktree 不会被覆盖。
+运行结束时，守护进程通常会移除 worktree。如果用 `multica env start` 启动的[环境](/environments)还在其中运行，worktree 会保留到该环境结束；分支会立即释放，后续运行在各自的 worktree 里继续同一条分支。同一智能体在同一本地目录继续这段对话时，守护进程可以在原路径重建 worktree，让 CLI 续接会话。为恢复工作而保留的 worktree 不会被覆盖。
 
 留在你仓库里的有：分支；每条分支对应的一个隐藏 ref（在 `refs/multica/local-state/` 下），记录这条分支归谁所有、以及上次续接时你目录里的内容；以及智能体自己提交后又留下未提交改动的每次运行，各对应一个隐藏 ref（在 `refs/multica/leftovers/` 下）。
 

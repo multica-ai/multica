@@ -812,6 +812,7 @@ func TestRedeemDingTalkBindingTokenPublishesAccountBindingUpdateAfterCommit(t *t
 		parseUUID(testWorkspaceID),
 		parseUUID(installationID),
 		"staff-binding-event",
+		"Test Staff",
 	)
 	if err != nil {
 		t.Fatalf("mint DingTalk binding token: %v", err)

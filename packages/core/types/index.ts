@@ -57,6 +57,7 @@ export type {
   AgentActivityBucket,
   AgentRunCount,
   WorkspaceWorkingAgent,
+  AgentName,
   WorkspaceWorkingAgentType,
   WorkspaceWorkingAgentMineRelation,
   TaskFailureReason,
@@ -160,6 +161,7 @@ export type {
   PasskeyRegistration,
   PasskeySignInAnswer,
 } from "./two-factor";
+export type { HeldRun, RunVerification, RunVerificationMachine } from "./run-verification";
 export type {
   PluginInstallation,
   PluginConfigField,
@@ -318,6 +320,8 @@ export type {
 export type {
   VCSProvider,
   VCSConnection,
+  VCSRepository,
+  ListVCSRepositoriesResponse,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
@@ -395,6 +399,12 @@ export type {
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
 } from "./telegram";
+export type {
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  MyChannelBinding,
+  ListMyChannelBindingsResponse,
+} from "./channel-binding";
 export type {
   Autopilot,
   AutopilotSchedule,

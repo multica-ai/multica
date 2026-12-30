@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useStore } from "zustand";
 import { toast } from "sonner";
 import {
@@ -135,6 +135,7 @@ export function IssueViewHeader({
   hideCreate = false,
   actionsHost,
   afterTitle,
+  beforeCreate,
   trailing,
 }: {
   controller: IssueSurfaceController;
@@ -149,6 +150,8 @@ export function IssueViewHeader({
   actionsHost?: HTMLElement | null;
   /** Page-level navigation right after the title, e.g. the project's tabs. */
   afterTitle?: ReactNode;
+  /** View-level triggers right before New issue, e.g. the project Overview drawer button. */
+  beforeCreate?: ReactNode;
   /** Layout toggles at the far end, e.g. the project's properties panel. */
   trailing?: ReactNode;
 }) {
@@ -590,6 +593,7 @@ export function IssueViewHeader({
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
           />}
+          {beforeCreate}
           {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton
               label={t(($) => $.views.new_issue)}
@@ -624,7 +628,7 @@ export function IssueViewHeader({
               opacity: 1,
               height: "auto",
               transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-              transitionEnd: { overflow: "visible" },
+              ...UI_CLIP_UNTIL_SETTLED,
             }}
             exit={
               reduceMotion

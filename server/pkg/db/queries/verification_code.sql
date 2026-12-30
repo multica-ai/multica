@@ -47,12 +47,55 @@ SET used = TRUE
 WHERE id = $1
   AND used = FALSE;
 
--- name: GetLatestCodeByEmail :one
-SELECT * FROM verification_code
+-- name: ClaimVerificationCodeSend :execrows
+-- Claims the right to email one code to an address for one purpose. 0 rows
+-- means the next code is not due yet. Either way the row stays locked until the
+-- caller's transaction ends.
+--
+-- daily_limit codes go out min_interval_seconds apart within 24 hours of the
+-- first one. After that they are slow_interval_seconds apart until the 24 hours
+-- are over.
+INSERT INTO verification_code_send AS s (email, purpose, window_started_at, sent_count, next_send_at)
+VALUES (
+    @email, @purpose, now(), 1,
+    now() + make_interval(secs => sqlc.arg(min_interval_seconds)::double precision)
+)
+ON CONFLICT (email, purpose) DO UPDATE SET
+    window_started_at = CASE
+        WHEN s.window_started_at <= now() - interval '24 hours' THEN now()
+        ELSE s.window_started_at
+    END,
+    sent_count = CASE
+        WHEN s.window_started_at <= now() - interval '24 hours' THEN 1
+        ELSE s.sent_count + 1
+    END,
+    next_send_at = now() + make_interval(secs => CASE
+        WHEN s.window_started_at > now() - interval '24 hours'
+            AND s.sent_count + 1 >= sqlc.arg(daily_limit)::integer
+            THEN sqlc.arg(slow_interval_seconds)::double precision
+        ELSE sqlc.arg(min_interval_seconds)::double precision
+    END)
+WHERE s.next_send_at <= now();
+
+-- name: GetVerificationCodeSend :one
+SELECT * FROM verification_code_send
 WHERE email = @email
-  AND purpose = @purpose
-ORDER BY created_at DESC
-LIMIT 1;
+  AND purpose = @purpose;
+
+-- name: DeleteVerificationCodeSend :exec
+DELETE FROM verification_code_send
+WHERE email = @email
+  AND purpose = @purpose;
+
+-- name: DeleteVerificationCodeSendsByEmail :exec
+-- Every purpose: used when the account behind the email is deleted.
+DELETE FROM verification_code_send
+WHERE email = $1;
+
+-- name: DeleteStaleVerificationCodeSends :exec
+DELETE FROM verification_code_send
+WHERE window_started_at <= now() - interval '24 hours'
+  AND next_send_at <= now();
 
 -- name: DeleteVerificationCodesByEmail :exec
 -- Every purpose: used when the account behind the email is deleted.

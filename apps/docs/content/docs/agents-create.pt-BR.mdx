@@ -124,7 +124,7 @@ Na página de detalhes do agente, você pode continuar ajustando:
 | **MCP** | Configura servidores MCP para ferramentas de código com IA que oferecem suporte: adicione um exclusivo para este agente ou escolha entre os servidores MCP compartilhados do espaço de trabalho. |
 | **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom (apenas em instalações auto-hospedadas) ou Telegram. |
 
-O daemon que hospeda o runtime também tem um limite global de concorrência (padrão 20); a concorrência efetiva é o menor dos dois valores.
+O runtime também pode definir um limite próprio de concorrência para todos os agentes vinculados a ele (sem limite por padrão), e o daemon que o hospeda tem um limite global (padrão 20); a concorrência efetiva é limitada por todos os limites ativos.
 
 Editar a configuração não altera execuções já em andamento. Execuções posteriores usam a configuração do agente salva no momento em que o runtime as assume.
 
@@ -162,7 +162,7 @@ A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
 | **Da biblioteca do espaço de trabalho** | Servidores compartilhados do espaço de trabalho atribuídos a este agente; veja a próxima seção. |
 | **Herdados do runtime** | Configuração do próprio usuário na ferramenta de código com IA na máquina do runtime, somente leitura. Só pode ser lida enquanto um runtime local está online. |
 
-Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução falha antes de começar; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
+Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução usa esse servidor; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 

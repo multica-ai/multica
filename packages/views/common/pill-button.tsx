@@ -24,7 +24,7 @@ import { cn } from "@multica/ui/lib/utils";
 // `--avatar-slot-size` (read by the base avatar), label chips by dropping
 // their vertical padding.
 const PILL_CHROME =
-  "inline-flex h-[var(--button-height-xs)] items-center rounded-md border text-caption min-w-0 max-w-56 overflow-hidden transition-colors " +
+  "inline-flex h-[var(--button-height-xs)] items-center rounded-md border text-caption whitespace-nowrap min-w-0 max-w-56 overflow-hidden transition-colors " +
   "[--avatar-slot-size:1rem] [&_[data-slot=label-chip]]:py-0";
 
 export function PillButton({

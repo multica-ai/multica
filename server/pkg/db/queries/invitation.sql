@@ -44,6 +44,13 @@ WHERE id = $1 AND status = 'pending'
 RETURNING *;
 
 -- name: RevokeInvitation :execrows
+UPDATE workspace_invitation
+SET status = 'revoked', updated_at = now()
+WHERE id = $1 AND status = 'pending';
+
+-- name: DeletePendingInvitation :execrows
+-- Hard-deletes a pending invitation during account deletion so a deleted
+-- account's email address and closing-workspace invitations are not retained.
 DELETE FROM workspace_invitation
 WHERE id = $1 AND status = 'pending';
 

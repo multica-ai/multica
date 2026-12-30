@@ -30,6 +30,7 @@ vi.mock("electron-updater", () => {
   const autoUpdater = {
     autoDownload: false,
     autoInstallOnAppQuit: false,
+    autoRunAppAfterInstall: true,
     get channel() { return channel; },
     set channel(value: string | undefined) {
       channel = value;
@@ -716,6 +717,7 @@ describe("Windows update installation", () => {
       ctx.ipcHandlers.set(channel, handler);
     });
     autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoRunAppAfterInstall = true;
   });
 
   afterEach(() => {
@@ -733,6 +735,7 @@ describe("Windows update installation", () => {
     }
     expect(ctx.quitAndInstall).toHaveBeenCalledTimes(2);
     expect(ctx.appHandlers.get("before-quit")).toBeUndefined();
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
   });
 
   it.each(["ready", "timeout", "error"])("installs after preparation returns %s", async (result) => {
@@ -766,7 +769,7 @@ describe("Windows update installation", () => {
     gate.prepare.mockResolvedValueOnce({ kind: "busy", activeTasks: 1 });
     let confirm!: (choice: boolean) => void;
     gate.confirmInstallWhileBusy.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));
-    setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
+    const updater = setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
     emitUpdater("update-downloaded", { version: "0.7.1" });
     const manual = invokeIpc("updater:install");
     await vi.advanceTimersByTimeAsync(0);
@@ -774,7 +777,8 @@ describe("Windows update installation", () => {
     confirm(false);
     await manual;
     expect(gate.prepare).toHaveBeenCalledTimes(1);
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    // The install was just declined, so the quit it unblocks must not run it.
+    expect(updater.quitUpdate()).toBeUndefined();
     expect(ctx.appQuit).toHaveBeenCalledTimes(1);
     expect(ctx.quitAndInstall).not.toHaveBeenCalled();
   });
@@ -788,9 +792,15 @@ describe("Windows update installation", () => {
     expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
     updater.quitAfterConfirmation(install);
     expect(gate.prepare).not.toHaveBeenCalled();
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(install);
     expect(ctx.appQuit).toHaveBeenCalledTimes(1);
-    expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+    // Never the hidden installer: it closes a reopened app without a word.
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    if (install) {
+      expect(ctx.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false);
+      expect(autoUpdater.autoRunAppAfterInstall).toBe(false);
+    } else {
+      expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+    }
   });
 
   it.each([false, true])("recovers a failed install unless the app has reached will-quit (%s)", async (quitting) => {

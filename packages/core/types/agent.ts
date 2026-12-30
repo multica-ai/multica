@@ -219,6 +219,8 @@ export type TaskFailureReason =
   | "runtime_offline"
   | "runtime_access_revoked"
   | "project_access_revoked"
+  | "verification_expired"
+  | "verification_unattributed"
   | "runtime_reconnect_timeout"
   | "runtime_recovery"
   | "manual";
@@ -353,6 +355,8 @@ export interface AgentTask {
     | "completed"
     | "failed"
     | "cancelled";
+  /** Whose two-step verification a `deferred` run waits for; absent when it waits for none. */
+  needs_verification_from?: string;
   priority: number;
   dispatched_at: string | null;
   started_at: string | null;
@@ -600,6 +604,12 @@ export interface MikaBootstrapResponse extends Agent {
    *  same call rather than creating one client-side. */
   onboarding_session?: ChatSession;
 }
+
+/**
+ * An agent the caller may not open but meets in content they can read
+ * (`GET /api/agent-names`): what it takes to show who it is, and no more.
+ */
+export type AgentName = Pick<Agent, "id" | "name" | "avatar_url">;
 
 /**
  * An agent as the agent list returns it: everything that names, places or
