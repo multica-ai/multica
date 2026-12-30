@@ -304,7 +304,7 @@ describe("RailWorkspaces", () => {
   it("shows platform administration only for platform admins and respects account workspace policy", async () => {
     state.platformAdmin = true;
     state.accountCreationAllowed = false;
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     const menu = await openMenu();
     expect(within(menu).getByRole("menuitem", { name: "Platform administration" })).toHaveAttribute("href", "/admin");
     expect(within(menu).queryByRole("menuitem", { name: "Create workspace" })).not.toBeInTheDocument();
