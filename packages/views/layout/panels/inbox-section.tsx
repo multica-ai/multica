@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, use, type ReactNode, type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,7 +81,6 @@ import {
 import { useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import { StatusIcon } from "../../issues/components";
 import { useStatusLabel } from "../../issues/utils/status-label";
-import { CompactInboxReturnContext } from "../compact-inbox-return";
 import {
   PANEL_ROW_CLASS,
   PanelLink,
@@ -1040,11 +1039,9 @@ const InboxRow = memo(function InboxRow({
   const status = item.issue_status;
   const title = inboxRowTitle(item, typeLabels);
   const requestLanding = useInboxSelectionStore((s) => s.requestLanding);
-  const rememberReturn = use(CompactInboxReturnContext);
   // Every click is a fresh intent to land on what the notification is about,
   // even on the issue already open, or one whose landing ran before.
   const land = () => {
-    rememberReturn?.(href);
     if (item.issue_id) requestLanding(item.issue_id);
   };
   // The card previews a notification you have not opened. A press opens it,
@@ -1420,8 +1417,7 @@ function SnoozedSectionRow({
 }) {
   const { t } = useT("inbox");
   const locale = useLocale();
-  const href = inboxTabHref(useWorkspacePaths(), "snoozed", entry.issue_id);
-  const rememberReturn = use(CompactInboxReturnContext);
+  const p = useWorkspacePaths();
   // The list carries the title and status; only an older server's leaves the row to fetch the issue.
   const { data: issue } = useQuery({ ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
@@ -1463,8 +1459,7 @@ function SnoozedSectionRow({
           )}
         </span>
         <AppLink
-          href={href}
-          onNavigateInPlace={() => rememberReturn?.(href)}
+          href={inboxTabHref(p, "snoozed", entry.issue_id)}
           newTabTitle={title}
           data-issue-id={entry.issue_id}
           draggable={false}
@@ -1570,8 +1565,7 @@ function ArchivedSectionRow({
   item: InboxItem;
   active: boolean;
 }) {
-  const href = inboxRowHref(useWorkspacePaths(), item, "archived");
-  const rememberReturn = use(CompactInboxReturnContext);
+  const p = useWorkspacePaths();
   const typeLabels = useTypeLabels();
   const timeAgo = useTimeAgo();
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(item.workspace_id);
@@ -1625,12 +1619,11 @@ function ArchivedSectionRow({
           </span>
         )}
         <AppLink
-          href={href}
+          href={inboxRowHref(p, item, "archived")}
           newTabTitle={title}
           data-issue-id={item.issue_id ?? undefined}
           draggable={false}
           onNavigateInPlace={() => {
-            rememberReturn?.(href);
             if (item.issue_id) requestLanding(item.issue_id);
           }}
           aria-current={active ? "page" : undefined}
