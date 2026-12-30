@@ -547,6 +547,19 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		}
 		return result, nil
 	}
+	// A transient 5xx from the machine-wide endpoint must not strand every
+	// runtime behind one failing batch. The per-runtime endpoint is the safe
+	// compatibility path for this case because each claim is independently
+	// authorized and committed. Keep the batch error as the fallback result when
+	// the legacy pass also fails so the next poll retains normal retry behavior.
+	if ctx.Err() == nil && isBatchClaimTransient(err) {
+		d.logger.Warn("batch claim returned server error; falling back to per-runtime claims", "error", err)
+		legacyTasks, legacyErr := d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
+		if legacyErr == nil {
+			return claimTasksResult{Tasks: legacyTasks}, nil
+		}
+		err = legacyErr
+	}
 	// Server has no batch route (404): freeze the old API contract by falling
 	// back to the legacy per-runtime claim loop, and remember it so we don't
 	// re-probe every cycle.

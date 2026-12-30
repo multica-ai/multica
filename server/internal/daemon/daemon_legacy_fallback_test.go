@@ -73,6 +73,38 @@ func TestClaimTasksWSFirst_LegacyFallbackWhenBatchRouteMissing(t *testing.T) {
 	}
 }
 
+func TestClaimTasksWSFirst_LegacyFallbackOnTransientBatchError(t *testing.T) {
+	var batchCalls, legacyCalls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/api/daemon/tasks/claim"):
+			batchCalls.Add(1)
+			http.Error(w, "failed to claim tasks", http.StatusBadGateway)
+		case strings.HasSuffix(path, "/runtimes/rt1/tasks/claim"):
+			legacyCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"task":{"id":"t1","runtime_id":"rt1","agent":{"name":"a"}}}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+
+	d := New(Config{ServerBaseURL: srv.URL, MaxConcurrentTasks: 1}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	tasks, _, err := d.ClaimTasksWSFirst(context.Background(), "daemon-x", []string{"rt1"}, 1)
+	if err != nil {
+		t.Fatalf("ClaimTasksWSFirst: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].RuntimeID != "rt1" {
+		t.Fatalf("legacy fallback returned %#v, want one task for rt1", tasks)
+	}
+	if batchCalls.Load() != 1 || legacyCalls.Load() != 1 {
+		t.Fatalf("batch calls = %d, legacy calls = %d, want one each", batchCalls.Load(), legacyCalls.Load())
+	}
+}
+
 // TestClaimTasksWSFirst_NoDoubleClaimOnDetach pins the Sol-Boy review fix: if
 // the WS connection detaches while a tasks.claim RPC is in flight (its frame
 // already sent), ClaimTasksWSFirst must NOT fall back to an HTTP claim in the
