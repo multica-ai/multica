@@ -798,3 +798,150 @@ func TestRunWorkspaceMemberInviteRejectsUnknownRole(t *testing.T) {
 		t.Fatal("expected error for unknown --role, got nil")
 	}
 }
+
+func newWorkspaceMemberInvitationsTestCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "invitations"}
+	cmd.Flags().String("server-url", "", "")
+	cmd.Flags().String("workspace-id", "", "")
+	cmd.Flags().String("profile", "", "")
+	cmd.Flags().String("output", "table", "")
+	return cmd
+}
+
+func TestRunWorkspaceMemberInvitationsTableAndJSON(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
+
+	var gotMethod, gotPath, gotHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotHeader = r.Method, r.URL.Path, r.Header.Get("X-Workspace-ID")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"id": "inv-1", "invitee_email": "alice@example.com", "role": "member",
+				"status": "pending", "inviter_name": "Owner One", "expires_at": "2026-12-31T00:00:00Z",
+			},
+			{
+				"id": "inv-2", "invitee_email": "bob@example.com", "role": "admin",
+				"status": "pending", "inviter_email": "admin@example.com", "expires_at": "2027-01-05T00:00:00Z",
+			},
+			{
+				"id": "inv-3", "invitee_email": "guest@example.com", "role": "guest",
+				"status": "pending", "inviter_id": "user-3", "expires_at": "2027-01-10T00:00:00Z",
+			},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	out, err := captureStdout(t, func() error {
+		return runWorkspaceMemberInvitations(newWorkspaceMemberInvitationsTestCmd(), nil)
+	})
+	if err != nil {
+		t.Fatalf("table output: %v", err)
+	}
+	if gotMethod != http.MethodGet || gotPath != "/api/workspaces/workspace-123/invitations" || gotHeader != "workspace-123" {
+		t.Fatalf("got %s %s (X-Workspace-ID=%q)", gotMethod, gotPath, gotHeader)
+	}
+	for _, want := range []string{"inv-1", "alice@example.com", "Owner One", "bob@example.com", "admin@example.com", "guest@example.com", "user-3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table output missing %q:\n%s", want, out)
+		}
+	}
+
+	cmdJSON := newWorkspaceMemberInvitationsTestCmd()
+	_ = cmdJSON.Flags().Set("output", "json")
+	outJSON, err := captureStdout(t, func() error {
+		return runWorkspaceMemberInvitations(cmdJSON, nil)
+	})
+	if err != nil {
+		t.Fatalf("json output: %v", err)
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(outJSON), &parsed); err != nil || len(parsed) != 3 {
+		t.Fatalf("unexpected json output (%v): %s", err, outJSON)
+	}
+}
+
+func TestRunWorkspaceMemberInvitationsEmpty(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	out, err := captureStdout(t, func() error {
+		return runWorkspaceMemberInvitations(newWorkspaceMemberInvitationsTestCmd(), nil)
+	})
+	if err != nil || strings.TrimSpace(out) != "no pending invitations" {
+		t.Fatalf("table empty = (%q, %v), want %q", strings.TrimSpace(out), err, "no pending invitations")
+	}
+
+	cmdJSON := newWorkspaceMemberInvitationsTestCmd()
+	_ = cmdJSON.Flags().Set("output", "json")
+	outJSON, err := captureStdout(t, func() error {
+		return runWorkspaceMemberInvitations(cmdJSON, nil)
+	})
+	if err != nil || strings.TrimSpace(outJSON) != "[]" {
+		t.Fatalf("json empty = (%q, %v), want []", strings.TrimSpace(outJSON), err)
+	}
+}
+
+func TestRunWorkspaceMemberInvitationsWorkspaceArgOverridesHeader(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "11111111-1111-1111-1111-111111111111")
+
+	const targetUUID = "22222222-2222-2222-2222-222222222222"
+	var gotPath, gotHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/workspaces" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": targetUUID, "name": "Target Team", "slug": "target-team"},
+			})
+			return
+		}
+		gotPath, gotHeader = r.URL.Path, r.Header.Get("X-Workspace-ID")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	for _, ref := range []string{targetUUID, "target-team"} {
+		gotPath, gotHeader = "", ""
+		cmd := newWorkspaceMemberInvitationsTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		if _, err := captureStdout(t, func() error {
+			return runWorkspaceMemberInvitations(cmd, []string{ref})
+		}); err != nil {
+			t.Fatalf("ref %q: %v", ref, err)
+		}
+		if gotPath != "/api/workspaces/"+targetUUID+"/invitations" || gotHeader != targetUUID {
+			t.Fatalf("ref %q: path=%q header=%q, want target %s", ref, gotPath, gotHeader, targetUUID)
+		}
+	}
+}
+
+func TestRunWorkspaceMemberInvitationsValidationErrors(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "")
+
+	if err := runWorkspaceMemberInvitations(newWorkspaceMemberInvitationsTestCmd(), nil); err == nil {
+		t.Fatal("expected error when no workspace ID is set")
+	}
+
+	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
+	cmd := newWorkspaceMemberInvitationsTestCmd()
+	_ = cmd.Flags().Set("output", "yaml")
+	if err := runWorkspaceMemberInvitations(cmd, nil); err == nil {
+		t.Fatal("expected error for invalid --output")
+	}
+}

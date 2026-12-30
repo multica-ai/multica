@@ -168,6 +168,8 @@
     "prop_thinking": "Razonamiento",
     "prop_speed": "Velocidad",
     "prop_concurrency": "Concurrencia",
+    "minimal_brief_label": "Instrucciones de ejecución mínimas",
+    "minimal_brief_desc": "En las ejecuciones de tareas, reduce las instrucciones de ejecución a una línea sobre la CLI de Multica, las instrucciones del agente y la lista de repositorios. Se omiten las pautas de flujo de trabajo de Multica.",
     "prop_owner": "Propietario",
     "prop_created": "Creado",
     "avatar_label": "Avatar",

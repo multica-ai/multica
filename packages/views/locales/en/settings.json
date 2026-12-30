@@ -1178,6 +1178,22 @@
       "toast_not_configured": "GitHub integration is not configured on this deployment",
       "toast_save_failed": "Failed to save Git identity"
     },
+    "linked_chats": {
+      "title": "Linked chat accounts",
+      "description": "Messages these accounts send to a bot run as you.",
+      "empty": "No chat accounts linked.",
+      "load_failed": "Couldn't load linked chat accounts.",
+      "retry": "Try again",
+      "linked_at": "Linked {{date}}",
+      "unlink": "Unlink",
+      "unlink_aria": "Unlink {{name}}",
+      "dialog_title": "Unlink this chat account?",
+      "dialog_description": "Messages from {{account}} will no longer run as you in {{workspace}}.",
+      "dialog_slack": "This covers every Slack bot in the workspace.",
+      "cancel": "Cancel",
+      "toast_unlinked": "Chat account unlinked",
+      "toast_failed": "Couldn't unlink the chat account"
+    },
     "email_label": "Email"
   },
   "notifications": {

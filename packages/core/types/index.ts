@@ -406,6 +406,12 @@ export type {
   RedeemShareCRMBindingTokenResponse,
 } from "./sharecrm";
 export type {
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  MyChannelBinding,
+  ListMyChannelBindingsResponse,
+} from "./channel-binding";
+export type {
   Autopilot,
   AutopilotSchedule,
   AutopilotStatus,

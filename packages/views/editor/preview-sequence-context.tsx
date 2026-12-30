@@ -16,13 +16,15 @@
  * cannot know what comes next. The provider hosts a single modal above every
  * attachment, so navigation state has exactly one owner.
  *
- * Two behaviours worth stating up front, both from the product brief:
+ * Three behaviours worth stating up front:
  *
  *   - The sequence is FROZEN when the modal opens. New comments and streaming
  *     agent output keep arriving while a preview is open; recomputing live
  *     would shift "3 / 7" under the reader mid-look.
  *   - Boundaries DISABLE, they don't wrap. First file: no previous. Last
  *     file: no next.
+ *   - A file that fails to load STAYS on screen and says so. The viewer never
+ *     moves on its own; paging is always the reader's call.
  *
  * Attachments outside the sequence (an in-flight upload in a composer, a file
  * in a surface with no provider) are not an error: `openAt` reports false and
@@ -46,7 +48,6 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { toast } from "sonner";
 import {
   collectAttachmentSequence,
   indexOfImageKey,
@@ -54,7 +55,6 @@ import {
   type ImageSequenceItem,
 } from "@multica/core/attachments/image-sequence";
 import type { Attachment } from "@multica/core/types";
-import { useT } from "../i18n";
 import {
   AttachmentPreviewModal,
   PreviewImagePrefetch,
@@ -120,12 +120,6 @@ interface PreviewSequenceApi {
 }
 
 export interface OpenAtOptions {
-  /**
-   * The reader asked for this exact file (a link that names it), so a load
-   * failure must not quietly show them a different one: stay on it and say
-   * it failed, instead of skipping to the next loadable image.
-   */
-  stayOnError?: boolean;
   /** Fresh metadata for a pasted link outside the page's own sequence. */
   linkedAttachment?: Attachment;
   editing?: boolean;
@@ -174,8 +168,6 @@ interface Session {
   /** Snapshot taken at open time — see the freeze note in the file header. */
   items: ImageSequenceItem[];
   index: number;
-  /** The file opened with `stayOnError`; a load failure keeps it on screen. */
-  pinnedKey?: string;
 }
 
 export function PreviewSequenceProvider({
@@ -257,7 +249,6 @@ export function PreviewSequenceProvider({
       linked: !!linked,
       items: snapshot,
       index,
-      pinnedKey: options?.stayOnError ? key : undefined,
     });
     onOpenedRef.current?.();
     return true;
@@ -295,7 +286,6 @@ function SessionViewer({
   covered?: boolean;
   openAt: PreviewSequenceApi["openAt"];
 }) {
-  const { t } = useT("editor");
   const open = !session.closing;
   const close = () => setSession({ ...session, closing: true });
   // Fullscreen keeps the page's original sequence. In a split pane only
@@ -313,71 +303,15 @@ function SessionViewer({
     return true;
   }, [files, dock, openAt, setSession]);
 
-  // Images that failed to load this session. Kept out of navigation so a
-  // deleted image can't trap the reader on a broken frame, and so the
-  // auto-skip below can't bounce between two dead images forever. The ref is
-  // the synchronous truth (an <img> can report failure more than once before
-  // React re-renders); the state copy exists to drive that re-render.
-  const brokenRef = useRef<Set<string>>(new Set());
-  const [broken, setBroken] = useState<ReadonlySet<string>>(brokenRef.current);
-  // Direction of the last move, so a load failure keeps skipping the way the
-  // reader was already going.
-  const directionRef = useRef<1 | -1>(1);
-
-  const [snapshot, setSnapshot] = useState(files);
-  if (snapshot !== files) {
-    setSnapshot(files);
-    brokenRef.current = new Set();
-    setBroken(brokenRef.current);
-    directionRef.current = 1;
-  }
-  const step = useCallback(
-    (delta: 1 | -1, skip: ReadonlySet<string>) => {
-      for (let i = index + delta; i >= 0 && i < items.length; i += delta) {
-        if (!skip.has(items[i]!.key)) return i;
-      }
-      return -1;
-    },
-    [index, items],
-  );
-  const go = (delta: 1 | -1) => {
-    const next = step(delta, brokenRef.current);
-    if (next < 0) return;
-    directionRef.current = delta;
+  const prevIndex = index - 1;
+  const nextIndex = index + 1 < items.length ? index + 1 : -1;
+  const go = (next: number) => {
     select(files.indexOf(items[next]!));
   };
-
-  // A frame that fails to decode is skipped rather than left on screen: the
-  // attachment was deleted, or its signed URL outlived the session. Advance
-  // the way the reader was heading, then the other way, and only give up (and
-  // leave the broken frame visible) when nothing loadable is left.
-  const handleImageError = useCallback(() => {
-    const failed = current;
-    if (!failed || brokenRef.current.has(failed.key)) return;
-
-    brokenRef.current = new Set(brokenRef.current).add(failed.key);
-    setBroken(brokenRef.current);
-    // The file the reader asked for by name: stay and show the failure on the
-    // stage rather than swapping in a different image.
-    if (failed.key === session.pinnedKey) return;
-    toast.error(t(($) => $.image.unavailable));
-
-    const forward = directionRef.current;
-    const next = step(forward, brokenRef.current);
-    const target =
-      next >= 0
-        ? next
-        : step(forward === 1 ? -1 : 1, brokenRef.current);
-    if (target >= 0) select(target);
-  }, [current, session.pinnedKey, select, step, t]);
-
-  const prevIndex = step(-1, broken);
-  const nextIndex = step(1, broken);
   const goTo = (key: string) => {
     const next = indexOfImageKey(files, key);
     if (next < 0) return false;
     if (next === session.index) return true;
-    directionRef.current = next > session.index ? 1 : -1;
     return select(next);
   };
   const details = session.linked ? undefined : describeItem?.(current, { items: files, goTo, close });
@@ -398,8 +332,6 @@ function SessionViewer({
           setSession(null);
           onClosed?.();
         }}
-        onImageError={handleImageError}
-        imageFailed={current.key === session.pinnedKey && broken.has(current.key)}
         titleAccessory={details?.titleAccessory}
         info={
           details?.info
@@ -431,8 +363,8 @@ function SessionViewer({
             ? {
                 index,
                 total: items.length,
-                onPrev: prevIndex >= 0 ? () => go(-1) : undefined,
-                onNext: nextIndex >= 0 ? () => go(1) : undefined,
+                onPrev: prevIndex >= 0 ? () => go(prevIndex) : undefined,
+                onNext: nextIndex >= 0 ? () => go(nextIndex) : undefined,
               }
             : undefined
         }

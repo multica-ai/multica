@@ -169,6 +169,8 @@
     "prop_thinking": "Thinking",
     "prop_speed": "Speed",
     "prop_concurrency": "Concurrency",
+    "minimal_brief_label": "Minimal runtime brief",
+    "minimal_brief_desc": "For runs on issues, shorten the runtime brief to one line about the Multica CLI, the agent's instructions and the repository list. Multica's workflow guidance is left out.",
     "prop_owner": "Owner",
     "prop_created": "Created",
     "avatar_label": "Avatar",

@@ -28,6 +28,7 @@
     "./account-deletion": "./account-deletion/index.ts",
     "./auth": "./auth/index.ts",
     "./two-factor": "./two-factor/index.ts",
+    "./channel-binding": "./channel-binding/index.ts",
     "./run-verification": "./run-verification/index.ts",
     "./workspace": "./workspace/index.ts",
     "./workspace/queries": "./workspace/queries.ts",

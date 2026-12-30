@@ -69,6 +69,14 @@ mac:
   notarize: true
 dmg:
   artifactName: multica-desktop-${version}-mac-${arch}.${ext}
+  # The 548 × 310 background sets the window size. Keep both icons
+  # centered on the pixel art and let electron-builder pair the @2x PNG.
+  background: build/dmg-background.png
+  iconSize: 96
+  iconTextSize: 13
+  contents:
+    - { type: file, x: 132, y: 112 }
+    - { type: link, path: /Applications, x: 416, y: 112 }
 linux:
   # Override the Linux executable name to avoid leaking the scoped npm
   # package name (`@multica/desktop`) into the installed binary, the

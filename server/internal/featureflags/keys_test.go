@@ -155,3 +155,21 @@ func TestNewProjectAndMulticaV1Matrix(t *testing.T) {
 		})
 	}
 }
+
+func TestMinimalRuntimeBriefEnvOverride(t *testing.T) {
+	svc := featureflag.NewService(featureflag.NewEnvProvider(featureflag.EnvOverridePrefix))
+	if MinimalRuntimeBriefEnabled(context.Background(), svc) {
+		t.Fatal("expected minimal_runtime_brief off by default")
+	}
+	if MinimalRuntimeBriefEnabled(context.Background(), nil) {
+		t.Fatal("expected minimal_runtime_brief off without a flag service")
+	}
+
+	t.Setenv("FF_MINIMAL_RUNTIME_BRIEF", "true")
+	if !MinimalRuntimeBriefEnabled(context.Background(), svc) {
+		t.Fatal("expected FF_MINIMAL_RUNTIME_BRIEF=true to enable minimal_runtime_brief")
+	}
+	if !EvaluateFrontendPublicFlags(context.Background(), svc)[MinimalRuntimeBrief] {
+		t.Fatal("expected minimal_runtime_brief published to clients once enabled")
+	}
+}

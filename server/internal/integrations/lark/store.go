@@ -70,6 +70,7 @@ type UserBinding struct {
 	InstallationID pgtype.UUID
 	ChannelUserID  string
 	UnionID        pgtype.Text
+	DisplayName    string
 	BoundAt        pgtype.Timestamptz
 }
 
@@ -113,9 +114,11 @@ type BindingTokenRow struct {
 	WorkspaceID    pgtype.UUID
 	InstallationID pgtype.UUID
 	ChannelUserID  string
-	ExpiresAt      pgtype.Timestamptz
-	ConsumedAt     pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
+	// DisplayName is the sender's name when the token was minted, or "".
+	DisplayName string
+	ExpiresAt   pgtype.Timestamptz
+	ConsumedAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 // OutboundCardMessage is the flat view of a channel_outbound_card_message row.
@@ -148,6 +151,8 @@ type feishuInstallConfig struct {
 // feishuBindingConfig is the JSON shape of channel_user_binding.config.
 type feishuBindingConfig struct {
 	UnionID string `json:"union_id,omitempty"`
+	// DisplayName uses the key every channel shares (engine.UserBindingConfig).
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // installationFromRow decodes a channel_installation row (flat columns + JSONB
@@ -218,16 +223,17 @@ func userBindingFromRow(row db.ChannelUserBinding) (UserBinding, error) {
 		InstallationID: row.InstallationID,
 		ChannelUserID:  row.ChannelUserID,
 		UnionID:        textOrNull(cfg.UnionID),
+		DisplayName:    cfg.DisplayName,
 		BoundAt:        row.BoundAt,
 	}, nil
 }
 
 // encodeBindingConfig builds channel_user_binding.config from a UserBinding.
-// Returns the JSON null-stripped (an absent union_id is "{}"), so the
-// upsert's `config || jsonb_strip_nulls(EXCLUDED.config)` merge never clobbers
-// a previously-captured union_id with this write.
+// Absent fields are omitted (nothing captured is "{}"), so the upsert's
+// `config || jsonb_strip_nulls(EXCLUDED.config)` merge never clobbers a
+// previously-captured value with this write.
 func encodeBindingConfig(b UserBinding) ([]byte, error) {
-	return json.Marshal(feishuBindingConfig{UnionID: b.UnionID.String})
+	return json.Marshal(feishuBindingConfig{UnionID: b.UnionID.String, DisplayName: b.DisplayName})
 }
 
 // chatSessionBindingFromRow copies a channel_chat_session_binding row into the
@@ -266,6 +272,7 @@ func bindingTokenFromRow(row db.ChannelBindingToken) BindingTokenRow {
 		WorkspaceID:    row.WorkspaceID,
 		InstallationID: row.InstallationID,
 		ChannelUserID:  row.ChannelUserID,
+		DisplayName:    row.ChannelUserName,
 		ExpiresAt:      row.ExpiresAt,
 		ConsumedAt:     row.ConsumedAt,
 		CreatedAt:      row.CreatedAt,
