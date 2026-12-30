@@ -9,6 +9,8 @@
 --                       fire_at, so nothing promotes it.
 --   two_factor_release  {task_id, grant_id, at}. task_id is there because a
 --                       retry copies its parent's context.
+--   two_factor_requested  {task_id, user_id}: that person asked for the run, so
+--                       what its agent hands on is theirs too.
 
 -- name: GetMachineForRuntime :one
 SELECT r.owner_id, COALESCE(NULLIF(r.daemon_id, ''), r.id::text)::text AS target_id
@@ -157,32 +159,23 @@ JOIN two_factor_policy p ON p.target_type = 'machine' AND p.owner_id = r.owner_i
  AND p.target_id = COALESCE(NULLIF(r.daemon_id, ''), r.id::text)
 WHERE t.id = @task_id;
 
--- name: RunActsOnRequestOf :one
--- Whether the work task_id does was asked for by user_id: following the
--- handoffs between agents back, it reaches a run they started themselves or
--- released with a verification. A run that a schedule, a webhook or a wakeup
--- started ends the walk without one, and so does a chain that is broken or
--- longer than 32 handoffs. A release names its run, because retries and reruns
--- copy the context.
-WITH RECURSIVE chain AS (
-    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
-           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false) AS released,
-           0 AS depth
-    FROM agent_task_queue t
-    WHERE t.id = @task_id
-    UNION ALL
-    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
-           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false),
-           chain.depth + 1
-    FROM chain
-    JOIN agent_task_queue t ON t.id = chain.delegated_from_task_id
-    WHERE chain.originator_source IN ('delegation', 'comment_source')
-      AND NOT chain.released AND chain.depth < 32
-)
+-- name: MarkRunRequested :exec
+-- Records that the person a run acts for asked for it.
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('two_factor_requested',
+        jsonb_build_object('task_id', id, 'user_id', originator_user_id))
+WHERE id = @task_id AND originator_user_id = sqlc.arg(user_id)::uuid;
+
+-- name: RunWasRequestedBy :one
+-- Whether the person asked for this run, as MarkRunRequested or a release
+-- recorded it. originator_source does not say so: runs that a wakeup or an
+-- autopilot started can carry 'direct_human' too. An automatic retry is the
+-- run it repeats; any other copy of the context counts for nothing.
 SELECT EXISTS (
-    SELECT 1 FROM chain
-    WHERE chain.originator_user_id = sqlc.arg(user_id)::uuid
-      AND (chain.released OR chain.originator_source = 'direct_human')
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.id = @task_id AND t.originator_user_id = sqlc.arg(user_id)::uuid
+      AND t.context->'two_factor_requested'->>'user_id' = t.originator_user_id::text
+      AND t.context->'two_factor_requested'->>'task_id' IN (t.id::text, t.retry_of_task_id::text)
 )::bool AS requested;
 
 -- name: HoldQueuedTaskForVerification :one
@@ -210,11 +203,13 @@ WHERE id = @id AND status = 'dispatched' AND started_at IS NULL AND dispatched_a
 RETURNING *;
 
 -- name: ReleaseTasksWithGrant :many
--- Records the grant on this person's runs that wait to start on its machine.
+-- Records the grant on this person's runs that wait to start on its machine,
+-- and that they asked for them.
 -- A held one becomes due; one that is not held keeps its schedule.
 UPDATE agent_task_queue t
 SET context = (COALESCE(t.context, '{}'::jsonb) - 'two_factor_hold') || jsonb_build_object('two_factor_release',
-        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now())),
+        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now()),
+        'two_factor_requested', jsonb_build_object('task_id', t.id, 'user_id', g.user_id)),
     fire_at = CASE WHEN t.context->>'two_factor_hold' IS NOT NULL THEN now() ELSE t.fire_at END
 FROM two_factor_grant g, agent_runtime r
 WHERE t.id = ANY(@task_ids::uuid[])

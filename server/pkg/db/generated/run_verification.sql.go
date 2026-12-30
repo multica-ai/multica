@@ -177,6 +177,8 @@ type GetMachineForRuntimeRow struct {
 //	                    fire_at, so nothing promotes it.
 //	two_factor_release  {task_id, grant_id, at}. task_id is there because a
 //	                    retry copies its parent's context.
+//	two_factor_requested  {task_id, user_id}: that person asked for the run, so
+//	                    what its agent hands on is theirs too.
 func (q *Queries) GetMachineForRuntime(ctx context.Context, runtimeID pgtype.UUID) (GetMachineForRuntimeRow, error) {
 	row := q.db.QueryRow(ctx, getMachineForRuntime, runtimeID)
 	var i GetMachineForRuntimeRow
@@ -1048,6 +1050,24 @@ func (q *Queries) ListRuntimeIDsForProfile(ctx context.Context, arg ListRuntimeI
 	return items, nil
 }
 
+const markRunRequested = `-- name: MarkRunRequested :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('two_factor_requested',
+        jsonb_build_object('task_id', id, 'user_id', originator_user_id))
+WHERE id = $1 AND originator_user_id = $2::uuid
+`
+
+type MarkRunRequestedParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+// Records that the person a run acts for asked for it.
+func (q *Queries) MarkRunRequested(ctx context.Context, arg MarkRunRequestedParams) error {
+	_, err := q.db.Exec(ctx, markRunRequested, arg.TaskID, arg.UserID)
+	return err
+}
+
 const queueReleasedTasks = `-- name: QueueReleasedTasks :many
 WITH due AS (
     SELECT t.id, t.issue_id,
@@ -1171,7 +1191,8 @@ func (q *Queries) QueueReleasedTasks(ctx context.Context, ids []pgtype.UUID) ([]
 const releaseTasksWithGrant = `-- name: ReleaseTasksWithGrant :many
 UPDATE agent_task_queue t
 SET context = (COALESCE(t.context, '{}'::jsonb) - 'two_factor_hold') || jsonb_build_object('two_factor_release',
-        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now())),
+        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now()),
+        'two_factor_requested', jsonb_build_object('task_id', t.id, 'user_id', g.user_id)),
     fire_at = CASE WHEN t.context->>'two_factor_hold' IS NOT NULL THEN now() ELSE t.fire_at END
 FROM two_factor_grant g, agent_runtime r
 WHERE t.id = ANY($1::uuid[])
@@ -1191,7 +1212,8 @@ type ReleaseTasksWithGrantParams struct {
 	GrantID pgtype.UUID   `json:"grant_id"`
 }
 
-// Records the grant on this person's runs that wait to start on its machine.
+// Records the grant on this person's runs that wait to start on its machine,
+// and that they asked for them.
 // A held one becomes due; one that is not held keeps its schedule.
 func (q *Queries) ReleaseTasksWithGrant(ctx context.Context, arg ReleaseTasksWithGrantParams) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, releaseTasksWithGrant, arg.TaskIds, arg.GrantID)
@@ -1301,42 +1323,26 @@ func (q *Queries) RevokeMachineGrants(ctx context.Context, arg RevokeMachineGran
 	return result.RowsAffected(), nil
 }
 
-const runActsOnRequestOf = `-- name: RunActsOnRequestOf :one
-WITH RECURSIVE chain AS (
-    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
-           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false) AS released,
-           0 AS depth
-    FROM agent_task_queue t
-    WHERE t.id = $2
-    UNION ALL
-    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
-           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false),
-           chain.depth + 1
-    FROM chain
-    JOIN agent_task_queue t ON t.id = chain.delegated_from_task_id
-    WHERE chain.originator_source IN ('delegation', 'comment_source')
-      AND NOT chain.released AND chain.depth < 32
-)
+const runWasRequestedBy = `-- name: RunWasRequestedBy :one
 SELECT EXISTS (
-    SELECT 1 FROM chain
-    WHERE chain.originator_user_id = $1::uuid
-      AND (chain.released OR chain.originator_source = 'direct_human')
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.id = $1 AND t.originator_user_id = $2::uuid
+      AND t.context->'two_factor_requested'->>'user_id' = t.originator_user_id::text
+      AND t.context->'two_factor_requested'->>'task_id' IN (t.id::text, t.retry_of_task_id::text)
 )::bool AS requested
 `
 
-type RunActsOnRequestOfParams struct {
-	UserID pgtype.UUID `json:"user_id"`
+type RunWasRequestedByParams struct {
 	TaskID pgtype.UUID `json:"task_id"`
+	UserID pgtype.UUID `json:"user_id"`
 }
 
-// Whether the work task_id does was asked for by user_id: following the
-// handoffs between agents back, it reaches a run they started themselves or
-// released with a verification. A run that a schedule, a webhook or a wakeup
-// started ends the walk without one, and so does a chain that is broken or
-// longer than 32 handoffs. A release names its run, because retries and reruns
-// copy the context.
-func (q *Queries) RunActsOnRequestOf(ctx context.Context, arg RunActsOnRequestOfParams) (bool, error) {
-	row := q.db.QueryRow(ctx, runActsOnRequestOf, arg.UserID, arg.TaskID)
+// Whether the person asked for this run, as MarkRunRequested or a release
+// recorded it. originator_source does not say so: runs that a wakeup or an
+// autopilot started can carry 'direct_human' too. An automatic retry is the
+// run it repeats; any other copy of the context counts for nothing.
+func (q *Queries) RunWasRequestedBy(ctx context.Context, arg RunWasRequestedByParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runWasRequestedBy, arg.TaskID, arg.UserID)
 	var requested bool
 	err := row.Scan(&requested)
 	return requested, err
