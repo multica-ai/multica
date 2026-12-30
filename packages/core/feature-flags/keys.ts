@@ -25,6 +25,11 @@ export const MULTICA_V1_FLAG = "multica_v1";
 // inbox, automation, onboarding, and ordinary chat. Evaluated on the server
 // and returned on Workspace.feature_flags independently of `multica_v1`.
 export const NEW_PROJECT_FLAG = "new_project";
+// Minimal runtime brief (MUL-12567): whether this deployment offers the
+// per-agent switch that shortens the runtime brief of issue runs. A missing
+// key reads as off. The server enforces the same flag when it hands a run to
+// the daemon, so hiding the switch is not what keeps the setting off.
+export const MINIMAL_RUNTIME_BRIEF_FLAG = "minimal_runtime_brief";
 
 /**
  * Shared client check for whether the new Projects workbench capability is

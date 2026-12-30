@@ -18,7 +18,8 @@ const runtimeBriefMinimal = "minimal"
 // The key is read for every provider; the provider-specific keys that share
 // the payload (openclaw's `mode` and `gateway`) are left alone. Absence, a
 // malformed payload and an unrecognized value all keep the full brief, so a
-// bad save never changes what an agent is told.
+// bad save never changes what an agent is told. The server forwards the key
+// only while its minimal_runtime_brief feature flag is on.
 func minimalBriefFromRuntimeConfig(raw json.RawMessage, logger *slog.Logger) bool {
 	if len(raw) == 0 {
 		return false

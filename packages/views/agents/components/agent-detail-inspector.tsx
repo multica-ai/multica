@@ -17,7 +17,8 @@ import {
   withMinimalRuntimeBrief,
 } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
-import { useConfigStore } from "@multica/core/config";
+import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
+import { MINIMAL_RUNTIME_BRIEF_FLAG } from "@multica/core/feature-flags";
 import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
@@ -231,6 +232,10 @@ export function AgentDetailInspector({
     (state) => state.agentConversationStartersSupported,
   );
   const showStarters = conversationStartersEnabled;
+  // Qoder agents keep their own runtime_config schema, which the server
+  // validates, so the choice is not offered there.
+  const minimalBriefOffered =
+    useFeatureEnabled(MINIMAL_RUNTIME_BRIEF_FLAG, false) && !qoderRuntime;
   const startersComplete = starters.every(
     (item) => item.label.trim() && item.prompt.trim(),
   );
@@ -460,7 +465,7 @@ export function AgentDetailInspector({
                   onSave={(next) => update({ max_concurrent_tasks: next })}
                 />
               </SettingsRow>
-              {qoderRuntime ? null : (
+              {minimalBriefOffered ? (
                 <SettingsRow
                   label={t(($) => $.inspector.minimal_brief_label)}
                   description={t(($) => $.inspector.minimal_brief_desc)}
@@ -479,7 +484,7 @@ export function AgentDetailInspector({
                     }
                   />
                 </SettingsRow>
-              )}
+              ) : null}
             </SettingsCard>
           </SettingsSection>
 

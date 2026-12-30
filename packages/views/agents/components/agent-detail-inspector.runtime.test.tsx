@@ -9,6 +9,8 @@ import type {
   AgentRuntime,
   RuntimeModelListRequest,
 } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { MINIMAL_RUNTIME_BRIEF_FLAG } from "@multica/core/feature-flags";
 import { renderWithI18n } from "../../test/i18n";
 
 const picker = vi.hoisted(() => ({
@@ -235,7 +237,21 @@ describe("AgentDetailInspector minimal runtime brief", () => {
   const briefSwitch = () =>
     screen.getByRole("switch", { name: "Minimal runtime brief" });
 
-  afterEach(cleanup);
+  beforeEach(() => {
+    configStore.getState().setFeatureFlags({ [MINIMAL_RUNTIME_BRIEF_FLAG]: true });
+  });
+  afterEach(() => {
+    cleanup();
+    configStore.getState().setFeatureFlags({});
+  });
+
+  it("is hidden unless the deployment turns the flag on", () => {
+    configStore.getState().setFeatureFlags({});
+    renderBriefInspector(codex, { runtime_brief: "minimal" });
+    expect(
+      screen.queryByRole("switch", { name: "Minimal runtime brief" }),
+    ).toBeNull();
+  });
 
   it("is off until the agent's runtime_config selects it", () => {
     renderBriefInspector(codex, {});
