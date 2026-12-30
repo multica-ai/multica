@@ -192,17 +192,53 @@ describe("RailWorkspaces", () => {
     expect(state.getInboxUnreadSummary).toHaveBeenCalledTimes(3);
   });
 
-  it("hides stale counts on a failed refresh without losing the invitation signal", async () => {
-    state.invitations = [{ id: "inv-1", workspace_id: "ws-8" }];
+  it("keeps the count, trigger dot and pin highlight through a failed refresh until a successful zero", async () => {
+    state.workspaces = [{ ...ws(2), pinned_at: "2026-04-01T00:00:00Z" }, ws(1)];
     state.summary = [{ workspace_id: "ws-2", count: 6 }];
     const { client } = renderSwitcher();
     const menu = await openMenu();
-    expect(within(menu).getByLabelText("Inbox · Unread count 6")).toBeInTheDocument();
-    state.getInboxUnreadSummary.mockRejectedValueOnce(new Error("Unavailable"));
+    const pinned = within(menu).getByRole("menuitem", { name: /WS 2/ });
+    const pin = within(pinned).getByRole("button", { name: "Unpin workspace" });
+    const expectUnread = () => {
+      expect(within(pinned).getByLabelText("Inbox · Unread count 6")).toBeInTheDocument();
+      expect(triggerHasDot()).toBe(true);
+      expect(pinned.querySelector(".icon-pin.fill-current.text-brand")).toBeInTheDocument();
+      expect(pin).toHaveClass("text-brand");
+    };
+    expectUnread();
+
+    const error = new Error("Unavailable");
+    state.getInboxUnreadSummary.mockRejectedValueOnce(error);
+    await act(async () => {
+      await onInboxSummaryInvalidate(client);
+      // Let React Query deliver the failed refetch to observers before checking unchanged UI.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.getQueryState(inboxKeys.unreadSummary())?.error).toBe(error);
+    expectUnread();
+
+    state.getInboxUnreadSummary.mockResolvedValueOnce([{ workspace_id: "ws-2", count: 0 }]);
     await act(() => onInboxSummaryInvalidate(client));
     await waitFor(() => expect(within(menu).queryByLabelText(/Unread count/)).toBeNull());
+    expect(triggerHasDot()).toBe(false);
+    expect(pinned.querySelector(".icon-pin.fill-current.text-muted-foreground")).toBeInTheDocument();
+    expect(pin).toHaveClass("text-muted-foreground");
+  });
+
+  it("shows no previous session's counts when the first summary request fails", async () => {
+    state.summary = [{ workspace_id: "ws-2", count: 6 }];
+    const first = renderSwitcher();
     expect(triggerHasDot()).toBe(true);
-    expect(within(menu).getByRole("menuitem", { name: /Pending invitations/ })).toHaveTextContent("1");
+    first.unmount();
+
+    state.summary = undefined;
+    const error = new Error("Unavailable");
+    state.getInboxUnreadSummary.mockRejectedValueOnce(error);
+    const { client } = renderSwitcher();
+    const menu = await openMenu();
+    await waitFor(() => expect(client.getQueryState(inboxKeys.unreadSummary())?.error).toBe(error));
+    expect(within(menu).queryByLabelText(/Unread count/)).toBeNull();
+    expect(triggerHasDot()).toBe(false);
   });
 
   it("keeps the pin and workspace link keyboard-accessible alongside the count", async () => {

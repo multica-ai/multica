@@ -160,8 +160,7 @@ export function RailWorkspaces({
     enabled: inboxUnreadSummaryEnabled(wsId),
     select: selectUnreadCounts,
   });
-  // A failed refetch can leave the previous response in the cache.
-  const unreadCounts = summary.isError ? undefined : summary.data;
+  const unreadCounts = summary.data;
   const setPinned = useSetWorkspacePinned();
   const { openWorkspaceInNewWindow, workspacesInOtherWindows } = useNavigation();
   // Read when the menu opens: other windows switch workspaces independently.
