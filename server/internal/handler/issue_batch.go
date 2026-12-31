@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueproperty"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -189,6 +190,7 @@ func (h *Handler) resolveBatchPropertyPlan(w http.ResponseWriter, r *http.Reques
 	}
 
 	plan := &batchPropertyPlan{defs: make(map[pgtype.UUID]db.IssueProperty, len(ops.Set)+len(ops.Unset))}
+	references := make(issueproperty.References)
 	setIDs := make(map[pgtype.UUID]bool, len(ops.Set))
 	rawIDs := make([]string, 0, len(ops.Set))
 	for raw := range ops.Set {
@@ -223,10 +225,27 @@ func (h *Handler) resolveBatchPropertyPlan(w http.ResponseWriter, r *http.Reques
 				return nil, false
 			}
 		}
+		if err := references.Add(def, value, nil); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to validate issue references")
+			return nil, false
+		}
 		setIDs[def.ID] = true
 		plan.defs[def.ID] = def
 		plan.set = append(plan.set, batchPropertySet{id: def.ID, raw: ops.Set[raw]})
 		plan.lockKeys = append(plan.lockKeys, "prop:"+uuidToString(def.ID))
+	}
+	if len(references) > 0 {
+		hidden, ok := h.requestHiddenProjects(w, r, uuidToString(workspaceID))
+		if !ok {
+			return nil, false
+		}
+		if field, err := references.Check(r.Context(), h.Queries, workspaceID, &hidden); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to validate issue references")
+			return nil, false
+		} else if field != "" {
+			writeError(w, http.StatusBadRequest, issueproperty.Unavailable)
+			return nil, false
+		}
 	}
 	unsetIDs := make(map[pgtype.UUID]bool, len(ops.Unset))
 	for _, raw := range ops.Unset {

@@ -887,6 +887,8 @@
       "checkbox": "勾選",
       "url": "連結",
       "actor": "成員",
+      "issue": "任務（單選）",
+      "multi_issue": "任務（多選）",
       "multi_actor": "成員（多選）",
       "multi_text": "文字列表",
       "multi_url": "連結列表"

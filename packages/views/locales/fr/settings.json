@@ -896,6 +896,8 @@
       "checkbox": "Case à cocher",
       "url": "URL",
       "actor": "Membre",
+      "issue": "Tâche",
+      "multi_issue": "Plusieurs tâches",
       "multi_actor": "Membres",
       "multi_text": "Liste de textes",
       "multi_url": "Liste d'URL"

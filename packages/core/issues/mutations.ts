@@ -591,6 +591,9 @@ export function useUpdateIssue() {
     },
     onSettled: (_data, err, vars, ctx) => {
       settleInboxAfterIssueWrite(qc, wsId, ctx?.inboxWrite, err !== null);
+      if (vars.title !== undefined || vars.project_id !== undefined) {
+        void qc.invalidateQueries({ queryKey: issueKeys.reference(wsId, vars.id) });
+      }
       // The issue's own list + detail caches are reconciled surgically in
       // onSuccess / onError, so they are deliberately NOT invalidated here — a
       // full-list refetch on settle is what made drags flicker. Only aggregate

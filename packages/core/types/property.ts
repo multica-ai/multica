@@ -9,6 +9,7 @@
  * a boolean, number a number, text/url strings, actor a "member:<user_id>"
  * reference string, multi_actor an array of them (insertion order), and
  * multi_text/multi_url arrays of free-form strings (insertion order).
+ * Issue references store a UUID (issue) or an ordered UUID array (multi_issue).
  */
 export type IssuePropertyType =
   | "text"
@@ -20,6 +21,8 @@ export type IssuePropertyType =
   | "url"
   | "actor"
   | "multi_actor"
+  | "issue"
+  | "multi_issue"
   | "multi_text"
   | "multi_url";
 
@@ -33,6 +36,8 @@ export const ISSUE_PROPERTY_TYPES: IssuePropertyType[] = [
   "url",
   "actor",
   "multi_actor",
+  "issue",
+  "multi_issue",
   "multi_text",
   "multi_url",
 ];
@@ -70,6 +75,14 @@ export interface IssuePropertyActorRef {
   kind: IssuePropertyActorKind;
   /** Members are referenced by `user_id`, matching the issue assignee pair. */
   id: string;
+}
+
+export function isIssueReferenceType(type: string): boolean {
+  return type === "issue" || type === "multi_issue";
+}
+
+export function issueReferenceIds(value: IssuePropertyValue | undefined): string[] {
+  return Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
 }
 
 export function isActorPropertyType(type: string): boolean {
@@ -292,6 +305,8 @@ export const PROPERTY_FILTER_OPS_BY_TYPE: Record<IssuePropertyType, readonly Pro
   url: ["contains"],
   actor: [],
   multi_actor: [],
+  issue: [],
+  multi_issue: [],
   multi_text: [],
   multi_url: [],
 };

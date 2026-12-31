@@ -78,7 +78,7 @@ var propertyCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a property definition (workspace owner/admin only)",
 	Long: `Create a property definition. Types: text, number, select, multi_select,
-date, checkbox, url, actor, multi_actor, multi_text, multi_url. Select types
+date, checkbox, url, actor, multi_actor, issue, multi_issue, multi_text, multi_url. Select types
 take repeatable --option flags:
   multica property create --name Severity --type select \
       --option "Critical:#ef4444" --option "Major:#f59e0b" --option "Minor:#6b7280"
@@ -86,6 +86,9 @@ The ":#rrggbb" color suffix is optional.
 
 The actor types hold workspace members; they take no options:
   multica property create --name Reviewer --type actor
+
+Use issue or multi_issue for links to existing issues:
+  multica property create --name "Related work" --type multi_issue
 
 multi_text / multi_url hold free-form lists without options:
   multica property create --name "Related links" --type multi_url
@@ -141,6 +144,8 @@ var issuePropertySetCmd = &cobra.Command{
 (case-insensitive) or UUID. Value forms by type:
   select        --value Staging            (option name or id)
   multi_select  --value "iOS,Android"      (comma-separated option names or ids)
+  issue         --value MUL-12             (issue key or UUID)
+  multi_issue   --value "MUL-12,MUL-28"    (comma-separated keys or UUIDs)
   actor         --value Bohan             (member name, email, or id)
   multi_actor   --value "Bohan,Jiayuan"   (comma-separated members)
   checkbox      --value true|false
@@ -178,7 +183,7 @@ func init() {
 	propertyGetCmd.Flags().String("output", "json", "Output format: table or json")
 	propertyCreateCmd.Flags().String("output", "table", "Output format: table or json")
 	propertyCreateCmd.Flags().String("name", "", "Property name (required)")
-	propertyCreateCmd.Flags().String("type", "", "Property type: text, number, select, multi_select, date, checkbox, url, actor, multi_actor, multi_text, multi_url (required)")
+	propertyCreateCmd.Flags().String("type", "", "Property type: text, number, select, multi_select, date, checkbox, url, actor, multi_actor, issue, multi_issue, multi_text, multi_url (required)")
 	propertyCreateCmd.Flags().String("description", "", "Property description")
 	propertyCreateCmd.Flags().String("icon", "", "Property icon key from the Web picker (for example, flag, tag, or shield)")
 	propertyCreateCmd.Flags().StringArray("option", nil, `Select option as "Name" or "Name:#rrggbb" (repeatable; select types only)`)
@@ -577,6 +582,46 @@ func encodeIssuePropertyValue(ctx context.Context, client *cli.APIClient, direct
 			return nil, fmt.Errorf("--value must list at least one option; valid options: %s", strings.Join(optionNames, ", "))
 		}
 		return json.Marshal(ids)
+	case "issue", "multi_issue":
+		parts := strings.Split(raw, ",")
+		if (property.Type == "issue" && len(parts) != 1) || len(parts) > issueproperty.MaxListValues {
+			return nil, fmt.Errorf("invalid number of issue references for %s", property.Type)
+		}
+		var keys []string
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			if uuidRegexp.MatchString(part) {
+				parts[i] = strings.ToLower(part)
+			} else if looksLikeIssueIdentifier(part) {
+				parts[i] = strings.ToUpper(part)
+				keys = append(keys, parts[i])
+			} else {
+				return nil, fmt.Errorf("expected an issue key or UUID, got %q", part)
+			}
+		}
+		if len(keys) > 0 {
+			rows, err := fetchIssueReferences(ctx, client, keys)
+			if err != nil {
+				return nil, err
+			}
+			ids := make(map[string]string, len(rows))
+			for _, row := range rows {
+				ids[row.Identifier] = row.ID
+			}
+			for i, key := range parts {
+				if uuidRegexp.MatchString(key) {
+					continue
+				}
+				if ids[key] == "" {
+					return nil, fmt.Errorf("issue %q not found in this workspace", key)
+				}
+				parts[i] = ids[key]
+			}
+		}
+		if property.Type == "issue" {
+			return json.Marshal(parts[0])
+		}
+		return json.Marshal(parts)
 	case "actor":
 		ref, err := resolveActorPropertyRef(ctx, client, directory, raw)
 		if err != nil {
@@ -708,8 +753,8 @@ func propertyOptionName(property propertyDTO, id string) string {
 	return id
 }
 
-func actorPropertyName(actorNames map[string]string, ref string) string {
-	if name, ok := actorNames[ref]; ok {
+func actorPropertyName(referenceNames map[string]string, ref string) string {
+	if name, ok := referenceNames[ref]; ok {
 		return name
 	}
 	return ref
@@ -717,12 +762,12 @@ func actorPropertyName(actorNames map[string]string, ref string) string {
 
 // issuePropertyDisplayValues resolves each item of a multi-value property to
 // its display string: option ids to names (multi_select), actor references to
-// member names (multi_actor), elements as-is (multi_text / multi_url). The
+// member names (multi_actor), issue links (multi_issue), or raw list entries. The
 // result stays index-parallel with the stored array (a non-string item renders
 // as JSON rather than being dropped) and is nil for every other type or a
 // non-array value.
-func issuePropertyDisplayValues(property propertyDTO, value any, actorNames map[string]string) []string {
-	if property.Type != "multi_select" && property.Type != "multi_actor" &&
+func issuePropertyDisplayValues(property propertyDTO, value any, referenceNames map[string]string) []string {
+	if property.Type != "multi_select" && property.Type != "multi_actor" && property.Type != "multi_issue" &&
 		property.Type != "multi_text" && property.Type != "multi_url" {
 		return nil
 	}
@@ -738,8 +783,10 @@ func issuePropertyDisplayValues(property propertyDTO, value any, actorNames map[
 			names = append(names, formatMetadataValue(item))
 		case property.Type == "multi_select":
 			names = append(names, propertyOptionName(property, s))
+		case property.Type == "multi_issue":
+			names = append(names, issuePropertyName(referenceNames, s))
 		case property.Type == "multi_actor":
-			names = append(names, actorPropertyName(actorNames, s))
+			names = append(names, actorPropertyName(referenceNames, s))
 		default:
 			// multi_text and multi_url are free-form. A string that happens to
 			// equal a member reference is still the text the user stored.
@@ -751,10 +798,10 @@ func issuePropertyDisplayValues(property propertyDTO, value any, actorNames map[
 
 // formatIssuePropertyValue renders a stored value for humans: option ids
 // become option names, actor references become member names, everything
-// else prints via formatMetadataValue. actorNames may be nil — references then
+// else prints via formatMetadataValue. referenceNames may be nil — references then
 // print in their raw "<kind>:<uuid>" form rather than failing.
-func formatIssuePropertyValue(property propertyDTO, value any, actorNames map[string]string) string {
-	if names := issuePropertyDisplayValues(property, value, actorNames); names != nil {
+func formatIssuePropertyValue(property propertyDTO, value any, referenceNames map[string]string) string {
+	if names := issuePropertyDisplayValues(property, value, referenceNames); names != nil {
 		return strings.Join(names, ", ")
 	}
 	switch property.Type {
@@ -762,9 +809,13 @@ func formatIssuePropertyValue(property propertyDTO, value any, actorNames map[st
 		if s, ok := value.(string); ok {
 			return propertyOptionName(property, s)
 		}
+	case "issue":
+		if s, ok := value.(string); ok {
+			return issuePropertyName(referenceNames, s)
+		}
 	case "actor":
 		if s, ok := value.(string); ok {
-			return actorPropertyName(actorNames, s)
+			return actorPropertyName(referenceNames, s)
 		}
 	case "checkbox":
 		if b, ok := value.(bool); ok {
@@ -779,7 +830,7 @@ func formatIssuePropertyValue(property propertyDTO, value any, actorNames map[st
 
 // issuePropertyValueRow is one set property on an issue. display is the
 // human rendering; display_values carries the per-item names of a
-// multi_select or multi_actor value, since a joined string is ambiguous
+// multi-value property, since a joined string is ambiguous
 // once an option name contains a comma.
 type issuePropertyValueRow struct {
 	PropertyID    string   `json:"property_id"`
@@ -791,7 +842,7 @@ type issuePropertyValueRow struct {
 	Archived      bool     `json:"archived,omitempty"`
 }
 
-func buildIssuePropertyRows(properties []propertyDTO, bag map[string]any, actorNames map[string]string) []issuePropertyValueRow {
+func buildIssuePropertyRows(properties []propertyDTO, bag map[string]any, referenceNames map[string]string) []issuePropertyValueRow {
 	rows := make([]issuePropertyValueRow, 0, len(bag))
 	for _, p := range properties {
 		value, present := bag[p.ID]
@@ -803,47 +854,102 @@ func buildIssuePropertyRows(properties []propertyDTO, bag map[string]any, actorN
 			Name:          p.Name,
 			Type:          p.Type,
 			Value:         value,
-			Display:       formatIssuePropertyValue(p, value, actorNames),
-			DisplayValues: issuePropertyDisplayValues(p, value, actorNames),
+			Display:       formatIssuePropertyValue(p, value, referenceNames),
+			DisplayValues: issuePropertyDisplayValues(p, value, referenceNames),
 			Archived:      p.Archived,
 		})
 	}
 	return rows
 }
 
-// fetchActorPropertyNames builds a "member:<uuid>" → display name map, but
-// only when some bag actually holds an actor value: every other property type
-// renders without a second round trip, and `issue property list` shouldn't pay
-// for a request it doesn't need.
-func fetchActorPropertyNames(ctx context.Context, client *cli.APIClient, directory *memberDirectory, properties []propertyDTO, bags ...map[string]any) (map[string]string, error) {
-	needed := false
+type propertyIssueRef struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+}
+
+func fetchIssueReferences(ctx context.Context, client *cli.APIClient, refs []string) ([]propertyIssueRef, error) {
+	var response struct {
+		Issues []propertyIssueRef `json:"issues"`
+	}
+	if err := client.GetJSON(ctx, "/api/issues/references?ids="+url.QueryEscape(strings.Join(refs, ",")), &response); err != nil {
+		return nil, err
+	}
+	return response.Issues, nil
+}
+
+func issuePropertyName(names map[string]string, id string) string {
+	if name := names[id]; name != "" {
+		return name
+	}
+	return "Unavailable"
+}
+
+// Load the member directory at most once and batch distinct issue IDs across
+// all bags. Member keys are prefixed, issue keys are bare UUIDs.
+func fetchPropertyNames(ctx context.Context, client *cli.APIClient, directory *memberDirectory, properties []propertyDTO, bags ...map[string]any) (map[string]string, error) {
+	if client.WorkspaceID == "" {
+		return nil, nil
+	}
+	actors := false
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if !seen[id] && uuidRegexp.MatchString(id) {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
 	for _, p := range properties {
-		if p.Type != "actor" && p.Type != "multi_actor" {
+		if !issueproperty.IsActor(p.Type) && !issueproperty.IsIssue(p.Type) {
 			continue
 		}
 		for _, bag := range bags {
-			if _, present := bag[p.ID]; present {
-				needed = true
+			value, ok := bag[p.ID]
+			if !ok {
+				continue
+			}
+			if issueproperty.IsActor(p.Type) {
+				actors = true
+				break
+			}
+			switch v := value.(type) {
+			case string:
+				add(v)
+			case []any:
+				for _, item := range v {
+					if id, ok := item.(string); ok {
+						add(id)
+					}
+				}
 			}
 		}
 	}
-	if !needed || client.WorkspaceID == "" {
-		return nil, nil
+	names := make(map[string]string)
+	if actors {
+		members, err := directory.load(ctx, client)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			if id := strVal(m, "user_id"); id != "" {
+				names["member:"+id] = strVal(m, "name")
+			}
+		}
 	}
-	members, err := directory.load(ctx, client)
-	if err != nil {
-		return nil, err
-	}
-	names := make(map[string]string, len(members))
-	for _, m := range members {
-		if id := strVal(m, "user_id"); id != "" {
-			names["member:"+id] = strVal(m, "name")
+	for batch := range slices.Chunk(ids, 100) {
+		rows, err := fetchIssueReferences(ctx, client, batch)
+		if err != nil {
+			return names, err
+		}
+		for _, row := range rows {
+			names[row.ID] = row.Identifier + " " + row.Title
 		}
 	}
 	return names, nil
 }
 
-const resolvePropertiesHelp = "JSON output only: replace the properties id map with the rows \"issue property list\" prints (property name and type, option and member names beside the stored ids). Omit for the raw map. No effect on --output table."
+const resolvePropertiesHelp = "JSON output only: replace the properties id map with the rows \"issue property list\" prints (property name and type, option names, member names and issue titles beside the stored ids). Omit for the raw map. No effect on --output table."
 
 // resolveIssueProperties rewrites each issue's properties bag in place into
 // the rows issue property list prints. A nil catalog is fetched on demand,
@@ -882,7 +988,7 @@ func resolveIssueProperties(ctx context.Context, client *cli.APIClient, catalog 
 			return err
 		}
 	}
-	actorNames, err := fetchActorPropertyNames(ctx, client, directory, catalog, bags...)
+	referenceNames, err := fetchPropertyNames(ctx, client, directory, catalog, bags...)
 	if err != nil {
 		return err
 	}
@@ -901,7 +1007,7 @@ func resolveIssueProperties(ctx context.Context, client *cli.APIClient, catalog 
 			sort.Strings(unknown)
 			return fmt.Errorf("resolve properties: %s has values for property definitions missing from the catalog (%s); re-run to fetch a current catalog", issueDisplayKey(t.issue), strings.Join(unknown, ", "))
 		}
-		t.issue["properties"] = buildIssuePropertyRows(catalog, t.bag, actorNames)
+		t.issue["properties"] = buildIssuePropertyRows(catalog, t.bag, referenceNames)
 	}
 	return nil
 }
@@ -948,9 +1054,9 @@ func runIssuePropertyList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	// A failed member lookup leaves display on the raw reference.
-	actorNames, _ := fetchActorPropertyNames(ctx, client, &memberDirectory{}, properties, bag)
-	rows := buildIssuePropertyRows(properties, bag, actorNames)
+	// Display unavailable issues without exposing their IDs in the table.
+	referenceNames, _ := fetchPropertyNames(ctx, client, &memberDirectory{}, properties, bag)
+	rows := buildIssuePropertyRows(properties, bag, referenceNames)
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, rows)
@@ -1002,8 +1108,8 @@ func runIssuePropertySet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("set property: %w", err)
 	}
 	// The value is already written; a failed member lookup must not fail the command.
-	actorNames, _ := fetchActorPropertyNames(ctx, client, &members, properties, result.Properties)
-	rows := buildIssuePropertyRows(properties, result.Properties, actorNames)
+	referenceNames, _ := fetchPropertyNames(ctx, client, &members, properties, result.Properties)
+	rows := buildIssuePropertyRows(properties, result.Properties, referenceNames)
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, rows)

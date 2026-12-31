@@ -28,6 +28,7 @@ var guestRoutes = compileGuestRoutes([]string{
 	"POST /api/issues/table/rows",
 	"POST /api/issues/table/facets",
 	"GET /api/issues/search",
+	"GET /api/issues/references",
 	"GET /api/issues/child-progress",
 	"GET /api/issues/children",
 	"GET /api/issues/grouped",

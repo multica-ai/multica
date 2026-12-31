@@ -1732,7 +1732,11 @@ export function useRealtimeSync(
     const unsubProjectAccessRevoked = ws.on("project:access_revoked", (payload) => {
       const wsId = getCurrentWsId();
       const projectId = (payload as { project_id?: unknown } | null)?.project_id;
-      if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
+      if (wsId && typeof projectId === "string" && projectId) {
+        dropRevokedProject(qc, wsId, projectId);
+        // Compact references do not include project IDs. Drop titles immediately.
+        void qc.resetQueries({ queryKey: issueKeys.references(wsId) });
+      }
       invalidateWorkspaceScopedQueries(qc);
     });
 

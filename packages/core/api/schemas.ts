@@ -1984,6 +1984,12 @@ export const CommentSubIssueTaskResponseSchema = z.object({
   task_id: z.string().min(1),
 }).loose();
 
+export const IssueReferencesSchema = z.object({
+  issues: z.array(z.object({
+    id: z.string().min(1), identifier: z.string().min(1), title: z.string(),
+  })).default([]),
+});
+
 const IssueBlockerSchema = z.object({
   id: z.string(), identifier: z.string(), title: z.string(), status: z.string(),
   via: z.string(), closed: z.boolean(),

@@ -1790,12 +1790,13 @@ func (q *Queries) ListIssueGCStatuses(ctx context.Context, arg ListIssueGCStatus
 const listIssueRefsInWorkspace = `-- name: ListIssueRefsInWorkspace :many
 SELECT id, number, title, status, project_id FROM issue
 WHERE workspace_id = $1
-  AND id = ANY($2::uuid[])
+  AND (id = ANY($2::uuid[]) OR number = ANY($3::int[]))
 `
 
 type ListIssueRefsInWorkspaceParams struct {
 	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 	Ids         []pgtype.UUID `json:"ids"`
+	Numbers     []int32       `json:"numbers"`
 }
 
 type ListIssueRefsInWorkspaceRow struct {
@@ -1806,10 +1807,10 @@ type ListIssueRefsInWorkspaceRow struct {
 	ProjectID pgtype.UUID `json:"project_id"`
 }
 
-// GetIssueRefInWorkspace for a page: every original the page's duplicates
-// point at, in one read.
+// Resolve a page of issue references. CLI inputs may include issue numbers
+// after matching the workspace prefix. Other callers supply only UUIDs.
 func (q *Queries) ListIssueRefsInWorkspace(ctx context.Context, arg ListIssueRefsInWorkspaceParams) ([]ListIssueRefsInWorkspaceRow, error) {
-	rows, err := q.db.Query(ctx, listIssueRefsInWorkspace, arg.WorkspaceID, arg.Ids)
+	rows, err := q.db.Query(ctx, listIssueRefsInWorkspace, arg.WorkspaceID, arg.Ids, arg.Numbers)
 	if err != nil {
 		return nil, err
 	}

@@ -4029,7 +4029,16 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Title == "" && req.AutoTitle {
 		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
+	var propertyViewer *projectaccess.Hidden
+	if len(properties) > 0 {
+		hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		propertyViewer = &hidden
+	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+		PropertyViewer:         propertyViewer,
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,

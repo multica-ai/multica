@@ -912,6 +912,8 @@
       "checkbox": "Флажок",
       "url": "URL",
       "actor": "Участник",
+      "issue": "Задача",
+      "multi_issue": "Несколько задач",
       "multi_actor": "Участники",
       "multi_text": "Список текстовых значений",
       "multi_url": "Список URL"

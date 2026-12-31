@@ -454,11 +454,11 @@ SELECT id, number, title, status FROM issue
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: ListIssueRefsInWorkspace :many
--- GetIssueRefInWorkspace for a page: every original the page's duplicates
--- point at, in one read.
+-- Resolve a page of issue references. CLI inputs may include issue numbers
+-- after matching the workspace prefix. Other callers supply only UUIDs.
 SELECT id, number, title, status, project_id FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')
-  AND id = ANY(sqlc.arg('ids')::uuid[]);
+  AND (id = ANY(sqlc.arg('ids')::uuid[]) OR number = ANY(sqlc.arg('numbers')::int[]));
 
 -- name: ClearIssueDuplicatesOf :many
 -- Deleting an issue clears the pointers of its duplicates, the way deleting a

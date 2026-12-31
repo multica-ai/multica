@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
 )
 
@@ -162,5 +163,38 @@ func TestRunPropertyGetKeepsUsageCount(t *testing.T) {
 		if got.UsageCount != 2 {
 			t.Errorf("runPropertyGet(%q) usage_count = %d, want 2", ref, got.UsageCount)
 		}
+	}
+}
+
+func TestIssuePropertyReferencesBatchKeysAndNames(t *testing.T) {
+	const first = "11111111-2222-4333-8444-555555555555"
+	const second = "22222222-2222-4333-8444-555555555555"
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/issues/references" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		refs := r.URL.Query().Get("ids")
+		calls = append(calls, refs)
+		items := []propertyIssueRef{{ID: first, Identifier: "DEV-1", Title: "Updated"}}
+		if refs == "DEV-1,DEV-2" {
+			items = append(items, propertyIssueRef{ID: second, Identifier: "DEV-2"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"issues": items})
+	}))
+	defer srv.Close()
+	client := cli.NewAPIClient(srv.URL, "workspace", "")
+	def := propertyDTO{ID: "p", Type: "multi_issue"}
+	raw, err := encodeIssuePropertyValue(t.Context(), client, nil, def, "dev-1, DEV-2")
+	if err != nil || string(raw) != `["`+first+`","`+second+`"]` {
+		t.Fatalf("stored %s, %v", raw, err)
+	}
+	bag := map[string]any{"p": []any{first, second}}
+	names, err := fetchPropertyNames(t.Context(), client, nil, []propertyDTO{def}, bag, bag)
+	if err != nil || !reflect.DeepEqual(calls, []string{"DEV-1,DEV-2", first + "," + second}) {
+		t.Fatalf("requests %v, %v", calls, err)
+	}
+	if got := formatIssuePropertyValue(def, bag["p"], names); got != "DEV-1 Updated, Unavailable" {
+		t.Fatal(got)
 	}
 }

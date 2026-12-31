@@ -98,3 +98,28 @@ func TestSelectValueHintsAreBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestIssueReferenceValues(t *testing.T) {
+	a, b := uuid.NewString(), uuid.NewString()
+	for _, tc := range []struct {
+		kind        string
+		input, want any
+	}{
+		{"issue", strings.ToUpper(a), a},
+		{"multi_issue", []string{b, a, strings.ToUpper(b)}, []string{b, a}},
+		{"issue", "DEV-42", nil},
+		{"issue", []string{a}, nil},
+		{"multi_issue", a, nil},
+		{"multi_issue", []string{}, nil},
+		{"multi_issue", []any{a, false}, nil},
+		{"multi_issue", []string{b, "invalid"}, nil},
+		{"multi_issue", slices.Repeat([]string{a}, MaxListValues+1), nil},
+	} {
+		raw, _ := json.Marshal(tc.input)
+		got, err := ValidateValue(db.IssueProperty{Type: tc.kind}, raw)
+		want, _ := json.Marshal(tc.want)
+		if tc.want == nil && err == nil || tc.want != nil && (err != nil || string(got) != string(want)) {
+			t.Errorf("%s(%s) = %s, %v, want %s", tc.kind, raw, got, err, want)
+		}
+	}
+}

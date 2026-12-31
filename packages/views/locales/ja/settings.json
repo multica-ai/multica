@@ -887,6 +887,8 @@
       "checkbox": "チェックボックス",
       "url": "URL",
       "actor": "メンバー",
+      "issue": "タスク（単一選択）",
+      "multi_issue": "タスク（複数選択）",
       "multi_actor": "メンバー（複数選択）",
       "multi_text": "テキストリスト",
       "multi_url": "URLリスト"

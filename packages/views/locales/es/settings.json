@@ -896,6 +896,8 @@
       "checkbox": "Casilla",
       "url": "URL",
       "actor": "Miembro",
+      "issue": "Tarea",
+      "multi_issue": "Varias tareas",
       "multi_actor": "Miembros",
       "multi_text": "Lista de texto",
       "multi_url": "Lista de URL"

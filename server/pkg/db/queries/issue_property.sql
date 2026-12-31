@@ -83,3 +83,10 @@ LEFT JOIN issue i
  AND (i.properties -> sqlc.arg('property_key')::text) ? opt
 GROUP BY opt
 HAVING COUNT(i.id) > 0;
+
+-- name: LockIssuePropertyValues :one
+-- Unsetting a value does not take the definition lock. Serialize with it
+-- before checking which unavailable references can be retained.
+SELECT properties FROM issue
+WHERE id = $1 AND workspace_id = $2
+FOR NO KEY UPDATE;

@@ -54,7 +54,7 @@ const (
 	maxPropertyActorValues = 20
 )
 
-var validPropertyTypes = []string{"text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor", "multi_text", "multi_url"}
+var validPropertyTypes = []string{"text", "number", "select", "multi_select", "date", "checkbox", "url", "actor", "multi_actor", "multi_text", "multi_url", "issue", "multi_issue"}
 
 // Property icons use stable catalog keys that the Web client maps to its
 // icon glyphs. Keeping this allowlist at the API boundary prevents arbitrary text
@@ -800,6 +800,35 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 				return fail(status, msg)
 			}
 		}
+		if issueproperty.IsIssue(def.Type) {
+			ctx := r.Context()
+			hidden, err := h.hiddenProjects(r, uuidToString(issue.WorkspaceID))
+			if err != nil {
+				return err
+			}
+			// An unset can race the initial load. Read the current bag under
+			// the row lock before exempting any previously stored references.
+			current, err := q.LockIssuePropertyValues(ctx, db.LockIssuePropertyValuesParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fail(http.StatusNotFound, "issue not found")
+			}
+			if err != nil {
+				return err
+			}
+			var previous map[string]json.RawMessage
+			if err := json.Unmarshal(current, &previous); err != nil {
+				return err
+			}
+			references := make(issueproperty.References)
+			if err := references.Add(def, value, previous[uuidToString(def.ID)]); err != nil {
+				return err
+			}
+			if field, err := references.Check(ctx, q, issue.WorkspaceID, &hidden); err != nil {
+				return err
+			} else if field != "" {
+				return fail(http.StatusBadRequest, issueproperty.Unavailable)
+			}
+		}
 		updated, err = q.SetIssuePropertyValue(r.Context(), db.SetIssuePropertyValueParams{
 			ID:          issue.ID,
 			WorkspaceID: issue.WorkspaceID,
@@ -1378,4 +1407,49 @@ func selectPropertySortExpr(defID string, cfg PropertyConfig) string {
 		return ""
 	}
 	return fmt.Sprintf("(CASE i.properties->>'%s'%s END)::numeric", defID, b.String())
+}
+
+// ListIssueReferences hydrates a page of property values without returning
+// unrequested issue fields or distinguishing hidden targets from deleted ones.
+func (h *Handler) ListIssueReferences(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	ws, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	raw := strings.Split(r.URL.Query().Get("ids"), ",")
+	if len(raw) > 100 {
+		writeError(w, http.StatusBadRequest, "at most 100 issue references per request")
+		return
+	}
+	prefix := h.getIssuePrefix(r.Context(), ws)
+	var numbers []int32
+	ids := make([]pgtype.UUID, 0, len(raw))
+	for _, s := range raw {
+		if key := splitIdentifier(s); key != nil && strings.EqualFold(key.prefix, prefix) {
+			numbers = append(numbers, key.number)
+			continue
+		}
+		id, ok := parseUUIDOrBadRequest(w, s, "issue id")
+		if !ok {
+			return
+		}
+		ids = append(ids, id)
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListIssueRefsInWorkspace(r.Context(), db.ListIssueRefsInWorkspaceParams{WorkspaceID: ws, Ids: ids, Numbers: numbers})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve issue references")
+		return
+	}
+	issues := make([]IssueRefResponse, 0, len(rows))
+	for _, row := range rows {
+		if hidden.CanSeeProject(row.ProjectID) {
+			issues = append(issues, IssueRefResponse{ID: uuidToString(row.ID), Identifier: prefix + "-" + strconv.Itoa(int(row.Number)), Title: row.Title, Status: row.Status})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
 }

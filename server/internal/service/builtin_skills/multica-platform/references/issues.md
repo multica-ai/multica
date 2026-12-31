@@ -205,6 +205,10 @@ multica issue property unset <issue-id> --name Environment
   workspace members only. `--value` takes a member name, email, UUID, short id,
   or an explicit `member:<uuid>`; `multi_actor` takes a comma-separated list
   (duplicates dropped, order kept, max 20).
+- `issue` takes a visible issue key or UUID in the workspace. `multi_issue`
+  takes up to 20 comma-separated keys or UUIDs, e.g. `--value "DEV-4,DEV-9"`.
+  Stored UUIDs survive renames. Missing or inaccessible issues display as
+  `Unavailable`. Keep their stored UUIDs when editing other entries in place.
 - `multi_text` / `multi_url` properties hold free-form lists: `--value` is a
   comma-separated list of strings / http(s) URLs (empty entries skipped,
   duplicates dropped, order kept, max 20). They take no options. An entry that
@@ -262,7 +266,7 @@ multica issue get <issue-id> --resolve-properties
 ```
 
   Read `display` for a single value and `display_values` for a multi-value
-  property (multi_select, multi_actor, multi_text, multi_url); `value` keeps
+  property (multi_select, multi_actor, multi_issue, multi_text, multi_url); `value` keeps
   the stored ids / strings.
 
 ## Status changes have server side effects
