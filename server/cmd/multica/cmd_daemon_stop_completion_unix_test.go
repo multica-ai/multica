@@ -71,6 +71,7 @@ func TestDaemonStopForceRejectsGracefulExitWithSurvivingRun(t *testing.T) {
 		t.Fatalf("invalid test task PID: %q (%v)", line, err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(taskPID, syscall.SIGKILL) })
+	recordDaemonPID(t, profile, child.Process.Pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(child.Process.Pid)}
 	_, port := stopTestServer(t, health, func() { _ = os.WriteFile(release, nil, 0o600) })
 	stopErr := stopDaemonAndWait(profile, port, health, time.Second, time.Second)

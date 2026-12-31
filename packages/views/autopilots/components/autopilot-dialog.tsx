@@ -477,35 +477,58 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
         </DialogTitle>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-5 pt-3 pb-2 shrink-0 border-b">
-          <div className="flex items-center gap-2 text-caption">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex size-5 items-center justify-center rounded-md bg-primary/15 text-primary">
+        <div className="flex items-center justify-between gap-2 px-5 pt-3 pb-2 shrink-0 border-b">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-caption">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
                 <Rocket className="size-3" />
               </span>
-              <span className="font-medium text-foreground">
+              <span
+                className="min-w-0 truncate font-medium text-foreground"
+                title={
+                  isCreate
+                    ? t(($) => $.dialog.header_create)
+                    : t(($) => $.dialog.header_edit)
+                }
+              >
                 {isCreate
                   ? t(($) => $.dialog.header_create)
                   : t(($) => $.dialog.header_edit)}
               </span>
             </div>
-            <span className="text-faint-foreground">·</span>
-            <span className="text-muted-foreground">{t(($) => $.dialog.subtitle)}</span>
+            <span className="hidden shrink-0 text-faint-foreground sm:inline">·</span>
+            <span className="hidden min-w-0 truncate text-muted-foreground sm:inline">
+              {t(($) => $.dialog.subtitle)}
+            </span>
             {workspaceName && (
               <>
-                <ChevronRight className="size-3 text-faint-foreground" />
-                <span className="text-muted-foreground">{workspaceName}</span>
+                <ChevronRight className="hidden size-3 shrink-0 text-faint-foreground md:inline" />
+                <span className="hidden min-w-0 truncate text-muted-foreground md:inline">
+                  {workspaceName}
+                </span>
               </>
             )}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {!isCreate && props.canManageAccess && (
               <>
                 <Popover>
-                  <PopoverTrigger className="flex items-center gap-1.5 rounded-sm px-2 py-1 text-caption text-muted-foreground transition-all hover:bg-accent/60 hover:text-foreground hover:opacity-100 cursor-pointer">
-                    <Users className="size-3.5" />
-                    <span>{t(($) => $.access.title)}</span>
-                  </PopoverTrigger>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <PopoverTrigger
+                          aria-label={t(($) => $.access.title)}
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm p-1.5 sm:px-2 sm:py-1 text-caption text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground hover:opacity-100 cursor-pointer"
+                        >
+                          <Users className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="hidden sm:inline">{t(($) => $.access.title)}</span>
+                        </PopoverTrigger>
+                      }
+                    />
+                    <TooltipContent side="bottom" className="sm:hidden">
+                      {t(($) => $.access.title)}
+                    </TooltipContent>
+                  </Tooltip>
                   <PopoverContent align="end" sideOffset={6} keepMounted className="w-80">
                     <PopoverHeader>
                       <PopoverTitle>{t(($) => $.access.title)}</PopoverTitle>
@@ -1033,7 +1056,7 @@ function TriggerKindSection({
       <SegmentedToggle
         value={kind}
         onChange={onChange}
-        buttonClassName="px-3 py-1.5 text-body"
+        buttonClassName="px-3 py-1.5 text-body whitespace-nowrap"
         options={[
           [
             "schedule",

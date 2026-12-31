@@ -81,7 +81,7 @@ export function __resetInlineMediaBlobCacheForTests(): void {
 //
 // `pending` is true while that upgrade is still in flight — `url` is then the
 // picked URL, which this client may be unable to load. A caller that treats a
-// load failure as meaningful (the viewer skips broken images) waits it out
+// load failure as meaningful (the viewer reports it) waits it out
 // instead of rendering it.
 // Viewers and neighbour prefetch reauthenticate stale metadata on mount;
 // inline thumbnails stay lazy. A disabled call fetches nothing and returns

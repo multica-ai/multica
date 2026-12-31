@@ -1,7 +1,7 @@
 "use client";
 
 import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
-import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -65,6 +65,7 @@ import {
   PanelSection,
   isPathWithin,
   panelRowStateClass,
+  usePanelScrollRef,
 } from "../panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { SidebarProjectMenu } from "../sidebar-project-menu";
@@ -74,6 +75,15 @@ import { CollectionRowContext } from "../collection-list/row-context";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { ProjectsSectionSettings, SECTION_SETTINGS_REVEAL_CLASS } from "./sidebar-settings";
 import { PrivateProjectLock, SidebarIssueList, TreeRow, TreeToggleRow } from "./sidebar-tree";
+import {
+  isSidebarIssueDrag,
+  SIDEBAR_ISSUE_TARGET_PREFIX,
+  resolveSidebarIssueDrop,
+  parseSidebarIssueTargetId,
+  sidebarIssueTargetId,
+  useMoveIssueToProject,
+} from "./sidebar-issue-drag";
+import { WorkflowHandoffConfirmDialog } from "../../workflows/handoff-confirm-dialog";
 
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
@@ -215,9 +225,10 @@ export function ProjectsSection({
   );
   const topIds = useMemo(() => rows.map((row) => row.id), [rows]);
   const placement = useMemo(() => projectRowPlacement(rows), [rows]);
+  const scrollRef = usePanelScrollRef();
   const collisionDetection = useMemo(
-    () => projectCollisionDetection(placement, folders.canFile),
-    [placement, folders.canFile],
+    () => projectCollisionDetection(placement, folders.canFile, scrollRef),
+    [placement, folders.canFile, scrollRef],
   );
   const activeProjectId = plainRowsLit
     ? (projects.find((project) => isPathWithin(pathname, p.projectDetail(project.id)))?.id ?? null)
@@ -231,6 +242,12 @@ export function ProjectsSection({
   }, [locate, rows, setExpanded]);
 
   const { canFile, moveProject } = folders;
+  const {
+    move: moveIssueToProject,
+    pendingHandoff,
+    confirmHandoff,
+    cancelHandoff,
+  } = useMoveIssueToProject(wsId, projects);
 
   const onDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
@@ -238,6 +255,12 @@ export function ProjectsSection({
       if (!over) return;
       const activeId = String(active.id);
       const overId = String(over.id);
+      if (isSidebarIssueDrag(activeId)) {
+        const drop = resolveSidebarIssueDrop(activeId, overId, active.data.current);
+        // A drop back onto the issue's own project resolves to null.
+        if (drop) moveIssueToProject(drop.issue, drop.targetProjectId);
+        return;
+      }
       const from = placement.get(activeId);
       if (!from) return;
       if (overId.startsWith(FOLDER_DROP_PREFIX)) {
@@ -263,7 +286,7 @@ export function ProjectsSection({
         projectSettings: { ordering: "manual" },
       });
     },
-    [rows, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject],
+    [rows, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject, moveIssueToProject],
   );
 
   const isOpenProject = (project: Project) =>
@@ -282,6 +305,7 @@ export function ProjectsSection({
       activeIssueId={litSource === projectSidebarSource(project.id) ? activeIssueId : null}
       openIssueId={activeIssueId}
       located={locatedSource === projectSidebarSource(project.id)}
+      issueDragEnabled
     />
   );
 
@@ -364,6 +388,20 @@ export function ProjectsSection({
             )}
           </PanelList>
         </SortableContext>
+        <WorkflowHandoffConfirmDialog
+          issue={
+            pendingHandoff
+              ? {
+                  id: pendingHandoff.issue.id,
+                  identifier: pendingHandoff.issue.identifier,
+                }
+              : null
+          }
+          toStatus=""
+          toProject={pendingHandoff?.project ?? null}
+          onCancel={cancelHandoff}
+          onConfirm={confirmHandoff}
+        />
       </DndContext>
       <PanelList className="mt-px">
         {totalProjects === 0 ? (
@@ -463,7 +501,31 @@ function folderHolds(row: SidebarFolderRow<Project>, match: (project: Project) =
 const projectCollisionDetection = (
   placement: ReadonlyMap<string, ProjectRowPlace>,
   canFile: boolean,
+  scrollRef: RefObject<HTMLElement | null> | null,
 ): CollisionDetection => (args) => {
+  if (isSidebarIssueDrag(String(args.active.id))) {
+    // A block scrolled out of the panel keeps its rect, which then lies under
+    // the panel's header or below its edge. Only what is in view is a target.
+    const view = scrollRef?.current?.getBoundingClientRect();
+    const pointer = args.pointerCoordinates;
+    if (view && pointer && (pointer.y < view.top || pointer.y > view.bottom)) return [];
+    // A project's whole block is its drop zone: hit-test the pointer against
+    // every target block's rect — the issue's own project included, so a
+    // small drag inside the own project answers itself (a no-op) instead of
+    // handing its space to the block above. Rows between blocks that are no
+    // targets, like folder rows, fall outside every rect and hit nothing.
+    const candidates = args.droppableContainers.filter((container) =>
+      String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX),
+    );
+    const within = pointerWithin({ ...args, droppableContainers: candidates });
+    const hit = within.find(
+      (collision) => parseSidebarIssueTargetId(String(collision.id)) !== undefined,
+    );
+    if (!hit) return [];
+    const container = candidates.find((c) => String(c.id) === hit.id);
+    if (!container) return [];
+    return [{ id: container.id, data: { droppableContainer: container, value: 0 } }];
+  }
   const from = placement.get(String(args.active.id));
   const isProject = from?.kind === "project";
   if (isProject && canFile) {
@@ -481,6 +543,7 @@ const projectCollisionDetection = (
     ...args,
     droppableContainers: args.droppableContainers.filter((container) => {
       if (String(container.id).startsWith(FOLDER_DROP_PREFIX)) return false;
+      if (String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX)) return false;
       if (!isProject) return placement.get(String(container.id))?.container === from?.container;
       return container.id !== from.container;
     }),
@@ -658,16 +721,40 @@ function NoProjectTreeItem({
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: NO_PROJECT_ORDER_ID,
   });
+  // An issue dropped anywhere in this block leaves every project. The drop
+  // ref sits on the block's li — its rect covers the row and the disclosed
+  // issue list — so the zone spans the whole block, not just the row.
+  const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
+    id: sidebarIssueTargetId(null),
+  });
+  const setBlockRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setNodeRef, setIssueDropRef],
+  );
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setActivatorNodeRef(node);
+    },
+    [setActivatorNodeRef],
+  );
 
   return (
     <li
-      ref={setNodeRef}
+      ref={setBlockRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
+      className={cn(
+        isDragging && SORTABLE_ROW_DRAGGING_CLASS,
+        // The drop zone is the project's whole block: the outline wraps the
+        // row and its disclosed issue list, the row's tint marks the target.
+        issueDropOver && "rounded-lg ring-1 ring-surface-border",
+      )}
     >
       <TreeToggleRow
         ref={rowRef}
-        rowRef={setActivatorNodeRef}
+        rowRef={setRowRef}
         {...listeners}
         label={label}
         icon={<FolderMinus className="size-4 shrink-0" />}
@@ -676,6 +763,7 @@ function NoProjectTreeItem({
         onExpandedChange={setExpanded}
         listId={listId}
         onPrefetch={prefetch}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground")}
         trailing={
           <span className="relative flex h-5 min-w-5 items-center justify-end">
             {showCount && (
@@ -708,6 +796,7 @@ function NoProjectTreeItem({
           activeIssueId={activeIssueId}
           openIssueId={openIssueId}
           ownsOpen={(issue) => !issue.project_id}
+          issueDragEnabled
           onCollapse={() => {
             setExpanded(false);
             rowRef.current?.focus();
@@ -729,6 +818,7 @@ function ProjectTreeItem({
   activeIssueId,
   openIssueId,
   located,
+  issueDragEnabled = false,
 }: {
   wsId: string;
   userId: string | undefined;
@@ -740,6 +830,7 @@ function ProjectTreeItem({
   activeIssueId: string | null;
   openIssueId: string | null;
   located: boolean;
+  issueDragEnabled?: boolean;
 }) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
@@ -755,18 +846,44 @@ function ProjectTreeItem({
   const prefetch = usePrefetch(wsId, source, params);
 
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
+  // An issue dropped anywhere in this project's block files into it. The
+  // drop ref sits on the block's li — its rect covers the row and the
+  // disclosed issue list — so the zone spans the whole block, not just
+  // the row.
+  const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
+    id: sidebarIssueTargetId(project.id),
+  });
+  const setBlockRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setNodeRef, setIssueDropRef],
+  );
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setActivatorNodeRef(node);
+    },
+    [setActivatorNodeRef],
+  );
   const rowMenu = useRowMenu();
 
   return (
     <li
-      ref={setNodeRef}
+      ref={setBlockRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
+      className={cn(
+        isDragging && SORTABLE_ROW_DRAGGING_CLASS,
+        // The drop zone is the project's whole block: the outline wraps the
+        // row and its disclosed issue list, the row's tint marks the target.
+        issueDropOver && "rounded-lg ring-1 ring-surface-border",
+      )}
     >
       <TreeRow
         ref={linkRef}
-        rowRef={setActivatorNodeRef}
+        rowRef={setRowRef}
         {...listeners}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground")}
         href={p.projectDetail(project.id)}
         label={project.title}
         icon={
@@ -820,6 +937,7 @@ function ProjectTreeItem({
           activeIssueId={activeIssueId}
           openIssueId={openIssueId}
           ownsOpen={(issue) => issue.project_id === project.id}
+          issueDragEnabled={issueDragEnabled}
           onCollapse={() => {
             setExpanded(false);
             linkRef.current?.focus();

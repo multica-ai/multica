@@ -74,6 +74,7 @@ const { mockActorNameResult } = vi.hoisted(() => ({
     getMemberName: () => "Mock Member",
     getAgentName: () => "Mock Agent",
     getSquadName: () => "Mock Squad",
+    hasActor: () => true,
   },
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({

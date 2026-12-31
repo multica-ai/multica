@@ -427,7 +427,7 @@ function StoreThemeCard({ theme }: { theme: StoreTheme }) {
               <SegmentedToggle<StoreThemeMode>
                 value={mode}
                 onChange={setMode}
-                buttonClassName="px-1.5 py-0 text-caption"
+                buttonClassName="px-1.5 py-0 text-caption whitespace-nowrap"
                 options={supported.map(
                   (m) => [m, m === "light" ? t(($) => $.appearance.mode.light) : t(($) => $.appearance.mode.dark)] as const,
                 )}

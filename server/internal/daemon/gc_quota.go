@@ -108,6 +108,9 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 
 	if opts.ArtifactsOnly {
 		d.runArtifactsOnlyGC(ctx, opts.DryRun, &report)
+		if !opts.DryRun && len(report.Items) > 0 {
+			d.invalidateStorageCache()
+		}
 		return report
 	}
 
@@ -400,7 +403,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	if !inspectTaskWorkdir(ctx, taskDir, ask).allCleanAndPushed() {
 		return 0, false
 	}
 	size, err := dirSizeContext(ctx, taskDir)
@@ -423,7 +427,9 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	bytes, removed := d.cleanMeasuredTaskDir(taskDir, size)
+	bytes, removed := d.cleanMeasuredTaskDirIf(taskDir, size, func() bool {
+		return inspectTaskWorkdir(ctx, taskDir, known).allCleanAndPushed() && !execenv.QuotaHoldActive(taskDir)
+	})
 	if !removed {
 		return 0, false
 	}
@@ -515,7 +521,8 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	if err != nil {
 		return 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, ask)
 	var totalFreed int64
 	for _, c := range checkouts {
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
@@ -547,6 +554,13 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 				}
 			}
 		} else {
+			// Measuring can take a while; keep files saved since the inspection.
+			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !match(c.State) {
+				continue
+			}
+			if execenv.QuotaHoldActive(taskDir) || !d.stillOwnsTaskDir(taskDir) {
+				break
+			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: quota remove checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue

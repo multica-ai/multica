@@ -456,20 +456,22 @@ func TestDualWriteEmptyRoomStillPublishes(t *testing.T) {
 	}
 }
 
-func TestAccountDeletionWithoutUserRoom(t *testing.T) {
-	for _, via := range []string{"redis", "dual-write"} {
-		t.Run(via, func(t *testing.T) {
-			hub := NewHub()
-			client := attachRealtimeTestClient(hub, ScopeWorkspace, "workspace-1")
-			frame := AccountDeletedFrame(client.userID)
-			if via == "redis" {
-				deliverEnvelope(hub, nil, nil, envelope{Scope: ScopeUser, ScopeID: client.userID, EventID: "delete", PayloadJSON: string(frame)})
-			} else {
-				newDualWriteBroadcaster(hub, &recordingManagedRelay{}).SendToUser(client.userID, frame)
-			}
-			if !client.stopped.Load() {
-				t.Fatal("connection remained open after account deletion")
-			}
-		})
+func TestAccountEndedWithoutUserRoom(t *testing.T) {
+	for _, eventType := range []string{EventAccountDeleted, EventAccountSuspended} {
+		for _, via := range []string{"redis", "dual-write"} {
+			t.Run(eventType+"/"+via, func(t *testing.T) {
+				hub := NewHub()
+				client := attachRealtimeTestClient(hub, ScopeWorkspace, "workspace-1")
+				frame := AccountEndedFrame(eventType, client.userID)
+				if via == "redis" {
+					deliverEnvelope(hub, nil, nil, envelope{Scope: ScopeUser, ScopeID: client.userID, EventID: "delete", PayloadJSON: string(frame)})
+				} else {
+					newDualWriteBroadcaster(hub, &recordingManagedRelay{}).SendToUser(client.userID, frame)
+				}
+				if !client.stopped.Load() {
+					t.Fatal("connection remained open after the account ended")
+				}
+			})
+		}
 	}
 }

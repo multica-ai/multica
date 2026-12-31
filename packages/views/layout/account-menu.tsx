@@ -202,7 +202,7 @@ export function AccountMenu({
           side={variant === "icon" ? "right" : "top"}
           align={variant === "icon" ? "end" : "start"}
           sideOffset={8}
-          className={cn("w-64", arriving && "account-language-arrival")}
+          className={cn("w-auto min-w-64 max-w-[min(22rem,calc(100vw-1rem))]", arriving && "account-language-arrival")}
         >
           <div className="flex items-center gap-2 px-2 py-1.5">
             {avatar("lg")}
@@ -233,7 +233,7 @@ export function AccountMenu({
                   }
                 />
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
+              <DropdownMenuSubContent className="w-auto min-w-56 max-w-[min(22rem,calc(100vw-1rem))]">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>{t(($) => $.account.mode)}</DropdownMenuLabel>
                   <DropdownMenuRadioGroup value={modeValue} onValueChange={(next) => setMode(next as string)}>

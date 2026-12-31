@@ -708,13 +708,13 @@ describe("SettingsPage search for platform-specific preferences", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("leaves it out where the Notification API is missing", () => {
+  it("offers browser setup guidance even when the Notification API is missing", () => {
     vi.stubGlobal("Notification", undefined);
     renderWithI18n(<SettingsPage />);
     search("browser");
     expect(
       screen.queryByRole("option", { name: /Browser notifications/ }),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
   });
 
   it("keeps the other notification results on desktop", () => {

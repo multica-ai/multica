@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -18,17 +20,103 @@ import (
 
 func TestInternalListenerConfiguration(t *testing.T) {
 	s := NewService(nil, StatusCategory{})
-	if server, err := NewServer("", s); err != nil || server != nil {
+	if server, err := NewServer("", s, fakeAccounts{}); err != nil || server != nil {
 		t.Fatal("empty port must disable listener")
 	}
 	for _, port := range []string{"0", "-1", "65536", "0.0.0.0:6061", "localhost:6061", ":6061"} {
-		if _, err := NewServer(port, s); err == nil {
+		if _, err := NewServer(port, s, fakeAccounts{}); err == nil {
 			t.Fatalf("accepted %q", port)
 		}
 	}
-	server, err := NewServer("6061", s)
+	server, err := NewServer("6061", s, fakeAccounts{})
 	if err != nil || server.Addr != "127.0.0.1:6061" {
 		t.Fatalf("listener=%+v err=%v", server, err)
+	}
+}
+
+type fakeAccounts struct{}
+
+func (fakeAccounts) SuspendAccount(_ context.Context, r AccountRequest) (Account, error) {
+	return Account{UserID: r.UserID, State: "suspended", SuspendedBy: r.Actor, CredentialsRevoked: r.RevokeCredentials}, nil
+}
+func (fakeAccounts) UnsuspendAccount(_ context.Context, r AccountRequest) (Account, error) {
+	return Account{}, fmt.Errorf("%w: actor and reason are required", ErrInvalid)
+}
+func (fakeAccounts) GetAccount(context.Context, AccountRequest) (Account, error) {
+	return Account{}, ErrAccountNotFound
+}
+
+// Anything in the network namespace can reach the port, so every route needs
+// the token, which only a reader of the server's files has.
+func TestListenerRequiresItsToken(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(free.Addr().(*net.TCPAddr).Port)
+	// A file left behind by an earlier process, readable by others.
+	if err := os.WriteFile(TokenPath(port), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(port, NewService(nil, StatusCategory{}), fakeAccounts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While another process holds the port its token must stay in place.
+	if err := server.ListenAndServe(); err == nil {
+		t.Fatal("bound a port that is in use")
+	}
+	if token, err := ReadToken(port); err != nil || token != "stale" {
+		t.Fatalf("token after a failed start = %q, %v; want it untouched", token, err)
+	}
+	_ = free.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	t.Cleanup(func() { _ = server.Close(); <-done })
+	var token string
+	for start := time.Now(); token == "" || token == "stale"; {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the listener did not publish its token")
+		}
+		time.Sleep(5 * time.Millisecond)
+		token, _ = ReadToken(port)
+	}
+	if info, err := os.Stat(TokenPath(port)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token file = %v, %v; want mode 0600", info, err)
+	}
+
+	call := func(path, authorization, body string) int {
+		req, err := http.NewRequest("POST", "http://127.0.0.1:"+port+path, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	for _, path := range []string{"/maintenance/jobs", "/maintenance/accounts/suspend", "/maintenance/accounts/status"} {
+		for _, authorization := range []string{"", "Bearer ", "Bearer stale", token} {
+			if code := call(path, authorization, "{}"); code != http.StatusUnauthorized {
+				t.Fatalf("%s with authorization %q = %d, want 401", path, authorization, code)
+			}
+		}
+	}
+	for path, want := range map[string]int{
+		"/maintenance/accounts/suspend":   http.StatusOK,
+		"/maintenance/accounts/unsuspend": http.StatusBadRequest,
+		"/maintenance/accounts/status":    http.StatusNotFound,
+	} {
+		if code := call(path, "Bearer "+token, "{}"); code != want {
+			t.Fatalf("%s with the token = %d, want %d", path, code, want)
+		}
 	}
 }
 
@@ -50,7 +138,7 @@ func TestInternalHTTPUnexpectedErrorIsNotRetryable(t *testing.T) {
 }
 
 func TestInternalHTTPRejectsMalformedRequestsWithoutDatabase(t *testing.T) {
-	h := NewHandler(NewService(nil, StatusCategory{}))
+	h := NewHandler(NewService(nil, StatusCategory{}), fakeAccounts{})
 	for _, body := range []string{"null", "[]", "{} {}", "{} garbage", `{"unknown":true}`, string(bytes.Repeat([]byte("x"), 17000))} {
 		t.Run(body[:min(len(body), 30)], func(t *testing.T) {
 			req := httptest.NewRequest("POST", "/maintenance/jobs", bytes.NewBufferString(body))
@@ -81,7 +169,7 @@ func TestInternalHTTPRejectsMalformedRequestsWithoutDatabase(t *testing.T) {
 func TestInternalHTTPCreateAdvanceReplayAndConfigure(t *testing.T) {
 	pool, s := fixture(t)
 	seed(t, pool, "old")
-	server, err := NewServer("6061", s)
+	server, err := NewServer("6061", s, fakeAccounts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,13 +181,17 @@ func TestInternalHTTPCreateAdvanceReplayAndConfigure(t *testing.T) {
 	go func() { done <- server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close(); <-done })
 	base := "http://" + listener.Addr().String()
+	t.Setenv("TMPDIR", t.TempDir())
+	if err := writeToken(strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), server.token); err != nil {
+		t.Fatal(err)
+	}
 	call := func(method, path string, body any, want int) Job {
 		t.Helper()
 		req, err := http.NewRequest(method, base+path, bytes.NewReader(asJSON(body)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// No application token: access is through the independent loopback listener.
+		req.Header.Set("Authorization", "Bearer "+server.token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

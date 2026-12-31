@@ -9,10 +9,17 @@ Agent settings that routinely carry credentials are stored encrypted:
 | `agent.mcp_config` | `agent.mcp_config_sealed` | `NULL` |
 | `workspace_mcp_server.config` | `workspace_mcp_server.config_sealed` | `NULL` |
 | `agent_task_queue.runtime_mcp_overlay` | in place, as a JSON string `"multica-sealed:v1:…"` | — |
+| `workspace_share_link.code` | `workspace_share_link.code_sealed` | `NULL` |
 
 A non-NULL sealed column is authoritative. The plaintext column keeps a
 placeholder so a build without this feature never reads ciphertext as
 configuration: it sees an agent with no env, no args and no MCP servers.
+
+An invite code is found by its SHA-256 in `workspace_share_link.code_hash`; the
+sealed copy only lets admins copy the link again. A database that was encrypted
+before that column existed needs one more `./agent_secrets encrypt` once every
+replica runs a build with migration 1069: until then existing codes stay in
+plaintext. A build older than that cannot list or accept a sealed link.
 
 ## Format
 
@@ -66,6 +73,10 @@ Every server process:
 - reloads the table immediately when it reads a value whose key id it does not
   hold (at most once every 10 seconds; concurrent reads share one reload), so a
   value sealed by a replica that already picked up a new key opens everywhere;
+- reads the table over a separate connection, outside the `DATABASE_MAX_CONNS`
+  pool, so a reload never waits for requests that hold that pool. It is one
+  extra connection per process, opened for a load and closed after about a
+  minute idle;
 - seals new values with the newest key it has loaded. If the newest key in the
   table does not unwrap (KMS refused it), the replica keeps sealing with the
   previous key, logs `the newest key is not loaded` and retries every minute;
@@ -150,8 +161,8 @@ If a key is suspected to be exposed:
 - To this build in `plaintext` write mode: set `MULTICA_AGENT_SECRET_WRITE_MODE=plaintext`.
 - To a build without this feature: run `./agent_secrets decrypt` with the KMS
   configuration still in place, check `./agent_secrets status` shows no sealed
-  values, then deploy the old build. Migrations 759 and 760 refuse to roll back
-  while sealed values exist.
+  values, then deploy the old build. Migrations 759, 760 and 1069 refuse to roll
+  back while sealed values exist.
 
 ## Launch arguments
 

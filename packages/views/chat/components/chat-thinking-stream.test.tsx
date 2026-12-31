@@ -6,6 +6,12 @@ import enChat from "../../locales/en/chat.json";
 import enAgents from "../../locales/en/agents.json";
 import { ChatThinkingStream } from "./chat-thinking-stream";
 import { resetChatViewMemory } from "./chat-view-memory";
+import { useModalStore } from "@multica/core/modals";
+import { signInForTest } from "../../test/session";
+
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Ana" }),
+}));
 
 const RESOURCES = { en: { chat: enChat, agents: enAgents } };
 
@@ -56,6 +62,29 @@ describe("ChatThinkingStream", () => {
     );
 
     expect(screen.getByText("Waiting for multica (MUL-42)")).toBeInTheDocument();
+  });
+
+  it("waits for two-step verification with a way to give it", () => {
+    signInForTest({ userId: "user-1" });
+    const stream = (person: string) =>
+      wrap(
+        <ChatThinkingStream
+          foldKey="task-held-1"
+          items={[]}
+          pendingTask={{ task_id: "task-held-1", status: "deferred", needs_verification_from: person }}
+          availability="online"
+          isStreaming
+          isActivePhase
+        />,
+      );
+    const { rerender } = render(stream("user-1"));
+    expect(screen.getByText("Waiting for two-step verification")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: ["task-held-1"] } });
+
+    rerender(stream("user-2"));
+    expect(screen.getByText("Waiting for Ana to verify")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("expands +N more source chips inline and supports silent click-to-inspect details", () => {

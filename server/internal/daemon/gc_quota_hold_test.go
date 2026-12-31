@@ -255,7 +255,7 @@ func TestGCQuotaHoldScope(t *testing.T) {
 		task := createTaskDir(t, d.cfg.WorkspacesRoot, "ws", "task", nil)
 		repo := quotaCheckout(t, task, ".", false)
 		writeFile(t, filepath.Join(repo, ".multica-hold"), 0)
-		if state := inspectCheckoutGitState(t.Context(), repo); state != checkoutStateDirty {
+		if state := inspectCheckoutGitState(t.Context(), repo, nil); state != checkoutStateDirty {
 			t.Fatalf("untracked marker: %s", state)
 		}
 		if _, ok := d.evictQuotaTaskDir(t.Context(), task, newGCRunContext(false, 1, nil), "test"); ok {

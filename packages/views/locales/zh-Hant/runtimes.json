@@ -151,6 +151,20 @@
       "toast_failed": "重新命名機器失敗"
     }
   },
+  "run_verification": {
+    "title": "兩步驟驗證",
+    "require": "執行開始前需要驗證",
+    "scope": "每個人為自己發起的執行驗證，對所有工作區生效。",
+    "window": "再次驗證間隔",
+    "custom": "自訂...",
+    "custom_label": "分鐘（{{min}}-{{max}}）",
+    "required": "執行開始前需要驗證",
+    "verified_until": "你的驗證在 {{time}} 前有效。",
+    "end_now": "立即結束",
+    "save_failed": "無法儲存兩步驟驗證設定",
+    "end_failed": "無法結束你的驗證",
+    "agent_note": "在這台機器上，執行需要通過兩步驟驗證後才會開始。"
+  },
   "health": {
     "online": {
       "label": "線上",

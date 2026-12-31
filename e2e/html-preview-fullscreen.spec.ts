@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { createTestApi, loginAsDefault } from "./helpers";
+import { createTestApi, loginAsDefault, signIn } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const html = `<style>html,body{margin:0;padding:0}</style>
@@ -687,10 +687,7 @@ test.describe("HTML preview fullscreen", () => {
       hasTouch: true,
     });
     try {
-      await touchContext.addInitScript((t) => {
-        localStorage.setItem("multica_token", t!);
-        localStorage.setItem("multica:chat:isOpen", "false");
-      }, token);
+      await signIn(touchContext, token);
       const touchPage = await touchContext.newPage();
       await touchPage.goto(`/${workspaceSlug}/issues/${issue.identifier}`, {
         waitUntil: "domcontentloaded",
