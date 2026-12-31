@@ -107,7 +107,7 @@ async function convertTargets(
     for (const target of targets) {
       if (terminated || signal.aborted || remaining <= 0) break;
       const limit = Math.min(maxEntryBytes, remaining);
-      if (base64DecodedLength(target.payload) > limit) break;
+      if (base64DecodedLength(target.payload) > limit) continue;
       const bytes = decodeBase64Bytes(target.payload);
       if (!bytes) continue;
       if (signal.aborted || terminated) break;
@@ -135,7 +135,8 @@ async function convertTargets(
       });
       if (!response) break;
       if (!response.ok) {
-        if (response.reason === "budget") break;
+        if (response.reason === "budget" || response.inflatedBytes === undefined) break;
+        remaining = Math.max(0, remaining - response.inflatedBytes);
         continue;
       }
       remaining = Math.max(0, remaining - response.inflatedBytes);

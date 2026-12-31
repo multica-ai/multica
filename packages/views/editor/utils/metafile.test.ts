@@ -6,6 +6,7 @@ import {
   inflateMetafileBytes,
   isMetafileDataUrl,
   isMetafileHeader,
+  isRawMetafileHeader,
   isWmfHeader,
   METAFILE_MAX_ENTRY_BYTES,
   METAFILE_MAX_TOTAL_BYTES,
@@ -82,6 +83,13 @@ describe("metafile header detection", () => {
     expect(isWmfHeader(buildWmf({ version: 0x0300, placeable: true }))).toBe(true);
   });
 
+  it("distinguishes raw EMF/WMF headers from gzip-compressed metafiles", () => {
+    expect(isRawMetafileHeader(buildEmf())).toBe(true);
+    expect(isRawMetafileHeader(buildWmf())).toBe(true);
+    expect(isRawMetafileHeader(gzipSync(buildEmf()))).toBe(false);
+    expect(isMetafileHeader(gzipSync(buildEmf()))).toBe(true);
+  });
+
   it("rejects malformed WMF header size, version, or type", () => {
     expect(isWmfHeader(buildWmf({ headerSize: 8 }))).toBe(false);
     expect(isWmfHeader(buildWmf({ headerSize: 10 }))).toBe(false);
@@ -152,6 +160,43 @@ describe("metafile inflation budgets", () => {
     await expect(inflateMetafileBytes(compressed, 64 * 1024)).rejects.toBeInstanceOf(
       PreviewBudgetExceededError,
     );
+  });
+
+  it("stops feeding compressed input as soon as the output limit is crossed", async () => {
+    const source = new Uint8Array(128 * 1024);
+    let state = 123456789;
+    for (let i = 0; i < source.length; i += 1) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      source[i] = state >>> 24;
+    }
+    const compressed = gzipSync(source);
+    const track = (input: Uint8Array) => {
+      const bytes = new Uint8Array(input);
+      const original = bytes.subarray.bind(bytes);
+      let readEnd = 0;
+      bytes.subarray = ((start?: number, end?: number) => {
+        readEnd = Math.max(readEnd, end ?? bytes.byteLength);
+        return original(start, end);
+      }) as typeof bytes.subarray;
+      return { bytes, readEnd: () => readEnd };
+    };
+
+    const native = track(compressed);
+    await expect(inflateMetafileBytes(native.bytes, 8 * 1024)).rejects.toBeInstanceOf(
+      PreviewBudgetExceededError,
+    );
+    expect(native.readEnd()).toBeLessThan(compressed.byteLength);
+
+    vi.stubGlobal("DecompressionStream", undefined);
+    try {
+      const fallback = track(compressed);
+      await expect(inflateMetafileBytes(fallback.bytes, 8 * 1024)).rejects.toBeInstanceOf(
+        PreviewBudgetExceededError,
+      );
+      expect(fallback.readEnd()).toBeLessThan(compressed.byteLength);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls back to streaming fflate inflation when DecompressionStream is unavailable", async () => {

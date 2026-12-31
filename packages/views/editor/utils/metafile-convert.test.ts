@@ -95,6 +95,14 @@ describe("real metafile conversion", () => {
     expect(result.svg).toMatch(/^data:image\/svg\+xml;base64,/);
   });
 
+  it("rejects a gzip file containing another gzip layer", async () => {
+    const innerGzip = gzipSync(buildEmf());
+    const doubleCompressed = gzipSync(innerGzip);
+    const result = await convertMetafileBytes(doubleCompressed);
+    expect(result.svg).toBeNull();
+    expect(result.inflatedBytes).toBe(innerGzip.byteLength);
+  });
+
   it("rejects a compressed image that expands beyond the budget", async () => {
     const compressed = gzipSync(new Uint8Array(2 * 1024 * 1024));
     await expect(convertMetafileBytes(compressed, 64 * 1024)).rejects.toBeInstanceOf(

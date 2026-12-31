@@ -39,6 +39,15 @@ function buildEmf(): Uint8Array {
   return bytes;
 }
 
+function buildWmf(): Uint8Array {
+  const bytes = new Uint8Array(24);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 1, true);
+  view.setUint16(2, 9, true);
+  view.setUint16(4, 0x0300, true);
+  return bytes;
+}
+
 function dataUrl(bytes: Uint8Array, mime = "image/x-emf"): string {
   return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
 }
@@ -278,6 +287,81 @@ describe("convertMetafileImages", () => {
     expect(workers[0]!.requests[1]!.maxBytes).toBe(200);
     const images = [...body.querySelectorAll("img")];
     expect(images.map((image) => image.getAttribute("src"))).toEqual([converted, converted, third]);
+  });
+
+  it("counts failed conversions toward the total budget", async () => {
+    const second = dataUrl(new Uint8Array([...buildEmf(), 1]), "image/x-wmf");
+    const third = dataUrl(new Uint8Array([...buildEmf(), 2]), "image/x-wmf");
+    const body = imageBody([original, second, third]);
+    const workers: FakeWorker[] = [];
+    const promise = convertMetafileImages(body, new AbortController().signal, {
+      createWorker: () => {
+        const worker = new FakeWorker((request) => {
+          worker.respond({
+            id: request.id,
+            ok: true,
+            svg: null,
+            inflatedBytes: 200,
+          });
+        });
+        workers.push(worker);
+        return worker;
+      },
+      maxEntryBytes: 1000,
+      maxTotalBytes: 400,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await promise;
+
+    expect(workers[0]!.requests).toHaveLength(2);
+    const images = [...body.querySelectorAll("img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([original, second, third]);
+  });
+
+  it("stops when a failed conversion does not report its inflated size", async () => {
+    const second = dataUrl(new Uint8Array([...buildEmf(), 1]), "image/x-wmf");
+    const body = imageBody([original, second]);
+    const workers: FakeWorker[] = [];
+    const promise = convertMetafileImages(body, new AbortController().signal, {
+      createWorker: () => {
+        const worker = new FakeWorker((request) => {
+          worker.respond({ id: request.id, ok: false, reason: "error" });
+        });
+        workers.push(worker);
+        return worker;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await promise;
+
+    expect(workers[0]!.requests).toHaveLength(1);
+    const images = [...body.querySelectorAll("img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([original, second]);
+  });
+
+  it("skips an oversized image and still converts smaller images after it", async () => {
+    const wmf = buildWmf();
+    const body = imageBody([original, dataUrl(wmf, "image/x-wmf")]);
+    const workers: FakeWorker[] = [];
+    const promise = convertMetafileImages(body, new AbortController().signal, {
+      createWorker: () => {
+        const worker = new FakeWorker((request) => {
+          worker.respond({ id: request.id, ok: true, svg: converted, inflatedBytes: request.bytes.byteLength });
+        });
+        workers.push(worker);
+        return worker;
+      },
+      maxEntryBytes: 100,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await promise;
+
+    // The 132-byte EMF exceeds the 100-byte entry limit and is skipped; the
+    // 24-byte WMF after it is still converted.
+    expect(workers[0]!.requests).toHaveLength(1);
+    expect(workers[0]!.requests[0]!.bytes).toEqual(wmf);
+    const images = [...body.querySelectorAll("img")];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([original, converted]);
   });
 
   it("stops on a worker budget rejection", async () => {

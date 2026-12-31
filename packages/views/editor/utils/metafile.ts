@@ -20,6 +20,7 @@ const METAFILE_MIMES = new Set([
 ]);
 
 const HEADER_BYTES = 48;
+const INFLATE_CHUNK_BYTES = 4 * 1024;
 
 export interface MetafileWorkerRequest {
   id: number;
@@ -29,7 +30,7 @@ export interface MetafileWorkerRequest {
 
 export type MetafileWorkerResponse =
   | { id: number; ok: true; svg: string | null; inflatedBytes: number }
-  | { id: number; ok: false; reason: "budget" | "error" };
+  | { id: number; ok: false; reason: "budget" | "error"; inflatedBytes?: number };
 
 export interface MetafileWorkerLike {
   postMessage(message: MetafileWorkerRequest, transfer?: Transferable[]): void;
@@ -127,8 +128,12 @@ export function isWmfHeader(bytes: Uint8Array): boolean {
   );
 }
 
+export function isRawMetafileHeader(bytes: Uint8Array): boolean {
+  return isEmfHeader(bytes) || isWmfHeader(bytes);
+}
+
 export function isMetafileHeader(bytes: Uint8Array): boolean {
-  return isEmfHeader(bytes) || isWmfHeader(bytes) || isGzipHeader(bytes);
+  return isRawMetafileHeader(bytes) || isGzipHeader(bytes);
 }
 
 /**
@@ -175,10 +180,16 @@ export async function inflateMetafileBytes(
   }
 
   if (typeof DecompressionStream !== "undefined" && typeof ReadableStream !== "undefined") {
+    let offset = 0;
     const source = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes);
-        controller.close();
+      pull(controller) {
+        if (offset >= bytes.byteLength) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(offset + INFLATE_CHUNK_BYTES, bytes.byteLength);
+        controller.enqueue(bytes.subarray(offset, end));
+        offset = end;
       },
     });
     const stream = source.pipeThrough(
@@ -215,6 +226,9 @@ export async function inflateMetafileBytes(
     }
     chunks.push(chunk);
   });
-  gunzip.push(bytes, true);
+  for (let offset = 0; offset < bytes.byteLength; offset += INFLATE_CHUNK_BYTES) {
+    const end = Math.min(offset + INFLATE_CHUNK_BYTES, bytes.byteLength);
+    gunzip.push(bytes.subarray(offset, end), end === bytes.byteLength);
+  }
   return { bytes: concatChunks(chunks, total), inflatedBytes: total };
 }
