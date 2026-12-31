@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
+import { ApiError } from "@multica/core/api";
 import type { Attachment } from "@multica/core/types";
 import type { ScrollRestorationAdapter } from "../platform";
 import { ScrollRestorationProvider } from "../platform";
@@ -34,15 +35,19 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
   useWorkspaceSlug: () => "acme",
 }));
 
-vi.mock("@multica/core/api", () => ({
-  api: {
-    getAttachment: getAttachmentMock,
-    getAttachmentTextContent: getAttachmentTextContentMock,
-    getBaseUrl: () => "",
-  },
-  PreviewTooLargeError: class extends Error {},
-  PreviewUnsupportedError: class extends Error {},
-}));
+vi.mock("@multica/core/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/api")>();
+  return {
+    ...actual,
+    api: {
+      getAttachment: getAttachmentMock,
+      getAttachmentTextContent: getAttachmentTextContentMock,
+      getBaseUrl: () => "",
+    },
+    PreviewTooLargeError: class extends Error {},
+    PreviewUnsupportedError: class extends Error {},
+  };
+});
 
 vi.mock("../editor/use-download-attachment", () => ({
   useDownloadAttachment: () => vi.fn(),
@@ -261,14 +266,54 @@ describe("AttachmentPreviewPage", () => {
     expect(document.title).toBe("from-url.pdf");
   });
 
-  it("says the preview failed when the record cannot be loaded", async () => {
-    getAttachmentMock.mockRejectedValue(new Error("404"));
-    renderPage(<AttachmentPreviewPage attachmentId="att-1" />);
-    await waitFor(() =>
-      expect(screen.getByTestId("attachment-preview-page-error")).toHaveTextContent(
-        "Couldn't load preview",
-      ),
-    );
+  it("says the preview failed when the record cannot be loaded and lets the reader retry", async () => {
+    getAttachmentMock
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce(makeAttachment({ filename: "report.html" }));
+    const adapter = makeAdapter({ canGoBack: () => true });
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="report.html" />, adapter);
+
+    const card = await screen.findByTestId("attachment-preview-page-error");
+    expect(card).toHaveAttribute("role", "alert");
+    expect(card).toHaveAttribute("data-preview-error-kind", "load_failed");
+    expect(card).toHaveTextContent("Couldn't load preview");
+    expect(card).toHaveTextContent("report.html");
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTitle("report.html")).toBeTruthy();
+    expect(getAttachmentMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403])("explains %i access errors without offering a futile retry", async (status) => {
+    getAttachmentMock.mockRejectedValue(new ApiError("Forbidden", status, "Forbidden"));
+    const adapter = makeAdapter({ canGoBack: () => true });
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="secret.pdf" />, adapter);
+
+    const card = await screen.findByTestId("attachment-preview-page-error");
+    expect(card).toHaveAttribute("role", "alert");
+    expect(card).toHaveAttribute("data-preview-error-kind", "forbidden");
+    expect(card).toHaveTextContent("You don't have access to this file");
+    expect(card).toHaveTextContent("secret.pdf");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(adapter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains 404 errors as not found without offering a futile retry", async () => {
+    getAttachmentMock.mockRejectedValue(new ApiError("Not Found", 404, "Not Found"));
+    const adapter = makeAdapter({ canGoBack: () => false });
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" />, adapter);
+
+    const card = await screen.findByTestId("attachment-preview-page-error");
+    expect(card).toHaveAttribute("role", "alert");
+    expect(card).toHaveAttribute("data-preview-error-kind", "not_found");
+    expect(card).toHaveTextContent("File not found");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(adapter.replace).toHaveBeenCalledWith("/acme/issues");
   });
 });
 
