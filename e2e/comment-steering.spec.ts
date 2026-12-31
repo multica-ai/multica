@@ -2,7 +2,7 @@ import "./env";
 
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 // Steering matrices live in the Go handler and composer tests. This browser
 // regression covers the real path: a reply in a running agent's thread goes
@@ -49,10 +49,7 @@ for (const provider of ["codex", "pi"]) {
         [turnId, workspace.id, issue.id],
       );
 
-      await page.addInitScript((token) => {
-        localStorage.setItem("multica_token", token!);
-        localStorage.setItem("multica:chat:isOpen", "false");
-      }, api.getToken());
+      await signIn(page, api.getToken());
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
       await expect(page.locator(`[data-run-id="${turnId}"]`)).toBeVisible({ timeout: 45_000 });

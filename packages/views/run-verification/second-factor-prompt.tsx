@@ -1,26 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, SecondFactorCancelledError } from "@multica/core/api";
+import { runVerificationKeys } from "@multica/core/run-verification";
 import { classifyTwoFactorError, isTwoFactorProofFailure } from "@multica/core/two-factor";
 import type { TwoFactorVerification } from "@multica/core/types";
-import { Button } from "@multica/ui/components/ui/button";
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@multica/ui/components/ui/dialog";
 import { useT } from "../i18n";
 import {
-  SPINNER,
   StepBody,
   TwoFactorDialogShell,
   useDialogLock,
 } from "../settings/components/two-factor-dialog-parts";
-import { SecondFactorFields, useSecondFactor } from "./second-factor";
-
-const FORM_ID = "second-factor-prompt";
+import {
+  SECOND_FACTOR_DIALOG,
+  SecondFactorFields,
+  SecondFactorHeader,
+  useSecondFactor,
+} from "./second-factor";
 
 interface PromptRequest {
   id: number;
@@ -36,6 +33,7 @@ interface PromptRequest {
  */
 export function SecondFactorPromptHost() {
   const { t } = useT("auth");
+  const qc = useQueryClient();
   const [requests, setRequests] = useState<readonly PromptRequest[]>([]);
   const [shown, setShown] = useState<PromptRequest | null>(null);
   const waiting = useRef(new Map<number, PromptRequest>());
@@ -60,6 +58,8 @@ export function SecondFactorPromptHost() {
                 (answer) => {
                   settle();
                   resolve(answer);
+                  // It may have verified the person for a machine for a while.
+                  void qc.invalidateQueries({ queryKey: runVerificationKeys.everywhere() });
                 },
                 (err: unknown) => {
                   if (isTwoFactorProofFailure(classifyTwoFactorError(err))) throw err;
@@ -80,7 +80,7 @@ export function SecondFactorPromptHost() {
       uninstall();
       for (const request of [...pending.values()]) request.cancel();
     };
-  }, []);
+  }, [qc]);
 
   // The answered request stays on screen while the dialog closes.
   const current = requests[0] ?? null;
@@ -91,12 +91,14 @@ export function SecondFactorPromptHost() {
     <TwoFactorDialogShell
       key={shown.id}
       open={current === shown}
+      className={`sm:max-w-sm ${SECOND_FACTOR_DIALOG}`}
+      ownCloseButton
       onOpenChange={(open) => {
         if (!open) shown.cancel();
       }}
     >
-      {({ setLocked, close }) => (
-        <PromptFlow attempt={shown.attempt} setLocked={setLocked} onClose={close} />
+      {({ setLocked, locked, close }) => (
+        <PromptFlow attempt={shown.attempt} setLocked={setLocked} locked={locked} onClose={close} />
       )}
     </TwoFactorDialogShell>
   );
@@ -105,10 +107,12 @@ export function SecondFactorPromptHost() {
 function PromptFlow({
   attempt,
   setLocked,
+  locked,
   onClose,
 }: {
   attempt: PromptRequest["attempt"];
   setLocked: (locked: boolean) => void;
+  locked: boolean;
   onClose: () => void;
 }) {
   const { t } = useT("auth");
@@ -117,38 +121,31 @@ function PromptFlow({
   useDialogLock(setLocked, entry.busy);
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t(($) => $.two_factor.title)}</DialogTitle>
-        <DialogDescription>{t(($) => $.second_factor.description)}</DialogDescription>
-      </DialogHeader>
-      <StepBody step={factor.state}>
-        <form
-          id={FORM_ID}
-          className="flex flex-col items-center gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            entry.submit();
-          }}
-        >
-          <SecondFactorFields factor={factor} onLeave={onClose} />
-        </form>
-      </StepBody>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={entry.busy}>
-          {t(($) => $.second_factor.cancel)}
-        </Button>
-        {factor.state === "ready" ? (
-          <Button
-            type="submit"
-            form={FORM_ID}
-            disabled={entry.busy || !entry.canSubmit}
-            aria-busy={entry.busy || undefined}
-          >
-            {entry.busy ? SPINNER : null}
-            {t(($) => $.second_factor.submit)}
-          </Button>
-        ) : null}
-      </DialogFooter>
+      <SecondFactorHeader
+        factor={factor}
+        closeLabel={t(($) => $.second_factor.cancel)}
+        closable={!locked}
+      />
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          entry.submit();
+        }}
+      >
+        <StepBody step={factor.state}>
+          <SecondFactorFields
+            factor={factor}
+            onLeave={onClose}
+            submitLabel={
+              entry.method === "passkey"
+                ? entry.busy
+                  ? t(($) => $.two_factor.passkey_waiting)
+                  : t(($) => $.two_factor.passkey_button)
+                : t(($) => $.second_factor.submit)
+            }
+          />
+        </StepBody>
+      </form>
     </>
   );
 }

@@ -1067,11 +1067,6 @@
     }
   },
   "held_runs": {
-    "notice_one": "{{count}} exécution attend votre validation",
-    "notice_other": "{{count}} exécutions attendent votre validation",
-    "title": "Exécutions en attente de validation en deux étapes",
-    "review": "Voir",
-    "dismiss": "Fermer",
     "verify_and_start": "Valider et démarrer",
     "start_one": "Démarrer {{count}} exécution",
     "start_other": "Démarrer {{count}} exécutions",
@@ -1080,8 +1075,6 @@
     "doc": "Document",
     "autopilot": "Automatisation",
     "untitled": "Exécution",
-    "cancel_run": "Annuler l'exécution",
-    "cancel_failed": "Impossible d'annuler l'exécution",
     "start_failed": "Impossible de démarrer les exécutions",
     "empty": "Plus aucune exécution en attente.",
     "load_failed": "Impossible de charger les exécutions.",

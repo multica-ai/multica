@@ -23,11 +23,11 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
+func newWorkbenchHandler(t *testing.T, multicaV1 bool) (*Handler, *events.Bus) {
 	t.Helper()
 	bus := events.New()
 	p := featureflag.NewStaticProvider()
-	if enabled {
+	if multicaV1 {
 		p.Set(featureflags.MulticaV1, featureflag.Rule{
 			Default: false,
 			AllowBy: "workspace_id",
@@ -87,69 +87,6 @@ func withMemberEvalCtx(t *testing.T, r *http.Request, userID string) *http.Reque
 		t.Fatalf("load member %s: %v", userID, err)
 	}
 	return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
-}
-
-// TestProjectWorkbench_FeatureFlagGate verifies Must-fix #4 on HTTP write routes:
-// when multica_v1 is disabled, classic project routes keep working
-// while workbench-only fields and endpoints return 403 feature_disabled.
-func TestProjectWorkbench_FeatureFlagGate(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	h, _ := newWorkbenchHandler(t, false)
-	agentID := createHandlerTestAgent(t, "FlagGateAgent", []byte("[]"))
-
-	// Classic project create & update still succeed when flag is off.
-	var classic ProjectResponse
-	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
-		"title":       "Classic Project",
-		"description": "No workbench fields",
-	}), testUserID)).Want(http.StatusCreated).JSON(&classic)
-	cleanupCreatedProject(t, classic.ID, classic.ChatSessionID)
-
-	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+classic.ID, map[string]any{
-		"title": "Classic Project Updated",
-	}), testUserID), "id", classic.ID)).Want(http.StatusOK)
-
-	// Workbench fields on create -> 403 feature_disabled.
-	rec := httptest.NewRecorder()
-	h.CreateProject(rec, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
-		"title":         "Blocked Workbench Project",
-		"lead_agent_id": agentID,
-	}), testUserID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off CreateProject(lead_agent_id) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// Workbench fields on update -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.UpdateProject(rec, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+classic.ID, map[string]any{
-		"lead_agent_id": agentID,
-	}), testUserID), "id", classic.ID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off UpdateProject(lead_agent_id) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// EditProjectDescription -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.EditProjectDescription(rec, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/"+classic.ID+"/description-edit", map[string]any{
-		"description": "override",
-	}), testUserID), "id", classic.ID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off EditProjectDescription = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// chat_turn autopilot create -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.CreateAutopilot(rec, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/autopilots", map[string]any{
-		"title":          "Flagged Chat Turn",
-		"assignee_id":    agentID,
-		"execution_mode": "chat_turn",
-		"project_id":     classic.ID,
-	}), testUserID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off CreateAutopilot(chat_turn) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
 }
 
 // TestProjectWorkbench_KickoffUTF8AndQueuedHandoff verifies Must-fix #6:

@@ -174,6 +174,26 @@ func TestFormatErrorConflictUsesServerMessage(t *testing.T) {
 	}
 }
 
+// A machine that asks for two-step verification says where to do it instead.
+// Every other 403 keeps the copy that names no cause.
+func TestFormatErrorTwoStepVerificationUsesServerMessage(t *testing.T) {
+	withLang(t, "en_US.UTF-8")
+	forbidden := func(code string) string {
+		return FormatError(fmt.Errorf("update agent: %w", &HTTPError{
+			Method: "PUT", Path: "/api/agents/x", StatusCode: 403,
+			Body: `{"error":"Do this in the web app.","code":"` + code + `"}`,
+		}), false)
+	}
+	for _, code := range []string{"session_required", "second_factor_required"} {
+		if got := forbidden(code); got != "Do this in the web app." {
+			t.Errorf("%s = %q, want the server's sentence", code, got)
+		}
+	}
+	if got := forbidden("something_else"); got != kindMessages[KindForbidden][0] {
+		t.Errorf("another refusal = %q, want the generic copy", got)
+	}
+}
+
 func TestFormatErrorConflictChineseLocale(t *testing.T) {
 	withLang(t, "zh_CN.UTF-8")
 	httpErr := &HTTPError{StatusCode: 409, Body: `{"error":"a skill with this name already exists"}`}

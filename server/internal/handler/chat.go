@@ -298,9 +298,6 @@ func (h *Handler) requireActiveProjectMainChat(
 	if !session.IsProjectMain {
 		return true
 	}
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return false
-	}
 	if !session.ProjectID.Valid {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		return false
@@ -445,9 +442,6 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 	}
 	// loadChatSessionForUser already required access to the project. A chat whose
 	// lead changed is not a notification target, but its owner still reads it.
-	if session.IsProjectMain && !h.requireProjectWorkbenchEnabled(w, r) {
-		return db.ChatSession{}, false
-	}
 	return session, true
 }
 
@@ -1139,7 +1133,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+	if session.IsProjectMain {
 		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
 			h.Bus.Publish(events.Event{
 				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
@@ -1488,7 +1482,7 @@ type UpdateQueuedChatTaskRequest struct {
 func (h *Handler) ProjectChatActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	workspaceID := ctxWorkspaceID(r.Context())
-	if !ok || !h.requireProjectWorkbenchEnabled(w, r) || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+	if !ok || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return
 	}
 	workspace, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")

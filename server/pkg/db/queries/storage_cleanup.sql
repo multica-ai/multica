@@ -87,6 +87,7 @@ WITH body AS (
   UNION ALL SELECT concat_ws(' ', project_resource.resource_ref) FROM project_resource WHERE project_resource.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', project_channel_post.body) FROM project_channel_post WHERE project_channel_post.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', agent.avatar_url, agent.description, agent.instructions, agent.conversation_starters) FROM agent WHERE agent.workspace_id = sqlc.arg(workspace_id)
+  UNION ALL SELECT concat_ws(' ', agent_instruction_change.base_instructions, agent_instruction_change.instructions) FROM agent_instruction_change WHERE agent_instruction_change.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', squad.avatar_url, squad.description, squad.instructions) FROM squad WHERE squad.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', skill.description, skill.content, skill.config) FROM skill WHERE skill.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', skill_file.content) FROM skill_file JOIN skill sk ON sk.id = skill_file.skill_id WHERE sk.workspace_id = sqlc.arg(workspace_id)

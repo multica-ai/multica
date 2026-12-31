@@ -1300,18 +1300,17 @@ func TestUpdateQueuedChatTask_EditsContentInPlaceAndEnforcesGuards(t *testing.T)
 	}
 }
 
-func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *testing.T) {
+func TestQueuedChatTaskMutations_RejectProjectMainWhenArchived(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 
 	ctx := context.Background()
-	hEnabled, _ := newWorkbenchHandler(t, true)
-	hDisabled, _ := newWorkbenchHandler(t, false)
+	h, _ := newWorkbenchHandler(t, true)
 	agentID := createHandlerTestAgent(t, "ProjectQueueGuardAgent", []byte("[]"))
 
 	var proj ProjectResponse
-	testutil.Call(t, hEnabled.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
 		"title":         "Guarded Project Chat",
 		"lead_agent_id": agentID,
 	}), testUserID)).Want(http.StatusCreated).JSON(&proj)
@@ -1356,8 +1355,7 @@ func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *test
 			}
 		})
 	}
-	watchBus(hEnabled)
-	watchBus(hDisabled)
+	watchBus(h)
 
 	assertUnchangedAndSilent := func(t *testing.T, label string) {
 		t.Helper()
@@ -1380,51 +1378,13 @@ func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *test
 		}
 	}
 
-	// 1. Workbench feature flag disabled -> both reorder and edit return 403 feature_disabled.
-	reorderDisabledW := httptest.NewRecorder()
-	hDisabled.ReorderQueuedChatTasks(
-		reorderDisabledW,
-		chatPendingCtxAs(t, withURLParam(
-			newRequestAs(
-				testUserID,
-				http.MethodPost,
-				"/api/chat/sessions/"+sessionID+"/queued-tasks/reorder",
-				ReorderQueuedChatTasksRequest{TaskIDs: []string{q2ID, q1ID}},
-			),
-			"sessionId",
-			sessionID,
-		), testUserID),
-	)
-	if reorderDisabledW.Code != http.StatusForbidden || !strings.Contains(reorderDisabledW.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off reorder = %d %s, want 403 feature_disabled", reorderDisabledW.Code, reorderDisabledW.Body.String())
-	}
-
-	editDisabledW := httptest.NewRecorder()
-	hDisabled.UpdateQueuedChatTask(
-		editDisabledW,
-		chatPendingCtxAs(t, withURLParams(
-			newRequestAs(
-				testUserID,
-				http.MethodPatch,
-				"/api/chat/sessions/"+sessionID+"/queued-tasks/"+q1ID,
-				UpdateQueuedChatTaskRequest{Content: "Mutated while flag off"},
-			),
-			"sessionId", sessionID,
-			"taskId", q1ID,
-		), testUserID),
-	)
-	if editDisabledW.Code != http.StatusForbidden || !strings.Contains(editDisabledW.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off edit = %d %s, want 403 feature_disabled", editDisabledW.Code, editDisabledW.Body.String())
-	}
-	assertUnchangedAndSilent(t, "feature_disabled")
-
-	// 2. Project archived (flag enabled) -> both reorder and edit return 409 project_archived.
+	// Project archived -> both reorder and edit return 409 project_archived.
 	if _, err := testPool.Exec(ctx, `UPDATE project SET archived_at = NOW() WHERE id = $1`, proj.ID); err != nil {
 		t.Fatalf("archive project: %v", err)
 	}
 
 	reorderArchivedW := httptest.NewRecorder()
-	hEnabled.ReorderQueuedChatTasks(
+	h.ReorderQueuedChatTasks(
 		reorderArchivedW,
 		chatPendingCtxAs(t, withURLParam(
 			newRequestAs(
@@ -1442,7 +1402,7 @@ func TestQueuedChatTaskMutations_RejectProjectMainWhenArchivedOrDisabled(t *test
 	}
 
 	editArchivedW := httptest.NewRecorder()
-	hEnabled.UpdateQueuedChatTask(
+	h.UpdateQueuedChatTask(
 		editArchivedW,
 		chatPendingCtxAs(t, withURLParams(
 			newRequestAs(

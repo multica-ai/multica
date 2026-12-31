@@ -9,6 +9,8 @@
 --                       fire_at, so nothing promotes it.
 --   two_factor_release  {task_id, grant_id, at}. task_id is there because a
 --                       retry copies its parent's context.
+--   two_factor_requested  {task_id, user_id}: that person asked for the run, so
+--                       what its agent hands on is theirs too.
 
 -- name: GetMachineForRuntime :one
 SELECT r.owner_id, COALESCE(NULLIF(r.daemon_id, ''), r.id::text)::text AS target_id
@@ -71,11 +73,19 @@ WITH policy AS (
 SELECT * FROM policy;
 
 -- name: DeleteMachinePolicy :execrows
+-- Also ends every verification given for the machine, whoever gave it, so
+-- protecting it again starts over. Expired ones too: a run they released may
+-- still be waiting to start.
 WITH gone AS (
     DELETE FROM two_factor_policy
     WHERE two_factor_policy.target_type = 'machine' AND two_factor_policy.owner_id = @owner_id
       AND two_factor_policy.target_id = @target_id
     RETURNING *
+), ended AS (
+    UPDATE two_factor_grant SET revoked_at = now()
+    FROM gone
+    WHERE two_factor_grant.target_type = gone.target_type AND two_factor_grant.owner_id = gone.owner_id
+      AND two_factor_grant.target_id = gone.target_id AND two_factor_grant.revoked_at IS NULL
 )
 INSERT INTO two_factor_policy_change (target_type, owner_id, target_id, window_seconds, changed_by)
 SELECT gone.target_type, gone.owner_id, gone.target_id, NULL, sqlc.arg(changed_by)::uuid FROM gone;
@@ -157,6 +167,25 @@ JOIN two_factor_policy p ON p.target_type = 'machine' AND p.owner_id = r.owner_i
  AND p.target_id = COALESCE(NULLIF(r.daemon_id, ''), r.id::text)
 WHERE t.id = @task_id;
 
+-- name: MarkRunRequested :exec
+-- Records that the person a run acts for asked for it.
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('two_factor_requested',
+        jsonb_build_object('task_id', id, 'user_id', originator_user_id))
+WHERE id = @task_id AND originator_user_id = sqlc.arg(user_id)::uuid;
+
+-- name: RunWasRequestedBy :one
+-- Whether the person asked for this run, as MarkRunRequested or a release
+-- recorded it. originator_source does not say so: runs that a wakeup or an
+-- autopilot started can carry 'direct_human' too. An automatic retry is the
+-- run it repeats; any other copy of the context counts for nothing.
+SELECT EXISTS (
+    SELECT 1 FROM agent_task_queue t
+    WHERE t.id = @task_id AND t.originator_user_id = sqlc.arg(user_id)::uuid
+      AND t.context->'two_factor_requested'->>'user_id' = t.originator_user_id::text
+      AND t.context->'two_factor_requested'->>'task_id' IN (t.id::text, t.retry_of_task_id::text)
+)::bool AS requested;
+
 -- name: HoldQueuedTaskForVerification :one
 -- Parks a run that was just queued. No row when a daemon claimed it first (the
 -- claim gate decides then) or when a release arrived in between.
@@ -182,11 +211,13 @@ WHERE id = @id AND status = 'dispatched' AND started_at IS NULL AND dispatched_a
 RETURNING *;
 
 -- name: ReleaseTasksWithGrant :many
--- Records the grant on this person's runs that wait to start on its machine.
+-- Records the grant on this person's runs that wait to start on its machine,
+-- and that they asked for them.
 -- A held one becomes due; one that is not held keeps its schedule.
 UPDATE agent_task_queue t
 SET context = (COALESCE(t.context, '{}'::jsonb) - 'two_factor_hold') || jsonb_build_object('two_factor_release',
-        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now())),
+        jsonb_build_object('task_id', t.id, 'grant_id', g.id, 'at', now()),
+        'two_factor_requested', jsonb_build_object('task_id', t.id, 'user_id', g.user_id)),
     fire_at = CASE WHEN t.context->>'two_factor_hold' IS NOT NULL THEN now() ELSE t.fire_at END
 FROM two_factor_grant g, agent_runtime r
 WHERE t.id = ANY(@task_ids::uuid[])
@@ -219,16 +250,22 @@ WHERE a.workspace_id = @workspace_id
 ORDER BY t.created_at, t.id
 LIMIT 200;
 
--- name: HasOtherHeldTask :one
--- Whether the person already has another run waiting in the workspace, and so
--- was already told.
-SELECT EXISTS (
+-- name: HasRunVerificationNotice :one
+-- Whether the person's inbox already asks them to verify for another run on the
+-- same issue. Runs without an issue count together.
+SELECT (EXISTS (
+    SELECT 1 FROM inbox_item n
+    WHERE n.workspace_id = @workspace_id AND n.recipient_type = 'member' AND n.recipient_id = @user_id
+      AND n.type = 'run_verification_required' AND NOT n.archived
+      AND n.issue_id IS NOT DISTINCT FROM sqlc.narg(issue_id)::uuid
+) AND EXISTS (
     SELECT 1 FROM agent a
     JOIN agent_task_queue t ON t.agent_id = a.id
     WHERE a.workspace_id = @workspace_id AND t.id <> @task_id
+      AND t.issue_id IS NOT DISTINCT FROM sqlc.narg(issue_id)::uuid
       AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
       AND t.originator_user_id = sqlc.arg(user_id)::uuid
-)::bool AS held;
+))::bool AS told;
 
 -- name: HasHeldTaskInThread :one
 -- Whether this person has a held run a new comment can join.
@@ -316,8 +353,8 @@ SELECT id FROM agent_task_queue
 WHERE agent_id = @agent_id AND status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL;
 
 -- name: ArchiveRunVerificationNotices :execrows
--- The person released their runs: once none is waiting, the inbox rows that
--- asked for it are dealt with.
+-- The person released runs: an inbox row that asked for it is dealt with once
+-- no run on its issue is waiting. Rows without an issue go together.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE inbox_item.workspace_id = @workspace_id
   AND recipient_type = 'member' AND recipient_id = sqlc.arg(user_id)::uuid
@@ -326,6 +363,7 @@ WHERE inbox_item.workspace_id = @workspace_id
       SELECT 1 FROM agent a
       JOIN agent_task_queue t ON t.agent_id = a.id
       WHERE a.workspace_id = @workspace_id
+        AND t.issue_id IS NOT DISTINCT FROM inbox_item.issue_id
         AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL
         AND t.originator_user_id = sqlc.arg(user_id)::uuid
   );
@@ -336,5 +374,7 @@ WITH policies AS (
     DELETE FROM two_factor_policy WHERE two_factor_policy.owner_id = @user_id
 ), changes AS (
     DELETE FROM two_factor_policy_change WHERE two_factor_policy_change.owner_id = @user_id OR two_factor_policy_change.changed_by = @user_id
+), instruction_changes AS (
+    DELETE FROM agent_instruction_change WHERE agent_instruction_change.user_id = @user_id
 )
 DELETE FROM two_factor_grant WHERE two_factor_grant.user_id = @user_id OR two_factor_grant.owner_id = @user_id;

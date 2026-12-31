@@ -455,15 +455,15 @@ describe("ProjectsFeatureIntroModal", () => {
 
   it.each([
     {
-      name: "both flags off",
+      name: "the server does not have the new Projects",
       flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: false },
     },
     {
-      name: "only multica_v1 on",
+      name: "an older server has only multica_v1 on",
       flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: true },
     },
     {
-      name: "both new_project and multica_v1 on",
+      name: "multica_v1 is on",
       flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: true },
     },
   ])("does not open when $name", async ({ flags }) => {

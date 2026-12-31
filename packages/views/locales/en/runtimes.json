@@ -154,7 +154,7 @@
   "run_verification": {
     "title": "Two-step verification",
     "require": "Verify before runs start",
-    "scope": "Everyone verifies for their own runs, in every workspace this machine is in. Another system user, another Multica account or a custom MULTICA_DAEMON_ID on this computer counts as a separate machine that is not protected.",
+    "scope": "Everyone verifies for their own runs, in every workspace.",
     "window": "Ask again after",
     "custom": "Custom...",
     "custom_label": "Minutes ({{min}}-{{max}})",
