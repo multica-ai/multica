@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ScrollRestorationProvider } from "../../platform/scroll-restoration";
 import { useIssueTimelineAnchor } from "./use-issue-timeline-anchor";
@@ -49,6 +49,31 @@ describe("useIssueTimelineAnchor", () => {
   it("restores the reading position when nothing lands", () => {
     const { result } = render({ ready: true, skipRestore: false });
     expect(result.current.pending).toEqual(saved);
+  });
+
+  it("hands the preview comment and its measured offset to the refreshed list once", () => {
+    const container = document.createElement("div");
+    const row = document.createElement("div");
+    row.id = "comment-current";
+    container.append(row);
+    container.scrollTop = 450;
+    container.getBoundingClientRect = () => new DOMRect(0, 50, 800, 600);
+    row.getBoundingClientRect = () => new DOMRect(0, 230, 800, 210);
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(row);
+    try {
+      const { result, rerender } = renderHook((preview) => useIssueTimelineAnchor({
+        containerKey: "other", container, ready: true, skipRestore: false, preview,
+      }), { initialProps: true, wrapper });
+      document.dispatchEvent(new Event("pointerdown"));
+      expect(result.current.pending).toBeNull();
+      rerender(false);
+      expect(result.current.pending).toEqual({ commentId: "current", offset: 180 });
+      act(() => result.current.complete());
+      rerender(false);
+      expect(result.current.pending).toBeNull();
+    } finally {
+      hit.mockRestore();
+    }
   });
 
   it("keeps the reading row still across sidebar reflow without fighting a scroll", () => {

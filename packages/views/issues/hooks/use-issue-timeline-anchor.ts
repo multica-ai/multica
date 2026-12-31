@@ -17,18 +17,29 @@ function readAnchor(value: string | undefined): TimelineAnchor | null {
 
 /** Keep reading position in the platform's route/tab memento, not in pixel estimates. */
 export function useIssueTimelineAnchor({
-  containerKey, container, ready, skipRestore,
+  containerKey, container, ready, skipRestore, preview = false,
 }: {
   containerKey: string;
   container: HTMLElement | null;
   ready: boolean;
   skipRestore: boolean;
+  preview?: boolean;
 }) {
   const key = `timeline-anchor:${containerKey}`;
   const saved = useRestoredViewState(key);
   const write = useViewStateWriter();
   const snapshotRef = useRef<AnchorSnapshot | null>(null);
   if (snapshotRef.current?.key !== key) snapshotRef.current = { key, anchor: readAnchor(saved) };
+  // The authoritative list can insert or remove whole rows above the
+  // reader. Restore the last visible preview comment once, just as on a
+  // tab return. A fresh notification still has priority.
+  const previewPosition = useRef<AnchorSnapshot | null>(null);
+  if (!preview && previewPosition.current) {
+    if (previewPosition.current.key === key && ready && !skipRestore) {
+      snapshotRef.current = previewPosition.current;
+    }
+    previewPosition.current = null;
+  }
   const snapshot = snapshotRef.current;
   // A fresh notification selection owns the landing, even after it marks its
   // highlight consumed. It must not revive the previous reading position.
@@ -76,6 +87,9 @@ export function useIssueTimelineAnchor({
         }
         beforeResize = { row: el, width: c.width, offset: anchor.offset };
       }
+      if (preview) {
+        previewPosition.current = anchor && container.scrollTop > 0 ? { key, anchor } : null;
+      }
       write(key, anchor ? JSON.stringify(anchor) : undefined);
     };
     // Desktop commits view state through its tab store. Save after scrolling
@@ -103,7 +117,7 @@ export function useIssueTimelineAnchor({
       document.removeEventListener("pointerdown", onInput, true);
       document.removeEventListener("keydown", onInput, true);
     };
-  }, [container, ready, skipRestore, pending, key, write]);
+  }, [container, ready, skipRestore, pending, key, write, preview]);
 
   return { pending, complete };
 }

@@ -134,12 +134,14 @@ function appendTimelineEntry(
   }
 }
 
-export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
+export function useIssueTimeline(
+  issueId: string, userId?: string, focusCommentId?: string, preview?: TimelineEntry[],
+) {
   const { t } = useT("issues");
   const locale = useLocale();
   const qc = useQueryClient();
 
-  const query = useQuery(issueTimelineOptions(issueId));
+  const query = useQuery({ ...issueTimelineOptions(issueId), placeholderData: preview });
   const { data, isLoading: loading, dataUpdatedAt } = query;
 
   const needsThread = !!focusCommentId && !loading && !data?.some((entry) => entry.id === focusCommentId);
@@ -654,6 +656,9 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
 
   return {
     timeline,
+    confirmedTimeline: query.isSuccess && !query.isPlaceholderData ? data : undefined,
+    showingPreview: query.isPlaceholderData,
+    failureReason: query.failureReason,
     loading: loading || (needsThread && threadQuery.isPending),
     error: query.error,
     refetch: query.refetch,

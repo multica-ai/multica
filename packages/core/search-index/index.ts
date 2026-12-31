@@ -20,3 +20,4 @@ export type {
   SearchScope,
 } from "./engine";
 export { useLocalSearchIndexSync } from "./hooks";
+export { readRecentIssue, rememberRecentIssue, forgetRecentIssue, type HistoryScope } from "./recent-issues";

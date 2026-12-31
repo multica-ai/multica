@@ -125,6 +125,38 @@ export class IdbIndexStore implements IndexStore {
     return this.db;
   }
 
+  // Desktop reading history shares the index's reset, pruning and logout
+  // lifetime. Never open a new index (including after a logout) for it.
+  static async withExisting<T>(name: string, run: (store: IdbIndexStore) => Promise<T>): Promise<T | null> {
+    if (typeof indexedDB === "undefined") return null;
+    const request = indexedDB.open(name);
+    request.onupgradeneeded = () => request.transaction?.abort();
+    const db = await requestResult(request);
+    const store = new IdbIndexStore(name);
+    store.db = Promise.resolve(db);
+    db.onversionchange = () => db.close();
+    try {
+      return await run(store);
+    } finally {
+      db.close();
+    }
+  }
+
+  async updateHistory<T>(update: (previous: unknown) => { history: unknown; result: T }): Promise<T | null> {
+    const db = await this.open();
+    const tx = db.transaction("meta", "readwrite");
+    const meta = tx.objectStore("meta");
+    const [state, previous] = await Promise.all([
+      requestResult<IndexMeta | undefined>(meta.get(META_KEY)),
+      requestResult<unknown>(meta.get("recent-issues")),
+    ]);
+    if (!state?.cursor || state.schemaVersion !== SEARCH_INDEX_SCHEMA_VERSION) return null;
+    const { history, result } = update(previous);
+    if (history !== previous) meta.put(history, "recent-issues");
+    await transactionDone(tx);
+    return result;
+  }
+
   async readMeta(): Promise<IndexMeta | null> {
     const db = await this.open();
     const meta = await requestResult(db.transaction("meta").objectStore("meta").get(META_KEY));
@@ -177,6 +209,7 @@ export class IdbIndexStore implements IndexStore {
     const db = await this.open();
     const tx = db.transaction(["meta", "issues", "comments", "projects"], "readwrite");
     const done = transactionDone(tx);
+    tx.objectStore("meta").clear();
     tx.objectStore("issues").clear();
     tx.objectStore("comments").clear();
     tx.objectStore("projects").clear();
