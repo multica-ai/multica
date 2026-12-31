@@ -16,7 +16,7 @@ import (
 // exception and is explained at its line: that CLI works fine, it damages the
 // host it runs on.
 var MinVersions = map[string]string{
-	"antigravity": "1.1.10", // stream-json usage plus reliable headless --model selection
+	"antigravity": "1.1.15", // stream-json input carries the prompt; usage plus reliable headless --model selection
 	"claude":      "2.0.0",
 	"codex":       "0.100.0",   // app-server --listen stdio:// added in 0.100.0
 	"copilot":     "1.0.0",     // --output-format json envelope stable from 1.0.x
@@ -153,6 +153,9 @@ func SupportsTaskSupplement(provider, version string) bool {
 		// into the running ACP turn (queued, then injected at the next
 		// tool/message boundary of the same session/prompt).
 		minimum = "2.33.0"
+	case "opencode":
+		// 2.2.7 is the oldest verified build advertising _session/steering.
+		minimum = "2.2.7"
 	case "antigravity":
 		// 1.4.8 is the oldest agy verified to append PreInvocation injectSteps
 		// userMessage entries to the running turn and to report each as a

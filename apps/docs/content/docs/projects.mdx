@@ -1,28 +1,103 @@
 ---
 title: Projects
-description: Organize related issues with projects and give them a shared goal, plan, and execution context.
+description: Give your agents a goal, not a task list. Talk privately with your Lead Agent while the team shares the overview, issues, and resources.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProjectDemo } from "@/components/demos/project-demo";
 
-Projects organize work that takes multiple [issues](/issues) to finish — a product launch, a migration, or a feature delivered in stages.
+**Give your agents a goal, not a task list.**
 
-Work that a single issue can describe does not need a project. Projects fit a group of work that shares a goal, needs its progress tracked together, or needs shared repositories and working directories.
+Projects organize work that takes multiple [issues](/issues) to finish: a feature delivered in stages, a product launch, or a migration. In each project you choose a **Lead Agent**. Tell it the goal and the limits; it proposes a plan, hands issues to agents and squads, follows progress, and comes back when it needs you to decide or accept something.
+
+The conversation is private to you. The **Overview**, **Issues**, **Activity**, and **Resources** are shared with everyone who can access the project.
+
+To try the whole loop on a sample app, follow the [First project tutorial](/first-project-tutorial).
+
+<ProjectDemo />
+
+## Choose between Chat, an issue, and a project
+
+| You need | Use | Who sees it |
+|---|---|---|
+| A quick answer, a brainstorm, or a draft that needs no record | **[Chat](/chat)** | Only you |
+| One concrete piece of work with an assignee and a deliverable | **[Issue](/issues)** | The workspace, or the project's members |
+| A goal that takes several issues and someone to plan, dispatch, and follow up | **Project** | Your Lead Agent chat: only you. Overview, issues, activity, and resources: everyone who can access the project |
+
+Work that a single issue can describe does not need a project.
 
 ## Parts of a project
 
 | Part | Purpose |
 |---|---|
-| **Name, icon, and description** | Goal, scope, and long-lived requirements; the description enters the execution context of agents working inside the project. |
+| **Name, icon, and Overview** | Goal, scope, and long-lived requirements. The Overview is the project's description; it enters the context of every agent run in the project. |
 | **Status** | `planned`, `in_progress`, `paused`, `completed`, or `cancelled`. |
 | **Priority** | `urgent`, `high`, `medium`, `low`, or `none`. |
-| **Lead** | A member or an agent — who coordinates the project. |
+| **Project lead** | A member or an agent the whole team sees as responsible for the project. |
+| **Your Lead Agent** | The agent you talk to in this project. Each member chooses their own. |
 | **Access** | The entire workspace, or only the project's members. See [Private projects](#private-projects). |
-| **Start and target dates** | The project's planned time range. |
+| **Start and target dates** | The project's planned time range. On Web and Desktop, pick a day or type `in 2 weeks` above the calendar and press `Enter` to accept the preview. |
 | **Issues and progress** | The work in the project and how much of it is finished. |
 | **Resources** | Linked GitHub repositories or local directories on specific computers. |
 | **Workflow** | The steps its issues follow and who takes over at each step. |
+
+## Project lead and your Lead Agent [#project-lead]
+
+These are two separate settings, and changing one never changes the other.
+
+- **Project lead** is shared. It appears in the Overview and in **All projects**. In **New project** it defaults to you, and you can choose another member, an agent, or **No lead**. A member who is the lead can also switch the project's workflow. Setting a lead does not assign issues or start any work. To hand a step to the lead, set that step's handler to **Project lead** in the [workflow](/workflows).
+- **Your Lead Agent** is personal. It runs your private chat in the project. Multica never picks one for you, even when only one agent is available. In **New project** it is required once you have an agent you can use. Without one, create the project first and choose later. You can switch at any time from the chat header and keep the conversation.
+
+## Project page
+
+A project opens with two panes.
+
+- **Chat**, on the left, is your conversation with your Lead Agent. Its header holds [**Check-in**](#project-check-ins), the Lead Agent switcher, and a menu with **Organize context**, which condenses earlier messages when a conversation gets long. While issues in the project are running, a line such as **2 issues running** appears above the message box; click it to see them.
+- **Issues** and **Overview**, on the right, are shared. Search and filter issues, or click one to read its details, pull requests, and execution log without leaving the chat. **Overview** holds the description, properties, and resources, and opens **Activity**, a newest-first feed of issue changes across the project.
+
+Use the switcher at the top to move between **Chat** and a full-page **Issue board**, list, table, swimlanes, or Gantt. A project opens on **Chat** the first time; after that, it opens on the view you last chose on this device.
+
+If someone else saves the Overview while you are editing it, your draft stays. Choose **Compare changes**, **Use latest version**, or **Save my version**.
+
+## What is private and what is shared [#private-chat-and-shared-boundaries]
+
+| Content | Who can see or use it | Notes |
+|---|---|---|
+| **Overview, properties, and resources** | Everyone who can access the project | Linking a repository does not grant access to it, and a local folder stays on its own computer. |
+| **Issues, comments, and their attachments** | Everyone who can access the project | |
+| **Activity** | Everyone who can access the project | Lists issue changes only, never chats. |
+| **Your Lead Agent chat and drafts** | **Only you** | Teammates, workspace admins, and other members' Lead Agents cannot read them. |
+| **Files you attach in the chat** | **Only you**, and your Lead Agent | Links to them do not open for anyone else. To share a file, attach it to an issue. |
+| **Check-ins, follow-ups, and unread dots** | **Only you** | A blue dot on the project marks a new reply, a red dot a failed run. They do not count toward **Chat** unread. |
+| **Connected apps** | Personal accounts: only the member who sent the message. Team accounts: connected by workspace admins | A run never borrows the project creator's personal account. |
+
+[Guests](/members-roles#guests) can read, comment, and react in projects shared with them. They cannot create or edit issues, change the project, or chat with a Lead Agent.
+
+<Callout type="info">
+Whatever your Lead Agent writes into an issue, a comment, or the Overview is visible to everyone who can access the project, even if it started in your private chat. It is instructed to write only what the work needs, but don't ask it to copy personal notes or credentials there.
+</Callout>
+
+## Existing projects and new members
+
+- **A project without a Lead Agent** keeps its overview, issues, and resources. The left pane shows **Choose your Lead Agent**.
+- **A project that already had a project chat** keeps it, visible only to the member it belongs to.
+- **A member who joins** sees the same shared content and chooses their own Lead Agent. That starts a separate private chat and changes nothing for anyone else.
+- **Switching your Lead Agent** keeps the conversation and passes queued messages to the new one.
+- **Removing your Lead Agent** is available in the CLI only: `multica project update <project-id> --clear-lead-agent`. It cancels queued runs, closes the chat, and turns off your check-ins. Choose a Lead Agent again to reopen the same conversation.
+
+## Project check-ins [#project-check-ins]
+
+With check-ins on, your Lead Agent reviews the project on a schedule and writes to your private chat only when there is something to say. Check-ins are **off by default** for every member, and your schedule, instructions, and briefs affect nobody else.
+
+1. Click **Check-in** (the clock) in the chat header and turn on **Automatic check-ins**.
+2. Choose how often: `30 min`, `1 hr`, `4 hr`, or `Daily`. With `Daily`, set the time and timezone right below. The default is `4 hr`.
+3. For anything else, open **More check-in settings**: **Quiet hours** follow the workspace or are set for this project, and **Check-in instructions** tell your Lead Agent what to look at.
+
+When you see a **Project check-in** line in the chat, click it to open the same card and adjust the schedule there. A check-in that is skipped because nothing changed adds no line. **Run now** starts a check-in immediately without moving the schedule.
+
+- A check-in asks you before it creates issues or edits the Overview, even with your own instructions. If your instructions have it remind an assignee in an issue comment, everyone who can see the issue sees that comment.
+- Check-ins pause after 5 days without activity. Send a message to resume them.
+- They stop when the project is completed, cancelled, or archived. Restoring an archived project does not turn them back on.
 
 ## Browse projects
 
@@ -30,21 +105,13 @@ Open **All projects** and use the display menu to choose **Table** or **Board**.
 
 The table can show start date, due date, progress, and last activity. Sort by those fields, name, status, priority, or creation time. Layout, grouping, sorting, visible columns, and filters are saved per user and workspace across devices; search text is not saved.
 
-## Project page
-
-Opening a project shows three tabs:
-
-- **Overview** — the project's name, icon, collapsible description (shared with agents as context), and attached resources.
-- **Issues** — the project's issues in your chosen list, board, table, Gantt, or swimlane layout.
-- **Activity** — a newest-first feed of issue creation and status, assignee, priority, date, title, and duplicate changes across the project.
-
-Your last opened tab is remembered per project on this device; projects with no issues yet open on **Overview**.
-
-The right sidebar stays available across every tab: **Properties**, **Progress** (completed versus in-scope count, segmented done and in-progress bar, weekly progress chart, and a completion forecast from the trailing 4-week pace once enough history exists), **Breakdown** (switch between **Assignee** and **Label**; selecting a row opens **Issues** filtered to that slice), and **Recent activity** with **View all** opening the **Activity** tab.
-
 ## Projects and issues
 
 A project can contain any number of issues; an issue belongs to at most one project. Create issues directly inside the project, or pick or change the project from the issue's properties.
+
+In the sidebar's Projects section, you can also drag an issue onto another project's block — its row or any row of its disclosed issue list — to file it there; dropping it back on its own project does nothing.
+
+On web and desktop, the project picker lists projects you recently selected or opened first, followed by the rest in order of recent activity. Type the full project name and press Enter to select it. Capitalization doesn’t matter. Your history stays on this device, separate for each account and workspace. When creating an issue, only the project you submit counts.
 
 Project progress is computed automatically from linked issues:
 
@@ -52,11 +119,9 @@ Project progress is computed automatically from linked issues:
 progress = issues in the done category ÷ (all issues in the project − issues in the closed category)
 ```
 
-Among the built-in statuses, `done` counts as completed and `cancelled` is closed. A closed issue has left the project's scope, so it counts neither as completed nor toward the total; the project shows how many were cancelled next to its progress. Custom statuses follow their category. The percentage is rounded down, so 100% means every issue still in scope is done. A project with no issues in scope shows 0%.
+Among the built-in statuses, `done` counts as completed and `cancelled` is closed. A closed issue has left the project's scope, so it counts neither as completed nor toward the total. Custom statuses follow their category. The percentage is rounded down, so 100% means every issue still in scope is done. When a project has no issues in scope, the project list omits progress.
 
 Project status and issue status are independent: finishing every issue does not set the project to `completed`, and changing the project's status does not bulk-change its issues.
-
-<ProjectDemo />
 
 ## Project description and execution context
 
@@ -75,22 +140,19 @@ See [Project resources](/project-resources) for how to choose and for the safety
 
 Choose the project’s **Workflow** to set its board columns and who takes over at each step. For example, development can go to one agent, review to another, and acceptance to a team member. Projects without another choice use **Default**: every status is available and nothing is handed off automatically. See [Workflows](/workflows) for setup and switching an existing project.
 
-## Project lead
-
-The lead can be a member or an agent; a member who is the lead can also switch the project’s workflow. Making someone the lead does not assign issues to them or start any work. To hand a step to the lead, set that step's handler to **Project lead** in the workflow.
-
 ## Private projects
 
 A project's **Access** is either **Entire workspace** or **Project members only**. A private project, with its issues, comments, and attachments, is visible only to the people on its member list. For everyone else it does not appear in lists or search, and a link to it opens as not found.
 
 <Callout type="info">
-**Multica Cloud**: private projects require the Business plan. Without Business, existing private projects keep working and you can remove members or switch them back to **Entire workspace**, but you can't make a project private or add members to its list. See [Plans and billing](/billing#business-features).
+**Multica Cloud**: private projects require the Business or Scale plan. Without either, existing private projects keep working and you can remove members or switch them back to **Entire workspace**, but you can't make a project private or add members to its list. See [Plans and billing](/billing#business-features).
 </Callout>
 
 ### Who can see a private project
 
 - **People on the member list, and nobody else.** A workspace role opens nothing: an `owner` or `admin` who is not on the list cannot see the project. They are added to the list like anyone else, and can be removed from it.
-- **Agents** follow the people they work for. An agent run sees a private project only when both the person who triggered the run and the agent's owner are on the list. An issue in a private project can only be assigned to an agent whose owner is on the list.
+- **Agents** follow the people they work for. An agent run sees a private project only when both the person who triggered the run and the agent's owner are on the list. An issue in a private project can only be assigned to an agent whose owner is on the list. The same applies to Lead Agents.
+- **Losing access applies at once.** When someone is taken off the list, or a project is made private without them, the project closes on the pages they have open. Queued runs that need their access are cancelled and show **Project access lost**; runs that have already started are not cancelled. Project chat replies stop reaching them too; the chat is there again if they are added back.
 - A member who leaves the workspace leaves every private project in it.
 
 <Callout type="info">
@@ -108,7 +170,7 @@ The lead of a private project can be a member, an agent, or nobody, as on any pr
 
 ### Create a private project or make a project private
 
-- **New project**: in the create dialog, open **Access**, choose **Project members only**, and add members. You are always on the list, and so is a person you name as lead.
+- **New project**: in the create dialog, open **Access**, choose **Project members only**, and add members. You are always on the list, and so is a person you name as lead. If the Lead Agent you chose belongs to someone outside the list, the dialog names them so you can add them or pick another agent.
 - **Existing project**: click **Access** in the project's properties and choose **Project members only**. Making a workspace-visible project private takes an `owner` or `admin`; they are added to the list, along with the lead if the lead is a person.
 - **CLI**: pass `--visibility private` to `project create` or `project update`, with `--member` (a name, email, or user ID; repeatable) for the initial list. Manage the list afterwards with `project member list|add|remove`.
 
@@ -118,7 +180,7 @@ multica project update <project-id> --visibility private --member alice@example.
 multica project member add <project-id> carol@example.com
 ```
 
-Switching a private project back to **Entire workspace** makes the project and its issues, comments, and attachments visible to members with the `owner`, `admin`, or `member` role. Guests see the project only if it is shared with them. The app asks for confirmation first; `multica project update --visibility workspace` applies the change immediately.
+Switching a private project back to **Entire workspace** makes the project and its issues, comments, and attachments visible to members with the `owner`, `admin`, or `member` role. Guests see the project only if it is shared with them. The app asks for confirmation first; `multica project update --visibility workspace` applies the change immediately. Everyone's Lead Agent chat stays private either way.
 
 ### Workspace owner recovery
 
@@ -144,20 +206,30 @@ In the Projects section settings, **Default icons only** replaces custom project
 
 ## Archive and restore
 
-Choose **Archive project** in the project's menu, or **Archive** from the project list. Anyone who can edit the project can archive or restore it. Archiving hides it from ordinary project lists and pickers and prevents new issues from being created in or moved into it. Existing issues, history, and settings remain; existing issues can still be read and edited. The project's status does not change.
+Choose **Archive project** in the project's menu, or **Archive** from the project list. Anyone who can edit the project can archive or restore it. Archiving hides it from ordinary project lists and pickers and prevents new issues from being created in or moved into it. Existing issues, history, and settings remain; existing issues can still be read and edited. The project's status does not change. Project chats become read-only and check-ins stop.
 
-Active autopilots that create issues in the project are paused. To restore the project, switch the project list's title menu to **Archived projects** and choose **Restore**, or use **Restore project** on its page. Restoring does not resume those autopilots; enable them separately when ready.
+Active autopilots that create issues in the project are paused. To restore the project, switch the project list's title menu to **Archived projects** and choose **Restore**, or use **Restore project** on its page. Restoring does not resume those autopilots or anyone's check-ins; enable them separately when ready.
 
 ## Create, edit, and delete
 
 Owners, admins, and members can create and edit projects. Members can delete projects they created or that an agent they currently own created; agents can delete only their own projects. Human `owner` and `admin` members can delete any project, including older projects with an unknown creator. A private project can only be edited or deleted by people on its member list, so an `owner` or `admin` has to be on the list first.
 
 <Callout type="warning">
-Deleting a project does not delete its issues: they detach and stay in the workspace. The project's description, status, and resources are permanently deleted.
+Deleting a project does not delete its issues: they detach and stay in the workspace. The project's description, status, and resources are permanently deleted. Every member's project chat is archived.
 </Callout>
+
+## Troubleshooting [#troubleshooting-projects]
+
+- **You have no agent you can use.** Create the project without one. Inside it, click **Create agent for this project**, or ask an agent's owner to give you [access](/agents#permissions-and-access).
+- **A private project says your agents belong to people outside it.** An agent works in a private project only when its owner is on the member list. Add the owner under **Access**, or create an agent of your own.
+- **Your Lead Agent is offline.** You can still leave a message; it runs once the runtime reconnects. Check-ins due in the meantime are skipped. Check the computer under **Team → Runtimes**, or see [Daemon and runtimes](/daemon-runtimes).
+- **A check-in fails or says the chat is busy.** Wait for the current reply to finish, then click **Retry**. If it keeps failing, open the run and confirm that the coding tool is signed in and has quota left. See [Troubleshooting](/troubleshooting).
+- **A teammate can't open a file from your project chat.** Attach the file to an issue or a comment instead.
+- **Desktop shows no chat in projects.** Your version may be too old. Update from **Settings → Updates** (see [Desktop app](/desktop-app#updating-desktop)) or open the project in the web app, which has the same workspace and conversations.
 
 ## Next steps
 
+- [First project tutorial](/first-project-tutorial) — take a sample app from a goal to an accepted pull request.
 - [Project resources](/project-resources) — link GitHub repositories or local directories.
 - [Issues](/issues) — create and organize the concrete work in a project.
 - [Agents](/agents) — learn about agent identity, configuration, and Access.

@@ -60,11 +60,13 @@ function summary(purchased: number, available: number): WorkspaceSubscriptionSum
       purchaseSeats: true,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: null,
   };
 }

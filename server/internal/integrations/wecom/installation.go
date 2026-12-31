@@ -313,8 +313,9 @@ func (s *InstallationService) Upsert(ctx context.Context, p InstallationParams) 
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
-			// A LIVE owner still holds the slot. Read the owner on the
-			// non-tx connection (this tx is now in aborted state) to name it.
+			// A LIVE owner still holds the slot. This tx is now in aborted
+			// state, so end it and read the owner on another connection.
+			_ = tx.Rollback(ctx)
 			return Installation{}, s.botOwnerConflictErr(ctx, p.WorkspaceID, p.BotID)
 		}
 		return Installation{}, fmt.Errorf("wecom: upsert installation: %w", err)

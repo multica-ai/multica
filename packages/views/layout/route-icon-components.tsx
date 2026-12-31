@@ -2,6 +2,7 @@ import {
   Inbox,
   MessageSquare,
   CircleUser,
+  SquarePen,
   ListTodo,
   FolderKanban,
   Layers,
@@ -25,7 +26,7 @@ import {
   FileQuestion,
   type IconComponent,
 } from "@multica/ui/icons";
-import { resolveRouteIconName, type RouteIconName } from "@multica/core/paths";
+import { resolveRouteIconName, type RouteIconName } from "@multica/core/paths/route-icons";
 
 /**
  * Icon name → component registry: the rendering half of the route icon
@@ -38,6 +39,7 @@ export const ROUTE_ICON_COMPONENTS: Record<RouteIconName, IconComponent> = {
   Inbox,
   MessageSquare,
   CircleUser,
+  SquarePen,
   ListTodo,
   FolderKanban,
   Layers,

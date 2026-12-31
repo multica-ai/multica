@@ -31,7 +31,9 @@ For install script or manual installs, use:
 multica update
 ```
 
-`multica update` uses GitHub Releases by default. Self-hosted installations can
+`multica update` uses GitHub Releases by default. It reads the latest version and
+downloads the CLI from `github.com`, without calling the GitHub API, so it needs no
+token and is not subject to the API rate limit. Self-hosted installations can
 point the CLI at a GitHub Releases-compatible metadata mirror and an artifact
 mirror without changing the command. To let a daemon poll that source, also
 enable self-update explicitly because self-hosted auto-update is disabled by
@@ -47,7 +49,9 @@ multica update
 The metadata mirror must serve `/repos/multica-ai/multica/releases/latest` and
 `/repos/multica-ai/multica/releases/tags/<tag>`. The artifact mirror must serve
 `/<tag>/<asset-name>` and preserve the published `checksums.txt` contents.
-When these variables are unset, the GitHub defaults remain unchanged.
+When only `MULTICA_RELEASE_DOWNLOAD_BASE_URL` is set, the CLI still reads the latest
+version from `github.com`. If your network allows `api.github.com` but not
+`github.com`, also set `MULTICA_RELEASE_API_BASE_URL=https://api.github.com`.
 
 ## Quick Start
 
@@ -81,6 +85,8 @@ multica login
 ```
 
 For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
+
+To override the callback host that the browser redirects back to, pass `--callback-host <host>` (also supported by `multica setup`): `localhost` or `127.0.0.1` by default, or an RFC 1918 LAN IPv4 address when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`. Over SSH on a self-hosted server machine whose app URL is a private LAN IPv4 and where `ALLOW_PRIVATE_CLI_CALLBACK=true` is enabled, `multica login` automatically calls back on the server's LAN IPv4 without needing `--callback-host`, an SSH tunnel, or `--remote`.
 
 ### Remote Login (no browser on this machine)
 
@@ -156,6 +162,10 @@ the `--version` output of the `multica` binary it would re-exec. When they diffe
 running task to finish, then restarts into the new binary. A running task is
 never interrupted; if the daemon is busy the restart is deferred to the next
 check, and `multica daemon status` shows why it's still on the old version.
+
+On Linux the daemon replaces itself in place and keeps its process ID, so your
+own systemd unit, wrapper script or container keeps running the new version
+whatever its restart policy is.
 
 This is separate from the GitHub self-update poller: disabling that does not stop
 the daemon from following a binary you installed yourself. To turn it off:
@@ -233,6 +243,29 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If a local process holds the profile lock and the health endpoint is unavailable,
+`multica daemon stop` exits with an error. After a shutdown request, the CLI
+checks that the lock has been released before reporting that the daemon stopped.
+
+If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
+shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
+CLI tries to stop the agent process groups recorded for that daemon. If it cannot
+confirm cleanup, it reports an error. After a crash, the daemon also checks for
+leftover groups on startup before recovering tasks.
+
+### Restart
+
+To pick up changes to your shell environment, run `multica daemon restart` in
+that shell with the same startup flags. For a named profile, pass the same
+`--profile <name>` to each command. Check `multica daemon status --output json`
+first and wait for active runs to finish. After restarting, check for a new
+PID and a status of `running`. A failed login check leaves the existing daemon
+running.
+
+The machine owner can also [restart a supported online CLI daemon from Runtimes](https://multica.ai/docs/daemon-runtimes#restarting-cli).
+That action waits for active runs and reloads the profile from disk. All
+workspaces using that process briefly disconnect.
+
 ### Status
 
 ```bash
@@ -241,6 +274,8 @@ multica daemon status --output json
 ```
 
 Shows PID, uptime, detected agents (including why any detected agent was skipped), and watched workspaces.
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts.
 
 ### Logs
 
@@ -282,6 +317,20 @@ multica daemon gc --output json
 ```
 
 Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
+
+### Managing Runtimes
+
+```bash
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"            # Add --machine to relabel runtimes on the same machine
+multica runtime concurrency <runtime-id> 2                  # Cap combined runs across all agents on this runtime (1–50)
+multica runtime concurrency <runtime-id> none               # Remove the runtime-wide concurrency cap
+multica runtime usage <runtime-id> --days 30
+multica runtime activity <runtime-id>
+multica runtime update <runtime-id> --target-version <version> --wait
+```
+
+`runtime concurrency` caps how many runs may be in progress at once across every agent bound to that runtime (unset by default; accepts `1`–`50` or `none`). Each agent's own concurrency limit and the daemon's `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` cap still apply. Only the runtime owner or a workspace owner/admin can rename a runtime or change its concurrency limit; with `rename --machine`, in the current workspace non-admin owners relabel only their own runtimes on that machine while workspace owners/admins relabel every runtime on it.
 
 ### Supported Agents
 
@@ -336,8 +385,8 @@ does not clear those blocks or establish that earlier background processes exite
 
 ### How It Works
 
-1. On start, the daemon detects installed agent CLIs and registers a runtime for each agent in each watched workspace
-2. The server pushes a wake signal over the WebSocket connection when work is waiting, and the daemon claims across all of its runtimes in one batch. A periodic poll (default: 30s) runs as the catch-up path — a wake signal cuts the wait short, so this interval puts no floor under normal task pickup; it bounds how long work can sit when a signal is missed or the connection is down
+1. In each watched workspace, the daemon registers a runtime for each supported CLI it detects on the computer. While running, it checks for newly installed tools every two minutes.
+2. A WebSocket signal wakes the daemon to claim work across its runtimes in one batch. After a successful WebSocket claim with polling hints, the next safety poll normally follows in 2m30s–2m45s by default. Without that support, the fallback interval defaults to 30s. A new signal can wake the daemon earlier.
 3. When a task arrives, it creates an isolated workspace directory, spawns the agent CLI, and streams results back
 4. The daemon sends heartbeats (default: every 15s). If WebSocket acknowledgments stop, it sends heartbeats for the affected runtimes in HTTP batches. The server can lengthen the interval between HTTP rounds, but not shorten the configured interval.
 5. On shutdown, all runtimes are deregistered
@@ -372,6 +421,12 @@ A declared environment's own servers are not listed a second time as detected on
 
 These commands use the running task's credential, so they work only inside a run. Environments belong to the issue, which means a later run on the same issue can list and stop what an earlier one started. Neither detected nor declared environments are supported on Windows yet.
 
+#### Links other machines can open
+
+Set `MULTICA_ENV_PUBLIC_HOST` in the daemon's environment to a hostname or IP address that members can reach over a LAN or VPN, and restart the daemon. Detected servers and declared URLs on `localhost` then link to that host; a declared URL on any other host, `127.0.0.1` included, stays as written. `start` and `stop` receive the host as `MULTICA_HOST`, and `url` and `ready` can use it as `$MULTICA_HOST`. Without `ready`, readiness is still checked on `localhost`.
+
+These links bypass Multica, which checks neither sign-in nor issue access: anyone who can reach the machine can open the server. Use this only on a trusted network. It does not change what a server listens on, and the link of a server that listens only on localhost opens nowhere.
+
 #### Sidebar controls
 
 - **Declared environments:** use **+** to start an environment reported by the latest run on a machine, using that run's checkout. An environment's menu offers **Stop**, **Restart**, and **View logs**. Restart reads the repository's current declaration, so it needs the checkout and `.multica/environments.toml` to still exist.
@@ -402,19 +457,23 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Daemon log max backups | — | `MULTICA_DAEMON_LOG_MAX_BACKUPS` | `5` (or persist per profile with `daemon_log_max_backups`) |
 | Daemon log max age (days) | — | `MULTICA_DAEMON_LOG_MAX_AGE_DAYS` | `30` (or persist per profile with `daemon_log_max_age_days`) |
 | Agent timeout | `--agent-timeout` | `MULTICA_AGENT_TIMEOUT` | `0` (no cap; bounded by the watchdogs) |
-| Agent idle watchdog | — | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
-| Agent tool watchdog | — | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
+| Agent idle watchdog | `--agent-idle-watchdog` | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
+| Agent tool watchdog | `--agent-tool-watchdog` | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
 | Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
-| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
+| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (checks a silent first turn every `60s`: ends it if Codex could not load its model catalog, never started the turn, or has stayed offline for `60s`; otherwise keeps waiting, including through numbered Codex retries such as `Reconnecting... 2/5`. The whole wait ends after `6m`). A positive value is a fixed limit |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
 | [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) | — | `MULTICA_CODEX_INHERIT_USER_HOOKS` | Off. `1` enables inheritance and `0` disables it, overriding the profile. Restart the daemon after changes. |
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
 | OpenCode idle watchdog | — | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` (`0` falls back to the generic idle watchdog; cannot extend it) |
 | Max concurrent tasks | `--max-concurrent-tasks` | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` |
+| Auto-update | `--no-auto-update` | `MULTICA_DAEMON_AUTO_UPDATE` | `true` on Multica Cloud, `false` on self-hosted |
+| Auto-update check interval | `--auto-update-interval` | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` |
+| Auto-reload on binary change | `--no-auto-reload` | `MULTICA_DAEMON_AUTO_RELOAD` | `true` (restarts CLI-launched daemons when the on-disk `multica` version changes) |
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
-| Workspaces root | — | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` |
+| [Environment link host](#links-other-machines-can-open) | — | `MULTICA_ENV_PUBLIC_HOST` | `localhost` |
+| Workspaces root | `--workspaces-root` | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` (dedicated directory used only by the daemon; once started, `multica` commands under this root are refused) |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |
 | GC TTL (terminal issues, archived chats, doc discussions, merged branches) | — | `MULTICA_GC_TTL` | `24h` |
@@ -425,6 +484,9 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | GC artifact TTL (completed tasks) | — | `MULTICA_GC_ARTIFACT_TTL` | `12h` (set `0` to disable) |
 | GC artifact patterns | — | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` |
 | GC disk quota ceiling (`WorkspacesRoot`) | — | `MULTICA_GC_MAX_BYTES` | `50GiB` (accepts bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`; `0` disables) |
+| GC shared Go build cache cap (`~/.multica/cache/go-build`) | — | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` (`0` leaves runs on your own `GOCACHE`) |
+| GC low-disk cleanup watermark | — | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` (capped at 15% of volume, never below `MULTICA_GC_DISK_CRITICAL_WATERMARK`; `0` disables) |
+| GC critical-disk claim pause watermark | — | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` (default capped at 10% of volume; explicit values apply as set; `0` disables) |
 | GC repo cache TTL (`.repos`) | — | `MULTICA_GC_REPO_TTL` | `720h` (30d; set `0` to disable) |
 | GC repo maintenance | — | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` (set `false`/`0` to disable heavy Git maintenance only) |
 | GC repo maintenance prune age | — | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` |
@@ -624,7 +686,7 @@ multica daemon status --profile staging
 multica daemon status
 ```
 
-Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If the OS refuses that port, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. The record is valid only while its daemon is alive; do not edit it to configure a port.
+Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If that port is unavailable, for example because another user on the same machine runs a daemon for a profile of the same name, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. Those commands act only on a daemon whose PID is in your own `daemon.port` or `daemon.pid`, never on another user's. The record is valid only while its daemon is alive; do not edit it to configure a port.
 
 ## Workspaces
 
@@ -668,10 +730,12 @@ multica workspace get <workspace-id> --output json
 
 Passing no `<workspace-id>` resolves to the current default workspace, so `multica workspace get` doubles as "what workspace am I on?".
 
-### List Members
+### Members & Invitations
 
 ```bash
 multica workspace member list <workspace-id>
+multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
+multica workspace member invitations <workspace-id>                  # list pending invitations
 ```
 
 ### Repositories & Sparse Checkout
@@ -679,7 +743,7 @@ multica workspace member list <workspace-id>
 ```bash
 # Manage workspace repositories (optional cone-mode sparse checkout defaults)
 multica repo list
-multica repo add https://github.com/org/monorepo --sparse-paths apps/web,packages/ui
+multica repo add https://github.com/org/monorepo --description "Web app" --sparse-paths apps/web,packages/ui
 multica repo add https://github.com/org/monorepo --clear-sparse-paths
 multica repo remove https://github.com/org/monorepo
 
@@ -687,6 +751,19 @@ multica repo remove https://github.com/org/monorepo
 multica repo checkout https://github.com/org/monorepo [--ref <ref>] [--fresh] \
   [--sparse-paths apps/web,packages/ui | --no-sparse]
 ```
+
+`repo add` and `repo remove` accept multiple URLs as arguments or repeated
+`--url` flags. Description and sparse-checkout options apply to one URL at a time.
+
+When another checkout holds the repository, `repo checkout` retries for up to
+five minutes. If it times out with `the repository was busy with another checkout`,
+wait for the other checkout to finish and retry in the same directory.
+
+If `repo checkout` reports that the path is already in use, keep the existing
+files and retry from a different directory inside the task's working directory.
+A new checkout pinned with `--ref` to a full commit ID can skip fetching if
+the commit is already cached. Run `git fetch origin` from the checkout before
+relying on the latest remote branches.
 
 Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. `--no-sparse` only applies to a fresh checkout (such as a repository's first checkout in a task, or with `--fresh`, which discards uncommitted changes); kept checkouts preserve their existing sparse state. Expand an existing checkout on demand without discarding work using `git -C <path> sparse-checkout add <dir>` or `git -C <path> sparse-checkout disable` (to expand it fully).
 
@@ -709,13 +786,15 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
+`issue list` does not return descriptions: each JSON row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get <id>`.
+
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 
 Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. Filtering happens client-side after the CLI fetches the full response, so this shrinks CLI output size and agent context cost — not network transfer or server-side work. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, in which `description` is `null`. The server projects the page when it supports the `fields` parameter, and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -760,7 +839,10 @@ multica issue list --output json --resolve-properties | jq '.issues[] | {identif
 multica issue get <id>
 multica issue get <id> --output json
 multica issue get <id> --resolve-properties   # property names beside the ids, as in issue list
+multica issue get <id> --fields id,title,status --compact   # server-side field projection
 ```
+
+`--fields` (JSON output only, comma-separated top-level issue keys) makes the server project the response; it also skips the description-column read and detail batch reads whose fields are excluded. `--compact` drops null-valued keys and empty arrays/objects. Field names are the real API keys (`assignee_type`/`assignee_id` rather than `assignee`); an unknown name is rejected up front. Neither flag affects `--output table`.
 
 ### Create Issue
 
@@ -770,9 +852,11 @@ multica issue create --title "Fix login bug" --assignee-id 5fb87ac7-23b5-4a7a-81
 multica issue create --title "Ship release" --assignee "Lambda" --status todo --blocked-by MUL-101 --blocked-by MUL-102
 ```
 
-Flags: `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate`, `--pr-auto-complete`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
+Flags: `--title` (required), `--description` / `--description-stdin` / `--description-file`, `--status`, `--priority`, `--assignee` / `--assignee-id`, `--parent`, `--stage`, `--blocked-by` (repeatable; issue key or UUID to wait for before starting), `--project`, `--start-date`, `--due-date`, `--attachment` (repeatable), `--property` (repeatable), `--allow-duplicate`, `--pr-auto-complete`, `--no-start`. Pass `--assignee-id <uuid>` (mutually exclusive with `--assignee`) when scripting against the IDs returned by `multica workspace member list --output json` / `multica agent list --output json`.
 
-For issues with unfinished blockers (`--blocked-by`, or earlier `--stage` siblings under the same parent), creating, assigning, or changing status does not start an agent run until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed. Once unblocked, a non-`backlog` issue starts automatically (or notifies a member assignee); a `backlog` issue stays parked until it leaves `backlog`. `issue get --output json` includes `blocked_by` (each with `via: "manual"` or `"stage"`), `blocked_count`, and `blocking` (issues waiting on this one). Direct @-mentions and comment replies still start runs while blockers remain.
+`--no-start` suppresses the run for this write only. To keep an assignment on hold even after dependencies clear, use a status with **Auto-start** off in **Settings → Workflows → Status library**. Admins can change this setting for `backlog` (on by default in new workspaces) and non-terminal custom statuses. Moving the assigned issue from a parked status to `todo` starts the run once blockers clear. Terminal statuses never auto-start runs.
+
+For issues with unfinished blockers (`--blocked-by`, or earlier `--stage` siblings under the same parent), creating, assigning, or changing status does not start an agent run until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed. Once unblocked, an issue in an auto-start status starts a run for its agent or squad, or notifies a member assignee. `issue get --output json` includes `blocked_by` (each with `via: "manual"` or `"stage"`), `blocked_count`, and `blocking` (issues waiting on this one). Direct @-mentions and comment replies still start runs while blockers remain.
 
 ### Update Issue
 
@@ -790,6 +874,20 @@ multica issue edit-description <id> --old "Status: draft" --new "Status: ready"
 `--attachment` uploads a local file and appends its Markdown reference to the end of the issue description. Repeat the flag to attach multiple files. To replace an existing image, also remove the old reference with `multica issue edit-description <id> --old <old reference> --new ""`.
 `--description-base-revision` takes the `description_revision` from `multica issue get` and refuses stale description overwrites with HTTP 409 if the description changed since that revision.
 To change part of a description without rewriting the whole body, use `multica issue edit-description <id>` with `--old` / `--old-file` and `--new` / `--new-file` (add `--replace-all` to replace every occurrence; otherwise `--old` must match exactly once).
+
+### Download an attachment
+
+```bash
+multica attachment download <attachment-id> --output-dir ./attachments
+```
+
+`--output-dir` (`-o`) defaults to the current directory. The CLI creates the
+directory if needed and prints the saved path. **A successful download replaces
+a file of the same name.** The CLI rejects partial HTTP responses, downloads
+over 100 MiB and mismatches with a reported `size_bytes` before writing.
+
+Use `--attachment` on `issue create`, `issue update`, `issue comment add`, or `issue question ask`
+for issue files. `multica attachment upload <path>` attaches a file to a chat reply.
 
 ### Delete Issue
 
@@ -839,9 +937,8 @@ multica issue status <id> in_progress
 ```
 
 Built-in statuses: `backlog`, `todo`, `in_progress`, `in_review`, `done`, `blocked`,
-`cancelled`. A workspace can define custom statuses on top of these; their keys are
-shown in **Settings → Issue Statuses**, and passing an unknown value returns the full
-list.
+`cancelled`. To find the keys for custom statuses, run `multica issue-status list`
+or open **Settings → Workflows → Status library**.
 
 To cancel an issue because it duplicates another, mark it so the original lists it:
 
@@ -856,10 +953,22 @@ description or attachment changes. Moving the issue to any other status removes 
 ### Comments
 
 ```bash
-# List comments — flat timeline, chronological. Hard cap of 2000 rows; on
-# long-running issues prefer one of the thread-aware reads below to keep
-# context windows tight.
+# List comments — newest 200 comments by default (chronological), preserving
+# ancestor roots so reply chains stay connected. Table output automatically
+# requests summary + compact projections; pass --limit (1–2000) for a wider
+# window, or use --before / --before-id (emitted on stderr as
+# `Next comment cursor: --before <ts> --before-id <comment-id>`) to page
+# older comments (deduplicate by id across pages).
 multica issue comment list <issue-id>
+multica issue comment list <issue-id> --limit 500 --output json --compact
+
+# Scan top-level threads first (each root includes reply_count and
+# last_activity_at), then open only the threads you need with --thread.
+multica issue comment list <issue-id> --roots-only --summary --compact --output json
+
+# Find question cards still awaiting an answer (question_open: true), including
+# cards posted as replies. --full also covers cards in resolved threads.
+multica issue comment list <issue-id> --full --summary --output json --compact
 
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
@@ -900,6 +1009,13 @@ multica issue comment add <issue-id> --content "Looks good, merging now"
 # Reply to a specific comment
 multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 
+# Offer two independent buttons below a comment (agent runs only)
+multica issue comment add <issue-id> --content-file result.md --action status=done --action resolve
+
+# Ask for a decision from an agent run triggered by a comment
+multica issue question ask <issue-id> --parent <comment-id> --file questions.json \
+    --content-file proposal.md --attachment ./mockup.png
+
 # Add the comment to an agent's running turn instead of queueing a
 # follow-up run (--steer is repeatable; --steer-active picks every running
 # agent you may steer). You may steer an agent exactly when your comment could
@@ -910,8 +1026,16 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # Supply an explicit idempotency key so retrying after a timeout or lost
 # connection returns the already-saved comment instead of posting twice.
 # Inside an agent run, the CLI derives this key automatically from the run,
-# issue, parent, content, steer flags, and attachments.
+# issue, parent, content, steer flags, resolved reply actions, and attachment
+# paths and contents.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
+
+# Update a comment you authored (pass --expected-revision from a --thread --full --output json read)
+multica issue comment update <comment-id> --expected-revision 2 --content-file revised.md
+
+# Resolve or unresolve a comment thread
+multica issue comment resolve <comment-id>
+multica issue comment unresolve <comment-id>
 
 # Pin or unpin a comment and check pinned_comments in the JSON response
 multica issue comment pin <comment-id>
@@ -922,6 +1046,26 @@ multica issue comment unpin <comment-id>
 multica issue comment delete <comment-id>
 ```
 
+An agent run can attach up to three distinct buttons with `--action`.
+Use `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`,
+`priority=<urgent|high|medium|low|none>`, or `resolve`. Posting the comment
+only offers the actions. A member clicks a button to apply that change.
+Use a question card when the agent needs an answer to continue.
+
+`multica issue question ask --help` shows the JSON format for a question
+card. In a comment-triggered run, use the triggering comment as `--parent`.
+Keep the files in the working directory. Use `--content-file` for text above
+the card and repeat `--attachment` for each file. To place the screenshot
+in the proposal, include `![Mockup](./mockup.png)` in `proposal.md` using
+the same path. The card is the agent's reply for that thread. Finish any
+other threads before ending the turn. A person's answer starts the next run.
+
+In `issue comment list` JSON, `--summary` and `--compact` each omit the
+structured `question` and `question_answer` objects. On the original card,
+`question_open: true` means it still needs an answer. A closed card has
+`question_answered_at` and either `question_answer_comment_id` for the
+answer or `question_dismissed: true` if someone closed it without answering.
+
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 
 **`--before` / `--before-id` semantics depend on the paging mode**, by
@@ -929,15 +1073,28 @@ design — same flag, different scope:
 
 | Mode | What the cursor walks | stderr label |
 | --- | --- | --- |
-| `--recent N` | Older *threads* (last_activity_at, root_id) | `Next thread cursor` |
-| `--thread <id> --tail N` | Older *replies* inside that thread (created_at, id) | `Next reply cursor` |
+| Default list (no `--thread`, `--recent`, or `--since`; optional `--limit`) | Older *comments* (`created_at`, `id`) | `Next comment cursor` |
+| `--roots-only` (without `--since`) | Older *top-level comments* (`created_at`, `id`) | `Next comment cursor` |
+| `--recent N` | Older *threads* (`last_activity_at`, `root_id`) | `Next thread cursor` |
+| `--thread <id> --tail N` | Older *replies* inside that thread (`created_at`, `id`) | `Next reply cursor` |
 
-Outside those two modes (`--thread` without `--tail`, or no `--thread`
-and no `--recent`) the cursor flags are rejected so they cannot silently
-no-op. The server emits the cursor headers (`X-Multica-Next-Before` /
+Cursor flags are rejected with `--thread` without `--tail`, and with
+`--since` outside `--recent` or `--thread --tail` (including default
+`--since` and `--roots-only --since`) so they cannot silently no-op.
+For the default list, `--roots-only`, and `--thread <id> --tail N`, the
+server emits the cursor headers (`X-Multica-Next-Before` /
 `X-Multica-Next-Before-Id`) only when an older page actually exists —
 exact-boundary pages (e.g. `--tail 3` on a thread with exactly 3
 replies) intentionally return no cursor so callers stop paginating.
+Under `--recent N`, the server emits `Next thread cursor` whenever a
+page is full (`N` threads), even if no older threads remain, so callers
+should accept an empty trailing page (`[]`) with no cursor as the end of
+the list.
+Because default-list pages also include ancestor comments needed to keep
+reply chains connected, deduplicate by `id` when paging across pages.
+When a response cap omits older comments or a deep reply chain hits the
+per-page ancestor budget, the server sets `X-Comments-Truncated: true` or
+`X-Comments-Context-Incomplete: true` and the CLI prints a note on stderr.
 
 When `--since` is combined with `--recent` or `--thread --tail`, the
 server additionally suppresses the cursor once the cursor target itself
@@ -1037,16 +1194,45 @@ The `usage` command returns the aggregated token usage for an issue, summed acro
 
 The `runs` command shows all past and current executions for an issue, including running tasks. Table output uses short task UUID prefixes by default; pass `--full-id` to print canonical task UUIDs. The `run-messages` command accepts full task UUIDs directly; copied short task prefixes must be scoped with `--issue <issue-id>` so the CLI only checks that issue's runs. It shows the detailed message log (tool calls, thinking, text, errors) for a single run. Use `--since` for efficient polling of in-progress runs.
 
+### Issue wakeups
+
+To have an agent check status changes on an issue, use a repeating event rule.
+Set `AGENT_ID` to the agent's UUID and replace `OPS-56` with your issue key.
+The rule can fire up to five times within 24 hours.
+
+```bash
+multica issue wakeup events
+multica issue wakeup create OPS-56 --agent-id "$AGENT_ID" \
+  --event issue.status_changed --mode continuous --max-fires 5 --expires-in 24h \
+  --instruction "Check for new blockers and report any that need attention"
+multica issue wakeup list OPS-56
+```
+
+Use the rule ID from `list` to see each run and its notes with
+`multica issue wakeup runs OPS-56 <wakeup-id>`.
+
+When the run brief offers a silent check and there is nothing to report,
+the agent can use `multica issue wakeup checkin OPS-56 <wakeup-id> --note "No new blockers"`.
+The note (1–500 characters) appears on the timeline and in the rule's history.
+Only an active run started by a scheduled check (`every` or `cron`) or a
+continuous `--event` rule can do this. A one-time rule, a platform condition
+(`--until-*`), a system rule or a timeout wake requires a comment. The agent
+also needs to comment if another wakeup joins, a comment is added to the
+running turn, or `update` replaces the rule before check-in.
+
+See [Issue wakeups](https://multica.ai/docs/issue-wakeups) for filters, conditions
+and scheduling options.
+
 ## Inbox reminders
 
 Use an issue key or UUID to snooze any visible issue, even if it has no notifications in your inbox. In that case, Multica creates a standalone reminder.
 
 ```bash
-multica inbox snooze --issue MUL-123 --until tomorrow
+multica inbox snooze --issue MUL-123 --until "monday 9am"   # also tomorrow, "fri 3pm", "next week", "dec 25", YYYY-MM-DD, 3h, 1d, RFC 3339
 multica inbox list --snoozed
 ```
 
-`tomorrow` means 9 AM local time. To bring the issue back immediately, run `multica inbox unsnooze --issue MUL-123`. Add `--discard` to cancel the standalone reminder. Other snoozed notifications for the issue still return to the inbox.
+Bare dates and weekdays default to 9 AM local time (and day/week durations entered between 22:00 and 6:00 also snap to 9 AM). To bring the issue back immediately, run `multica inbox unsnooze --issue MUL-123`. Add `--discard` to cancel the standalone reminder. Other snoozed notifications for the issue still return to the inbox.
 
 ## Projects
 
@@ -1322,6 +1508,7 @@ delivery and the payload value it saw.
 multica autopilot trigger-list <autopilot-id>              # ids, kind, schedule, next run
 multica autopilot trigger-list <autopilot-id> --full-id    # canonical UUIDs
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1-5" --timezone "America/New_York"
+multica autopilot trigger-update <autopilot-id> <trigger-id> --cron "0 10 * * 1-5"
 multica autopilot trigger-update <autopilot-id> <trigger-id> --enabled=false
 multica autopilot trigger-delete <autopilot-id> <trigger-id>
 ```
@@ -1331,6 +1518,11 @@ multica autopilot trigger-delete <autopilot-id> <trigger-id>
 may be passed as a short prefix as long as it is unique within that autopilot; use
 `--full-id` to print canonical UUIDs. Webhook credentials are redacted in this
 output — use `autopilot get <id> --output json --show-secrets` to reveal them.
+
+`trigger-update` preserves omitted fields. In the example, changing the cron
+keeps the New York time zone. Changes to the cron expression or effective time
+zone apply only to future slots. The scheduler can still retry a dispatch it
+already claimed.
 
 The CLI exposes cron-based `schedule` triggers via `trigger-add`, and `webhook`
 triggers via `trigger-add --kind webhook` plus `trigger-rotate-url`. The data model
@@ -1400,6 +1592,10 @@ multica squad member add <squad-id> --member-id <agent-or-member-id> --type agen
 multica squad member set-role <squad-id> --member-id <agent-or-member-id> --role "Owns backend and migrations"
 multica squad member remove <squad-id> --member-id <agent-or-member-id>
 
+# Export a portable squad blueprint (choose one format)
+multica squad export <squad-id> --out ./delivery.squad
+multica squad export <squad-id> --dir ./delivery
+
 # Preview the squad context each agent member receives (requires squad manage permission)
 multica squad briefs <squad-id>
 multica squad briefs <squad-id> --agent <agent-name-or-id>
@@ -1410,6 +1606,8 @@ multica squad activity <issue-id> action --reason "Delegated implementation to F
 # Archive a squad (transfers active issues, autopilots, and workflow steps to the former leader)
 multica squad delete <squad-id>
 ```
+
+`squad export` writes a ZIP archive (`<slug>.squad` by default) or unpacks it into a directory with `--dir`. The package contains a `SQUAD.md` manifest and omits runtime bindings, managed environment variables, MCP configuration, and member emails. Review prompts, bundled skill files, and source URLs before sharing. Repeat `--exclude-member` or `--exclude-skill` to leave items out.
 
 Member type flags default to `agent`; pass `--type member` to `squad member add` / `remove`, or `--member-type member` to `squad member set-role`, for a human member.
 
@@ -1482,7 +1680,8 @@ multica doc history <doc-id>
 multica doc history <doc-id> --version 3 --output content
 multica doc restore <doc-id> --version 3 --base-revision <revision>
 
-# Read discussions and reply in an existing thread
+# For a discussion about the whole document, the root comment shows - under QUOTE.
+# Reply using the ID of the first comment or any reply in that discussion.
 multica doc comment list <doc-id> [--thread <comment-id>] [--include-resolved]
 multica doc comment add <doc-id> --parent <comment-id> --content-file ./reply.md
 

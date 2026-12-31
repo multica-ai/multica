@@ -69,6 +69,9 @@ func claudeReportsCommandLifecycle(version string) bool {
 // with --output-format stream-json.
 type claudeBackend struct {
 	cfg Config
+	// reportedMCPServers holds each server name and problem already reported, so
+	// a repeated init event or a relaunch within the run stays silent.
+	reportedMCPServers sync.Map
 }
 
 func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
@@ -95,18 +98,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}
 	warmHit := proc != nil
 	var usageSnapshot *claudeUsageSnapshot
-	if !warmHit {
-		spawnCtx := runCtx
-		if pooled {
-			spawnCtx = context.Background()
-		}
-		var err error
-		proc, usageSnapshot, err = b.spawnClaudeProcess(spawnCtx, execPath, opts, pooled, fingerprint)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
+	var mcpBinding *SessionMCPBinding
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
@@ -120,37 +112,32 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		initializer = newClaudeSupplementSession(runCtx)
 	}
 
-	// A reused process reports cumulative session totals, so its result usage
-	// is measured against what the previous turn already reported.
-	var baselineUsage map[string]TokenUsage
-	if warmHit && len(proc.lastCumulativeModelUsage) > 0 {
-		baselineUsage = maps.Clone(proc.lastCumulativeModelUsage)
-	}
-
 	turn := &claudeTurn{
 		backend:       b,
-		proc:          proc,
 		cancel:        cancel,
 		opts:          opts,
 		msgCh:         msgCh,
 		coalescer:     newClaudeStreamCoalescer(msgCh, nil),
 		supplements:   supplements,
 		initializer:   initializer,
-		usageSnapshot: usageSnapshot,
-		baselineUsage: baselineUsage,
 		rateLimits:    newRateLimitTracker(opts.OnRateLimits),
 		commandUUID:   uuid.NewString(),
 		controlErrors: make(chan error, 1),
 		resultCh:      make(chan struct{}),
 		usage:         make(map[string]TokenUsage),
 		seenUsage:     make(map[string]struct{}),
+		servedModels:  make(map[string]struct{}),
 	}
 	// The daemon detects the CLI version, so the turn knows before any event
 	// arrives whether its prompt will report starting.
 	turn.ownLifecycleReported = claudeReportsCommandLifecycle(b.cfg.CLIVersion)
-	turn.coldStart = !warmHit
+
 	if warmHit {
+		turn.proc = proc
 		turn.sessionID = proc.sessionID
+		if len(proc.lastCumulativeModelUsage) > 0 {
+			turn.baselineUsage = maps.Clone(proc.lastCumulativeModelUsage)
+		}
 		if !proc.attach(turn) {
 			// The parked process started work on its own after the pool handed
 			// it out, so handleDetached is stopping it. Resume on a fresh one.
@@ -158,20 +145,68 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				"session_id", proc.sessionID,
 			)
 			warmHit = false
-			var err error
-			proc, usageSnapshot, err = b.spawnClaudeProcess(context.Background(), execPath, opts, pooled, fingerprint)
-			if err != nil {
-				cancel()
-				return nil, err
-			}
-			turn.proc = proc
-			turn.usageSnapshot = usageSnapshot
+			proc = nil
+			turn.proc = nil
 			turn.baselineUsage = nil
-			turn.coldStart = true
 			turn.sessionID = ""
+		} else if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(true)
+			if bindErr != nil {
+				// Parked slot expired or unavailable: close this warm process
+				// and fall through to a fresh spawn with an isolated slot.
+				b.cfg.Logger.Info("claude warm MCP slot unavailable; spawning a fresh process",
+					"session_id", proc.sessionID,
+					"error", bindErr,
+				)
+				proc.clearTaskEnv()
+				proc.Close()
+				warmHit = false
+				proc = nil
+				turn.proc = nil
+				turn.baselineUsage = nil
+				turn.sessionID = ""
+			} else {
+				mcpBinding = binding
+			}
 		}
 	}
+
 	if !warmHit {
+		spawnOpts := opts
+		if opts.PrepareSessionMCP != nil {
+			binding, bindErr := opts.PrepareSessionMCP(false)
+			if bindErr != nil {
+				cancel()
+				return nil, bindErr
+			}
+			mcpBinding = binding
+			spawnOpts.McpConfig = binding.McpConfig
+			turn.opts = spawnOpts
+			if pooled {
+				fingerprint = b.warmFingerprint(execPath, spawnOpts)
+			}
+		}
+		spawnCtx := runCtx
+		if pooled {
+			spawnCtx = context.Background()
+		}
+		var err error
+		proc, usageSnapshot, err = b.spawnClaudeProcess(spawnCtx, execPath, spawnOpts, pooled, fingerprint)
+		if err != nil {
+			if mcpBinding != nil {
+				if mcpBinding.Unbind != nil {
+					mcpBinding.Unbind()
+				}
+				if mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+			cancel()
+			return nil, err
+		}
+		turn.proc = proc
+		turn.usageSnapshot = usageSnapshot
+		turn.coldStart = true
 		proc.setActiveTurn(turn)
 	}
 	if warmHit {
@@ -308,11 +343,13 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		lastUsageResult := turn.lastUsageResult
 		lastRawModelUsage := turn.lastRawModelUsage
 		usage := turn.usage
+		servedModels := turn.servedModels
 		eventCount := turn.eventCount
 		invalidEventCount := turn.invalidEventCount
 		assistantEventCount := turn.assistantEventCount
 		toolUseCount := turn.toolUseCount
 		unreadableAssistantCount := turn.unreadableAssistantCount
+		contextCompacted := turn.contextCompacted
 		turn.mu.Unlock()
 
 		// writeDone is buffered (cap 1) and the writer always sends — by now
@@ -334,6 +371,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 
 		scanErr, exitErr := proc.getErrors()
 		parked := proc.pooled &&
@@ -353,12 +393,26 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
-			b.cfg.WarmPool.Park("claude", sessionID, proc)
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
+			// Attach the already-unbound slot before publishing proc to WarmPool
+			// so an immediate follow-up turn sees the slot ready without racing.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, sessionID)
+			}
+			parked = b.cfg.WarmPool.Park("claude", sessionID, proc)
+			if !parked && mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		} else {
 			// A pooled CLI still waiting for its next user frame exits on this
 			// stdin EOF instead of blocking for the error result grace window.
 			// A one-shot process has already exited; this releases its temp files.
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 			scanErr, exitErr = proc.getErrors()
 		}
 		if endedAtDone {
@@ -478,13 +532,15 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		resCh <- Result{
-			Status:         finalStatus,
-			Output:         finalOutput,
-			Error:          finalError,
-			DurationMs:     duration.Milliseconds(),
-			SessionID:      reportedSessionID,
-			Usage:          usage,
-			ResumeRejected: resumeRejected,
+			Status:           finalStatus,
+			Output:           finalOutput,
+			Error:            finalError,
+			DurationMs:       duration.Milliseconds(),
+			SessionID:        reportedSessionID,
+			Usage:            resolveBedrockProfileUsage(usage, servedModels),
+			ResumeRejected:   resumeRejected,
+			Parked:           parked,
+			ContextCompacted: contextCompacted,
 		}
 	}()
 
@@ -544,12 +600,14 @@ type claudeTurn struct {
 	resultIsError            bool
 	terminalReasonError      string
 	sawRefusalNoFallback     bool
+	contextCompacted         bool
 	sessionID                string
 	lastUsageResult          *claudeSDKMessage
 	lastRawModelUsage        map[string]TokenUsage
 	sawAsyncLaunch           bool
 	usage                    map[string]TokenUsage
 	seenUsage                map[string]struct{}
+	servedModels             map[string]struct{}
 	eventCount               int
 	invalidEventCount        int
 	assistantEventCount      int
@@ -601,6 +659,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "assistant":
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
+		if turn.model != "" {
+			t.servedModels[turn.model] = struct{}{}
+		}
 		t.toolUseCount += turn.toolUses
 		if !turn.understood {
 			t.unreadableAssistantCount++
@@ -651,6 +712,10 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		case "task_notification":
 			t.background.notified(msg.TaskID, msg.RunID)
 			delete(t.asyncLaunches, msg.ToolUseID)
+		case "compact_boundary":
+			if msg.ParentToolUseID == "" {
+				t.contextCompacted = true
+			}
 		case "informational":
 			// Only a prompt of this turn: an earlier command's outcome on a
 			// resumed session is not this turn's to report.
@@ -664,6 +729,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
+		if msg.Subtype == "init" {
+			t.backend.reportMCPStartup(t.msgCh, msg.MCPServers, msg.MCPServerErrors)
+		}
 		if end {
 			t.endTurn(failed)
 		}
@@ -672,6 +740,8 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.ownLifecycleReported = true
 		}
 		if msg.State == "started" && !t.ownCommandStarted {
+			// Models served before this turn's own command are not its own.
+			clear(t.servedModels)
 			if msg.CommandUUID == t.commandUUID {
 				t.ownCommandStarted = true
 				// Text streamed by an earlier command must not become this
@@ -946,7 +1016,7 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 	if coalescer != nil && msg.ParentToolUseID == "" {
 		coalescer.flushAll()
 	}
-	turn := assistantTurn{understood: true}
+	turn := assistantTurn{understood: true, model: content.Model}
 	var assistantText strings.Builder
 	var assistantThinking strings.Builder
 	toolUseCount := 0
@@ -1286,6 +1356,59 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 	return ok && status == "async_launched"
 }
 
+// reportMCPStartup posts a notice for each MCP server Claude Code started the
+// session without. The run goes on, and only the init event names the servers:
+// rawServers lists the ones it loaded, rawErrors the config entries it skipped.
+func (b *claudeBackend) reportMCPStartup(ch chan<- Message, rawServers, rawErrors json.RawMessage) {
+	// Only these fields are read: an entry can also carry the raw error and
+	// connection details.
+	var servers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(rawServers, &servers)
+	for _, server := range servers {
+		switch server.Status {
+		case "needs-auth":
+			b.reportMCPProblem(ch, server.Name, server.Status, "requires authentication. Reconnect it before using its tools.")
+		case "failed":
+			b.reportMCPProblem(ch, server.Name, server.Status, "failed to start.")
+		}
+	}
+
+	var skipped []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(rawErrors, &skipped)
+	for _, server := range skipped {
+		// State the reason without a fix: the entry may be one the user disabled,
+		// and Claude Code would start it once its type is valid.
+		problem := "was skipped because Claude Code rejected its configuration."
+		switch server.Type {
+		case "url_missing_type":
+			problem = `was skipped because its configuration has a "url" but no "type".`
+		case "unknown_type":
+			problem = `was skipped because Claude Code does not support its "type".`
+		}
+		b.reportMCPProblem(ch, server.Name, server.Type, problem)
+	}
+}
+
+// reportMCPProblem posts one notice per server and code for the whole run.
+func (b *claudeBackend) reportMCPProblem(ch chan<- Message, server, code, problem string) {
+	if _, reported := b.reportedMCPServers.LoadOrStore(server+"\x00"+code, struct{}{}); reported {
+		return
+	}
+	// A name that looks like it holds a credential is left out, and so is any
+	// link: its path or query can be the credential.
+	label := "An MCP server"
+	if name := strings.TrimSpace(server); name != "" && sanitizeAgentDiagnostic(name) == name && !strings.Contains(name, "://") && !strings.Contains(name, "?") {
+		label = "MCP server " + name
+	}
+	trySend(ch, Message{Type: MessageNotice, Content: "Warning: " + label + " " + problem})
+}
+
 // ── Claude SDK JSON types ──
 
 type claudeSDKMessage struct {
@@ -1313,6 +1436,10 @@ type claudeSDKMessage struct {
 
 	// log fields
 	Log *claudeLogEntry `json:"log,omitempty"`
+
+	// system/init fields
+	MCPServers      json.RawMessage `json:"mcp_servers,omitempty"`
+	MCPServerErrors json.RawMessage `json:"mcp_server_errors,omitempty"`
 
 	// rate_limit_event fields
 	RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
@@ -1829,10 +1956,8 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		// clarification belongs in an issue comment instead.
 		"--disallowedTools", "AskUserQuestion",
 	}
-	if hasManagedMcpConfig(opts.McpConfig) {
-		// A saved agent-level config is authoritative, including an explicitly
-		// empty object. With no managed config, omit strict mode so Claude can
-		// inherit the user's local runtime MCP servers.
+	if hasManagedMcpConfig(opts.McpConfig) && !opts.ClaudeMcpOverlayOnly {
+		// A saved config is authoritative, including an explicitly empty object.
 		args = append(args, "--strict-mcp-config")
 	}
 	if opts.Model != "" {
@@ -1985,6 +2110,60 @@ func buildEnv(extra map[string]string) []string {
 	return mergeEnv(os.Environ(), extra)
 }
 
+// withDefaultEnv appends each KEY=VALUE in defaults to env unless env already
+// carries a non-empty value for that key: a default fills a gap, it never
+// overrides what the agent's custom_env or the daemon's environment chose.
+// Keys compare the way the platform resolves them (envKeyEqual). An entry with
+// an empty value (`KEY=`) is not a choice; it is dropped so the default is the
+// only entry left. Order is otherwise preserved.
+func withDefaultEnv(env []string, defaults ...string) []string {
+	if len(defaults) == 0 {
+		return env
+	}
+	keys := make([]string, len(defaults))
+	satisfied := make([]bool, len(defaults))
+	for i, kv := range defaults {
+		keys[i], _, _ = strings.Cut(kv, "=")
+	}
+	out := make([]string, 0, len(env)+len(defaults))
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		keep := true
+		for i, defKey := range keys {
+			if !envKeyEqual(key, defKey) {
+				continue
+			}
+			if strings.TrimSpace(value) == "" {
+				keep = false
+				continue
+			}
+			satisfied[i] = true
+		}
+		if keep {
+			out = append(out, entry)
+		}
+	}
+	for i, kv := range defaults {
+		if !satisfied[i] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// envKeyEqual reports whether two environment entries name the same variable.
+// Windows resolves names case-insensitively and a differently-cased duplicate
+// would be ambiguous, so `key=false` from a shell is the same variable there.
+// Elsewhere names are case-sensitive: a lowercase variant is a different
+// variable the CLI never reads, so it is no choice at all and the default is
+// still added.
+func envKeyEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func claudeRootSudoPreflight(args, env []string) error {
 	if !argsRequestBypassPermissions(args) || os.Geteuid() != 0 || envHasSandbox(env) {
 		return nil
@@ -2024,13 +2203,29 @@ func envHasSandbox(env []string) bool {
 }
 
 func mergeEnv(base []string, extra map[string]string) []string {
+	stripHostGH := shouldStripHostGHEnv(extra)
+	_, extraHasPath := extra["PATH"]
 	env := make([]string, 0, len(base)+len(extra))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		// MULTICA_* in the daemon's own environment is not task context. Drop
-		// the inherited namespace for every backend and append only the values
-		// daemon.go explicitly assembled for this task below.
-		if isFilteredChildEnvKey(key) || strings.HasPrefix(strings.ToUpper(key), "MULTICA_") {
+		// MULTICA_* and LARKSUITE_CLI_* / LARK_CLI_PATH in the daemon's own
+		// environment are never task context (Feishu CLI env is injected on
+		// demand by `multica app feishu` only onto the child lark-cli process).
+		// Drop the inherited namespaces for every backend and append only the
+		// values daemon.go explicitly assembled for this task below.
+		// When Managed Bot GH auth or host GH isolation is active (including
+		// paused, cross-user, unattended, or MULTICA_ISOLATED_GH_CONFIG_DIR),
+		// drop ALL inherited host GitHub credential/config env vars (GH_TOKEN,
+		// GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN,
+		// GH_CONFIG_DIR) so neither a reordered PATH nor a failed token mint
+		// can fall back to the runtime owner's host GitHub account. Explicit
+		// task/agent keys in `extra` (such as custom_env.GH_TOKEN or isolated
+		// GH_CONFIG_DIR) are appended below and remain intact.
+		upper := strings.ToUpper(key)
+		if isFilteredChildEnvKey(key) || strings.HasPrefix(upper, "MULTICA_") ||
+			strings.HasPrefix(upper, "LARKSUITE_CLI_") || upper == "LARK_CLI_PATH" ||
+			(stripHostGH && isManagedGHBlockedHostKey(upper)) ||
+			(extraHasPath && upper == "PATH") {
 			continue
 		}
 		env = append(env, entry)
@@ -2323,6 +2518,33 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
 }
 
+// versionProbeStderrBytes bounds the stderr excerpt in a version probe error,
+// which is read as one log line.
+const versionProbeStderrBytes = 512
+
+// withVersionProbeStderr adds what the CLI printed to stderr to the error of a
+// probe that exited non-zero: "exit status 127" alone does not say what is
+// wrong. Errors of a killed probe stay as they are.
+func withVersionProbeStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 {
+		return err
+	}
+	// Redact before cutting, so a cut cannot hide the key that marks a secret.
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	// Color codes go first: one inside a URL would hide part of it.
+	stderr := ansiControlSequenceRe.ReplaceAllString(string(exitErr.Stderr), "")
+	stderr = urlUserinfoRe.ReplaceAllString(stderr, "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
+	if excerpt == "" {
+		return err
+	}
+	if len(excerpt) > versionProbeStderrBytes {
+		excerpt = "..." + excerpt[len(excerpt)-versionProbeStderrBytes:]
+	}
+	return fmt.Errorf("%w; stderr: %s", err, strings.ToValidUTF8(excerpt, ""))
+}
+
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
@@ -2337,13 +2559,20 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 	} else {
 		cmd = runtimeCmd.exec(ctx, args...)
 	}
-	if len(env) > 0 {
-		cmd.Env = append(cmd.Environ(), env...)
+	if len(env) > 0 || len(runtimeCmd.versionEnv) > 0 {
+		// env (mise shim resolution) is appended last so it still wins over the
+		// inherited environment; versionEnv (Command.ForVersionProbe) only fills
+		// a key nothing else set.
+		cmd.Env = withDefaultEnv(append(cmd.Environ(), env...), runtimeCmd.versionEnv...)
 	}
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay
 	data, err := outputOwned(cmd, runtimeCmd.logger)
-	version, recognised := extractVersionLine(string(data))
+	output := string(data)
+	version, recognised := extractVersionLine(output)
+	if recognised {
+		version = traeVersionWithPublicEdition(version, output)
+	}
 	if err != nil {
 		// recognised, not `version != ""`. The two differ exactly where it
 		// matters: extractVersionLine falls back to the trimmed raw output when
@@ -2366,7 +2595,7 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
 		}
-		return "", err
+		return "", withVersionProbeStderr(err)
 	}
 	return version, nil
 }

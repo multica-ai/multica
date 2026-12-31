@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func cleanupVerificationTestEmail(t *testing.T, email string) {
@@ -19,8 +21,9 @@ func cleanupVerificationTestEmail(t *testing.T, email string) {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
-		_, _ = testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		_, _ = testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 }
 
@@ -292,6 +295,47 @@ func TestVerifyCodePerEmailLockoutBlocksNewCode(t *testing.T) {
 	}
 	if remainingLockouts != 0 {
 		t.Fatalf("expected lockout state to be cleared after successful login, got %d rows", remainingLockouts)
+	}
+}
+
+// Failures that never led to a lock stop counting once they are 24 hours old.
+// The hourly cleanup deletes those rows, and the count must come out the same
+// when it has not run yet.
+func TestVerifyCodeFailuresStartOverAfterADay(t *testing.T) {
+	t.Setenv(devVerificationCodeEnv, "")
+	h := *testHandler
+	h.VerificationLockoutThreshold = 3
+	h.VerificationLockoutDuration = 10 * time.Minute
+
+	for _, tc := range []struct {
+		idle         string
+		wantFailures int
+		wantStatus   int
+	}{
+		{"23 hours 30 minutes", 3, http.StatusTooManyRequests},
+		{"24 hours 30 minutes", 1, http.StatusOK},
+	} {
+		t.Run(tc.idle, func(t *testing.T) {
+			email := "idle-failures-" + uuid.NewString()[:8] + "@example.test"
+			cleanupVerificationTestEmail(t, email)
+			dbfx.Exec(t, `
+				INSERT INTO verification_code_lockout (email, consecutive_failures, locked_until, updated_at)
+				VALUES ($1, 2, NULL, now() - $2::interval)`, email, tc.idle)
+			createVerificationCodeForTest(t, email, "333333")
+			verify := func(code string) *httptest.ResponseRecorder {
+				return postAuthJSON(h.VerifyCode, "/auth/verify-code", map[string]string{"email": email, "code": code})
+			}
+
+			if w := verify("000000"); w.Code != http.StatusBadRequest {
+				t.Fatalf("wrong code: expected 400, got %d: %s", w.Code, w.Body.String())
+			}
+			if n := dbfx.Count(t, `SELECT consecutive_failures FROM verification_code_lockout WHERE email = $1`, email); n != tc.wantFailures {
+				t.Errorf("consecutive failures = %d, want %d", n, tc.wantFailures)
+			}
+			if w := verify("333333"); w.Code != tc.wantStatus {
+				t.Errorf("correct code: expected %d, got %d: %s", tc.wantStatus, w.Code, w.Body.String())
+			}
+		})
 	}
 }
 

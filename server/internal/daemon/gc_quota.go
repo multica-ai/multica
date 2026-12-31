@@ -53,8 +53,11 @@ func (r *ManualGCReport) record(item ManualGCItem) {
 }
 
 type gcRunContext struct {
-	dryRun             bool
-	maxBytes           int64
+	dryRun   bool
+	maxBytes int64
+	// diskShortfall is how far the volume is below its low watermark when a
+	// cycle runs for disk pressure; 0 on every other cycle.
+	diskShortfall      int64
 	report             *ManualGCReport
 	terminalTaskDirs   map[string]bool
 	plannedRemovedDirs map[string]bool
@@ -105,6 +108,9 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 
 	if opts.ArtifactsOnly {
 		d.runArtifactsOnlyGC(ctx, opts.DryRun, &report)
+		if !opts.DryRun && len(report.Items) > 0 {
+			d.invalidateStorageCache()
+		}
 		return report
 	}
 
@@ -228,6 +234,19 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 			if currentBytes < 0 {
 				currentBytes = 0
 			}
+		}
+	}
+	// A low disk tightens the ceiling by what this cycle has yet to free, so
+	// the same tiers reclaim inactive task state before the disk fills rather
+	// than only once the root outgrows its quota. A disabled quota (handled
+	// above) stays disabled.
+	if rc.diskShortfall > 0 {
+		need := rc.diskShortfall
+		if stats != nil {
+			need -= stats.bytesReclaimed
+		}
+		if need > 0 {
+			rc.maxBytes = max(min(rc.maxBytes, currentBytes-need), 1)
 		}
 	}
 	if currentBytes <= rc.maxBytes {
@@ -384,7 +403,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	if !inspectTaskWorkdir(ctx, taskDir, ask).allCleanAndPushed() {
 		return 0, false
 	}
 	if rc.dryRun {
@@ -407,7 +427,9 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	bytes, removed := d.cleanTaskDir(taskDir)
+	bytes, removed := d.cleanTaskDirIf(taskDir, func() bool {
+		return inspectTaskWorkdir(ctx, taskDir, known).allCleanAndPushed()
+	})
 	if !removed {
 		return 0, false
 	}
@@ -496,7 +518,8 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	if err != nil {
 		return 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, ask)
 	var totalFreed int64
 	for _, c := range checkouts {
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
@@ -528,6 +551,13 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 				}
 			}
 		} else {
+			// Measuring can take a while; keep files saved since the inspection.
+			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !match(c.State) {
+				continue
+			}
+			if !d.stillOwnsTaskDir(taskDir) {
+				break
+			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: quota remove checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue

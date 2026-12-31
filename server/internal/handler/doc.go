@@ -280,6 +280,36 @@ func (h *Handler) loadDoc(w http.ResponseWriter, r *http.Request, wsUUID pgtype.
 	return doc, true
 }
 
+// lockDocForWrite is loadDoc inside a write transaction: it locks the doc row
+// before the access check, so a concurrent visibility change (MoveDoc,
+// MoveDocFolder) or delete either commits first and is seen here, or waits
+// until this write commits. Callers publish events with the returned doc,
+// whose visibility is the one the write ran under.
+//
+// viewer is resolved by the caller before the transaction opens: resolving it
+// may read through the pool, and a request holding the doc row lock must not
+// wait on a second pool connection.
+func (h *Handler) lockDocForWrite(w http.ResponseWriter, r *http.Request, q *db.Queries, wsUUID, viewer pgtype.UUID, failMsg string) (db.Doc, bool) {
+	docUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "doc id")
+	if !ok {
+		return db.Doc{}, false
+	}
+	doc, err := q.GetDocForUpdate(r.Context(), db.GetDocForUpdateParams{ID: docUUID, WorkspaceID: wsUUID})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "doc not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, failMsg)
+		}
+		return db.Doc{}, false
+	}
+	if !canAccessDoc(doc.Visibility, doc.OwnerID, viewer) {
+		writeError(w, http.StatusNotFound, "doc not found")
+		return db.Doc{}, false
+	}
+	return doc, true
+}
+
 // requireDocFolder checks that a target folder exists in the workspace and is
 // visible to viewer. A nil or empty id means root (returns nil folder).
 func requireDocFolder(ctx context.Context, w http.ResponseWriter, q *db.Queries, wsUUID pgtype.UUID, viewer pgtype.UUID, id *string, field string) (pgtype.UUID, *db.DocFolder, bool) {
@@ -719,7 +749,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 	visibilityChanged := destVis != existing.Visibility
 	if visibilityChanged {
 		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
-			return h.canReclaimDocItem(r, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
+			return canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
 		})
 		if !ok {
 			return
@@ -804,7 +834,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "doc not found")
 		return
 	}
-	if !h.requireDocDeletionFor(w, r, doc) {
+	if !h.requireDocDeletionFor(w, r, q, doc) {
 		return
 	}
 	if err = q.DeleteDoc(ctx, db.DeleteDocParams{ID: id, WorkspaceID: wsUUID}); err != nil {
@@ -1026,7 +1056,25 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 	if !validateDocFolderTitle(w, req.Title) {
 		return
 	}
-	existing, err := h.Queries.GetDocFolder(r.Context(), db.GetDocFolderParams{ID: folderUUID, WorkspaceID: wsUUID})
+	// Check access and rename under the doc tree
+	// lock that visibility changes (MoveDocFolder) take, so a folder made
+	// private between the check and the write cannot be renamed by a former
+	// viewer, and the event below uses the visibility the write saw. The
+	// viewer is resolved before the lock is held (see lockDocForWrite).
+	viewer := h.docViewerID(r)
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename folder")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	if err := qtx.LockDocTree(ctx, wsUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename folder")
+		return
+	}
+	existing, err := qtx.GetDocFolder(ctx, db.GetDocFolderParams{ID: folderUUID, WorkspaceID: wsUUID})
 	if err != nil {
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "folder not found")
@@ -1035,17 +1083,21 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(existing.Visibility, existing.OwnerID, h.docViewerID(r)) {
+	if !canAccessDoc(existing.Visibility, existing.OwnerID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	folder, err := h.Queries.RenameDocFolder(r.Context(), db.RenameDocFolderParams{Title: req.Title, ID: folderUUID, WorkspaceID: wsUUID})
+	folder, err := qtx.RenameDocFolder(ctx, db.RenameDocFolderParams{Title: req.Title, ID: folderUUID, WorkspaceID: wsUUID})
 	if err != nil {
 		if isNotFound(err) {
 			writeError(w, http.StatusNotFound, "folder not found")
 		} else {
 			writeError(w, http.StatusInternalServerError, "failed to rename folder")
 		}
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename folder")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
@@ -1182,12 +1234,12 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				return true
 			}
 			for _, sf := range subtreeFolders {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
+				if !canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
 					return false
 				}
 			}
 			for _, sd := range subtreeDocs {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
+				if !canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
 					return false
 				}
 			}
@@ -1305,7 +1357,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	if !h.requireDocFolderDeletionFor(w, r, folder) {
+	if !h.requireDocFolderDeletionFor(w, r, qtx, folder) {
 		return
 	}
 	children, err := qtx.CountDocFolderChildren(ctx, db.CountDocFolderChildrenParams{WorkspaceID: wsUUID, FolderID: folderUUID})

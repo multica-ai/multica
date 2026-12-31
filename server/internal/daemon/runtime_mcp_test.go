@@ -281,6 +281,50 @@ func TestMergeRuntimeAndAgentMcpConfigClaudeCombinesAndAgentWins(t *testing.T) {
 	}
 }
 
+func TestNormalizeClaudeMcpTransports(t *testing.T) {
+	for _, tc := range []struct{ name, entry, want string }{
+		{"url only", `{"url":"https://a.example","headers":{"X":"1"},"timeout":9007199254740993}`, `{"headers":{"X":"1"},"timeout":9007199254740993,"type":"http","url":"https://a.example"}`},
+		{"blank type", `{"type":" ","url":"https://a.example"}`, `{"type":"http","url":"https://a.example"}`},
+		{"null type", `{"type":null,"url":"https://a.example"}`, `{"type":"http","url":"https://a.example"}`},
+		{"remote", `{"type":"remote","url":"https://a.example"}`, `{"type":"http","url":"https://a.example"}`},
+		{"uppercase", `{"type":"HTTP","url":"https://a.example"}`, `{"type":"http","url":"https://a.example"}`},
+		{"streamable", `{"type":"streamable-http","url":"https://a.example"}`, `{"type":"http","url":"https://a.example"}`},
+		{"sse", `{"type":"SSE","url":"https://a.example"}`, `{"type":"sse","url":"https://a.example"}`},
+		{"local", `{"type":"local","command":"a"}`, `{"command":"a","type":"stdio"}`},
+		{"blank type with command", `{"type":"","command":"a"}`, `{"command":"a","type":"stdio"}`},
+		{"command only", `{"command":"a"}`, ""},
+		{"command and url", `{"command":"a","url":"https://a.example"}`, ""},
+		{"command list and url", `{"command":["a"],"url":"https://a.example"}`, ""},
+		{"remote with command", `{"type":"remote","command":"a","url":"https://a.example"}`, ""},
+		{"local with url", `{"type":"local","command":"a","url":"https://a.example"}`, ""},
+		{"empty command and url", `{"command":"","url":"https://a.example"}`, `{"command":"","type":"http","url":"https://a.example"}`},
+		{"websocket", `{"type":"ws","url":"wss://a.example"}`, ""},
+		{"scheme as type", `{"type":"https","url":"https://a.example"}`, ""},
+		{"type is not a string", `{"type":1,"url":"https://a.example"}`, ""},
+		{"blank url", `{"url":" "}`, ""},
+		{"disabled", `{"disabled":true,"url":"https://a.example"}`, ""},
+		{"not enabled", `{"enabled":false,"url":"https://a.example"}`, ""},
+		{"not an object", `"a"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.want
+			if want == "" {
+				want = tc.entry
+			}
+			got := normalizeClaudeMcpTransports(json.RawMessage(`{"mcpServers":{"a":` + tc.entry + `}}`))
+			if string(got) != `{"mcpServers":{"a":`+want+`}}` {
+				t.Errorf("got %s, want entry %s", got, want)
+			}
+		})
+	}
+	// Whether a config is managed at all must survive, malformed or not.
+	for _, raw := range []string{``, `null`, `{}`, `{"mcpServers":null}`, `{"mcpServers":{}}`, `{"mcpServers":[]}`, `[`} {
+		if got := normalizeClaudeMcpTransports(json.RawMessage(raw)); string(got) != raw {
+			t.Errorf("normalize(%q) = %q", raw, got)
+		}
+	}
+}
+
 func TestMergeRuntimeAndAgentMcpConfigCodexNormalizesHeaders(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)
@@ -1327,6 +1371,37 @@ func TestLoadClaudePluginMcpServersPrevueManifestReplacesMcpJSON(t *testing.T) {
 		if _, carried := entry[key]; carried {
 			t.Fatalf("%s carried over from .mcp.json: %#v", key, entry)
 		}
+	}
+}
+
+// Many published plugins (GitHub, Linear, Playwright) ship a .mcp.json that
+// maps server names directly, without the mcpServers wrapper.
+func TestLoadClaudePluginMcpServersReadsUnwrappedMcpJSON(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "github@fixture", "github", true)
+	writeTestJSON(t, filepath.Join(installPath, ".mcp.json"), map[string]any{
+		"github": map[string]any{"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+	})
+	writeTestJSON(t, filepath.Join(installPath, "extra.json"), map[string]any{
+		"$schema": "https://example.com/schema.json",
+		"extra":   stdioServer("${CLAUDE_PLUGIN_ROOT}/bin/extra"),
+	})
+	writeTestClaudePluginManifest(t, installPath, "github", "./extra.json")
+
+	configDir := filepath.Join(home, ".claude")
+	servers := loadClaudePluginMcpServerConfigs(configDir)
+	if len(servers) != 2 {
+		t.Fatalf("servers = %#v, want github and extra", servers)
+	}
+	if got := servers["github"].(map[string]any)["url"]; got != "https://api.githubcopilot.com/mcp/" {
+		t.Fatalf("github url = %#v", got)
+	}
+	if got, want := servers["extra"].(map[string]any)["command"], installPath+"/bin/extra"; got != want {
+		t.Fatalf("extra command = %#v, want %q", got, want)
+	}
+	if got := listClaudePluginMcpServers(configDir); len(got) != 2 {
+		t.Fatalf("inventory = %#v, want github and extra", got)
 	}
 }
 

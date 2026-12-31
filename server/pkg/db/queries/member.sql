@@ -70,8 +70,8 @@ WITH target AS (
       AND w.deletion_pending_at IS NULL
     FOR KEY SHARE
 )
-INSERT INTO member (workspace_id, user_id, role)
-SELECT target.id, sqlc.arg(user_id), sqlc.arg(role) FROM target
+INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(join_source), sqlc.narg(join_source_id), sqlc.narg(invited_by) FROM target
 RETURNING *;
 
 -- name: UpdateMemberRole :one
@@ -95,6 +95,14 @@ FOR UPDATE;
 
 -- name: DeleteMember :exec
 DELETE FROM member WHERE id = $1;
+
+-- name: DeleteLegacyLarkUserBindingsByMember :exec
+-- Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,
+-- multica_user_id) key to member (MUL-11572). Nothing has written the table
+-- since migration 124 moved the data to channel_user_binding, so no write can
+-- race this; it only holds rows from before it.
+DELETE FROM lark_user_binding
+WHERE multica_user_id = @user_id AND workspace_id = @workspace_id;
 
 -- name: ListMembersWithUser :many
 SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at,

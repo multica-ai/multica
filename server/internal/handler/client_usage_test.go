@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -142,5 +144,78 @@ func TestUpsertClientUsageOutOfOrderTransactions(t *testing.T) {
 	}
 	if count := dbfx.Count(t, "SELECT count(*) FROM client_usage_daily WHERE user_id = $1 AND install_id = $2", testUserID, installID); count != 1 {
 		t.Fatalf("got %d daily rows, want one", count)
+	}
+}
+
+func TestListRecentDesktopClients(t *testing.T) {
+	macOldInstall := uuid.New()
+	macNewInstall := uuid.New()
+	winInstall := uuid.New()
+	linuxStaleInstall := uuid.New()
+	webInstall := uuid.New()
+	otherUserID := uuid.New()
+	otherUserInstall := uuid.New()
+
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM client_usage_daily WHERE user_id = $1`, testUserID)
+		dbfx.Exec(t, `DELETE FROM client_usage_daily WHERE user_id = $1`, otherUserID)
+	})
+	dbfx.Exec(t, `DELETE FROM client_usage_daily WHERE user_id = $1`, testUserID)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	insert := func(uid any, clientType string, installID uuid.UUID, version, osName string, activeAt time.Time) {
+		dbfx.Exec(t, `
+			INSERT INTO client_usage_daily (
+				user_id, client_type, install_id, activity_date, client_version, os, first_active_at, last_active_at
+			) VALUES ($1, $2, $3, ($4::timestamptz AT TIME ZONE 'UTC')::date, $5, $6, $4, $4)
+		`, uid, clientType, installID, activeAt, version, osName)
+	}
+
+	// Empty state returns [] (not null).
+	w := httptest.NewRecorder()
+	testHandler.ListRecentDesktopClients(w, newRequest(http.MethodGet, "/api/me/desktop-clients", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty status = %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var emptyResp recentDesktopClientsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &emptyResp); err != nil {
+		t.Fatalf("unmarshal empty response: %v", err)
+	}
+	if emptyResp.Clients == nil || len(emptyResp.Clients) != 0 {
+		t.Fatalf("empty clients = %#v, want empty slice", emptyResp.Clients)
+	}
+
+	macOldAt := now.Add(-5 * 24 * time.Hour)
+	macNewAt := now.Add(-2 * time.Hour)
+	winAt := now.Add(-29 * 24 * time.Hour)
+	linuxStaleAt := now.Add(-31 * 24 * time.Hour)
+
+	insert(testUserID, "desktop", macOldInstall, "0.17.4", "macos", macOldAt)
+	insert(testUserID, "desktop", macNewInstall, "0.18.0", "macos", macNewAt)
+	insert(testUserID, "desktop", winInstall, "0.13.0", "windows", winAt)
+	insert(testUserID, "desktop", linuxStaleInstall, "0.18.0", "linux", linuxStaleAt)
+	insert(testUserID, "web", webInstall, "0.18.0", "linux", now)
+	insert(otherUserID, "desktop", otherUserInstall, "0.99.0", "linux", now)
+
+	w = httptest.NewRecorder()
+	testHandler.ListRecentDesktopClients(w, newRequest(http.MethodGet, "/api/me/desktop-clients", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	var resp recentDesktopClientsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(resp.Clients) != 2 {
+		t.Fatalf("clients = %#v, want 2 entries (macos, windows)", resp.Clients)
+	}
+	if resp.Clients[0].OS != "macos" || resp.Clients[0].Version != "0.18.0" || !resp.Clients[0].LastActiveAt.Equal(macNewAt) {
+		t.Fatalf("clients[0] = %#v, want macos 0.18.0 @ %v", resp.Clients[0], macNewAt)
+	}
+	if resp.Clients[1].OS != "windows" || resp.Clients[1].Version != "0.13.0" || !resp.Clients[1].LastActiveAt.Equal(winAt) {
+		t.Fatalf("clients[1] = %#v, want windows 0.13.0 @ %v", resp.Clients[1], winAt)
 	}
 }

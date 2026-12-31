@@ -25,17 +25,23 @@ export function ChatPeek() {
   const { data: sessions = EMPTY_SESSIONS } = useQuery(chatSessionsOptions(wsId));
   const { data: agents = EMPTY_AGENTS } = useQuery(agentListOptions(wsId));
   const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
   const setArchived = useSetChatSessionArchived();
 
   return (
     <>
       <PanelHeader title={t(($) => $.page.title)} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+      <div className="min-h-0 flex-1 overflow-hidden px-2 py-1">
         <ChatThreadList
           sessions={sessions}
           agents={agents}
           activeSessionId={activeSessionId}
-          onSelectSession={(session) => push(`${p.chat()}?session=${session.id}`)}
+          onSelectSession={(session) => {
+            // An in-app pick: Chat puts the cursor in its compose box once it
+            // shows this chat.
+            requestComposerFocus(session.id, "page");
+            push(`${p.chat()}?session=${session.id}`);
+          }}
           onArchive={(session) => setArchived.mutate({ sessionId: session.id, archived: true })}
         />
       </div>

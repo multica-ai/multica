@@ -275,7 +275,7 @@ func runViewIssues(cmd *cobra.Command, args []string) error {
 	} else if _, err := time.Parse(time.DateOnly, today); err != nil {
 		return fmt.Errorf("invalid --today %q; use YYYY-MM-DD", today)
 	}
-	fields, err := parseIssueFieldsFlag(cmd)
+	fields, err := parseIssueFieldsFlag(cmd, validIssueFields)
 	if err != nil {
 		return err
 	}

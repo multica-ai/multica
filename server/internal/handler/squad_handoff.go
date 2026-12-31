@@ -66,6 +66,9 @@ type squadHandoffRecord struct {
 type squadHandoffPlan struct {
 	author  *squadHandoffAuthor
 	records []squadHandoffRecord
+	// guestToPerson: a guest squad's member handed the work to a person, so no
+	// agent run is expected. Guest squads keep no handoff records.
+	guestToPerson bool
 }
 
 func (p *squadHandoffPlan) add(r squadHandoffRecord) {
@@ -142,6 +145,7 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		}
 		if !historyLoaded {
 			history, _ = h.Queries.ListRecentSquadHandoffs(ctx, db.ListRecentSquadHandoffsParams{IssueID: issue.ID, RowLimit: squadHandoffHistoryLimit})
+			history = withoutCommentHandoffs(history, opts.ExcludeTriggerCommentID)
 			historyLoaded = true
 		}
 		round := squadHandoffRound(history, author.agentID, trigger.Agent.ID)
@@ -151,8 +155,9 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		} else {
 			if memberHandoffsToday < 0 {
 				memberHandoffsToday, _ = h.Queries.CountSquadMemberHandoffsSince(ctx, db.CountSquadMemberHandoffsSinceParams{
-					IssueID: issue.ID,
-					Since:   pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+					IssueID:          issue.ID,
+					Since:            pgtype.Timestamptz{Time: time.Now().Add(-24 * time.Hour), Valid: true},
+					ExcludeCommentID: pgtype.Text{String: uuidToString(opts.ExcludeTriggerCommentID), Valid: opts.ExcludeTriggerCommentID.Valid},
 				})
 			}
 			if memberHandoffsToday >= service.SquadHandoffDailyLimit {
@@ -198,6 +203,27 @@ func (h *Handler) applyDirectSquadHandoff(ctx context.Context, issue db.Issue, a
 		plan.add(squadHandoffRecord{kind: squadHandoffKindLeader, toType: "agent", toID: author.squad.LeaderID, reason: redirect, agentID: author.squad.LeaderID})
 	}
 	return kept, targets
+}
+
+// withoutCommentHandoffs drops the records a comment wrote on its first
+// routing, so replaying an accepted comment does not count its own handoff
+// against the round and daily limits.
+func withoutCommentHandoffs(history []db.ActivityLog, commentID pgtype.UUID) []db.ActivityLog {
+	if !commentID.Valid {
+		return history
+	}
+	id := uuidToString(commentID)
+	kept := history[:0:0]
+	for _, row := range history {
+		var d struct {
+			CommentID string `json:"comment_id"`
+		}
+		if json.Unmarshal(row.Details, &d) == nil && d.CommentID == id {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept
 }
 
 // squadHandoffRound is the round a new from→to member handoff would start:
@@ -299,6 +325,18 @@ func (h *Handler) createSquadHandoffActivity(ctx context.Context, issue db.Issue
 			"created_at": timestampToString(activity.CreatedAt),
 		},
 	})
+}
+
+// guestMemberHandsToPerson reports whether a reply routed to a guest squad's
+// leader hands the work to a person instead: the squad is in direct handoff
+// mode, the author is one of its agent members, and the reply mentions someone.
+// Any other worker keeps returning to the leader.
+func (h *Handler) guestMemberHandsToPerson(ctx context.Context, squad *db.Squad, authorID pgtype.UUID, mentions []util.Mention) bool {
+	if squad == nil || squad.HandoffMode != service.SquadHandoffModeDirect {
+		return false
+	}
+	_, ok := firstMemberMention(mentions)
+	return ok && h.isSquadAgentMember(ctx, *squad, authorID)
 }
 
 // firstMemberMention is the human an agent comment hands the issue to.

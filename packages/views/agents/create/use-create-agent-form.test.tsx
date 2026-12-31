@@ -14,7 +14,7 @@ import {
   type StoredAgentDraft,
 } from "@multica/core/agents";
 import { EMPTY_SKILL_SUMMARY } from "@multica/core/api/schemas";
-import type { Agent, SkillSummary } from "@multica/core/types";
+import type { AgentDetail, SkillSummary } from "@multica/core/types";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useBuilderDraftSync } from "./use-builder-draft-sync";
 import { useCreateAgentForm } from "./use-create-agent-form";
@@ -98,6 +98,23 @@ describe("useCreateAgentForm skill reconciliation", () => {
     expect(api.suggestAgentAvatar).toHaveBeenCalledTimes(1);
   });
 
+  it("drops a pending builder edit when the user restores the saved text", () => {
+    const stored = toStoredAgentDraft({
+      ...EMPTY_AGENT_DRAFT, runtimeId: "rt", instructions: "Approved",
+    }, null);
+    const { result, unmount } = renderHook(() => {
+      const form = useCreateAgentForm({ runtimeSeed: { ready: true, runtimeId: "rt" } });
+      useBuilderDraftSync({
+        ...form, stored, storedSettled: true, runtimeId: "rt", sessionId: "session-1",
+      });
+      return form;
+    }, { wrapper: Wrapper });
+    act(() => result.current.setDraft((d) => ({ ...d, instructions: "Discarded" })));
+    act(() => result.current.setDraft((d) => ({ ...d, instructions: "Approved" })));
+    unmount();
+    expect(api.saveAgentBuilderDraft).not.toHaveBeenCalled();
+  });
+
   it("restores the original robot when clearing an override in a resumed AI draft", () => {
     const defaultAvatarUrl = "/api/agent-avatars/v1/31.png";
     const stored = toStoredAgentDraft({
@@ -140,7 +157,7 @@ describe("useCreateAgentForm skill reconciliation", () => {
   it("cleans a duplicate seeded after the catalog has loaded", () => {
     qc.setQueryData(workspaceKeys.skills(workspace.id), [skill]);
     const { result } = renderHook(() => useCreateAgentForm(), { wrapper: Wrapper });
-    const source: Agent = {
+    const source: AgentDetail = {
       id: "agent-1",
       workspace_id: "ws-1",
       runtime_id: "runtime-1",

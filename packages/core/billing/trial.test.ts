@@ -38,11 +38,13 @@ function summary(
       purchaseSeats: false,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: trial
       ? {
           plan: "business",

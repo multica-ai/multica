@@ -211,7 +211,7 @@ function SkillAccessEditor({ skill, canAdd }: { skill: Skill; canAdd: boolean })
       <div
         role="group"
         aria-label={t(($) => $.detail.access.group_label)}
-        className="flex w-full items-center gap-0.5 rounded-md bg-muted p-0.5"
+        className="flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5"
       >
         <ScopeButton
           scope="workspace"
@@ -285,7 +285,7 @@ function ScopeButton({
       {...props}
       aria-pressed={active}
       disabled={disabled}
-      className={`inline-flex min-w-0 flex-auto items-center justify-center gap-1.5 rounded-xs px-2 py-1 text-caption font-medium transition-colors ${
+      className={`inline-flex min-w-0 flex-auto items-center justify-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"

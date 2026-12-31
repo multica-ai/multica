@@ -1,28 +1,103 @@
 ---
 title: Projets
-description: Organisez les tâches liées en projets et donnez-leur un objectif, un plan et un contexte d'exécution communs.
+description: Donnez un objectif à vos agents, pas une liste de tâches. Échangez en privé avec votre Lead Agent ; l'équipe partage l'aperçu, les tâches et les ressources.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProjectDemo } from "@/components/demos/project-demo";
 
-Les projets organisent un travail qui nécessite plusieurs [tâches](/issues) — un lancement de produit, une migration ou une fonctionnalité livrée par étapes.
+**Donnez un objectif à vos agents, pas une liste de tâches.**
 
-Un travail qu'une seule tâche suffit à décrire n'a pas besoin de projet. Les projets conviennent à un ensemble de travaux qui partagent un objectif, dont l'avancement doit être suivi globalement, ou qui ont besoin de dépôts et de répertoires de travail partagés.
+Un projet regroupe un travail qui demande plusieurs [tâches](/issues) : une fonctionnalité livrée par étapes, un lancement de produit ou une migration. Dans chaque projet, vous choisissez un **Lead Agent**. Donnez-lui l'objectif et les limites : il propose un plan, confie les tâches à des agents et à des squads, suit l'avancement et revient vers vous quand il faut décider ou valider.
+
+La discussion n'est visible que par vous. L'**Aperçu**, les **Tâches**, l'**Activité** et les **Ressources** sont partagés avec toutes les personnes qui ont accès au projet.
+
+Pour essayer le parcours complet sur une application d'exemple, suivez le [tutoriel du premier projet](/first-project-tutorial).
+
+<ProjectDemo />
+
+## Choisir entre discussion, tâche et projet
+
+| Votre besoin | À utiliser | Qui le voit |
+|---|---|---|
+| Une question rapide, une réflexion ou un brouillon sans trace à garder | **[Discussion](/chat)** | Vous seul |
+| Un travail précis, avec un assigné et un livrable | **[Tâche](/issues)** | L'espace de travail, ou les membres du projet |
+| Un objectif qui demande plusieurs tâches et quelqu'un pour planifier, répartir et suivre | **Projet** | La discussion avec votre Lead Agent : vous seul. L'aperçu, les tâches, l'activité et les ressources : toutes les personnes qui ont accès au projet |
+
+Un travail qu'une seule tâche suffit à décrire n'a pas besoin de projet.
 
 ## Composantes d'un projet
 
 | Élément | Rôle |
 |---|---|
-| **Nom, icône et description** | Objectif, périmètre et exigences durables ; la description entre dans le contexte d'exécution des agents qui travaillent dans le projet. |
+| **Nom, icône et aperçu** | Objectif, périmètre et exigences durables. L'aperçu est la description du projet ; il entre dans le contexte de chaque exécution d'agent du projet. |
 | **Statut** | `planned` (Planifié), `in_progress` (En cours), `paused` (En pause), `completed` (Terminé) ou `cancelled` (Annulé). |
 | **Priorité** | `urgent` (Urgente), `high` (Haute), `medium` (Moyenne), `low` (Basse) ou `none` (Aucune priorité). |
-| **Responsable** | Un membre ou un agent — la personne ou l'agent qui coordonne le projet. |
+| **Responsable** | Un membre ou un agent que toute l'équipe voit comme responsable du projet. |
+| **Votre Lead Agent** | L'agent avec lequel vous échangez dans ce projet. Chaque membre choisit le sien. |
 | **Accès** | Tout l'espace de travail, ou seulement les membres du projet. Voir [Projets privés](#private-projects). |
-| **Dates de début et d'échéance** | La période prévue du projet. |
+| **Dates de début et d'échéance** | La période prévue du projet. Sur le Web et dans Desktop, choisissez un jour ou saisissez `vendredi` au-dessus du calendrier et validez la date proposée avec `Entrée`. |
 | **Tâches et avancement** | Le travail du projet et la part déjà terminée. |
 | **Ressources** | Dépôts GitHub rattachés ou répertoires locaux sur des ordinateurs précis. |
 | **Workflow** | Les étapes des tâches et qui prend le relais à chacune. |
+
+## Le responsable et votre Lead Agent [#project-lead]
+
+Ce sont deux réglages distincts ; modifier l'un ne change jamais l'autre.
+
+- **Le responsable** est partagé. Il apparaît dans l'aperçu et dans **Tous les projets**. Dans **Nouveau projet**, c'est vous par défaut ; vous pouvez choisir un autre membre, un agent ou **Aucun responsable**. Un membre responsable peut aussi changer le workflow du projet. Désigner un responsable ne lui assigne aucune tâche et ne lance aucun travail. Pour lui confier une étape, choisissez **Responsable du projet** pour cette étape dans le [workflow](/workflows).
+- **Votre Lead Agent** est personnel. Il tient votre discussion privée dans le projet. Multica n'en choisit jamais un à votre place, même si un seul agent est disponible. Dans **Nouveau projet**, il est obligatoire dès que vous avez un agent utilisable. Sinon, créez d'abord le projet et choisissez plus tard. Vous pouvez en changer à tout moment depuis l'en-tête de la discussion, qui est conservée.
+
+## Page de projet
+
+Un projet s'ouvre sur deux volets.
+
+- À gauche, la **Discussion** est votre conversation avec votre Lead Agent. Son en-tête contient [**Bilan**](#project-check-ins), le sélecteur de Lead Agent et un menu avec **Organiser le contexte**, qui condense les anciens messages quand la conversation s'allonge. Quand des tâches du projet s'exécutent, une ligne comme « 2 tâches en cours » apparaît au-dessus du champ de message ; cliquez dessus pour les voir.
+- À droite, les **Tâches** et l'**Aperçu** sont partagés. Recherchez et filtrez les tâches, ou cliquez sur l'une d'elles pour lire ses détails, ses pull requests et son journal d'exécution sans quitter la discussion. L'**Aperçu** contient la description, les propriétés et les ressources, et donne accès à l'**Activité**, un fil des modifications de tâches du projet, de la plus récente à la plus ancienne.
+
+Le sélecteur en haut permet de passer de la **Discussion** au **Tableau Kanban** en pleine page, à la liste, au tableau, aux couloirs ou au Gantt. À la première ouverture, le projet affiche la **Discussion** ; ensuite, il affiche la dernière vue choisie sur cet appareil.
+
+Si quelqu'un enregistre l'aperçu pendant que vous le modifiez, votre brouillon est conservé. Choisissez **Comparer**, **Utiliser la dernière version** ou **Enregistrer ma version**.
+
+## Ce qui est privé et ce qui est partagé [#private-chat-and-shared-boundaries]
+
+| Contenu | Qui peut le voir ou l'utiliser | Remarques |
+|---|---|---|
+| **Aperçu, propriétés et ressources** | Toutes les personnes qui ont accès au projet | Rattacher un dépôt n'y donne pas accès, et un dossier local ne sert que sur son propre ordinateur. |
+| **Tâches, commentaires et leurs pièces jointes** | Toutes les personnes qui ont accès au projet | |
+| **Activité** | Toutes les personnes qui ont accès au projet | Uniquement les modifications de tâches, jamais les discussions. |
+| **Votre discussion avec le Lead Agent et vos brouillons** | **Vous seul** | Ni vos collègues, ni les administrateurs de l'espace de travail, ni les Lead Agents des autres membres ne peuvent les lire. |
+| **Fichiers joints dans la discussion** | **Vous seul**, et votre Lead Agent | Leurs liens ne s'ouvrent pour personne d'autre. Pour partager un fichier, joignez-le à une tâche. |
+| **Bilans, suivis et pastilles de non-lus** | **Vous seul** | Sur le projet, une pastille bleue signale une nouvelle réponse, une rouge une exécution en échec. Elles ne comptent pas dans les non-lus de **Discussion**. |
+| **Apps connectées** | Comptes personnels : uniquement le membre qui a envoyé le message. Comptes d'équipe : connectés par les administrateurs de l'espace de travail | Une exécution n'emprunte jamais le compte personnel du créateur du projet. |
+
+Les [invités](/members-roles#invités) peuvent lire, commenter et réagir dans les projets partagés avec eux. Ils ne peuvent ni créer ni modifier des tâches, ni modifier le projet, ni échanger avec un Lead Agent.
+
+<Callout type="info">
+Ce que votre Lead Agent écrit dans une tâche, un commentaire ou l'aperçu est visible par toutes les personnes qui ont accès au projet, même si cela vient de votre discussion privée. Il a pour consigne de n'écrire que ce dont le travail a besoin, mais ne lui demandez pas d'y copier des notes personnelles ou des identifiants.
+</Callout>
+
+## Projets existants et nouveaux membres
+
+- **Un projet sans Lead Agent** garde son aperçu, ses tâches et ses ressources. Le volet de gauche affiche **Choisissez votre Lead Agent**.
+- **Un projet qui avait déjà une discussion** la conserve, visible uniquement par le membre à qui elle appartient.
+- **Un membre qui rejoint le projet** voit le même contenu partagé et choisit son propre Lead Agent. Une discussion privée distincte commence, sans rien changer pour les autres.
+- **Changer de Lead Agent** conserve la discussion et transmet les messages en attente au nouveau.
+- **Retirer votre Lead Agent** n'est possible que dans la CLI : `multica project update <project-id> --clear-lead-agent`. Les exécutions en attente sont annulées, la discussion se ferme et vos bilans sont désactivés. Choisissez à nouveau un Lead Agent pour rouvrir la même discussion.
+
+## Bilans du projet [#project-check-ins]
+
+Avec les bilans, votre Lead Agent passe régulièrement le projet en revue et n'écrit dans votre discussion privée que s'il a quelque chose à dire. Ils sont **désactivés par défaut** pour chaque membre ; votre fréquence, vos instructions et vos comptes rendus n'ont aucun effet sur les autres.
+
+1. Cliquez sur **Bilan** (l'horloge) dans l'en-tête de la discussion et activez **Vérifications automatiques**.
+2. Choisissez la fréquence : `30 min`, `1 h`, `4 h` ou `Par jour`. Avec `Par jour`, réglez l'heure et le fuseau horaire juste en dessous. La valeur par défaut est `4 h`.
+3. Pour le reste, ouvrez **Autres réglages du bilan** : la **Plage de repos** suit l'espace de travail ou se règle pour ce projet, et les **Instructions du bilan** indiquent à votre Lead Agent quoi regarder.
+
+Quand une ligne **Bilan du projet** apparaît dans la discussion, cliquez dessus pour ouvrir la même carte et ajuster la fréquence sur place. Un bilan ignoré faute de changement n'ajoute pas de ligne. **Vérifier** lance un bilan tout de suite sans décaler le calendrier.
+
+- Un bilan vous demande votre accord avant de créer des tâches ou de modifier l'aperçu, même avec vos propres instructions. Si vos instructions lui font relancer un assigné dans un commentaire de tâche, toutes les personnes qui voient la tâche voient ce commentaire.
+- Les bilans se mettent en pause après 5 jours sans activité. Envoyez un message pour les reprendre.
+- Ils s'arrêtent quand le projet est terminé, annulé ou archivé. Restaurer un projet archivé ne les réactive pas.
 
 ## Parcourir les projets
 
@@ -30,21 +105,11 @@ Ouvrez **Tous les projets** et choisissez **Grille** ou **Tableau** dans le menu
 
 La grille peut afficher les dates de début et d'échéance, la progression et la dernière activité. Triez par ces champs, par nom, statut, priorité ou date de création. La disposition, le regroupement, le tri, les colonnes visibles et les filtres sont enregistrés par utilisateur et espace de travail, et synchronisés entre appareils. Le texte de recherche n'est pas enregistré.
 
-## Page de projet
-
-L'ouverture d'un projet propose trois onglets :
-
-- **Aperçu** — le nom, l'icône, la description repliable (partagée comme contexte avec les agents) et les ressources rattachées.
-- **Tâches** — les tâches du projet dans la disposition de votre choix : Liste, Tableau, Grille, Gantt ou Couloirs.
-- **Activité** — un flux, du plus récent au plus ancien, de la création des tâches et des changements de statut, d'assigné, de priorité, de dates, de titre et de doublon dans le projet.
-
-Votre dernier onglet ouvert est mémorisé par projet sur cet appareil ; un projet sans tâche s'ouvre sur **Aperçu**.
-
-La barre latérale droite reste affichée sur chaque onglet : **Propriétés**, **Avancement** (tâches terminées par rapport au périmètre, barre segmentée terminé/en cours, courbe hebdomadaire et prévision de fin d'après le rythme des 4 dernières semaines dès qu'il y a assez d'historique), **Répartition** (bascule entre **Assigné** et **Étiquette** ; cliquer sur une ligne ouvre **Tâches** filtré sur cette tranche) et **Activité récente** avec **Tout voir** vers l'onglet **Activité**.
-
 ## Projets et tâches
 
-Un projet peut contenir un nombre quelconque de tâches ; une tâche appartient à un projet au plus. Créez des tâches directement dans le projet, ou choisissez ou changez le projet depuis les propriétés de la tâche.
+Un projet peut contenir un nombre quelconque de tâches ; une tâche appartient à un projet au plus. Créez des tâches directement dans le projet, ou choisissez ou changez le projet depuis les propriétés de la tâche. Dans la section Projets de la barre latérale, vous pouvez aussi faire glisser une tâche sur le bloc d'un autre projet — sa ligne ou n'importe quelle ligne de sa liste de tâches dépliée — pour l'y déposer ; la déposer sur son propre projet ne fait rien.
+
+Sur le Web et dans l’application de bureau, le sélecteur affiche d’abord les projets que vous avez récemment choisis ou ouverts, puis les autres par activité récente. Saisissez le nom complet du projet, sans tenir compte des majuscules et des minuscules, puis appuyez sur Entrée pour le sélectionner. L’historique reste sur cet appareil, séparé par compte et par espace de travail. Lors de la création d’une tâche, seul le projet retenu à la validation est enregistré.
 
 L'avancement du projet est calculé automatiquement à partir des tâches liées :
 
@@ -52,11 +117,9 @@ L'avancement du projet est calculé automatiquement à partir des tâches liées
 avancement = tâches de la catégorie done ÷ (toutes les tâches du projet − tâches de la catégorie closed)
 ```
 
-Parmi les statuts intégrés, `done` compte comme terminé et `cancelled` appartient à closed. Une tâche closed est sortie du périmètre du projet : elle ne compte ni comme terminée ni dans le total, et le projet affiche à part le nombre de tâches annulées à côté de l'avancement. Les statuts personnalisés suivent leur catégorie. Le pourcentage est arrondi à l'inférieur, donc 100 % signifie que toutes les tâches du périmètre sont terminées. Un projet sans tâche dans son périmètre affiche 0 %.
+Parmi les statuts intégrés, `done` compte comme terminé et `cancelled` appartient à closed. Une tâche closed est sortie du périmètre du projet : elle ne compte ni comme terminée ni dans le total. Les statuts personnalisés suivent leur catégorie. Le pourcentage est arrondi à l'inférieur, donc 100 % signifie que toutes les tâches du périmètre sont terminées. Lorsqu'un projet n'a aucune tâche dans son périmètre, la liste des projets n'affiche pas d'avancement.
 
 Le statut du projet et celui des tâches sont indépendants : terminer toutes les tâches ne fait pas passer le projet à `completed`, et modifier le statut du projet ne touche pas à ses tâches.
-
-<ProjectDemo />
 
 ## Description du projet et contexte d'exécution
 
@@ -75,22 +138,19 @@ Voir [Ressources de projet](/project-resources) pour savoir comment choisir et c
 
 Le **Workflow** du projet définit les colonnes du tableau et qui prend le relais à chaque étape. Le développement peut ainsi aller à un agent, la revue à un autre et la validation à un membre. Sans autre choix, le projet utilise **Default** : tous les statuts sont disponibles et rien n’est confié automatiquement. Voir [Workflows](/workflows) pour la configuration et le changement d’un projet existant.
 
-## Responsable du projet
-
-Le responsable peut être un membre ou un agent ; un membre responsable peut aussi changer le workflow du projet. Désigner un responsable ne lui assigne aucune tâche et ne lance aucun travail. Pour lui confier une étape, choisissez **Responsable du projet** pour cette étape dans le workflow.
-
 ## Projets privés [#private-projects]
 
 L'**Accès** d'un projet est soit **Tout l’espace de travail**, soit **Membres du projet uniquement**. Un projet privé, avec ses tâches, commentaires et pièces jointes, n'est visible que des personnes inscrites sur sa liste de membres. Pour les autres, il n'apparaît ni dans les listes ni dans la recherche, et un lien vers lui s'ouvre comme introuvable.
 
 <Callout type="info">
-**Multica Cloud** : les projets privés nécessitent le forfait Business. Sans Business, les projets privés existants continuent de fonctionner et vous pouvez retirer des membres ou les repasser en **Tout l’espace de travail**, mais vous ne pouvez ni rendre un projet privé ni ajouter de membres à sa liste. Voir [Forfaits et facturation](/billing#business-features).
+**Multica Cloud** : les projets privés nécessitent le forfait Business ou Scale. Sans l'un de ces forfaits, les projets privés existants continuent de fonctionner et vous pouvez retirer des membres ou les repasser en **Tout l’espace de travail**, mais vous ne pouvez ni rendre un projet privé ni ajouter de membres à sa liste. Voir [Forfaits et facturation](/billing#business-features).
 </Callout>
 
 ### Qui voit un projet privé
 
 - **Les personnes de la liste des membres, et personne d'autre.** Un rôle dans l'espace de travail n'ouvre rien : un `owner` ou un `admin` absent de la liste ne voit pas le projet. Il y est ajouté comme n'importe qui, et peut en être retiré.
-- **Les agents** suivent les personnes pour qui ils travaillent. Une exécution d'agent ne voit un projet privé que si la personne qui l'a déclenchée et le propriétaire de l'agent sont tous deux sur la liste. Une tâche d'un projet privé ne peut être assignée qu'à un agent dont le propriétaire est sur la liste.
+- **Les agents** suivent les personnes pour qui ils travaillent. Une exécution d'agent ne voit un projet privé que si la personne qui l'a déclenchée et le propriétaire de l'agent sont tous deux sur la liste. Une tâche d'un projet privé ne peut être assignée qu'à un agent dont le propriétaire est sur la liste. Cela vaut aussi pour les Lead Agents.
+- **La perte d'accès est immédiate.** Quand une personne est retirée de la liste, ou qu'un projet devient privé sans elle, les pages qu'elle a ouvertes affichent aussitôt que le projet est introuvable. Les exécutions en file d'attente qui dépendent de son accès sont annulées et affichent **Accès au projet perdu** ; celles qui ont déjà commencé ne sont pas annulées. Elle ne reçoit plus non plus les réponses de sa discussion de projet, qu'elle retrouve si elle est ajoutée à nouveau.
 - Un membre qui quitte l'espace de travail quitte aussi tous ses projets privés.
 
 <Callout type="info">
@@ -108,7 +168,7 @@ Le responsable d'un projet privé peut être un membre, un agent ou personne, co
 
 ### Créer un projet privé ou rendre un projet privé
 
-- **Nouveau projet** : dans la boîte de dialogue de création, ouvrez **Accès**, choisissez **Membres du projet uniquement** et ajoutez des membres. Vous êtes toujours sur la liste, tout comme la personne que vous désignez comme responsable.
+- **Nouveau projet** : dans la boîte de dialogue de création, ouvrez **Accès**, choisissez **Membres du projet uniquement** et ajoutez des membres. Vous êtes toujours sur la liste, tout comme la personne que vous désignez comme responsable. Si le Lead Agent choisi appartient à une personne absente de la liste, la boîte de dialogue indique son nom : ajoutez-la ou choisissez un autre agent.
 - **Projet existant** : cliquez sur **Accès** dans les propriétés du projet et choisissez **Membres du projet uniquement**. Rendre privé un projet visible de tout l'espace de travail demande d'être `owner` ou `admin` ; la personne qui le fait est ajoutée à la liste, ainsi que le responsable si c'est une personne.
 - **CLI** : ajoutez `--visibility private` à `project create` ou `project update`, avec `--member` (un nom, un e-mail ou un ID utilisateur ; répétable) pour la liste initiale. Gérez ensuite la liste avec `project member list|add|remove`.
 
@@ -118,7 +178,7 @@ multica project update <project-id> --visibility private --member alice@example.
 multica project member add <project-id> carol@example.com
 ```
 
-Rendre un projet privé à **Tout l’espace de travail** permet à toute personne ayant le rôle `owner`, `admin` ou `member` de voir le projet, ses tâches, ses commentaires et ses pièces jointes. Les invités ne voient le projet que s’il est partagé avec eux. L'application demande une confirmation avant d'enregistrer ; `multica project update --visibility workspace` applique le changement immédiatement.
+Rendre un projet privé à **Tout l’espace de travail** permet à toute personne ayant le rôle `owner`, `admin` ou `member` de voir le projet, ses tâches, ses commentaires et ses pièces jointes. Les invités ne voient le projet que s’il est partagé avec eux. L'application demande une confirmation avant d'enregistrer ; `multica project update --visibility workspace` applique le changement immédiatement. Dans tous les cas, la discussion de chacun avec son Lead Agent reste privée.
 
 ### Reprise par le propriétaire de l'espace de travail [#workspace-owner-recovery]
 
@@ -144,20 +204,30 @@ Dans les réglages de la section Projets, **Icônes par défaut uniquement** rem
 
 ## Archiver et restaurer
 
-Choisissez **Archiver le projet** dans son menu, ou **Archiver** dans la liste des projets. Toute personne pouvant modifier le projet peut aussi l'archiver ou le restaurer. L'archivage le masque des listes et sélecteurs habituels et empêche d'y créer ou d'y déplacer des tâches. Les tâches existantes, l'historique et les réglages restent conservés ; les tâches restent consultables et modifiables. Le statut du projet ne change pas.
+Choisissez **Archiver le projet** dans son menu, ou **Archiver** dans la liste des projets. Toute personne pouvant modifier le projet peut aussi l'archiver ou le restaurer. L'archivage le masque des listes et sélecteurs habituels et empêche d'y créer ou d'y déplacer des tâches. Les tâches existantes, l'historique et les réglages restent conservés ; les tâches restent consultables et modifiables. Le statut du projet ne change pas. Les discussions du projet passent en lecture seule et les bilans s'arrêtent.
 
-Les automatisations actives qui créent des tâches dans ce projet sont mises en pause. Pour le restaurer, ouvrez le menu du titre de la liste, choisissez **Projets archivés**, puis **Restaurer**, ou utilisez **Restaurer le projet** sur sa page. La restauration ne réactive pas les automatisations ; réactivez-les séparément lorsque vous êtes prêt.
+Les automatisations actives qui créent des tâches dans ce projet sont mises en pause. Pour le restaurer, ouvrez le menu du titre de la liste, choisissez **Projets archivés**, puis **Restaurer**, ou utilisez **Restaurer le projet** sur sa page. La restauration ne réactive ni les automatisations ni les bilans des membres ; réactivez-les séparément le moment venu.
 
 ## Créer, modifier et supprimer
 
 Les rôles `owner`, `admin` et `member` peuvent créer et modifier des projets. Les membres peuvent supprimer les projets qu'ils ont créés ou créés par un agent dont ils sont actuellement propriétaires ; les agents ne peuvent supprimer que leurs propres projets. Les membres humains `owner` et `admin` peuvent supprimer tout projet, y compris les anciens projets dont le créateur est inconnu. Seules les personnes inscrites sur la liste des membres d'un projet privé peuvent le modifier ou le supprimer : un `owner` ou un `admin` doit donc d'abord y figurer.
 
 <Callout type="warning">
-Supprimer un projet ne supprime pas ses tâches : elles sont détachées et restent dans l'espace de travail. La description, le statut et les ressources du projet sont définitivement supprimés.
+Supprimer un projet ne supprime pas ses tâches : elles sont détachées et restent dans l'espace de travail. La description, le statut et les ressources du projet sont définitivement supprimés. La discussion de projet de chaque membre est archivée.
 </Callout>
+
+## Dépannage [#troubleshooting-projects]
+
+- **Vous n'avez aucun agent utilisable.** Créez le projet sans en choisir. Dans le projet, cliquez sur **Créer un agent pour ce projet**, ou demandez à la personne propriétaire d'un agent de vous donner [accès](/agents#permissions-et-accès).
+- **Un projet privé indique que vos agents appartiennent à des personnes extérieures.** Un agent ne travaille dans un projet privé que si son propriétaire est sur la liste des membres. Ajoutez cette personne sous **Accès**, ou créez votre propre agent.
+- **Votre Lead Agent est hors ligne.** Vous pouvez quand même laisser un message ; il sera traité dès que le runtime se reconnectera. Les bilans prévus entre-temps sont ignorés. Vérifiez l'ordinateur sous **Équipe → Runtimes**, ou consultez [Daemon et runtimes](/daemon-runtimes).
+- **Un bilan échoue ou indique que la discussion est occupée.** Attendez la fin de la réponse en cours, puis cliquez sur **Réessayer**. Si l'échec persiste, ouvrez l'exécution et vérifiez que l'outil de codage est connecté et qu'il lui reste du quota. Voir [Dépannage](/troubleshooting).
+- **Un collègue ne peut pas ouvrir un fichier de votre discussion de projet.** Joignez plutôt le fichier à une tâche ou à un commentaire.
+- **Desktop n'affiche pas de discussion dans les projets.** Votre version est peut-être trop ancienne. Mettez-la à jour depuis **Paramètres → Mises à jour** (voir [Application de bureau](/desktop-app#mettre-à-jour-desktop)) ou ouvrez le projet dans l'application web, qui donne accès au même espace de travail et aux mêmes discussions.
 
 ## Étapes suivantes
 
+- [Tutoriel du premier projet](/first-project-tutorial) — menez une application d'exemple d'un objectif à une pull request validée.
 - [Ressources de projet](/project-resources) — rattachez des dépôts GitHub ou des répertoires locaux.
 - [Tâches](/issues) — créez et organisez le travail concret d'un projet.
 - [Agents](/agents) — découvrez l'identité, la configuration et l'Accès des agents.

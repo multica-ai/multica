@@ -20,6 +20,8 @@ func (h *Handler) storageQuota() service.StorageQuota {
 		Sums:         h.Queries,
 		Entitlements: h.Entitlements,
 		Overages:     service.EntitlementOverages{Queries: h.Queries},
+		TxStarter:    h.TxStarter,
+		Bus:          h.Bus,
 	}
 	if h.Metrics != nil {
 		q.Metrics = h.Metrics
@@ -42,6 +44,7 @@ func writeStorageLimitReached(w http.ResponseWriter, err error, withFigures bool
 		"error": "This workspace has reached its attachment storage limit. Upgrade the plan or add seats to upload more.",
 	}
 	if withFigures {
+		body["requested_bytes"] = reached.Requested
 		body["used_bytes"] = reached.Used
 		body["limit_bytes"] = reached.Limit
 	}

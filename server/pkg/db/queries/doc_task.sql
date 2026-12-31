@@ -35,8 +35,18 @@ RETURNING *;
 -- The agent's run for this discussion that has not been picked up yet. A new
 -- comment folds into it instead of queuing a second run.
 SELECT * FROM agent_task_queue
+-- On a machine that asks for two-step verification the run must be the same
+-- person's and in the same state; see MergeCommentIntoPendingTask.
 WHERE doc_id = @doc_id AND doc_thread_id = @doc_thread_id AND agent_id = @agent_id
-  AND status = 'queued'
+  AND (status = 'queued' OR (status = 'deferred' AND sqlc.narg('verification')::text = 'held'))
+  AND (
+      sqlc.narg('verification')::text IS NULL
+      OR (originator_user_id = sqlc.narg('originator_user_id')::uuid
+          AND CASE sqlc.narg('verification')::text
+              WHEN 'released' THEN context->>'two_factor_release' IS NOT NULL
+              ELSE context->>'two_factor_hold' IS NOT NULL
+          END)
+  )
 ORDER BY created_at DESC
 LIMIT 1
 FOR UPDATE;
@@ -57,7 +67,7 @@ SET doc_comment_id = @doc_comment_id,
     trigger_evidence_ref_id = sqlc.narg(trigger_evidence_ref_id)::uuid,
     runtime_mcp_overlay = sqlc.narg(runtime_mcp_overlay),
     runtime_connected_apps = sqlc.narg(runtime_connected_apps)
-WHERE id = @id AND status = 'queued'
+WHERE id = @id AND (status = 'queued' OR (status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL))
 RETURNING *;
 
 -- name: GetDocThreadContinuationAgent :one
@@ -179,6 +189,12 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
       AND NOT (error ~* 'must not be empty|must be non-?empty|must have non-?empty|non-?empty content|cannot be empty|should not be empty'
                AND error ~* 'role[^a-z0-9]{0,2}assistant|assistant message|message at position|messages\.[0-9]|messages\[[0-9]')
       AND NOT (error ILIKE '%invalid conversation history%')
+      -- A request over the model's input token limit ("~1234567 input tokens,
+      -- but <model> supports up to 1000000 tokens") is rebuilt from the same
+      -- transcript on resume. Per-minute quotas worded the same way are rate
+      -- limits, not a full window. Mirrors taskfailure.InputTokensOverModelLimit.
+      AND NOT (error ~* '[0-9][0-9,]*\s+input tokens\y.{0,200}\ysupports up to\s+[0-9][0-9,]*\s+tokens\y'
+               AND error !~* 'per minute|rate limit|rate_limit_error|(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)')
     )
   )
   AND (

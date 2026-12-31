@@ -52,8 +52,15 @@ vi.mock("@multica/core/paths", () => ({
   WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox" }) },
+  paths: { workspace: () => ({ inbox: () => "/acme/inbox", docs: () => "/acme/docs" }) },
   useCurrentWorkspace: () => null,
+  useWorkspaceSlug: () => (state.wsList.some((w) => w.slug === state.currentSlug) ? state.currentSlug : null),
+  useWorkspacePaths: () => {
+    if (!state.wsList.some((w) => w.slug === state.currentSlug)) {
+      throw new Error("useRequiredWorkspaceSlug called outside a workspace-scoped route");
+    }
+    return { inbox: () => "/acme/inbox", docs: () => "/acme/docs" };
+  },
 }));
 
 vi.mock("@multica/core/platform", () => ({
@@ -87,6 +94,7 @@ vi.mock("@multica/views/layout", () => ({
   CompactNavSheet: () => null,
   GlobalShortcuts: () => <div data-testid="global-shortcuts" />,
   NavigationProgress: () => <div data-testid="navigation-progress" />,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
   useAppShell: () => ({ hasPanel: true }),
@@ -120,7 +128,26 @@ vi.mock("@multica/views/star-prompt", () => ({
   StarPrompt: () => <div data-testid="star-prompt" />,
 }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
+vi.mock("@multica/views/projects/components/projects-feature-intro-modal", () => ({
+  ProjectsFeatureIntroModal: () => null,
+}));
+vi.mock("./update-notification", () => ({
+  UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  UpdatePromptCornerCard: () => null,
+  UpdateRailEntry: () => null,
+  useUpdatePromptSafe: () => ({
+    version: null,
+    shouldAutoOpen: false,
+    isDeferred: false,
+    dismiss: () => {},
+    install: () => {},
+  }),
+}));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("@multica/views/projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
@@ -188,7 +215,12 @@ describe("DesktopShell workspace gating", () => {
     ).toHaveLength(0);
     expect(
       container.querySelector('[data-slot="main-top-bar"]'),
-    ).toHaveStyle({ paddingLeft: "200px" });
+    ).toHaveStyle({ paddingLeft: "152px" });
+    const canvas = container.querySelector('[data-slot="main-canvas"]');
+    expect(canvas).toHaveClass("ml-0", "md:mb-0");
+    expect(canvas?.parentElement?.previousElementSibling).toHaveStyle({
+      width: "48px",
+    });
     expect(
       getByRole("status", { name: /loading workspace/i }),
     ).toBeVisible();
@@ -209,14 +241,6 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("modal-registry")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
-    expect(queryByTestId("tab-content")).not.toBeNull();
-  });
-
-  it("keeps TabContent mounted with no workspace so the tab router can still resolve one", () => {
-    state.wsList = [];
-
-    const { queryByTestId } = renderShell();
-
     expect(queryByTestId("tab-content")).not.toBeNull();
   });
 

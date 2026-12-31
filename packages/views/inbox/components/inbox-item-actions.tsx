@@ -33,6 +33,13 @@ export interface InboxRowActions {
   canUnsubscribe?: (item: InboxItem) => boolean;
 }
 
+export interface InboxRowMenuOptions {
+  /** Kept after leaving the live Inbox, so its live actions are gone. */
+  settled?: boolean;
+  /** Where the row's own modified click leads. Defaults to the issue's page. */
+  issueHref?: string;
+}
+
 /**
  * The actions an inbox row offers, grouped the way separators divide them.
  *
@@ -47,6 +54,7 @@ export function useInboxItemActions(
   item: InboxItem,
   view: InboxView,
   actions: InboxRowActions | null,
+  options?: InboxRowMenuOptions,
 ): RowActionItem[][] {
   const { t } = useT("inbox");
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
@@ -56,9 +64,10 @@ export function useInboxItemActions(
   if (!actions) return [];
 
   const issueHref =
-    slug && item.issue_id
+    options?.issueHref ??
+    (slug && item.issue_id
       ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
-      : null;
+      : null);
   const isArchivedView = view === "archived";
 
   const groups: RowActionItem[][] = [];
@@ -77,12 +86,18 @@ export function useInboxItemActions(
     ]);
   }
 
-  // The read toggle is main-view only. Archived rows deliberately render as
-  // read (archiving preserves `read` so a restore can bring the real state
-  // back) and the unread count excludes archived items — so a toggle here
-  // would report success and change nothing on screen.
+  // A settled row is kept in place only while its open issue stays selected
+  // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")
+  // while hiding non-applicable live notification actions.
+  if (options?.settled) {
+    return groups;
+  }
+
+  // Pure notification triage (read state + archive/unarchive) stays in its own
+  // group, separated from actions that mutate issue status or subscriptions.
+  const triageGroup: RowActionItem[] = [];
   if (!isArchivedView) {
-    groups.push([
+    triageGroup.push(
       item.read === true
         ? {
             key: "mark-unread",
@@ -96,10 +111,23 @@ export function useInboxItemActions(
             icon: <Check className="h-4 w-4" />,
             onSelect: () => actions.onMarkRead(item.id),
           },
-    ]);
+    );
   }
+  triageGroup.push({
+    key: "archive-toggle",
+    label: isArchivedView
+      ? t(($) => $.context_menu.unarchive)
+      : t(($) => $.context_menu.archive),
+    icon: isArchivedView ? (
+      <ArchiveRestore className="h-4 w-4" />
+    ) : (
+      <Archive className="h-4 w-4" />
+    ),
+    onSelect: () => actions.onAction(item.id),
+  });
+  groups.push(triageGroup);
 
-  groups.push([
+  const mutatingGroup: RowActionItem[] = [
     ...(!isArchivedView && actions.onMarkDone && actions.canMarkDone?.(item)
       ? [
           {
@@ -110,18 +138,6 @@ export function useInboxItemActions(
           },
         ]
       : []),
-    {
-      key: "archive-toggle",
-      label: isArchivedView
-        ? t(($) => $.context_menu.unarchive)
-        : t(($) => $.context_menu.archive),
-      icon: isArchivedView ? (
-        <ArchiveRestore className="h-4 w-4" />
-      ) : (
-        <Archive className="h-4 w-4" />
-      ),
-      onSelect: () => actions.onAction(item.id),
-    },
     ...(!isArchivedView && actions.onUnsubscribeArchive && actions.canUnsubscribe?.(item)
       ? [
           {
@@ -132,7 +148,10 @@ export function useInboxItemActions(
           },
         ]
       : []),
-  ]);
+  ];
+  if (mutatingGroup.length > 0) {
+    groups.push(mutatingGroup);
+  }
 
   groups.push([
     {

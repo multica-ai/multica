@@ -157,12 +157,15 @@ func TestSlackMediaResolver_HappyPath(t *testing.T) {
 }
 
 func TestSlackMediaResolver_MediaKinds(t *testing.T) {
-	png := append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, make([]byte, 16)...)
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56") // 80x40
 	env := newSlackMediaTestEnv(t, map[string][]byte{"F1": png}, "image/png")
 	inst, chatMessageID, msg := slackMediaFixture(t, slackRawFile{
 		ID: "F1", Name: "shot.png", Mimetype: "image/png", DownloadURL: env.fileURL("F1"),
 	})
 	got := env.resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, chatMessageID, msg)
+	if len(got.MediaRefs) == 1 && (got.MediaRefs[0].ImageSize.Width != 80 || got.MediaRefs[0].ImageSize.Height != 40) {
+		t.Errorf("image size = %+v, want 80x40", got.MediaRefs[0].ImageSize)
+	}
 	if len(got.MediaRefs) != 1 || got.MediaRefs[0].Type != channel.MsgTypeImage {
 		t.Fatalf("MediaRefs = %+v, want one image ref", got.MediaRefs)
 	}

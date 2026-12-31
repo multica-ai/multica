@@ -80,16 +80,22 @@ export function InboxNotificationMenuItems({
   const { t } = useT("inbox");
   const { offered, asksScope, childCountKnown, childCount } = useUnsubscribeOffer(issueId, userId);
 
-  const primaryItems = (
+  // Keep harmless read-state toggling separate from issue-status and
+  // subscription mutations so users never misclick into a side-effecting action.
+  const readToggleItem = (
+    /* onClick, not onSelect: Base UI's Menu.Item has no onSelect. */
+    <DropdownMenuItem onClick={onToggleRead}>
+      {read ? <CircleDot /> : <Check />}
+      {read ? t(($) => $.context_menu.mark_unread) : t(($) => $.context_menu.mark_read)}
+      <DropdownMenuShortcut>
+        <ActionShortcutKeycaps action="markInboxUnread" />
+      </DropdownMenuShortcut>
+    </DropdownMenuItem>
+  );
+
+  const hasDirectMutating = Boolean(onMarkDone) || (offered && !asksScope);
+  const directMutatingItems = hasDirectMutating ? (
     <>
-      {/* onClick, not onSelect: Base UI's Menu.Item has no onSelect. */}
-      <DropdownMenuItem onClick={onToggleRead}>
-        {read ? <CircleDot /> : <Check />}
-        {read ? t(($) => $.context_menu.mark_unread) : t(($) => $.context_menu.mark_read)}
-        <DropdownMenuShortcut>
-          <ActionShortcutKeycaps action="markInboxUnread" />
-        </DropdownMenuShortcut>
-      </DropdownMenuItem>
       {onMarkDone && (
         <DropdownMenuItem onClick={onMarkDone}>
           <CheckCircle2 className="text-success" />
@@ -109,13 +115,16 @@ export function InboxNotificationMenuItems({
         </DropdownMenuItem>
       )}
     </>
-  );
+  ) : null;
 
   const scopeGroup = offered && asksScope ? (
     <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuLabel>{t(($) => $.unsubscribe.title)}</DropdownMenuLabel>
+        {/* w-0 min-w-full keeps the explanatory sentence from stretching a w-auto menu; it wraps to the menu's own item width. */}
+        <DropdownMenuLabel className="w-0 min-w-full whitespace-normal font-normal leading-snug">
+          {t(($) => $.unsubscribe.title)}
+        </DropdownMenuLabel>
         <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
           <BellOff />
           {t(($) => $.unsubscribe.this_issue)}
@@ -133,7 +142,13 @@ export function InboxNotificationMenuItems({
   if (!sectionHeaders) {
     return (
       <>
-        {primaryItems}
+        {readToggleItem}
+        {directMutatingItems && (
+          <>
+            <DropdownMenuSeparator />
+            {directMutatingItems}
+          </>
+        )}
         {scopeGroup}
       </>
     );
@@ -142,8 +157,14 @@ export function InboxNotificationMenuItems({
     <>
       <DropdownMenuGroup>
         <DropdownMenuLabel>{t(($) => $.filters.section_notification)}</DropdownMenuLabel>
-        {primaryItems}
+        {readToggleItem}
       </DropdownMenuGroup>
+      {directMutatingItems && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>{directMutatingItems}</DropdownMenuGroup>
+        </>
+      )}
       {scopeGroup}
       <DropdownMenuSeparator />
     </>
@@ -175,12 +196,12 @@ export function InboxSettledMenuItems({
   // menu before the request settles, and React Query skips per-call callbacks then.
   const unsubscribe = () =>
     void leave.mutateAsync({ userId, userType: "member", subscribed: true }).then(
-      () => toast.success(t(($) => $.kept.unsubscribed), { description: t(($) => $.toasts.unsubscribed_hint) }),
+      () => toast.success(t(($) => $.kept.unsubscribed)),
       () => toast.error(tIssues(($) => $.detail.subscription_update_failed)),
     );
   const unsubscribeSubtree = () =>
     void leaveSubtree.mutateAsync({ userId, userType: "member" }).then(
-      () => toast.success(tIssues(($) => $.detail.unsubscribe_subtree_succeeded)),
+      () => toast.success(t(($) => $.toasts.unsubscribed_archived_subtree)),
       () => toast.error(tIssues(($) => $.detail.unsubscribe_subtree_failed)),
     );
 

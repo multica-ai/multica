@@ -59,9 +59,12 @@ export const AttachmentSchema: z.ZodType<Attachment> = z.object({
   filename: z.string(),
   url: z.string(),
   download_url: z.string().default(""),
+  attachment_download_url: z.string().optional(),
   markdown_url: z.string().default(""),
   content_type: z.string().default(""),
   size_bytes: z.number().default(0),
+  width: z.number().nullish().transform((v) => v ?? undefined),
+  height: z.number().nullish().transform((v) => v ?? undefined),
   created_at: z.string().default(""),
 }).loose();
 
@@ -162,6 +165,10 @@ export const ProjectSchema = z.object({
   // parses to null instead of degrading the batch to the empty fallback.
   start_date: z.string().nullable().default(null),
   due_date: z.string().nullable().default(null),
+  lead_agent_id: z.string().nullable().optional().catch(undefined),
+  chat_session_id: z.string().nullable().optional().catch(undefined),
+  chat_session_owner_id: z.string().nullable().optional().catch(undefined),
+  archived_at: z.string().nullable().optional().catch(undefined),
   created_at: z.string(),
   updated_at: z.string(),
   issue_count: z.number().default(0),
@@ -271,7 +278,7 @@ export const ChatMessageSchema: z.ZodType<ChatMessage> = z.object({
   attachments: z.array(AttachmentSchema).optional(),
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
-  message_kind: z.enum(["message", "no_response", "wakeup"]).catch("message").optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "project_notice", "project_kickoff", "project_checkin"]).catch("message").optional(),
   // One malformed optional suggestion must not erase an otherwise valid
   // conversation. The server validates these too; this is mixed-version and
   // corrupted-cache defense at the mobile boundary.
@@ -291,6 +298,8 @@ const ChatQueuedTaskSchema = z.object({
   status: z.string().default("queued"),
   created_at: z.string().default(""),
   message_id: z.string().optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "project_notice", "project_kickoff", "project_checkin"]).optional().catch(undefined),
+  wakeup_id: z.string().optional().catch(undefined),
   content: z.string().optional(),
 }).loose();
 
@@ -309,6 +318,7 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   status: z.string().optional(),
   created_at: z.string().optional(),
   supports_queue: z.boolean().optional(),
+  can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
 }).loose();
 
@@ -341,7 +351,7 @@ export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object(
   // the row still renders (as a plain markdown chunk) instead of crashing
   // the timeline.
   type: z
-    .enum(["text", "thinking", "tool_use", "tool_result", "error"])
+    .enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"])
     .catch("text"),
   tool: z.string().optional().catch(undefined),
   content: z.string().optional().catch(undefined),
@@ -375,6 +385,7 @@ const SearchIssueResultSchema = IssueSchema.safeExtend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -526,6 +537,7 @@ export const WorkspaceSchema: z.ZodType<Workspace> = z.object({
   repos: z.array(z.object({ url: z.string() }).loose()).default([]),
   issue_prefix: z.string().default(""),
   avatar_url: z.string().nullable().default(null),
+  feature_flags: z.record(z.string(), z.boolean()).optional().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();

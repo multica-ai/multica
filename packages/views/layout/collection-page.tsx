@@ -478,7 +478,7 @@ export function CollectionPageState({
       role={role}
       className={cn(
         "rounded-none border-0 px-6",
-        compact ? "gap-3.5 py-12" : "py-16",
+        compact ? "gap-3 py-12" : "py-16",
         className,
       )}
     >
@@ -487,7 +487,7 @@ export function CollectionPageState({
           variant="icon"
           className={cn(
             "rounded-full",
-            compact ? "mb-2.5 size-10 [&_svg]:size-5" : "mb-3 size-12 [&_svg]:size-6",
+            compact ? "mb-3 size-10 [&_svg]:size-5" : "mb-3 size-12 [&_svg]:size-6",
             stateToneClass[tone],
           )}
         >

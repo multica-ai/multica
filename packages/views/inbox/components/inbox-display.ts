@@ -1,3 +1,4 @@
+import { inboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -104,12 +105,24 @@ export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded";
 }
 
+/** Runs waiting for the viewer's two-step verification that are not on an issue to open. */
+export function isRunVerificationNotice(item: Pick<InboxItem, "type" | "issue_id">): boolean {
+  return item.type === "run_verification_required" && !item.issue_id;
+}
+
 /**
- * Limit notices whose stored title is English fallback copy; the reader's
- * locale titles them from the type instead.
+ * Notices whose stored title is English fallback copy; the reader's locale
+ * titles them from the type instead.
  */
-export function isQuotaNotice(type: InboxItem["type"]): boolean {
-  return type === "autopilot_quota_exceeded" || type === "app_tool_calls_quota_exceeded";
+export function isTitledByType(item: Pick<InboxItem, "type" | "issue_id">): boolean {
+  return (
+    item.type === "autopilot_quota_exceeded" ||
+    item.type === "app_tool_calls_quota_exceeded" ||
+    item.type === "storage_quota_exceeded" ||
+    item.type === "instruction_change_requested" ||
+    isRunVerificationNotice(item) ||
+    (item.type === "run_verification_expired" && !item.issue_id)
+  );
 }
 
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {
@@ -154,6 +167,13 @@ export function resolveDetailItem(
  */
 export function inboxIssueRef(item: Pick<InboxItem, "issue_identifier">, issueId: string): IssueRouteRef {
   return issueRouteRef({ id: issueId, identifier: item.issue_identifier });
+}
+
+/** A notification's issue on its own page, at the comment, run or app request it is about. */
+export function inboxItemIssueHref(p: Pick<WorkspacePaths, "issueDetail">, item: InboxItem, issueId: string): string {
+  const { commentId, appRequestId } = inboxItemTarget(item);
+  const hash = appRequestId ? `#app-request-${appRequestId}` : commentId ? `#comment-${commentId}` : "";
+  return `${p.issueDetail(inboxIssueRef(item, issueId))}${hash}`;
 }
 
 /**

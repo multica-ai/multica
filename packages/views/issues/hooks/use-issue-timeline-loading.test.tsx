@@ -10,7 +10,6 @@ const { listTimeline } = vi.hoisted(() => ({ listTimeline: vi.fn() }));
 vi.mock("@multica/core/api", () => ({ api: { listTimeline } }));
 vi.mock("@multica/core/realtime", () => ({
   useWSEvent: () => {},
-  useWSReconnect: () => {},
 }));
 vi.mock("@multica/core/issues/mutations", () => {
   const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn() });

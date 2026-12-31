@@ -13,6 +13,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -135,6 +136,7 @@ func issueSlashCmd() slack.SlashCommand {
 		APIAppID:    "A1",
 		TeamID:      "T1",
 		UserID:      "U1",
+		UserName:    "alice",
 		ChannelID:   "C1",
 		ResponseURL: "https://hooks.slack.test/response",
 	}
@@ -227,8 +229,8 @@ func TestSlashHandle_UnboundUserGetsLink(t *testing.T) {
 	if tasks.calls != 0 {
 		t.Fatalf("unbound user must not enqueue a task")
 	}
-	if bind.calls != 1 {
-		t.Fatalf("expected a binding token to be minted, got %d", bind.calls)
+	if bind.calls != 1 || bind.gotName != "alice" {
+		t.Fatalf("expected one binding token minted for alice, got %d for %q", bind.calls, bind.gotName)
 	}
 	if !strings.Contains(*captured, "link your account") || !strings.Contains(*captured, "TOKEN123") {
 		t.Fatalf("reply missing bind link: %q", *captured)
@@ -309,22 +311,19 @@ func TestSlashHandle_AccessAllowlistRefusesUnlistedUser(t *testing.T) {
 	}
 }
 
-func TestSlashHandle_TemporarilyDisabledUserRefused(t *testing.T) {
-	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
-	var disabledUID pgtype.UUID
-	if err := disabledUID.Scan("514492f7-b30f-4147-bd33-c0e8ce5d6d4f"); err != nil {
-		t.Fatal(err)
-	}
+func TestSlashHandle_SuspendedUserRefused(t *testing.T) {
+	suspendedUID := slashTestUUID(8)
+	testutil.SetAccountState(t, util.UUIDToString(suspendedUID), auth.AccountSuspended)
 	q := &fakeSlashQueries{
 		inst:    activeSlashInstallation(),
-		binding: db.ChannelUserBinding{MulticaUserID: disabledUID},
+		binding: db.ChannelUserBinding{MulticaUserID: suspendedUID},
 	}
 	tasks := &fakeQuickCreate{}
 	p, captured, _ := newTestSlashProcessor(q, tasks, &fakeBindingMinter{})
 
 	p.Handle(context.Background(), issueSlashCmd())
 	if tasks.calls != 0 || *captured != slashAccountDisabledText {
-		t.Fatalf("disabled user: calls=%d reply=%q", tasks.calls, *captured)
+		t.Fatalf("suspended user: calls=%d reply=%q", tasks.calls, *captured)
 	}
 }
 

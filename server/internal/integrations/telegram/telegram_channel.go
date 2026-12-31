@@ -60,7 +60,7 @@ func (c *telegramChannel) Capabilities() channel.Capability {
 func (c *telegramChannel) Disconnect(ctx context.Context) error { return nil }
 
 // Send posts an outbound reply with this installation's bot token, reusing
-// the shared sender (Markdown→Telegram HTML, chunking, threading).
+// the shared sender (Markdown→rich message, chunking, threading).
 func (c *telegramChannel) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {
 	return newSender(c.api, c.logger).Send(ctx, out)
 }
@@ -171,6 +171,7 @@ func (c *telegramChannel) dispatchReady(ctx context.Context, albums *albumBuffer
 // items the ledger has not seen handed on, following whatever the album
 // became the first time (see album.go).
 func (c *telegramChannel) handOffAlbum(ctx context.Context, ledger AlbumLedger, a *pendingAlbum) error {
+	defer channel.RecoverPanic(c.logger, "telegram: hand off album", "bot_id", c.botID, "update_id", a.items[0].UpdateID)
 	items := itemKeys(a.items)
 	keys := append([]string(nil), items...)
 	for _, kind := range albumKinds {
@@ -242,6 +243,7 @@ func albumKindOf(msg channel.InboundMessage) albumKind {
 
 // dispatch translates one update and hands it to the engine. See deliver.
 func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
+	defer channel.RecoverPanic(c.logger, "telegram: dispatch update", "bot_id", c.botID, "update_id", u.UpdateID)
 	if from, to, ok := chatMigration(u.Message); ok {
 		if c.moveChat == nil {
 			return nil
@@ -337,6 +339,7 @@ func (c *telegramChannel) notifyIssueDispatchError(msg channel.InboundMessage) {
 		return
 	}
 	go func() {
+		defer channel.RecoverPanic(c.logger, "telegram: issue dispatch-error reply", "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), issueErrorReplyTimeout)
 		defer cancel()
 		chatID, err := strconv.ParseInt(msg.Source.ChatID, 10, 64)

@@ -208,6 +208,25 @@ describe("getAutopilotQuotaBody", () => {
 });
 
 describe("getInboxNoticeBody", () => {
+  it("writes the storage limit notice from its figures, else keeps the server's copy", () => {
+    const notice = (details: InboxItem["details"]) =>
+      item({
+        issue_id: null,
+        type: "storage_quota_exceeded",
+        title: "Server title",
+        body: "Server body",
+        details,
+      });
+    const full = notice({ used_bytes: "9600000000", limit_bytes: "10000000000" });
+
+    expect(getInboxDisplayTitle(full)).toBe("Attachment storage limit reached");
+    expect(getInboxNoticeBody(full)).toContain("9.6 GB of its 10 GB");
+    expect(getInboxNoticeBody(notice({ limit_bytes: "1000" }))).toBe("Server body");
+    expect(getInboxNavigationTarget(full, "acme", "history-1")).toMatchObject({
+      pathname: "/[workspace]/inbox/[id]",
+    });
+  });
+
   const joined = (details: InboxItem["details"]) =>
     item({
       issue_id: null,
@@ -222,6 +241,23 @@ describe("getInboxNoticeBody", () => {
 
     expect(getInboxNoticeBody(notice)).toContain("Grace is a workspace owner");
     expect(getInboxDisplayTitle(notice)).toBe("Secret Plan");
+    expect(getInboxNavigationTarget(notice, "acme", "history-1")).toEqual({
+      pathname: "/[workspace]/inbox/[id]",
+      params: { workspace: "acme", id: "inbox-1" },
+    });
+  });
+
+  it("sends the person to web or desktop for new instructions, which a phone cannot confirm", () => {
+    const notice = item({
+      issue_id: null,
+      type: "instruction_change_requested",
+      title: "Server fallback",
+      body: "Server fallback",
+      details: { change_id: "change-1", agent_id: "agent-1" },
+    });
+
+    expect(getInboxDisplayTitle(notice)).toBe("Confirm new instructions");
+    expect(getInboxNoticeBody(notice)).toContain("on the web or desktop");
     expect(getInboxNavigationTarget(notice, "acme", "history-1")).toEqual({
       pathname: "/[workspace]/inbox/[id]",
       params: { workspace: "acme", id: "inbox-1" },

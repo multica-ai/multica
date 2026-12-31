@@ -75,20 +75,45 @@ export function describeSchedule(t: AutopilotsT, config: ScheduleConfig): string
     }
   }
 
-  switch (config.days.kind) {
-    case "every":
-      clauses.push(t(($) => $.schedule_editor.describe.days_every));
-      break;
-    case "weekly":
-      clauses.push(formatDayList(t, config.days.daysOfWeek));
-      break;
-    case "monthly":
-      clauses.push(
-        t(($) => $.schedule_editor.describe.days_monthly, { day: config.days.dayOfMonth }),
-      );
-      break;
-  }
+  clauses.push(describeDays(t, config.days));
 
+  return clauses.join(" · ");
+}
+
+function describeDays(t: AutopilotsT, days: ScheduleConfig["days"]): string {
+  switch (days.kind) {
+    case "every":
+      return t(($) => $.schedule_editor.describe.days_every);
+    case "weekly":
+      return formatDayList(t, days.daysOfWeek);
+    case "monthly":
+      return t(($) => $.schedule_editor.describe.days_monthly, { day: days.dayOfMonth });
+  }
+}
+
+/** The readback a list row has room for: "Every day at 02:00", "Every 4 hours".
+ *  The row shows the next run beside it, so an interval's firing minute and
+ *  "every day" go without saying. Null in advanced-only mode. */
+export function describeScheduleCompact(t: AutopilotsT, config: ScheduleConfig): string | null {
+  if (config.raw !== null) return null;
+  const { time, days } = config;
+  if (time.kind === "at") {
+    return t(($) => $.schedule_editor.describe.days_at, { days: describeDays(t, days), time: time.time });
+  }
+  const { interval } = time;
+  const clauses = [
+    time.unit === "hours"
+      ? interval === 1
+        ? t(($) => $.schedule_editor.describe.time_every_hour_window)
+        : t(($) => $.schedule_editor.describe.time_every_hours_window, { interval })
+      : interval === 1
+        ? t(($) => $.schedule_editor.describe.time_every_minute)
+        : t(($) => $.schedule_editor.describe.time_every_minutes, { interval }),
+  ];
+  if (time.window !== null) {
+    clauses.push(t(($) => $.schedule_editor.describe.window, { from: time.window.from, to: time.window.to }));
+  }
+  if (days.kind !== "every") clauses.push(describeDays(t, days));
   return clauses.join(" · ");
 }
 
