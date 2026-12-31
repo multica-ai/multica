@@ -92,6 +92,13 @@ func TestResolveTaskModelSelectionReadsTheCatalogAtMostOnce(t *testing.T) {
 		wantReads int
 	}{
 		{
+			name:      "mcode keeps the selector and effort for the session and drops foreign tiers",
+			provider:  "mcode",
+			in:        taskModelSelection{Model: "minimax/example", ThinkingLevel: "high", ServiceTier: "priority"},
+			want:      taskModelSelection{Model: "minimax/example", ThinkingLevel: "high"},
+			wantReads: 0,
+		},
+		{
 			// The reporter's exact configuration. One read serves both the
 			// selector promotion and the thinking-level check; before the fix
 			// the id never matched the catalog, so the level was dropped.

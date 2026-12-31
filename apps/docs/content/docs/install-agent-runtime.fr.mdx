@@ -155,6 +155,8 @@ Devin s'exécute localement via `devin acp`, et non sur des VM cloud Devin. Exé
 
 Installez une version de Node.js prise en charge (`>=22.19 <23` ou `>=24 <27`) et exécutez `npm install --global @minimax-ai/code@latest`. Une installation npm globale place `mcode` dans le chemin des binaires globaux de npm ; si `command -v mcode` ou `Get-Command mcode` ne le trouve pas, ajoutez ce chemin au `PATH`. Exécutez ensuite `mcode login`. Le sélecteur de modèles liste les modèles et les niveaux d'effort de réflexion que votre CLI MCode locale signale, et Multica applique le choix à la session. Ce sélecteur a été vérifié sur la 0.7.4 ; une CLI qui n'en signale aucun laisse la liste vide, et l'enregistrement du runtime ne nécessite toujours que la 0.1.2.
 
+Au démarrage ou à la reprise d’une session, Multica vérifie le niveau d’effort de réflexion après avoir sélectionné le modèle. Si MCode ne prend pas en charge le niveau choisi, refuse le réglage ou renvoie un autre niveau, un avis apparaît dans le journal de l’exécution. L’exécution se poursuit avec le niveau actuel ou par défaut.
+
 </Accordion>
 <Accordion title="Muse Code" id="muse-code">
 

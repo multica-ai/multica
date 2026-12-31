@@ -9383,8 +9383,8 @@ type taskModelSelection struct {
 // Who asks for the catalog:
 //   - opencode and its DevEco fork cannot execute an unqualified selector, so
 //     a pinned model has to be resolved against the catalog before launch.
-//   - thinking_level / service_tier are catalog-owned and keyed on the
-//     catalog's own model id, so they need it whenever they are set.
+//   - thinking_level / service_tier normally use the catalog's own model id.
+//     MCode validates the selected model and effort in the execution session.
 //
 // A pi task with no capability override asks for neither: pi's own resolver
 // accepts the persisted id in every shape it can take, so the daemon has
@@ -9401,6 +9401,13 @@ func resolveTaskModelSelection(
 	sel taskModelSelection,
 	taskLog *slog.Logger,
 ) taskModelSelection {
+	if provider == "mcode" {
+		// The picker can describe a different default or omit legacy IDs.
+		// Let session/new or session/load resolve the original selection
+		// without launching a second ACP process. MCode has no service tier.
+		sel.ServiceTier = ""
+		return sel
+	}
 	capabilityChecksPending := sel.ThinkingLevel != "" || sel.ServiceTier != ""
 
 	read := false

@@ -430,8 +430,15 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 		}
-		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
+		notApplied := applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
 			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
+		if notApplied {
+			// A resumed session may retain the previous turn's effort.
+			msgStream.send(Message{
+				Type:    MessageNotice,
+				Content: fmt.Sprintf("Thinking level %q was not applied. The runtime will use its current or default thinking level.", opts.ThinkingLevel),
+			})
+		}
 		streamingCurrentTurn.Store(true)
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
