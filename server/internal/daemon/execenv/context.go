@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -528,32 +529,36 @@ func ensureSkillFrontmatter(content, slug, description string) string {
 		// Inject one as the first key and keep the rest verbatim (including
 		// `description`, body, and any runtime-specific keys the import path
 		// preserved).
-		injected := content[:fmStart] + "name: " + slug + "\n" + content[fmStart:]
+		eol := content[3:fmStart]
+		name := injectedFrontmatterName(slug)
+		injected := content[:fmStart] + "name: " + name + eol + content[fmStart:]
 		fmBody, body, _ := frontmatterParts(content)
 		var expected map[string]any
 		_ = yaml.Unmarshal([]byte(fmBody), &expected)
+		if expected == nil {
+			expected = make(map[string]any)
+		}
 		expected["name"] = slug
 		if frontmatterMatches(injected, expected) {
 			return injected
 		}
 
+		// A null document cannot accept a prepended mapping key. Replace the
+		// null value with a mapping containing the name and keep the body.
+		var doc yaml.Node
+		if err := yaml.Unmarshal([]byte(fmBody), &doc); err == nil && len(doc.Content) > 0 {
+			root := doc.Content[0]
+			if root.Kind == yaml.ScalarNode && root.Tag == "!!null" {
+				return content[:fmStart] + "name: " + name + eol + "---" + eol + body
+			}
+		}
+
 		// Flow mappings, indented mappings and root tags cannot accept a
 		// prepended block-mapping line. Add the key to the parsed mapping so
 		// the skill stays loadable and every other field is preserved.
-		var doc yaml.Node
-		if err := yaml.Unmarshal([]byte(fmBody), &doc); err == nil &&
-			len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
-			mapping := doc.Content[0]
-			mapping.Content = append([]*yaml.Node{
-				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"},
-				{Kind: yaml.ScalarNode, Tag: "!!str", Value: slug},
-			}, mapping.Content...)
-			if marshaled, err := yaml.Marshal(&doc); err == nil {
-				rebuilt := "---\n" + string(marshaled) + "---\n" + body
-				if frontmatterMatches(rebuilt, expected) {
-					return rebuilt
-				}
-			}
+		if rebuilt, err := rewriteUserSkillFrontmatterNode(fmBody, body, slug, "", true, false); err == nil &&
+			frontmatterMatches(rebuilt, expected) {
+			return rebuilt
 		}
 		return injected
 	}
@@ -952,7 +957,75 @@ func frontmatterMatches(content string, expected map[string]any) bool {
 	if err := yaml.Unmarshal([]byte(fmBody), &actual); err != nil {
 		return false
 	}
-	return reflect.DeepEqual(actual, expected)
+	return frontmatterValuesEqual(actual, expected)
+}
+
+// injectedFrontmatterName keeps ordinary names unquoted and encodes names
+// that YAML would otherwise read as another type or as syntax.
+func injectedFrontmatterName(slug string) string {
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte("name: "+slug+"\n"), &parsed); err == nil && len(parsed) == 1 {
+		if value, ok := parsed["name"].(string); ok && value == slug {
+			return slug
+		}
+	}
+	quoted, _ := json.Marshal(slug)
+	return string(quoted)
+}
+
+// frontmatterValuesEqual compares decoded YAML values. NaN is preserved when
+// both values are NaN, unlike reflect.DeepEqual, where NaN never equals itself.
+func frontmatterValuesEqual(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || (x == nil) != (y == nil) || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			w, exists := y[k]
+			if !exists || !frontmatterValuesEqual(v, w) {
+				return false
+			}
+		}
+		return true
+	case map[any]any:
+		y, ok := b.(map[any]any)
+		if !ok || (x == nil) != (y == nil) || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			w, exists := y[k]
+			if f, isFloat := k.(float64); isFloat && math.IsNaN(f) {
+				for key, value := range y {
+					if g, isFloat := key.(float64); isFloat && math.IsNaN(g) {
+						w, exists = value, true
+						break
+					}
+				}
+			}
+			if !exists || !frontmatterValuesEqual(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		y, ok := b.([]any)
+		if !ok || (x == nil) != (y == nil) || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !frontmatterValuesEqual(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case float64:
+		y, ok := b.(float64)
+		return ok && (x == y || math.IsNaN(x) && math.IsNaN(y))
+	default:
+		return reflect.DeepEqual(a, b)
+	}
 }
 
 // frontmatterNameIs reports whether content's frontmatter parses and its
