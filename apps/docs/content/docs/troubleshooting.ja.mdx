@@ -274,6 +274,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 完全なリバースプロキシの例は[セルフホストクイックスタート](/self-host-quickstart#remote-access)を参照してください。
 
 </Accordion>
+<Accordion title="他のサイトのページに Multica を埋め込めない" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+ポータルサイトが `<iframe>` で Multica を埋め込み、ブラウザに接続拒否と表示される場合、これは想定どおりの動作です。Multica のページは `X-Frame-Options: SAMEORIGIN` を送信するため、同一オリジンのページだけが埋め込めます。代わりに、Multica を別のタブで直接開いてください。
+
+セルフホスト環境については、[Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site) を参照してください。
+
+</Accordion>
 <Accordion title="認証コードや招待メールが届かない" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 まず backend の起動ログを確認します。ログには、現在使っているのが `SMTP relay`、`Resend API`、`DEV mode` のどれかが表示されます。

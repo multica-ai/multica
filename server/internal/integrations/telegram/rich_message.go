@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // richMessage is a rich message's content. Telegram sends one as a tree of
@@ -24,6 +26,9 @@ type richMessage struct {
 // updates, again on every retry. Like the types below, it keeps what it can
 // read and skips the rest.
 func (r *richMessage) UnmarshalJSON(data []byte) error {
+	// This runs while a whole batch of updates is decoded, before any of them
+	// is dispatched: a panic would lose the batch, and every retry of it.
+	defer channel.RecoverPanic(nil, "telegram: decode rich message")
 	var raw struct {
 		Blocks []richBlock `json:"blocks"`
 	}

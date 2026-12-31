@@ -43,7 +43,7 @@
   "rule_openai_api_key": "chave de API da OpenAI",
   "rule_slack_token": "token do Slack",
   "rule_gitlab_token": "token do GitLab",
-  "rule_multica_token": "token da Multica",
+  "rule_multica_token": "token do Multica",
   "rule_google_api_key": "chave de API do Google",
   "rule_google_oauth_token": "token do Google OAuth",
   "rule_stripe_key": "chave da Stripe",

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -183,12 +185,20 @@ type modelCacheEntry struct {
 	unavailable []UnavailableModel
 	freshUntil  time.Time
 	staleUntil  time.Time
+	// started orders discovery runs: a run may replace the entry only when it
+	// started after the run that wrote it, whichever finished first.
+	started uint64
 }
 
 var (
 	modelCacheMu       sync.Mutex
 	modelCache         = map[string]modelCacheEntry{}
 	modelCacheInflight = map[string]bool{}
+	modelDiscoverySeq  uint64
+	// liveModelDiscovery lets concurrent live requests for one cache key share
+	// a CLI run. Background refreshes stay out of it: one may have started
+	// before the change a live request needs to see.
+	liveModelDiscovery singleflight.Group
 	modelCacheTTL      = 15 * time.Minute
 	modelCacheStaleTTL = 30 * time.Minute
 	modelCacheNow      = time.Now
@@ -589,6 +599,9 @@ func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
 // discoveryCacheKey so two runtimes of the same protocol family never share
 // one memo entry when they enumerate different binaries.
 func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
+	if live, _ := ctx.Value(liveModelDiscoveryKey{}).(bool); live {
+		return liveDiscovery(ctx, key, fn)
+	}
 	now := modelCacheNow()
 	modelCacheMu.Lock()
 	if entry, ok := modelCache[key]; ok {
@@ -604,6 +617,7 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 			return Catalog{Models: out, Unavailable: unavailable}, nil
 		}
 	}
+	started := nextModelDiscoveryLocked()
 	modelCacheMu.Unlock()
 
 	catalog, err := fn(ctx)
@@ -626,8 +640,32 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 		return catalog, nil
 	}
 
-	storeModelCacheEntry(key, catalog)
+	storeModelCacheEntry(key, started, catalog)
 	return catalog, nil
+}
+
+// liveDiscovery runs fn without reading the memo, sharing one run among
+// concurrent live callers for key, and memoizes a verified result.
+func liveDiscovery(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
+	v, err, _ := liveModelDiscovery.Do(key, func() (any, error) {
+		modelCacheMu.Lock()
+		started := nextModelDiscoveryLocked()
+		modelCacheMu.Unlock()
+		catalog, err := fn(ctx)
+		if err == nil && len(catalog.Models) > 0 && !catalog.Fallback {
+			storeModelCacheEntry(key, started, catalog)
+		}
+		return catalog, err
+	})
+	if err != nil {
+		return Catalog{}, err
+	}
+	return v.(Catalog), nil
+}
+
+func nextModelDiscoveryLocked() uint64 {
+	modelDiscoverySeq++
+	return modelDiscoverySeq
 }
 
 // refreshExpiredModelCache re-runs fn in the background when key's catalog is
@@ -643,6 +681,7 @@ func refreshExpiredModelCache(ctx context.Context, key string, fn func(context.C
 		return
 	}
 	modelCacheInflight[key] = true
+	started := nextModelDiscoveryLocked()
 	modelCacheMu.Unlock()
 	go func() {
 		defer func() {
@@ -669,7 +708,7 @@ func refreshExpiredModelCache(ctx context.Context, key string, fn func(context.C
 		if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
 			return
 		}
-		storeModelCacheEntry(key, catalog)
+		storeModelCacheEntry(key, started, catalog)
 	}()
 }
 
@@ -681,20 +720,26 @@ func lastDiscoveredModels(key string) []Model {
 	return modelCache[key].models
 }
 
-func storeModelCacheEntry(key string, catalog Catalog) {
+// storeModelCacheEntry memoizes catalog unless the entry already holds the
+// result of a run that started later.
+func storeModelCacheEntry(key string, started uint64, catalog Catalog) {
 	now := modelCacheNow()
 	staleTTL := modelCacheStaleTTL
 	if staleTTL < modelCacheTTL {
 		staleTTL = modelCacheTTL
 	}
 	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	if entry, ok := modelCache[key]; ok && entry.started > started {
+		return
+	}
 	modelCache[key] = modelCacheEntry{
 		models:      catalog.Models,
 		unavailable: catalog.Unavailable,
 		freshUntil:  now.Add(modelCacheTTL),
 		staleUntil:  now.Add(staleTTL),
+		started:     started,
 	}
-	modelCacheMu.Unlock()
 }
 
 // discoveryCacheKey scopes a discovery memo to the binary it enumerated.
@@ -978,9 +1023,14 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	}
 	cmd := runtimeCmd.exec(fallbackCtx, args...)
 	hideAgentWindow(cmd)
-	out, _ := outputOwned(cmd, runtimeCmd.logger)
+	out, err := outputOwned(cmd, runtimeCmd.logger)
 	models = parseOpenCodeModels(string(out))
 	if len(models) == 0 {
+		// A failed or timed-out listing knows nothing about the catalog. Report
+		// it as a failure so callers keep the last list instead of clearing it.
+		if err != nil {
+			return Catalog{}, fmt.Errorf("opencode %s: %w", strings.Join(args, " "), err)
+		}
 		return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
 	}
 	// V2's plain listing contains IDs only. It can't validate saved variants

@@ -1382,6 +1382,8 @@ type WorkspaceGCCheckRequest struct {
 	ChatSessionIDs  []string `json:"chat_session_ids,omitempty"`
 	AutopilotRunIDs []string `json:"autopilot_run_ids,omitempty"`
 	TaskIDs         []string `json:"task_ids,omitempty"`
+	// IncludeMergedPRHeads asks for MergedPRHeads. An older server ignores it.
+	IncludeMergedPRHeads bool `json:"include_merged_pr_heads,omitempty"`
 }
 
 // GCCheckResult is one explicit result of the workspace gc-check batch.
@@ -1409,6 +1411,7 @@ type workspaceGCBatchResponse struct {
 	ChatSessions  []GCCheckResult `json:"chat_sessions"`
 	AutopilotRuns []GCCheckResult `json:"autopilot_runs"`
 	Tasks         []GCCheckResult `json:"tasks"`
+	MergedPRHeads []string        `json:"merged_pr_heads"`
 }
 
 // GetWorkspaceGCChecks reconciles a workspace's chat session, autopilot run,
@@ -1438,6 +1441,21 @@ func (c *Client) GetWorkspaceGCChecks(ctx context.Context, workspaceID string, r
 		AutopilotRuns: gcCheckResultsByID(resp.AutopilotRuns),
 		Tasks:         gcCheckResultsByID(resp.Tasks),
 	}, nil
+}
+
+// GetMergedPRHeads returns the last commit of each pull request recently merged
+// in the workspace. A server that predates the field, or the batch route
+// itself, yields none, which leaves the checkouts classified by Git alone.
+func (c *Client) GetMergedPRHeads(ctx context.Context, workspaceID string) ([]string, error) {
+	var resp workspaceGCBatchResponse
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/gc-check", workspaceID)
+	if err := c.postJSON(ctx, path, WorkspaceGCCheckRequest{IncludeMergedPRHeads: true}, &resp); err != nil {
+		if isGCBatchUnsupported(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.MergedPRHeads, nil
 }
 
 func gcCheckResultsByID(results []GCCheckResult) map[string]GCCheckResult {
