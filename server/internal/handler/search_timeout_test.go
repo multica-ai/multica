@@ -126,10 +126,17 @@ func TestRunSearchQuery_ConfiguredTimeoutIsTransactionLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	var before string
-	if err := conn.QueryRow(ctx, "SHOW statement_timeout").Scan(&before); err != nil {
-		t.Fatal(err)
+	// Use the same pooled connection to catch a leaked setting on either
+	// commit or rollback.
+	sessionTimeout := func(t *testing.T) string {
+		t.Helper()
+		var value string
+		if err := conn.QueryRow(t.Context(), "SHOW statement_timeout").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
 	}
+	before := sessionTimeout(t)
 	for _, callerDeadline := range []bool{false, true} {
 		t.Run(fmt.Sprintf("caller deadline %t", callerDeadline), func(t *testing.T) {
 			queryCtx := t.Context()
@@ -151,30 +158,26 @@ func TestRunSearchQuery_ConfiguredTimeoutIsTransactionLocal(t *testing.T) {
 			if (!callerDeadline && during != 20000) || (callerDeadline && (during <= 0 || during > 10000)) {
 				t.Fatalf("statement timeout = %dms, caller deadline = %t", during, callerDeadline)
 			}
-			var after string
-			if err := conn.QueryRow(ctx, "SHOW statement_timeout").Scan(&after); err != nil {
-				t.Fatal(err)
-			}
-			if after != before {
-				t.Fatalf("statement timeout leaked: before=%q after=%q", before, after)
+			if after := sessionTimeout(t); after != before {
+				t.Fatalf("statement timeout leaked after commit: before=%q after=%q", before, after)
 			}
 		})
 	}
-}
 
-func TestRunSearchQuery_ConfiguredTimeoutFires(t *testing.T) {
-	if testPool == nil {
-		t.Skip("requires DB")
-	}
-	configureSearchTimeoutForTest(t, "1")
-	err := runSearchQuery(t.Context(), testPool, "SELECT pg_sleep(2)", nil, func(rows pgx.Rows) error {
-		for rows.Next() {
+	t.Run("rollback after timeout", func(t *testing.T) {
+		configureSearchTimeoutForTest(t, "1")
+		err := runSearchQuery(t.Context(), conn, "SELECT pg_sleep(2)", nil, func(rows pgx.Rows) error {
+			for rows.Next() {
+			}
+			return rows.Err()
+		})
+		if !isSearchStatementTimeout(err) {
+			t.Fatalf("expected configured statement timeout, got %v", err)
 		}
-		return rows.Err()
+		if after := sessionTimeout(t); after != before {
+			t.Fatalf("statement timeout leaked after rollback: before=%q after=%q", before, after)
+		}
 	})
-	if !isSearchStatementTimeout(err) {
-		t.Fatalf("expected configured statement timeout, got %v", err)
-	}
 }
 
 // TestRunSearchQuery_StatementTimeoutFires exercises the safety net end
