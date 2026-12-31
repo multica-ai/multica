@@ -111,12 +111,31 @@ describe("RailWorkspaces", () => {
     expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/issues");
   });
 
-  it("uses personal positions when the cached list arrives out of order", async () => {
-    state.workspaces = [{ ...ws(1), workspace_position: 2 }, { ...ws(2), workspace_position: 0 }, { ...ws(3), workspace_position: 1 }];
-    renderWithI18n(<RailWorkspaces />);
+  it.each(["tile", "row"] as const)("keeps unread counts on the same workspaces after reordering the %s menu", async (variant) => {
+    state.workspaces = [ws(1), ws(2), ws(3)];
+    state.summary = [
+      { workspace_id: "ws-3", count: 12 },
+      { workspace_id: "ws-1", count: 5 },
+      { workspace_id: "ws-2", count: 123 },
+    ];
+    const { client } = renderSwitcher(variant);
     const menu = await openMenu();
-    const items = within(menu).getAllByRole("menuitem").filter((el) => !el.textContent?.includes("Create workspace"));
-    expect(items.map((el) => el.textContent?.slice(1))).toEqual(["WS 2", "WS 3", "Active WS"]);
+    const rows = () => within(menu).getAllByRole("menuitem").filter((item) => item.getAttribute("href")?.endsWith("/issues"));
+    const paths = () => rows().map((item) => item.getAttribute("href"));
+    expect(paths()).toEqual(["/active/issues", "/ws2/issues", "/ws3/issues"]);
+
+    act(() => client.setQueryData(workspaceKeys.list(), [
+      { ...ws(1), workspace_position: 2 },
+      { ...ws(2), workspace_position: 0 },
+      { ...ws(3), workspace_position: 1 },
+    ]));
+    await waitFor(() => expect(paths()).toEqual(["/ws2/issues", "/ws3/issues", "/active/issues"]));
+    expect(within(rows()[0]!).getByLabelText("Inbox · Unread count 123")).toHaveProperty("data.valueAsString", "99+");
+    expect(within(rows()[1]!).getByLabelText("Inbox · Unread count 12")).toBeInTheDocument();
+    const current = rows()[2]!;
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(within(current).getByLabelText("Inbox · Unread count 5")).toBeInTheDocument();
+    expect(state.getInboxUnreadSummary).not.toHaveBeenCalled();
   });
 
   it("marks pinned workspaces and offers a pin control without navigating", async () => {

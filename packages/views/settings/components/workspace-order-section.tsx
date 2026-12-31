@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "@multica/core/appearance";
 import {
   DndContext,
   KeyboardSensor,
@@ -23,6 +24,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Pin, PinOff } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
+import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { Workspace } from "@multica/core/types";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useSetWorkspaceOrder, useSetWorkspacePinned } from "@multica/core/workspace/mutations";
@@ -34,6 +36,7 @@ import { SettingsCard, SettingsSection } from "./settings-layout";
 
 const EMPTY_WORKSPACES: Workspace[] = [];
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
+const ROW_TRANSITION = { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS };
 
 export function WorkspaceOrderSection() {
   const { t } = useT("settings");
@@ -139,9 +142,11 @@ function WorkspaceRow({ workspace, disabled, onPin }: {
 }) {
   const { t } = useT("settings");
   const { t: layoutT } = useT("layout");
+  const reduceMotion = useReducedMotion();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: workspace.id,
     disabled,
+    transition: reduceMotion ? null : ROW_TRANSITION,
   });
   const pinned = !!workspace.pinned_at;
 
