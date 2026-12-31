@@ -6,6 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enSettings from "../../locales/en/settings.json";
+import ruCommon from "../../locales/ru/common.json";
+import ruSettings from "../../locales/ru/settings.json";
 
 const mockProvisionMembers = vi.hoisted(() => vi.fn());
 
@@ -15,11 +17,14 @@ vi.mock("@multica/core/api", () => ({
 
 import { BulkMemberProvisionDialog } from "./bulk-member-provision-dialog";
 
-const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings } };
+const TEST_RESOURCES = {
+  en: { common: enCommon, settings: enSettings },
+  ru: { common: ruCommon, settings: ruSettings },
+};
 
-function renderDialog(onCompleted = vi.fn()) {
+function renderDialog(onCompleted = vi.fn(), locale: "en" | "ru" = "en") {
   return render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale={locale} resources={TEST_RESOURCES}>
       <BulkMemberProvisionDialog
         workspaceId="workspace-1"
         open
@@ -87,6 +92,20 @@ describe("BulkMemberProvisionDialog", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /provision members/i }));
     expect(await screen.findByText("1 member provisioned")).toBeInTheDocument();
+  });
+
+  it("does not describe an already-member result as a new addition in Russian", async () => {
+    const onCompleted = vi.fn();
+    mockProvisionMembers.mockResolvedValue({
+      summary: { total: 1, created: 0, added: 0, already_member: 1, duplicate: 0, invalid: 0, failed: 0 },
+      results: [{ email: "seed@example.test", role: "member", status: "already_member" }],
+    });
+    renderDialog(onCompleted, "ru");
+    await userEvent.type(screen.getByRole("textbox"), "seed@example.test");
+    await userEvent.click(screen.getByRole("button", { name: ruSettings.members.provision.submit }));
+    expect(await screen.findByText("Успешно обработано: 1")).toBeInTheDocument();
+    expect(screen.getByText("Добавлено: 0")).toBeInTheDocument();
+    expect(onCompleted).toHaveBeenCalledTimes(1);
   });
 
   it("locks the draft while a request is pending", async () => {
