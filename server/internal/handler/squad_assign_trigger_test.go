@@ -69,3 +69,36 @@ func TestCreateIssueAssignedToSquadEnqueuesLeader(t *testing.T) {
 		t.Fatalf("expected squad-leader task to be enqueued after squad-assigned create, got 0")
 	}
 }
+
+// TestSquadAssignmentQueuesWhileLeaderRuntimeIsOffline: assigning an issue to a
+// squad whose leader's machine is offline queues the leader's run, as assigning
+// it to the agent directly or mentioning the squad does. The run waits for the
+// machine; dropping it left the issue assigned with nothing to start it.
+func TestSquadAssignmentQueuesWhileLeaderRuntimeIsOffline(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "Offline squad runtime", testutil.Cols{"status": "offline"})
+	leaderID := dbfx.Agent(t, "Offline Squad Leader", runtimeID)
+	squadID := dbfx.Squad(t, "Offline Leader Squad", leaderID)
+
+	wantQueued := func(t *testing.T, issue IssueResponse) {
+		t.Helper()
+		wantRunOutcome(t, issue.RunOutcome, "squad", squadID, DispatchQueued, ReasonQueued)
+		if got := taskCountFor(t, issue.ID, leaderID); got != 1 {
+			t.Fatalf("leader tasks = %d, want 1 waiting for the runtime", got)
+		}
+	}
+
+	t.Run("create", func(t *testing.T) {
+		wantQueued(t, blockerTestIssue(t, map[string]any{
+			"status": "todo", "assignee_type": "squad", "assignee_id": squadID,
+		}))
+	})
+
+	t.Run("assign", func(t *testing.T) {
+		issue := blockerTestIssue(t, map[string]any{"status": "todo"})
+		var updated IssueResponse
+		updateIssueForTest(t, issue.ID, map[string]any{
+			"assignee_type": "squad", "assignee_id": squadID,
+		}).Want(http.StatusOK).JSON(&updated)
+		wantQueued(t, updated)
+	})
+}

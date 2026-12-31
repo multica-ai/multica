@@ -29,7 +29,7 @@ vi.mock("@dnd-kit/core", async (original) => {
       dndCapture.onDragEnd = props.onDragEnd ?? null;
       return <actual.DndContext {...props} />;
     },
-    DragOverlay: () => null,
+    DragOverlay: () => <div data-testid="drag-overlay" />,
   };
 });
 
@@ -455,6 +455,13 @@ it("renders the shared panel title, defaults folders collapsed, and lights the o
   const other = screen.getByRole("link", { name: "Other" });
   expect(other.getAttribute("aria-current")).toBeNull();
   expect(other.closest('[data-mc="nav-item"]')?.getAttribute("data-active")).toBe("false");
+});
+
+// The panel's scroller sets `contain: layout`, which would position the fixed
+// drag preview against the panel instead of the viewport.
+it("renders the drag preview outside the panel", () => {
+  const { container } = renderTree();
+  expect(container.contains(screen.getByTestId("drag-overlay"))).toBe(false);
 });
 
 it("persists collapse state across unmount/remount (space switch)", () => {

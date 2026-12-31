@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // This file is the outbound DingTalk Open-API client: an access_token cache plus
@@ -79,26 +81,10 @@ func (c *Client) accessToken(ctx context.Context, appKey, appSecret string) (str
 	// outbound sends (ack + reply) sharing an expired token would otherwise each
 	// fire a redundant token request and race to overwrite the cache. DingTalk
 	// rate-limits token issuance, so the fan-in also avoids tripping that limit.
-	result := c.minting.DoChan(appKey, func() (any, error) {
-		// A mint that finished while we queued behind the flight already
-		// refreshed the cache; reuse it instead of fetching again.
-		if t, ok := c.cachedToken(appKey); ok {
-			return t, nil
-		}
-		mintCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenMintTimeout)
-		defer cancel()
-		token, expireIn, err := fetchAccessToken(mintCtx, c.httpClient, c.apiBase, appKey, appSecret)
-		if err != nil {
-			return "", err
-		}
-		ttl := time.Duration(expireIn) * time.Second
-		if ttl < tokenSafetyMargin*2 {
-			ttl = tokenSafetyMargin * 2
-		}
-		c.mu.Lock()
-		c.tokens[appKey] = cachedToken{value: token, expiresAt: c.now().Add(ttl - tokenSafetyMargin)}
-		c.mu.Unlock()
-		return token, nil
+	result := c.minting.DoChan(appKey, func() (token any, err error) {
+		defer channel.RecoverPanic(nil, "dingtalk: mint access token")
+		token, err = "", errPanicked
+		return c.mintToken(ctx, appKey, appSecret)
 	})
 	select {
 	case <-ctx.Done():
@@ -109,6 +95,34 @@ func (c *Client) accessToken(ctx context.Context, appKey, appSecret string) (str
 		}
 		return res.Val.(string), nil
 	}
+}
+
+// errPanicked is the error of a shared lookup that panicked instead of
+// returning.
+var errPanicked = errors.New("dingtalk: recovered a panic")
+
+// mintToken fetches and caches a token. It is the body of one minting flight,
+// so it outlives the caller that started it.
+func (c *Client) mintToken(ctx context.Context, appKey, appSecret string) (string, error) {
+	// A mint that finished while we queued behind the flight already
+	// refreshed the cache; reuse it instead of fetching again.
+	if t, ok := c.cachedToken(appKey); ok {
+		return t, nil
+	}
+	mintCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenMintTimeout)
+	defer cancel()
+	token, expireIn, err := fetchAccessToken(mintCtx, c.httpClient, c.apiBase, appKey, appSecret)
+	if err != nil {
+		return "", err
+	}
+	ttl := time.Duration(expireIn) * time.Second
+	if ttl < tokenSafetyMargin*2 {
+		ttl = tokenSafetyMargin * 2
+	}
+	c.mu.Lock()
+	c.tokens[appKey] = cachedToken{value: token, expiresAt: c.now().Add(ttl - tokenSafetyMargin)}
+	c.mu.Unlock()
+	return token, nil
 }
 
 // cachedToken returns the cached token for appKey if present and unexpired.

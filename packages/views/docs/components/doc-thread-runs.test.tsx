@@ -17,6 +17,9 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Writer" }),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "me" } }),
+}));
 
 afterEach(() => {
   cleanup();
@@ -65,4 +68,14 @@ it("shows a pending retry as stoppable", () => {
   mount(run("deferred"));
   expect(screen.getByText("Waiting to retry")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+});
+
+it("offers to verify a run held for the viewer", () => {
+  mount(run("deferred", { needsVerificationFrom: "me" }));
+  expect(screen.getByText("Waiting for two-step verification")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Verify" })).toBeTruthy();
+  cleanup();
+  mount(run("deferred", { needsVerificationFrom: "someone-else" }));
+  expect(screen.getByText("Waiting for Writer to verify")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
 });

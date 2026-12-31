@@ -112,7 +112,7 @@ func (s *IssueWakeupService) causeMayInvoke(ctx context.Context, q *db.Queries, 
 			return false, err
 		}
 		if err == nil {
-			attr := s.Tasks.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
+			attr := attributionForIssueTaskWithQueries(ctx, q, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
 			originator = util.UUIDToString(attr.UserID)
 			linkers, err := q.ListIssuePullRequestLinkers(ctx, issue.ID)
 			if err != nil {
@@ -142,7 +142,7 @@ func (s *IssueWakeupService) causeMayInvoke(ctx context.Context, q *db.Queries, 
 // closed to them; no run could start there anyway.
 func (s *IssueWakeupService) wakeResponsible(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (pgtype.UUID, error) {
 	person := agent.OwnerID
-	runAs, err := s.childDoneRunAs(ctx, issue, agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil && !errors.Is(err, ErrAttributionFailClosed) {
 		return pgtype.UUID{}, err
 	}
@@ -155,7 +155,7 @@ func (s *IssueWakeupService) wakeResponsible(ctx context.Context, q *db.Queries,
 			person = behind
 		}
 	}
-	if err = s.Tasks.guardRunProjectAccess(ctx, issue, agent, person, person); err != nil {
+	if err = guardRunProjectsAccess(ctx, q, issue.WorkspaceID, agent, person, person, issue.ProjectID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return pgtype.UUID{}, nil
 		}

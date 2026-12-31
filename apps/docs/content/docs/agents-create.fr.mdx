@@ -124,7 +124,7 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 | **MCP** | Configure les serveurs MCP des outils de codage IA qui les prennent en charge : ajoutez-en un propre à cet agent, ou choisissez parmi les serveurs MCP partagés de l'espace de travail. |
 | **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom (en auto-hébergement uniquement) ou Telegram. |
 
-Le daemon qui héberge le runtime a aussi un plafond global de parallélisme (20 par défaut) ; le parallélisme effectif est le plus petit des deux.
+Le runtime peut aussi définir son propre plafond de parallélisme pour tous les agents qui y sont rattachés (aucune limite par défaut), et le daemon qui l'héberge a un plafond global (20 par défaut) ; le parallélisme effectif reste borné par toutes les limites actives.
 
 Modifier la configuration ne change pas les exécutions déjà en cours. Les exécutions suivantes utilisent la configuration de l'agent enregistrée au moment où le runtime les récupère.
 
@@ -146,6 +146,8 @@ Pour modifier plusieurs agents à la fois, par exemple pour renouveler une clé 
 
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.
 
+Les arguments réservés par l'adaptateur du runtime sont refusés lors de la création d'un agent, de la modification de ses arguments personnalisés ou d'un changement de runtime. L'erreur indique l'argument en conflit. Par exemple, Multica lance Claude Code avec `--permission-mode bypassPermissions` ; définir `--permission-mode dontAsk` dans les arguments personnalisés est refusé. Si les arguments enregistrés sont en conflit avec le runtime cible, videz-les avec `[]` pour permettre le changement.
+
 <Callout type="warning">
 Ne placez pas d'identifiants ni d'autres secrets dans les arguments personnalisés. Ils restent dans l'argv du processus enfant et peuvent être visibles par d'autres processus locaux via `ps` ou `/proc` ; utilisez plutôt les variables d'environnement (`custom_env`). Les journaux du daemon masquent les valeurs des arguments, les réponses d'API masquent en `****` les valeurs ressemblant à des identifiants dans `custom_args` (`custom_args_redacted: true`) pour les appelants qui ne peuvent pas consulter la configuration MCP de l'agent, et les `fixed_args` des profils de runtime personnalisés rejettent d'emblée ces valeurs — mais rien de tout cela ne protège la liste des processus du système d'exploitation.
 </Callout>
@@ -160,7 +162,7 @@ L'onglet **MCP** d'un agent répartit les serveurs MCP qu'il peut utiliser en tr
 | **Depuis la bibliothèque de l'espace de travail** | Serveurs partagés de l'espace de travail assignés à cet agent ; voir la section suivante. |
 | **Hérité du runtime** | La configuration utilisateur de l'outil de codage IA sur la machine du runtime, en lecture seule. Elle n'est lisible que lorsqu'un runtime local est en ligne. |
 
-En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution échoue avant de démarrer ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
+En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur assigné depuis l'espace de travail, et les deux l'emportent sur un serveur du runtime du même nom. L'entrée écartée porte la mention **Remplacé** ou **Remplacé par Multica**. Antigravity fait exception : son propre serveur l'emporte sur un serveur Multica du même nom, si bien que le serveur du runtime porte la mention **Conflit de nom** et que l'exécution l'utilise ; voir [Configuration MCP locale](/daemon-runtimes#local-mcp).
 
 ### Serveurs MCP partagés de l'espace de travail
 

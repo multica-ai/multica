@@ -16,12 +16,14 @@ import (
 )
 
 type fakeTelegramBindingMinter struct {
-	calls int
-	raw   string
+	calls       int
+	raw         string
+	displayName string
 }
 
-func (f *fakeTelegramBindingMinter) Mint(context.Context, pgtype.UUID, pgtype.UUID, string) (BindingToken, error) {
+func (f *fakeTelegramBindingMinter) Mint(_ context.Context, _, _ pgtype.UUID, _, displayName string) (BindingToken, error) {
 	f.calls++
+	f.displayName = displayName
 	return BindingToken{Raw: f.raw}, nil
 }
 
@@ -93,11 +95,15 @@ func TestReplyNeedsBindingInPrivateChatMintsQuotedLink(t *testing.T) {
 	msg := channel.InboundMessage{
 		MessageID: "42:7",
 		Source:    channel.Source{ChatID: "42", ChatType: channel.ChatTypeP2P, SenderID: "telegram-user"},
+		Raw:       json.RawMessage(`{"sender_name":"Ada L"}`),
 	}
 	r.Reply(context.Background(), inst, msg, engine.Result{Outcome: engine.OutcomeNeedsBinding})
 
 	if minter.calls != 1 || !strings.Contains(got.Text, "https://multica.example/telegram/bind?token=one-time-token") {
 		t.Fatalf("binding prompt = %+v; mint calls = %d", got, minter.calls)
+	}
+	if minter.displayName != "Ada L" {
+		t.Fatalf("link minted for %q, want the sender's name", minter.displayName)
 	}
 	if got.ReplyParameters == nil || got.ReplyParameters.MessageID != 7 || !got.ReplyParameters.AllowSendingWithoutReply {
 		t.Fatalf("binding prompt lost reply context: %+v", got)
@@ -186,6 +192,7 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		{Outcome: engine.OutcomeChatStarted},
 		{Outcome: engine.OutcomeIssueUsage},
 		{Outcome: engine.OutcomeAgentWaiting},
+		{Outcome: engine.OutcomeNeedsVerification, VerifyURL: "https://app.example/dev/chat?session=1"},
 		{Outcome: engine.OutcomeIngested, IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title", IssueDuplicate: true},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonNonWorkspaceMember},
 		{Outcome: engine.OutcomeDropped, DropReason: engine.DropReasonRevokedInstallation},
@@ -193,7 +200,9 @@ func TestReplyCoversCommandAndIssueOutcomes(t *testing.T) {
 		r.Reply(context.Background(), inst, msg, res)
 	}
 
-	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, msgAgentWaiting, issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgIssueNotMember, msgIssueDisabled}
+	want := []string{msgFreshPending, strings.ReplaceAll(engine.HelpTextEnglish, "`", ""), msgChatStarted, msgIssueUsage, msgAgentWaiting,
+		"🔒 This needs your two-step verification before it can run. Verify in Multica:\nhttps://app.example/dev/chat?session=1",
+		issueDuplicateText(engine.Result{IssueID: issueID, IssueIdentifier: "MUL-7", IssueTitle: "Title"}), msgIssueNotMember, msgIssueDisabled}
 	if len(got) != len(want) {
 		t.Fatalf("got %d replies, want %d: %+v", len(got), len(want), got)
 	}

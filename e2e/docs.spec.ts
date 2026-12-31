@@ -9,6 +9,7 @@ import { test, expect, type FileChooser, type Page, type WebSocketRoute } from "
 // Tests read the mode from `data-doc-mode`. The few that exist in one mode only
 // skip in the other and say why; run both setups to cover everything.
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 type DocMode = "live" | "solo";
 
@@ -32,10 +33,7 @@ test.beforeEach(async ({ page }) => {
   const ws = await api.ensureWorkspace("Product team", `docs-${suffix}`);
   slug = ws.slug;
   await api.markUserOnboarded();
-  await page.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, api.getToken());
+  await signIn(page, api.getToken());
   await page.setViewportSize({ width: 1440, height: 1000 });
 });
 test.afterEach(async () => {
@@ -728,10 +726,7 @@ test("a live reader follows a second member's edits and can resume editing", asy
   await colleague.markUserOnboarded();
   const context = await browser.newContext();
   try {
-    await context.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, colleague.getToken());
+    await signIn(context, colleague.getToken());
     const peer = await context.newPage();
     await peer.goto(page.url());
     expect(await docMode(peer)).toBe("live");
@@ -787,10 +782,7 @@ test("mention a personal doc in an issue without showing its title to teammates"
   await api.addMemberByEmail(email);
   await teammate.markUserOnboarded();
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
-  await context.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, teammate.getToken());
+  await signIn(context, teammate.getToken());
   const other = await context.newPage();
   await other.goto(`/${slug}/issues/${issue.identifier}`);
   const hidden = other.locator(`a[href$="/docs/${doc.id}"]`);

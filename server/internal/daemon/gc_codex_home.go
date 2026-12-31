@@ -70,6 +70,9 @@ func (d *Daemon) cleanLocalCodexHome(taskDir string, stats *gcStats) {
 		return
 	}
 	size := dirSize(home)
+	if !d.stillOwnsTaskDir(taskDir) {
+		return
+	}
 	if err := os.RemoveAll(home); err != nil {
 		d.logger.Warn("gc: remove local Codex home failed", "dir", taskDir, "error", err)
 		return

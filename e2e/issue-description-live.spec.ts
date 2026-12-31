@@ -3,6 +3,7 @@ import { test, expect, type Browser, type Page, type WebSocketRoute } from "@pla
 // run `make up` with FF_ISSUE_DESCRIPTION_LIVE=true. Without them the issue
 // page keeps its solo editor and this spec skips.
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 let alice: TestApiClient;
 let bob: TestApiClient;
@@ -30,10 +31,7 @@ async function openLive(browser: Browser, token: string, issueId: string) {
   page.on("pageerror", (error) => {
     throw error;
   });
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, token);
   const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issueId}/collab-ticket`));
   await page.goto(`/${slug}/issues/${issueId}`);
   const live = ((await (await ticket).json()) as { enabled?: boolean }).enabled === true;
@@ -114,10 +112,7 @@ test("typing before the live session is ready keeps the solo editor until it los
   const issue = await alice.createIssue("Launch plan", { description: "Draft notes." });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, alice.getToken()!);
+  await signIn(page, alice.getToken()!);
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route(`**/api/issues/${issue.id}/collab-ticket`, async (route) => {
@@ -160,10 +155,7 @@ test("text typed without a connection survives closing the page and goes live ag
     socket.connectToServer();
     sockets.add(socket);
   });
-  await context.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, alice.getToken()!);
+  await signIn(context, alice.getToken()!);
   const page = await context.newPage();
   const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issue.id}/collab-ticket`));
   await page.goto(`/${slug}/issues/${issue.id}`);

@@ -87,7 +87,7 @@ func deleteSystemAgents(ctx context.Context, qtx *db.Queries, agentIDs []pgtype.
 
 // deleteRuntimeSystemAgents deletes the system agents bound to a runtime that
 // is being torn down. The caller has already locked their chat sessions
-// (LockChatSessionsBySystemRuntimeAgents): sessions before agents is the order
+// (LockRuntimeTeardowns, or the retirement/GC gate): sessions before agents is the order
 // Builder sends and runtime switches use.
 func deleteRuntimeSystemAgents(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID, out *ChatSessionDeletion) error {
 	agentIDs, err := qtx.LockSystemAgentsByRuntime(ctx, runtimeID)

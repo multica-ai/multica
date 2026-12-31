@@ -76,9 +76,19 @@ describe("InboxMoreMenu", () => {
     expect(onToggleRead).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves just this issue on an issue that is someone else's", async () => {
+  it("leaves just this issue on an issue that is someone else's, separated from read-state toggling", async () => {
     const { onConfirm } = setup();
-    fireEvent.click(await directItem());
+    const unsubItem = await directItem();
+    const unreadItem = screen.getByRole("menuitem", { name: /^Mark as unread/ });
+    const separators = screen.getAllByRole("separator");
+    expect(
+      separators.some(
+        (sep) =>
+          Boolean(unreadItem.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(sep.compareDocumentPosition(unsubItem) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
+    fireEvent.click(unsubItem);
     expect(onConfirm).toHaveBeenCalledWith("issue");
   });
 

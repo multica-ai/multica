@@ -120,7 +120,6 @@ func TestProjectChatActivity(t *testing.T) {
 func TestProjectChatSelfHandled(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	ctx := t.Context()
-	f.svc.Tasks.FeatureFlags = projectWorkbenchFlags(f.fx.WorkspaceID)
 	project := f.fx.Project(t, "Project")
 	f.fx.Exec(t, "update project set lead_agent_id=$1,chat_session_id=$2 where id=$3", f.source.AgentID, f.session, project)
 	f.fx.Exec(t, "update chat_session set is_project_main=true,project_id=$2,last_read_at=now() where id=$1", f.session, project)

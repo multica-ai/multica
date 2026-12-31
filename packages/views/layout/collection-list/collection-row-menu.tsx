@@ -90,7 +90,7 @@ export function CollectionRowMenu({
         align={point ? "start" : "end"}
         anchor={anchor}
         finalFocus={finalFocus}
-        className={cn("w-48", contentClassName)}
+        className={cn("w-auto min-w-48", contentClassName)}
       >
         {children}
       </DropdownMenuContent>

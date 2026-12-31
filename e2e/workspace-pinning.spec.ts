@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test("workspace unread stays visible before pinning and after unpinning", async ({ page }, testInfo) => {
   const viewer = new TestApiClient();
@@ -25,10 +26,7 @@ test("workspace unread stays visible before pinning and after unpinning", async 
     } finally {
       await db.end();
     }
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, viewer.getToken());
+    await signIn(page, viewer.getToken());
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.goto(`/${home.slug}/issues`, { waitUntil: "domcontentloaded" });
     const trigger = page.getByRole("button", { name: "Switch workspace" });

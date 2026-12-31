@@ -173,6 +173,28 @@ RETURNING *;
 SELECT deleted_at FROM "user"
 WHERE id = $1;
 
+-- name: GetUserAccountState :one
+-- What the auth check needs: both are NULL while the account is live.
+SELECT deleted_at, suspended_at FROM "user"
+WHERE id = $1;
+
+-- name: SuspendUser :one
+-- Suspending an account that is already suspended keeps the first record.
+UPDATE "user" SET
+    suspended_at = COALESCE(suspended_at, now()),
+    suspended_by = CASE WHEN suspended_at IS NULL THEN sqlc.arg(actor)::text ELSE suspended_by END,
+    suspended_reason = CASE WHEN suspended_at IS NULL THEN sqlc.arg(reason)::text ELSE suspended_reason END
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- name: UnsuspendUser :one
+UPDATE "user" SET
+    suspended_at = NULL,
+    suspended_by = NULL,
+    suspended_reason = NULL
+WHERE id = $1
+RETURNING *;
+
 -- name: LockUserForDeletion :one
 -- Serializes concurrent deletion requests for one account.
 SELECT * FROM "user"
