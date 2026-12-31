@@ -228,13 +228,15 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 	// person's membership TODAY. Re-checking here means revoking someone's
 	// access takes effect on a token already in flight.
 	if memberUserID.Valid {
-		// Plugin bearer tokens skip the API auth middleware, so the
-		// ACCESS_ALLOWED_EMAILS gate it applies is repeated here.
-		if err := auth.CheckUserAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
+		// Plugin bearer tokens skip the API auth middleware, so the account
+		// state and ACCESS_ALLOWED_EMAILS gates it applies are repeated here.
+		if err := auth.CheckAccountAccess(r.Context(), uuidToString(memberUserID), ""); err != nil {
 			if errors.Is(err, auth.ErrAccessNotAllowed) {
 				publicapiv1.WriteProblem(w, r, http.StatusForbidden, auth.AccessNotAllowedCode, auth.AccessNotAllowedError)
+			} else if errors.Is(err, auth.ErrAccountSuspended) || errors.Is(err, auth.ErrAccountDeleted) {
+				publicapiv1.WriteProblem(w, r, http.StatusForbidden, "actor_account_disabled", "the account this callback acts for can no longer be used")
 			} else {
-				slog.Error("plugin callback: access allowlist check failed", "user_id", uuidToString(memberUserID), "error", err)
+				slog.Error("plugin callback: account access check failed", "user_id", uuidToString(memberUserID), "error", err)
 				publicapiv1.WriteProblem(w, r, http.StatusServiceUnavailable, "access_check_failed", "failed to verify account access")
 			}
 			return service.PluginActionCaller{}, pluginActor{}, false

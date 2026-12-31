@@ -74,7 +74,7 @@ export function IssueActionsDropdown({
       <DropdownMenuContent
         align={atPoint ? "start" : align}
         anchor={rowMenu?.anchor}
-        className="w-auto min-w-56 max-w-80"
+        className="w-auto min-w-56 max-w-[min(26rem,calc(100vw-1rem))]"
       >
         {leadingItems}
         <IssueActionsMenuItems

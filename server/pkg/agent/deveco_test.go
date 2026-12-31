@@ -8,6 +8,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +207,49 @@ func TestDevecoProcessEventsHappyPath(t *testing.T) {
 	if len(msgs) != 4 {
 		t.Fatalf("expected 4 messages, got %d: %+v", len(msgs), msgs)
 	}
+}
+
+func TestDevecoProcessEventsReportsSessionIDMidRun(t *testing.T) {
+	t.Parallel()
+	backend := &devecoBackend{cfg: Config{Logger: slog.Default()}}
+
+	t.Run("step_start reports session ID while stream is open", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		ch := make(chan Message, 8)
+		done := make(chan devecoEventResult, 1)
+		go func() { done <- backend.processEvents(pr, ch) }()
+
+		if _, err := io.WriteString(pw, `{"type":"step_start","timestamp":1,"sessionID":"ses_live","part":{"type":"step-start"}}`+"\n"); err != nil {
+			t.Fatalf("write step_start: %v", err)
+		}
+		select {
+		case msg := <-ch:
+			if msg.Type != MessageStatus || msg.Status != "running" || msg.SessionID != "ses_live" {
+				t.Fatalf("status message = %+v, want MessageStatus(running, ses_live)", msg)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for mid-run MessageStatus")
+		}
+		_ = pw.Close()
+		if res := <-done; res.sessionID != "ses_live" {
+			t.Fatalf("result sessionID = %q, want ses_live", res.sessionID)
+		}
+	})
+
+	t.Run("error event does not emit status with session ID", func(t *testing.T) {
+		ch := make(chan Message, 8)
+		res := backend.processEvents(strings.NewReader(`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"UnknownError","data":{"message":"Model not found"}}}`+"\n"), ch)
+		close(ch)
+		if res.status != "failed" {
+			t.Fatalf("status = %q, want failed", res.status)
+		}
+		for msg := range ch {
+			if msg.Type == MessageStatus && msg.SessionID != "" {
+				t.Fatalf("error event unexpectedly emitted MessageStatus with SessionID %q", msg.SessionID)
+			}
+		}
+	})
 }
 
 func TestDevecoProcessEventsToolErrorEmitsResult(t *testing.T) {

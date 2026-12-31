@@ -316,9 +316,6 @@ describe("LoginPage", () => {
       authStateRef.state.verifyCode.mockReset();
       authStateRef.state.completeTwoFactor.mockReset();
       mockIssueCliToken.mockReset();
-      // input-otp leaves short selection-sync timers behind; let them fire
-      // while this test still owns the jsdom window.
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
   });
 
@@ -344,14 +341,11 @@ describe("LoginPage", () => {
       authStateRef.state.sendCode.mockResolvedValue(undefined);
     });
 
-    afterEach(async () => {
+    afterEach(() => {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
       authStateRef.state.sendCode.mockReset();
       authStateRef.state.verifyCode.mockReset();
       mockIssueCliToken.mockReset();
-      // input-otp leaves short selection-sync timers behind; let them fire
-      // while this test still owns the jsdom window.
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     });
 
     // Signs in through the form as `account`, the way a passkey or an email

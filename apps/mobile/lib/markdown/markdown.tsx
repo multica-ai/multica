@@ -38,11 +38,14 @@
  * default elsewhere.
  */
 import { useCallback, useMemo } from "react";
-import { Linking, View } from "react-native";
+import { Alert, Linking, View } from "react-native";
 import { router } from "expo-router";
 import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import type { Attachment } from "@multica/core/types";
 import { useWorkspaceStore } from "@/data/workspace-store";
+import { extractOwnApiAttachmentDownloadId } from "@/lib/attachment-url";
+import { useT } from "@/lib/i18n";
+import { openAttachmentUrl } from "@/lib/open-attachment";
 import { preprocessMobileMarkdown } from "./preprocess";
 import { useMarkdownStyle } from "./markdown-style";
 import { splitMarkdown } from "./split-markdown";
@@ -112,6 +115,7 @@ export function Markdown({
   compact = false,
 }: Props) {
   const wsSlug = useWorkspaceStore((s) => s.currentWorkspaceSlug);
+  const { t } = useT("editor");
   const baseStyle = useMarkdownStyle();
   const markdownStyle = useMemo(
     () =>
@@ -170,6 +174,12 @@ export function Markdown({
         }
         return;
       }
+      if (extractOwnApiAttachmentDownloadId(url)) {
+        void openAttachmentUrl(url, {
+          onError: () => Alert.alert(t("attachment.download_failed")),
+        });
+        return;
+      }
       // Everything else — http(s), mailto, tel, app-scheme deep links —
       // hand off to the system. Linking.openURL throws if no app handles
       // the URL; the catch keeps a stray tap from crashing the screen.
@@ -177,7 +187,7 @@ export function Markdown({
         // Silent: failing loudly is worse than a no-op tap.
       });
     },
-    [wsSlug],
+    [wsSlug, t],
   );
 
   if (segments.length === 0) return null;

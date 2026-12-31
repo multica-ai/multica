@@ -76,6 +76,17 @@ describe("selectIssueTasks", () => {
     expect(groups.queued.map((t) => t.id)).toEqual(["wait-1", "dispatch-1"]);
   });
 
+  it("counts a run waiting for verification as queued, but not a scheduled one", () => {
+    const groups = selectIssueTasks(
+      [
+        task({ id: "held", issue_id: "i-1", status: "deferred", needs_verification_from: "user-1" }),
+        task({ id: "scheduled", issue_id: "i-1", status: "deferred" }),
+      ],
+      "i-1",
+    );
+    expect(groups.queued.map((t) => t.id)).toEqual(["held"]);
+  });
+
   it("drops terminal statuses and tasks without an issue", () => {
     const groups = selectIssueTasks(snapshot, "i-1");
     expect(groups.running.map((t) => t.id)).not.toContain("done-1");

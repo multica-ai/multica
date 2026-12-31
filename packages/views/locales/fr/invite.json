@@ -40,6 +40,8 @@
   "join": {
     "no_code": "Aucun code d'invitation trouvé. Utilisez un lien de partage valide.",
     "invalid": "Ce lien d'invitation n'est pas valide ou a expiré.",
+    "dead_link_title": "Ce lien d'invitation ne fonctionne plus",
+    "dead_link_description": "Demandez un nouveau lien à la personne qui vous a invité.",
     "joined_title": "C'est fait !",
     "redirecting": "Redirection vers votre espace de travail...",
     "error_title": "Impossible d'ouvrir l'invitation",

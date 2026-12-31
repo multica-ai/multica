@@ -27,6 +27,8 @@ const (
 	TwoFactorPasskeyRemoved       TwoFactorEvent = "passkey_removed"
 	TwoFactorAuthenticatorAdded   TwoFactorEvent = "authenticator_added"
 	TwoFactorAuthenticatorRemoved TwoFactorEvent = "authenticator_removed"
+	// Runs on one of the account's machines no longer ask for a second step.
+	TwoFactorRunsDisabled TwoFactorEvent = "runs_disabled"
 )
 
 // TwoFactorCodeEmail is the input of SendTwoFactorSetupCode.
@@ -163,6 +165,11 @@ var twoFactorEmailEn = twoFactorEmailCopy{
 			title:   "The authenticator app was removed",
 			body:    "Codes from the authenticator app for %s no longer work.",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "Two-step verification for runs was turned off on a machine",
+			title:   "Two-step verification for runs was turned off",
+			body:    "Agents can now run on one of the machines of %s without two-step verification.",
+		},
 	},
 	codesLeft:      "You have %d recovery codes left.",
 	codesLeftOne:   "You have 1 recovery code left. Generate a new set in Settings.",
@@ -226,6 +233,11 @@ var twoFactorEmailZhHans = twoFactorEmailCopy{
 			title:   "已移除身份验证器应用",
 			body:    "%s 的身份验证器应用验证码已失效。",
 		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台机器已关闭运行前的两步验证",
+			title:   "运行前的两步验证已关闭",
+			body:    "Agent 现在可以在 %s 的一台机器上直接运行，不再需要两步验证。",
+		},
 	},
 	codesLeft:      "你还剩 %d 个恢复码。",
 	codesLeftNone:  "你的恢复码已用完，请在设置中重新生成。",
@@ -287,6 +299,11 @@ var twoFactorEmailZhHant = twoFactorEmailCopy{
 			subject: "你的 Multica 帳號移除了驗證器應用",
 			title:   "已移除驗證器應用",
 			body:    "%s 的驗證器應用驗證碼已失效。",
+		},
+		TwoFactorRunsDisabled: {
+			subject: "你的一台機器已關閉執行前的兩步驟驗證",
+			title:   "執行前的兩步驟驗證已關閉",
+			body:    "Agent 現在可以在 %s 的一台機器上直接執行，不再需要兩步驟驗證。",
 		},
 	},
 	codesLeft:      "你還剩 %d 個復原碼。",

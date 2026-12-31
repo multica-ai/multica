@@ -17,7 +17,7 @@ dependency. `issue get` lists `blocked_by` references, each with
 would form a cycle is rejected.
 
 Blockers never change issue status; use the manual `blocked` status for missing
-information or external conditions. Explicit mentions and replies still run.
+information or external conditions. Comments, replies, and explicit mentions still run.
 
 To wake a run on this issue when another issue reaches a state, without holding
 its assignee, use a `--until-issue` wakeup (Issue wakeups in

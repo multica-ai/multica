@@ -49,6 +49,9 @@ deleted_members AS (
 deleted_lark_user_bindings AS (
     DELETE FROM lark_user_binding WHERE multica_user_id IN (SELECT id FROM doomed)
 ),
+deleted_browser_push AS (
+    DELETE FROM browser_push WHERE user_id IN (SELECT id FROM doomed)
+),
 deleted_notification_preferences AS (
     DELETE FROM notification_preference WHERE user_id IN (SELECT id FROM doomed)
 ),

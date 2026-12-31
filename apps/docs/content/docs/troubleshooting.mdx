@@ -186,6 +186,24 @@ For a single agent, add the proxy variables its tool needs under [Environment va
 These settings apply only to that agent's tool process, not to the daemon. If the daemon needs the proxy to reach the Multica server, or to fetch up-to-date model lists (it fetches them with its own environment), configure the daemon's launch environment separately. For a daemon that starts at login, see [Start at login](/daemon-runtimes#autostart).
 
 </Accordion>
+<Accordion title="CLI update fails with permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+If `multica update`, **Update** on the Runtimes page, or the daemon's auto-update fails with `create temp file: open /usr/local/bin/multica-update-…: permission denied`, your user cannot write to the directory the CLI is in. An update replaces the CLI in its own directory, as the user running it. Earlier versions of the install script used `sudo` to put the CLI in `/usr/local/bin`.
+
+**If only you use this CLI**, move it to your home directory. Wait for running tasks to finish, then run:
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Add the `export` line to `~/.bashrc` or `~/.zshrc` so new terminals can find the CLI. The restart also updates the path used by [start at login](/daemon-runtimes#autostart). If you use named profiles, run `multica daemon restart --profile <name>` for each one.
+
+**If several accounts share this CLI**, leave it where it is and have an administrator run the [install script](/cli) again. It upgrades the CLI in place with `sudo`. To stop the failing auto-updates, each account can run `multica config set disable_auto_update true` and then `multica daemon restart`.
+
+</Accordion>
 <Accordion title="Runs hang on macOS after a CLI upgrade" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 After the Homebrew `multica` CLI is upgraded, by `brew upgrade`, `multica update`, **Update** on the Runtimes page, or the daemon's auto-update, a run that reads `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive, or another protected folder can stop making progress: the agent's process uses no CPU, and the run neither finishes nor fails.
@@ -254,6 +272,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 ```
 
 For a complete reverse-proxy example, see the [self-host quickstart](/self-host-quickstart#remote-access).
+
+</Accordion>
+<Accordion title="Multica does not load inside another site's page" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+If a portal embeds Multica in an `<iframe>` and the browser shows "refused to connect", this is expected: Multica's pages send `X-Frame-Options: SAMEORIGIN`, so only pages on the same origin can embed them. Open Multica directly in its own tab instead.
+
+For self-hosted instances, see [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
 
 </Accordion>
 <Accordion title="Verification code and invitation emails not delivered" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">

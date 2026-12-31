@@ -33,10 +33,17 @@ func (d *Daemon) EnableManualRestart(preflight func(context.Context, string) err
 	d.bootID = strings.ReplaceAll(uuid.NewString(), "-", "")
 	d.restartPreflight = preflight
 	d.client.restartInstance = d.restartInstance
-	if previous != nil && previous.Server == d.cfg.ServerBaseURL && !previous.At.After(time.Now()) && time.Since(previous.At) < 5*time.Minute &&
+	if previous != nil && sameServer(previous.Server, d.cfg.ServerBaseURL) && !previous.At.After(time.Now()) && time.Since(previous.At) < 5*time.Minute &&
 		previous.Request.InstanceID != d.bootID && validRestartID(previous.Receipt) {
 		d.previousRestart = previous
 	}
+}
+
+// sameServer compares normalized addresses: the process that handed over may be
+// an older CLI that still used the hosted cloud's website address.
+func sameServer(previous, current string) bool {
+	normalized, err := NormalizeServerBaseURL(previous)
+	return err == nil && normalized == current
 }
 
 func validRestartID(id string) bool {

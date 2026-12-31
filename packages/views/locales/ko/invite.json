@@ -40,6 +40,8 @@
   "join": {
     "no_code": "초대 코드를 찾을 수 없습니다. 유효한 공유 링크를 사용하세요.",
     "invalid": "유효하지 않거나 만료된 초대 링크입니다.",
+    "dead_link_title": "더 이상 사용할 수 없는 초대 링크입니다",
+    "dead_link_description": "초대한 사람에게 새 링크를 요청하세요.",
     "joined_title": "참가했습니다",
     "redirecting": "워크스페이스로 이동하는 중...",
     "error_title": "초대를 열 수 없습니다",

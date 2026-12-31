@@ -178,6 +178,10 @@ func (*bindTestTasks) EnqueuePreparedChannelChatTaskInTx(context.Context, pgx.Tx
 	return db.AgentTaskQueue{}, nil
 }
 func (*bindTestTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (*bindTestTasks) TaskAwaitsVerification(context.Context, pgtype.UUID) (bool, error) {
+	return false, nil
+}
+
 func (*bindTestTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
 	return false, nil
 }

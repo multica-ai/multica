@@ -47,7 +47,7 @@ const (
 // bindingMinter is the binding-token surface the replier needs.
 // *BindingTokenService satisfies it.
 type bindingMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, dingtalkUserID string) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, dingtalkUserID, displayName string) (BindingToken, error)
 }
 
 // OutboundReplier implements engine.OutboundReplier for DingTalk.
@@ -110,7 +110,8 @@ func NewOutboundReplier(cfg OutboundReplierConfig) *OutboundReplier {
 func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, res engine.Result) {
 	// These notices may refer to recovered pending input. The live callback can
 	// belong to another generation, so use only its stable conversation route.
-	if res.Outcome == engine.OutcomeAgentOffline || res.Outcome == engine.OutcomeAgentArchived {
+	switch res.Outcome {
+	case engine.OutcomeAgentOffline, engine.OutcomeAgentArchived, engine.OutcomeNeedsVerification:
 		msg = channel.InboundMessage{Source: msg.Source}
 		if msg.Source.ChatType == channel.ChatTypeGroup {
 			msg.Source.SenderID = ""
@@ -125,6 +126,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 	case engine.OutcomeAgentOffline:
 		if err := r.post(ctx, inst, msg, agentOfflineText); err != nil {
 			r.logger.WarnContext(ctx, "dingtalk replier: offline notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeNeedsVerification:
+		if err := r.post(ctx, inst, msg, engine.VerificationNoticeEnglish(res)); err != nil {
+			r.logger.WarnContext(ctx, "dingtalk replier: verification notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeAgentArchived:
@@ -193,7 +199,9 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	if r.appURL == "" {
 		return errors.New("app url not configured")
 	}
-	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender)
+	// An event without a readable name still gets its link.
+	raw, _ := decodeDingTalkRaw(msg)
+	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender, raw.SenderName)
 	if err != nil {
 		return fmt.Errorf("mint binding token: %w", err)
 	}

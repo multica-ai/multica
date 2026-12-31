@@ -9,6 +9,7 @@ import { api } from "@multica/core/api";
 import type { Agent, AgentActivityBucket, AgentTask } from "@multica/core/types";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { signInForTest } from "../../../test/session";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
 import {
@@ -106,6 +107,7 @@ function renderTab(performance = false, onViewAll = vi.fn()) {
 }
 
 beforeEach(() => {
+  signInForTest({ userId: "user-1" });
   snapshotRef.current = [];
   agentTasksRef.current = () => new Promise<unknown>(() => {});
   activityRef.current = [];

@@ -273,8 +273,10 @@ vi.mock("./inbox-list", () => ({
     onSelect,
     emptyLabel,
     emptyAction,
+    openQuestions,
   }: {
     items: InboxItem[];
+    openQuestions?: ReadonlyMap<string, number>;
     view: string;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
@@ -282,7 +284,7 @@ vi.mock("./inbox-list", () => ({
   }) => (
     <div data-testid="list" data-view={view}>
       {items.map((i) => (
-        <button key={i.id} data-testid="row" onClick={() => onSelect(i)}>
+        <button key={i.id} data-testid="row" data-open-questions={openQuestions?.get(i.id)} onClick={() => onSelect(i)}>
           {i.id}
         </button>
       ))}
@@ -2108,6 +2110,26 @@ describe("InboxPage", () => {
       listData.v1Prefs = undefined;
       listData.tasks = [];
     }
+  });
+
+  it("marks the reply with the question set aside, also when the filters leave the question out", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({ id: "reply", issue_id: "issue-a", type: "new_comment", read: false, created_at: "2026-12-28T05:30:00Z" }),
+      item({ id: "question", issue_id: "issue-a", type: "agent_question", severity: "action_required", read: true, created_at: "2026-12-28T05:10:00Z", settled_at: "2026-12-28T05:20:00Z" }),
+    ];
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    const shown = () => screen.getAllByTestId("row").map((row) => [row.textContent, row.dataset.openQuestions]);
+    expect(shown()).toEqual([["reply", "1"]]);
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(shown()).toEqual([["reply", "1"]]);
   });
 
   it("lists a mention in Needs me and a finished result below it while other agents run, and counts only the mention", () => {

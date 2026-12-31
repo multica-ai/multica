@@ -1,0 +1,34 @@
+diff --git a/dist/docx-preview.js b/dist/docx-preview.js
+index af4b45abcb14cff4899ce1560c134ee537f51fc3..c58f22758bee15c261fc60332cb8e2b401f1b5b6 100644
+--- a/dist/docx-preview.js
++++ b/dist/docx-preview.js
+@@ -2256,6 +2256,12 @@
+             var bottomFromText = globalXmlParser.lengthAttr(node, "bottomFromText");
+             var rightFromText = globalXmlParser.lengthAttr(node, "rightFromText");
+             var leftFromText = globalXmlParser.lengthAttr(node, "leftFromText");
++            // multica patch: keep where the table sits, so the preview can place it.
++            table.position = {
++                anchor: globalXmlParser.attr(node, "horzAnchor"),
++                align: globalXmlParser.attr(node, "tblpXSpec"),
++                offset: globalXmlParser.lengthAttr(node, "tblpX")
++            };
+             table.cssStyle["float"] = 'left';
+             table.cssStyle["margin-bottom"] = values.addSize(table.cssStyle["margin-bottom"], bottomFromText);
+             table.cssStyle["margin-left"] = values.addSize(table.cssStyle["margin-left"], leftFromText);
+diff --git a/dist/docx-preview.mjs b/dist/docx-preview.mjs
+index 35fb7e765964b9dea6bea818b5623aa6a879bc9b..03a003cf1ef0d28b72ab3b25b8a952a89f62495e 100644
+--- a/dist/docx-preview.mjs
++++ b/dist/docx-preview.mjs
+@@ -2252,6 +2252,12 @@ class DocumentParser {
+         var bottomFromText = globalXmlParser.lengthAttr(node, "bottomFromText");
+         var rightFromText = globalXmlParser.lengthAttr(node, "rightFromText");
+         var leftFromText = globalXmlParser.lengthAttr(node, "leftFromText");
++        // multica patch: keep where the table sits, so the preview can place it.
++        table.position = {
++            anchor: globalXmlParser.attr(node, "horzAnchor"),
++            align: globalXmlParser.attr(node, "tblpXSpec"),
++            offset: globalXmlParser.lengthAttr(node, "tblpX")
++        };
+         table.cssStyle["float"] = 'left';
+         table.cssStyle["margin-bottom"] = values.addSize(table.cssStyle["margin-bottom"], bottomFromText);
+         table.cssStyle["margin-left"] = values.addSize(table.cssStyle["margin-left"], leftFromText);

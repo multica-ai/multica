@@ -188,10 +188,14 @@ func (m *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 	valid := make([]bool, len(raw.Media))
 	failed := make([]*mediaFailure, len(raw.Media))
 	ingest := func(i int) {
+		defer channel.RecoverPanic(m.logger, "dingtalk: media download", "message_id", msg.MessageID, "index", i)
+		// Stands if ingest panics, so the sender hears about this resource and
+		// the others still go through.
+		failed[i] = &mediaFailure{resource: raw.Media[i], reason: mediaFailureDownload}
 		ref, failure, err := m.ingest(ctx, fetchCtx, creds, inst, chatMessageID, raw.Media[i], i)
+		failed[i] = failure
 		if err != nil {
 			m.logWarn(msg, err)
-			failed[i] = failure
 			return
 		}
 		refs[i], valid[i] = ref, true
@@ -531,6 +535,7 @@ func (m *mediaResolver) notify(inst engine.ResolvedInstallation, msg channel.Inb
 	m.notices.Add(1)
 	go func() {
 		defer m.notices.Done()
+		defer channel.RecoverPanic(m.logger, "dingtalk: media notice", "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), mediaNoticeTimeout)
 		defer cancel()
 		m.sendNotice(ctx, inst, msg, text)

@@ -607,7 +607,6 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
     getAttachmentMock.mockImplementationOnce(
       () => new Promise<Attachment>((resolve) => { resolveMeta = resolve; }),
     );
-    const onImageError = vi.fn();
     // A real id: only the stable `/api/attachments/<uuid>/download` shape is
     // recognised as the auth-gated endpoint.
     const id = "11111111-1111-4111-8111-111111111111";
@@ -622,7 +621,6 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
         source={{ kind: "full", attachment: att }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
 
@@ -637,7 +635,7 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
         "https://cdn.example.test/att-1.png?Signature=fresh",
       );
     });
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   });
 
   it("prefixes the configured API base for PDF previews when download_url is server-relative", async () => {
@@ -2055,19 +2053,17 @@ describe("AttachmentPreviewModal — expired cached image access", () => {
           resolveMetadata = resolve;
         }),
     );
-    const onImageError = vi.fn();
     render(
       <AttachmentPreviewModal
         source={{ kind: "full", attachment: att }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
     expect(getAttachmentMock).toHaveBeenCalledWith(att.id, { workspaceId: att.workspace_id });
     expect(document.querySelector('img[src*="Signature=expired"]')).toBeNull();
     expect(screen.getByText("Loading preview…")).toBeInTheDocument();
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
     await act(async () => {
       resolveMetadata({
         ...att,
@@ -2079,13 +2075,13 @@ describe("AttachmentPreviewModal — expired cached image access", () => {
         "https://cdn.example.test/design.png?Signature=fresh",
       ),
     );
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   });
 });
 
 describe("AttachmentPreviewModal — current image access failures", () => {
   it.each([403, 404])(
-    "shows a failure and reports the current image once after metadata returns %s",
+    "shows a failure after metadata returns %s",
     async (status) => {
       const att = makeAttachment({
         filename: "private.png",
@@ -2094,17 +2090,14 @@ describe("AttachmentPreviewModal — current image access failures", () => {
       getAttachmentMock.mockRejectedValueOnce(
         new ApiError("not available", status, "Denied"),
       );
-      const onImageError = vi.fn();
       render(
         <AttachmentPreviewModal
           source={{ kind: "full", attachment: att }}
           open
           onClose={() => {}}
-          onImageError={onImageError}
         />,
       );
-      await waitFor(() => expect(onImageError).toHaveBeenCalledTimes(1));
-      expect(screen.getByText("Couldn't load preview")).toBeInTheDocument();
+      expect(await screen.findByText("Couldn't load preview")).toBeInTheDocument();
       expect(document.querySelector("img")).toBeNull();
       expect(getAttachmentBlobMock).not.toHaveBeenCalled();
     },
@@ -2275,21 +2268,19 @@ it("keeps a bare CDN image from another workspace loadable without workspace met
   const cdnDomain = configStore.getState().cdnDomain;
   configStore.setState({ cdnDomain: "cdn.example.test" });
   const url = "https://cdn.example.test/workspaces/aaaaaaaa-2222-3333-4444-555555555555/11111111-2222-3333-4444-555555555555.png";
-  const onImageError = vi.fn();
   try {
     render(
       <AttachmentPreviewModal
         source={{ kind: "url", url, filename: "cross-workspace.png" }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
     expect((await screen.findByRole("img", { name: "cross-workspace.png" })).getAttribute("src")).toBe(url);
     expect(getAttachmentMock).not.toHaveBeenCalled();
     expect(getAttachmentForDownloadMock).not.toHaveBeenCalled();
     expect(getAttachmentBlobMock).not.toHaveBeenCalled();
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   } finally {
     configStore.setState({ cdnDomain });
   }

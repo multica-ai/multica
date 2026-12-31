@@ -200,7 +200,9 @@ func TestRefreshGateWithoutCloudIsOff(t *testing.T) {
 
 func TestStorageBytesGateIsAPeriodlessCeiling(t *testing.T) {
 	server := httptest.NewServer(policyHandler(func(p *wirePolicy) {
-		p.Gates[string(GateStorageBytes)] = membersGate(ActionEnforce, 1_000_000_000)
+		gate := membersGate(ActionEnforce, 1_000_000_000)
+		gate.Notifications = &wireNotificationPolicy{OnRejection: NotificationFirstRejectionPerLimit}
+		p.Gates[string(GateStorageBytes)] = gate
 	}))
 	defer server.Close()
 	client := newTestClient(t, server.URL, nil)
@@ -209,6 +211,9 @@ func TestStorageBytesGateIsAPeriodlessCeiling(t *testing.T) {
 	if decision.Gate.Action != ActionEnforce || decision.Gate.Limit == nil ||
 		*decision.Gate.Limit != 1_000_000_000 || decision.Gate.PeriodStart != nil {
 		t.Fatalf("decision = %+v, want enforce 1e9 without a period", decision)
+	}
+	if notices := decision.Gate.Notifications; notices == nil || notices.OnRejection != NotificationFirstRejectionPerLimit {
+		t.Fatalf("notifications = %+v, want one per limit", notices)
 	}
 }
 

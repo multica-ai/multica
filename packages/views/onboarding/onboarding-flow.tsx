@@ -19,7 +19,11 @@ import {
   type QuestionnaireAnswers,
 } from "@multica/core/onboarding";
 import { useWorkspaceList } from "@multica/core/workspace";
-import type { AgentRuntime, Workspace } from "@multica/core/types";
+import type {
+  AgentRuntime,
+  CreateIssueRequest,
+  Workspace,
+} from "@multica/core/types";
 import { StepWelcome } from "./steps/step-welcome";
 import { StepShell } from "./components/step-shell";
 import { StepAboutYou } from "./steps/step-about-you";
@@ -88,6 +92,42 @@ function mergeQuestionnaire(
     role_skipped: false,
     use_case_skipped: false,
   };
+}
+
+/**
+ * Create the member's install-runtime guide, or return the one an earlier
+ * attempt left behind (a reload, or a create whose response was lost).
+ *
+ * The guide's title is fixed per language and the server's duplicate guard
+ * ignores the assignee, so its 409 can also name another member's guide. That
+ * one is not theirs to open; they get their own (#11233).
+ */
+async function createOrReopenGuide(
+  guide: CreateIssueRequest,
+  workspaceSlug: string,
+): Promise<{ id: string; identifier: string }> {
+  try {
+    return await api.createIssue(guide, workspaceSlug);
+  } catch (err) {
+    const duplicate =
+      err instanceof ApiError && err.status === 409
+        ? parseWithFallback<DuplicateIssueErrorBody | null>(
+            err.body,
+            DuplicateIssueErrorBodySchema,
+            null,
+            { endpoint: "POST /api/issues (active_duplicate_issue)" },
+          )
+        : null;
+    if (!duplicate) throw err;
+    const { issue } = duplicate;
+    if (
+      issue.assignee_type === guide.assignee_type &&
+      issue.assignee_id === guide.assignee_id
+    ) {
+      return issue;
+    }
+    return api.createIssue({ ...guide, allow_duplicate: true }, workspaceSlug);
+  }
 }
 
 /**
@@ -306,7 +346,7 @@ export function OnboardingFlow({
           : null;
       if (!issueRef) {
         try {
-          const issue = await api.createIssue(
+          const issue = await createOrReopenGuide(
             {
               ...getInstallRuntimeIssue(i18n.language),
               status: "in_progress",
@@ -317,24 +357,9 @@ export function OnboardingFlow({
             workspace.slug,
           );
           issueRef = issueRouteRef(issue);
-        } catch (err) {
-          // A reload, or a create whose response was lost, leaves the guide
-          // from an earlier attempt in place; the duplicate guard then
-          // answers with that issue, which is the one to open.
-          const duplicate =
-            err instanceof ApiError && err.status === 409
-              ? parseWithFallback<DuplicateIssueErrorBody | null>(
-                  err.body,
-                  DuplicateIssueErrorBodySchema,
-                  null,
-                  { endpoint: "POST /api/issues (active_duplicate_issue)" },
-                )
-              : null;
-          if (!duplicate) {
-            toast.error(t(($) => $.errors.guide_failed));
-            return;
-          }
-          issueRef = issueRouteRef(duplicate.issue);
+        } catch {
+          toast.error(t(($) => $.errors.guide_failed));
+          return;
         }
         guideIssueRef.current = { workspaceId: workspace.id, issueRef };
       }

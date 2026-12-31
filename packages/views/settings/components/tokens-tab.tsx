@@ -36,7 +36,7 @@ import {
 } from "@multica/ui/components/ui/alert-dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
@@ -235,7 +235,7 @@ function TokenRow({
         transition: reduceMotion
           ? { duration: 0 }
           : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+        ...UI_CLIP_UNTIL_SETTLED,
       }}
       exit={
         reduceMotion
