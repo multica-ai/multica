@@ -183,8 +183,8 @@ func TestAcquireLocalDirectoryLockSkipsSquadLeaderTasks(t *testing.T) {
 	if leaderAssignment != nil {
 		t.Fatalf("leader assignment = %+v, want nil", leaderAssignment)
 	}
-	leaderRelease, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), leader, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	leaderRelease, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), leader, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("leader lock acquisition aborted")
 	}
 	if leaderRelease != nil {
@@ -208,8 +208,8 @@ func TestAcquireLocalDirectoryLockSkipsSquadLeaderTasks(t *testing.T) {
 	if qcAssignment != nil {
 		t.Fatalf("quick-create assignment = %+v, want nil", qcAssignment)
 	}
-	qcRelease, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), quickCreate, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	qcRelease, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), quickCreate, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("quick-create lock acquisition aborted")
 	}
 	if qcRelease != nil {
@@ -219,8 +219,8 @@ func TestAcquireLocalDirectoryLockSkipsSquadLeaderTasks(t *testing.T) {
 		t.Fatalf("holder after quick-create skip = %q, want empty", got)
 	}
 
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), worker, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), worker, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("worker lock acquisition aborted")
 	}
 	if release == nil {
@@ -231,8 +231,8 @@ func TestAcquireLocalDirectoryLockSkipsSquadLeaderTasks(t *testing.T) {
 		t.Fatalf("holder = %q, want %q", got, worker.ID)
 	}
 
-	leaderRelease, abort = d.acquireLocalDirectoryLockIfNeeded(context.Background(), leader, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	leaderRelease, phase = d.acquireLocalDirectoryLockIfNeeded(context.Background(), leader, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("leader lock acquisition aborted")
 	}
 	if leaderRelease != nil {
@@ -662,18 +662,18 @@ func TestAcquireLocalDirectoryLock_CancelDuringWait(t *testing.T) {
 
 	type result struct {
 		release func()
-		abort   bool
+		phase   string
 	}
 	done := make(chan result, 1)
 	go func() {
-		rel, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), task, slog.Default(), newTestTaskSlot(0))
-		done <- result{release: rel, abort: abort}
+		rel, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), task, slog.Default(), newTestTaskSlot(0))
+		done <- result{release: rel, phase: phase}
 	}()
 
 	select {
 	case got := <-done:
-		if !got.abort {
-			t.Fatal("expected abort=true after server-side cancel, got abort=false")
+		if got.phase != "cancelled" {
+			t.Fatalf("phase after server cancellation = %q, want cancelled", got.phase)
 		}
 		if got.release != nil {
 			t.Fatal("expected nil release on cancel, got a non-nil callback")
@@ -749,12 +749,12 @@ func TestAcquireLocalDirectoryLock_ParentCancellationReportsWaitFailure(t *testi
 	t.Cleanup(cancel)
 	type result struct {
 		release func()
-		abort   bool
+		phase   string
 	}
 	done := make(chan result, 1)
 	go func() {
-		rel, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
-		done <- result{release: rel, abort: abort}
+		rel, phase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
+		done <- result{release: rel, phase: phase}
 	}()
 
 	select {
@@ -769,8 +769,8 @@ func TestAcquireLocalDirectoryLock_ParentCancellationReportsWaitFailure(t *testi
 
 	select {
 	case got := <-done:
-		if !got.abort {
-			t.Fatal("expected abort=true after parent cancellation")
+		if got.phase != "cancelled" {
+			t.Fatalf("phase after parent cancellation = %q, want cancelled", got.phase)
 		}
 		if got.release != nil {
 			t.Fatal("expected nil release after parent cancellation")
@@ -784,6 +784,55 @@ func TestAcquireLocalDirectoryLock_ParentCancellationReportsWaitFailure(t *testi
 	}
 	if got := d.resourceWaitTasks.Load(); got != 0 {
 		t.Fatalf("resource wait count after cancellation = %d, want 0", got)
+	}
+}
+
+func TestHandleTask_LocalDirectoryPreflightFailure(t *testing.T) {
+	t.Parallel()
+
+	ref, err := json.Marshal(localDirectoryRef{DaemonID: "daemon", LocalPath: filepath.Join(t.TempDir(), "missing")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := Task{
+		ID:        "missing-dir",
+		RuntimeID: "rt",
+		ProjectResources: []ProjectResourceData{
+			{ID: "resource", ResourceType: localDirectoryResourceType, ResourceRef: ref},
+		},
+	}
+	var failures atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/tasks/"+task.ID+"/fail") {
+			t.Errorf("unexpected callback: %s", r.URL.Path)
+			return
+		}
+		failures.Add(1)
+	}))
+	defer srv.Close()
+
+	d := &Daemon{
+		cfg:            Config{DaemonID: "daemon"},
+		client:         NewClient(srv.URL),
+		logger:         slog.Default(),
+		localPathLocks: NewLocalPathLocker(),
+		runtimeIndex:   map[string]Runtime{"rt": {ID: "rt", Provider: "codex"}},
+	}
+	d.runner = taskRunnerFunc(func(context.Context, Task, string, int, *slog.Logger) (TaskResult, error) {
+		t.Fatal("runner started despite a missing local directory")
+		return TaskResult{}, nil
+	})
+	d.handleTask(t.Context(), task, newTestTaskSlot(0))
+
+	if got := failures.Load(); got != 1 {
+		t.Fatalf("fail callbacks = %d, want 1", got)
+	}
+	active, recent := d.snapshotTaskSummaries()
+	if len(active) != 0 || len(recent) != 1 || recent[0].TaskID != task.ID {
+		t.Fatalf("unexpected task summaries: active=%+v recent=%+v", active, recent)
+	}
+	if got := recent[0].Phase; got != "failed" {
+		t.Errorf("recent task phase = %q, want failed", got)
 	}
 }
 
@@ -833,9 +882,9 @@ func TestAcquireLocalDirectoryLock_EarlyFailureReportsWithCancelledParent(t *tes
 
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			release, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
-			if !abort {
-				t.Fatal("expected local_directory failure to abort task")
+			release, phase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
+			if phase != "failed" {
+				t.Fatalf("phase after local directory failure = %q, want failed", phase)
 			}
 			if release != nil {
 				t.Fatal("expected nil release on local_directory failure")
@@ -915,13 +964,13 @@ func TestAcquireLocalDirectoryLock_ReportsDirectoryMovedDuringWait(t *testing.T)
 		},
 	}
 
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
 	if release != nil {
 		release()
 		t.Error("waiter returned a usable lock for the moved directory")
 	}
-	if !abort {
-		t.Fatal("waiter continued after its linked directory moved")
+	if phase != "failed" {
+		t.Fatalf("phase after directory moved = %q, want failed", phase)
 	}
 	select {
 	case reason := <-failures:
@@ -1013,9 +1062,9 @@ func TestAcquireLocalDirectoryLock_ReportsDeletedDirectoryAsMissing(t *testing.T
 				},
 			}
 
-			release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), task, slog.Default(), newTestTaskSlot(0))
-			if !abort || release != nil {
-				t.Fatalf("acquire = (release != nil: %v, abort: %v), want the task aborted without a lock", release != nil, abort)
+			release, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), task, slog.Default(), newTestTaskSlot(0))
+			if phase != "failed" || release != nil {
+				t.Fatalf("acquire = (release != nil: %v, phase: %q), want a failed task without a lock", release != nil, phase)
 			}
 			got := <-reports
 			if got.FailureReason != tc.wantReason {
@@ -1072,13 +1121,13 @@ func TestAcquireLocalDirectoryLockSkipsWorktreeMode(t *testing.T) {
 	// Two tasks on the same path must both proceed without a release callback
 	// and without either becoming the lock holder.
 	for _, taskID := range []string{"task-a", "task-b"} {
-		release, abort := d.acquireLocalDirectoryLockIfNeeded(
+		release, phase := d.acquireLocalDirectoryLockIfNeeded(
 			context.Background(),
 			Task{ID: taskID, ProjectResources: resources},
 			slog.Default(),
 			newTestTaskSlot(0),
 		)
-		if abort {
+		if phase != "" {
 			t.Fatalf("%s: acquisition aborted", taskID)
 		}
 		if release != nil {
@@ -1174,14 +1223,14 @@ func TestAcquireLocalDirectoryLockRejectsUnknownExecutionMode(t *testing.T) {
 		localPathLocks: locker,
 		logger:         slog.Default(),
 	}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(
 		context.Background(),
 		Task{ID: "t1", ProjectResources: resources},
 		slog.Default(),
 		newTestTaskSlot(0),
 	)
-	if !abort {
-		t.Error("abort = false; the task was allowed to run with an unsupported mode")
+	if phase != "failed" {
+		t.Errorf("phase for unsupported execution mode = %q, want failed", phase)
 	}
 	if release != nil {
 		t.Error("an aborted task must not hold the path lock")
@@ -1295,8 +1344,8 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 
 	// The coding task takes the lock and keeps it for the rest of the test —
 	// this is the 20-minute build the chat turn used to queue behind.
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), worker, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), worker, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("worker lock acquisition aborted")
 	}
 	if release == nil {
@@ -1312,17 +1361,17 @@ func TestChatTaskSkipsPathMutexButKeepsAssignment(t *testing.T) {
 	// hanging until the package-wide test timeout.
 	type acquireResult struct {
 		release func()
-		abort   bool
+		phase   string
 	}
 	done := make(chan acquireResult, 1)
 	go func() {
-		chatRelease, chatAbort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), chat, slog.Default(), newTestTaskSlot(0))
-		done <- acquireResult{release: chatRelease, abort: chatAbort}
+		chatRelease, chatPhase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), chat, slog.Default(), newTestTaskSlot(0))
+		done <- acquireResult{release: chatRelease, phase: chatPhase}
 	}()
 
 	select {
 	case got := <-done:
-		if got.abort {
+		if got.phase != "" {
 			t.Fatal("chat lock acquisition aborted")
 		}
 		if got.release != nil {
@@ -1377,8 +1426,8 @@ func TestChatTaskOnWorktreeResourceKeepsAssignment(t *testing.T) {
 		localPathLocks: NewLocalPathLocker(),
 		logger:         slog.Default(),
 	}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), chat, slog.Default(), newTestTaskSlot(0))
-	if abort {
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), chat, slog.Default(), newTestTaskSlot(0))
+	if phase != "" {
 		t.Fatal("chat lock acquisition aborted")
 	}
 	if release != nil {
@@ -1426,9 +1475,9 @@ func TestIssueTasksStillSerialiseOnPathMutex(t *testing.T) {
 		logger:             slog.Default(),
 		cancelPollInterval: time.Hour, // never poll; the test drives cancellation itself
 	}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), first, slog.Default(), newTestTaskSlot(0))
-	if abort || release == nil {
-		t.Fatalf("first issue task failed to take the lock (abort=%v)", abort)
+	release, phase := d.acquireLocalDirectoryLockIfNeeded(context.Background(), first, slog.Default(), newTestTaskSlot(0))
+	if phase != "" || release == nil {
+		t.Fatalf("first issue task failed to take the lock (phase=%q)", phase)
 	}
 
 	// The second task must park rather than barge in. Cancelling the context is

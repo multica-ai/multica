@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -16,6 +16,7 @@ import {
   type DocDraft,
 } from "@multica/core/docs";
 import type { Doc } from "@multica/core/types";
+import { isUnanswered } from "../../common/use-save-on-leave";
 const fromDoc = (doc: Doc): DocDraft => ({
   title: doc.title,
   content: doc.content,
@@ -39,6 +40,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
   /** The limit and length the server gave for a save refused as too long. */
   const [tooLong, setTooLong] = useState<{ max: number; actual?: number } | null>(null);
   const saving = useRef(false);
+  /** The last save sent. Unless `status` is "saved", it is still unconfirmed. */
+  const sentRef = useRef<DocDraft["sent"]>(undefined);
   const alive = useRef(true);
   const ownerId = useRef(useAuthStore.getState().user?.id).current;
   const statusRef = useRef(status);
@@ -62,6 +65,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
     statusRef.current = next;
     if (alive.current) setStatus(next);
   };
+  const leaveRef = useRef(() => {});
+  const saveOnLeave = useCallback(() => leaveRef.current(), []);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -69,24 +74,64 @@ export function useDocDraft(doc: Doc, enabled = true) {
       // Child editor cleanup can still publish its final pending update.
       // StrictMode's effect replay remounts before this microtask runs.
       queueMicrotask(() => {
-        if (!alive.current && enabledRef.current && statusRef.current === "saved")
-          void saveRef.current();
+        if (!alive.current) saveOnLeave();
       });
     };
-  }, []);
-  useEffect(() => {
+  }, [saveOnLeave]);
+  /** Brings the draft in line with what the server has now. */
+  const settle = (doc: Doc) => {
     const current = useDocDraftStore.getState().draft.entries[key];
+    if (!current || saving.current) return;
+    // A save sent as the page closed reached the server, but its answer never
+    // reached the page: the draft is still here, against the old revision.
+    const onServer = (text: DocDraft["sent"]) =>
+      !!text &&
+      current.baseRevision < doc.revision &&
+      text.title.trim() === doc.title &&
+      text.content === doc.content;
+    const landed = onServer(current);
+    // Same, with an edit typed after that save, which now goes on top of it.
+    const behind = !landed && onServer(current.sent);
+    const unchanged =
+      current.title === current.baseTitle && current.content === current.baseContent;
+    // No telling yet whether the server got that save: an undo has to outlive it.
+    const unconfirmed = !!current.sent && !landed && !behind;
+    if (unchanged && unconfirmed && current.baseRevision < doc.revision) {
+      // Someone else saved since, perhaps on top of it. No save would find out,
+      // as nothing looks changed.
+      updateStatus("conflict");
+      return;
+    }
+    // After a failure, an edit undone by hand leaves nothing to save either.
     if (
-      current &&
-      !saving.current &&
-      current.title === current.baseTitle &&
-      current.content === current.baseContent
-    ) {
+      statusRef.current === "error"
+        ? landed || behind || unchanged
+        : (landed || behind) && statusRef.current === "conflict"
+    )
+      updateStatus("saved");
+    if (behind) {
+      const { title, content, backup } = current;
+      setDocDraft(key, { ...fromDoc(doc), title, content, backup });
+    } else if (landed || (unchanged && !unconfirmed)) {
       if (!current.backup) removeDocDraft(key);
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
     }
-  }, [doc, key]);
+  };
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  useEffect(() => settleRef.current(doc), [doc, key]);
+  /** Asks the server whether it has the save that got no answer. */
+  const catchUp = async () => {
+    const latest = await api.getDoc(doc.id).catch(() => null);
+    if (!latest || !inScope() || saving.current) return;
+    // A save or a refresh may have brought a newer doc first.
+    const detail = docKeys.detail(wsId, doc.id);
+    if ((qc.getQueryData<Doc>(detail)?.revision ?? 0) > latest.revision) return;
+    savedDoc.current = latest;
+    qc.setQueryData(detail, latest);
+    settle(latest);
+  };
   const stored = draft ?? fromDoc(latestDoc);
   const dirty =
     stored.title !== stored.baseTitle || stored.content !== stored.baseContent;
@@ -104,8 +149,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
     )
       return;
     saving.current = true;
+    sentRef.current = { title: sent.title, content: sent.content };
     updateStatus("saving");
     let saved = false;
+    let unanswered = false;
     try {
       const updated = await api.updateDoc(doc.id, {
         baseRevision: sent.baseRevision,
@@ -128,6 +175,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
         baseRevision: updated.revision,
         baseTitle: updated.title,
         baseContent: updated.content,
+        sent: undefined,
       };
       if (
         next.title === next.baseTitle &&
@@ -160,6 +208,11 @@ export function useDocDraft(doc: Doc, enabled = true) {
               ? "too_long"
               : "error",
       );
+      const latest = useDocDraftStore.getState().draft.entries[key];
+      if (isUnanswered(error) && latest) {
+        setDocDraft(key, { ...latest, sent: sentRef.current });
+        unanswered = true;
+      }
       // A doc deleted elsewhere answers 404: refetch so the page says so.
       if (isDocRevisionConflict(error) || isDocNotFound(error))
         void qc.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
@@ -167,9 +220,23 @@ export function useDocDraft(doc: Doc, enabled = true) {
       saving.current = false;
       // Edits made during the request still need saving after navigation.
       if (saved && !alive.current && enabledRef.current) void save();
+      if (unanswered && alive.current) void catchUp();
     }
   };
   saveRef.current = save;
+  leaveRef.current = () => {
+    if (!enabledRef.current) return;
+    if (statusRef.current === "saved") {
+      void save();
+      return;
+    }
+    // An edit behind an unconfirmed save needs the revision that save returns, and
+    // a closing page never gets it. Keep what was sent with the draft, so the
+    // next open can tell it from a change by someone else.
+    const current = useDocDraftStore.getState().draft.entries[key];
+    if (sentRef.current && current && inScope())
+      setDocDraft(key, { ...current, sent: sentRef.current });
+  };
   useEffect(() => {
     if (!enabled || !draft || !dirty || status !== "saved") return;
     const timer = setTimeout(() => {
@@ -185,6 +252,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
     setDocDraft(key, { ...current, ...patch });
     // Saving resumes with the next edit, which may have shortened the doc.
     if (statusRef.current === "too_long") updateStatus("saved");
+  };
+  const retry = async () => {
+    await catchUp();
+    await save();
   };
   const reload = async () => {
     try {
@@ -214,5 +285,5 @@ export function useDocDraft(doc: Doc, enabled = true) {
       backup: { title: current.title, content: current.content },
     });
   };
-  return { draft: value, status, tooLong, dirty, change, retry: save, reload, setAside };
+  return { draft: value, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside };
 }

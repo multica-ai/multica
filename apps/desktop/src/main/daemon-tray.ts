@@ -15,6 +15,7 @@ import {
   type TrayActiveTaskSummary,
 } from "../shared/daemon-tray";
 import type { UpdaterDownloadState } from "../shared/updater-types";
+import { confirmationButtons } from "./confirm-dialog";
 import { resolveDialogLocale, type DialogLocale } from "./dialog-locale";
 
 export interface DaemonTrayCopy {
@@ -503,6 +504,7 @@ export function getDaemonTrayCopy(locale: string): DaemonTrayCopy {
 export function stopDaemonConfirmationOptions(
   locale: string,
   activeCount: number,
+  platform?: NodeJS.Platform,
 ): MessageBoxOptions {
   const copy = getDaemonTrayCopy(locale);
   return {
@@ -510,10 +512,7 @@ export function stopDaemonConfirmationOptions(
     title: copy.stopConfirmTitle,
     message: copy.stopConfirmMessage(activeCount),
     detail: copy.stopConfirmDetail,
-    buttons: [copy.cancel, copy.stopConfirmAction],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
+    ...confirmationButtons(copy.stopConfirmAction, copy.cancel, platform),
   };
 }
 
@@ -523,7 +522,10 @@ export type TrayIconAssetName =
   | "trayDark.png"
   | "trayMutedDark.png"
   | "trayAlertLight.png"
-  | "trayAlertDark.png";
+  | "trayAlertDark.png"
+  | "trayLinux.png"
+  | "trayMutedLinux.png"
+  | "trayAlertLinux.png";
 
 export interface TrayVisualState {
   iconFile: TrayIconAssetName;
@@ -560,6 +562,9 @@ export function resolveTrayVisualState(
 ): TrayVisualState {
   const activeCount = resolveEffectiveActiveCount(status, activeTasks);
   const isMac = platform === "darwin";
+  // Linux panels can stay dark with light windows (e.g. Ubuntu GNOME).
+  // Give the glyph its own contrasting background on either panel color.
+  const isLinux = platform === "linux";
 
   if (
     status.state === "auth_expired" ||
@@ -567,7 +572,11 @@ export function resolveTrayVisualState(
     status.state === "recovery_paused"
   ) {
     return {
-      iconFile: isDark ? "trayAlertDark.png" : "trayAlertLight.png",
+      iconFile: isLinux
+        ? "trayAlertLinux.png"
+        : isDark
+          ? "trayAlertDark.png"
+          : "trayAlertLight.png",
       isTemplate: false,
       title: "",
       activeCount: 0,
@@ -576,9 +585,9 @@ export function resolveTrayVisualState(
 
   if (status.state === "running") {
     return {
-      iconFile: isMac
-        ? "trayTemplate.png"
-        : isDark
+      iconFile: isLinux
+        ? "trayLinux.png"
+        : !isMac && isDark
           ? "trayDark.png"
           : "trayTemplate.png",
       isTemplate: isMac,
@@ -588,9 +597,9 @@ export function resolveTrayVisualState(
   }
 
   return {
-    iconFile: isMac
-      ? "trayMutedTemplate.png"
-      : isDark
+    iconFile: isLinux
+      ? "trayMutedLinux.png"
+      : !isMac && isDark
         ? "trayMutedDark.png"
         : "trayMutedTemplate.png",
     isTemplate: isMac,

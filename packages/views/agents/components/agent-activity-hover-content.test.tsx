@@ -21,6 +21,10 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }),
+}));
+
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
     getActorName: (_type: string, id: string) =>
@@ -162,6 +166,22 @@ describe("AgentActivityHoverContent", () => {
     expect(
       container.querySelector('[class*="bg-warning"]'),
     ).not.toBeInTheDocument();
+  });
+
+  // Sibling issues sharing an in-place local directory run one at a time, so
+  // the card has to say what a parked run waits for. MUL-11324.
+  it("names the directory wait instead of calling it queued", () => {
+    renderWithI18n(
+      <AgentActivityHoverContent
+        tasks={[
+          makeTask({ id: "t1", status: "waiting_local_directory" }),
+          makeTask({ id: "t2", agent_id: "agent-2", status: "queued" }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Waiting for local directory")).toBeInTheDocument();
+    expect(screen.getAllByText("Queued")).toHaveLength(1);
   });
 
   it("renders the Chinese run copy", () => {

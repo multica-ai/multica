@@ -16,19 +16,23 @@ UPDATE agent_task_queue
 SET handoff_note = CASE
         WHEN handoff_note IS NULL OR handoff_note = '' THEN $2::text
         ELSE handoff_note || E'\n\n' || $2::text
-    END
+    END,
+    -- A decision that was not made in a verified session takes back the run's
+    -- two-step verification release.
+    context = CASE WHEN $3::bool THEN context ELSE context - 'two_factor_release' END
 WHERE id = $1 AND status = 'queued'
 `
 
 type AppendQueuedTaskHandoffNoteParams struct {
-	ID   pgtype.UUID `json:"id"`
-	Note string      `json:"note"`
+	ID       pgtype.UUID `json:"id"`
+	Note     string      `json:"note"`
+	Verified bool        `json:"verified"`
 }
 
 // Folds a decision into a run that has not been claimed yet, so approving a
 // batch of requests starts one run instead of one per request.
 func (q *Queries) AppendQueuedTaskHandoffNote(ctx context.Context, arg AppendQueuedTaskHandoffNoteParams) (int64, error) {
-	result, err := q.db.Exec(ctx, appendQueuedTaskHandoffNote, arg.ID, arg.Note)
+	result, err := q.db.Exec(ctx, appendQueuedTaskHandoffNote, arg.ID, arg.Note, arg.Verified)
 	if err != nil {
 		return 0, err
 	}
@@ -1262,6 +1266,45 @@ type ListAppToolClassOverridesParams struct {
 
 func (q *Queries) ListAppToolClassOverrides(ctx context.Context, arg ListAppToolClassOverridesParams) ([]AppToolClassOverride, error) {
 	rows, err := q.db.Query(ctx, listAppToolClassOverrides, arg.WorkspaceID, arg.ToolkitSlug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppToolClassOverride{}
+	for rows.Next() {
+		var i AppToolClassOverride
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ToolkitSlug,
+			&i.ToolSlug,
+			&i.ActionClass,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAppToolClassOverridesForRun = `-- name: ListAppToolClassOverridesForRun :many
+SELECT workspace_id, toolkit_slug, tool_slug, action_class, updated_by, updated_at FROM app_tool_class_override
+WHERE workspace_id = $1
+  AND toolkit_slug = ANY($2::text[])
+`
+
+type ListAppToolClassOverridesForRunParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	ToolkitSlugs []string    `json:"toolkit_slugs"`
+}
+
+// Every tool classification override applicable to a run's apps in one query.
+func (q *Queries) ListAppToolClassOverridesForRun(ctx context.Context, arg ListAppToolClassOverridesForRunParams) ([]AppToolClassOverride, error) {
+	rows, err := q.db.Query(ctx, listAppToolClassOverridesForRun, arg.WorkspaceID, arg.ToolkitSlugs)
 	if err != nil {
 		return nil, err
 	}

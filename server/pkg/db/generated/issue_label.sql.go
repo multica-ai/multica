@@ -136,8 +136,8 @@ type AttachLabelToIssueOnCreateParams struct {
 // Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 // and the label belong to the given workspace. A future caller that forgets
 // handler-level prechecks still cannot attach labels across workspaces. The
-// label is locked FOR KEY SHARE, as by its foreign key, to fence the write
-// against DeleteLabel; the issue is the create transaction's own new row.
+// label is locked FOR KEY SHARE, as by its dropped foreign key, to fence the
+// write against DeleteLabel; the issue is the create transaction's own new row.
 func (q *Queries) AttachLabelToIssueOnCreate(ctx context.Context, arg AttachLabelToIssueOnCreateParams) error {
 	_, err := q.db.Exec(ctx, attachLabelToIssueOnCreate, arg.IssueID, arg.LabelID, arg.WorkspaceID)
 	return err

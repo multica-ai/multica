@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -310,7 +311,7 @@ func checkAttachLabelLockOrder(t *testing.T, guarded bool) {
 	if _, err := holder.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
 		t.Fatalf("set lock timeout: %v", err)
 	}
-	if _, err := holder.Exec(ctx, `DELETE FROM issue_label WHERE id = $1`, label); err != nil {
+	if _, err := holder.Exec(ctx, testutil.DeleteLabelByID, label); err != nil {
 		t.Fatalf("delete the label while the attach waits on its issue: %v", err)
 	}
 	if err := holder.Commit(ctx); err != nil {

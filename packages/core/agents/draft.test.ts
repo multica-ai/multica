@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, RuntimeDevice } from "../types";
+import type { AgentDetail, RuntimeDevice } from "../types";
 import {
   applyDraftModelChange,
   applyDraftRuntimeChange,
@@ -49,7 +49,7 @@ const OTHER_RUNTIME: RuntimeDevice = {
   name: "Spare laptop",
 } as RuntimeDevice;
 
-const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
+const sourceAgent = (overrides: Partial<AgentDetail> = {}): AgentDetail =>
   ({
     id: "agent-1",
     workspace_id: "ws-1",
@@ -76,7 +76,7 @@ const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
     archived_at: null,
     archived_by: null,
     ...overrides,
-  }) as Agent;
+  }) as AgentDetail;
 
 describe("duplicate access", () => {
   it("preserves scoped member and team grants when duplicating an agent", () => {

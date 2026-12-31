@@ -2,9 +2,24 @@ package storage
 
 import (
 	"encoding/hex"
+	"path"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var keyExtRe = regexp.MustCompile(`^\.[A-Za-z0-9]+$`)
+
+// KeyExt returns the extension of filename for use in an object key, or "" when
+// it has anything but ASCII letters and digits. Clients parse object URLs with
+// the same rule (packages/core/types/attachment-url.ts). Dropping it loses
+// nothing: the download name comes from Content-Disposition.
+func KeyExt(filename string) string {
+	if ext := path.Ext(filename); keyExtRe.MatchString(ext) {
+		return ext
+	}
+	return ""
+}
 
 // sanitizeFilename removes characters that could cause header injection in Content-Disposition.
 func sanitizeFilename(name string) string {

@@ -47,7 +47,7 @@ func TestListGroupedIssuesAssigneePaginatesPerGroup(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	createIssue := func(title, assigneeType, assigneeID string, position float64, startDate *time.Time, stage *int32) string {
@@ -78,7 +78,7 @@ func TestListGroupedIssuesAssigneePaginatesPerGroup(t *testing.T) {
 			t.Fatalf("create issue %q: %v", title, err)
 		}
 		t.Cleanup(func() {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, id)
 		})
 		return id
 	}

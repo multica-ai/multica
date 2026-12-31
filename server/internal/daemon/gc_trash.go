@@ -114,13 +114,12 @@ func (tm *trashManager) Enqueue(targetPath string) (bool, error) {
 		return false, removeTreeLinkSafe(targetPath)
 	}
 
-	if err := ensureNonSymlinkDir(trashDir); err != nil {
+	dst, err := tm.entryPathFor(targetPath)
+	if err != nil {
 		tm.logger.Warn("gc: trash dir unavailable; falling back to synchronous remove", "trash_dir", trashDir, "error", err)
 		return false, removeTreeLinkSafe(targetPath)
 	}
 
-	entryName := newTrashEntryName(filepath.Base(targetPath))
-	dst := filepath.Join(trashDir, entryName)
 	if err := os.Rename(targetPath, dst); err != nil {
 		// Cross-device rename (EXDEV), sharing violations, or permission quirks:
 		// fall back to synchronous link-safe deletion.
@@ -134,6 +133,20 @@ func (tm *trashManager) Enqueue(targetPath string) (bool, error) {
 	default:
 	}
 	return true, nil
+}
+
+// entryPathFor returns a fresh path in the trash directory to move targetPath
+// to. DrainOnce removes whatever is there, so a caller that deletes the entry
+// itself may fail or never get to it.
+func (tm *trashManager) entryPathFor(targetPath string) (string, error) {
+	trashDir := tm.trashDir()
+	if trashDir == "" {
+		return "", errors.New("no trash directory")
+	}
+	if err := ensureNonSymlinkDir(trashDir); err != nil {
+		return "", err
+	}
+	return filepath.Join(trashDir, newTrashEntryName(filepath.Base(targetPath))), nil
 }
 
 // DrainOnce removes all staged entries currently inside `.gc-trash/` serially.
@@ -204,7 +217,11 @@ func (tm *trashManager) Stats() (count int, bytes int64) {
 }
 
 func measureTrashDir(trashDir string) (count int, bytes int64) {
-	if trashDir == "" {
+	return measureTrashDirContext(context.Background(), trashDir)
+}
+
+func measureTrashDirContext(ctx context.Context, trashDir string) (count int, bytes int64) {
+	if trashDir == "" || ctx.Err() != nil {
 		return 0, 0
 	}
 	tInfo, err := os.Lstat(trashDir)
@@ -216,11 +233,14 @@ func measureTrashDir(trashDir string) (count int, bytes int64) {
 		return 0, 0
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		if !strings.HasPrefix(e.Name(), gcTrashEntryPrefix) {
 			continue
 		}
 		count++
-		bytes += physicalReclaimableDirBytes(filepath.Join(trashDir, e.Name()))
+		bytes += physicalReclaimableDirBytesContext(ctx, filepath.Join(trashDir, e.Name()))
 	}
 	return count, bytes
 }

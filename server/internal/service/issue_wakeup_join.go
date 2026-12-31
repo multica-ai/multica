@@ -73,8 +73,7 @@ func acknowledgedBySelf(ctx context.Context, q *db.Queries, w db.IssueWakeup, ag
 		}
 		ownRule = err == nil && source.AgentID == agentID
 	}
-	seen := map[pgtype.UUID]bool{}
-	var causes []pgtype.UUID
+	var causes []string
 	for _, r := range receipts {
 		switch {
 		case r.EventType == wakeupConditionEventType:
@@ -88,16 +87,7 @@ func acknowledgedBySelf(ctx context.Context, q *db.Queries, w db.IssueWakeup, ag
 			if len(p.SourceTaskIDs) == 0 {
 				return false, nil
 			}
-			for _, raw := range p.SourceTaskIDs {
-				id, err := util.ParseUUID(raw)
-				if err != nil {
-					return false, nil
-				}
-				if !seen[id] {
-					seen[id] = true
-					causes = append(causes, id)
-				}
-			}
+			causes = append(causes, p.SourceTaskIDs...)
 		case strings.HasPrefix(r.EventType, "task."), r.EventType == "time.due", r.EventType == wakeupManualEventType, r.EventType == wakeupTimeoutEventType:
 			// A run ending, a time, a person's "wake now" and a deadline are
 			// never the agent's own action.
@@ -116,11 +106,27 @@ func acknowledgedBySelf(ctx context.Context, q *db.Queries, w db.IssueWakeup, ag
 	if len(causes) == 0 {
 		return true, nil
 	}
-	active, err := q.CountActiveIssueRunsOfAgent(ctx, db.CountActiveIssueRunsOfAgentParams{Ids: causes, AgentID: agentID, IssueID: issueID})
-	if err != nil {
-		return false, err
+	return allActiveRunsOf(ctx, q, agentID, issueID, causes)
+}
+
+// allActiveRunsOf reports whether these are all the agent's own unfinished runs
+// on the issue. Without any it does not hold.
+func allActiveRunsOf(ctx context.Context, q *db.Queries, agentID, issueID pgtype.UUID, runs []string) (bool, error) {
+	var ids []pgtype.UUID
+	for _, raw := range runs {
+		id, err := util.ParseUUID(raw)
+		if err != nil {
+			return false, nil
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
-	return int(active) == len(causes), nil
+	if len(ids) == 0 {
+		return false, nil
+	}
+	active, err := q.CountActiveIssueRunsOfAgent(ctx, db.CountActiveIssueRunsOfAgentParams{Ids: ids, AgentID: agentID, IssueID: issueID})
+	return err == nil && int(active) == len(ids), err
 }
 
 // hasWaitingRun reports whether a run of the agent that runs as this person
@@ -139,9 +145,9 @@ func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs p
 // childDoneRunAs is who a child_done run for this agent runs as: whoever
 // caused the parent to exist, as a run the parent's own assignment would
 // start.
-func (s *IssueWakeupService) childDoneRunAs(ctx context.Context, issue db.Issue, agent db.Agent) (attribution.Result, error) {
-	attr := s.Tasks.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
-	return s.Tasks.applyAttributionFallback(ctx, attr, agent)
+func childDoneRunAs(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (attribution.Result, error) {
+	attr := attributionForIssueTaskWithQueries(ctx, q, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
+	return applyAttributionFallbackWithQueries(ctx, q, attr, agent)
 }
 
 // joinedWakeupNote is what the run is told about a rule that joined it.
@@ -355,9 +361,15 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		Chain               []string       `json:"wakeup_chain"`
 		BaseChain           *[]string      `json:"wakeup_base_chain"`
 		LegacyStrippedJoins []string       `json:"wakeup_legacy_stripped_joins"`
+		Release             *struct{}      `json:"two_factor_release"`
 	}
 	_ = json.Unmarshal(task.Context, &stored)
 	candidates, err := s.Tasks.Queries.ListWaitingWakeups(ctx, db.ListWaitingWakeupsParams{IssueID: task.IssueID, AgentID: task.AgentID})
+	if stored.Release != nil {
+		// Two-step verification released this run as the person saw it, so
+		// nothing else rides along.
+		candidates = nil
+	}
 	if err != nil || (len(candidates) == 0 && len(stored.Joined) == 0) {
 		return task.Context, err
 	}
@@ -669,7 +681,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if err != nil || target.Agent.ID != task.AgentID {
 		return "", false, err
 	}
-	runAs, err := s.childDoneRunAs(ctx, issue, agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil || runAs.UserID != task.OriginatorUserID {
 		return "", false, err
 	}
@@ -677,7 +689,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if ws, err := q.GetWorkspace(ctx, issue.WorkspaceID); err == nil {
 		settings = ws.Settings
 	}
-	return systemWakeupInstruction(w, settings), true, nil
+	return systemWakeupInstruction(withPermittedInstruction(ctx, q, w, agent), settings), true, nil
 }
 
 // takenRun is a run that took some of a rule's inputs along and has started.

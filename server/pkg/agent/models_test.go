@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1764,6 +1765,233 @@ func TestCachedDiscovery(t *testing.T) {
 // TestDiscoveryCacheKeyIsolatesByExecutable verifies that two different
 // executable paths for the same provider type produce different cache keys,
 // so a built-in and a custom Dim-compatible executable do not serve each
+
+func resetModelCacheKey(t *testing.T, key string) {
+	t.Helper()
+	reset := func() {
+		modelCacheMu.Lock()
+		delete(modelCache, key)
+		delete(modelCacheInflight, key)
+		modelCacheMu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+func catalogOf(ids ...string) Catalog {
+	models := make([]Model, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, Model{ID: id})
+	}
+	return Catalog{Models: models}
+}
+
+func catalogIDs(c Catalog) []string {
+	ids := make([]string, 0, len(c.Models))
+	for _, m := range c.Models {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+// TestCachedDiscoveryNewerRunWins pins the memo's ordering: a discovery that
+// started before a live one must not overwrite the live result, even when it
+// finishes last. Otherwise task launch validates against the pre-sign-in list.
+func TestCachedDiscoveryNewerRunWins(t *testing.T) {
+	signedOut := catalogOf("opencode/big-pickle")
+	signedIn := catalogOf("opencode/big-pickle", "anthropic/claude-sonnet-5")
+
+	for _, tc := range []struct {
+		name  string
+		stale bool // seed an expired entry so the older run is a background refresh
+	}{
+		{name: "background refresh", stale: true},
+		{name: "cold discovery"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := t.Name()
+			resetModelCacheKey(t, key)
+			if tc.stale {
+				now := modelCacheNow()
+				modelCacheMu.Lock()
+				modelCache[key] = modelCacheEntry{
+					models:     signedOut.Models,
+					freshUntil: now.Add(-time.Minute),
+					staleUntil: now.Add(time.Hour),
+				}
+				modelCacheMu.Unlock()
+			}
+
+			started := make(chan struct{})
+			release := make(chan struct{})
+			olderDone := make(chan struct{})
+			go func() {
+				defer close(olderDone)
+				_, _ = cachedDiscoveryWithContext(context.Background(), key, func(context.Context) (Catalog, error) {
+					close(started)
+					<-release
+					return signedOut, nil
+				})
+			}()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("older discovery did not start")
+			}
+
+			got, err := cachedDiscoveryWithContext(WithLiveModelDiscovery(t.Context()), key, func(context.Context) (Catalog, error) {
+				return signedIn, nil
+			})
+			if err != nil || len(got.Models) != 2 {
+				t.Fatalf("live discovery = (%v, %v), want the signed-in list", catalogIDs(got), err)
+			}
+
+			close(release)
+			<-olderDone
+			waitLifecycleRefreshIdle(t, key)
+
+			next, err := cachedDiscoveryWithContext(t.Context(), key, func(context.Context) (Catalog, error) {
+				t.Error("memo read ran discovery")
+				return Catalog{}, nil
+			})
+			if err != nil || !reflect.DeepEqual(catalogIDs(next), catalogIDs(signedIn)) {
+				t.Fatalf("memo after older run finished = (%v, %v), want %v", catalogIDs(next), err, catalogIDs(signedIn))
+			}
+		})
+	}
+}
+
+// TestLiveDiscoverySharesRunPerCommand pins that concurrent picker requests
+// for one command share a CLI run, while different launch arguments each run.
+func TestLiveDiscoverySharesRunPerCommand(t *testing.T) {
+	t.Run("same command shares one run", func(t *testing.T) {
+		key := discoveryCacheKey("opencode", NewCommand("/opt/bin/opencode", nil))
+		resetModelCacheKey(t, key)
+
+		var calls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		fn := func(context.Context) (Catalog, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+			return catalogOf("opencode/big-pickle"), nil
+		}
+
+		const callers = 4
+		results := make(chan Catalog, callers)
+		call := func() {
+			got, err := cachedDiscoveryWithContext(WithLiveModelDiscovery(t.Context()), key, fn)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- got
+		}
+		go call()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("live discovery did not start")
+		}
+		for range callers - 1 {
+			go call()
+		}
+		// Let the followers reach the in-flight run before it finishes.
+		time.Sleep(200 * time.Millisecond)
+		close(release)
+		for range callers {
+			if got := <-results; len(got.Models) != 1 {
+				t.Fatalf("caller got %v, want the shared result", catalogIDs(got))
+			}
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("discovery ran %d times, want 1 shared run", n)
+		}
+	})
+
+	t.Run("different launch arguments run separately", func(t *testing.T) {
+		keyA := discoveryCacheKey("opencode", NewCommand("/opt/bin/opencode", []string{"--profile", "a"}))
+		keyB := discoveryCacheKey("opencode", NewCommand("/opt/bin/opencode", []string{"--profile", "b"}))
+		resetModelCacheKey(t, keyA)
+		resetModelCacheKey(t, keyB)
+
+		started := make(chan struct{}, 2)
+		release := make(chan struct{})
+		fn := func(context.Context) (Catalog, error) {
+			started <- struct{}{}
+			<-release
+			return catalogOf("opencode/big-pickle"), nil
+		}
+		done := make(chan struct{}, 2)
+		for _, key := range []string{keyA, keyB} {
+			go func() {
+				defer func() { done <- struct{}{} }()
+				_, _ = cachedDiscoveryWithContext(WithLiveModelDiscovery(t.Context()), key, fn)
+			}()
+		}
+		// Both runs are in flight at once only if neither joined the other.
+		for range 2 {
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("a command with different arguments joined another run")
+			}
+		}
+		close(release)
+		<-done
+		<-done
+	})
+}
+
+// TestDiscoverOpenCodeModelsTimeoutKeepsLastList pins that an OpenCode 1.x
+// discovery whose listings both time out is a failure, not an empty catalog,
+// so a live picker request keeps the last list instead of clearing it.
+func TestDiscoverOpenCodeModelsTimeoutKeepsLastList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	for _, tc := range []struct {
+		name    string
+		models  string // fake `opencode models` behavior
+		wantErr bool
+	}{
+		{name: "both listings time out", models: "exec sleep 60", wantErr: true},
+		{name: "successful listing with no models", models: "exit 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := filepath.Join(t.TempDir(), "opencode")
+			writeTestExecutable(t, fake, []byte(`#!/bin/sh
+case "$1 ${2:-}" in
+  '--version ') echo '1.18.31' ;;
+  'models --verbose') exec sleep 60 ;;
+  'models ') `+tc.models+` ;;
+  *) exit 2 ;;
+esac
+`))
+			cmd := Command{Path: fake}
+			key := discoveryCacheKey("opencode", cmd)
+			resetModelCacheKey(t, key)
+			storeModelCacheEntry(key, 0, catalogOf("opencode/big-pickle"))
+
+			got, err := cachedDiscoveryWithContext(WithLiveModelDiscovery(t.Context()), key, func(ctx context.Context) (Catalog, error) {
+				return discoverOpenCodeModelsWithin(ctx, cmd, time.Second)
+			})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("timed-out discovery = %v, want an error", catalogIDs(got))
+				}
+			} else if err != nil || got.Models == nil || len(got.Models) != 0 {
+				t.Fatalf("empty listing = (%v, %v), want an empty catalog", got.Models, err)
+			}
+			if last := lastDiscoveredModels(key); len(last) != 1 || last[0].ID != "opencode/big-pickle" {
+				t.Fatalf("last discovered models = %v, want the earlier list kept", last)
+			}
+		})
+	}
+}
+
 // other's model catalog during the TTL.
 func TestDiscoveryCacheKeyIsolatesByExecutable(t *testing.T) {
 	key1 := discoveryCacheKey("dim", Command{Path: "/usr/bin/dim"})

@@ -130,4 +130,6 @@ type DispatchResult struct {
 	// IssueUsageHadMedia asks the usage reply to tell the sender to include the
 	// current message's media again with the corrected command.
 	IssueUsageHadMedia bool
+	// VerifyURL opens the chat of a run that waits for two-step verification.
+	VerifyURL string
 }

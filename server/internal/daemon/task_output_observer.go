@@ -116,8 +116,11 @@ func taskOutputObserverFromContext(ctx context.Context) *taskOutputObserver {
 // the resume guards classify, and a timeout/idle_watchdog has its own
 // failure_reason. priorSessionID == "" means the run started cold, so there
 // is no resumed session to blame.
-func shouldRetireSilentResume(status, priorSessionID string, silent time.Duration, wasSilent bool) bool {
-	if priorSessionID == "" || !wasSilent {
+//
+// OpenClaw prints nothing until its turn ends, so every healthy long run is
+// silent and silence says nothing about the session.
+func shouldRetireSilentResume(provider, status, priorSessionID string, silent time.Duration, wasSilent bool) bool {
+	if provider == "openclaw" || priorSessionID == "" || !wasSilent {
 		return false
 	}
 	switch status {

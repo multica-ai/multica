@@ -351,11 +351,23 @@ func TestWakeupConditionPRConflictsAcrossSeveralPRs(t *testing.T) {
 	}
 }
 
-// Checks and merged keys carry only the PR number, so same-numbered PRs from
-// two repositories share a key. The second one satisfying still wakes.
+// Same-numbered PRs can share a legacy key even when one replaces the other.
 func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
-	for _, event := range []string{"merged", "checks_finished"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		event   string
+		replace bool
+	}{
+		{"merged", false},
+		{"checks_finished", false},
+		{"merged", true},
+		{"checks_finished", true},
+	} {
+		event := tc.event
+		name := event
+		if tc.replace {
+			name += "/replacement"
+		}
+		t.Run(name, func(t *testing.T) {
 			f, s, issue, agent := conditionFixture(t)
 			s.Tasks.PRSnapshotsEnabled = true
 			insertPR := func(repo string) string {
@@ -389,10 +401,25 @@ func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
 			if n := wakeRuns(t, f, w.ID); n != 1 {
 				t.Fatalf("after the first PR: %d runs, want 1", n)
 			}
-			f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			complete := func() {
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			}
+			complete()
+			if tc.replace {
+				if event == "merged" {
+					f.Exec(t, "DELETE FROM issue_pull_request WHERE issue_id=$1 AND pull_request_id=$2", issue, a)
+				} else {
+					f.Exec(t, "UPDATE github_pull_request SET checks_rollup_state='PENDING' WHERE id=$1", a)
+				}
+			}
 			satisfy(b)
 			if n := wakeRuns(t, f, w.ID); n != 2 {
 				t.Fatalf("after the second PR: %d runs, want 2", n)
+			}
+			complete()
+			wakeTick(t, f, s, w.ID)
+			if n := wakeRuns(t, f, w.ID); n != 2 {
+				t.Fatalf("unchanged recheck: %d runs, want 2", n)
 			}
 		})
 	}
@@ -419,7 +446,9 @@ func TestWakeupConditionChildrenAndOtherIssue(t *testing.T) {
 	}
 	f.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", first)
 	f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", other)
-	wakeTick(t, f, s, stage.ID)
+	if err := s.ProcessChildEvents(context.Background(), issue); err != nil {
+		t.Fatal(err)
+	}
 	wakeTick(t, f, s, watch.ID)
 	// Both hold for the same agent: the second waits for the first one's run
 	// and joins it when it is claimed, instead of queuing another behind it.
@@ -622,11 +651,11 @@ func TestWakeupConditionValidation(t *testing.T) {
 }
 
 // untilFailureNoted repeats a failing scheduler pass until the rule shows its
-// failure note. dispatchFromTick writes that note, and then a scan-order
-// touch, with 100ms budgets so a busy rule row cannot stall the batch. On a
-// loaded runner either write can run out of budget: the pass leaves no note,
-// and a write the server already received can still hold the rule's row when
-// the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
+// failure note. dispatchFromTick writes that note with a 100ms budget so a
+// busy rule row cannot stall the batch, and the pass ends with a scan-order
+// touch that has its own budget. On a loaded runner either write can run out
+// of budget: the pass leaves no note, and a write the server already received
+// can still hold the rule's row when the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
 // so the repetition only absorbs those best-effort writes.
 func untilFailureNoted(t *testing.T, f principalFixture, id pgtype.UUID, failPass func(), noted func(db.IssueWakeup) bool) {
 	t.Helper()

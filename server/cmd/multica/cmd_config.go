@@ -153,6 +153,7 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	oldWorkspacesRoot := cfg.WorkspacesRoot
 	if err := applyConfigSet(&cfg, key, value); err != nil {
 		return err
 	}
@@ -166,6 +167,16 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		storedValue = cfg.WorkspacesRoot
 	}
 	fmt.Fprintf(os.Stderr, "Set %s = %s\n", key, storedValue)
+	if key == "workspaces_root" && storedValue != "" {
+		if warning := occupiedWorkspacesRootWarning(storedValue); warning != "" {
+			fmt.Fprintln(os.Stderr, warning)
+		}
+	}
+	if oldWorkspacesRoot != "" && oldWorkspacesRoot != cfg.WorkspacesRoot {
+		if note := markedPreviousWorkspacesRootNote(oldWorkspacesRoot); note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+	}
 	return nil
 }
 

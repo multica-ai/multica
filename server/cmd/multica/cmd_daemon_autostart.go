@@ -77,16 +77,17 @@ const (
 )
 
 // daemonHandoffExitStatus is what the foreground daemon exits with when it
-// hands a binary-update restart over to OUR OWN systemd unit or LaunchAgent
-// instead of spawning a successor (see runDaemonForeground). The supervisor
-// then starts the new binary from the stable path it was registered with.
+// hands a binary-update restart over to OUR OWN LaunchAgent instead of spawning
+// a successor (see runDaemonForeground). launchd then starts the new binary
+// from the stable path it was registered with.
 //
-//   - systemd: the unit carries RestartForceExitStatus=<this>; spawning +
-//     exit 0 under Type=simple would let cgroup cleanup kill the successor.
 //   - launchd: the LaunchAgent carries KeepAlive{SuccessfulExit=false}, so
 //     any non-zero exit restarts it; spawning from a binary `brew cleanup`
 //     just deleted can leave a successor macOS kills before it runs, while
 //     the parent's exit 0 tells launchd nothing went wrong.
+//   - systemd: the daemon replaces itself in place (replaceDaemonInPlace) and
+//     no longer exits. Daemons from older CLIs still exit with this status
+//     under our unit, so it keeps RestartForceExitStatus=<this>.
 //
 // systemdUnitContent renders this constant into the unit.
 const daemonHandoffExitStatus = 42
@@ -763,11 +764,10 @@ func systemdExecArg(s string) string {
 // stops after StartLimitBurst attempts instead of spinning forever.
 // `multica daemon stop` exits 0, so the restart policy never undoes it.
 //
-// RestartForceExitStatus pairs with daemonHandoffExitStatus: a
-// binary-update restart under this unit exits with that status instead of
-// spawning a successor and exiting 0 (which would let systemd's cgroup
-// cleanup kill the successor), and this directive makes systemd restart the
-// new binary — even if a user edited Restart= away from on-failure.
+// RestartForceExitStatus pairs with daemonHandoffExitStatus: a daemon from an
+// older CLI hands its binary-update restart to this unit by exiting with that
+// status, and this directive makes systemd restart the new binary — even if a
+// user edited Restart= away from on-failure.
 func systemdUnitContent(spec autostartSpec) string {
 	exec := make([]string, 0, len(spec.Args)+1)
 	exec = append(exec, systemdExecArg(spec.Exe))

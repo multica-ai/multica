@@ -93,8 +93,8 @@ WHERE agent_id IN (SELECT id FROM agent WHERE runtime_id = $1 AND kind = 'system
 -- Workspace-guarded INSERT: the WHERE EXISTS clauses ensure both the issue
 -- and the label belong to the given workspace. A future caller that forgets
 -- handler-level prechecks still cannot attach labels across workspaces. The
--- label is locked FOR KEY SHARE, as by its foreign key, to fence the write
--- against DeleteLabel; the issue is the create transaction's own new row.
+-- label is locked FOR KEY SHARE, as by its dropped foreign key, to fence the
+-- write against DeleteLabel; the issue is the create transaction's own new row.
 WITH touched_issue AS (
     UPDATE issue
     SET last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())

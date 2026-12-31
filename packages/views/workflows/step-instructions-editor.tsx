@@ -152,7 +152,7 @@ function StepRefChip({ node, updateAttributes }: NodeViewProps) {
               <button
                 type="button"
                 aria-label={t(($) => $.workflows.handoff.ref_swap, { status: label })}
-                className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               />
             }
           >
@@ -228,7 +228,7 @@ const StepRefList = forwardRef<StepRefListRef, StepRefListProps>(function StepRe
       data-mc="editor-menu"
       role="listbox"
       aria-label={t(($) => $.workflows.handoff.ref_options)}
-      className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
+      className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto rounded-menu border bg-popover p-1 shadow-menu"
     >
       <p className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.workflows.handoff.ref_options)}</p>
       {items.map((item, index) => (
@@ -238,7 +238,7 @@ const StepRefList = forwardRef<StepRefListRef, StepRefListProps>(function StepRe
           role="option"
           aria-selected={index === selected}
           className={cn(
-            "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-body transition-colors",
+            "flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors",
             index === selected ? "bg-accent" : "hover:bg-accent/50",
           )}
           onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.key))}
@@ -380,7 +380,7 @@ export function StepInstructionsEditor({
         role: "textbox",
         "aria-multiline": "true",
         "aria-label": t(($) => $.workflows.handoff.instructions),
-        class: "step-instructions-editor min-h-20 px-3 py-2.5 text-body leading-7 outline-none",
+        class: "step-instructions-editor min-h-20 p-3 text-body leading-7 outline-none",
       },
     },
     onUpdate: ({ editor: ed }) => onChangeRef.current(ed.getText({ blockSeparator: "\n" })),

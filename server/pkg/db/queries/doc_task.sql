@@ -35,8 +35,18 @@ RETURNING *;
 -- The agent's run for this discussion that has not been picked up yet. A new
 -- comment folds into it instead of queuing a second run.
 SELECT * FROM agent_task_queue
+-- On a machine that asks for two-step verification the run must be the same
+-- person's and in the same state; see MergeCommentIntoPendingTask.
 WHERE doc_id = @doc_id AND doc_thread_id = @doc_thread_id AND agent_id = @agent_id
-  AND status = 'queued'
+  AND (status = 'queued' OR (status = 'deferred' AND sqlc.narg('verification')::text = 'held'))
+  AND (
+      sqlc.narg('verification')::text IS NULL
+      OR (originator_user_id = sqlc.narg('originator_user_id')::uuid
+          AND CASE sqlc.narg('verification')::text
+              WHEN 'released' THEN context->>'two_factor_release' IS NOT NULL
+              ELSE context->>'two_factor_hold' IS NOT NULL
+          END)
+  )
 ORDER BY created_at DESC
 LIMIT 1
 FOR UPDATE;
@@ -57,7 +67,7 @@ SET doc_comment_id = @doc_comment_id,
     trigger_evidence_ref_id = sqlc.narg(trigger_evidence_ref_id)::uuid,
     runtime_mcp_overlay = sqlc.narg(runtime_mcp_overlay),
     runtime_connected_apps = sqlc.narg(runtime_connected_apps)
-WHERE id = @id AND status = 'queued'
+WHERE id = @id AND (status = 'queued' OR (status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL))
 RETURNING *;
 
 -- name: GetDocThreadContinuationAgent :one

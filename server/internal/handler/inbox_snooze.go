@@ -565,9 +565,9 @@ func (h *Handler) UnsnoozeInboxIssue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// publishInboxRefreshForRecipient repeats a snooze or unsnooze as a batch read
-// of no rows. Mobile builds from before snooze refetch the inbox only on the
-// event names they subscribe to, and this is the one every client takes as
+// publishInboxRefreshForRecipient signals a change to existing rows (snooze,
+// unsnooze or question dismissal) as a batch read of no rows. Older clients
+// subscribe to a fixed set of events. This is the one every client takes as
 // "refetch the inbox and badge" with no other effect. Rows written into a
 // snooze don't send it: they stay out of the list and must not reach anyone as
 // new.

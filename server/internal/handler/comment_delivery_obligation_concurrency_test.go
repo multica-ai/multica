@@ -80,7 +80,7 @@ func TestCommentDeliveryObligationConcurrentDrainAndClaim(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 			})
 			dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1 AND agent_id=$2`, commentID, agentID)
 			barrier := &commentCoverageBarrierDB{Pool: testPool, entered: make(chan struct{}), release: make(chan struct{})}
@@ -160,7 +160,7 @@ func TestCommentDeliveryObligationWithdrawnDuringDrainDoesNotStart(t *testing.T)
 			}
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 			})
 			dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1 AND agent_id=$2`, commentID, agentID)
 			barrier := &commentCoverageBarrierDB{Pool: testPool, entered: make(chan struct{}), release: make(chan struct{})}

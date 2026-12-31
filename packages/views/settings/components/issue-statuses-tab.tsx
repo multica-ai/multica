@@ -855,7 +855,7 @@ function StatusEditorDialog({
               </p>
             </div>
             {!isTerminalDraft && (
-              <div className="flex items-start justify-between gap-4 rounded-md border border-surface-border px-3 py-2.5">
+              <div className="flex items-start justify-between gap-4 rounded-md border border-surface-border p-3">
                 <div className="space-y-0.5">
                   <FieldLabel htmlFor="status-auto-start">
                     {t(($) => $.issue_statuses.auto_start_label)}
@@ -905,7 +905,7 @@ function StatusEditorDialog({
                   <button
                     type="button"
                     aria-label={t(($) => $.issue_statuses.editor.color)}
-                    className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
+                    className="flex h-9 items-center gap-2 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
                   >
                     <StatusIcon
                       status={status?.key ?? ""}

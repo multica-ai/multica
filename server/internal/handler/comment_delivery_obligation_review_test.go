@@ -21,7 +21,7 @@ func reviewObligationFixture(t *testing.T) (string, string, string, string) {
 	issue := dbfx.Issue(t, "review obligation", testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
 	comment := dbfx.Comment(t, issue, "Accepted instruction")
 	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issue)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issue)
 	if _, err := testHandler.Queries.UpsertCommentDeliveryObligation(t.Context(), commentDeliveryAdmissionForTest(t, db.UpsertCommentDeliveryObligationParams{
 		WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(comment), AgentID: parseUUID(agent),
 	})); err != nil {

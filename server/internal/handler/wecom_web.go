@@ -400,6 +400,7 @@ func (h *Handler) RedeemWecomBindingToken(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	h.notifyChannelAccountLinked(r.Context(), userUUID, redeemed.InstallationID, redeemed.WecomUserID)
 	writeJSON(w, http.StatusOK, RedeemWecomBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),

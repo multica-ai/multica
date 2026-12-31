@@ -88,6 +88,67 @@ func fakeExecutable(t *testing.T, name string) string {
 	return path
 }
 
+// TestHandleModelList_DiscoversLiveAfterSignIn pins the model picker path:
+// after the agent CLI gains a provider (for example an OpenCode sign-in), the
+// next model list request must report it instead of the daemon's memo.
+func TestHandleModelList_DiscoversLiveAfterSignIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	fx := newModelListFixture(t)
+	d := fx.daemon
+
+	modelsFile := filepath.Join(t.TempDir(), "models.txt")
+	t.Setenv("MODELS_FILE", modelsFile)
+	writeModels := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(modelsFile, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.18.31"; exit 0; fi
+if [ "$1" = "models" ]; then cat "$MODELS_FILE"; exit 0; fi
+exit 1
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.Agents = map[string]AgentEntry{"opencode": {Path: bin}}
+	rt := Runtime{ID: "rt-opencode", Provider: "opencode"}
+	d.runtimeIndex[rt.ID] = rt
+
+	origListModels := listModels
+	listModels = agent.ListModels
+	t.Cleanup(func() { listModels = origListModels })
+
+	reportedIDs := func() []string {
+		t.Helper()
+		_, _, _, report := fx.snapshot()
+		models, _ := report["models"].([]any)
+		var ids []string
+		for _, raw := range models {
+			entry, _ := raw.(map[string]any)
+			id, _ := entry["id"].(string)
+			ids = append(ids, id)
+		}
+		return ids
+	}
+
+	writeModels("opencode/big-pickle\n")
+	d.handleModelList(context.Background(), rt, "req-before")
+	if ids := reportedIDs(); len(ids) != 1 || ids[0] != "opencode/big-pickle" {
+		t.Fatalf("before sign-in models = %v, want the free model only", ids)
+	}
+
+	writeModels("opencode/big-pickle\nanthropic/claude-sonnet-5\n")
+	d.handleModelList(context.Background(), rt, "req-after")
+	if ids := reportedIDs(); len(ids) != 2 || ids[1] != "anthropic/claude-sonnet-5" {
+		t.Fatalf("after sign-in models = %v, want the signed-in provider's model", ids)
+	}
+}
+
 // TestHandleModelList_CustomProfileEnumeratesProfileBinary pins the core of
 // MUL-5789: a profile-backed runtime must have its models discovered from the
 // binary the profile pinned, not from the built-in CLI of the same protocol

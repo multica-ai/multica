@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // authRequestWithAgent makes a request the server resolves as coming from an
@@ -130,7 +131,7 @@ func countPendingTasksForAgent(t *testing.T, issueID, agentID string) int {
 func clearTasks(t *testing.T, issueID string) {
 	t.Helper()
 	_, err := testPool.Exec(context.Background(),
-		`DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	if err != nil {
 		t.Fatalf("failed to clear tasks: %v", err)
 	}

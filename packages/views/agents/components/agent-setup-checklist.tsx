@@ -84,7 +84,7 @@ export function AgentSetupChecklist({
       </div>
       <ol aria-label={t(($) => $.empty.setup.label)} className="divide-y">
         {steps.map((step) => (
-          <li key={step.id} className="flex min-h-11 items-center gap-2.5 px-3 py-2 text-label">
+          <li key={step.id} className="flex min-h-11 items-center gap-2 px-3 py-2 text-label">
             {step.done ? (
               <motion.span
                 key="done"

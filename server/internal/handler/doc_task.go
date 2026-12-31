@@ -123,9 +123,11 @@ type DocTaskRunResponse struct {
 	FailureReason string                 `json:"failure_reason,omitempty"`
 	Error         *string                `json:"error"`
 	CancelledBy   *TaskCancellationActor `json:"cancelled_by,omitempty"`
-	CreatedAt     string                 `json:"created_at"`
-	CompletedAt   *string                `json:"completed_at"`
-	CanCancel     bool                   `json:"can_cancel"`
+	// Whose two-step verification the run waits for.
+	NeedsVerificationFrom string  `json:"needs_verification_from,omitempty"`
+	CreatedAt             string  `json:"created_at"`
+	CompletedAt           *string `json:"completed_at"`
+	CanCancel             bool    `json:"can_cancel"`
 }
 
 // ListDocTaskRuns lists a doc's recent agent runs, newest first, so its
@@ -167,6 +169,9 @@ func (h *Handler) ListDocTaskRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		if t.FailureReason.Valid {
 			run.FailureReason = t.FailureReason.String
+		}
+		if service.TaskHeldForVerification(t) {
+			run.NeedsVerificationFrom = uuidToString(t.OriginatorUserID)
 		}
 		if canSee(run.AgentID) {
 			run.Error = textToPtr(t.Error)

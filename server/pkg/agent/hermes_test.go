@@ -3415,6 +3415,89 @@ func TestHermesBackendClearsSessionIDWhenResumedSessionNotFound(t *testing.T) {
 	}
 }
 
+// fakeHermesACPNotFoundAfterResumeScript resumes successfully and then fails
+// rpc with the gateway adapter's structured not_found.
+func fakeHermesACPNotFoundAfterResumeScript(rpc string) string {
+	return `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+    *'"method":"` + rpc + `"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}}\n' "$id"
+      exit 0
+      ;;
+  esac
+done
+`
+}
+
+// TestHermesBackendKeepsSessionOnNotFoundAfterResume pins the boundary of the
+// GH #10071 fix. Once session/resume has succeeded, a structured not_found must
+// not license a fresh-session retry: at session/prompt the gateway may already
+// have accepted the turn, so re-running it could repeat its side effects. The
+// session id stays, and if the session really is gone the next turn's
+// session/resume says so and recovers there.
+func TestHermesBackendKeepsSessionOnNotFoundAfterResume(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ rpc, model string }{
+		{rpc: "session/prompt"},
+		{rpc: "session/set_model", model: "custom:some-model"},
+	} {
+		t.Run(tc.rpc, func(t *testing.T) {
+			t.Parallel()
+
+			fakePath := filepath.Join(t.TempDir(), "hermes")
+			writeTestExecutable(t, fakePath, []byte(fakeHermesACPNotFoundAfterResumeScript(tc.rpc)))
+
+			backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new hermes backend: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+				Timeout:         5 * time.Second,
+				ResumeSessionID: "ses_live",
+				Model:           tc.model,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			go func() {
+				for range session.Messages {
+				}
+			}()
+
+			select {
+			case result, ok := <-session.Result:
+				if !ok {
+					t.Fatal("result channel closed without a value")
+				}
+				if result.Status != "failed" || !strings.Contains(result.Error, "not_found") {
+					t.Fatalf("expected a failure surfacing not_found, got status=%q error=%q", result.Status, result.Error)
+				}
+				if result.ResumeRejected {
+					t.Error("ResumeRejected=true would let the daemon re-run a turn that may already have been accepted")
+				}
+				if result.SessionID != "ses_live" {
+					t.Errorf("session id = %q, want the resumed id kept", result.SessionID)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("timeout waiting for result")
+			}
+		})
+	}
+}
+
 // fakeHermesACPStaleResumeSetModelScript is the model-override variant
 // of fakeHermesACPStaleResumeScript: session/resume echoes the requested
 // sessionId back, and the dead session then surfaces at

@@ -91,8 +91,8 @@ export function McpConfigTab({
       ? runtime.id
       : null;
   const runtimeQuery = useQuery(runtimeCapabilitiesOptions(runtimeId));
-  // Antigravity keeps its own server on a name clash and the run fails, so a
-  // shadowed runtime server is a conflict there, not an override.
+  // Antigravity keeps its own server on a name clash, so a same-named runtime
+  // server is a conflict there, not an override.
   const runtimeWinsNameClash = providerRuntimeMcpWinsNameClash(runtime?.provider);
   // The workspace MCP servers ASSIGNED to this agent, plus the library to pick
   // from (GH #6062). A library entry does nothing until it is added here, and
