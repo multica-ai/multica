@@ -2933,6 +2933,11 @@ func (s *TaskService) sendDirectChatMessage(
 		if currentSession.AgentID != agent.ID {
 			return ErrChatSessionAgentChanged
 		}
+		if currentSession.SquadID.Valid {
+			if _, err := ActiveChatSquad(ctx, qtx, currentSession); err != nil {
+				return err
+			}
+		}
 		if currentSession.IsProjectMain {
 			if !currentSession.ProjectID.Valid {
 				return ErrProjectLeadInactive
@@ -3031,6 +3036,7 @@ func (s *TaskService) sendDirectChatMessage(
 				RuntimeID:            carrier.RuntimeID,
 				Priority:             2, // medium priority for chat; matches EnqueueChatTask
 				ChatSessionID:        session.ID,
+				SquadID:              currentSession.SquadID,
 				InitiatorUserID:      initiatorUserID,
 				OriginatorUserID:     attr.UserID,
 				AccountableUserID:    attr.AccountableUserID,
@@ -5654,6 +5660,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// task inside the completion transaction below. It is broadcast (chat:done)
 	// only after the transaction commits.
 	var chatAssistantMsg *db.ChatMessage
+	var squadFollowup db.AgentTaskQueue
 	var chatSupplements ChatSupplementSettlement
 	// The comment to post for an issue run that left none, reserved in the same
 	// transaction and posted after it commits.
@@ -5773,6 +5780,12 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("write chat assistant outcome: %w", err)
 			}
 			chatAssistantMsg = msg
+			if t.SquadID.Valid && msg != nil {
+				squadFollowup, err = s.enqueueSquadChatFollowup(ctx, qtx, t, *msg)
+				if err != nil {
+					return fmt.Errorf("enqueue squad chat follow-up: %w", err)
+				}
+			}
 		}
 		return SettleAutopilotRunsForTerminalTasks(ctx, qtx, t)
 	}); err != nil {
@@ -5844,8 +5857,11 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		// pending flag and the pass that resolves it can never disagree: a
 		// client only shows the skeleton placeholder when generation is
 		// actually about to run.
-		suggest := s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
+		suggest := !squadFollowup.ID.Valid && s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
 		s.broadcastChatDone(ctx, task, chatAssistantMsg, suggest)
+		if squadFollowup.ID.Valid {
+			s.FinalizeAutomatedChatTurnEnqueue(ctx, squadFollowup)
+		}
 		// Detached: the reply is already delivered and the user's next turn
 		// must never wait on suggestions.
 		if suggest {
@@ -7563,7 +7579,7 @@ func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Que
 	if err != nil {
 		return false, err
 	}
-	if sess.Status != "active" || sess.AgentID != task.AgentID {
+	if sess.Status != "active" || (sess.AgentID != task.AgentID && !squadChatMemberTurn(sess, task)) {
 		return false, nil
 	}
 	active, _, _ := checkActiveChatSessionForSupplement(ctx, q, sess)

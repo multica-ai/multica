@@ -172,6 +172,7 @@ export function ChatBar() {
   const isOpen = useChatStore((s) => s.isOpen);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const selectedAgentId = useChatStore((s) => s.selectedAgentId);
+  const selectedSquadId = useChatStore((s) => s.selectedSquadId);
   const kept = useChatStore((s) => s.chatBarKept);
   const dismissed = useChatStore((s) => s.chatBarDismissed);
   const setOpen = useChatStore((s) => s.setOpen);
@@ -210,7 +211,10 @@ export function ChatBar() {
 
   const openSession = (session: ChatSession) => {
     // A chat is bound to its agent, so opening it selects that agent too.
-    if (session.agent_id !== selectedAgentId) setSelectedAgentId(session.agent_id);
+    if (session.squad_id) setSelectedAgentId(session.agent_id, session.squad_id);
+    else if (session.agent_id !== selectedAgentId || selectedSquadId) {
+      setSelectedAgentId(session.agent_id);
+    }
     // Kept here, not left to the effect, so the chip is there to anchor the
     // window by the time the click is measured.
     keepChatInBar(session.id);

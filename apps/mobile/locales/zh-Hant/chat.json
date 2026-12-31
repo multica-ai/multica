@@ -3,6 +3,7 @@
     "title": "聊天"
   },
   "composer": {
+    "squad_unavailable": "小隊已無法使用或隊長已變更，請建立新對話。",
     "no_agent": "未選擇 AI 代理",
     "revoked": "你已無法執行該 AI 代理",
     "no_agents": "該工作區沒有 AI 代理",
@@ -37,6 +38,8 @@
     "starter_action_prompt": "瞭解我的工作區後，推薦一個有用的首要操作。"
   },
   "picker": {
+    "choose_recipient": "選擇 AI 代理或小隊",
+    "squad": "小隊",
     "title": "選擇 AI 代理",
     "empty": "沒有可用 AI 代理。",
     "needs_runtime": "需要執行時"

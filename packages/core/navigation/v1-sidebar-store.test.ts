@@ -446,6 +446,7 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
         lastMessageAt: "2026-06-02T00:00:00Z",
       }),
     ];
+    sessions.push({ ...makeSession("a-1", "2026-06-06T00:00:00Z"), squad_id: "s-1" });
     expect(resolveLatestV1ChatSession(sessions, "a-1")?.id).toBe("sess-newest-msg");
     expect(resolveLatestV1ChatSession([sessions[0]!], "a-1")).toBeNull();
   });

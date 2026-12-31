@@ -5,6 +5,7 @@ import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./
 import { createLogger } from "../logger";
 import type {
   ChatSession,
+  CreateChatSessionInput,
   ChatPinnedAgent,
   ChatWakeup,
   ChatWakeupTiming,
@@ -247,14 +248,10 @@ export function useCreateChatSession() {
     mutationFn: ({
       workspaceId,
       ...data
-    }: {
-      workspaceId: string;
-      agent_id: string;
-      title?: string;
-      project_id?: string | null;
-    }) => {
+    }: CreateChatSessionInput & { workspaceId: string }) => {
       logger.info("createChatSession.start", {
         agent_id: data.agent_id,
+        squad_id: data.squad_id,
         project_id: data.project_id,
         titleLength: data.title?.length ?? 0,
       });

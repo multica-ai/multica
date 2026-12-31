@@ -92,10 +92,10 @@ export default function ChatSessionsRoute() {
                   )}
                 />
                 <ActorAvatar
-                  type="agent"
-                  id={session.agent_id}
+                  type={session.squad_id ? "squad" : "agent"}
+                  id={session.squad_id ?? session.agent_id}
                   size={32}
-                  showPresence
+                  showPresence={!session.squad_id}
                 />
                 <View className="flex-1 min-w-0">
                   <Text

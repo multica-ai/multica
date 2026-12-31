@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Agent } from "@multica/core/types";
+import type { Agent, Squad } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -123,6 +123,32 @@ describe("NewChatButton", () => {
     await waitFor(() => {
       expect(screen.queryByRole("textbox", { name: "Filter options" })).not.toBeInTheDocument();
     });
+  });
+
+  it("offers squads even with a single agent and selects the right squad by pinyin", async () => {
+    const leader = agents[0]!;
+    const squad: Squad = {
+      id: "team", leader_id: leader.id, name: "开发", description: "", instructions: "",
+      creator_id: "user-1", workspace_id: "ws-1", avatar_url: null,
+      created_at: "", updated_at: "", archived_at: null, archived_by: null,
+    };
+    const onStart = vi.fn();
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <NewChatButton
+          agents={[leader]}
+          squads={[squad, { ...squad, id: "other", name: "Review" }]}
+          userId="user-1"
+          onStart={onStart}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: NEW_CHAT_LABEL }));
+    expect(await screen.findByText("Squads")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "kaifa" } });
+    expect(screen.queryByText("Review")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("开发"));
+    expect(onStart).toHaveBeenCalledWith(leader, squad);
   });
 
   it("starts immediately without a picker when only one agent exists", () => {

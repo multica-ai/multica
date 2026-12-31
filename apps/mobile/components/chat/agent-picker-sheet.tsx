@@ -14,7 +14,7 @@
  * centered cards already work well on iOS.
  */
 import { Modal, Pressable, ScrollView, View } from "react-native";
-import type { Agent } from "@multica/core/types";
+import type { Agent, Squad } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { cn } from "@/lib/utils";
@@ -25,8 +25,10 @@ import { useT } from "@/lib/i18n";
 interface Props {
   visible: boolean;
   agents: Agent[];
+  squads?: Squad[];
+  currentSquadId?: string | null;
   currentAgentId: string | null;
-  onPick: (agent: Agent) => void;
+  onPick: (agent: Agent, squad?: Squad) => void;
   onClose: () => void;
   title?: string;
   subtitle?: string;
@@ -36,6 +38,8 @@ interface Props {
 export function AgentPickerSheet({
   visible,
   agents,
+  squads = [],
+  currentSquadId,
   currentAgentId,
   onPick,
   onClose,
@@ -44,6 +48,12 @@ export function AgentPickerSheet({
   allowUnbound = false,
 }: Props) {
   const { t } = useT("chat");
+  const leaders = new Map(agents.map((agent) => [agent.id, agent]));
+  const choices: { agent: Agent; squad?: Squad }[] = agents.map((agent) => ({ agent }));
+  for (const squad of squads) {
+    const agent = leaders.get(squad.leader_id);
+    if (agent) choices.push({ agent, squad });
+  }
 
   return (
     <Modal
@@ -61,7 +71,7 @@ export function AgentPickerSheet({
             >
               <View className="px-4 py-3 border-b border-border gap-0.5">
                 <Text className="text-base font-semibold text-foreground">
-                  {title ?? t("picker.title")}
+                  {title ?? (squads.length ? t("picker.choose_recipient") : t("picker.title"))}
                 </Text>
                 {subtitle ? (
                   <Text className="text-xs text-muted-foreground">
@@ -78,16 +88,19 @@ export function AgentPickerSheet({
                     </Text>
                   </View>
                 ) : (
-                  agents.map((agent) => {
-                    const selected = agent.id === currentAgentId;
+                  choices.map(({ agent, squad }) => {
+                    const selected = squad
+                      ? squad.id === currentSquadId
+                      : !currentSquadId && agent.id === currentAgentId;
+                    const recipient = squad ?? agent;
                     const runtimeBound = isAgentRuntimeBound(agent);
                     const disabled = !allowUnbound && !runtimeBound;
                     return (
                       <Pressable
-                        key={agent.id}
+                        key={recipient.id}
                         disabled={disabled}
                         onPress={() => {
-                          onPick(agent);
+                          onPick(agent, squad);
                           onClose();
                         }}
                         className={cn(
@@ -96,23 +109,24 @@ export function AgentPickerSheet({
                           disabled && "opacity-50",
                         )}
                       >
-                        <ActorAvatar type="agent" id={agent.id} size={32} showPresence />
+                        <ActorAvatar type={squad ? "squad" : "agent"} id={recipient.id} size={32} showPresence={!squad} />
                         <View className="flex-1 min-w-0">
                           <Text
                             className="text-sm font-medium text-foreground"
                             numberOfLines={1}
                           >
-                            {agent.name}
+                            {recipient.name}
                           </Text>
-                          {agent.description ? (
+                          {recipient.description ? (
                             <Text
                               className="text-xs text-muted-foreground mt-0.5"
                               numberOfLines={1}
                             >
-                              {agent.description}
+                              {recipient.description}
                             </Text>
                           ) : null}
                         </View>
+                        {squad ? <Text className="text-xs text-muted-foreground">{t("picker.squad")}</Text> : null}
                         {!runtimeBound ? (
                           <Text
                             className="text-xs font-medium text-warning shrink-0"

@@ -125,6 +125,7 @@ export interface ChatConversationBodyProps {
   inputLeftAdornment?: ReactNode;
   /** Why the composer is locked while no agent is chosen (defaults to "create an agent"). */
   inputNoAgentPlaceholder?: string;
+  recipientName?: string;
   inputContextItems?: MentionItem[];
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
@@ -169,6 +170,7 @@ export function ChatConversationBody({
   onRetryProjectCheckin,
   inputLeftAdornment,
   inputNoAgentPlaceholder,
+  recipientName,
   inputContextItems,
   inputPageContext,
   inputProjects,
@@ -237,7 +239,7 @@ export function ChatConversationBody({
   const messagePages = unmountMessagesWhenInactive ? windowMessagesSource : messagePagesSource;
   const annotations = useChatAnnotationsFromPages({
     sessionId,
-    agentName: agent?.name,
+    agentName: recipientName ?? agent?.name,
     enabled: canSend && isMessagesVisible,
     messagePages,
   });
@@ -245,7 +247,7 @@ export function ChatConversationBody({
     enabled: useAppShell()?.workspaceV1 ?? false,
     canQuote: canSend,
     sessionId,
-    agentName: agent?.name,
+    agentName: recipientName ?? agent?.name,
     messagePages,
     revealRef: annotations.revealSourceRef,
     inputRef: conversation.inputRef,
@@ -255,9 +257,9 @@ export function ChatConversationBody({
   const imageReplyValue = useMemo(
     () =>
       agent && canSend && isMessagesVisible
-        ? { ...imageReply, agent: agent.name }
+        ? { ...imageReply, agent: recipientName ?? agent.name }
         : null,
-    [agent, canSend, imageReply, isMessagesVisible],
+    [agent, canSend, imageReply, isMessagesVisible, recipientName],
   );
 
   const quickActionsDisabled = Boolean(pendingTaskId) || !canSend;
@@ -529,7 +531,7 @@ export function ChatConversationBody({
             agentArchived={conversation.isAgentArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}
-            agentName={agent?.name}
+            agentName={recipientName ?? agent?.name}
             slashSkills={conversation.slashSkills}
             leftAdornment={inputLeftAdornment}
             contextItems={inputContextItems}

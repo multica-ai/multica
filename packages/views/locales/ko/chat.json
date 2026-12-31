@@ -26,6 +26,7 @@
   "input": {
     "page_context_add": "이 페이지를 컨텍스트로 추가",
     "page_context_remove": "페이지 컨텍스트 제거",
+    "squad_unavailable": "스쿼드를 사용할 수 없거나 리더가 변경되었습니다. 새 채팅을 시작하세요.",
     "placeholder_no_agent": "채팅을 시작하려면 에이전트를 만드세요",
     "placeholder_archived": "보관된 채팅입니다",
     "placeholder_archived_agent": "보관된 에이전트입니다",
@@ -254,7 +255,7 @@
     "others": "기타",
     "no_agents": "에이전트 없음",
     "history_group": "채팅 기록",
-    "agent_filter_placeholder": "에이전트 검색...",
+    "agent_filter_placeholder": "에이전트 또는 스쿼드 검색...",
     "agent_needs_runtime": "런타임 필요",
     "agent_needs_runtime_hint": "이 에이전트와 채팅하기 전에 런타임을 연결하세요"
   },

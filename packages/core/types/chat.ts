@@ -93,10 +93,17 @@ export interface ChatChannelSource {
   route_revision: number;
 }
 
+export type CreateChatSessionInput = (
+  | { agent_id: string; squad_id?: never }
+  | { squad_id: string; agent_id?: never }
+) & { title?: string; project_id?: string | null };
+
 export interface ChatSession {
   id: string;
   workspace_id: string;
   agent_id: string;
+  /** The session's original leader remains agent_id for squad chats. */
+  squad_id?: string | null;
   creator_id: string;
   /** Durable project context for every turn in this session. Null when the
    *  conversation uses workspace context only; optional for older servers. */

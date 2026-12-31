@@ -27,13 +27,14 @@ describe("clearWorkspaceStorage", () => {
     expect(adapter.removeItem).toHaveBeenCalledWith("multica_issues_scope:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica_my_issues_view:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica:chat:selectedAgentId:ws_123");
+    expect(adapter.removeItem).toHaveBeenCalledWith("multica:chat:selectedSquadId:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica:chat:selectedProjectId:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica:chat:activeSessionId:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica:chat:expanded:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica_navigation:ws_123");
     expect(adapter.removeItem).toHaveBeenCalledWith("multica:upgrade_invite:ws_123");
-    // 10 non-draft keys, and no registered drafts in this test.
-    expect(adapter.removeItem).toHaveBeenCalledTimes(10);
+    // 11 non-draft keys, and no registered drafts in this test.
+    expect(adapter.removeItem).toHaveBeenCalledTimes(11);
   });
 
   it("also clears registered draft keys via the registry", () => {
@@ -58,8 +59,8 @@ describe("clearWorkspaceStorage", () => {
     expect(adapter.removeItem).toHaveBeenCalledWith("multica_test_draft:ws_123");
     // Globally-namespaced draft keys are removed without the slug suffix.
     expect(adapter.removeItem).toHaveBeenCalledWith("multica_test_global_draft");
-    // 10 non-draft keys + 2 registered draft keys.
-    expect(adapter.removeItem).toHaveBeenCalledTimes(12);
+    // 11 non-draft keys + 2 registered draft keys.
+    expect(adapter.removeItem).toHaveBeenCalledTimes(13);
   });
 });
 

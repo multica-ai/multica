@@ -1,7 +1,7 @@
 "use client";
 
 import { selectConversationStarters } from "@multica/core/agents";
-import type { Agent } from "@multica/core/types";
+import type { Agent, Squad } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import {
@@ -11,18 +11,20 @@ import {
 
 export function EmptyState({
   agent,
+  squad,
   hasSessions = true,
   onPickPrompt,
 }: {
   agent: Agent | null;
+  squad?: Squad;
   hasSessions?: boolean;
   onPickPrompt: (prompt: string) => void;
 }) {
   const { t } = useT("chat");
-  const description = agent?.description?.trim();
+  const description = (squad ?? agent)?.description?.trim();
   const fallbackStarters = useFallbackConversationStarters();
   const { starters } = selectConversationStarters(
-    agent?.conversation_starters,
+    squad ? undefined : agent?.conversation_starters,
     fallbackStarters,
   );
 
@@ -34,8 +36,8 @@ export function EmptyState({
       <div className="flex max-w-md flex-col items-center gap-3 text-center">
         {agent && (
           <ActorAvatar
-            actorType="agent"
-            actorId={agent.id}
+            actorType={squad ? "squad" : "agent"}
+            actorId={squad?.id ?? agent.id}
             size="2xl"
             className="ring-1 ring-inset ring-border/80 shadow-surface"
           />
@@ -43,7 +45,7 @@ export function EmptyState({
         <div className="space-y-1.5">
           <h3 className="text-title font-semibold tracking-tight text-foreground">
             {agent
-              ? t(($) => $.empty_state.chat_with_named, { name: agent.name })
+              ? t(($) => $.empty_state.chat_with_named, { name: squad?.name ?? agent.name })
               : t(($) => $.empty_state.first_time_title)}
           </h3>
           {description && (

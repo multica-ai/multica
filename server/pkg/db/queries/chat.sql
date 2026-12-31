@@ -8,8 +8,8 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id, squad_id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('squad_id')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
@@ -1843,7 +1843,8 @@ INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, chat_session_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
-    fire_at, channel_context_revision, id, context, autopilot_run_id
+    fire_at, channel_context_revision, id, context, autopilot_run_id,
+    squad_id, usage_squad_id, delegated_from_task_id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL,
@@ -1861,7 +1862,8 @@ SELECT
     sqlc.narg('channel_context_revision')::bigint,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg('context')::jsonb,
-    sqlc.narg('autopilot_run_id')::uuid
+    sqlc.narg('autopilot_run_id')::uuid,
+    sqlc.narg('squad_id')::uuid, sqlc.narg('squad_id')::uuid, sqlc.narg('delegated_from_task_id')::uuid
 FROM enqueue_agent
 WHERE sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE

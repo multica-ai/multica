@@ -5,7 +5,7 @@
  * — tap opens the sessions + agent picker sheet.
  */
 import { Pressable, View } from "react-native";
-import type { Agent, ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { chatSessionDisplayTitle } from "@/lib/chat-session-title";
@@ -14,16 +14,18 @@ import { useT } from "@/lib/i18n";
 interface Props {
   currentSession: ChatSession | null;
   currentAgent: Agent | null;
+  squad?: Squad;
   onPress: () => void;
 }
 
 export function ChatTitleButton({
   currentSession,
   currentAgent,
+  squad,
   onPress,
 }: Props) {
   const { t } = useT("chat");
-  const agentName = currentAgent?.name ?? t("title.fallback");
+  const agentName = squad?.name ?? currentAgent?.name ?? t("title.fallback");
   const subtitle = chatSessionDisplayTitle(currentSession?.title, t);
 
   return (
@@ -35,10 +37,10 @@ export function ChatTitleButton({
       accessibilityLabel={t("a11y.sessions_agent_picker")}
     >
       <ActorAvatar
-        type={currentAgent ? "agent" : null}
-        id={currentAgent?.id ?? null}
+        type={squad ? "squad" : currentAgent ? "agent" : null}
+        id={squad?.id ?? currentAgent?.id ?? null}
         size={24}
-        showPresence
+        showPresence={!squad}
       />
       <View className="flex-1 min-w-0">
         <View className="flex-row items-center gap-1 min-w-0">

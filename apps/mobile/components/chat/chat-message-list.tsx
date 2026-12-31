@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type {
   Agent,
+  Squad,
   ChatMessage,
   ChatPendingTask,
   ChatQuickAction,
@@ -58,6 +59,7 @@ interface Props {
   hasSessions: boolean;
   /** Currently picked / inherited agent. */
   agent: Agent | null;
+  squad?: Squad;
   /** Receive a conversation-starter tap. Caller writes into the draft store
    *  (or focuses the composer with the text) — empty state stays neutral
    *  about send vs. preview. */
@@ -87,6 +89,7 @@ export function ChatMessageList({
   loading,
   hasSessions,
   agent,
+  squad,
   onPickPrompt,
   onQuickAction,
   quickActionsDisabled = false,
@@ -165,6 +168,7 @@ export function ChatMessageList({
       <ChatEmptyState
         hasSessions={hasSessions}
         agent={agent}
+        squad={squad}
         onPickPrompt={onPickPrompt}
       />
     );

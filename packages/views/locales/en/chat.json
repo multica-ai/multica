@@ -28,6 +28,7 @@
   "input": {
     "page_context_add": "Add this page as context",
     "page_context_remove": "Remove page context",
+    "squad_unavailable": "Squad unavailable or leader changed. Start a new chat.",
     "placeholder_no_agent": "Create an agent to start chatting",
     "placeholder_archived": "This chat is archived",
     "placeholder_archived_agent": "This agent has been archived",
@@ -262,7 +263,7 @@
     "others": "Others",
     "no_agents": "No agents",
     "history_group": "Chat history",
-    "agent_filter_placeholder": "Search agents...",
+    "agent_filter_placeholder": "Search agents or squads...",
     "agent_needs_runtime": "Needs runtime",
     "agent_needs_runtime_hint": "Bind a runtime before starting a chat with this agent"
   },

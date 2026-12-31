@@ -169,6 +169,12 @@ describe("ChatSessionSchema", () => {
     updated_at: "2026-08-18T00:00:00Z",
   };
 
+  it("keeps a squad binding and tolerates older or malformed sessions", () => {
+    expect(ChatSessionSchema.parse({ ...baseSession, squad_id: "team" }).squad_id).toBe("team");
+    expect(ChatSessionSchema.parse({ ...baseSession, squad_id: 42 }).squad_id).toBeUndefined();
+    expect(ChatSessionSchema.parse(baseSession).squad_id).toBeUndefined();
+  });
+
   it("accepts channel route metadata and leaves it absent for first-party Chats", () => {
     expect(ChatSessionSchema.parse(baseSession).channel_source).toBeUndefined();
 

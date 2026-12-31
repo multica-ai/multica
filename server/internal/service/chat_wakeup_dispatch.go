@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -89,6 +90,7 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 		RuntimeID:            agent.RuntimeID,
 		Priority:             2,
 		ChatSessionID:        session.ID,
+		SquadID:              session.SquadID,
 		InitiatorUserID:      w.RequesterID,
 		OriginatorUserID:     w.RequesterID,
 		AccountableUserID:    prepared.accountableUser,
@@ -191,6 +193,12 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
 	}
+	return s.enqueueAutomatedChatTurnForAgent(ctx, qtx, session, agent, params, nil)
+}
+
+// The caller holds the session and receiving agent locks. Squad handoffs
+// share the same hidden input, retry ownership and notification path.
+func (s *TaskService) enqueueAutomatedChatTurnForAgent(ctx context.Context, qtx *db.Queries, session db.ChatSession, agent db.Agent, params AutomatedChatTurnParams, source *db.AgentTaskQueue) (db.AgentTaskQueue, error) {
 	requesterID := params.RequesterID
 	if !requesterID.Valid {
 		requesterID = session.CreatorID
@@ -202,6 +210,13 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 		return db.AgentTaskQueue{}, err
 	}
 
+	var delegatedFrom pgtype.UUID
+	if source != nil {
+		delegatedFrom = source.ID
+		prepared.accountableUser = source.AccountableUserID
+		prepared.attrSource = pgtype.Text{String: string(attribution.SourceDelegation), Valid: true}
+	}
+
 	priority := params.Priority
 	if priority == 0 {
 		priority = 1
@@ -209,10 +224,12 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                   dbid.NewV7(),
-		AgentID:              session.AgentID,
+		AgentID:              agent.ID,
+		DelegatedFromTaskID:  delegatedFrom,
 		RuntimeID:            agent.RuntimeID,
 		Priority:             priority,
 		ChatSessionID:        session.ID,
+		SquadID:              session.SquadID,
 		InitiatorUserID:      requesterID,
 		OriginatorUserID:     requesterID,
 		AccountableUserID:    prepared.accountableUser,

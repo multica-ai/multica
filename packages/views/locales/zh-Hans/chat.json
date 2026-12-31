@@ -26,6 +26,7 @@
   "input": {
     "page_context_add": "将当前页面添加为上下文",
     "page_context_remove": "移除页面上下文",
+    "squad_unavailable": "小队已不可用或队长已更换，请新建对话。",
     "placeholder_no_agent": "创建一个智能体后才能开始对话",
     "placeholder_archived": "此对话已归档",
     "placeholder_archived_agent": "该智能体已归档",
@@ -254,7 +255,7 @@
     "others": "其他",
     "no_agents": "暂无智能体",
     "history_group": "对话历史",
-    "agent_filter_placeholder": "搜索智能体...",
+    "agent_filter_placeholder": "搜索智能体或小队...",
     "agent_needs_runtime": "需绑定运行时",
     "agent_needs_runtime_hint": "请先绑定运行时，再与该智能体开始对话"
   },
