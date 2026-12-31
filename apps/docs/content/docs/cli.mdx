@@ -246,7 +246,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` returns the N most recently active threads with every reply, which can be long.
 - Resolved threads are folded to their root and conclusion by default; add `--full` for the complete text.
 
-Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context. A list does not include descriptions: each row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get`.
+Lists can be trimmed to the fields you need, too: `multica issue list --output json --fields id,identifier,title,status`. The server projects the page when it supports the `fields` parameter, and the CLI filters client-side otherwise — either way it shrinks output and context. A list does not include descriptions: each row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get`. `issue search` takes the same `--fields` with `--output json` and also accepts the match keys (`match_source`, `matched_snippet`, `matched_description_snippet`, `matched_comment_snippet`); the CLI trims each result and keeps `comments_incomplete`. In every `--fields` list, `parent_id` is read as `parent_issue_id`, the key the output carries.
 
 To list issues by their last update time, pass both `--updated-since` and `--updated-until` as RFC3339 timestamps. The server returns issues whose current `updated_at` is at or after `since` and before `until`: `[since, until)`. These flags work with existing filters, sorting, and pagination. Keep the same bounds across pages; concurrent updates can change the result set because pagination does not provide a snapshot.
 
@@ -591,7 +591,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `assign <id>` | Assign or unassign | `--to` (fuzzy name match against members, agents, and squads), `--to-id`, `--unassign`, `--no-start` |
 | | `status <id> <status>` | Change status | `--no-start`, `--duplicate-of` |
 | | `reorder <id>` | Move within a column | |
-| | `search <query>` | Search issues | `--limit`, `--include-closed`, `--project` |
+| | `search <query>` | Search issues | `--limit`, `--include-closed`, `--project`, `--fields` (JSON only) |
 | | `children <id>` | List sub-issues grouped by stage | |
 | | `pull-requests <id>` | List linked PRs | |
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |

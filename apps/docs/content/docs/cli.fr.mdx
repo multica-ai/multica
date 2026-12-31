@@ -246,7 +246,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` renvoie les N fils les plus récemment actifs avec toutes leurs réponses, ce qui peut être long.
 - Les fils résolus sont repliés par défaut sur le premier commentaire et la conclusion ; ajoutez `--full` pour le texte complet.
 
-Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits. Une liste ne contient pas les descriptions : le champ `description` de chaque ligne vaut `null`, et `--fields` ne l'accepte pas ici. La description d'une tâche se lit avec `multica issue get`.
+Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits. Une liste ne contient pas les descriptions : le champ `description` de chaque ligne vaut `null`, et `--fields` ne l'accepte pas ici. La description d'une tâche se lit avec `multica issue get`. `issue search` accepte le même `--fields` avec `--output json`, ainsi que les clés de correspondance (`match_source`, `matched_snippet`, `matched_description_snippet`, `matched_comment_snippet`) ; la CLI réduit chaque résultat et conserve `comments_incomplete`. Dans toute liste `--fields`, `parent_id` est lu comme `parent_issue_id`, la clé présente dans la sortie.
 
 Pour lister les tâches selon leur dernière mise à jour, fournissez ensemble `--updated-since` et `--updated-until` au format RFC3339. Le serveur renvoie les tâches dont la valeur actuelle de `updated_at` est supérieure ou égale à `since` et strictement inférieure à `until` : `[since, until)`. Ces options se combinent avec les filtres, le tri et la pagination existants. Gardez les mêmes bornes entre les pages ; des mises à jour simultanées peuvent modifier les résultats, car la pagination ne fournit pas d'instantané.
 
@@ -576,7 +576,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `assign <id>` | Assigner ou désassigner | `--to` (correspondance approximative sur le nom parmi les membres, les agents et les squads), `--to-id`, `--unassign`, `--no-start` |
 | | `status <id> <status>` | Changer le statut | `--no-start`, `--duplicate-of` |
 | | `reorder <id>` | Déplacer au sein d'une colonne | |
-| | `search <query>` | Rechercher des tâches | `--limit`, `--include-closed`, `--project` |
+| | `search <query>` | Rechercher des tâches | `--limit`, `--include-closed`, `--project`, `--fields` (JSON uniquement) |
 | | `children <id>` | Lister les sous-tâches regroupées par étape | |
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |

@@ -246,7 +246,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
-列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。伺服端支援 `fields` 參數時直接在伺服端裁剪回應，舊伺服器則由 CLI 本地篩選；兩種方式都能減少輸出和上下文。列表不包含任務描述：每一列的 `description` 都是 `null`，這裡的 `--fields` 也不接受它。要讀某個任務的描述請用 `multica issue get`。
+列表也可以只取需要的欄位：`multica issue list --output json --fields id,identifier,title,status`。伺服端支援 `fields` 參數時直接在伺服端裁剪回應，舊伺服器則由 CLI 本地篩選；兩種方式都能減少輸出和上下文。列表不包含任務描述：每一列的 `description` 都是 `null`，這裡的 `--fields` 也不接受它。要讀某個任務的描述請用 `multica issue get`。`issue search` 在 `--output json` 下同樣支援 `--fields`，還可選比對資訊欄位（`match_source`、`matched_snippet`、`matched_description_snippet`、`matched_comment_snippet`）；CLI 會裁剪每筆結果，並保留 `comments_incomplete`。所有 `--fields` 都把 `parent_id` 當作 `parent_issue_id`，輸出中的鍵名仍是 `parent_issue_id`。
 
 ### 喚醒
 
@@ -559,7 +559,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `assign <id>` | 指派或取消指派 | `--to`（名稱模糊匹配成員、AI 代理或小隊）、`--to-id`、`--unassign`、`--no-start` |
 | | `status <id> <status>` | 修改狀態 | `--no-start`、`--duplicate-of` |
 | | `reorder <id>` | 在列內移動 | |
-| | `search <query>` | 搜尋任務 | `--limit`、`--include-closed`、`--project` |
+| | `search <query>` | 搜尋任務 | `--limit`、`--include-closed`、`--project`、`--fields`（僅 JSON） |
 | | `children <id>` | 按階段分組列出子任務 | |
 | | `pull-requests <id>` | 列出關聯的 PR | |
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |

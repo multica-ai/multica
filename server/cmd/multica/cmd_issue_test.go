@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -7229,6 +7230,7 @@ func newIssueSearchTestCmd() *cobra.Command {
 	cmd.Flags().Bool("include-closed", false, "")
 	cmd.Flags().String("project", "", "")
 	cmd.Flags().String("output", "json", "")
+	cmd.Flags().String("fields", "", "")
 	return cmd
 }
 
@@ -7389,13 +7391,137 @@ func TestRunIssueSearchProjectFilterErrors(t *testing.T) {
 }
 
 func TestIssueSearchCommandRegistration(t *testing.T) {
-	for _, flagName := range []string{"limit", "include-closed", "project", "output"} {
+	for _, flagName := range []string{"limit", "include-closed", "project", "output", "fields"} {
 		if issueSearchCmd.Flags().Lookup(flagName) == nil {
 			t.Errorf("expected --%s flag on issue search command", flagName)
 		}
 	}
 	if got := issueSearchCmd.Flags().Lookup("project").Usage; got != "Filter by project ID" {
 		t.Errorf("project flag usage = %q, want %q", got, "Filter by project ID")
+	}
+}
+
+// TestRunIssueSearchFieldsTrimsResults guards that --fields trims each search
+// result to the requested keys while keeping the response envelope, so the
+// comments_incomplete signal survives a narrow projection.
+func TestRunIssueSearchFieldsTrimsResults(t *testing.T) {
+	issue := fullTestIssue(t)
+	issue["match_source"] = "comment"
+	issue["matched_snippet"] = "a snippet"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{issue}, "comments_incomplete": true})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	cmd := newIssueSearchTestCmd()
+	_ = cmd.Flags().Set("fields", "identifier,parent_id,match_source")
+	stderr := captureStderr(t)
+	out, err := captureStdout(t, func() error { return runIssueSearch(cmd, []string{"auth"}) })
+	notes := stderr.read()
+	if err != nil {
+		t.Fatalf("runIssueSearch: %v", err)
+	}
+	var resp struct {
+		Issues             []map[string]any `json:"issues"`
+		CommentsIncomplete bool             `json:"comments_incomplete"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		t.Fatalf("unmarshal output: %v\noutput: %s", err, out)
+	}
+	if !resp.CommentsIncomplete {
+		t.Errorf("comments_incomplete was dropped:\n%s", out)
+	}
+	if len(resp.Issues) != 1 {
+		t.Fatalf("issues = %d, want 1", len(resp.Issues))
+	}
+	got := keysOf(resp.Issues[0])
+	slices.Sort(got)
+	if want := []string{"identifier", "match_source", "parent_issue_id"}; !slices.Equal(got, want) {
+		t.Fatalf("result keys = %v, want %v", got, want)
+	}
+	if !strings.Contains(notes, "parent_issue_id") {
+		t.Errorf("stderr does not explain the parent_id alias: %q", notes)
+	}
+}
+
+// TestRunIssueSearchRejectsBadFieldsBeforeAnyRequest guards that an unknown
+// --fields value is reported with the valid search fields, without a search.
+func TestRunIssueSearchRejectsBadFieldsBeforeAnyRequest(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+	cmd := newIssueSearchTestCmd()
+	_ = cmd.Flags().Set("fields", "id,bogus")
+	err := runIssueSearch(cmd, []string{"auth"})
+	if err == nil || !strings.Contains(err.Error(), `invalid --fields value "bogus"`) || !strings.Contains(err.Error(), "match_source") {
+		t.Fatalf("err = %v, want an invalid --fields error listing the search fields", err)
+	}
+	if requests != 0 {
+		t.Fatalf("requests = %d, want 0", requests)
+	}
+}
+
+// TestParseIssueFieldsFlagParentIDAlias guards that parent_id, the name agents
+// most often guess, is read as parent_issue_id on every --fields command
+// (issue list, get, search and view share this parser), deduplicated against
+// an explicit parent_issue_id, and explained on stderr.
+func TestParseIssueFieldsFlagParentIDAlias(t *testing.T) {
+	for _, valid := range [][]string{validIssueListFields, validIssueDetailFields, validIssueSearchFields, validIssueFields} {
+		cmd := &cobra.Command{Use: "x"}
+		cmd.Flags().String("fields", "", "")
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+		_ = cmd.Flags().Set("fields", "id, parent_id,parent_issue_id")
+		got, err := parseIssueFieldsFlag(cmd, valid)
+		if err != nil {
+			t.Fatalf("parseIssueFieldsFlag: %v", err)
+		}
+		if want := []string{"id", "parent_issue_id"}; !slices.Equal(got, want) {
+			t.Fatalf("fields = %v, want %v", got, want)
+		}
+		if !strings.Contains(stderr.String(), "parent_id is read as parent_issue_id") {
+			t.Fatalf("stderr = %q, want the alias note", stderr.String())
+		}
+	}
+}
+
+// TestRunIssueListParentIDAliasSendsRealField guards that the alias reaches
+// the server as the real key, so its projection keeps the parent.
+func TestRunIssueListParentIDAliasSendsRealField(t *testing.T) {
+	issue := fullTestIssue(t)
+	var gotFields string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotFields = r.URL.Query().Get("fields")
+		_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{issue}, "total": 1})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	cmd := newIssueListTestCmd()
+	_ = cmd.Flags().Set("output", "json")
+	_ = cmd.Flags().Set("fields", "id,parent_id")
+	out, err := captureStdout(t, func() error { return runIssueList(cmd, nil) })
+	if err != nil {
+		t.Fatalf("runIssueList: %v", err)
+	}
+	if gotFields != "id,parent_issue_id" {
+		t.Fatalf("fields query = %q, want id,parent_issue_id", gotFields)
+	}
+	if !strings.Contains(out, `"parent_issue_id"`) {
+		t.Fatalf("output lost parent_issue_id:\n%s", out)
 	}
 }
 
