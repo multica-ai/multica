@@ -604,7 +604,7 @@ func TestArchiveAndRestoreProjectKeepsMemberCheckinsOff(t *testing.T) {
 	for _, user := range []string{testUserID, p.other} {
 		got := p.get(t, user)
 		if got.CheckinEnabled || got.CheckinNextAt != nil || strOr(got.CheckinPausedReason) != "project_closed" {
-			t.Errorf("restored check-in for %s: enabled=%v next=%v reason=%q", user, got.CheckinEnabled, got.CheckinNextAt, strOr(got.CheckinPausedReason))
+			t.Errorf("restored check-in for %s: enabled=%v next=%q reason=%q", user, got.CheckinEnabled, strOr(got.CheckinNextAt), strOr(got.CheckinPausedReason))
 		}
 		if got.CheckinIntervalSeconds != 1800 {
 			t.Errorf("lost check-in preferences for %s", user)
@@ -612,5 +612,13 @@ func TestArchiveAndRestoreProjectKeepsMemberCheckinsOff(t *testing.T) {
 	}
 	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE project_id=$1 AND user_id=$2 AND checkin_instructions=$3", p.project.ID, p.other, "Review open issues"); n != 1 {
 		t.Error("lost the second member's check-in instructions")
+	}
+
+	resumed := p.put(t, p.other, map[string]any{"checkin_enabled": true}, http.StatusOK)
+	if !resumed.CheckinEnabled || resumed.CheckinNextAt == nil || resumed.CheckinPausedReason != nil || resumed.CheckinIntervalSeconds != 1800 {
+		t.Error("the second member could not resume their own check-in with the saved interval")
+	}
+	if original := p.get(t, testUserID); original.CheckinEnabled || original.CheckinNextAt != nil {
+		t.Error("resuming one member's check-in restarted the original chat's schedule")
 	}
 }
