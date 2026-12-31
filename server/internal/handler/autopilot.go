@@ -1027,7 +1027,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if parentID.Valid {
-		if !h.validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
+		if !validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
 			WorkspaceID: wsUUID, ProjectID: projectID, ParentIssueID: parentID,
 			ExecutionMode: req.ExecutionMode, AssigneeType: assigneeType, AssigneeID: assigneeUUID,
 		}) {
@@ -1409,7 +1409,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
 	if params.ParentIssueID.Valid && (req.ParentIssueID != nil || projectChanged || resuming || typeSent || idSent || nextExecutionMode != "create_issue") {
-		if !h.validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
+		if !validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
 			WorkspaceID: prev.WorkspaceID, ProjectID: params.ProjectID, ParentIssueID: params.ParentIssueID,
 			ExecutionMode: nextExecutionMode, AssigneeType: nextType, AssigneeID: nextID,
 		}) {
@@ -1692,13 +1692,13 @@ func (h *Handler) recordAutopilotRuleVersion(ctx context.Context, q *db.Queries,
 	return service.RecordAutopilotRuleVersion(ctx, q, ap, publishedByType, publishedByID)
 }
 
-func (h *Handler) validateAutopilotParent(w http.ResponseWriter, r *http.Request, q *db.Queries, actor db.Member, ap db.Autopilot) bool {
+func validateAutopilotParent(w http.ResponseWriter, r *http.Request, q *db.Queries, actor db.Member, ap db.Autopilot) bool {
 	if ap.ExecutionMode != "create_issue" {
 		writeError(w, http.StatusBadRequest, "parent_issue_id requires create_issue mode; clear it before switching modes")
 		return false
 	}
 	const unavailable = "parent issue not found in this workspace"
-	if !h.requireIssueIDVisible(w, r, uuidToString(ap.WorkspaceID), ap.ParentIssueID, http.StatusBadRequest, unavailable) {
+	if !requireIssueIDVisibleWithQueries(w, r, q, uuidToString(ap.WorkspaceID), ap.ParentIssueID, http.StatusBadRequest, unavailable) {
 		return false
 	}
 	_, err := service.LockAutopilotParent(r.Context(), q, ap, actor.UserID)
@@ -2302,7 +2302,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 		}
 		// Private-leader gate: the member configuring the autopilot must have
 		// access to the private leader, same as validateAssigneePair.
-		actorType, actorID := h.resolveActor(r, requestUserID(r), util.UUIDToString(workspaceID))
+		actorType, actorID := resolveActorWithQueries(r, q, requestUserID(r), util.UUIDToString(workspaceID))
 		if !canInvokeAgentWithQueries(r.Context(), q, leader, actorType, actorID, invokeOriginatorWithQueries(r, q, actorType, actorID), util.UUIDToString(workspaceID)) {
 			writeError(w, http.StatusForbidden, "cannot assign autopilot to squad with private leader")
 			return false

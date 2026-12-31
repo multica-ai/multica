@@ -34,6 +34,85 @@ func createParentAutopilot(t *testing.T, parent string) string {
 	return ap.ID
 }
 
+func TestAutopilotParentWritesFitOneConnection(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	assignee := createWebhookTestAgent(t, "Parent assignment")
+
+	// The originator and the assignee's owner can see the private issue,
+	// but the calling agent's owner cannot. The request check matters even
+	// when the dispatch check would allow the parent.
+	runtimeID := dbfx.Runtime(t, "Caller runtime", testutil.Cols{"owner_id": f.outsider})
+	caller := dbfx.Agent(t, "Caller", runtimeID, testutil.Cols{"owner_id": f.outsider})
+	task := dbfx.Task(t, caller, testutil.Cols{
+		"runtime_id": runtimeID, "status": "running", "originator_source": "direct_human",
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	wantHidden := func(t *testing.T, res *testutil.Response) {
+		t.Helper()
+		body := res.Want(http.StatusBadRequest).Map()
+		if len(body) != 1 || body["error"] != "parent issue not found in this workspace" {
+			t.Fatalf("unexpected private parent error: %v", body)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		as   actingCaller
+	}{
+		{"member", actingCaller{authUserID: f.outsideAdmin}},
+		{"agent", actingCaller{authUserID: f.outsider, agentID: caller, taskID: task}},
+	} {
+		t.Run(tc.name+"/create", func(t *testing.T) {
+			h := oneConnectionHandler(t)
+			create := func(parent string) *testutil.Response {
+				return testutil.Call(t, h.CreateAutopilot, tc.as.request("POST", "/api/autopilots", map[string]any{
+					"title": "Daily report", "assignee_id": assignee, "execution_mode": "create_issue", "parent_issue_id": parent,
+				}))
+			}
+			var ap AutopilotResponse
+			create(f.publicIssue).Want(http.StatusCreated).JSON(&ap)
+			dbfx.Cleanup(t, testutil.DeleteAutopilotByID, ap.ID)
+			dbfx.Cleanup(t, `DELETE FROM autopilot_rule_version WHERE autopilot_id = $1`, ap.ID)
+			if ap.ParentIssueID == nil || *ap.ParentIssueID != f.publicIssue {
+				t.Fatal("create did not return the visible parent")
+			}
+			wantHidden(t, create(f.secretIssue))
+			if n := dbfx.Count(t, `SELECT count(*) FROM autopilot WHERE assignee_id = $1`, assignee); n != 1 {
+				t.Fatalf("got %d autopilots, want only the visible parent write", n)
+			}
+		})
+		t.Run(tc.name+"/update", func(t *testing.T) {
+			h := oneConnectionHandler(t)
+			id := createWebhookTestAutopilot(t, assignee, "active", "create_issue")
+			dbfx.Cleanup(t, `DELETE FROM autopilot_rule_version WHERE autopilot_id = $1`, id)
+			update := func(parent string) *testutil.Response {
+				req := tc.as.request("PATCH", "/api/autopilots/"+id, map[string]any{"parent_issue_id": parent})
+				return testutil.Call(t, h.UpdateAutopilot, withURLParam(req, "id", id))
+			}
+			update(f.publicIssue).Want(http.StatusOK)
+			wantHidden(t, update(f.secretIssue))
+			saved, err := h.Queries.GetAutopilot(t.Context(), parseUUID(id))
+			if err != nil || saved.ParentIssueID != parseUUID(f.publicIssue) {
+				t.Fatalf("saved parent = %v, want %s, err = %v", saved.ParentIssueID, f.publicIssue, err)
+			}
+		})
+	}
+	t.Run("agent/squad", func(t *testing.T) {
+		// In-process callers without a task token also need the actor lookup
+		// on the transaction, both for the parent and for the squad leader.
+		h := oneConnectionHandler(t)
+		squad := dbfx.Squad(t, "Parent assignment squad", assignee)
+		req := newRequestAs(f.outsider, "POST", "/api/autopilots", map[string]any{
+			"title": "Squad report", "assignee_type": "squad", "assignee_id": squad,
+			"execution_mode": "create_issue", "parent_issue_id": f.publicIssue,
+		})
+		req.Header.Set("X-Agent-ID", caller)
+		req.Header.Set("X-Task-ID", task)
+		ap := testutil.Decode[AutopilotResponse](t, h.CreateAutopilot, req, http.StatusCreated)
+		dbfx.Cleanup(t, testutil.DeleteAutopilotByID, ap.ID)
+		dbfx.Cleanup(t, `DELETE FROM autopilot_rule_version WHERE autopilot_id = $1`, ap.ID)
+	})
+}
+
 func TestAutopilotParentBeforeAgentStarts(t *testing.T) {
 	ctx := t.Context()
 	parent := createTestIssue(t, "Report collection", "todo", "none")

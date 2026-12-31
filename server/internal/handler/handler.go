@@ -985,6 +985,10 @@ func requestUserID(r *http.Request) string {
 //
 //txconn:ignore only in-process callers and unit tests reach the queries; Auth strips both headers or has already resolved them
 func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (actorType, actorID string) {
+	return resolveActorWithQueries(r, h.Queries, userID, workspaceID)
+}
+
+func resolveActorWithQueries(r *http.Request, q *db.Queries, userID, workspaceID string) (actorType, actorID string) {
 	if r.Header.Get("X-Actor-Source") == "task_token" {
 		// Server-set header — the auth middleware stripped whatever the
 		// client sent and re-stamped X-Agent-ID from the token row. Trust
@@ -1007,7 +1011,7 @@ func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (act
 		return "member", userID
 	}
 	// Validate the agent exists in the target workspace.
-	agent, err := h.Queries.GetAgent(r.Context(), agentUUID)
+	agent, err := q.GetAgent(r.Context(), agentUUID)
 	if err != nil || uuidToString(agent.WorkspaceID) != workspaceID {
 		slog.Debug("resolveActor: X-Agent-ID rejected, agent not found or workspace mismatch", "agent_id", agentID, "workspace_id", workspaceID)
 		return "member", userID
@@ -1018,7 +1022,7 @@ func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (act
 		slog.Debug("resolveActor: X-Task-ID is not a valid UUID, falling back to member", "task_id", taskID)
 		return "member", userID
 	}
-	task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
+	task, err := q.GetAgentTask(r.Context(), taskUUID)
 	if err != nil || uuidToString(task.AgentID) != agentID {
 		slog.Debug("resolveActor: X-Task-ID rejected, task not found or agent mismatch", "agent_id", agentID, "task_id", taskID)
 		return "member", userID
