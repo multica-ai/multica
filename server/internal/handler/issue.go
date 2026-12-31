@@ -5256,10 +5256,6 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-	// Fail any linked autopilot runs before delete (DeleteIssueDependents clears issue_id).
-	_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
-
 	deleteResult, err := h.deleteIssueAndCollectAttachmentURLs(r.Context(), issue, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete issue")
@@ -5339,6 +5335,8 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 	}
 
+	var locked []db.Issue
+	var cancelled []db.AgentTaskQueue
 	result := issueDeleteResult{}
 	for _, issue := range issues {
 		if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
@@ -5423,12 +5421,31 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		} else if !errors.Is(contextErr, pgx.ErrNoRows) {
 			return issueDeleteResult{}, fmt.Errorf("load issue source context for delete: %w", contextErr)
 		}
+		tasks, err := service.CancelTasksForIssueInTx(ctx, qtx, issue.ID)
+		if err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel issue tasks: %w", err)
+		}
+		locked = append(locked, issue)
+		cancelled = append(cancelled, tasks...)
+	}
+	// Lock every active task before taking any shared autopilot quota lock.
+	// Settlement reads the task rows and linked runs still need their issue_id.
+	if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, cancelled...); err != nil {
+		return issueDeleteResult{}, err
+	}
+	for _, issue := range locked {
+		if _, err := qtx.FailAutopilotRunsByIssue(ctx, issue.ID); err != nil {
+			return issueDeleteResult{}, fmt.Errorf("fail issue autopilot runs: %w", err)
+		}
 		if err := deleteIssueRows(ctx, qtx, issue); err != nil {
 			return issueDeleteResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return issueDeleteResult{}, fmt.Errorf("commit issue delete: %w", err)
+	}
+	if len(cancelled) > 0 {
+		h.TaskService.BroadcastCancelledIssueTasks(ctx, cancelled, locked)
 	}
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelledWithTeamNoticeHolders(ctx, &teamNoticeHolders, cancelledAppRequests...)
@@ -6183,10 +6200,6 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 	if req.DryRun {
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": 0, "results": results, "dry_run": true})
 		return
-	}
-	for _, issue := range issues {
-		h.TaskService.CancelTasksForIssue(r.Context(), issue.ID)
-		_ = h.AutopilotService.FailAutopilotRunsByIssue(r.Context(), issue.ID)
 	}
 	deleteResult, err := h.deleteIssuesAndCollectAttachmentURLs(r.Context(), issues, excludedIDs)
 	if err != nil {

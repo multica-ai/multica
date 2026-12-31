@@ -3320,11 +3320,8 @@ func (s *TaskService) RebindUnclaimedAssignmentTasks(ctx context.Context, issueI
 // affected agent's status, and broadcasts task:cancelled events so frontends
 // clear their live cards.
 //
-// Callers are explicit issue-lifecycle cleanup paths only — DeleteIssue and
-// BatchDeleteIssues, where the owning issue row is going away so its tasks
-// must not be left orphaned. A plain status flip, `cancelled` included, no
-// longer routes here (MUL-4465): cancelling an issue is not an implicit "stop
-// all runs" switch. Do not re-add a status-driven caller.
+// Issue deletion uses CancelTasksForIssueInTx so a failed delete leaves its
+// runs alone. A plain status flip, including cancelled, must not stop runs.
 //
 // Before #1587 this path was "cancel rows and return", which left each affected
 // agent stuck at status="working" indefinitely, requiring a manual
@@ -3338,21 +3335,46 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 	// the receipt. It would neither replay nor settle — it would sit in the
 	// partial index forever.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
-		if err := qtx.DeleteCommentDeliveryObligationsForIssue(ctx, issueID); err != nil {
-			return err
-		}
 		var err error
-		cancelled, err = qtx.CancelAgentTasksByIssue(ctx, issueID)
+		cancelled, err = CancelTasksForIssueInTx(ctx, qtx, issueID)
 		if err != nil {
 			return err
 		}
-		return SettleTerminalTaskState(ctx, qtx, cancelled...)
+		return SettleAutopilotRunsForTerminalTasks(ctx, qtx, cancelled...)
 	}); err != nil {
 		return err
 	}
+	s.BroadcastCancelledIssueTasks(ctx, cancelled, nil)
+	return nil
+}
+
+// CancelTasksForIssueInTx leaves autopilot settlement to the caller, after it
+// has locked all active tasks in the batch and before it deletes their rows.
+func CancelTasksForIssueInTx(ctx context.Context, qtx *db.Queries, issueID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+	if err := qtx.DeleteCommentDeliveryObligationsForIssue(ctx, issueID); err != nil {
+		return nil, err
+	}
+	cancelled, err := qtx.CancelAgentTasksByIssue(ctx, issueID)
+	if err != nil {
+		return nil, err
+	}
+	return cancelled, SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, cancelled...)
+}
+
+// BroadcastCancelledIssueTasks runs after commit. For deleted issues the
+// workspace and revision must come from the pre-delete snapshots.
+func (s *TaskService) BroadcastCancelledIssueTasks(ctx context.Context, cancelled []db.AgentTaskQueue, deleted []db.Issue) {
+	scopes := make(map[pgtype.UUID]TaskScope, len(deleted))
+	for _, issue := range deleted {
+		scopes[issue.ID] = TaskScope{WorkspaceID: util.UUIDToString(issue.WorkspaceID), IssueRevision: issue.Revision}
+	}
 	for _, t := range cancelled {
 		s.captureTaskCancelled(ctx, t)
-		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
+		scope, ok := scopes[t.IssueID]
+		if !ok {
+			scope = s.ResolveTaskScope(ctx, t)
+		}
+		s.publishTaskEvent(protocol.EventTaskCancelled, scope.WorkspaceID, t, terminalTaskIssueFields(scope))
 	}
 	// Reconcile once per distinct agent instead of once per cancelled row:
 	// cancelling an issue often stops several tasks owned by the same agent,
@@ -3362,7 +3384,6 @@ func (s *TaskService) CancelTasksForIssue(ctx context.Context, issueID pgtype.UU
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(cancelled)
-	return nil
 }
 
 // distinctAgentIDs returns each agent id appearing in the cancelled rows once,

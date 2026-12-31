@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // The relationships an issue delete used to leave to foreign keys (MUL-11573):
@@ -983,5 +984,108 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 	}
 	if receipts != 0 {
 		t.Errorf("the delete recorded %d wakeup events for the issue it deletes", receipts)
+	}
+}
+
+// Hold the last issue's transcript until the request is cancelled. At this
+// point the delete has already processed the active runs, even for a batch.
+func TestDeleteIssueRollsBackActiveRuns(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtime := handlerTestRuntimeID(t)
+	agent := dbfx.Agent(t, "Issue delete active runs", runtime)
+	autopilot := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": testWorkspaceID, "title": "Issue delete", "assignee_id": agent,
+		"created_by_type": "member", "created_by_id": testUserID,
+	})
+	for _, kind := range []string{"single", "batch"} {
+		t.Run(kind, func(t *testing.T) {
+			ids := []string{dbfx.Issue(t, "First issue")}
+			if kind == "batch" {
+				ids = append(ids, dbfx.Issue(t, "Second issue"))
+				slices.Sort(ids)
+			}
+			var tasks, runs []string
+			for _, id := range ids {
+				tasks = append(tasks, dbfx.Task(t, agent, testutil.Cols{
+					"issue_id": id, "runtime_id": runtime, "status": "running",
+				}))
+				runs = append(runs, dbfx.Insert(t, "autopilot_run", testutil.Cols{
+					"autopilot_id": autopilot, "source": "manual", "status": "issue_created", "issue_id": id,
+				}))
+			}
+			last := tasks[len(tasks)-1]
+			dbfx.Insert(t, "task_message", testutil.Cols{"task_id": last, "seq": 1, "type": "text"})
+			holder, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer holder.Rollback(ctx)
+			if _, err := holder.Exec(ctx, "SELECT id FROM task_message WHERE task_id=$1 FOR UPDATE", last); err != nil {
+				t.Fatal(err)
+			}
+
+			bus := events.New()
+			h := New(testHandler.Queries, testPool, realtime.NewHub(), bus, nil, nil, nil, analytics.NoopClient{}, Config{})
+			recorder := &terminalWakeupRecorder{}
+			h.TaskService.TerminalWakeup = recorder
+			notified := make(map[string]int)
+			bus.Subscribe(protocol.EventTaskCancelled, func(e events.Event) {
+				if e.WorkspaceID == testWorkspaceID {
+					notified[e.TaskID]++
+				}
+			})
+			remove := func(ctx context.Context) int {
+				w := httptest.NewRecorder()
+				if kind == "single" {
+					req := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+ids[0], nil).WithContext(ctx), "id", ids[0])
+					h.DeleteIssue(w, req)
+				} else {
+					req := newRequest(http.MethodPost, "/api/issues/batch-delete", map[string]any{"issue_ids": ids})
+					h.BatchDeleteIssues(w, req.WithContext(ctx))
+				}
+				return w.Code
+			}
+			reqCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan int, 1)
+			go func() { done <- remove(reqCtx) }()
+			waitForBackendBlockedBy(t, ctx, int32(holder.Conn().PgConn().PID()))
+			cancel()
+			if code := <-done; code != http.StatusInternalServerError {
+				t.Fatalf("interrupted delete returned %d", code)
+			}
+			if err := holder.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE id=ANY($1::uuid[])", ids); n != len(ids) {
+				t.Errorf("retained %d/%d issues", n, len(ids))
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=ANY($1::uuid[]) AND status='running'", tasks); n != len(tasks) {
+				t.Errorf("still running: %d/%d", n, len(tasks))
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM autopilot_run WHERE id=ANY($1::uuid[]) AND status='issue_created' AND issue_id IS NOT NULL", runs); n != len(runs) {
+				t.Errorf("still linked and active: %d/%d", n, len(runs))
+			}
+			if len(recorder.terminal) != 0 || len(notified) != 0 {
+				t.Errorf("sent %d terminal hints and %d cancellations before commit", len(recorder.terminal), len(notified))
+			}
+			if code := remove(ctx); code != http.StatusOK && code != http.StatusNoContent {
+				t.Fatalf("retry delete returned %d", code)
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM autopilot_run WHERE id=ANY($1::uuid[]) AND status='failed' AND issue_id IS NULL", runs); n != len(runs) {
+				t.Errorf("failed and detached after retry: %d/%d", n, len(runs))
+			}
+			for _, id := range tasks {
+				if notified[id] != 1 {
+					t.Errorf("cancellation events for %s after retry: %d, want 1", id, notified[id])
+				}
+			}
+			if len(recorder.terminal) != len(tasks) {
+				t.Errorf("terminal hints after retry: %d, want %d", len(recorder.terminal), len(tasks))
+			}
+		})
 	}
 }
