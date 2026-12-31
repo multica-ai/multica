@@ -489,51 +489,64 @@ if ($unreadyResult.Probes.Count -ne 45) {
 # ---------------------------------------------------------------------------
 # 6b. Get-LatestVersion reads the tag from the releases page redirect
 # ---------------------------------------------------------------------------
+# {0} is the local server's own address. Each response answers one request.
+$tagPage = "{0}/multica-ai/multica/releases/tag"
 $latestVersionCases = @(
-    @{ Label = "redirect to a release"; Response = "302 Found`r`nLocation: https://github.com/multica-ai/multica/releases/tag/v0.15.0"; Expected = "v0.15.0" }
-    @{ Label = "redirect to something else"; Response = "302 Found`r`nLocation: https://github.com/login"; Expected = $null }
-    @{ Label = "no redirect"; Response = "200 OK"; Expected = $null }
-    @{ Label = "rate limited"; Response = "403 Forbidden"; Expected = $null }
+    @{ Label = "redirect to a release"; Responses = @("302 Found|$tagPage/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "relative redirect"; Responses = @("302 Found|/multica-ai/multica/releases/tag/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "renamed repository"; Responses = @("301 Moved Permanently|{0}/new/name/releases/latest", "302 Found|{0}/new/name/releases/tag/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "redirect loop"; Responses = @("302 Found|{0}/multica-ai/multica/releases/latest") * 10; Expected = $null }
+    @{ Label = "tag only in a login query"; Responses = @("302 Found|{0}/login?return_to=/multica-ai/multica/releases/tag/v0.15.0", "200 OK"); Expected = $null }
+    @{ Label = "tag on another site"; Responses = @("302 Found|https://other.example/multica-ai/multica/releases/tag/v0.15.0"); Expected = $null }
+    @{ Label = "space inside the tag"; Responses = @("302 Found|$tagPage/v%200.15.0", "200 OK"); Expected = $null }
+    @{ Label = "uppercase tag"; Responses = @("302 Found|$tagPage/V0.15.0", "200 OK"); Expected = $null }
+    @{ Label = "no redirect"; Responses = @("200 OK|$tagPage/v0.15.0"); Expected = $null }
+    @{ Label = "rate limited"; Responses = @("403 Forbidden|$tagPage/v0.15.0"); Expected = $null }
 )
 foreach ($case in $latestVersionCases) {
     $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
     $listener.Start()
+    $address = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+    $responses = @($case.Responses | ForEach-Object {
+        $status, $location = $_.Replace("{0}", $address) -split "\|", 2
+        if ($location) { "$status`r`nLocation: $location" } else { $status }
+    })
     $server = [powershell]::Create()
     try {
-        # Answer one request, and return its request line.
+        # Return the request line of every request answered.
         $null = $server.AddScript({
-            param($Listener, $Response)
-            $client = $Listener.AcceptTcpClient()
-            try {
-                $stream = $client.GetStream()
-                $reader = New-Object System.IO.StreamReader $stream
-                $requestLine = $reader.ReadLine()
-                while ($reader.ReadLine()) { }
-                $bytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Response`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
-                $stream.Write($bytes, 0, $bytes.Length)
-                $requestLine
-            } finally {
-                $client.Close()
+            param($Listener, $Responses)
+            foreach ($response in $Responses) {
+                $client = $Listener.AcceptTcpClient()
+                try {
+                    $stream = $client.GetStream()
+                    $reader = New-Object System.IO.StreamReader $stream
+                    $reader.ReadLine()
+                    while ($reader.ReadLine()) { }
+                    $bytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $response`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+                    $stream.Write($bytes, 0, $bytes.Length)
+                } finally {
+                    $client.Close()
+                }
             }
-        }).AddArgument($listener).AddArgument($case.Response)
+        }).AddArgument($listener).AddArgument($responses)
         $pending = $server.BeginInvoke()
-        $port = $listener.LocalEndpoint.Port
         $result = & {
             Invoke-Expression $definitions
-            Get-LatestVersion -ReleasesUrl "http://127.0.0.1:$port/releases"
+            Get-LatestVersion -ReleasesUrl "$address/multica-ai/multica/releases"
         }
         if (-not $pending.AsyncWaitHandle.WaitOne(10000)) {
-            Fail-Test "Get-LatestVersion [$($case.Label)]: no request reached the releases page"
+            Fail-Test "Get-LatestVersion [$($case.Label)]: expected $($responses.Count) request(s) to the releases page"
         }
-        $requestLine = "$($server.EndInvoke($pending))"
+        $requests = @($server.EndInvoke($pending))
     } finally {
         $listener.Stop()
         $server.Dispose()
     }
-    if ($requestLine -ne "GET /releases/latest HTTP/1.1") {
-        Fail-Test "Get-LatestVersion [$($case.Label)]: unexpected request '$requestLine'"
+    if ($requests[0] -ne "GET /multica-ai/multica/releases/latest HTTP/1.1") {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: unexpected request '$($requests[0])'"
     }
-    if ($result -ne $case.Expected) {
+    if ($result -cne $case.Expected) {
         Fail-Test "Get-LatestVersion [$($case.Label)]: expected '$($case.Expected)' got '$result'"
     }
 }

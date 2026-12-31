@@ -212,22 +212,36 @@ function Assert-ComposeSupportsSelfHost {
 # Latest release tag, or $null when it cannot be determined. Like install.sh,
 # this reads it from the releases page redirect: api.github.com allows only 60
 # anonymous requests an hour per IP. HttpWebRequest is the one client that exposes
-# a redirect the same way in Windows PowerShell 5.1 and PowerShell 7.
+# a redirect the same way in Windows PowerShell 5.1 and PowerShell 7. The target
+# must be a release page on the same site; other redirects there are followed, as
+# after a repository rename.
 function Get-LatestVersion {
     param([string]$ReleasesUrl = "$RepoWebUrl/releases")
 
     try {
-        $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create("$ReleasesUrl/latest")
-        $request.AllowAutoRedirect = $false
-        $request.Timeout = 30000
-        $response = $request.GetResponse()
-        try {
-            $location = $response.Headers["Location"]
-        } finally {
-            $response.Close()
-        }
-        if ($location -match '/releases/tag/(v\d+\.\d+\.\d+)$') {
-            return $Matches[1]
+        $origin = [System.Uri]"$ReleasesUrl/latest"
+        $uri = $origin
+        for ($hop = 0; $hop -lt 10; $hop++) {
+            $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($uri)
+            $request.AllowAutoRedirect = $false
+            $request.Timeout = 10000
+            $response = $request.GetResponse()
+            try {
+                $status = [int]$response.StatusCode
+                $location = $response.Headers["Location"]
+            } finally {
+                $response.Close()
+            }
+            if (@(301, 302, 303, 307, 308) -notcontains $status -or -not $location) {
+                return $null
+            }
+            $uri = New-Object System.Uri -ArgumentList $uri, $location
+            if ($uri.Scheme -ne $origin.Scheme -or $uri.Authority -ne $origin.Authority) {
+                return $null
+            }
+            if ($uri.AbsolutePath -cmatch '^/[^/]+/[^/]+/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)\z') {
+                return $Matches[1]
+            }
         }
         return $null
     } catch {

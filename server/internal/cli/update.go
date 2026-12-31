@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -213,6 +214,10 @@ func findChecksumManifestAsset(assets []GitHubReleaseAsset) (*GitHubReleaseAsset
 	return nil, fmt.Errorf("checksum manifest %q not present in release", ChecksumManifestName)
 }
 
+// errChecksumNotFound means the whole manifest was read and does not list the
+// asset, as opposed to a manifest that could not be read.
+var errChecksumNotFound = errors.New("not found in manifest")
+
 // parseChecksumManifest reads a GoReleaser-style "<sha256>  <filename>"
 // manifest and returns the lowercase hex SHA-256 for assetName. Returns an
 // error if the asset is absent so a typo (or the wrong manifest from a
@@ -238,7 +243,7 @@ func parseChecksumManifest(manifest []byte, assetName string) (string, error) {
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("read checksum manifest: %w", err)
 	}
-	return "", fmt.Errorf("checksum for %q not found in manifest", assetName)
+	return "", fmt.Errorf("checksum for %q %w", assetName, errChecksumNotFound)
 }
 
 // verifyAssetSHA256 returns nil when the SHA-256 of data matches the lowercase
@@ -316,17 +321,28 @@ func FetchLatestRelease() (*GitHubRelease, error) {
 	return &release, nil
 }
 
+// releaseTagPath matches the page of a stable release in any repository.
+var releaseTagPath = regexp.MustCompile(`^/[^/]+/[^/]+/releases/tag/(v\d+\.\d+\.\d+)$`)
+
 // fetchLatestReleaseTag reads the latest tag from where the releases page
-// redirects: /releases/latest -> /releases/tag/<tag>. Earlier redirects are
-// followed, so installed CLIs keep updating if the repository is ever renamed.
+// redirects: /releases/latest -> /releases/tag/<tag>. Earlier redirects on the
+// same site are followed, so installed CLIs keep updating if the repository is
+// ever renamed.
 func fetchLatestReleaseTag() (string, error) {
-	const tagPath = "/releases/tag/"
+	var tag string
 	client := &http.Client{
 		Timeout:   10 * time.Second,
 		Transport: DefaultTransport(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if strings.Contains(req.URL.Path, tagPath) || len(via) >= 10 {
+			if origin := via[0].URL; req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+				return fmt.Errorf("releases page redirected to another site: %s", req.URL.Host)
+			}
+			if match := releaseTagPath.FindStringSubmatch(req.URL.Path); match != nil {
+				tag = match[1]
 				return http.ErrUseLastResponse
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
 			}
 			return nil
 		},
@@ -336,14 +352,8 @@ func fetchLatestReleaseTag() (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
-
-	location, err := resp.Location()
-	if err != nil {
+	if tag == "" {
 		return "", fmt.Errorf("releases page returned %d without redirecting to a release", resp.StatusCode)
-	}
-	_, tag, _ := strings.Cut(location.Path, tagPath)
-	if !strings.HasPrefix(tag, "v") || !IsReleaseVersion(tag) {
-		return "", fmt.Errorf("releases page redirected to %s, which is not a release", location.Redacted())
 	}
 	return tag, nil
 }
@@ -394,12 +404,16 @@ func resolveReleaseArchive(tag, goos, goarch string, timeout time.Duration) (*re
 		return nil, fmt.Errorf("download checksum manifest: %w", err)
 	}
 	for _, name := range candidates {
-		var sum string
-		if sum, err = parseChecksumManifest(manifest, name); err == nil {
-			return &releaseArchive{name: name, url: releaseAssetDownloadURL(name, tag, assetURL(name)), sha256: sum}, nil
+		sum, err := parseChecksumManifest(manifest, name)
+		if errors.Is(err, errChecksumNotFound) {
+			continue
 		}
+		if err != nil {
+			return nil, fmt.Errorf("parse checksum manifest: %w", err)
+		}
+		return &releaseArchive{name: name, url: releaseAssetDownloadURL(name, tag, assetURL(name)), sha256: sum}, nil
 	}
-	return nil, fmt.Errorf("parse checksum manifest: no usable entry for %s/%s (tried: %s): %w", goos, goarch, strings.Join(candidates, ", "), err)
+	return nil, fmt.Errorf("checksum manifest has no entry for %s/%s (tried: %s)", goos, goarch, strings.Join(candidates, ", "))
 }
 
 // knownBrewPrefixes lists the install roots Homebrew uses on each platform.
