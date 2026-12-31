@@ -1,6 +1,6 @@
 import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
-import { groupTimelineWithProcess } from "../utils/process-timeline";
+import { groupTimelineWithProcess, type ChildActivityEvent } from "../utils/process-timeline";
 import { activityLabels } from "./activity-text";
 import { buildCommentRunView, commentRunOutput, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
@@ -84,11 +84,14 @@ export function issueTimelineIndex(
   timeline: readonly TimelineEntry[],
   tasks: readonly AgentTask[] | undefined,
   previous: IssueTimelineIndex | null,
+  childEvents?: ReadonlyMap<string, ChildActivityEvent>,
 ): IssueTimelineIndex {
   // A live view can retain the last visible run anchor while a new trigger
   // is still in flight. That decision is local to the view. It must neither
   // read nor populate a cold mount's snapshot.
-  if (!tasks || previous?.commentRuns.size) return buildIndex(timeline, tasks ?? [], previous);
+  if (!tasks || previous?.commentRuns.size || childEvents?.size) {
+    return buildIndex(timeline, tasks ?? [], previous, childEvents);
+  }
   let byTasks = indexes.get(timeline);
   if (!byTasks) {
     byTasks = new WeakMap();
@@ -109,6 +112,7 @@ function buildIndex(
     earlierLogs: Map<string, Map<string, CommentRunLog>>;
     timelineView: { threadReplies: Map<string, TimelineEntry[]> };
   } | null,
+  childEvents?: ReadonlyMap<string, ChildActivityEvent>,
 ) {
   const { entries: normalizedTimeline, anchorRedirects } = normalizeDelegatedFailureTimeline(timeline);
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns, earlierLogs } = buildCommentRunView(
@@ -263,6 +267,9 @@ function buildIndex(
   // Unanchored runs keep their enqueue-time slot while working, then use
   // the published reply's time or the run's end time.
   const entryById = new Map(displayTimeline.map((entry) => [entry.id, entry]));
+  // Only the display track sees these rows. They cannot become parent
+  // comments, run anchors, handoffs, deliverables or unread markers.
+  childEvents?.forEach(({ entry }) => visibleTopLevel.push(entry));
   const chronological = orderTimelineWithRuns(visibleTopLevel, visibleStandaloneRuns, entryById);
   const coalesced: (TimelineEntry | CommentRun)[] = [];
   for (const entry of chronological) {
@@ -273,8 +280,10 @@ function buildIndex(
     if (entry.type === "activity") {
       const prev = coalesced[coalesced.length - 1];
       if (
+        !childEvents?.has(entry.id) &&
         !NEVER_COALESCE_ACTIONS.has(entry.action!) &&
         prev && !("task" in prev) && prev.type === "activity" &&
+        !childEvents?.has(prev.id) &&
         prev.action === entry.action &&
         prev.actor_type === entry.actor_type &&
         prev.actor_id === entry.actor_id &&
@@ -302,6 +311,6 @@ function buildIndex(
     coalesced.push(entry);
   }
 
-  const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
+  const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById, childEvents) };
   return { normalizedTimeline, commentRuns: visibleCommentRuns, earlierLogs, displayTimeline, timelineView };
 }

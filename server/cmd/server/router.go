@@ -2590,6 +2590,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(apiRateLimiter.HeavyCommentRead("id")).Get("/comments", h.ListComments)
 					r.Get("/pinned-comments", h.ListPinnedComments)
 					r.Get("/timeline", h.ListTimeline)
+					r.Get("/child-activity", h.ListChildActivity)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
 					r.Get("/subscribers", h.ListIssueSubscribers)
 					r.Post("/subscribe", h.SubscribeToIssue)

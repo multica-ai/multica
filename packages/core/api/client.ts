@@ -534,6 +534,8 @@ import {
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
+  ChildActivitiesSchema,
+  EMPTY_CHILD_ACTIVITIES,
   UserSchema,
   WebhookDeliveryResponseSchema,
   BillingBalanceSchema,
@@ -3016,6 +3018,13 @@ export class ApiClient {
     });
     return parseWithFallback(raw, IssueTriggerPreviewSchema, { triggers: [], total_count: 0 }, {
       endpoint: "POST /api/issues/preview-trigger",
+    });
+  }
+
+  async listChildActivity(issueId: string, options?: { signal?: AbortSignal }) {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/child-activity`, options);
+    return parseWithFallback(raw, ChildActivitiesSchema, EMPTY_CHILD_ACTIVITIES, {
+      endpoint: "GET /api/issues/:id/child-activity",
     });
   }
 

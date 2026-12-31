@@ -565,7 +565,11 @@ export function onIssueCreated(
   if (issue.parent_issue_id) {
     const childrenKey = issueKeys.children(wsId, issue.parent_issue_id);
     markChildListOutdated(qc, childrenKey);
-    marks.push({ queryKey: childrenKey }, { queryKey: issueKeys.childProgress(wsId) });
+    marks.push(
+      { queryKey: childrenKey },
+      { queryKey: issueKeys.childActivity(wsId, issue.parent_issue_id) },
+      { queryKey: issueKeys.childProgress(wsId) },
+    );
   }
   // Like the projections above, these are server-owned, and every open tab
   // receives every `issue:created` of the workspace: an agent adding several
@@ -784,6 +788,12 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newParentId) });
   }
   if (oldParentId || newParentId) {
+    if (parentChanged || aggregateChanged.project || aggregateChanged.status || aggregateChanged.assignee) {
+      const parents = new Set([oldParentId, newParentId]);
+      markForCoalescedRefresh(qc, wsId, [...parents].flatMap((parent) =>
+        parent ? [{ queryKey: issueKeys.childActivity(wsId, parent) }] : [],
+      ));
+    }
     // A project move changes which members can see the sub-issue, and child
     // progress counts only sub-issues in projects the reader can see.
     if (aggregateChanged.status || aggregateChanged.project || parentChanged) {

@@ -559,6 +559,39 @@ describe("useRealtimeSync — ws instance change", () => {
     expect(calls).toContainEqual(["task-messages"]);
   });
 
+  it("coalesces child milestones for just the direct parent, including a child's first run", async () => {
+    vi.useFakeTimers();
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    const activity = vi.mocked(ws.on).mock.calls.find(([name]) => name === "activity:created")![1];
+    const key = issueKeys.childActivity("ws-1", "parent");
+    const other = issueKeys.childActivity("ws-1", "other");
+    qc.setQueryData(key, []);
+    qc.setQueryData(other, []);
+    qc.setQueryData(issueKeys.children("ws-1", "parent"), [{ id: "child" }]);
+    const queryFn = vi.fn(async () => []);
+    const unsubscribe = new QueryObserver(qc, { queryKey: key, queryFn, staleTime: Infinity }).subscribe(() => {});
+    try {
+      onAny({ type: "task:running", payload: { issue_id: "grandchild" } } as never);
+      activity({ issue_id: "child", entry: { action: "title_changed" } } as never);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(queryFn).not.toHaveBeenCalled();
+      for (const type of ["task:running", "task:completed"]) {
+        onAny({ type, payload: { issue_id: "child", task_id: "run" } } as never);
+      }
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(queryFn).toHaveBeenCalledTimes(1);
+      activity({ issue_id: "child", entry: { action: "squad_handoff" } } as never);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(queryFn).toHaveBeenCalledTimes(2);
+      expect(qc.getQueryState(other)?.isInvalidated).toBe(false);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
+  });
+
   function subtreeEvents() {
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });

@@ -90,6 +90,7 @@ export function useIssueRealtimeFallbackPolling(
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.childActivity(wsId, issueId), ...nonErrored }),
         // Keyed in ./wakeups, which imports this file.
         qc.invalidateQueries({ queryKey: ["issue-wakeups", wsId, issueId], ...nonErrored }),
         qc.invalidateQueries({ queryKey: ["issue-system-wakeups", wsId, issueId], ...nonErrored }),
@@ -226,6 +227,8 @@ export const issueKeys = {
     [...issueKeys.all(wsId), "duplicates"] as const,
   duplicates: (wsId: string, id: string) =>
     [...issueKeys.duplicatesAll(wsId), id] as const,
+  childActivityAll: (wsId: string) => [...issueKeys.all(wsId), "child-activity"] as const,
+  childActivity: (wsId: string, id: string) => [...issueKeys.childActivityAll(wsId), id] as const,
   /** Prefix for every per-parent children query in a workspace. */
   childrenAll: (wsId: string) =>
     [...issueKeys.all(wsId), "children"] as const,
@@ -668,6 +671,16 @@ export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.duplicates(wsId, id),
     queryFn: () => api.listIssueDuplicates(id),
+  });
+}
+
+export function childActivityOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: issueKeys.childActivity(wsId, id),
+    queryFn: ({ signal }) => api.listChildActivity(id, { signal }),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 

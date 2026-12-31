@@ -165,6 +165,19 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  it("keeps only known sub-issue milestones and ignores unexpected content", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const event = {
+      id: "child:run:0", issue_id: "child", actor_id: "agent", actor_type: "agent",
+      action: "task_started", created_at: "2026-01-10T12:00:00Z",
+    };
+    stubFetchJson([{ ...event, content: "not a comment", result: "not output" }, null,
+      { ...event, action: "future_action" }, { ...event, created_at: "bad" }]);
+    expect(await client.listChildActivity("parent")).toEqual([event]);
+    stubFetchJson({ entries: [] });
+    expect(await client.listChildActivity("parent")).toEqual([]);
+  });
+
   describe("listTimeline", () => {
     it("falls back to an empty array when the body is null", async () => {
       stubFetchJson(null);

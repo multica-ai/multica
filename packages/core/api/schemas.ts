@@ -1537,6 +1537,22 @@ export const TimelineEntriesSchema = z.array(TimelineEntrySchema);
 
 export const EMPTY_TIMELINE_ENTRIES: TimelineEntry[] = [];
 
+// This feed only carries read-only milestones. Drop unknown future actions
+// individually and keep comment fields and run payloads out of the projection.
+const ChildActivitySchema = z.object({
+  id: z.string().min(1),
+  issue_id: z.string().min(1),
+  actor_type: z.string(),
+  actor_id: z.string(),
+  action: z.enum(["created", "status_changed", "assignee_changed", "squad_handoff", "task_reassigned",
+    "task_started", "task_completed", "task_failed", "task_cancelled"]),
+  created_at: z.string().refine((value) => Number.isFinite(Date.parse(value))),
+  details: z.record(z.string(), z.string()).optional().catch(undefined),
+});
+export const ChildActivitiesSchema = z.array(ChildActivitySchema.nullable().catch(null))
+  .transform((rows) => rows.filter((row) => row !== null));
+export const EMPTY_CHILD_ACTIVITIES: z.infer<typeof ChildActivitiesSchema> = [];
+
 const OptionalStringSchema = z.preprocess(
   (value) => (typeof value === "string" ? value : undefined),
   z.string().optional(),

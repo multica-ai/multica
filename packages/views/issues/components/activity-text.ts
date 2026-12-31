@@ -233,6 +233,10 @@ export function formatActivity(
       return t(($) => $.activity.duplicate_removed, {
         identifier: details.duplicate_identifier || "?",
       });
+    case "child_created":
+      return t(($) => $.activity.child_created);
+    case "task_started":
+      return t(($) => $.activity.task_started);
     case "task_completed": {
       const count = entry.coalesced_count ?? 1;
       return count === 1

@@ -195,6 +195,125 @@ func (q *Queries) ListActivitiesForIssue(ctx context.Context, arg ListActivities
 	return items, nil
 }
 
+const listChildActivity = `-- name: ListChildActivity :many
+WITH children AS MATERIALIZED (
+    SELECT i.id, i.creator_type, i.creator_id, i.created_at
+    FROM issue i
+    WHERE i.workspace_id = $2 AND i.parent_issue_id = $3
+      AND i.id <> $3
+      AND (i.project_id IS NULL OR EXISTS (
+          SELECT 1 FROM project p
+          WHERE p.id = i.project_id AND p.workspace_id = i.workspace_id
+            AND p.archived_at IS NULL
+            AND ($4::uuid[] IS NULL
+                 OR NOT (p.id = ANY($4::uuid[])))
+      ))
+    ORDER BY COALESCE(i.last_activity_at, i.created_at) DESC, i.id DESC
+    LIMIT $5
+), milestones AS (
+    SELECT c.id AS issue_id, c.id AS source_id, c.creator_type AS actor_type,
+           c.creator_id AS actor_id, 'created'::text AS action,
+           '{}'::jsonb AS details, c.created_at
+    FROM children c
+    UNION ALL
+    SELECT c.id, a.id, a.actor_type, a.actor_id, a.action,
+           jsonb_strip_nulls(jsonb_build_object(
+               'from', a.details->>'from', 'to', a.details->>'to',
+               'from_id', a.details->>'from_id', 'to_id', a.details->>'to_id',
+               'to_type', a.details->>'to_type', 'kind', a.details->>'kind',
+               'from_agent_id', a.details->>'from_agent_id',
+               'to_agent_id', a.details->>'to_agent_id',
+               'handoff_to_type', a.details->>'handoff_to_type',
+               'handoff_to_id', a.details->>'handoff_to_id'
+           )), a.created_at
+    FROM children c
+    CROSS JOIN LATERAL (
+        SELECT l.id, l.actor_id, COALESCE(l.actor_type, '') AS actor_type, l.action, l.details, l.created_at
+        FROM activity_log l
+        WHERE l.workspace_id = $2 AND l.issue_id = c.id
+          AND l.action IN ('status_changed', 'assignee_changed', 'squad_handoff', 'task_reassigned')
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT $1
+    ) a
+    UNION ALL
+    SELECT c.id, t.id, 'agent', t.agent_id, e.action, '{}'::jsonb, e.at
+    FROM children c
+    CROSS JOIN LATERAL (
+        SELECT q.id, q.agent_id, q.started_at, q.completed_at, q.status
+        FROM agent_task_queue q
+        WHERE q.issue_id = c.id
+          AND (q.started_at IS NOT NULL OR q.completed_at IS NOT NULL)
+        ORDER BY GREATEST(q.started_at, q.completed_at) DESC, q.id DESC
+        LIMIT $1
+    ) t
+    JOIN agent ag ON ag.id = t.agent_id AND ag.workspace_id = $2
+    CROSS JOIN LATERAL (VALUES
+        ('task_started', t.started_at),
+        ('task_' || t.status, CASE WHEN t.status IN ('completed', 'failed', 'cancelled') THEN t.completed_at END)
+    ) e(action, at)
+    WHERE e.at IS NOT NULL
+)
+SELECT issue_id, source_id, actor_type, actor_id, action, details, created_at
+FROM milestones
+ORDER BY created_at DESC, source_id DESC, action ASC
+LIMIT $1
+`
+
+type ListChildActivityParams struct {
+	EventLimit       int32         `json:"event_limit"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ParentIssueID    pgtype.UUID   `json:"parent_issue_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	ChildLimit       int32         `json:"child_limit"`
+}
+
+type ListChildActivityRow struct {
+	IssueID   pgtype.UUID        `json:"issue_id"`
+	SourceID  pgtype.UUID        `json:"source_id"`
+	ActorType string             `json:"actor_type"`
+	ActorID   pgtype.UUID        `json:"actor_id"`
+	Action    string             `json:"action"`
+	Details   []byte             `json:"details"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Keep the parent timeline's window independent. Bound both the sibling
+// fan-out and each source before merging. Creation and run milestones have
+// canonical timestamps; never replay their legacy activity_log copies.
+func (q *Queries) ListChildActivity(ctx context.Context, arg ListChildActivityParams) ([]ListChildActivityRow, error) {
+	rows, err := q.db.Query(ctx, listChildActivity,
+		arg.EventLimit,
+		arg.WorkspaceID,
+		arg.ParentIssueID,
+		arg.HiddenProjectIds,
+		arg.ChildLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChildActivityRow{}
+	for rows.Next() {
+		var i ListChildActivityRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.SourceID,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.Details,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentSquadHandoffs = `-- name: ListRecentSquadHandoffs :many
 SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at FROM activity_log
 WHERE issue_id = $1
