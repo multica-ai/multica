@@ -117,6 +117,8 @@ Multica는 저장된 secret으로 모든 delivery를 검증하므로 일치하�
 - **태스크 연결** — 제목이나 브랜치의 번호, 그리고 본문에서 종료 키워드 바로 뒤에 쓴 번호가 PR을 태스크에 연결합니다. 본문의 단순 언급은 연결하지 않습니다. 태스크에 연결된 PR(GitHub와 자체 호스팅 모두)이 모두 merge되면 [GitHub](/github-integration)와 같은 설정과 규칙에 따라 워크스페이스가 정한 상태로 태스크를 옮깁니다. 제공자를 연결하면 이 페이지에도 같은 **PR 병합 후 태스크 상태** 설정이 표시됩니다.
 - **CI** — Forgejo/Gitea commit status와 GitLab pipeline을 head commit의 통과/실패/진행 중 check bar로 집계합니다.
 
+[워크스페이스 PR 목록](/github-integration#workspace-pull-requests)에는 GitHub PR과 함께 이 서비스에서 연결한 풀 리퀘스트와 병합 요청이 표시됩니다.
+
 ## 에이전트의 Pull Request 생성
 
 PR을 만드는 데 Multica의 Git 코드 호스팅 설정은 필요하지 않습니다. 에이전트는 런타임에서 저장소를 checkout하고 런타임 host 자체의 Git 자격 증명으로 브랜치를 push하고 PR을 만듭니다. 에이전트가 특정 코드 호스팅에서 작업하게 하려면 SSH deploy key 또는 host의 Git credential helper에 저장된 token 등을 사용해 데몬 host가 해당 서비스에 인증할 수 있게 하고 평소처럼 저장소 URL을 추가하세요. 저장소 checkout은 모든 Git URL을 지원하므로 제공자별 설정이 필요하지 않습니다.

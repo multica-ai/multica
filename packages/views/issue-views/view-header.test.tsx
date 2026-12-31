@@ -121,6 +121,11 @@ beforeEach(() => {
   myIssuesViewStore.setState({ scope: "assigned" });
 });
 
+it("links the workspace header to the pull request overview", () => {
+  renderHeader("workspace", "workspace-pr-link");
+  expect(screen.getByRole("link", { name: "Pull requests" })).toHaveAttribute("href", "/acme/pull-requests");
+});
+
 describe("IssueViewHeader copy link", () => {
   it.each([
     {

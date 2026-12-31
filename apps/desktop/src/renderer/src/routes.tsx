@@ -29,6 +29,7 @@ const MemberDetailPage = lazy(() => import("./pages/member-detail-page").then((m
 const RuntimeDetailPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeDetailPage })));
 const RuntimeSettingsPage = lazy(() => import("./pages/runtime-detail-page").then((m) => ({ default: m.RuntimeSettingsPage })));
 const AttachmentPreviewRoute = lazy(() => import("./pages/attachment-preview-page").then((m) => ({ default: m.AttachmentPreviewRoute })));
+const PullRequestsPage = lazy(() => import("@multica/views/issues/pull-requests"));
 const ProjectsPage = lazy(() => import("@multica/views/projects/components").then((m) => ({ default: m.ProjectsPage })));
 const DashboardPage = lazy(() => import("@multica/views/dashboard").then((m) => ({ default: m.DashboardPage })));
 const AutopilotsPage = lazy(() => import("@multica/views/autopilots/components").then((m) => ({ default: m.AutopilotsPage })));
@@ -124,6 +125,7 @@ export const appRoutes: RouteObject[] = [
             path: "issues/:id/deliverables/:name",
             element: <IssueDetailPage />,
           },
+          { path: "pull-requests", element: <PullRequestsPage /> },
           { path: "projects", element: <ProjectsPage /> },
           { path: "projects/:id", element: <ProjectDetailPage /> },
           { path: "autopilots", element: <AutopilotsPage /> },

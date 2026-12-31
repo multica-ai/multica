@@ -42,7 +42,7 @@ import { useNavigation } from "../navigation";
  */
 // The workspace sections a guest (MUL-9420) may open; every other section is
 // about agents or workspace administration, which the server refuses it.
-const GUEST_SECTIONS = new Set(["inbox", "my-issues", "issues", "projects", "settings"]);
+const GUEST_SECTIONS = new Set(["inbox", "my-issues", "issues", "pull-requests", "projects", "settings"]);
 
 export function useDashboardGuard() {
   const { pathname, replace } = useNavigation();

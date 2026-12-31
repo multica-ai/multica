@@ -609,6 +609,7 @@ export function applyWorkspaceUpdatedToCache(
     const cached = list?.find((w) => w.id === next.id) ?? null;
     if (cached && cached.issue_prefix !== next.issue_prefix) {
       qc.invalidateQueries({ queryKey: issueKeys.all(next.id) });
+      qc.invalidateQueries({ queryKey: githubKeys.workspacePullRequests(next.id) });
     }
     if (
       cached &&
@@ -860,6 +861,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
       { queryKey: workspaceKeys.skills(wsId) },
       { queryKey: workspaceKeys.invitations(wsId) },
       { queryKey: projectKeys.all(wsId) },
+      { queryKey: githubKeys.workspacePullRequests(wsId) },
       { queryKey: autopilotKeys.all(wsId), predicate: (query) => !isSettledOrPendingCronPreview(query) },
       { queryKey: agentActivityKeys.all(wsId) },
       { queryKey: agentRunCountsKeys.all(wsId) },
@@ -1132,6 +1134,7 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) {
           qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+          qc.invalidateQueries({ queryKey: githubKeys.workspacePullRequests(wsId) });
           // Workflow responses include the projects using them. Creating,
           // deleting or changing a project also changes that usage list.
           qc.invalidateQueries({ queryKey: issueWorkflowKeys.all(wsId) });
@@ -1732,7 +1735,11 @@ export function useRealtimeSync(
     const unsubProjectAccessRevoked = ws.on("project:access_revoked", (payload) => {
       const wsId = getCurrentWsId();
       const projectId = (payload as { project_id?: unknown } | null)?.project_id;
-      if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
+      if (wsId && typeof projectId === "string" && projectId) {
+        dropRevokedProject(qc, wsId, projectId);
+        // Drop the old links immediately, even if the replacement read fails.
+        void qc.resetQueries({ queryKey: githubKeys.workspacePullRequests(wsId) });
+      }
       invalidateWorkspaceScopedQueries(qc);
     });
 
@@ -1787,6 +1794,9 @@ export function useRealtimeSync(
         if (payload.status_changed) refreshIssueWakeups(wsId, issue.id);
         else if (payload.assignee_changed) refreshSystemWakeups(wsId, issue.id);
         const overviews: QueryFilters[] = [];
+        if (payload.title_changed || payload.project_changed || payload.assignee_changed) {
+          overviews.push({ queryKey: githubKeys.workspacePullRequests(wsId) });
+        }
         // Only open issues count, so the summary refreshes when an issue it
         // lists changes status. A paused rule is listed again on reopen.
         const summariesKey = ["issue-wakeup-summaries", wsId];
@@ -1879,6 +1889,7 @@ export function useRealtimeSync(
         // The event does not name the parent whose sub-issue rule counted it.
         markForCoalescedRefresh(qc, wsId, [
           ...wakeupOverviewFilters(wsId),
+          { queryKey: githubKeys.workspacePullRequests(wsId) },
           { queryKey: ["issue-system-wakeups", wsId] },
         ]);
       }

@@ -117,6 +117,8 @@ Multica は保存済みの secret で各 delivery を検証するため、一致
 - **タスクの紐づけ** — タイトルまたはブランチの番号、および本文で終了キーワードの直後に置いた番号で PR をタスクへ紐づけます。本文中の通常の参照では紐づきません。タスクに紐づく PR（GitHub とセルフホストの両方）がすべてマージされると、[GitHub](/github-integration) と同じ設定とルールに従って、ワークスペースが選んだステータスへタスクを移動します。プロバイダーを接続すると、このページにも同じ **PR マージ後のタスクのステータス** 設定が表示されます。
 - **CI** — Forgejo/Gitea の commit status と GitLab pipeline を、head commit の成功/失敗/進行中チェックバーへ集約します。
 
+[ワークスペースの PR 一覧](/github-integration#workspace-pull-requests)には GitHub の PR と各プロバイダーの関連付け済みプルリクエストやマージリクエストが表示されます。
+
 ## エージェントによる Pull Request の作成
 
 PR の作成には Multica 側の Git ホスティング設定は不要です。エージェントはランタイムでリポジトリを checkout し、ランタイムホスト自身の Git 認証情報を使ってブランチを push し、PR を作成します。エージェントを特定の Git ホスティングで動かすには、SSH deploy key やホストの Git credential helper に保存したトークンなどを使って、デーモンホストがその Git ホスティングへ認証できるようにし、通常どおりリポジトリ URL を追加してください。任意の Git URL を checkout できるため、プロバイダー固有の設定は必要ありません。

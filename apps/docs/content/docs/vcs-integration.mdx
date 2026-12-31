@@ -118,6 +118,8 @@ Multica authenticates every delivery against the stored secret, so a webhook wit
 - **Issue links**: an identifier in the title or branch links the PR to the issue, as does an identifier after a closing keyword in the body; a bare mention in the body links nothing. Once every PR linked to the issue is merged, across GitHub and self-hosted providers, the issue moves to the status the workspace chose, under the same setting and rules as [GitHub](/github-integration#when-merged-prs-move-an-issue). This page shows the same **After PRs merge, move the issue to** setting once a provider is connected.
 - **CI**: Forgejo/Gitea commit statuses and GitLab pipelines aggregate into a passed/failed/pending checks bar for the head commit.
 
+The [workspace PR overview](/github-integration#workspace-pull-requests) includes linked pull requests and merge requests from these providers alongside GitHub PRs.
+
 ## Agents opening pull requests
 
 Agents need no provider configuration in Multica to open PRs. They check out repositories in the runtime and push branches and open PRs using the runtime host's own Git credentials. To let agents work against a provider, ensure the daemon host can authenticate to it (for example with an SSH deploy key, or a token in the host's Git credential helper) and add the repository URL as usual. Repository checkout works with any Git URL, so no provider-specific wiring is required.

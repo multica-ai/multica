@@ -1399,6 +1399,33 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("listWorkspacePullRequests", () => {
+    it("requires a visible link, preserves future states and never invents CI", async () => {
+      const issue = { id: "i", identifier: "LAB-1", title: "Fix" };
+      const pr = {
+        id: "p", provider: "github", repo_owner: "lab", repo_name: "app", number: 7,
+        state: "future", html_url: "https://github.test/lab/app/pull/7",
+        issues: [issue, null], checks_conclusion: "unknown", author_login: 42,
+      };
+      stubFetchJson({ pull_requests: [
+        pr, null, { ...pr, issues: [] }, { ...pr, issues: [null] },
+        { ...pr, html_url: "javascript:void(0)" },
+      ] });
+      const client = new ApiClient("https://api.example.test");
+      const rows = await client.listWorkspacePullRequests("ws-1");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        state: "future", checks_conclusion: null, author_login: null,
+        issues: [issue], pr_updated_at: null,
+      });
+    });
+
+    it("falls back to an empty list for a malformed payload", async () => {
+      stubFetchJson({ pull_requests: "bad" });
+      await expect(new ApiClient("https://api.example.test").listWorkspacePullRequests("ws-1")).resolves.toEqual([]);
+    });
+  });
+
   describe("listIssuePullRequestSummaries", () => {
     it("drops a malformed row instead of blanking every card's PR chips", async () => {
       stubFetchJson({

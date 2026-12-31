@@ -659,6 +659,32 @@ const IssuePullRequestSummarySchema = z.object({
   html_url: z.string(),
 }).loose();
 
+const WorkspacePullRequestIssueSchema = z.object({
+  id: z.string().min(1),
+  identifier: z.string().min(1),
+  title: z.string().catch(""),
+  project_id: z.string().nullable().catch(null),
+  project_title: z.string().nullable().catch(null),
+  assignee_type: z.string().nullable().catch(null),
+  assignee_id: z.string().nullable().catch(null),
+});
+
+const WorkspacePullRequestSchema = IssuePullRequestSummarySchema.omit({ issue_id: true }).extend({
+  provider: z.string().min(1),
+  html_url: z.url({ protocol: /^https?$/ }),
+  pr_updated_at: z.string().nullable().catch(null),
+  author_login: z.string().nullable().catch(null),
+  checks_conclusion: z.enum(["failed", "pending", "passed"]).nullable().catch(null),
+  snapshot_stale: z.boolean().catch(false),
+  issues: lenientArray(WorkspacePullRequestIssueSchema).refine((issues) => issues.length > 0),
+});
+
+export type WorkspacePullRequest = z.infer<typeof WorkspacePullRequestSchema>;
+
+export const WorkspacePullRequestsResponseSchema = z.object({
+  pull_requests: lenientArray(WorkspacePullRequestSchema),
+});
+
 export const IssuePullRequestSummariesResponseSchema = z.object({
   pull_requests: lenientArray(IssuePullRequestSummarySchema),
 }).loose();

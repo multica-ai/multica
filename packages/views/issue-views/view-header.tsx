@@ -15,6 +15,7 @@ import {
   Copy,
   Layers,
   Link2,
+  GitPullRequest,
   ListTodo,
   MoreHorizontal,
   Pencil,
@@ -27,7 +28,8 @@ import {
   Trash2,
   Users,
 } from "@multica/ui/icons";
-import { Button } from "@multica/ui/components/ui/button";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Separator } from "@multica/ui/components/ui/separator";
 import {
@@ -78,6 +80,7 @@ import {
 } from "@multica/core/issues/stores/filter-tree";
 import type { Project } from "@multica/core/types";
 import { useAppShell } from "../layout/app-shell-context";
+import { AppLink } from "../navigation/app-link";
 import { PageHeader } from "../layout/page-header";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -593,6 +596,17 @@ export function IssueViewHeader({
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
           />}
+          {base.kind === "workspace" && (
+            <TooltipHint label={t(($) => $.detail.section_pull_requests)} side="bottom">
+              <AppLink
+                href={paths.pullRequests()}
+                aria-label={t(($) => $.detail.section_pull_requests)}
+                className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+              >
+                <GitPullRequest />
+              </AppLink>
+            </TooltipHint>
+          )}
           {beforeCreate}
           {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton

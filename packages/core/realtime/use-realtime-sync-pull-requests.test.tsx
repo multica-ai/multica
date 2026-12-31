@@ -74,6 +74,7 @@ describe("useRealtimeSync — pull_request events", () => {
   const issue1 = githubKeys.pullRequests("issue-1");
   const issue2 = githubKeys.pullRequests("issue-2");
   const issue3 = githubKeys.pullRequests("issue-3");
+  const overview = githubKeys.workspacePullRequests("ws-1");
   const summaries = githubKeys.pullRequestSummaries("ws-1");
   const invalidated = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
 
@@ -82,6 +83,7 @@ describe("useRealtimeSync — pull_request events", () => {
     qc.setQueryData(issue2, list("pr-1"));
     qc.setQueryData(issue3, list("pr-9"));
     qc.setQueryData(summaries, {});
+    qc.setQueryData(overview, [{ id: "pr-1" }]);
   }
 
   it("refreshes the named issues and the lists that show the PR, not other issues", async () => {
@@ -98,9 +100,17 @@ describe("useRealtimeSync — pull_request events", () => {
     );
 
     await waitFor(() => expect(invalidated(summaries)).toBe(true));
+    expect(invalidated(overview)).toBe(true);
     expect(invalidated(issue1)).toBe(true);
     expect(invalidated(issue2)).toBe(true);
     expect(invalidated(issue3)).toBe(false);
+  });
+
+  it("drops cached overview links immediately on project access revocation", () => {
+    const deliver = mount();
+    seed();
+    act(() => deliver("project:access_revoked", { project_id: "secret" }));
+    expect(qc.getQueryData(overview)).toBeUndefined();
   });
 
   it("refreshes an issue named only by issue_id", async () => {

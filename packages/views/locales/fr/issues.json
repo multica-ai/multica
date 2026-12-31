@@ -511,6 +511,23 @@
     "issue_scope": "Dans ce ticket",
     "resize": "Redimensionner l'aperçu"
   },
+  "pr_overview": {
+    "search": "Rechercher une PR ou une tâche",
+    "repository": "Dépôt",
+    "author": "Auteur",
+    "unknown_author": "Auteur inconnu",
+    "no_review": "Statut de revue indisponible",
+    "failed": "CI en échec",
+    "pending": "CI en attente",
+    "passed": "CI réussie",
+    "unavailable": "CI indisponible",
+    "stale": "CI obsolète",
+    "recent": "Activité récente",
+    "failures_first": "Échecs en premier",
+    "load_error": "Impossible de charger les pull requests",
+    "unknown_state": "État inconnu",
+    "unknown_time": "Heure inconnue"
+  },
   "detail": {
     "metadata_close": "Fermer les métadonnées",
     "metadata_copy": "Copier les métadonnées",

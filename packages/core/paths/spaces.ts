@@ -32,6 +32,7 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   "my-issues": "work",
   compose: "work",
   issues: "work",
+  "pull-requests": "work",
   projects: "work",
   views: "work",
   agents: "team",

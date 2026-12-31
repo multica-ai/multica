@@ -503,6 +503,23 @@
     "issue_scope": "이 태스크 내",
     "resize": "미리보기 너비 조절"
   },
+  "pr_overview": {
+    "search": "PR 또는 태스크 검색",
+    "repository": "저장소",
+    "author": "작성자",
+    "unknown_author": "알 수 없는 작성자",
+    "no_review": "리뷰 상태를 확인할 수 없음",
+    "failed": "CI 실패",
+    "pending": "CI 대기 중",
+    "passed": "CI 통과",
+    "unavailable": "CI 정보 없음",
+    "stale": "오래된 CI 정보",
+    "recent": "최근 활동",
+    "failures_first": "실패 우선",
+    "load_error": "풀 리퀘스트를 불러올 수 없습니다",
+    "unknown_state": "알 수 없는 상태",
+    "unknown_time": "알 수 없는 시간"
+  },
   "detail": {
     "metadata_close": "메타데이터 닫기",
     "metadata_copy": "메타데이터 복사",
