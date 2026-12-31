@@ -609,6 +609,14 @@ func userMessage(err error, lang Language) string {
 		if kind == KindRateLimited {
 			return rateLimitedMessage(httpErr, lang)
 		}
+		// The generic 403 copy names no cause, because that could confirm a
+		// resource exists. These two are about how the caller signed in, and
+		// the server's sentence says what to do instead.
+		if code := ServerErrorCode(httpErr); code == "session_required" || code == "second_factor_required" {
+			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+				return serverMsg
+			}
+		}
 		// Validation and conflict errors carry a useful server-provided
 		// message; surface it instead of the generic line. A body we cannot
 		// recognize still falls back to the template, so this never dumps a

@@ -160,6 +160,8 @@
     "prop_thinking": "추론",
     "prop_speed": "속도",
     "prop_concurrency": "동시 실행",
+    "minimal_brief_label": "런타임 안내 최소화",
+    "minimal_brief_desc": "태스크 실행에서 런타임 안내를 Multica CLI에 대한 한 문장, 에이전트 지침, 저장소 목록으로 줄입니다. Multica의 워크플로 안내는 포함되지 않습니다.",
     "prop_owner": "소유자",
     "prop_created": "생성일",
     "avatar_label": "아바타",
@@ -891,10 +893,6 @@
     }
   },
   "held_runs": {
-    "notice_other": "실행 {{count}}개가 인증을 기다리고 있습니다",
-    "title": "2단계 인증을 기다리는 실행",
-    "review": "확인",
-    "dismiss": "닫기",
     "verify_and_start": "인증하고 시작",
     "start_other": "실행 {{count}}개 시작",
     "expiry": "24시간 안에 시작하지 않은 실행은 취소됩니다.",
@@ -902,8 +900,6 @@
     "doc": "문서",
     "autopilot": "오토파일럿",
     "untitled": "실행",
-    "cancel_run": "실행 취소",
-    "cancel_failed": "실행을 취소하지 못했습니다",
     "start_failed": "실행을 시작하지 못했습니다",
     "empty": "더 이상 기다리는 실행이 없습니다.",
     "load_failed": "실행을 불러오지 못했습니다.",

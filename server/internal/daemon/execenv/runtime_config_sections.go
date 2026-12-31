@@ -797,6 +797,37 @@ func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString(commentReceiptRule)
 }
 
+// repositoryBriefLine renders one repository as a brief list item, and reports
+// whether it starts from a pinned ref and whether it lists sparse paths.
+func repositoryBriefLine(repo RepoContextForEnv) (line string, pinned, sparse bool) {
+	line = "- " + repo.URL
+	if repo.Description != "" {
+		line += " — " + repo.Description
+	}
+	// The ref is already applied by the daemon on checkout. It is printed
+	// here so the agent knows which line of work it is on without running
+	// `git branch` first, and — more importantly — so it can target the
+	// same branch when it delivers. Without this the repo reads as if it
+	// were on the default branch.
+	if ref := strings.TrimSpace(repo.Ref); ref != "" {
+		pinned = true
+		line += fmt.Sprintf(" (starts from `%s`)", ref)
+	}
+	if len(repo.SparsePaths) > 0 {
+		quoted := make([]string, 0, len(repo.SparsePaths))
+		for _, p := range repo.SparsePaths {
+			if p = strings.TrimSpace(p); p != "" {
+				quoted = append(quoted, "`"+p+"`")
+			}
+		}
+		if len(quoted) > 0 {
+			sparse = true
+			line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+		}
+	}
+	return line, pinned, sparse
+}
+
 // writeRepositories emits the Repositories section when at least one repo
 // is configured. The closing paragraph from the legacy version is dropped
 // (it re-stated the opening); intro is tightened into one line.
@@ -809,31 +840,9 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	pinned := false
 	hasSparse := false
 	for _, repo := range ctx.Repos {
-		line := "- " + repo.URL
-		if repo.Description != "" {
-			line += " — " + repo.Description
-		}
-		// The ref is already applied by the daemon on checkout. It is printed
-		// here so the agent knows which line of work it is on without running
-		// `git branch` first, and — more importantly — so it can target the
-		// same branch when it delivers. Without this the repo reads as if it
-		// were on the default branch.
-		if ref := strings.TrimSpace(repo.Ref); ref != "" {
-			pinned = true
-			line += fmt.Sprintf(" (starts from `%s`)", ref)
-		}
-		if len(repo.SparsePaths) > 0 {
-			quoted := make([]string, 0, len(repo.SparsePaths))
-			for _, p := range repo.SparsePaths {
-				if p = strings.TrimSpace(p); p != "" {
-					quoted = append(quoted, "`"+p+"`")
-				}
-			}
-			if len(quoted) > 0 {
-				hasSparse = true
-				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
-			}
-		}
+		line, repoPinned, repoSparse := repositoryBriefLine(repo)
+		pinned = pinned || repoPinned
+		hasSparse = hasSparse || repoSparse
 		b.WriteString(line + "\n")
 	}
 	if hasSparse {
@@ -1597,6 +1606,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		start, kind = b.Len(), next
 	}
 	taskKind := classifyTask(ctx)
+	if ctx.MinimalBrief && taskKind == kindIssue {
+		return buildMinimalBriefSegments(ctx)
+	}
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so

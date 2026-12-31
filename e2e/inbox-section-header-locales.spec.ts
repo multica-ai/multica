@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import pg from "pg";
 import { SUPPORTED_LOCALES } from "../packages/core/i18n/types";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 // MUL-9930: the Work panel's Inbox section header has been reworked three
 // times in a week (#10614, #11259, #11268), and #11259 shipped with every
@@ -58,13 +59,10 @@ test("Work panel Inbox header keeps every tab label whole and clear of its actio
 
     // loginAsDefault waits for the English "New Issue" label, which never
     // appears once the language changes.
+    await signIn(page, api.getToken());
     await page.addInitScript(
-      ({ token, width }) => {
-        localStorage.setItem("multica_token", token);
-        localStorage.setItem("multica:chat:isOpen", "false");
-        localStorage.setItem("sidebar_width", String(width));
-      },
-      { token: api.getToken()!, width: DEFAULT_SIDEBAR_WIDTH },
+      (width) => localStorage.setItem("sidebar_width", String(width)),
+      DEFAULT_SIDEBAR_WIDTH,
     );
     await page.setViewportSize({ width: 1440, height: 900 });
 

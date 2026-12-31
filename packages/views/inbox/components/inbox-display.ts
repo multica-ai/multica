@@ -105,15 +105,23 @@ export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded";
 }
 
+/** Runs waiting for the viewer's two-step verification that are not on an issue to open. */
+export function isRunVerificationNotice(item: Pick<InboxItem, "type" | "issue_id">): boolean {
+  return item.type === "run_verification_required" && !item.issue_id;
+}
+
 /**
- * Limit notices whose stored title is English fallback copy; the reader's
- * locale titles them from the type instead.
+ * Notices whose stored title is English fallback copy; the reader's locale
+ * titles them from the type instead.
  */
-export function isQuotaNotice(type: InboxItem["type"]): boolean {
+export function isTitledByType(item: Pick<InboxItem, "type" | "issue_id">): boolean {
   return (
-    type === "autopilot_quota_exceeded" ||
-    type === "app_tool_calls_quota_exceeded" ||
-    type === "storage_quota_exceeded"
+    item.type === "autopilot_quota_exceeded" ||
+    item.type === "app_tool_calls_quota_exceeded" ||
+    item.type === "storage_quota_exceeded" ||
+    item.type === "instruction_change_requested" ||
+    isRunVerificationNotice(item) ||
+    (item.type === "run_verification_expired" && !item.issue_id)
   );
 }
 

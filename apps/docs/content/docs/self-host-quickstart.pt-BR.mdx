@@ -68,6 +68,8 @@ Executar `make selfhost` novamente reutiliza o `.env` e os volumes existentes; o
 <Callout type="info">
 `make selfhost` baixa as imagens publicadas e não compila o código do seu clone local. Para testar o código-fonte local, use `make selfhost-build`.
 
+Se as fontes padrão de pacotes Go, npm ou Alpine estiverem lentas ou bloqueadas na sua rede, defina `MULTICA_BUILD_GOPROXY`, `MULTICA_BUILD_NPM_REGISTRY` ou `MULTICA_BUILD_ALPINE_MIRROR`. Na primeira compilação, passe-as como variáveis de ambiente, por exemplo `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Não crie um `.env` só com essas configurações: o `make` deixaria de gerar os segredos obrigatórios e a inicialização falharia. Adicione-as ao `.env` somente depois que ele tiver sido inicializado. [SELF_HOSTING.md](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) lista os valores padrão e o que essas configurações não cobrem.
+
 As imagens publicadas acompanham a **tag de release** mais recente, enquanto um `git clone` simples baixa `main`, que geralmente está à frente. Se você compilar qualquer coisa a partir deste clone — a CLI ou imagens via `make selfhost-build` — faça checkout da tag de release correspondente primeiro, para que os binários compilados e os contêineres em execução fiquem na mesma versão:
 
 ```bash

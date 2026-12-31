@@ -1,14 +1,13 @@
 /**
  * Project detail screen.
  *
- * When workspace `new_project` or `multica_v1` is enabled and the current
- * non-guest user owns this project's private Lead Agent chat, opens directly in
- * Project Chat (Option 1) with a top segmented bar to switch between Chat and
- * Details plus a Lead Agent switcher for in-place hot-swap.
+ * When the current non-guest user owns this project's private Lead Agent chat,
+ * opens directly in Project Chat (Option 1) with a top segmented bar to switch
+ * between Chat and Details plus a Lead Agent switcher for in-place hot-swap.
  *
  * Legacy projects without a bound chat surface an "Enable project chat" row
- * inside Details; non-owners, guests, and workspaces without either project
- * workbench flag keep the classic single-column project details view.
+ * inside Details; non-owners, guests, and servers that predate the new
+ * Projects keep the classic single-column project details view.
  *
  * Per-record realtime: `useProjectRealtime(id, onDeleted=back)` subscribes
  * to `project:updated` (full replace) and `project:deleted` (pop back).

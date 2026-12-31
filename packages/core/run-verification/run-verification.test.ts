@@ -127,3 +127,34 @@ it("counts a machine as verified only until its time", () => {
   // It stopped asking since the run was held.
   expect(isVerifiedFor(data, ["valid", "unprotected"], now)).toBe(true);
 });
+
+describe("new instructions that wait for the viewer", () => {
+  const change = {
+    id: "change-1", agent_id: "agent-1", agent_name: "Atlas", submitted_by_agent_id: "agent-2",
+    before: "Be brief.", after: "", outdated: false,
+  };
+  const reply = (body: unknown, status = 200) => server({ status, body });
+  const load = () => clientWith().client.getInstructionChange("change-1");
+
+  it("reads them, whatever a newer server adds or leaves out around the texts", async () => {
+    reply({ ...change, extra: true });
+    await expect(load()).resolves.toMatchObject(change);
+    reply({ id: "change-1", agent_id: "agent-1", before: "a", after: "b" });
+    await expect(load()).resolves.toMatchObject({ agent_name: "", submitted_by_agent_id: "", outdated: false });
+  });
+
+  // Confirming puts the stored text into effect, so it has to be on screen.
+  it("is an error, never a change to confirm, without both texts", async () => {
+    for (const body of [{ ...change, after: undefined }, { ...change, before: null }, {}, null]) {
+      reply(body);
+      await expect(load()).rejects.toThrow();
+    }
+  });
+
+  it("is null once they no longer wait for the viewer", async () => {
+    for (const status of [404, 403]) {
+      reply({ error: "gone" }, status);
+      await expect(load()).resolves.toBeNull();
+    }
+  });
+});

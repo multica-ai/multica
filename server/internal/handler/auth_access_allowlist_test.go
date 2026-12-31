@@ -36,6 +36,7 @@ func TestLoginAccessAllowlist(t *testing.T) {
 	} {
 		t.Run(email, func(t *testing.T) {
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			req := testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})
 			testutil.Call(t, h.SendCode, req).Want(want)
 			if want != http.StatusOK {

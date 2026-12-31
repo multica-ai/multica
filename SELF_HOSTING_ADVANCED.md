@@ -904,6 +904,28 @@ See [WebSocket for LAN / Non-localhost Access](#websocket-for-lan--non-localhost
 
 This keeps cookies, CORS, and the WebSocket origin check on a single origin. It is both the configuration least likely to break and the safer one: the session cookie stays host-only, so no sibling subdomain can ever receive it. An `api.example.com` vhost can still be kept for CLI and daemon use: those clients authenticate with a `mul_` personal access token over `Authorization: Bearer`, which never goes through the cookie or CSRF path.
 
+### Embedding Multica in Another Site
+
+Browsers refuse to show Multica inside a page on another origin, because its pages send `X-Frame-Options: SAMEORIGIN`. An internal portal that embeds Multica in an `<iframe>` shows the browser's own "refused to connect" message instead. Opening Multica directly is not affected.
+
+To allow a portal you trust, add a `Content-Security-Policy` with `frame-ancestors` in the proxy in front of the frontend. Browsers follow `frame-ancestors` and ignore `X-Frame-Options` when both are present.
+
+```
+# Caddy: replace the reverse_proxy line for the frontend
+reverse_proxy localhost:3000 {
+    header_down +Content-Security-Policy "frame-ancestors 'self' https://portal.example.com"
+}
+```
+
+```nginx
+# Nginx: add to the frontend's "location /" block
+add_header Content-Security-Policy "frame-ancestors 'self' https://portal.example.com" always;
+```
+
+- **Add the header, do not replace it.** API responses that pass through the frontend carry their own `Content-Security-Policy`. In Caddy, the leading `+` keeps it.
+- **List only sites you trust.** A site that can embed Multica can trick a signed-in user into clicking something in it.
+- **The portal must share a parent domain and scheme with Multica**, such as `https://portal.example.com` and `https://multica.example.com`. The session cookie is `SameSite=Strict`, so on an unrelated domain the embedded page is always signed out.
+
 ## LAN / Non-localhost Access
 
 By default, Multica works on `localhost`. If you access it from another machine on the LAN (e.g. `http://192.168.1.100:3000`), you need to tell the backend to accept that origin:

@@ -70,6 +70,8 @@ export function getInboxNoticeBody(item: InboxItem): string | null {
       limit: formatStorageBytes(limit, locale),
     });
   }
+  // The phone cannot take the second step a confirmation asks for.
+  if (item.type === "instruction_change_requested") return i18n.t("inbox:body.instruction_change");
   return getAutopilotQuotaBody(item);
 }
 
@@ -117,6 +119,8 @@ export function getInboxDisplayTitle(item: InboxItem): string {
       return i18n.t("inbox:type.app_tool_calls_quota_exceeded");
     case "storage_quota_exceeded":
       return i18n.t("inbox:type.storage_quota_exceeded");
+    case "instruction_change_requested":
+      return i18n.t("inbox:type.instruction_change_requested");
   }
   if (item.type === "quick_create_done") {
     // The live issue title never carries the "Created MUL-1:" wrapper; only
@@ -148,7 +152,8 @@ export function isInboxNotice(type: InboxItem["type"]): boolean {
     type === "app_tool_calls_quota_exceeded" ||
     type === "storage_quota_exceeded" ||
     type === "autopilot_paused" ||
-    type === "project_owner_joined"
+    type === "project_owner_joined" ||
+    type === "instruction_change_requested"
   );
 }
 

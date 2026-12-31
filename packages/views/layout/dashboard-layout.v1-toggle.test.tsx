@@ -52,7 +52,6 @@ vi.mock("../projects/components/project-chat-activity", () => ({
 }));
 vi.mock("../modals/registry", () => ({ ModalRegistry: () => null }));
 vi.mock("../onboarding", () => ({ SourceBackfillModal: () => null }));
-vi.mock("../run-verification", () => ({ HeldRunsNotice: () => null }));
 vi.mock("./global-shortcuts", () => ({ GlobalShortcuts: () => null }));
 vi.mock("./navigation-progress", () => ({ NavigationProgress: () => null }));
 vi.mock("./panels/work-panel", () => ({ KeptRowsRelease: () => null }));

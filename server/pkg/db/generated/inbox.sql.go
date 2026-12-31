@@ -165,8 +165,12 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 
 const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeepingQuestions :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND ($5::timestamptz IS NULL OR GREATEST(created_at, result_at) < $5::timestamptz)
 `
 
@@ -181,7 +185,8 @@ type ArchiveInboxByIssueKeepingQuestionsParams struct {
 // The actor auto-archive (acting on an issue clears your own notifications
 // for it) without the agent_question rows: acting on the issue, even
 // answering one question, does not answer another agent's question. Those
-// rows are archived when their own question is answered (MUL-7067).
+// rows are archived when their own question is answered (MUL-7067). Likewise a
+// run that still waits for the actor's two-step verification keeps its row.
 // With arrived_before set, rows that arrived since are kept too: the action
 // could not have been about them. A handoff that became a result arrived when it
 // did (result_at).
@@ -1801,8 +1806,12 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 
 const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
 UPDATE inbox_item SET settled_at = $5::timestamptz
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
   AND (type <> 'agent_question' OR $6::bool)
+  AND NOT (type = 'run_verification_required' AND EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
+        AND t.status = 'deferred' AND t.context->>'two_factor_hold' IS NOT NULL))
   AND GREATEST(created_at, result_at) < $5::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
 `
@@ -1819,7 +1828,8 @@ type SettleInboxByIssueParams struct {
 // The recipient put an agent to work on the issue at acted_at: what its active
 // rows asked of them by then is dealt with. An open question is only when
 // include_questions says so: then the recipient set it aside, and it can still
-// be answered. A row settled before is left alone unless a snooze brings it back
+// be answered. A run that still waits for their two-step verification is not
+// dealt with either. A row settled before is left alone unless a snooze brings it back
 // after that.
 func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleInboxByIssue,

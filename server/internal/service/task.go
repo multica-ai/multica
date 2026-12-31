@@ -481,9 +481,27 @@ func (s *TaskService) buildRuntimeMCPOverlayWithQueries(ctx context.Context, qtx
 	}
 	var result runtimeapps.MCPOverlayResult
 	var err error
-	if builder, ok := s.Composio.(transactionalOverlayBuilder); ok && qtx != nil {
-		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx, originatorUserID, agent)
+	if qtx == nil {
+		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
+	} else if builder, ok := s.Composio.(transactionalOverlayBuilder); ok {
+		// Without a savepoint, a failed read would abort the caller's
+		// transaction and the overlay would no longer be optional.
+		savepoint, beginErr := qtx.BeginSavepoint(ctx)
+		if beginErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("begin runtime mcp overlay savepoint: %w", beginErr)
+		}
+		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx.WithTx(savepoint), originatorUserID, agent)
+		// The builder passes over some failed reads. Every read after one fails
+		// too, so what it returned is not the agent's real set of apps.
+		if err == nil && savepoint.Conn().PgConn().TxStatus() == 'E' {
+			err = errors.New("a read failed")
+		}
+		// It only reads, so there is nothing to keep.
+		if rollbackErr := savepoint.Rollback(ctx); rollbackErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("end runtime mcp overlay savepoint: %w", rollbackErr)
+		}
 	} else {
+		//txconn:ignore the server wires connectedapps, which is transactional
 		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
 	}
 	if err != nil {
@@ -574,14 +592,14 @@ func (s *TaskService) attributionFromTriggerComment(ctx context.Context, workspa
 	if err != nil {
 		return attribution.Result{Source: attribution.SourceUnattributed}
 	}
-	return s.attributionFromComment(ctx, comment, agentAuthoredSource)
+	return attributionFromComment(ctx, s.Queries, comment, agentAuthoredSource)
 }
 
 // attributionFromComment classifies a run from an already-loaded trigger comment,
 // so a caller that already has the row (e.g. to inspect author_type) does not
 // re-read it. Kept byte-identical to the inline logic attributionFromTriggerComment
 // used before, so authorization behavior is unchanged.
-func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Comment, agentAuthoredSource attribution.Source) attribution.Result {
+func attributionFromComment(ctx context.Context, q *db.Queries, comment db.Comment, agentAuthoredSource attribution.Source) attribution.Result {
 	facts := attribution.CommentFacts{
 		CommentID:  comment.ID,
 		AuthorType: comment.AuthorType,
@@ -594,7 +612,7 @@ func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Com
 	// invalid, which ClassifyComment maps to unattributed.
 	if comment.AuthorType == "agent" && comment.SourceTaskID.Valid {
 		facts.SourceTaskID = comment.SourceTaskID
-		if parent, err := s.Queries.GetAgentTask(ctx, comment.SourceTaskID); err == nil {
+		if parent, err := q.GetAgentTask(ctx, comment.SourceTaskID); err == nil {
 			facts.ParentOriginator = parent.OriginatorUserID
 			facts.ParentAccountable = parent.AccountableUserID
 		}
@@ -612,6 +630,16 @@ func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Com
 // labels the agent-authored trigger comment case (see
 // attributionFromTriggerComment).
 func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actorUserID pgtype.UUID) attribution.Result {
+	var q *db.Queries
+	if s != nil {
+		q = s.Queries
+	}
+	return attributionForIssueTaskWithQueries(ctx, q, issue, triggerCommentID, agentAuthoredSource, actorUserID)
+}
+
+// attributionForIssueTaskWithQueries is attributionForIssueTask on q, for a
+// caller that holds a transaction.
+func attributionForIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actorUserID pgtype.UUID) attribution.Result {
 	// A direct member action is the accountable human AND originator, ahead of any
 	// trigger comment, origin, or rule (MUL-4302 §4/§5). This covers assign/promote,
 	// a manual autopilot trigger, and a manual rerun — the last of which may INHERIT
@@ -622,12 +650,12 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 		return attribution.ClassifyDirect(attribution.DirectFacts{IssueID: issue.ID, ActorUserID: actorUserID})
 	}
 	if triggerCommentID.Valid {
-		if s == nil || s.Queries == nil {
+		if q == nil {
 			return attribution.Result{Source: attribution.SourceUnattributed}
 		}
 		// workspace-scoped so a foreign comment UUID cannot resolve a human from
 		// another tenant (MUL-4252).
-		comment, err := s.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 			ID:          triggerCommentID,
 			WorkspaceID: issue.WorkspaceID,
 		})
@@ -647,7 +675,7 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 		// only if that provenance itself has no human (MUL-4302; raised by Bohan on
 		// the stage-cascade fallback).
 		if comment.AuthorType != "system" {
-			return s.attributionFromComment(ctx, comment, agentAuthoredSource)
+			return attributionFromComment(ctx, q, comment, agentAuthoredSource)
 		}
 	}
 	// Autopilot-origin issues (origin_id is the autopilot id) from a schedule /
@@ -662,17 +690,17 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 	// identically. (A manual trigger carries an actor and is already handled above.)
 	// The issue only stores the autopilot id, so bridge issue → latest run →
 	// trigger_id, including terminal runs so later handoffs retain the principal.
-	if s != nil && s.Queries != nil && issue.OriginType.Valid &&
+	if q != nil && issue.OriginType.Valid &&
 		issue.OriginType.String == "autopilot" && issue.OriginID.Valid {
 		var triggerID pgtype.UUID
-		if run, err := s.Queries.GetLatestAutopilotRunForIssueAttribution(ctx, db.GetLatestAutopilotRunForIssueAttributionParams{
+		if run, err := q.GetLatestAutopilotRunForIssueAttribution(ctx, db.GetLatestAutopilotRunForIssueAttributionParams{
 			IssueID:     issue.ID,
 			AutopilotID: issue.OriginID,
 			WorkspaceID: issue.WorkspaceID,
 		}); err == nil {
 			triggerID = run.TriggerID
 		}
-		return triggerOwnerAttribution(ctx, s.Queries, triggerID, issue.WorkspaceID, issue.OriginID, attribution.EvidenceIssueAssignment, issue.ID)
+		return triggerOwnerAttribution(ctx, q, triggerID, issue.WorkspaceID, issue.OriginID, attribution.EvidenceIssueAssignment, issue.ID)
 	}
 	facts := attribution.DirectFacts{
 		IssueID:     issue.ID,
@@ -681,16 +709,16 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 	}
 	// Member-created issues resolve without a DB read. Only origin-linked
 	// agent-created issues (quick_create, agent_create) need to load the origin
-	// task to inherit its human, and only when the DB is wired (nil Queries keeps
+	// task to inherit its human, and only when the DB is wired (nil q keeps
 	// unit-test setups safe and yields unattributed). Both origin types stamp
 	// origin_id with the agent_task_queue row that created the issue, so the
 	// top-of-chain human is that task's originator_user_id (MUL-4305).
 	if !(issue.CreatorType == "member" && issue.CreatorID.Valid) &&
-		s != nil && s.Queries != nil && issue.OriginType.Valid && issue.OriginID.Valid &&
+		q != nil && issue.OriginType.Valid && issue.OriginID.Valid &&
 		(issue.OriginType.String == "quick_create" || issue.OriginType.String == "agent_create") {
 		facts.OriginType = issue.OriginType.String
 		facts.OriginTaskID = issue.OriginID
-		if task, err := s.Queries.GetAgentTask(ctx, issue.OriginID); err == nil {
+		if task, err := q.GetAgentTask(ctx, issue.OriginID); err == nil {
 			facts.OriginOriginator = task.OriginatorUserID
 			facts.OriginAccountable = task.AccountableUserID
 		}
@@ -730,15 +758,19 @@ type ActingRun struct {
 // a human are not a match: who answers for them can differ.
 func (s *TaskService) attributionForIssueActor(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actor RunActor) attribution.Result {
 	attr := s.attributionForIssueTask(ctx, issue, triggerCommentID, agentAuthoredSource, actor.UserID)
-	if actor.Run == nil || (attr.UserID.Valid && attr.UserID == actor.Run.OriginatorUserID) {
+	if actor.Run == nil {
 		return attr
 	}
-	return attribution.ClassifyActingRun(attribution.ActingRunFacts{
-		IssueID:     issue.ID,
-		TaskID:      actor.Run.TaskID,
-		Originator:  actor.Run.OriginatorUserID,
-		Accountable: actor.Run.AccountableUserID,
-	})
+	if !attr.UserID.Valid || attr.UserID != actor.Run.OriginatorUserID {
+		attr = attribution.ClassifyActingRun(attribution.ActingRunFacts{
+			IssueID:     issue.ID,
+			TaskID:      actor.Run.TaskID,
+			Originator:  actor.Run.OriginatorUserID,
+			Accountable: actor.Run.AccountableUserID,
+		})
+	}
+	attr.ActingTaskID = actor.Run.TaskID
+	return attr
 }
 
 // ruleOwnerAttribution resolves the rule_owner attribution for an autopilot run
@@ -5895,7 +5927,11 @@ func (s *TaskService) writeChatCompletionOutcome(ctx context.Context, qtx *db.Qu
 	// turn a real image/file response — NOT a no_response — and need a row to
 	// hang on. Count + bind run on qtx so message creation and binding are one
 	// atomic outcome.
-	wsUUID, _ := util.ParseUUID(s.ResolveTaskWorkspaceID(ctx, task))
+	scope, err := s.resolveTaskScopeWithQueries(ctx, qtx, task)
+	if err != nil {
+		return nil, err
+	}
+	wsUUID, _ := util.ParseUUID(scope.WorkspaceID)
 	var pendingAttachments int64
 	if wsUUID.Valid {
 		n, err := qtx.CountUnboundChatAttachmentsForTask(ctx, db.CountUnboundChatAttachmentsForTaskParams{
@@ -7513,9 +7549,9 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 
 // chatSessionAllowsAgentRetry reports whether a failed chat task may schedule
 // an automatic retry under task.AgentID. When a Project Lead swap, Lead clear,
-// session archive, or workbench flag disable moved the session away from
-// task.AgentID, retrying on the old Lead would strand the task at claim time
-// and swallow undelivered supplements via RetainChatTaskSupplementsForRetry.
+// or session archive moved the session away from task.AgentID, retrying on the
+// old Lead would strand the task at claim time and swallow undelivered
+// supplements via RetainChatTaskSupplementsForRetry.
 func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
 	if !task.ChatSessionID.Valid {
 		return true, nil
@@ -7530,7 +7566,7 @@ func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Que
 	if sess.Status != "active" || sess.AgentID != task.AgentID {
 		return false, nil
 	}
-	active, _, _ := checkActiveChatSessionForSupplement(ctx, s, q, sess)
+	active, _, _ := checkActiveChatSessionForSupplement(ctx, q, sess)
 	return active, nil
 }
 
@@ -9181,6 +9217,12 @@ func (s *TaskService) ResolveTaskScope(ctx context.Context, task db.AgentTaskQue
 // ResolveTaskScopeChecked is ResolveTaskWorkspaceIDChecked plus the chat
 // session owner, with the same failure semantics.
 func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.AgentTaskQueue) (TaskScope, error) {
+	return s.resolveTaskScopeWithQueries(ctx, s.Queries, task)
+}
+
+// resolveTaskScopeWithQueries is ResolveTaskScopeChecked on q, for a caller
+// that holds a transaction.
+func (s *TaskService) resolveTaskScopeWithQueries(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (TaskScope, error) {
 	// isNotFound is the "genuinely absent" signal; every other error means the
 	// lookup itself did not complete. pgx.ErrNoRows is the only error the
 	// queries below use to say "this row does not exist".
@@ -9192,7 +9234,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	}
 
 	if task.IssueID.Valid {
-		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
+		issue, err := q.GetIssue(ctx, task.IssueID)
 		if err == nil {
 			return TaskScope{
 				WorkspaceID:       util.UUIDToString(issue.WorkspaceID),
@@ -9207,7 +9249,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 		note(err)
 	}
 	if task.ChatSessionID.Valid {
-		cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
+		cs, err := q.GetChatSession(ctx, task.ChatSessionID)
 		if err == nil {
 			return TaskScope{
 				WorkspaceID:        util.UUIDToString(cs.WorkspaceID),
@@ -9217,9 +9259,9 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 		note(err)
 	}
 	if task.AutopilotRunID.Valid {
-		run, err := s.Queries.GetAutopilotRun(ctx, task.AutopilotRunID)
+		run, err := q.GetAutopilotRun(ctx, task.AutopilotRunID)
 		if err == nil {
-			ap, apErr := s.Queries.GetAutopilot(ctx, run.AutopilotID)
+			ap, apErr := q.GetAutopilot(ctx, run.AutopilotID)
 			if apErr == nil {
 				return TaskScope{WorkspaceID: util.UUIDToString(ap.WorkspaceID)}, nil
 			}
@@ -9246,7 +9288,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			if err != nil {
 				scope.DocPrivate = true
 			} else {
-				doc, err := s.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
+				doc, err := q.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
 				if err == nil {
 					if doc.Visibility == "private" {
 						scope.DocPrivate = true
@@ -9277,7 +9319,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.ProjectWorkbenchEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

@@ -44,7 +44,7 @@ La première fois qu'un membre écrit au bot, il reçoit un lien d'association d
 Ouvrez le lien et connectez-vous à Multica.
 </Step>
 <Step>
-Confirmez le compte de l'espace de travail à associer.
+Vérifiez le compte de messagerie, l'espace de travail, l'agent et le compte Multica affichés, puis cliquez sur **Associer le compte**.
 </Step>
 <Step>
 Revenez dans Feishu et renvoyez le message.
@@ -116,7 +116,7 @@ Si la poignée de main WebSocket de la connexion longue du bot doit passer par u
 
 - **Aucun bouton d'association** : vérifiez que le compte actuel est le propriétaire de l'agent ou un propriétaire ou administrateur de l'espace de travail, et que la clé d'auto-hébergement est configurée.
 - **QR code expiré** : fermez la boîte de dialogue et relancez la connexion.
-- **Le bot demande d'associer le compte** : ouvrez le lien d'association et connectez-vous avec le compte Multica de cet espace de travail.
+- **Le bot demande d'associer le compte** : ouvrez le lien d'association, connectez-vous avec le compte Multica de cet espace de travail, puis cliquez sur **Associer le compte**.
 - **Le bot ne s'exécute pas** : vérifiez si l'agent est archivé et si le [runtime](/daemon-runtimes) qu'il utilise est en ligne.
 - **Le bot ne répond jamais** : l'application doit transmettre les événements via une connexion longue ; Multica n'a pas de point de terminaison webhook. Dans la console développeur Feishu/Lark, ouvrez **Events & Callbacks → Event Configuration** et vérifiez que la méthode d'abonnement est la connexion longue et non une URL de requête, que `im.message.receive_v1` est bien souscrit, et que la version de l'application qui porte cette configuration est publiée (et approuvée, si le tenant fait valider les publications). Une application configurée avec une URL de requête s'associe quand même, affiche **En attente du premier message**, mais ne reçoit silencieusement rien.
 

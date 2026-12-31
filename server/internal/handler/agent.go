@@ -317,6 +317,42 @@ func openclawModelOverride(raw []byte) string {
 	return strings.TrimSpace(rc.ModelOverride)
 }
 
+// runtimeBriefConfigKey is the runtime_config key that selects an agent's
+// runtime brief. The daemon reads it in
+// server/internal/daemon/runtime_brief_mode.go.
+const runtimeBriefConfigKey = "runtime_brief"
+
+// withoutRuntimeBrief returns runtime_config without the runtime brief choice,
+// for a claim made while the minimal_runtime_brief flag is off. Every other
+// key is forwarded as stored, and a payload left empty is omitted like any
+// empty runtime_config. The key is matched without regard to case because the
+// daemon's decoder matches it that way.
+func withoutRuntimeBrief(raw json.RawMessage) json.RawMessage {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		// Not an object, so the daemon cannot read the key from it either.
+		return raw
+	}
+	found := false
+	for key := range cfg {
+		if strings.EqualFold(key, runtimeBriefConfigKey) {
+			delete(cfg, key)
+			found = true
+		}
+	}
+	if !found {
+		return raw
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
@@ -2843,7 +2879,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !h.requireSecondFactorForAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
+	if h.submitInstructionChange(w, r, existing, req, rawFields) {
+		return
+	}
+	if !h.verifyAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
 		return
 	}
 

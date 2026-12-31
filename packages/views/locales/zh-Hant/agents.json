@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "併發",
+    "minimal_brief_label": "精簡執行說明",
+    "minimal_brief_desc": "處理任務時，執行說明只保留一句使用 Multica CLI 的說明、AI 代理的指令和儲存庫清單，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "建立時間",
     "avatar_label": "頭像",
@@ -1034,10 +1036,6 @@
     }
   },
   "held_runs": {
-    "notice_other": "{{count}} 次執行在等你驗證",
-    "title": "等待兩步驟驗證的執行",
-    "review": "檢視",
-    "dismiss": "關閉",
     "verify_and_start": "驗證並開始",
     "start_other": "開始 {{count}} 次執行",
     "expiry": "24 小時內沒有開始的執行會被取消。",
@@ -1045,8 +1043,6 @@
     "doc": "文件",
     "autopilot": "自動化",
     "untitled": "執行",
-    "cancel_run": "取消執行",
-    "cancel_failed": "無法取消執行",
     "start_failed": "無法開始執行",
     "empty": "沒有等待中的執行了。",
     "load_failed": "無法載入執行。",

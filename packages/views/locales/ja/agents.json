@@ -160,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "同時実行数",
+    "minimal_brief_label": "ランタイム説明を最小限にする",
+    "minimal_brief_desc": "タスクの実行では、ランタイム説明を Multica CLI についての一文、エージェントの指示、リポジトリ一覧だけにします。Multica のワークフロー案内は含まれません。",
     "prop_owner": "オーナー",
     "prop_created": "作成日",
     "avatar_label": "アバター",
@@ -891,10 +893,6 @@
     }
   },
   "held_runs": {
-    "notice_other": "{{count}} 件の実行があなたの認証を待っています",
-    "title": "2 段階認証待ちの実行",
-    "review": "確認",
-    "dismiss": "閉じる",
     "verify_and_start": "認証して開始",
     "start_other": "{{count}} 件の実行を開始",
     "expiry": "24 時間以内に開始されなかった実行はキャンセルされます。",
@@ -902,8 +900,6 @@
     "doc": "ドキュメント",
     "autopilot": "オートパイロット",
     "untitled": "実行",
-    "cancel_run": "実行をキャンセル",
-    "cancel_failed": "実行をキャンセルできませんでした",
     "start_failed": "実行を開始できませんでした",
     "empty": "待機中の実行はもうありません。",
     "load_failed": "実行を読み込めませんでした。",

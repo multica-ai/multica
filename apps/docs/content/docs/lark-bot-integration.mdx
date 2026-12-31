@@ -44,7 +44,7 @@ The first time a member messages the Bot, they receive an account binding link:
 Open the link and sign in to Multica.
 </Step>
 <Step>
-Confirm the workspace account to link.
+Check the chat account, workspace, agent, and Multica account shown, then click **Link account**.
 </Step>
 <Step>
 Return to Feishu and send the message again.
@@ -116,7 +116,7 @@ If the WebSocket handshake of the Bot's long connection must go through a specif
 
 - **No bind button**: confirm the current account is the agent's owner or a workspace owner or admin, and check that the self-hosting key is configured.
 - **QR code expired**: close the dialog and start the connection again.
-- **The Bot asks for account binding**: open the binding link and sign in with the Multica account for that workspace.
+- **The Bot asks for account binding**: open the binding link, sign in with the Multica account for that workspace, and click **Link account**.
 - **The Bot doesn't run**: check whether the agent is archived and whether the [runtime](/daemon-runtimes) it uses is online.
 - **The Bot never replies at all**: the app must push events over a long connection; Multica has no webhook endpoint. In the Feishu/Lark developer console, open **Events & Callbacks → Event Configuration** and confirm that the subscription method is the long connection rather than a request URL, that `im.message.receive_v1` is subscribed, and that the app version carrying that configuration is published (and approved, where the tenant reviews releases). An app set to a request URL still binds, shows **Waiting for first message**, and silently receives nothing.
 
