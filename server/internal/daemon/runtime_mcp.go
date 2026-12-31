@@ -633,8 +633,12 @@ func readRuntimeUserMcpServers(provider, cliVersion string, customEnv map[string
 	}
 	servers, err := readRuntimeMcpServers(provider, cliVersion, path, key, format)
 	if errors.Is(err, os.ErrNotExist) {
+		servers, err = nil, nil
+	}
+	// Check for servers, not the file: Claude Code creates ~/.claude.json
+	// without any on its own, so a missing file stops being the signal.
+	if err == nil && len(servers) == 0 {
 		notePasswdHomeConfig(provider, path, home, customEnv)
-		return nil, configDir, true, nil
 	}
 	return servers, configDir, true, err
 }
@@ -660,7 +664,7 @@ func notePasswdHomeConfig(provider, path, home string, customEnv map[string]stri
 	if err != nil || !fi.Mode().IsRegular() {
 		return
 	}
-	slog.Warn("runtime MCP config exists under the passwd home but $HOME is authoritative; not loading it",
+	slog.Warn("no MCP servers in the user config under $HOME; a config file exists under the passwd home but is not read",
 		"provider", provider, "home", home, "passwd_home", u.HomeDir, "passwd_config", alt)
 }
 

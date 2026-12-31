@@ -26,10 +26,10 @@ func TestRuntimeMcpPasswdHomeMismatchWarns(t *testing.T) {
 		}
 		logs.Reset()
 	}
-	inventory := func(provider string, want bool) {
+	inventory := func(provider string, count int, want bool) {
 		t.Helper()
 		servers, supported, err := listRuntimeLocalMcpServers(provider, "")
-		if err != nil || !supported || len(servers) != 0 {
+		if err != nil || !supported || len(servers) != count {
 			t.Fatalf("inventory: %v, %v, %v", servers, supported, err)
 		}
 		check(want)
@@ -43,9 +43,9 @@ func TestRuntimeMcpPasswdHomeMismatchWarns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	inventory("claude", false)
+	inventory("claude", 0, false)
 	write(filepath.Join(passwd, ".claude.json"), "invalid-json-secret")
-	inventory("claude", true)
+	inventory("claude", 0, true)
 	for _, override := range []string{"", t.TempDir()} {
 		merged, err := mergeRuntimeAndAgentMcpConfig("claude", "", []byte("{}"), map[string]string{"CLAUDE_CONFIG_DIR": override})
 		if err != nil || string(merged) != `{"mcpServers":{}}` {
@@ -53,10 +53,19 @@ func TestRuntimeMcpPasswdHomeMismatchWarns(t *testing.T) {
 		}
 		check(override == "")
 	}
-	write(filepath.Join(home, ".claude.json"), "{}")
-	inventory("claude", false)
+	// Claude Code creates this file by itself, without any servers.
+	write(filepath.Join(home, ".claude.json"), `{"numStartups":1}`)
+	inventory("claude", 0, true)
+	if _, err := mergeRuntimeAndAgentMcpConfig("claude", "", []byte("{}"), nil); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	write(filepath.Join(home, ".claude.json"), `{"mcpServers":{"docs":{"command":"docs-mcp"}}}`)
+	inventory("claude", 1, false)
 	write(filepath.Join(passwd, ".config", "opencode", "opencode.jsonc"), "invalid-json-secret")
-	inventory("opencode", true)
+	inventory("opencode", 0, true)
 	write(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), "{}")
-	inventory("opencode", false)
+	inventory("opencode", 0, true)
+	write(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), `{"mcp":{"docs":{"type":"local","command":["docs-mcp"]}}}`)
+	inventory("opencode", 1, false)
 }
