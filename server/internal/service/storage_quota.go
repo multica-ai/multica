@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -75,6 +76,9 @@ type StorageQuota struct {
 	Entitlements entitlement.Provider
 	Overages     EntitlementOverages
 	Metrics      StorageQuotaMetrics
+	// TxStarter writes the limit notice; without it no notice is sent.
+	TxStarter TxStarter
+	Bus       *events.Bus
 	// SumTimeout defaults to DefaultStorageSumTimeout.
 	SumTimeout time.Duration
 	now        func() time.Time
@@ -93,8 +97,9 @@ type StorageUsage struct {
 // Admit decides whether bytes more may be stored in the workspace. Under
 // enforce it refuses with *StorageLimitReachedError when the workspace would
 // go past its limit, after re-reading Cloud's policy so a workspace that has
-// just upgraded is not refused on a cached one. Under observe it admits and
-// records the attempt. Every failure to decide admits.
+// just upgraded is not refused on a cached one, and owners and admins are told
+// once per limit and month. Under observe it admits and records the attempt.
+// Every failure to decide admits.
 func (q StorageQuota) Admit(ctx context.Context, workspaceID pgtype.UUID, bytes int64, source string) error {
 	decision, ok := q.gate(ctx, workspaceID)
 	if !ok {
@@ -119,9 +124,11 @@ func (q StorageQuota) Admit(ctx context.Context, workspaceID pgtype.UUID, bytes 
 			}
 		}
 	}
-	q.recordOverage(ctx, workspaceID, decision, attempted)
+	period := q.period()
+	q.recordOverage(ctx, workspaceID, decision, period, attempted)
 	if decision.Gate.Action == entitlement.ActionEnforce {
 		q.recordDecision(decision.Gate.Action, source, "rejected")
+		q.deliverRejectionNotice(ctx, workspaceID, decision, period, used)
 		return &StorageLimitReachedError{Requested: max(bytes, 0), Used: used, Limit: gateLimit(decision)}
 	}
 	q.recordDecision(decision.Gate.Action, source, "observed")
@@ -143,7 +150,7 @@ func (q StorageQuota) RecordStored(ctx context.Context, workspaceID pgtype.UUID,
 	}
 	// The bytes were admitted whatever the action, so they count as observed.
 	decision.Gate.Action = entitlement.ActionObserve
-	q.recordOverage(ctx, workspaceID, decision, used)
+	q.recordOverage(ctx, workspaceID, decision, q.period(), used)
 	q.recordDecision(entitlement.ActionObserve, source, "observed")
 }
 
@@ -235,29 +242,38 @@ func (q StorageQuota) timedSum(ctx context.Context, workspaceID pgtype.UUID) (in
 	}
 }
 
-func (q StorageQuota) recordOverage(ctx context.Context, workspaceID pgtype.UUID, decision entitlement.Decision, attempted int64) {
+func (q StorageQuota) recordOverage(ctx context.Context, workspaceID pgtype.UUID, decision entitlement.Decision, period storagePeriod, attempted int64) {
 	if q.Overages.Queries == nil {
 		return
 	}
-	now := time.Now
-	if q.now != nil {
-		now = q.now
-	}
-	start, end := StorageLimitPeriod(now())
 	q.Overages.Record(ctx, LimitExceededAttempt{
 		WorkspaceID:    workspaceID,
 		Gate:           entitlement.GateStorageBytes,
 		Action:         decision.Gate.Action,
-		PeriodStart:    start,
-		PeriodEnd:      end,
+		PeriodStart:    period.start,
+		PeriodEnd:      period.end,
 		Limit:          gateLimit(decision),
 		AttemptedUsage: attempted,
 	})
 }
 
-// StorageLimitPeriod groups storage over-limit records by UTC calendar month.
-// The gate has no period; the month only buckets the records, so how many
-// workspaces reach the limit reads month by month like the other limits.
+// storagePeriod is the month a refusal is recorded and notified in. One
+// refusal reads it once, so both land on the same record.
+type storagePeriod struct{ start, end time.Time }
+
+func (q StorageQuota) period() storagePeriod {
+	now := time.Now
+	if q.now != nil {
+		now = q.now
+	}
+	start, end := StorageLimitPeriod(now())
+	return storagePeriod{start: start, end: end}
+}
+
+// StorageLimitPeriod groups storage over-limit records and notices by UTC
+// calendar month. The gate has no period; the month only buckets the records,
+// so how many workspaces reach the limit reads month by month like the other
+// limits.
 func StorageLimitPeriod(now time.Time) (time.Time, time.Time) {
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

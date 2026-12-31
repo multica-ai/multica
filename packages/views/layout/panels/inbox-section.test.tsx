@@ -241,6 +241,17 @@ describe("InboxSection", () => {
     expect(rows()[1]!.querySelector("[data-mc='unread-dot']")).toBeNull();
   });
 
+  it("titles limit notices in the reader's locale, not by the server's English copy", () => {
+    renderSection(
+      (["autopilot_quota_exceeded", "app_tool_calls_quota_exceeded", "storage_quota_exceeded"] as const).map((type) =>
+        item({ id: type, issue_id: null, type, title: "Server title" }),
+      ),
+    );
+    expect(screen.queryByText("Server title")).toBeNull();
+    expect(screen.getByText("Attachment storage limit reached")).toBeInTheDocument();
+    expect(screen.getByText("App call limit reached")).toBeInTheDocument();
+  });
+
   it("opens every notification on the Inbox page, an issue's by the issue and an issue-less one by its own id", () => {
     renderSection([
       item({ id: "n1", issue_id: "issue-a", title: "Commented", details: { comment_id: "c-1" } }),
@@ -463,7 +474,7 @@ describe("InboxSection", () => {
     expect(state.archive).toHaveBeenCalledWith("n1");
   });
 
-  it("offers unsubscribe & archive on the card only for issues that are not the viewer's", async () => {
+  it("omits unsubscribe & archive from the hover card and offers it via right-click only for issues that are not the viewer's", async () => {
     renderSection(
       [
         item({ id: "n1", issue_id: "issue-a", title: "Theirs", body: "Their comment", issue_assignee_type: "agent", issue_assignee_id: "agent-x" }),
@@ -477,14 +488,19 @@ describe("InboxSection", () => {
     );
     const label = "Unsubscribe & archive";
 
-    fireEvent.mouseEnter(rows()[1]!.firstElementChild!);
-    const mine = await screen.findByText("My comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
-    expect(within(mine.closest<HTMLElement>("[data-inbox-card]")!).queryByRole("button", { name: label })).toBeNull();
-    fireEvent.mouseLeave(rows()[1]!.firstElementChild!);
-
+    // Hover card omits the one-click Unsubscribe icon even on someone else's issue.
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
     const theirs = await screen.findByText("Their comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
-    fireEvent.click(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: label }));
+    expect(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).queryByRole("button", { name: label })).toBeNull();
+    fireEvent.mouseLeave(rows()[0]!.firstElementChild!);
+
+    // Right-click menu offers Unsubscribe & archive for someone else's issue, not the viewer's own.
+    fireEvent.contextMenu(rows()[1]!.firstElementChild!);
+    expect(within(await screen.findByRole("menu")).queryByRole("menuitem", { name: label })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: label }));
     expect(state.unsubscribeArchive).toHaveBeenCalledWith(
       expect.objectContaining({ id: "n1", issueId: "issue-a", scope: "issue" }),
     );
@@ -522,13 +538,17 @@ describe("InboxSection", () => {
     await screen.findByText("Ship it on Friday", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
   });
 
-  it("archives a row from its hover button", () => {
+  it("omits inline hover overlay buttons on sidebar rows and archives via the right-click menu", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a", title: "Commented" })]);
-    fireEvent.click(within(rows()[0]!).getByRole("button", { name: "Archive" }));
+    expect(within(rows()[0]!).queryByRole("button", { name: "Archive" })).toBeNull();
+    expect(within(rows()[0]!).queryByRole("button", { name: "Snooze" })).toBeNull();
+
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n1");
   });
 
-  it("opens the next row once the open one is archived from its row, and stays put for any other", () => {
+  it("opens the next row once the open one is archived from its context menu, and stays put for any other", async () => {
     const { nav } = renderSection(
       [
         item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
@@ -537,11 +557,13 @@ describe("InboxSection", () => {
       ],
       "issue-a",
     );
-    fireEvent.click(within(rows()[2]!).getByRole("button", { name: "Archive" }));
+    fireEvent.contextMenu(rows()[2]!.firstElementChild!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n3");
     expect(nav.push).not.toHaveBeenCalled();
 
-    fireEvent.click(within(rows()[0]!).getByRole("button", { name: "Archive" }));
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n1");
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-a");
@@ -866,8 +888,8 @@ describe("InboxSection", () => {
 
     try {
       // 1. Archive non-open row B -> Undo (Z) must NOT yank focus off A.
-      const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
-      fireEvent.click(archiveButtons[1]!);
+      fireEvent.contextMenu(rows()[1]!.firstElementChild!);
+      fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive" }));
       await waitFor(() => expect(hasInboxUndo()).toBe(true));
       expect(nav.push).not.toHaveBeenCalled();
       await act(async () => {
@@ -877,7 +899,8 @@ describe("InboxSection", () => {
       expect(nav.push).not.toHaveBeenCalled();
 
       // 2. Archive open row A -> advances to B -> Undo (Z) refocuses A.
-      fireEvent.click(archiveButtons[0]!);
+      fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+      fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive" }));
       await waitFor(() => expect(hasInboxUndo()).toBe(true));
       expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
       await act(async () => {
@@ -922,14 +945,31 @@ describe("InboxSection", () => {
     expect(rows()[0]).not.toHaveTextContent("Snooze ended");
   });
 
-  it("snoozes a row from its hover button", async () => {
-    renderSection([item({ id: "n1", issue_id: "issue-a" })]);
-    fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
+  it("snoozes a row from its hover preview card", async () => {
+    renderSection([item({ id: "n1", issue_id: "issue-a", body: "Needs follow-up" })]);
+    expect(within(rows()[0]!).queryByRole("button", { name: "Snooze" })).toBeNull();
+    fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
+    const card = await screen.findByText("Needs follow-up", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
+    fireEvent.click(within(card.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: "Snooze" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^(Tomorrow|Today)/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n1", until: expect.any(Date) });
   });
 
-  it("puts the snoozed issues in a tab of their own, with their count, each opening on the Inbox page", async () => {
+  it("closes the hover preview card when cancelling its snooze menu with Escape", async () => {
+    state.snooze.mockClear();
+    renderSection([item({ id: "n1", issue_id: "issue-a", body: "Needs follow-up" })]);
+    const trigger = rows()[0]!.firstElementChild!;
+    fireEvent.mouseEnter(trigger);
+    const card = await screen.findByText("Needs follow-up", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
+    fireEvent.click(within(card.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: "Snooze" }));
+    const snoozeMenu = await screen.findByRole("menu");
+    fireEvent.keyDown(snoozeMenu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-inbox-card]")).toBeNull());
+    expect(state.snooze).not.toHaveBeenCalled();
+  });
+
+  it("puts the snoozed issues in a tab of their own, with their count, each opening on the Inbox page without inline hover buttons", async () => {
     const until = "2099-01-01T09:00:00Z";
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
       { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
@@ -943,9 +983,7 @@ describe("InboxSection", () => {
     expect(rows()).toHaveLength(0);
     // The bulk actions act on the live Inbox and snoozed issues have no filter: no actions menu here.
     expect(screen.queryByRole("button", { name: "Inbox actions" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Bring back now" }));
-    expect(state.unsnooze).toHaveBeenCalledWith(expect.objectContaining({ id: "z1" }));
+    expect(screen.queryByRole("button", { name: "Bring back now" })).toBeNull();
   });
 
   it("shows a snoozed issue's title and status from the list without fetching the issue", async () => {
@@ -1046,7 +1084,7 @@ describe("InboxSection", () => {
     expect(body().style.height).not.toMatch(/px$/);
   });
 
-  it("lists the archive in a tab, each row opening there and restoring from its button", async () => {
+  it("lists the archive in a tab, each row opening there and restoring via right-click without inline hover buttons", async () => {
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [item({ id: "a1", issue_id: "issue-x", title: "Done with this", archived: true })],
       nextCursor: null,
@@ -1057,7 +1095,9 @@ describe("InboxSection", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^Archived/ }));
     const link = await screen.findByRole("link", { name: /^Done with this/ });
     expect(link).toHaveAttribute("href", "/acme/inbox?view=archived&issue=issue-x");
-    fireEvent.click(screen.getByRole("button", { name: "Move back to Inbox" }));
+    expect(screen.queryByRole("button", { name: "Move back to Inbox" })).toBeNull();
+    fireEvent.contextMenu(link.parentElement!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Unarchive" }));
     expect(state.unarchive).toHaveBeenCalledWith("a1");
   });
 
@@ -1072,8 +1112,10 @@ describe("InboxSection", () => {
     });
     state.unarchive.mockResolvedValueOnce({ archived: true, count: 0 });
     const { nav } = renderSection([], null, "/acme/inbox?view=archived&issue=issue-x");
-    const [button] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
-    await act(async () => { fireEvent.click(button!); });
+    const link = await screen.findByRole("link", { name: /^Closed/ });
+    fireEvent.contextMenu(link.parentElement!);
+    const unarchiveItem = within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Unarchive" });
+    await act(async () => { fireEvent.click(unarchiveItem); });
     expect(state.unarchive).toHaveBeenCalledWith("a1");
     expect(nav.replace).not.toHaveBeenCalled();
   });
@@ -1096,8 +1138,8 @@ describe("InboxSection", () => {
     expect(first?.issueId).toBe("issue-x");
     expect(useInboxSelectionStore.getState().landing).toEqual({ issueId: "issue-x", token: first!.token + 1, landed: false });
 
-    const [restoreOpen] = screen.getAllByRole("button", { name: "Move back to Inbox" });
-    fireEvent.click(restoreOpen!);
+    fireEvent.contextMenu(link.parentElement!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Unarchive" }));
     // The open row stays until the server confirms.
     expect(nav.replace).not.toHaveBeenCalled();
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y"));

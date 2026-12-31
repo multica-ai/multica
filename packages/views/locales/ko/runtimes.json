@@ -151,6 +151,20 @@
       "toast_failed": "기기 이름 변경에 실패했습니다"
     }
   },
+  "run_verification": {
+    "title": "2단계 인증",
+    "require": "실행 시작 전에 인증",
+    "scope": "각자 자신의 실행에 대해 인증하며, 모든 워크스페이스에 적용됩니다.",
+    "window": "다시 인증하기까지",
+    "custom": "사용자 지정...",
+    "custom_label": "분({{min}}-{{max}})",
+    "required": "실행 시작 전에 필요",
+    "verified_until": "{{time}}까지 인증되어 있습니다.",
+    "end_now": "지금 종료",
+    "save_failed": "2단계 인증 설정을 저장하지 못했습니다",
+    "end_failed": "인증을 종료하지 못했습니다",
+    "agent_note": "이 머신에서는 2단계 인증 후에 실행이 시작됩니다."
+  },
   "health": {
     "online": {
       "label": "온라인",

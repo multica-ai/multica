@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -138,6 +138,10 @@ describe("UI primitive micro-interactions", () => {
       const cls = slotClasses(slot);
       expect(cls).toContain("transition-colors");
       expect(cls).toContain("active:bg-surface-selected");
+    }
+
+    for (const slot of ["dropdown-menu-content", "context-menu-content"]) {
+      expect(slotClasses(slot)).toContain("max-w-[calc(100vw-1rem)]");
     }
 
     for (const slot of [
@@ -294,6 +298,7 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     );
 
     expect(slotClasses("dropdown-menu-content")).toContain("p-1");
+    expect(slotClasses("dropdown-menu-content")).toContain("max-w-[calc(100vw-1rem)]");
     expect(slotClasses("popover-content")).toContain("p-3");
     expect(slotClasses("popover-content")).toContain("gap-2");
     expect(slotClasses("tabs-list")).toContain("p-0.5");
@@ -311,8 +316,40 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     // keeps a circular arc and splits from its card at every corner. Nesting
     // the pseudo-elements also keeps them out on avatars, pills and circles.
     const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
-    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
+    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\], \[class\*="rounded-page"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
     expect(rule?.[1]?.split(",").map((selector) => selector.trim())).toEqual(["&", "&::before", "&::after"]);
     expect(rule?.[2]?.trim()).toBe("corner-shape: var(--surface-corner-shape);");
+  });
+
+  describe("superellipse rule in the cascade", () => {
+    const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
+    const selector = /:where\(\s*\[class\*="rounded-"\][^{}]*/.exec(baseCss)?.[0].trim() ?? "";
+    let style: HTMLStyleElement;
+
+    const cornerShape = (className: string, themeCss = "") => {
+      style.textContent = `${selector} { corner-shape: superellipse(1.5); }\n${themeCss}`;
+      const { container } = render(
+        <div className="theme-dark">
+          <div className={className} data-mc="comment" data-author-type="agent" />
+        </div>,
+      );
+      return getComputedStyle(container.querySelector("[data-mc]")!).getPropertyValue("corner-shape");
+    };
+
+    beforeEach(() => {
+      style = document.head.appendChild(document.createElement("style"));
+    });
+    afterEach(() => style.remove());
+
+    it("skips the window-sized page frame", () => {
+      expect(cornerShape("overflow-hidden rounded-card")).toBe("superellipse(1.5)");
+      expect(cornerShape("overflow-hidden rounded-page")).toBe("");
+      expect(cornerShape("overflow-hidden md:rounded-page")).toBe("");
+    });
+
+    it("lets a theme override a surface at the specificity docs/theming.md describes", () => {
+      const themeCss = '.theme-dark [data-mc="comment"][data-author-type="agent"] { corner-shape: round; }';
+      expect(cornerShape("overflow-hidden rounded-card", themeCss)).toBe("round");
+    });
   });
 });

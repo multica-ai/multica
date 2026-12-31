@@ -41,11 +41,16 @@ func inboxReadConsistency(r *http.Request) dbreader.Consistency {
 // runInboxReplicaRead runs an inbox read under the same guard on the read
 // replica when one is configured and consistency is eventual, falling back to
 // primary when the replica is unavailable or strong consistency is requested.
-func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, consistency dbreader.Consistency, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
-	return dbreader.ReadTx(ctx, h.ReadSelector, business, consistency, h.TxStarter,
-		func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
-			return runInboxReadOn(ctx, h, operation, starter, query)
-		})
+// It queues once: the fallback reuses the permit of the replica attempt.
+func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, consistency dbreader.Consistency, operation string, query func(context.Context, *db.Queries) (T, error)) (result T, err error) {
+	err = h.inboxReadGuard().Admit(ctx, operation, func(ctx context.Context) error {
+		result, err = dbreader.ReadTx(ctx, h.ReadSelector, business, consistency, h.TxStarter,
+			func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
+				return runInboxReadOn(ctx, h, operation, starter, query)
+			})
+		return err
+	})
+	return result, err
 }
 
 func runInboxReadOn[T any](ctx context.Context, h *Handler, operation string, starter inboxread.TxStarter, query func(context.Context, *db.Queries) (T, error)) (result T, err error) {

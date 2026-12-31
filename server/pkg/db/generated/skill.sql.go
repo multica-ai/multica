@@ -485,6 +485,58 @@ func (q *Queries) ListAgentSkillSummaries(ctx context.Context, agentID pgtype.UU
 	return items, nil
 }
 
+const listAgentSkillSummariesByWorkspace = `-- name: ListAgentSkillSummariesByWorkspace :many
+SELECT ask.agent_id, s.id, s.name, ''::text AS description, ask.enabled,
+       s.created_by, s.visibility, s.visible_to
+FROM agent_skill ask
+JOIN skill s ON s.id = ask.skill_id
+WHERE s.workspace_id = $1
+ORDER BY s.name ASC
+`
+
+type ListAgentSkillSummariesByWorkspaceRow struct {
+	AgentID     pgtype.UUID   `json:"agent_id"`
+	ID          pgtype.UUID   `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Enabled     bool          `json:"enabled"`
+	CreatedBy   pgtype.UUID   `json:"created_by"`
+	Visibility  string        `json:"visibility"`
+	VisibleTo   []pgtype.UUID `json:"visible_to"`
+}
+
+// Agent list summary rows carry only each bound skill's id/name/enabled state;
+// the description is read from the skill itself and need not be de-TOASTed for
+// every list request.
+func (q *Queries) ListAgentSkillSummariesByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentSkillSummariesByWorkspaceRow, error) {
+	rows, err := q.db.Query(ctx, listAgentSkillSummariesByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSkillSummariesByWorkspaceRow{}
+	for rows.Next() {
+		var i ListAgentSkillSummariesByWorkspaceRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Enabled,
+			&i.CreatedBy,
+			&i.Visibility,
+			&i.VisibleTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentSkills = `-- name: ListAgentSkills :many
 
 SELECT s.id, s.workspace_id, s.name, s.description, s.content, s.config, s.created_by, s.created_at, s.updated_at, s.plugin_installation_id, s.revision, s.visibility, s.visible_to FROM skill s

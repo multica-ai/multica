@@ -6,7 +6,9 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   main: {
     plugins: [
-      externalizeDepsPlugin(),
+      // `@multica/core` ships TypeScript source via `exports`; bundle it into
+      // main so runtime imports such as `@multica/core/api/schema` resolve.
+      externalizeDepsPlugin({ exclude: ["@multica/core"] }),
       {
         // src/main/index.ts loads main-app.ts only after taking the
         // single-instance lock, so a second instance started for a

@@ -407,6 +407,24 @@ describe("agent question card", () => {
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
   });
 
+  it.each([
+    [
+      "the server has no dismiss route",
+      new ApiError("API error: 404 Not Found", 404, "Not Found"),
+      "This server doesn't support dismissing questions yet. Ask your administrator to update it.",
+    ],
+    [
+      "the comment is gone",
+      new ApiError("comment not found", 404, "Not Found", { error: "comment not found" }),
+      "Couldn't dismiss the question. Try again.",
+    ],
+  ])("explains a failed dismissal when %s", async (_case, error, message) => {
+    dismissAsync.mockRejectedValue(error);
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
+  });
+
   it("collapses a dismissed question to what it asked and opens to its options", async () => {
     render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true }));
     expect(screen.queryByTestId("agent-question-card")).toBeNull();

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { SupportedLocale } from "@multica/core/i18n";
@@ -746,10 +746,6 @@ describe("CallbackPage", () => {
   });
 
   describe("two-step verification", () => {
-    // input-otp leaves short selection-sync timers behind; let the last
-    // test's fire before the jsdom environment is torn down.
-    afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
-
     const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"]) =>
       new ApiError("two-step verification required", 403, "Forbidden", {
         error: "two-step verification required",

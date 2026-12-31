@@ -6,10 +6,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import type { Attachment } from "@multica/core/types";
 import { api } from "@multica/core/api";
+import { ApiError } from "@multica/core/api/errors";
 
 const { downloadMock, getBaseUrlMock, getAttachmentMock, toastErrorMock } = vi.hoisted(() => ({
   downloadMock: vi.fn(),
@@ -58,7 +59,6 @@ const STRINGS: Record<string, Record<string, string>> = {
     view: "View",
     copy_link: "Copy link",
     canvas_label: "Image canvas",
-    unavailable: "That image is no longer available — skipped it.",
   },
   canvas: {
     zoom_in: "Zoom in",
@@ -234,7 +234,7 @@ describe("Attachment dock", () => {
     function LinkedOpener() {
       const { openAt } = usePreviewSequence();
       const file = fileAttachment(4, "linked.pdf", "application/pdf");
-      return <button onClick={() => openAt(file.id, { linkedAttachment: file, stayOnError: true })}>open</button>;
+      return <button onClick={() => openAt(file.id, { linkedAttachment: file })}>open</button>;
     }
     render(<LinkedSurface />);
     openDock();
@@ -554,93 +554,116 @@ describe("PreviewSequenceProvider", () => {
     expectCounter("3 / 3");
   });
 
-  it("skips a broken image and says so", async () => {
+  it("lets the visible image load when background decoding rejects", async () => {
+    const restore = stubDecode(function () {
+      return this.src === THREE[1]!.download_url ? Promise.reject(new Error("decode")) : Promise.resolve();
+    });
+    try {
+      render(
+        <PreviewSequenceProvider items={sequenceOf(THREE)}>
+          <Opener openKey={THREE[0]!.id} />
+        </PreviewSequenceProvider>,
+      );
+      fireEvent.click(screen.getByText("open"));
+      const first = await screen.findByRole("img", { name: THREE[0]!.filename });
+      fireEvent.click(nextButton());
+      await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[1]!.download_url));
+      fireEvent.load(screen.getByRole("img"));
+      fireEvent.error(first);
+      expectCounter("2 / 3");
+      expect(screen.queryByText("Couldn't load preview")).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("stays on a broken image and leaves paging to the reader", async () => {
     render(
       <PreviewSequenceProvider items={sequenceOf(THREE)}>
         <Opener openKey={THREE[0]!.id} />
       </PreviewSequenceProvider>,
     );
-    act(() => {
-      fireEvent.click(screen.getByText("open"));
-    });
-    act(() => {
+    fireEvent.click(screen.getByText("open"));
+    const shows = (n: number) =>
+      waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[n]!.download_url));
+
+    // Two in a row fail: neither moves the reader, and neither toasts.
+    for (const n of [0, 1]) {
+      await shows(n);
+      fireEvent.error(screen.getByRole("img"));
+      expectCounter(`${n + 1} / 3`);
+      expect(screen.getByRole("dialog", { name: THREE[n]!.filename })).toBeInTheDocument();
+      expect(screen.getByText("Couldn't load preview")).toBeInTheDocument();
+      expect(screen.queryByRole("img")).toBeNull();
+      // The stage offers its own download beside the top bar's.
+      expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(2);
       fireEvent.click(nextButton());
-    });
-    expectCounter("2 / 3");
-
-    const image = await waitFor(() => {
-      const image = screen.getByRole("dialog").querySelector("img");
-      expect(image).not.toBeNull();
-      return image!;
-    });
-    act(() => {
-      fireEvent.error(image);
-    });
-
-    // Kept moving the way the reader was going, and the dead frame is now out
-    // of the walk in both directions.
-    expectCounter("3 / 3");
-    expect(toastErrorMock).toHaveBeenCalledTimes(1);
-    act(() => {
-      fireEvent.click(prevButton());
-    });
-    expectCounter("1 / 3");
-  });
-
-  it("stays on a file opened by name when it fails, and says so on the stage", async () => {
-    function PinnedOpener() {
-      const sequence = usePreviewSequence();
-      return (
-        <button type="button" onClick={() => sequence.openAt(THREE[1]!.id, { stayOnError: true })}>
-          open
-        </button>
-      );
     }
-    render(
-      <PreviewSequenceProvider items={sequenceOf(THREE)}>
-        <PinnedOpener />
-      </PreviewSequenceProvider>,
-    );
-    act(() => {
-      fireEvent.click(screen.getByText("open"));
-    });
-    expectCounter("2 / 3");
-
-    await waitFor(() =>
-      expect(
-        screen.getByRole("dialog").querySelector("img")?.getAttribute("src"),
-      ).toBe(THREE[1]!.download_url),
-    );
-
-    act(() => {
-      fireEvent.error(screen.getByRole("dialog").querySelector("img")!);
-    });
-
-    // Not swapped for a neighbour: same position, same title, no broken frame,
-    // a visible failure with a way to download, and no "skipped it" toast.
-    expectCounter("2 / 3");
-    expect(screen.getByRole("dialog", { name: THREE[1]!.filename })).toBeInTheDocument();
-    expect(screen.getByRole("dialog").querySelector("img")).toBeNull();
-    // The stage shows the failure with its own download button, beside the
-    // top bar's (this file renders without translations, so match structure).
-    expect(screen.getAllByRole("button", { name: "Download" })).toHaveLength(2);
+    await shows(2);
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
     expect(toastErrorMock).not.toHaveBeenCalled();
 
-    // Moving on is still the reader's call, and a later failure skips as usual.
-    act(() => {
-      fireEvent.click(nextButton());
-    });
-    expectCounter("3 / 3");
-    await waitFor(() =>
-      expect(
-        screen.getByRole("dialog").querySelector("img")?.getAttribute("src"),
-      ).toBe(THREE[2]!.download_url),
+    // A failed file keeps its place in the order, and coming back tries again.
+    fireEvent.click(prevButton());
+    expectCounter("2 / 3");
+    await shows(1);
+  });
+
+  it("recovers a lone image once its metadata can be read again", async () => {
+    getAttachmentMock.mockRejectedValueOnce(new ApiError("slow down", 429, "Too Many Requests"));
+    render(
+      <PreviewSequenceProvider items={sequenceOf([THREE[0]!])}>
+        <Opener openKey={THREE[0]!.id} />
+      </PreviewSequenceProvider>,
     );
-    act(() => {
-      fireEvent.error(screen.getByRole("dialog").querySelector("img")!);
+    fireEvent.click(screen.getByText("open"));
+    expect(await screen.findByText("Couldn't load preview")).toBeInTheDocument();
+    try {
+      act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+      expect(await screen.findByRole("img")).toHaveAttribute("src", THREE[0]!.download_url);
+      expect(screen.queryByText("Couldn't load preview")).toBeNull();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("shows nothing of the previous image on or after a file that failed", async () => {
+    const restore = stubDecode(() => Promise.resolve());
+    let resolveThird!: (value: Attachment) => void;
+    getAttachmentMock.mockImplementation((id: string) => {
+      if (id === THREE[1]!.id) return Promise.reject(new ApiError("gone", 404, "Not Found"));
+      if (id === THREE[2]!.id) return new Promise<Attachment>((resolve) => { resolveThird = resolve; });
+      return Promise.resolve(THREE[0]!);
     });
-    expectCounter("1 / 3");
-    expect(toastErrorMock).toHaveBeenCalledTimes(1);
+    try {
+      render(
+        <PreviewSequenceProvider items={sequenceOf(THREE)}>
+          <Opener openKey={THREE[0]!.id} />
+        </PreviewSequenceProvider>,
+      );
+      fireEvent.click(screen.getByText("open"));
+      const first = await screen.findByRole("img");
+      Object.defineProperties(first, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } });
+      fireEvent.load(first);
+      expect(screen.getByText(/640 × 480/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled();
+
+      fireEvent.click(nextButton());
+      expect(await screen.findByText("Couldn't load preview")).toBeInTheDocument();
+      expectCounter("2 / 3");
+      expect(screen.queryByText(/640 × 480/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Zoom in" })).toBeDisabled();
+
+      // Leaving the failure must not bring the first image back for a moment.
+      fireEvent.click(nextButton());
+      expectCounter("3 / 3");
+      expect(screen.queryByRole("img")).toBeNull();
+      expect(screen.getByText("Loading preview…")).toBeInTheDocument();
+      await act(async () => resolveThird(THREE[2]!));
+      await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[2]!.download_url));
+    } finally {
+      restore();
+    }
   });
 
   it("pages onto files that are not images", async () => {
@@ -771,7 +794,7 @@ describe("PreviewSequenceProvider", () => {
         fireEvent.error(held);
       });
       expectCounter("2 / 2");
-      expect(toastErrorMock).not.toHaveBeenCalled();
+      expect(screen.queryByText("Couldn't load preview")).toBeNull();
     } finally {
       restoreDecode();
     }

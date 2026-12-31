@@ -67,12 +67,12 @@ func TestEarlyGCPreservesIgnoredNestedWork(t *testing.T) {
 					} else if state == "stash" {
 						runGitForGC(t, nested, "stash", "push", "-m", "unfinished child work")
 					}
-					t.Logf("nested checkout state: %s", inspectCheckoutGitState(context.Background(), nested))
+					t.Logf("nested checkout state: %s", inspectCheckoutGitState(context.Background(), nested, nil))
 				}
 				if status := runGitForGC(t, repo, "status", "--porcelain"); status != "" {
 					t.Fatalf("parent should be clean: %q", status)
 				}
-				t.Logf("parent checkout state: %s", inspectCheckoutGitState(context.Background(), repo))
+				t.Logf("parent checkout state: %s", inspectCheckoutGitState(context.Background(), repo, nil))
 				preview := d.RunManualGC(context.Background(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 0})
 				if state != "none" {
 					for _, item := range preview.Items {

@@ -118,6 +118,14 @@ func isChatPrivateEvent(e events.Event) bool {
 	return e.Type == protocol.EventTaskMessage && e.ChatSessionID != ""
 }
 
+// internalOnlyEvents are consumed purely by in-process bus.Subscribe listeners
+// (such as channel progress indicators) and have no external WebSocket clients.
+// Skipping them in SubscribeAll avoids pointless JSON marshaling, private-project
+// audience lookups, Redis relay writes, and workspace-wide WebSocket fanout.
+var internalOnlyEvents = map[string]bool{
+	protocol.EventTaskProgress: true,
+}
+
 // memberPrivateEvents never leave their member, so one published without
 // MemberPrivateUserID is dropped instead of reaching the workspace.
 var memberPrivateEvents = map[string]bool{
@@ -166,18 +174,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		protocol.EventInvitationRevoked:   true,
 		protocol.EventIssueUnreadChanged:  true,
 		protocol.EventAccountDeleted:      true,
+		protocol.EventAccountSuspended:    true,
 	}
 
-	// account:deleted — closes every realtime connection of the deleted
-	// account on every node (the relay carries user-scope frames to all of
+	// account:deleted, account:suspended — close every realtime connection of
+	// the account on every node (the relay carries user-scope frames to all of
 	// them; see realtime.Hub.fanoutUser).
-	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
-		if e.ActorID == "" {
-			return
-		}
-		realtime.M.RecordEvent(e.Type)
-		b.SendToUser(e.ActorID, realtime.AccountDeletedFrame(e.ActorID))
-	})
+	for _, eventType := range []string{protocol.EventAccountDeleted, protocol.EventAccountSuspended} {
+		bus.Subscribe(eventType, func(e events.Event) {
+			if e.ActorID == "" {
+				return
+			}
+			realtime.M.RecordEvent(e.Type)
+			b.SendToUser(e.ActorID, realtime.AccountEndedFrame(e.Type, e.ActorID))
+		})
+	}
 
 	// Helper: marshal event and send to a specific user.
 	sendToRecipient := func(b realtime.Broadcaster, e events.Event, recipientID string) {
@@ -338,8 +349,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 	// SubscribeAll handles workspace-broadcast for non-personal events.
 	bus.SubscribeAll(func(e events.Event) {
-		// Skip personal events — they are handled by type-specific listeners above.
-		if personalEvents[e.Type] {
+		// Skip personal events (handled by type-specific listeners above) and
+		// internal-only events (consumed only by in-process bus subscribers).
+		if personalEvents[e.Type] || internalOnlyEvents[e.Type] {
 			return
 		}
 

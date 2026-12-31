@@ -93,7 +93,13 @@ func (s *TaskService) DispatchIssue(ctx context.Context, issue db.Issue, agentID
 			if err != nil || parent.OriginatorUserID != actor.UserID {
 				return empty, denied
 			}
-			attr = attribution.DelegatedIssueRun(issue.ID, actor.TaskID, parent.OriginatorUserID, parent.AccountableUserID)
+			attr = attribution.ClassifyActingRun(attribution.ActingRunFacts{
+				IssueID:     issue.ID,
+				TaskID:      actor.TaskID,
+				Originator:  parent.OriginatorUserID,
+				Accountable: parent.AccountableUserID,
+			})
+			attr.ActingTaskID = actor.TaskID
 		}
 		if !allowed(q, current) {
 			return empty, denied
@@ -185,6 +191,7 @@ func (s *TaskService) DispatchIssue(ctx context.Context, issue db.Issue, agentID
 		return empty, db.CreateCommentRow{}, err
 	}
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	s.publishQueuedIssueTask(ctx, task)
 	return task, comment, nil
 }

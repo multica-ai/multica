@@ -16,22 +16,13 @@ import posthog from "posthog-js";
 import { redactExceptionProperties } from "./redact-exception";
 import { shouldDropException } from "./exception-dedupe";
 import { isBenignException } from "./benign-exceptions";
+export {
+  captureSignupSource,
+  getSignupSourcePayload,
+  SIGNUP_SOURCE_COOKIE,
+} from "./signup-source";
 
 export const EVENT_SCHEMA_VERSION = 2;
-
-const SIGNUP_SOURCE_COOKIE = "multica_signup_source";
-// Per-value cap keeps a long utm_content from blowing the budget. We drop
-// the entire cookie if the JSON still exceeds the overall limit — partial
-// JSON is worse than no attribution because PostHog can't parse it.
-const SIGNUP_SOURCE_VALUE_MAX_LEN = 96;
-const SIGNUP_SOURCE_MAX_LEN = 512;
-const UTM_KEYS = [
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-] as const;
 
 let initialized = false;
 // auth-initializer fetches /api/config and /api/me in parallel — on a
@@ -40,6 +31,8 @@ let initialized = false;
 // and flush it inside initAnalytics.
 let pendingIdentify: { userId: string; props?: Record<string, unknown> } | null = null;
 let currentUserId: string | null = null;
+let pendingReset = false;
+let pendingResetIfIdentified = false;
 let analyticsEnvironment = "dev";
 // Frontend-emitted events (captureEvent) and person-property updates
 // (setPersonProperties) can also arrive before init — same config-race as
@@ -65,6 +58,11 @@ let superProperties: Record<string, unknown> = {};
 export interface AnalyticsConfig {
   key: string;
   host: string;
+  /**
+   * Optional PostHog UI host (e.g. `https://us.posthog.com`) when `host` is a
+   * first-party reverse proxy path like `/api/relay`.
+   */
+  uiHost?: string;
   /**
    * Client app version — attached to every event as an `app_version`
    * super-property. Web injects the build-time tag / sha; desktop reads from
@@ -112,6 +110,7 @@ export function initAnalytics(config: AnalyticsConfig | null | undefined): boole
 
   posthog.init(config.key, {
     api_host: config.host || "https://us.i.posthog.com",
+    ...(config.uiHost ? { ui_host: config.uiHost } : {}),
     // person_profiles=identified_only keeps anonymous drive-by traffic off
     // the billed events until they actually identify, which aligns with how
     // our funnel is set up: signup is the first real funnel step.
@@ -178,6 +177,22 @@ export function initAnalytics(config: AnalyticsConfig | null | undefined): boole
   posthog.register(superProperties);
   initialized = true;
 
+  // Apply any deferred reset that arrived before init resolved:
+  // - `pendingReset`: explicit logout or confirmed credential expiry.
+  // - `pendingResetIfIdentified`: cold-boot 401 where we only want to reset
+  //   if PostHog restored an identified user from storage (preserving anonymous
+  //   pre-signup distinct_ids and buffered marketing $pageview events).
+  if (!pendingIdentify) {
+    if (pendingReset || (pendingResetIfIdentified && isPosthogIdentified())) {
+      posthog.reset();
+      if (Object.keys(superProperties).length > 0) {
+        posthog.register(superProperties);
+      }
+    }
+  }
+  pendingReset = false;
+  pendingResetIfIdentified = false;
+
   // Flush any identify() that arrived before init resolved.
   if (pendingIdentify) {
     currentUserId = pendingIdentify.userId;
@@ -212,6 +227,8 @@ export function initAnalytics(config: AnalyticsConfig | null | undefined): boole
  */
 export function identify(userId: string, userProperties?: Record<string, unknown>): void {
   currentUserId = userId;
+  pendingReset = false;
+  pendingResetIfIdentified = false;
   if (!initialized) {
     pendingIdentify = { userId, props: userProperties };
     return;
@@ -219,15 +236,64 @@ export function identify(userId: string, userProperties?: Record<string, unknown
   posthog.identify(userId, userProperties);
 }
 
+export interface ResetAnalyticsOptions {
+  /**
+   * When true, only reset if this browser currently holds an identified user
+   * (in memory or restored from PostHog persistence). Anonymous visitors who
+   * receive a boot-time 401 on `/api/me` keep their stable anonymous
+   * `distinct_id` and buffered marketing `$pageview` events so signup merges
+   * cleanly.
+   */
+  onlyIfIdentified?: boolean;
+}
+
+function isPosthogIdentified(): boolean {
+  try {
+    const ph = posthog as unknown as {
+      _isIdentified?: () => boolean;
+      get_property?: (name: string) => unknown;
+    };
+    if (typeof ph._isIdentified === "function") {
+      return Boolean(ph._isIdentified());
+    }
+    if (typeof ph.get_property === "function") {
+      return ph.get_property("$user_state") === "identified";
+    }
+  } catch {
+    // Ignore SDK inspection failures and fail safe (do not drop anonymous session).
+  }
+  return false;
+}
+
 /**
- * Clear the client-side identity on logout so the next login merges cleanly
- * and doesn't bleed the previous user's events into a new session.
+ * Clear the client-side identity on logout or session expiry so the next login
+ * merges cleanly and doesn't bleed the previous user's events into a new session.
  */
-export function resetAnalytics(): void {
+export function resetAnalytics(options?: ResetAnalyticsOptions): void {
+  if (options?.onlyIfIdentified) {
+    const identifiedInMemory = currentUserId !== null || pendingIdentify !== null;
+    if (!identifiedInMemory) {
+      if (!initialized) {
+        // PostHog hasn't loaded its persisted storage yet — defer the check
+        // until initAnalytics() without wiping buffered anonymous events.
+        pendingResetIfIdentified = true;
+        return;
+      }
+      if (!isPosthogIdentified()) {
+        return;
+      }
+    }
+  }
+
   currentUserId = null;
   pendingIdentify = null;
+  pendingResetIfIdentified = false;
   pendingOps.length = 0;
-  if (!initialized) return;
+  if (!initialized) {
+    pendingReset = true;
+    return;
+  }
+  pendingReset = false;
   posthog.reset();
   // reset() wipes persisted super-properties too, so re-register the ones
   // set at init time. Otherwise every event after logout / account-switch
@@ -381,71 +447,4 @@ function normalizeEnvironment(value: string | undefined): string {
     default:
       return "dev";
   }
-}
-
-/**
- * On the very first anonymous page load in a browser session, read UTM +
- * referrer and stash them in a cookie that the backend reads during signup.
- *
- * Never use raw `document.referrer` as attribution — it can leak OAuth
- * callback URLs with `code` / `state` in the query string. We keep only the
- * referrer's origin (scheme + host), which is what a funnel actually needs.
- *
- * This cookie is what `signup_source` in the backend's signup event reads
- * from; both fields are intentionally opaque JSON so the schema can evolve
- * without a backend deploy.
- */
-export function captureSignupSource(): void {
-  if (typeof window === "undefined" || typeof document === "undefined") return;
-  if (readCookie(SIGNUP_SOURCE_COOKIE)) return;
-
-  const source: Record<string, string> = {};
-  const cap = (v: string) =>
-    v.length > SIGNUP_SOURCE_VALUE_MAX_LEN ? v.slice(0, SIGNUP_SOURCE_VALUE_MAX_LEN) : v;
-
-  try {
-    const params = new URLSearchParams(window.location.search);
-    for (const key of UTM_KEYS) {
-      const v = params.get(key);
-      if (v) source[key] = cap(v);
-    }
-  } catch {
-    // URL APIs unavailable — skip silently.
-  }
-
-  const refOrigin = safeReferrerOrigin(document.referrer);
-  if (refOrigin) source.referrer_origin = cap(refOrigin);
-
-  if (Object.keys(source).length === 0) return;
-
-  const payload = JSON.stringify(source);
-  // Drop rather than mid-JSON truncate — a half-string would fail to parse
-  // on the backend and the attribution would be worse than missing.
-  if (payload.length > SIGNUP_SOURCE_MAX_LEN) return;
-
-  // 30-day expiry covers the typical signup consideration window. Lax is
-  // the right default — the cookie is only consumed by same-origin auth.
-  const maxAge = 60 * 60 * 24 * 30;
-  document.cookie = `${SIGNUP_SOURCE_COOKIE}=${encodeURIComponent(payload)}; path=/; max-age=${maxAge}; samesite=lax`;
-}
-
-function safeReferrerOrigin(referrer: string): string {
-  if (!referrer) return "";
-  try {
-    const url = new URL(referrer);
-    if (url.origin === window.location.origin) return "";
-    return url.origin;
-  } catch {
-    return "";
-  }
-}
-
-function readCookie(name: string): string {
-  if (typeof document === "undefined") return "";
-  const prefix = `${name}=`;
-  const parts = document.cookie ? document.cookie.split("; ") : [];
-  for (const part of parts) {
-    if (part.startsWith(prefix)) return decodeURIComponent(part.slice(prefix.length));
-  }
-  return "";
 }

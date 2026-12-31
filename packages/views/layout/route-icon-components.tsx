@@ -25,7 +25,7 @@ import {
   FileQuestion,
   type IconComponent,
 } from "@multica/ui/icons";
-import { resolveRouteIconName, type RouteIconName } from "@multica/core/paths";
+import { resolveRouteIconName, type RouteIconName } from "@multica/core/paths/route-icons";
 
 /**
  * Icon name → component registry: the rendering half of the route icon

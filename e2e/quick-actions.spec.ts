@@ -3,7 +3,7 @@ import "./env";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
 
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const DATABASE_URL =
@@ -100,10 +100,7 @@ test("renders assistant quick actions and sends the visible label directly", asy
     // un-namespaced activeSessionId key as well made the chat page take the
     // link as already applied, so the workspace rehydration that follows
     // cleared the session and stripped it from the URL.
-    await page.addInitScript((authToken) => {
-      localStorage.setItem("multica_token", authToken);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, token);
+    await signIn(page, token);
 
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(`/${workspace.slug}/chat?session=${sessionId}`, {

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test("runtime owner can save specific members and revoke their access", async ({ page }, testInfo) => {
   const api = new TestApiClient();
@@ -12,10 +13,7 @@ test("runtime owner can save specific members and revoke their access", async ({
     await member.login(`runtime-member-${run}@localhost`, "Alice");
     const memberId = await api.addMemberByEmail(`runtime-member-${run}@localhost`);
     const runtimeId = await api.seedRuntime("Studio Mac");
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/${workspace.slug}/runtimes/${runtimeId}`);
     await page.getByRole("row", { name: /Studio Mac Built-in/ }).click();

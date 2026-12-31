@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentsecret"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -141,8 +144,8 @@ func createTestShareLink(t *testing.T, workspaceID, role string, maxUses int32, 
 	ctx := context.Background()
 	var link db.WorkspaceShareLink
 	err := testPool.QueryRow(ctx, `
-		INSERT INTO workspace_share_link (workspace_id, code, created_by, role, max_uses, expires_at)
-		VALUES ($1, $2, $3, $4,
+		INSERT INTO workspace_share_link (workspace_id, code, code_hash, created_by, role, max_uses, expires_at)
+		VALUES ($1, $2, encode(sha256(convert_to($2, 'UTF8')), 'hex'), $3, $4,
 		        CASE WHEN $5 = 0 THEN NULL ELSE $5 END,
 		        CASE WHEN $6 = 0 THEN NULL ELSE now() + ($6 * interval '1 hour') END)
 		RETURNING id, workspace_id, code, created_by, role, expires_at, max_uses, use_count, is_active, created_at
@@ -273,62 +276,202 @@ func TestCreateShareLink_RejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestCreateShareLink_RejectsOverflowingInput(t *testing.T) {
+func createShareLinkForTest(t *testing.T, userID string, body CreateShareLinkRequest) *testutil.Response {
+	t.Helper()
+	req := newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/share-links", body)
+	req.Header.Set("X-User-ID", userID)
+	return testutil.Call(t, testHandler.CreateShareLink, withURLParam(req, "id", testWorkspaceID))
+}
+
+func listShareLinksForTest(t *testing.T) []ShareLinkResponse {
+	t.Helper()
+	req := newRequest("GET", "/api/workspaces/"+testWorkspaceID+"/share-links", nil)
+	var links []ShareLinkResponse
+	testutil.Call(t, testHandler.ListShareLinks, withURLParam(req, "id", testWorkspaceID)).Want(http.StatusOK).JSON(&links)
+	return links
+}
+
+func TestCreateShareLink_Limits(t *testing.T) {
 	clearShareLinksForTestWorkspace(t)
 
-	// max_uses above math.MaxInt32 wraps in int32(...) — must be rejected.
-	overMax := 2147483648 // MaxInt32 + 1
-	req := newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/share-links", CreateShareLinkRequest{Role: "member", MaxUses: &overMax})
-	req = withURLParam(req, "id", testWorkspaceID)
-	w := httptest.NewRecorder()
-	testHandler.CreateShareLink(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("max_uses over MaxInt32: expected 400, got %d: %s", w.Code, w.Body.String())
+	create := func(expiresIn, maxUses *int) *testutil.Response {
+		return createShareLinkForTest(t, testUserID, CreateShareLinkRequest{Role: "member", ExpiresIn: expiresIn, MaxUses: maxUses})
+	}
+	assertLimits := func(res *testutil.Response, hours int, uses int32) {
+		t.Helper()
+		var link ShareLinkResponse
+		res.Want(http.StatusCreated).JSON(&link)
+		if link.MaxUses == nil || *link.MaxUses != uses {
+			t.Fatalf("max_uses = %v, want %d", link.MaxUses, uses)
+		}
+		if link.ExpiresAt == nil {
+			t.Fatal("link has no expiry")
+		}
+		expires, err := time.Parse(time.RFC3339, *link.ExpiresAt)
+		if err != nil {
+			t.Fatalf("parse expires_at: %v", err)
+		}
+		if off := time.Until(expires) - time.Duration(hours)*time.Hour; off.Abs() > 5*time.Minute {
+			t.Fatalf("expires in %s, want %dh", time.Until(expires), hours)
+		}
 	}
 
-	// expires_in above the duration-safe bound overflows time.Duration * time.Hour.
-	overExp := int(expiresInMaxHours) + 1
-	req2 := newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/share-links", CreateShareLinkRequest{Role: "member", ExpiresIn: &overExp})
-	req2 = withURLParam(req2, "id", testWorkspaceID)
-	w2 := httptest.NewRecorder()
-	testHandler.CreateShareLink(w2, req2)
-	if w2.Code != http.StatusBadRequest {
-		t.Fatalf("expires_in over duration-safe bound: expected 400, got %d: %s", w2.Code, w2.Body.String())
+	ptr := func(v int) *int { return &v }
+	assertLimits(create(nil, nil), 7*24, 100)
+	assertLimits(create(ptr(30*24), ptr(1000)), 30*24, 1000)
+	create(ptr(30*24+1), nil).Want(http.StatusBadRequest)
+	create(nil, ptr(1001)).Want(http.StatusBadRequest)
+	// Values that would wrap a time.Duration or an int32.
+	create(ptr(1<<62), nil).Want(http.StatusBadRequest)
+	create(nil, ptr(1<<32+1)).Want(http.StatusBadRequest)
+}
+
+// The stored row holds nothing that joins: the code is sealed and only its
+// hash is matched. Admins still get the full code back from the list.
+func TestShareLink_CodeIsStoredHashedAndSealed(t *testing.T) {
+	clearShareLinksForTestWorkspace(t)
+	enableAgentSecretsForTest(t, 0x61)
+
+	var created ShareLinkResponse
+	createShareLinkForTest(t, testUserID, CreateShareLinkRequest{Role: "member"}).Want(http.StatusCreated).JSON(&created)
+
+	var plain, hash pgtype.Text
+	var sealed []byte
+	dbfx.QueryRow(t, `SELECT code, code_hash, code_sealed FROM workspace_share_link WHERE id = $1`, created.ID).Scan(&plain, &hash, &sealed)
+	if plain.Valid {
+		t.Fatal("the code is stored in plaintext")
+	}
+	if hash.String != auth.HashToken(created.Code) {
+		t.Fatalf("code_hash = %q, want the SHA-256 of the code", hash.String)
+	}
+	if len(sealed) == 0 || bytes.Contains(sealed, []byte(created.Code)) {
+		t.Fatal("code_sealed does not hold an encrypted code")
 	}
 
-	// Boundary: expires_in == expiresInMaxHours must be accepted, and the
-	// stored expires_at must be strictly in the future (not wrapped negative).
-	maxExp := int(expiresInMaxHours)
-	req3 := newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/share-links", CreateShareLinkRequest{Role: "member", ExpiresIn: &maxExp})
-	req3 = withURLParam(req3, "id", testWorkspaceID)
-	w3 := httptest.NewRecorder()
-	testHandler.CreateShareLink(w3, req3)
-	if w3.Code != http.StatusCreated {
-		t.Fatalf("expires_in = duration-safe max: expected 201, got %d: %s", w3.Code, w3.Body.String())
+	if links := listShareLinksForTest(t); len(links) != 1 || links[0].Code != created.Code {
+		t.Fatalf("listed links = %+v, want the created code", links)
 	}
-	var expiresAt pgtype.Timestamptz
-	if err := testPool.QueryRow(context.Background(),
-		`SELECT expires_at FROM workspace_share_link WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`,
-		parseUUID(testWorkspaceID)).Scan(&expiresAt); err != nil {
-		t.Fatalf("load created link expiry: %v", err)
+	preview := withURLParam(newRequest("GET", "/api/share-links/x", nil), "code", created.Code)
+	testutil.Call(t, testHandler.GetShareLinkInfo, preview).Want(http.StatusOK)
+
+	userID := createTestUserAndMember(t, "")
+	joinWorkspaceByLink(t, hash.String, userID).Want(http.StatusNotFound)
+	joinWorkspaceByLink(t, created.Code, userID).Want(http.StatusOK)
+}
+
+// A link written by a build without code_hash works as it is, and keeps
+// working once `agent_secrets encrypt` has sealed it.
+func TestShareLink_CodeWithoutHashJoinsBeforeAndAfterEncrypt(t *testing.T) {
+	clearShareLinksForTestWorkspace(t)
+	codec := enableAgentSecretsForTest(t, 0x62)
+	t.Cleanup(func() {
+		if _, err := agentsecret.Backfill(context.Background(), testHandler.Queries, codec, agentsecret.Decrypt, 50); err != nil {
+			t.Errorf("cleanup decrypt: %v", err)
+		}
+	})
+
+	code := "legacy-" + uuid.NewString()
+	linkID := dbfx.Insert(t, "workspace_share_link", testutil.Cols{
+		"workspace_id": testWorkspaceID, "code": code, "created_by": testUserID, "role": "member",
+	})
+	joinWorkspaceByLink(t, code, createTestUserAndMember(t, "")).Want(http.StatusOK)
+
+	if _, err := agentsecret.Backfill(context.Background(), testHandler.Queries, codec, agentsecret.Encrypt, 50); err != nil {
+		t.Fatalf("encrypt: %v", err)
 	}
-	if !expiresAt.Valid || !expiresAt.Time.After(time.Now()) {
-		t.Fatalf("accepted max expires_in must persist a future expires_at, got %v", expiresAt.Time)
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_share_link WHERE id = $1 AND code IS NULL AND code_sealed IS NOT NULL`, linkID); n != 1 {
+		t.Fatal("encrypt left the code in plaintext")
+	}
+	joinWorkspaceByLink(t, code, createTestUserAndMember(t, "")).Want(http.StatusOK)
+	if links := listShareLinksForTest(t); len(links) != 1 || links[0].Code != code {
+		t.Fatalf("listed links = %+v, want the original code", links)
 	}
 
-	// Deactivate so a fresh active link can be created for the max_uses check.
-	if _, err := testPool.Exec(context.Background(),
-		`UPDATE workspace_share_link SET is_active = false WHERE workspace_id = $1`,
-		parseUUID(testWorkspaceID)); err != nil {
-		t.Fatalf("deactivate for max_uses boundary: %v", err)
+	if _, err := agentsecret.Backfill(context.Background(), testHandler.Queries, codec, agentsecret.Decrypt, 50); err != nil {
+		t.Fatalf("decrypt: %v", err)
 	}
-	maxUse := 2147483647
-	req4 := newRequest("POST", "/api/workspaces/"+testWorkspaceID+"/share-links", CreateShareLinkRequest{Role: "member", MaxUses: &maxUse})
-	req4 = withURLParam(req4, "id", testWorkspaceID)
-	w4 := httptest.NewRecorder()
-	testHandler.CreateShareLink(w4, req4)
-	if w4.Code != http.StatusCreated {
-		t.Fatalf("max_uses = MaxInt32: expected 201, got %d: %s", w4.Code, w4.Body.String())
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_share_link WHERE id = $1 AND code = $2 AND code_sealed IS NULL`, linkID, code); n != 1 {
+		t.Fatal("decrypt did not restore the code")
+	}
+}
+
+// A link someone was removed or demoted with must not let them back in,
+// whoever created it. A member leaving on their own keeps it for the others.
+func TestShareLink_AfterItsHolderLosesMembership(t *testing.T) {
+	memberRequest := func(method, memberID, asUserID string) *http.Request {
+		req := newRequest(method, "/api/workspaces/"+testWorkspaceID+"/members/"+memberID, nil)
+		req.Header.Set("X-User-ID", asUserID)
+		return withURLParams(req, "id", testWorkspaceID, "memberId", memberID)
+	}
+	for _, tc := range []struct {
+		name      string
+		end       func(t *testing.T, userID, memberID string) *testutil.Response
+		wantAlive bool
+	}{
+		{"removed by someone else", func(t *testing.T, _, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.DeleteMember, memberRequest("DELETE", memberID, testUserID))
+		}, false},
+		{"made a guest", func(t *testing.T, _, memberID string) *testutil.Response {
+			project := dbfx.Project(t, "Share link guest project")
+			return setMemberRole(t, testWorkspaceID, memberID, UpdateMemberRequest{Role: "guest", ProjectIDs: []string{project}})
+		}, false},
+		{"left", func(t *testing.T, userID, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.LeaveWorkspace, memberRequest("POST", memberID, userID))
+		}, true},
+		{"removed themselves", func(t *testing.T, userID, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.DeleteMember, memberRequest("DELETE", memberID, userID))
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearShareLinksForTestWorkspace(t)
+			link := createTestShareLink(t, testWorkspaceID, "admin", 0, 0)
+			userID := createTestUserAndMember(t, "admin")
+			var memberID string
+			dbfx.QueryRow(t, `SELECT id FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID).Scan(&memberID)
+
+			if res := tc.end(t, userID, memberID); res.Code >= 300 {
+				t.Fatalf("end membership: %d %s", res.Code, res.Body.String())
+			}
+
+			want := http.StatusNotFound
+			if tc.wantAlive {
+				want = http.StatusOK
+			}
+			joinWorkspaceByLink(t, link.Code.String, createTestUserAndMember(t, "")).Want(want)
+		})
+	}
+}
+
+// An admin whose create request is in flight while they are removed ends up
+// with no link, not with one made just after the removal cleared them.
+func TestCreateShareLink_RefusedWhenRequesterIsRemovedMeanwhile(t *testing.T) {
+	clearShareLinksForTestWorkspace(t)
+	ctx := t.Context()
+	userID := createTestUserAndMember(t, "admin")
+
+	removal, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer removal.Rollback(ctx)
+	if _, err := removal.Exec(ctx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan *testutil.Response, 1)
+	go func() { result <- createShareLinkForTest(t, userID, CreateShareLinkRequest{Role: "admin"}) }()
+	select {
+	case res := <-result:
+		t.Fatalf("create did not wait for the removal: %d %s", res.Code, res.Body.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := removal.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	(<-result).Want(http.StatusForbidden)
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_share_link WHERE workspace_id = $1 AND is_active`, testWorkspaceID); n != 0 {
+		t.Fatalf("%d active links after the removal, want 0", n)
 	}
 }
 
@@ -339,7 +482,7 @@ func TestJoinShareLink_ExpiredAndRevoked(t *testing.T) {
 	expired := createTestShareLink(t, testWorkspaceID, "member", 0, -1)
 	userID := createTestUserAndMember(t, "")
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: expired.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: expired.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -359,7 +502,7 @@ func TestJoinShareLink_ExpiredAndRevoked(t *testing.T) {
 		`UPDATE workspace_share_link SET is_active = false WHERE id = $1`, revoked.ID); err != nil {
 		t.Fatalf("revoke link: %v", err)
 	}
-	req2 := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: revoked.Code})
+	req2 := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: revoked.Code.String})
 	req2.Header.Set("X-User-ID", userID)
 	w2 := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w2, req2)
@@ -382,7 +525,7 @@ func TestJoinShareLink_ConcurrentLastUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			userID := createTestUserAndMember(t, "")
-			req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+			req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 			req.Header.Set("X-User-ID", userID)
 			w := httptest.NewRecorder()
 			testHandler.JoinByShareLink(w, req)
@@ -416,7 +559,7 @@ func TestJoinShareLink_DuplicateJoinDoesNotConsumeUse(t *testing.T) {
 	userID := createTestUserAndMember(t, "")
 
 	// First join succeeds.
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -425,7 +568,7 @@ func TestJoinShareLink_DuplicateJoinDoesNotConsumeUse(t *testing.T) {
 	}
 
 	// Duplicate join is rejected and must NOT consume another use.
-	req2 := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req2 := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req2.Header.Set("X-User-ID", userID)
 	w2 := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w2, req2)
@@ -471,7 +614,7 @@ func TestJoinShareLink_ReactivatesDeadLetterWithSameCapacityToken(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -507,7 +650,7 @@ func TestJoinShareLink_ConcurrentSameUserUsesOneCapacityOperation(t *testing.T) 
 		go func() {
 			defer wg.Done()
 			<-start
-			req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+			req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 			req.Header.Set("X-User-ID", userID)
 			w := httptest.NewRecorder()
 			testHandler.JoinByShareLink(w, req)
@@ -596,7 +739,7 @@ func TestJoinShareLink_SettlesPendingInvitation(t *testing.T) {
 	userID := createTestUserAndMember(t, "")
 	invitationID := pendingInvitationForShareJoiner(t, userID, shareJoinerEmail(t, userID), "admin")
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -642,7 +785,7 @@ func TestJoinShareLink_SettledInvitationPublishesAcceptedEvent(t *testing.T) {
 		}
 	})
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -688,7 +831,7 @@ func TestJoinShareLink_SettledInvitationReleasesSeatReservation(t *testing.T) {
 		t.Fatalf("seed invitation reservation intent: %v", err)
 	}
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -727,7 +870,7 @@ func TestJoinShareLink_SettlesPendingInvitationUnmanagedCapacity(t *testing.T) {
 	stub := &shareJoinCapacityStub{claimDecision: &unmanaged, releaseDecision: &unmanaged}
 	useSeatCapacity(t, stub)
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -756,7 +899,7 @@ func TestJoinShareLink_NoPendingInvitationJoinsNormally(t *testing.T) {
 	link := createTestShareLink(t, testWorkspaceID, "admin", 5, 0)
 	userID := createTestUserAndMember(t, "")
 
-	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code})
+	req := newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String})
 	req.Header.Set("X-User-ID", userID)
 	w := httptest.NewRecorder()
 	testHandler.JoinByShareLink(w, req)
@@ -779,8 +922,8 @@ func TestGetShareLinkInfo_PublicResponseSlim(t *testing.T) {
 	clearShareLinksForTestWorkspace(t)
 	link := createTestShareLink(t, testWorkspaceID, "admin", 0, 0)
 
-	req := newRequest("GET", "/api/share-links/"+link.Code, nil)
-	req = withURLParam(req, "code", link.Code)
+	req := newRequest("GET", "/api/share-links/"+link.Code.String, nil)
+	req = withURLParam(req, "code", link.Code.String)
 	w := httptest.NewRecorder()
 	testHandler.GetShareLinkInfo(w, req)
 

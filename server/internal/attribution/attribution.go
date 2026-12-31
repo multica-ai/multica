@@ -184,8 +184,13 @@ type Result struct {
 	// actor, a chat message, a quick-create. It is false for runs derived on a
 	// human's behalf (issue-creator fallback for system wakeups, delegation,
 	// trigger_owner), even though some of those also carry SourceDirectHuman.
-	// Activity reporting only — never consulted for authorization.
+	// Read by activity reporting and by two-step verification for runs. It
+	// never decides whose authority a run has.
 	HumanAction bool
+	// ActingTaskID is the run an agent worked in when its issue write caused this
+	// enqueue. Not stored: the issue's own provenance can name the same human
+	// without naming that run.
+	ActingTaskID pgtype.UUID
 	// HumanActedAt is when that action happened, when it is known to differ from
 	// the enqueue time (a member comment folded or re-enqueued later). Invalid
 	// means "now".
@@ -336,31 +341,44 @@ func ClassifyDirect(f DirectFacts) Result {
 	}
 	switch f.OriginType {
 	case "quick_create", "agent_create":
-		return DelegatedIssueRun(f.IssueID, f.OriginTaskID, f.OriginOriginator, f.OriginAccountable)
+		return ClassifyActingRun(ActingRunFacts{
+			IssueID:     f.IssueID,
+			TaskID:      f.OriginTaskID,
+			Originator:  f.OriginOriginator,
+			Accountable: f.OriginAccountable,
+		})
 	default:
 		return finalizeAttribution(Result{Source: SourceUnattributed, EvidenceKind: EvidenceIssueAssignment, EvidenceRefID: f.IssueID})
 	}
 }
 
-// DelegatedIssueRun inherits the people behind the delegating run, even
-// when the issue itself was created by a different member.
-func DelegatedIssueRun(issueID, parentID, originator, accountable pgtype.UUID) Result {
+// ActingRunFacts describe the run an agent created or acted on an issue from.
+type ActingRunFacts struct {
+	IssueID pgtype.UUID
+	TaskID  pgtype.UUID
+	// Originator is the human the run acts for; invalid when it has none, or no
+	// longer lends one.
+	Originator pgtype.UUID
+	// Accountable is the run's accountable_user_id, copied down when it has no
+	// originator (MUL-4302 §3.2).
+	Accountable pgtype.UUID
+}
+
+// ClassifyActingRun attributes an issue run to the run that delegated it.
+// It never names anyone the delegating run does not already carry.
+func ClassifyActingRun(f ActingRunFacts) Result {
 	r := Result{
-		DelegatedFromTaskID: parentID,
+		Source:              SourceUnattributed,
+		DelegatedFromTaskID: f.TaskID,
 		EvidenceKind:        EvidenceIssueAssignment,
-		EvidenceRefID:       issueID,
+		EvidenceRefID:       f.IssueID,
 	}
-	if originator.Valid {
-		r.UserID = originator
+	if f.Originator.Valid {
+		r.UserID = f.Originator
 		r.Source = SourceDelegation
-	} else if accountable.Valid {
-		// Autopilot-rooted origin task: no authorizing human, but accountable
-		// to the trigger principal / rule publisher. Copy accountable down so the
-		// chain root stays stable; originator stays NULL (MUL-4302 §3.2).
-		r.AccountableUserID = accountable
+	} else if f.Accountable.Valid {
+		r.AccountableUserID = f.Accountable
 		r.Source = SourceDelegation
-	} else {
-		r.Source = SourceUnattributed
 	}
 	return finalizeAttribution(r)
 }
@@ -502,7 +520,9 @@ type SubscriptionFacts struct {
 // Use the originator copied through delegation, but require proof that the chain
 // began with SourceDirectHuman. A schedule/webhook's authorization principal is
 // not a request to receive notifications. Unproven roots, degraded attribution,
-// and autopilot-origin issues receive no inferred subscription.
+// and autopilot-origin issues receive no inferred subscription. A one-shot wakeup
+// set during the request continues it; a recurring one is an automation and
+// inherits nobody (MUL-11718).
 //
 // Quick-create keeps the creator tier; agent-created work uses the reduced
 // delegated tier. Lineage lookup is bounded to 32 hops; exceeding it leaves the
@@ -527,7 +547,7 @@ func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 
 // RequesterFacts are the already-fetched facts about one run, used to decide
 // whether the human it carries asked for its work (GetDelegatedSubscriptionFacts
-// with through_wakeups).
+// with through_all_wakeups).
 type RequesterFacts struct {
 	Originator pgtype.UUID
 	// RootSource is the originator_source of the chain root behind the run.

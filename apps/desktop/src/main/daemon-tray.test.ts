@@ -266,7 +266,38 @@ describe("resolveTrayVisualState", () => {
     });
   });
 
+  it.each([
+    ["running", "trayLinux.png"],
+    ["stopped", "trayMutedLinux.png"],
+    ["starting", "trayMutedLinux.png"],
+    ["stopping", "trayMutedLinux.png"],
+    ["installing_cli", "trayMutedLinux.png"],
+    ["auth_expired", "trayAlertLinux.png"],
+    ["recovery_paused", "trayAlertLinux.png"],
+    ["cli_not_found", "trayAlertLinux.png"],
+  ] as const)("uses the same Linux %s icon for both themes", (state, iconFile) => {
+    for (const isDark of [false, true]) {
+      expect(
+        resolveTrayVisualState(
+          { state, activeTaskCount: 3 },
+          [],
+          "linux",
+          isDark,
+          true,
+        ),
+      ).toEqual({
+        iconFile,
+        isTemplate: false,
+        title: "",
+        activeCount: state === "running" ? 3 : 0,
+      });
+    }
+  });
+
   it("picks light/dark non-template assets on Windows and hides title", () => {
+    expect(
+      resolveTrayVisualState({ state: "running" }, [], "win32", false),
+    ).toMatchObject({ iconFile: "trayTemplate.png", isTemplate: false });
     expect(
       resolveTrayVisualState(
         { state: "running", activeTaskCount: 3 },
@@ -540,7 +571,7 @@ describe("buildDaemonTrayMenuTemplate", () => {
 
 describe("stopDaemonConfirmationOptions", () => {
   it("builds a localized native confirmation dialog with Cancel as default", () => {
-    const en = stopDaemonConfirmationOptions("en", 2);
+    const en = stopDaemonConfirmationOptions("en", 2, "darwin");
     expect(en).toMatchObject({
       type: "warning",
       title: "Stop Local Daemon",
@@ -550,11 +581,20 @@ describe("stopDaemonConfirmationOptions", () => {
       cancelId: 0,
     });
 
-    const zh = stopDaemonConfirmationOptions("zh-Hans", 1);
+    const zh = stopDaemonConfirmationOptions("zh-Hans", 1, "darwin");
     expect(zh).toMatchObject({
       title: "停止本地 Daemon",
       message: "当前有 1 个任务正在此设备上运行。",
       buttons: ["取消", "仍然停止"],
+    });
+  });
+
+  it("puts the confirming button first on Windows and still defaults to Cancel", () => {
+    expect(stopDaemonConfirmationOptions("en", 2, "win32")).toMatchObject({
+      buttons: ["Stop Daemon", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
     });
   });
 });

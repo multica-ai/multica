@@ -880,6 +880,11 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 
+	// Stored for a person to confirm, not applied.
+	if strVal(result, "status") == "waiting_for_confirmation" {
+		fmt.Println(strVal(result, "message"))
+		return nil
+	}
 	fmt.Printf("Agent updated: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
 	return nil
 }
