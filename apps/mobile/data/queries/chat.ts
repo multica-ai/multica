@@ -94,6 +94,21 @@ export const taskMessagesOptions = (taskId: string | null | undefined) =>
     },
   });
 
+/**
+ * Whether this client has opened the run's timeline and still caches it.
+ *
+ * A `task:message` frame for any other run is dropped: the server stores a
+ * step before sending it, so the first open fetches it, while an entry built
+ * from a lone frame would read as the whole timeline (`staleTime: Infinity`).
+ * This checks for the entry, not for data or observers, so frames that land
+ * during the first fetch or while another session is on screen are kept.
+ *
+ * Mirrors `isTaskMessageTimelineHeld` in `packages/core/chat/queries.ts`.
+ */
+export function isTaskMessageTimelineHeld(qc: QueryClient, taskId: string): boolean {
+  return qc.getQueryCache().find({ queryKey: chatKeys.taskMessages(taskId) }) !== undefined;
+}
+
 export const runTranscriptMessagesOptions = (taskId: string | null | undefined) =>
   queryOptions({
     ...taskMessagesOptions(taskId),

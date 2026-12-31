@@ -6,15 +6,20 @@
  * the user is on — so when they DO open Chat tab, the dropdown / sheet
  * already reflects reality (latest titles, has_unread flags, deletions).
  *
- * Events handled here are listing-level only — per-session events
- * (chat:message, task:*) belong in `use-chat-session-realtime.ts` because
- * they target a specific session id known only inside the chat screen.
+ * Events handled here are listing-level — per-session events (chat:message,
+ * the task lifecycle) belong in `use-chat-session-realtime.ts` because they
+ * target a specific session id known only inside the chat screen.
+ *
+ * `task:message` is the exception. Its payload carries no session id, and the
+ * timeline it feeds is keyed by run, so a run keeps collecting its steps here
+ * while another session, a new chat or another screen is showing.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
-import { chatKeys } from "@/data/queries/chat";
+import { chatKeys, isTaskMessageTimelineHeld } from "@/data/queries/chat";
 import { useWSSubscriptions } from "@/lib/use-ws-subscriptions";
 import {
+  appendTaskMessage,
   dropSessionFromList,
   patchSessionListAfterRename,
 } from "./chat-ws-updaters";
@@ -57,6 +62,10 @@ export function useChatSessionsRealtime() {
         }),
         ws.on("chat:session_deleted", (payload) => {
           dropSessionFromList(qc, wsId, payload);
+        }),
+        ws.on("task:message", (payload) => {
+          if (!isTaskMessageTimelineHeld(qc, payload.task_id)) return;
+          appendTaskMessage(qc, payload);
         }),
         // Reconnect: we may have missed events while disconnected.
         ws.onReconnect(invalidateSessions),
