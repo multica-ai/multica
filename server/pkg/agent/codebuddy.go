@@ -277,7 +277,9 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				if msg.IsError {
 					resultErrorText = codebuddyResultError(msg)
 				}
-				sessionID = msg.SessionID
+				if msg.SessionID != "" {
+					sessionID = msg.SessionID
+				}
 				if resultUsage := codebuddyResultUsage(msg, opts.Model, opts.ResumeSessionID != ""); len(resultUsage) > 0 {
 					usage = resultUsage
 				}
