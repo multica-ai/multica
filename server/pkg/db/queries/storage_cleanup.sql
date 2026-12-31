@@ -76,6 +76,7 @@ WHERE a.workspace_id = sqlc.arg(workspace_id)
 WITH body AS (
   SELECT concat_ws(' ', issue.description, issue.properties, issue.metadata, issue.acceptance_criteria, issue.context_refs) AS content FROM issue WHERE issue.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', comment.content, comment.question, comment.question_answer) FROM comment WHERE comment.workspace_id = sqlc.arg(workspace_id)
+  UNION ALL SELECT concat_ws(' ', task_comment_delivery.draft) FROM task_comment_delivery WHERE task_comment_delivery.workspace_id = sqlc.arg(workspace_id) AND task_comment_delivery.draft IS NOT NULL
   UNION ALL SELECT concat_ws(' ', chat_message.content, chat_message.quick_actions) FROM chat_message JOIN chat_session cs ON cs.id = chat_message.chat_session_id WHERE cs.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', chat_draft_restore.content) FROM chat_draft_restore JOIN chat_session cs ON cs.id = chat_draft_restore.chat_session_id WHERE cs.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', agent_builder_draft.draft) FROM agent_builder_draft JOIN chat_session cs ON cs.id = agent_builder_draft.chat_session_id WHERE cs.workspace_id = sqlc.arg(workspace_id)

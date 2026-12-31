@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
@@ -46,112 +48,132 @@ const RecoveredReplySource = "cli"
 
 type issueReply struct {
 	content string
-	// Only a comment the task CLI actually attempted has a key.
-	key string
+	// Explicit replies own the IDs reserved by their individual CLI keys.
+	id, parentID pgtype.UUID
 }
 
-// completedOutput reads the terminal payload once. Bind the reply to the
-// authoritative task even for callbacks already on disk during a restart.
-func completedOutput(task db.AgentTaskQueue) protocol.TaskCompletedPayload {
-	var result protocol.TaskCompletedPayload
-	if json.Unmarshal(task.Result, &result) != nil {
-		return protocol.TaskCompletedPayload{}
+// TaskReplyTarget binds a draft to the original claim. A coalesced
+// comment outside the delivered batch belongs to a later run.
+func TaskReplyTarget(task db.AgentTaskQueue, draft protocol.PendingIssueReply) (pgtype.UUID, bool) {
+	if !task.IssueID.Valid || draft.IssueID != util.UUIDToString(task.IssueID) {
+		return pgtype.UUID{}, false
 	}
-	if reply := result.PendingIssueReply; reply != nil &&
-		(!task.IssueID.Valid || reply.IssueID != util.UUIDToString(task.IssueID) || reply.ParentID != util.UUIDToString(task.TriggerCommentID)) {
-		result.PendingIssueReply = nil
+	if draft.ParentID == util.UUIDToString(task.TriggerCommentID) {
+		return task.TriggerCommentID, true
 	}
-	return result
-}
-
-// CommittedIssueReply returns the reply the winning completion recorded.
-// A repeated callback can resume its handoff, never supply a new draft.
-func CommittedIssueReply(task db.AgentTaskQueue, attempt *protocol.PendingIssueReply) *protocol.PendingIssueReply {
-	if attempt == nil || task.Status != "completed" {
-		return nil
-	}
-	reply := completedOutput(task).PendingIssueReply
-	if reply == nil || reply.IdempotencyKey != attempt.IdempotencyKey || reply.IssueID != attempt.IssueID || reply.ParentID != attempt.ParentID {
-		return nil
-	}
-	return reply
-}
-
-// reserveCompletionReply runs only on the transition to completed. A concurrent
-// comment POST may still be committing. Claiming its key waits for that
-// transaction and lets exactly one of the two writers reserve the reply.
-func reserveCompletionReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (issueReply, error) {
-	reply, err := owedFinalReply(ctx, q, task)
-	if err != nil || reply.content == "" {
-		return issueReply{}, err
-	}
-	if reply.key != "" {
-		issue, err := q.GetIssue(ctx, task.IssueID)
-		if err != nil {
-			return issueReply{}, err
+	for _, parent := range task.CoalescedCommentIds {
+		if parent.Valid && draft.ParentID == util.UUIDToString(parent) && slices.Contains(task.DeliveredCommentIds, parent) {
+			return parent, true
 		}
+	}
+	return pgtype.UUID{}, false
+}
+
+// Keep the reply out of run history. A failed comment write can be retried
+// from the private reservation until posting it or clearing the transcript.
+func reserveCompletionReplies(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, pending []protocol.PendingIssueReply) ([]issueReply, error) {
+	if len(pending) == 0 {
+		body, err := owedFinalReply(ctx, q, task)
+		if err != nil || body == "" {
+			return nil, err
+		}
+		return []issueReply{{content: body}}, reserveFinalReply(ctx, q, task)
+	}
+	noAction, err := HasSquadLeaderNoActionEvaluationForTask(ctx, q, task)
+	if err != nil || noAction || !task.IssueID.Valid {
+		return nil, err
+	}
+	issue, err := q.GetIssue(ctx, task.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	var replies []issueReply
+	for _, draft := range pending {
+		parent, covered := TaskReplyTarget(task, draft)
+		if !covered {
+			continue
+		}
+		id := dbid.NewV7()
 		claimed, err := q.ClaimCommentIdempotencyReceipt(ctx, db.ClaimCommentIdempotencyReceiptParams{
 			WorkspaceID: issue.WorkspaceID, ActorType: "agent", ActorID: task.AgentID,
-			IdempotencyKey: reply.key, IssueID: task.IssueID, CommentID: FinalReplyID(task.ID),
-			RequestFingerprint: CommentTargetFingerprint(task.IssueID, task.TriggerCommentID, "comment"),
-		})
-		if err != nil || claimed == 0 {
-			return issueReply{}, err
-		}
-	}
-	return reply, reserveFinalReply(ctx, q, task)
-}
-
-// owedFinalReply chooses a reply without writing anything. A specific CLI
-// reply takes precedence over the provider's summary even after progress posts.
-func owedFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (issueReply, error) {
-	if !task.IssueID.Valid {
-		return issueReply{}, nil
-	}
-	result := completedOutput(task)
-	if result.PendingIssueReply == nil {
-		commented, err := q.HasRunCommented(ctx, db.HasRunCommentedParams{
-			IssueID:  task.IssueID,
-			AuthorID: task.AgentID,
-			TaskID:   task.ID,
-			Since:    task.StartedAt,
+			IdempotencyKey: draft.IdempotencyKey, IssueID: task.IssueID, CommentID: id,
+			RequestFingerprint: CommentTargetFingerprint(task.IssueID, parent, "comment"),
 		})
 		if err != nil {
-			return issueReply{}, fmt.Errorf("check agent comments: %w", err)
+			return nil, err
 		}
-		if commented {
-			return issueReply{}, nil
+		if claimed == 0 {
+			// The POST committed first. Only this receipt is entitled to
+			// complete an interrupted handoff once the task is terminal.
+			if err := q.ConfirmTaskCommentHandoff(ctx, db.ConfirmTaskCommentHandoffParams{
+				WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: task.AgentID, TaskID: task.ID,
+				IdempotencyKey: draft.IdempotencyKey, ParentID: parent, Content: draft.Content,
+			}); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		if err := q.ReserveTaskComment(ctx, db.ReserveTaskCommentParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, TaskID: task.ID, CommentID: id, ParentID: parent, Draft: draft.Content,
+		}); err != nil {
+			return nil, err
+		}
+		if err := reserveReply(ctx, q, task, id); err != nil {
+			return nil, err
+		}
+		replies = append(replies, issueReply{content: draft.Content, id: id, parentID: parent})
+	}
+	return replies, nil
+}
+
+// owedFinalReply returns the comment the platform has to post for a completed
+// issue run, or "" when the run owes none: the agent commented during the run,
+// or had nothing to say.
+func owedFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (string, error) {
+	if !task.IssueID.Valid {
+		return "", nil
+	}
+	commented, err := q.HasRunCommented(ctx, db.HasRunCommentedParams{
+		IssueID:  task.IssueID,
+		AuthorID: task.AgentID,
+		TaskID:   task.ID,
+		Since:    task.StartedAt,
+	})
+	if err != nil {
+		return "", fmt.Errorf("check agent comments: %w", err)
+	}
+	if commented {
+		return "", nil
 	}
 	noAction, err := HasSquadLeaderNoActionEvaluationForTask(ctx, q, task)
 	if err != nil {
-		return issueReply{}, fmt.Errorf("check squad leader no_action: %w", err)
+		return "", fmt.Errorf("check squad leader no_action: %w", err)
 	}
 	if noAction {
-		return issueReply{}, nil
+		return "", nil
 	}
 	// A scheduled check or repeating raw-event wakeup that found nothing worth a
 	// reply ends with a check-in instead of a comment (see
 	// IssueWakeupService.CheckIn), unless a follow-up comment was appended to
 	// the running turn.
-	if result.PendingIssueReply == nil && HasWakeupCheckin(task) {
+	if HasWakeupCheckin(task) {
 		steered, err := q.TaskHasSupplement(ctx, task.ID)
 		if err != nil {
-			return issueReply{}, fmt.Errorf("check task supplements: %w", err)
+			return "", fmt.Errorf("check task supplements: %w", err)
 		}
 		if !steered {
-			return issueReply{}, nil
+			return "", nil
 		}
 	}
-	return finalReplyFromOutput(task, result), nil
+	return finalReplyFromOutput(task), nil
 }
 
-func finalReplyFromOutput(task db.AgentTaskQueue, payload protocol.TaskCompletedPayload) issueReply {
-	if reply := payload.PendingIssueReply; reply != nil {
-		return issueReply{content: reply.Content, key: reply.IdempotencyKey}
-	}
-	if payload.Output == "" {
-		return issueReply{}
+// finalReplyFromOutput turns a run's final output into a comment body. "" means
+// there is nothing worth posting.
+func finalReplyFromOutput(task db.AgentTaskQueue) string {
+	var payload protocol.TaskCompletedPayload
+	if err := json.Unmarshal(task.Result, &payload); err != nil || payload.Output == "" {
+		return ""
 	}
 	// An agent that emitted its whole answer as one escaped blob gets its
 	// literal `\n` decoded; formatted output is stored verbatim. See
@@ -163,15 +185,14 @@ func finalReplyFromOutput(task db.AgentTaskQueue, payload protocol.TaskCompleted
 			"issue_id", util.UUIDToString(task.IssueID),
 			"agent_id", util.UUIDToString(task.AgentID),
 		)
-		return issueReply{}
+		return ""
 	}
 	// Redact first, then bound: a runaway raw-stream Output (GH #5455) must
 	// never reach the issue thread, even as a clipped excerpt.
-	return issueReply{content: truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)}
+	return truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
 }
 
-// FinalReplyID is the comment id of a run's final reply. Being derived from the
-// run, it leaves no room for a second reservation or a second reply.
+// FinalReplyID gives a provider summary a stable ID across retries.
 func FinalReplyID(taskID pgtype.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: uuid.NewSHA1(taskID.Bytes, []byte("final reply")), Valid: true}
 }
@@ -179,41 +200,66 @@ func FinalReplyID(taskID pgtype.UUID) pgtype.UUID {
 // reserveFinalReply records that the platform still has to post a completed
 // run's final reply. A run that is reserved already stays as it is.
 func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) error {
+	return reserveReply(ctx, q, task, FinalReplyID(task.ID))
+}
+
+func reserveReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, id pgtype.UUID) error {
 	request, err := q.GetTaskRequest(ctx, task.ID)
 	if err != nil {
 		return fmt.Errorf("find the run's request: %w", err)
 	}
 	if err := q.InsertOwedReply(ctx, db.InsertOwedReplyParams{
-		IssueID: task.IssueID, CommentID: FinalReplyID(task.ID), RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
+		IssueID: task.IssueID, CommentID: id, RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
 	}); err != nil {
 		return fmt.Errorf("reserve final reply: %w", err)
 	}
 	return nil
 }
 
-// postFinalReply posts a run's reserved final reply. TriggerCommentID threads it
-// under the comment that started the run; for an assignment it is NULL and the
-// reply is top-level.
+// A provider summary follows the trigger. A CLI reply keeps its exact parent.
 func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, reply issueReply) {
 	var source pgtype.Text
-	if reply.key != "" {
+	id, parent := FinalReplyID(task.ID), task.TriggerCommentID
+	if reply.id.Valid {
+		id, parent = reply.id, reply.parentID
 		source = pgtype.Text{String: RecoveredReplySource, Valid: true}
 	}
 	created := s.saveAgentComment(ctx, db.CreateCommentParams{
 		ActorSource:  source,
-		ID:           FinalReplyID(task.ID),
+		ID:           id,
 		IssueID:      task.IssueID,
 		AuthorID:     task.AgentID,
 		Content:      reply.content,
 		Type:         "comment",
-		ParentID:     task.TriggerCommentID,
+		ParentID:     parent,
 		SourceTaskID: task.ID,
 	}, func(ctx context.Context, issue db.Issue, params db.CreateCommentParams) (created db.CreateCommentRow, err error) {
 		if err := s.runInTx(ctx, func(q *db.Queries) error {
 			if created, err = q.CreateComment(ctx, params); err != nil {
 				return err
 			}
-			request, err := q.MarkOwedReplyPosted(ctx, db.MarkOwedReplyPostedParams{IssueID: params.IssueID, CommentID: params.ID})
+			if reply.id.Valid {
+				rows, err := q.FinishTaskCommentDraft(ctx, db.FinishTaskCommentDraftParams{
+					WorkspaceID: issue.WorkspaceID, TaskID: task.ID, CommentID: params.ID, Revision: created.Revision,
+				})
+				if err != nil {
+					return err
+				}
+				if rows == 0 {
+					return pgx.ErrNoRows
+				}
+			}
+			key := db.MarkOwedReplyPostedParams{IssueID: params.IssueID, CommentID: params.ID}
+			request, err := q.MarkOwedReplyPosted(ctx, key)
+			if reply.id.Valid && errors.Is(err, pgx.ErrNoRows) {
+				// An older sweep can discard the reservation after a progress
+				// comment. Only the transaction consuming the private draft
+				// may restore it. Purged and already delivered replies cannot.
+				if err := reserveReply(ctx, q, task, params.ID); err != nil {
+					return err
+				}
+				request, err = q.MarkOwedReplyPosted(ctx, key)
+			}
 			if err != nil {
 				return err
 			}
@@ -256,16 +302,35 @@ func (s *TaskService) StartFinalReplyMentions(ctx context.Context, issue db.Issu
 	s.CommentTriggers.DispatchSynthesizedCommentTriggers(ctx, issue, reply)
 }
 
-// RetryPendingIssueReply handles a reservation even when the agent posted
-// earlier in the run. Return false for a legacy fallback that the sweeper
-// may be able to match to a live comment under a different ID.
-func (s *TaskService) RetryPendingIssueReply(ctx context.Context, task db.AgentTaskQueue) bool {
-	result := completedOutput(task)
-	if result.PendingIssueReply == nil {
-		return false
+// RetryPendingIssueReply checks the specific reservation before falling back
+// to a legacy report. An earlier progress update cannot satisfy a CLI reply.
+func (s *TaskService) RetryPendingIssueReply(ctx context.Context, owed db.IssuePendingReport) (bool, error) {
+	delivery, err := s.Queries.GetTaskCommentDelivery(ctx, db.GetTaskCommentDeliveryParams{
+		WorkspaceID: owed.WorkspaceID, IssueID: owed.IssueID, TaskID: owed.OwedByTaskID, CommentID: owed.CommentID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	s.postFinalReply(ctx, task, finalReplyFromOutput(task, result))
-	return true
+	if err != nil {
+		return false, err
+	}
+	return true, s.RetryTaskCommentDraft(ctx, delivery)
+}
+
+// RetryTaskCommentDraft also covers a draft whose report an older server
+// mistook for an existing comment during an upgrade.
+func (s *TaskService) RetryTaskCommentDraft(ctx context.Context, delivery db.TaskCommentDelivery) error {
+	if !delivery.Draft.Valid {
+		return nil
+	}
+	task, err := s.Queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
+		ID: delivery.TaskID, WorkspaceID: delivery.WorkspaceID,
+	})
+	if err != nil || task.IssueID != delivery.IssueID || task.Status != "completed" || task.TranscriptPurgedAt.Valid {
+		return err
+	}
+	s.postFinalReply(ctx, task, issueReply{content: delivery.Draft.String, id: delivery.CommentID, parentID: delivery.ParentID})
+	return nil
 }
 
 // RetryFinalReply posts a reserved final reply that was never written. A run that
@@ -277,7 +342,7 @@ func (s *TaskService) RetryFinalReply(ctx context.Context, owed db.IssuePendingR
 	}
 	var reply issueReply
 	if err == nil {
-		reply = finalReplyFromOutput(task, completedOutput(task))
+		reply.content = finalReplyFromOutput(task)
 	}
 	if reply.content == "" {
 		_, err := s.Queries.DropUnpostedReply(ctx, db.DropUnpostedReplyParams{IssueID: owed.IssueID, CommentID: owed.CommentID})

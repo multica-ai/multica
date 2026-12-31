@@ -316,7 +316,7 @@ const (
 // reportTerminalTask gives the durable outbox one insertion point without
 // revisiting every task exit when it is added.
 type terminalTaskReport struct {
-	pendingIssueReply protocol.PendingIssueReply
+	pendingIssueReplies []protocol.PendingIssueReply
 
 	kind           terminalTaskReportKind
 	taskID         string
@@ -7118,7 +7118,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// A pending reply can be the only copy of the agent's work. The same
 	// outage can stall usage and status requests, so queue it before either.
 	var queued *terminalDelivery
-	if err == nil && result.Status == "completed" && result.pendingIssueReply.IdempotencyKey != "" {
+	if err == nil && result.Status == "completed" && len(result.pendingIssueReplies) > 0 {
 		var prepareErr error
 		queued, prepareErr = d.prepareTerminalDelivery(completedTaskReport(task.ID, result))
 		if prepareErr != nil {
@@ -7144,6 +7144,17 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		}
 	}
 
+	acknowledgeCancellation := func(runErr error) {
+		ack := taskCancelAcknowledgement(result, runErr, provider)
+		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
+			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		}
+		if err := d.acknowledgeTerminalDelivery(queued); err != nil {
+			taskLog.Warn("discard cancelled reply failed", "error", err)
+		}
+		terminalSummaryPhase = "cancelled"
+	}
+
 	// Check if we were cancelled by the polling goroutine.
 	select {
 	case <-cancelledByPoll:
@@ -7162,14 +7173,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// RetiredSessionID rides along too: a resumed session the run never
 		// got a single message out of must not stay this issue's resume
 		// pointer (MUL-8188).
-		ack := taskCancelAcknowledgement(result, err, provider)
-		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-		}
-		if err := d.acknowledgeTerminalDelivery(queued); err != nil {
-			taskLog.Warn("discard cancelled reply failed", "error", err)
-		}
-		terminalSummaryPhase = "cancelled"
+		acknowledgeCancellation(err)
 		return
 	default:
 	}
@@ -7216,13 +7220,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// completed/failed rows the complete/fail callback is the
 		// authoritative channel and a stale run's late ack must not touch
 		// them.
-		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-		}
-		if err := d.acknowledgeTerminalDelivery(queued); err != nil {
-			taskLog.Warn("discard cancelled reply failed", "error", err)
-		}
-		terminalSummaryPhase = "cancelled"
+		acknowledgeCancellation(nil)
 		return
 	}
 
@@ -7687,7 +7685,7 @@ func completedTaskReport(taskID string, result TaskResult) terminalTaskReport {
 		kind:                  terminalTaskReportComplete,
 		taskID:                taskID,
 		output:                result.Comment,
-		pendingIssueReply:     result.pendingIssueReply,
+		pendingIssueReplies:   result.pendingIssueReplies,
 		branchName:            result.BranchName,
 		sessionID:             result.SessionID,
 		workDir:               result.WorkDir,
@@ -11553,6 +11551,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
 		ReplyRecoverySupported: task.ReplyRecoverySupported,
 		TriggerCommentID:       task.TriggerCommentID,
+		CoalescedCommentIDs:    task.CoalescedCommentIDs,
 
 		WorkspaceID:          task.WorkspaceID,
 		TaskID:               task.ID,
@@ -11576,7 +11575,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AppsGatewayToken:     task.AppsGatewayToken,
 		TaskCtx:              ctx,
 	})
-	defer func() { taskResult.pendingIssueReply = d.clearActiveRepoCheckoutTask(agentToken) }()
+	defer func() { taskResult.pendingIssueReplies = d.clearActiveRepoCheckoutTask(agentToken) }()
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
 		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
 	})()

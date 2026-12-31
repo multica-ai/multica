@@ -35,7 +35,8 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		`CREATE TABLE attachment (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), issue_id UUID, comment_id UUID, url TEXT NOT NULL)`,
 		`CREATE INDEX idx_attachment_issue ON attachment (issue_id) WHERE issue_id IS NOT NULL`,
 		`CREATE INDEX idx_attachment_comment ON attachment (comment_id) WHERE comment_id IS NOT NULL`,
-		// The four tables the migrations index, with the keys they had before.
+		// The tables the migrations index, with the keys they had before.
+		`CREATE TABLE task_comment_delivery (comment_id UUID PRIMARY KEY, workspace_id UUID NOT NULL, issue_id UUID NOT NULL)`,
 		`CREATE TABLE task_supplement_capability (task_id UUID NOT NULL, workspace_id UUID NOT NULL, issue_id UUID NOT NULL)`,
 		`CREATE UNIQUE INDEX task_supplement_capability_task_uidx ON task_supplement_capability (task_id)`,
 		`CREATE TABLE task_supplement (task_id UUID NOT NULL, workspace_id UUID NOT NULL, issue_id UUID NOT NULL, comment_id UUID NOT NULL, PRIMARY KEY (comment_id, task_id))`,
@@ -71,6 +72,8 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		 FROM generate_series(1, 2000) i, generate_series(1, 5) c`,
 		`INSERT INTO task_supplement_capability
 		 SELECT gen_random_uuid(), md5('ws-' || i % 20)::uuid, md5('issue-' || i)::uuid FROM generate_series(1, 2000) i, generate_series(1, 10)`,
+		`INSERT INTO task_comment_delivery
+		 SELECT gen_random_uuid(), workspace_id, id FROM issue`,
 		`INSERT INTO task_supplement
 		 SELECT gen_random_uuid(), md5('ws-' || i % 20)::uuid, md5('issue-' || i)::uuid, gen_random_uuid() FROM generate_series(1, 2000) i, generate_series(1, 3)`,
 		`INSERT INTO issue_unread
@@ -143,6 +146,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		"835_issue_unread_issue_idx",
 		"836_issue_child_event_child_idx",
 		"837_issue_child_event_parent_idx",
+		"1089_task_comment_delivery_workspace_issue_idx",
 	}
 	indexes := []string{
 		"idx_task_supplement_capability_issue",
@@ -150,6 +154,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		"idx_issue_unread_issue",
 		"idx_issue_child_event_child",
 		"idx_issue_child_event_parent",
+		"idx_task_comment_delivery_workspace_issue",
 	}
 	options := runOptions{
 		Direction:             "up",
@@ -164,11 +169,11 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	for _, index := range indexes {
 		assertIndexValidity(t, pool, schema, index, true)
 	}
-	if _, err := pool.Exec(ctx, `ANALYZE issue, comment, attachment, task_supplement_capability, task_supplement, issue_unread, issue_child_event`); err != nil {
+	if _, err := pool.Exec(ctx, `ANALYZE issue, comment, attachment, task_comment_delivery, task_supplement_capability, task_supplement, issue_unread, issue_child_event`); err != nil {
 		t.Fatal(err)
 	}
 
-	scanned := []string{"attachment", "task_supplement_capability", "task_supplement", "issue_unread", "issue_child_event"}
+	scanned := []string{"attachment", "task_comment_delivery", "task_supplement_capability", "task_supplement", "issue_unread", "issue_child_event"}
 	assertPlan := func(name, plan string, wantIndexes []string) {
 		t.Helper()
 		for _, index := range wantIndexes {
@@ -200,6 +205,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		counts := map[string][2]int{}
 		for table, predicate := range map[string]string{
 			"task_supplement_capability": "issue_id = $1",
+			"task_comment_delivery":      "issue_id = $1",
 			"task_supplement":            "issue_id = $1",
 			"issue_unread":               "issue_id = $1",
 			"issue_child_event":          "parent_id = $1 OR child_id = $1",

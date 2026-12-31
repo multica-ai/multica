@@ -174,7 +174,9 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在 AI 代理執行期間，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容、`--steer` 和 `--steer-active` 參數、解析後的 `--action` 值、附件路徑和檔案內容產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
-如果 CLI、守護程序和伺服器都支援補送，發生網路或伺服器錯誤時，CLI 會在守護程序接收待送回覆後顯示提示。執行成功結束後，守護程序會用原本的冪等鍵補送最後一則尚未確認的普通回覆。回覆對象僅限本次執行所屬的任務，或觸發本次執行的留言。守護程序收到同一處新留言的發佈確認後，就會清除舊稿。如果 CLI 提示守護程序無法確認更新，請再執行一次送出新留言的指令。含附件或使用 `--action`、`--steer`、`--steer-active` 或自訂 `--idempotency-key` 的留言需要手動重試。
+如果 CLI、守護程序和伺服器都支援補送，發生網路或伺服器錯誤時，CLI 會在守護程序接收待送的普通回覆後顯示提示。執行成功結束後，守護程序會用每則回覆原本的冪等鍵補送，最多保留 16 則。補送對象僅限本次執行所屬的任務和本次執行收到的留言。提問卡、含附件或使用 `--action`、`--steer`、`--steer-active` 或自訂 `--idempotency-key` 的留言需要手動重試。
+
+後續發文預設會保留草稿。如要取代同一個 `--parent` 下的舊稿，或同一任務的頂層草稿，請在 `issue comment add` 或 `issue question ask` 加上 `--replace-pending`。其他討論串的草稿不受影響。如果 CLI 提示守護程序無法確認取代操作，請重新執行相同的指令。
 
 智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--attachment` 為說明附上圖片和檔案，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
@@ -566,8 +568,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `pull-requests <id>` | 列出關聯的 PR | |
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除關聯的 PR，之後不會再自動關聯 | `<pr>` 可以是 PR 連結、編號或 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`：置頂或取消置頂任務評論 |
-| | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`, `--replace-pending`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`：置頂或取消置頂任務評論 |
+| | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key`, `--replace-pending` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理訂閱者 | `--user`、`--user-id`（預設為當前使用者） |

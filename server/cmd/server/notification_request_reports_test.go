@@ -1956,25 +1956,30 @@ func settleRecoveries(t *testing.T, run string) {
 // A progress update is not the final review. If the server stops after it
 // commits the completion, the sweep must deliver the CLI reply it reserved.
 func TestRequestReports_InterruptedCLIReplyAfterProgress(t *testing.T) {
+	t.Run("restart", func(t *testing.T) { interruptedCLIReply(t, false) })
+	t.Run("rolling upgrade", func(t *testing.T) { interruptedCLIReply(t, true) })
+}
+
+func interruptedCLIReply(t *testing.T, legacySweep bool) {
 	fx := newRequestFixture(t, nil)
+	fx.f.Cleanup(t, "DELETE FROM task_comment_delivery WHERE issue_id = $1", fx.issueID)
 	me := fx.member(t, "requester", "manual")
 	parent, runs := fx.ask(t, me, "", fx.workerA)
 	run := runs[0]
 	fx.say(t, fx.workerA, run, parent, "Review started")
 	key := protocol.TaskCommentKeyPrefix + strings.Repeat(strings.ReplaceAll(run, "-", ""), 2)
 	fx.f.Cleanup(t, "DELETE FROM comment_idempotency_receipt WHERE issue_id = $1", fx.issueID)
-	result, err := json.Marshal(protocol.TaskCompletedPayload{Output: "done", PendingIssueReply: &protocol.PendingIssueReply{
-		IssueID: fx.issueID, ParentID: parent, IdempotencyKey: key, Content: "Changes requested",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	draft := protocol.PendingIssueReply{IssueID: fx.issueID, ParentID: parent, IdempotencyKey: key, Content: "Changes requested"}
 	restore := fx.failWrites(t, "comment", "NEW.source_task_id = '"+run+"'::uuid")
 	svc := service.NewTaskService(db.New(testPool), testPool, nil, fx.bus)
-	if _, err := svc.CompleteTask(t.Context(), parseUUID(run), result, "", "", "", false, "", ""); err != nil {
+	if _, _, err := svc.CompleteTaskWithTransition(t.Context(), parseUUID(run), []byte(`{"output":"done"}`), "", "", "", false, "", "", draft); err != nil {
 		t.Fatal(err)
 	}
 	restore()
+	if legacySweep {
+		// The old sweep mistook the progress comment for the final reply.
+		fx.f.Exec(t, "DELETE FROM issue_pending_report WHERE owed_by_task_id=$1", run)
+	}
 	fx.age(t, "5 minutes")
 	sweepReports(t, fx.bus)
 	sweepReports(t, fx.bus)

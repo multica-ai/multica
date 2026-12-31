@@ -770,8 +770,11 @@ func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, s
 
 func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, report terminalTaskReport, schedule []time.Duration) error {
 	body := map[string]any{"output": report.output}
-	if report.pendingIssueReply.IdempotencyKey != "" {
-		body["pending_issue_reply"] = report.pendingIssueReply
+	replies := report.pendingIssueReplies
+	if len(replies) == 1 {
+		body["pending_issue_reply"] = replies[0]
+	} else if len(replies) > 1 {
+		body["pending_issue_replies"] = replies
 	}
 	if report.branchName != "" {
 		body["branch_name"] = report.branchName
@@ -791,7 +794,23 @@ func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, report termi
 	if report.retiredSessionID != "" {
 		body["retired_session_id"] = report.retiredSessionID
 	}
-	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID), body, nil, schedule)
+	path := fmt.Sprintf("/api/daemon/tasks/%s/complete", report.taskID)
+	if len(replies) == 0 {
+		return c.postJSONWithRetry(ctx, path, body, nil, schedule)
+	}
+	// An old replica must not commit the task without its replies. A missing
+	// route leaves the outbox intact during a rolling deployment. Also check
+	// the receipt in case a proxy or an old server returns a generic 200.
+	var receipt protocol.TaskReplyReceipt
+	if err := c.postJSONWithRetry(ctx, path+"-with-replies", body, &receipt, schedule); err != nil {
+		return err
+	}
+	if !slices.EqualFunc(receipt.SettledIssueReplyKeys, replies, func(key string, draft protocol.PendingIssueReply) bool {
+		return key == draft.IdempotencyKey
+	}) {
+		return errors.New("completion did not confirm the pending issue reply")
+	}
+	return nil
 }
 
 func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []TaskUsageEntry) error {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -339,7 +340,8 @@ type repoCheckoutRequest struct {
 type activeRepoCheckoutTask struct {
 	ReplyRecoverySupported bool
 	TriggerCommentID       string
-	pendingIssueReply      protocol.PendingIssueReply
+	CoalescedCommentIDs    []string
+	pendingIssueReplies    []protocol.PendingIssueReply
 
 	WorkspaceID          string
 	TaskID               string
@@ -390,7 +392,7 @@ func (d *Daemon) registerActiveRepoCheckoutTask(token string, task activeRepoChe
 	d.repoCheckoutTasks[token] = task
 }
 
-func (d *Daemon) clearActiveRepoCheckoutTask(token string) protocol.PendingIssueReply {
+func (d *Daemon) clearActiveRepoCheckoutTask(token string) []protocol.PendingIssueReply {
 	d.repoCheckoutTasksMu.Lock()
 	removed, ok := d.repoCheckoutTasks[token]
 	delete(d.repoCheckoutTasks, token)
@@ -404,7 +406,7 @@ func (d *Daemon) clearActiveRepoCheckoutTask(token string) protocol.PendingIssue
 	if ok && removed.TaskID != "" {
 		d.unregisterLarkProxyTask(removed.TaskID)
 	}
-	return removed.pendingIssueReply
+	return removed.pendingIssueReplies
 }
 
 // registerLarkProxyIfTaskActive atomically verifies under repoCheckoutTasksMu
@@ -801,7 +803,7 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	}
 }
 
-// rememberPendingIssueReply accepts the task CLI's last unconfirmed plain reply.
+// rememberPendingIssueReply accepts a task CLI's unconfirmed plain replies.
 // The provider's final text may only say "done". Carry the actual comment with
 // the terminal callback, under the same key the CLI used.
 func (d *Daemon) rememberPendingIssueReply(w http.ResponseWriter, r *http.Request) {
@@ -810,13 +812,16 @@ func (d *Daemon) rememberPendingIssueReply(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "active task credential required", http.StatusUnauthorized)
 		return
 	}
-	var reply protocol.PendingIssueReply
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&reply); err != nil {
+	var update protocol.PendingIssueReplyUpdate
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&update); err != nil {
 		http.Error(w, "invalid pending reply", http.StatusBadRequest)
 		return
 	}
+	reply := update.PendingIssueReply
+	covered := active.TriggerCommentID == reply.ParentID ||
+		(reply.ParentID != "" && slices.Contains(active.CoalescedCommentIDs, reply.ParentID))
 	if !active.ReplyRecoverySupported || active.TaskID != r.PathValue("taskId") ||
-		active.IssueID == "" || active.IssueID != reply.IssueID || active.TriggerCommentID != reply.ParentID {
+		active.IssueID == "" || active.IssueID != reply.IssueID || !covered {
 		http.Error(w, "reply outside task", http.StatusForbidden)
 		return
 	}
@@ -835,13 +840,23 @@ func (d *Daemon) rememberPendingIssueReply(w http.ResponseWriter, r *http.Reques
 	d.repoCheckoutTasksMu.Lock()
 	current, ok := d.repoCheckoutTasks[token]
 	if ok && current.TaskCtx == active.TaskCtx && current.TaskCtx.Err() == nil {
-		if !confirm {
-			current.pendingIssueReply = reply
-		} else if reply.IdempotencyKey != current.pendingIssueReply.IdempotencyKey {
-			// A successful new or revised post clears the old draft. A
-			// receipt replay for that same draft preserves its handoff.
-			current.pendingIssueReply = protocol.PendingIssueReply{}
+		drafts := current.pendingIssueReplies
+		if update.ReplacePending {
+			drafts = slices.DeleteFunc(drafts, func(old protocol.PendingIssueReply) bool {
+				return old.ParentID == reply.ParentID && (!confirm || old.IdempotencyKey != reply.IdempotencyKey)
+			})
 		}
+		if !confirm && !slices.ContainsFunc(drafts, func(old protocol.PendingIssueReply) bool {
+			return old.IdempotencyKey == reply.IdempotencyKey
+		}) {
+			if len(drafts) >= protocol.MaxPendingIssueReplies {
+				d.repoCheckoutTasksMu.Unlock()
+				http.Error(w, "too many pending replies", http.StatusTooManyRequests)
+				return
+			}
+			drafts = append(drafts, reply)
+		}
+		current.pendingIssueReplies = drafts
 		d.repoCheckoutTasks[token] = current
 	} else {
 		ok = false

@@ -563,6 +563,7 @@ func newIssueCommentAddTestCmd() *cobra.Command {
 	cmd.Flags().Bool("allow-external-file", false, "")
 	cmd.Flags().StringArray("attachment", nil, "")
 	cmd.Flags().String("parent", "", "")
+	cmd.Flags().Bool("replace-pending", false, "")
 	cmd.Flags().StringSlice("steer", nil, "")
 	cmd.Flags().Bool("steer-active", false, "")
 	cmd.Flags().String("idempotency-key", "", "")
@@ -4312,7 +4313,7 @@ func TestRunIssueCommentList_TableOutputRequestsSummaryAndCompactAndPrintsTrunca
 			w.Header().Set("X-Multica-Next-Before-Id", "00000000-0000-0000-0000-000000000111")
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
-					"id":         "c1",
+					"id":          "c1",
 					"author_type": "member",
 					"author_id":   "u1",
 					"type":        "comment",

@@ -382,8 +382,19 @@ type TaskCompletedPayload struct {
 	PRURL  string `json:"pr_url,omitempty"`
 	Output string `json:"output,omitempty"`
 
-	PendingIssueReply *PendingIssueReply `json:"pending_issue_reply,omitempty"`
+	PendingIssueReply   *PendingIssueReply  `json:"pending_issue_reply,omitempty"`
+	PendingIssueReplies []PendingIssueReply `json:"pending_issue_replies,omitempty"`
 }
+
+// TaskReplyReceipt is returned only to the reporting daemon. It names
+// exactly the drafts the server accepted or definitively withdrew.
+type TaskReplyReceipt struct {
+	SettledIssueReplyKeys []string `json:"settled_issue_reply_keys,omitempty"`
+}
+
+// MaxPendingIssueReplies bounds a task's outbox entry to at most 4 MiB
+// of unescaped comment bodies (16 full-size Unicode comments).
+const MaxPendingIssueReplies = 16
 
 // PendingIssueReply is a plain reply whose create request lost its response.
 // Only a task's own issue and reply target can be recovered at completion.
@@ -392,6 +403,13 @@ type PendingIssueReply struct {
 	ParentID       string `json:"parent_id,omitempty"`
 	Content        string `json:"content"`
 	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// PendingIssueReplyUpdate is local to the CLI and daemon. Replacing a
+// draft is a deliberate action and never inferred from a later post.
+type PendingIssueReplyUpdate struct {
+	PendingIssueReply
+	ReplacePending bool `json:"replace_pending,omitempty"`
 }
 
 // TaskCommentKeyPrefix identifies the task CLI's hashed comment keys.

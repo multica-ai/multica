@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,7 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	issueID, taskID := uuid.NewString(), uuid.NewString()
 	const parentID = "a9ffc12f-9c22-4a45-bf02-7c1677291cd6"
 	const token = "mat_reviewer"
-	replies := make(chan map[string]string, 1)
+	replies := make(chan map[string]any, 1)
 	var failures atomic.Int32
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "PUT" || r.URL.Path != "/tasks/"+taskID+"/pending-issue-reply" || r.Header.Get("Authorization") != "Bearer "+token {
@@ -26,7 +27,7 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 			http.Error(w, "offline", http.StatusServiceUnavailable)
 			return
 		}
-		var reply map[string]string
+		var reply map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
 			t.Error(err)
 		}
@@ -45,7 +46,7 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 				w.Header().Set("Idempotent-Replayed", "true")
 			}
 			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"id":"saved"}`)
+			_, _ = io.WriteString(w, `{"id":"saved","question":{"questions":[]}}`)
 			return
 		}
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -83,13 +84,27 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	if err := runIssueCommentAdd(cmd, []string{issueID}); err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 1 || len(replies) != 1 || <-keys != key || (<-replies)["idempotency_key"] != key {
-		t.Fatal("an exact replay cleared the pending handoff")
+	if len(keys) != 1 || <-keys != key || len(replies) != 0 {
+		t.Error("an exact replay must leave the pending handoff alone")
+		if len(replies) != 0 {
+			<-replies
+		}
+	}
+	replayed.Store(false)
+	_ = cmd.Flags().Set("content", "Network trouble")
+	if err := runIssueCommentAdd(cmd, []string{issueID}); err != nil {
+		t.Fatal(err)
+	}
+	<-keys
+	if len(replies) != 0 {
+		t.Error("a later comment cleared an unsent review")
+		<-replies
 	}
 
-	// A revised retry has a different key. Its success must retire the older
-	// draft, or completion would post both verdicts.
-	replayed.Store(false)
+	// Only the author can decide that the earlier review is obsolete.
+	if err := cmd.Flags().Set("replace-pending", "true"); err != nil {
+		t.Fatal(err)
+	}
 	failures.Store(1) // A transient failure must not keep the old verdict.
 	// The API accepts an uppercase UUID for the very same parent.
 	_ = cmd.Flags().Set("parent", strings.ToUpper(parentID))
@@ -99,7 +114,7 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	}
 	select {
 	case cleared := <-replies:
-		if cleared["content"] != "" || cleared["idempotency_key"] != "" || cleared["parent_id"] != parentID || cleared["issue_id"] != issueID {
+		if cleared["content"] != "" || cleared["idempotency_key"] != "" || cleared["replace_pending"] != true || cleared["parent_id"] != parentID || cleared["issue_id"] != issueID {
 			t.Fatalf("unexpected clear: %v", cleared)
 		}
 	default:
@@ -108,6 +123,20 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	if <-keys != deriveCommentIdempotencyKey(taskID, issueID, strings.ToUpper(parentID), "Approved after revisions", nil, false, nil) {
 		t.Fatal("local handoff changed the original comment key")
 	}
+	// Retrying an explicit replacement after losing its original response
+	// must not clear the handoff owed for the replacement itself.
+	replayed.Store(true)
+	if err := runIssueCommentAdd(cmd, []string{issueID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(replies) != 1 {
+		t.Fatal("missing handoff confirmation for the replacement")
+	}
+	update := <-replies
+	if update["idempotency_key"] != <-keys || update["replace_pending"] != true || update["content"] != "" {
+		t.Errorf("replacement replay dropped its own handoff: %v", update)
+	}
+	replayed.Store(false)
 	failures.Store(2)
 	stderr := captureStderr(t)
 	defer stderr.restore()
@@ -117,13 +146,49 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	if !strings.Contains(stderr.read(), "earlier draft") {
 		t.Fatal("a failed local confirmation can leave a stale draft")
 	}
+	<-keys
+
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("questions.json", []byte(questionFileJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ask := newIssueQuestionAskTestCmd()
+	_ = ask.Flags().Set("file", "questions.json")
+	_ = ask.Flags().Set("parent", parentID)
+	for _, replace := range []string{"false", "true"} {
+		if err := ask.Flags().Set("replace-pending", replace); err != nil {
+			t.Fatal(err)
+		}
+		if err := runIssueQuestionAsk(ask, []string{issueID}); err != nil {
+			t.Fatal(err)
+		}
+		<-keys
+		if replace == "false" && len(replies) != 0 {
+			t.Fatal("an ordinary question cleared the pending review")
+		}
+		if replace == "true" {
+			select {
+			case replaced := <-replies:
+				if replaced["replace_pending"] != true || replaced["parent_id"] != parentID {
+					t.Errorf("wrong question replacement: %v", replaced)
+				}
+			default:
+				t.Fatal("explicit replacement by a question was ignored")
+			}
+		}
+	}
 }
 
 func TestRunIssueCommentAddOnlyTransfersRetryableTaskReplies(t *testing.T) {
 	issueID := uuid.NewString()
 	var handoffs atomic.Int32
+	var full atomic.Bool
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handoffs.Add(1)
+		if full.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		http.NotFound(w, r) // An older daemon cannot accept the reply.
 	}))
 	defer local.Close()
@@ -151,6 +216,7 @@ func TestRunIssueCommentAddOnlyTransfersRetryableTaskReplies(t *testing.T) {
 		{0, issueID, "", 1}, // No server listening, so no request could arrive.
 	} {
 		if tc.status == 0 {
+			full.Store(true)
 			api.Close()
 		}
 		status.Store(int32(tc.status))
@@ -161,6 +227,9 @@ func TestRunIssueCommentAddOnlyTransfersRetryableTaskReplies(t *testing.T) {
 		stderr := captureStderr(t)
 		err := runIssueCommentAdd(cmd, []string{tc.target})
 		report := stderr.read()
+		if tc.status == 0 && !strings.Contains(report, "queue is full") {
+			t.Errorf("missing local queue warning: %q", report)
+		}
 		if err == nil || strings.Contains(report, "daemon accepted") || handoffs.Load() != tc.want {
 			t.Errorf("status %d: error=%v, stderr=%q, handoffs=%d, want %d", tc.status, err, report, handoffs.Load(), tc.want)
 		}

@@ -26,6 +26,16 @@ const (
 // after it. The request then settles on that reply, never on the draft before it
 // (MUL-12028). It runs ahead of sweepPendingIssueNotifications in the same job.
 func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService) error {
+	drafts, err := queries.ListUnreservedTaskCommentDrafts(ctx, issueNotifySweepBatch)
+	if err != nil {
+		return err
+	}
+	for _, draft := range drafts {
+		if err := tasks.RetryTaskCommentDraft(ctx, draft); err != nil {
+			slog.Warn("issue notify sweep: retry unreserved reply failed",
+				"issue_id", util.UUIDToString(draft.IssueID), "task_id", util.UUIDToString(draft.TaskID), "error", err)
+		}
+	}
 	overdue, err := queries.ListOverdueReplies(ctx, issueNotifySweepMaxRows)
 	if err != nil {
 		return err
@@ -46,7 +56,7 @@ func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Que
 // server that owes the reply may be going on by now. So each step decides on what
 // is there, and does nothing that has been done.
 func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, owed db.IssuePendingReport) error {
-	reply, err := queries.GetComment(ctx, owed.CommentID)
+	reply, err := queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{WorkspaceID: owed.WorkspaceID, ID: owed.CommentID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -56,6 +66,9 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 	if err == nil || owed.ReplyPosted {
 		// Somebody deleted it, or the issue with it.
 		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+	}
+	if handled, err := tasks.RetryPendingIssueReply(ctx, owed); handled || err != nil {
+		return err
 	}
 	// A server from before issue_pending_report posts the reply under an id of
 	// its own.
@@ -67,17 +80,6 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 	}
 	if err != nil {
 		return err
-	}
-	// An earlier progress update cannot satisfy the reservation for a
-	// specific CLI reply. Only that reply's own idempotency key can.
-	run, err := queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
-		ID: owed.OwedByTaskID, WorkspaceID: owed.WorkspaceID,
-	})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if err == nil && run.IssueID == owed.IssueID && tasks.RetryPendingIssueReply(ctx, run) {
-		return nil
 	}
 	return service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
 		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {

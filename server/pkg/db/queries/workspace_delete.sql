@@ -260,6 +260,9 @@ deleted_channel_task_deliveries AS (
 deleted_draft_restores AS (
     DELETE FROM chat_draft_restore WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_task_reply_deliveries AS (
+    DELETE FROM task_comment_delivery WHERE task_id IN (SELECT id FROM batch)
+),
 deleted_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
 )
@@ -683,6 +686,9 @@ deleted_unread AS (
 ),
 deleted_notify_cursors AS (
  DELETE FROM issue_notify_cursor WHERE workspace_id=$1
+),
+deleted_task_comment_deliveries AS (
+ DELETE FROM task_comment_delivery WHERE workspace_id=$1
 ),
 deleted_pending_reports AS (
  DELETE FROM issue_pending_report WHERE workspace_id=$1

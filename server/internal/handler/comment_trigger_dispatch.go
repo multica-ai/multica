@@ -38,8 +38,8 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 	} else if !hasAgentOrSquadMention(util.ParseMentions(comment.Content)) {
 		return
 	}
-	if err := h.dispatchFinalReply(ctx, issue, comment); err != nil {
-		slog.Error("synthesized comment trigger: load parent comment failed",
+	if err := h.dispatchFinalReply(ctx, issue, comment, comment.ActorSource.String == service.RecoveredReplySource); err != nil {
+		slog.Error("synthesized comment dispatch failed",
 			"issue_id", uuidToString(issue.ID),
 			"comment_id", uuidToString(comment.ID),
 			"parent_id", uuidToString(comment.ParentID),
@@ -47,8 +47,8 @@ func (h *Handler) DispatchSynthesizedCommentTriggers(ctx context.Context, issue 
 	}
 }
 
-func (h *Handler) dispatchFinalReply(ctx context.Context, issue db.Issue, comment db.Comment) error {
-	if isNoteComment(comment.Content) {
+func (h *Handler) dispatchFinalReply(ctx context.Context, issue db.Issue, comment db.Comment, tracked bool) error {
+	if !tracked && isNoteComment(comment.Content) {
 		return nil
 	}
 	var parentComment *db.Comment
@@ -67,6 +67,10 @@ func (h *Handler) dispatchFinalReply(ctx context.Context, issue db.Issue, commen
 			return err
 		}
 	}
+	if tracked {
+		_, _, err := h.dispatchTaskComment(ctx, issue, comment, parentComment)
+		return err
+	}
 	// As for a posted agent comment, the human at the top of the trigger chain
 	// authorizes the mentions. A chain with no human stays empty (MUL-3963).
 	originatorUserID := uuidToString(h.TaskService.ResolveOriginatorFromTriggerComment(ctx, issue.WorkspaceID, comment.ID))
@@ -74,43 +78,96 @@ func (h *Handler) dispatchFinalReply(ctx context.Context, issue db.Issue, commen
 	return nil
 }
 
-// finishPendingIssueReply distinguishes the two possible owners of the key.
-// The server can stop between committing a POST and dispatching it. Resume
-// the handoff only for an unchanged comment from this run. A delivery
-// obligation or even a cancelled run counts as taken up. Concurrent
-// dispatches share the comment revision's lease.
-func (h *Handler) finishPendingIssueReply(ctx context.Context, workspaceID pgtype.UUID, task db.AgentTaskQueue, reply protocol.PendingIssueReply, saved func(context.Context, db.Comment)) error {
+// finishPendingIssueReply retries the handoff for the exact receipt. A
+// missing row means this revision has been admitted already or withdrawn.
+func (h *Handler) finishPendingIssueReply(ctx context.Context, workspaceID pgtype.UUID, task db.AgentTaskQueue, parent pgtype.UUID, reply protocol.PendingIssueReply, saved func(context.Context, db.Comment)) (bool, error) {
 	receipt, err := h.Queries.GetCommentIdempotencyReceipt(ctx, db.GetCommentIdempotencyReceiptParams{
 		WorkspaceID: workspaceID, ActorType: "agent", ActorID: task.AgentID, IdempotencyKey: reply.IdempotencyKey,
 	})
-	if err != nil || receipt.IssueID != task.IssueID {
-		return err
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A stale completion cannot confirm a key it never reserved.
+		return service.HasSquadLeaderNoActionEvaluationForTask(ctx, h.Queries, task)
 	}
-	recovered := receipt.CommentID == service.FinalReplyID(task.ID)
-	if recovered && saved == nil {
-		return nil
+	if err != nil || receipt.IssueID != task.IssueID {
+		return false, err
 	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: receipt.CommentID, WorkspaceID: workspaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either the private reservation still owns this key or the
+		// comment has been deleted. Both are final for the daemon.
+		return true, nil
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	if comment.DeletedAt.Valid || comment.SourceTaskID != task.ID || comment.IssueID != task.IssueID ||
-		comment.ParentID != task.TriggerCommentID || comment.AuthorType != "agent" || comment.AuthorID != task.AgentID ||
-		comment.Type != "comment" || comment.Content != reply.Content {
-		return nil
+	if comment.SourceTaskID != task.ID || comment.IssueID != task.IssueID ||
+		comment.ParentID != parent || comment.AuthorType != "agent" || comment.AuthorID != task.AgentID ||
+		comment.Type != "comment" {
+		return false, nil
 	}
-	if recovered {
-		// The original POST has its own scanner callback.
+	if comment.DeletedAt.Valid {
+		return true, nil
+	}
+	if saved != nil && comment.ActorSource.String == service.RecoveredReplySource && comment.Content == reply.Content {
 		saved(ctx, comment)
-		return nil
-	}
-	taken, err := h.Queries.IsCommentTakenUp(ctx, db.IsCommentTakenUpParams{IssueID: task.IssueID, CommentID: comment.ID})
-	if err != nil || taken {
-		return err
 	}
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: workspaceID})
 	if err != nil {
+		return false, err
+	}
+	return true, h.dispatchFinalReply(ctx, issue, comment, true)
+}
+
+// Both writers commit a handoff marker with the comment. Every dispatch,
+// including the immediate one, reads the run again after that commit.
+func (h *Handler) dispatchTaskComment(ctx context.Context, issue db.Issue, comment db.Comment, parent *db.Comment) ([]CommentTriggerOutcome, bool, error) {
+	row, err := h.Queries.GetTaskCommentHandoff(ctx, db.GetTaskCommentHandoffParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, CommentID: comment.ID,
+		TaskID: comment.SourceTaskID, AgentID: comment.AuthorID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var outcomes []CommentTriggerOutcome
+	var unrouted bool
+	allowed := row.Status == "running" || (row.Status == "completed" && row.Confirmed)
+	if allowed && !comment.DeletedAt.Valid && row.Revision == comment.Revision {
+		source := commentDeliverySource{
+			Comment: comment, ActorType: "agent", ActorID: uuidToString(comment.AuthorID),
+			OriginatorUserID: uuidToString(row.OriginatorUserID),
+		}
+		outcomes, unrouted, err = h.dispatchComment(ctx, issue, source, parent, comment.SuppressedAgentIds, commentSteerRequest{}, true)
+		if err != nil {
+			return outcomes, unrouted, err
+		}
+	}
+	return outcomes, unrouted, h.finishTaskCommentHandoff(ctx, issue.WorkspaceID, comment.ID, row.Revision)
+}
+
+func (h *Handler) finishTaskCommentHandoff(ctx context.Context, workspaceID, commentID pgtype.UUID, revision int64) error {
+	return h.Queries.FinishTaskCommentHandoff(ctx, db.FinishTaskCommentHandoffParams{
+		WorkspaceID: workspaceID, CommentID: commentID, Revision: revision,
+	})
+}
+
+func (h *Handler) retryTaskCommentHandoff(ctx context.Context, item db.ClaimTaskCommentHandoffsRow) error {
+	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		WorkspaceID: item.WorkspaceID, ID: item.CommentID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (comment.DeletedAt.Valid || comment.Revision != item.Revision || comment.IssueID != item.IssueID)) {
+		return h.finishTaskCommentHandoff(ctx, item.WorkspaceID, item.CommentID, item.Revision)
+	}
+	if err != nil {
 		return err
 	}
-	return h.dispatchFinalReply(ctx, issue, comment)
+	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+		WorkspaceID: item.WorkspaceID, ID: item.IssueID,
+	})
+	if err != nil {
+		return err
+	}
+	return h.dispatchFinalReply(ctx, issue, comment, true)
 }

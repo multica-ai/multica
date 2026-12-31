@@ -59,6 +59,20 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 		return fmt.Errorf("claim comment obligations: %w", err)
 	}
 	var failures []error
+	// A saved task comment can still be between its commit and the first
+	// recipient, or between recipients. Replay that admission separately.
+	handoffs, err := h.Queries.ClaimTaskCommentHandoffs(ctx, maxPerTick)
+	if err != nil {
+		failures = append(failures, fmt.Errorf("claim task comment handoffs: %w", err))
+	}
+	for _, item := range handoffs {
+		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+		err := h.retryTaskCommentHandoff(attempt, item)
+		stop()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("handoff comment %s: %w", uuidToString(item.CommentID), err))
+		}
+	}
 	for _, obligation := range pending {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
@@ -287,14 +301,16 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 			return false, err
 		}
 		if obligation.AuthoringTaskID.Valid {
-			parent, err := h.Queries.GetAgentTask(ctx, obligation.AuthoringTaskID)
+			parent, err := h.Queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
+				ID: obligation.AuthoringTaskID, WorkspaceID: obligation.WorkspaceID,
+			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil
 			}
 			if err != nil {
 				return false, err
 			}
-			if parent.AgentID != obligation.ActorID || parent.OriginatorUserID != obligation.OriginatorUserID {
+			if parent.Status == "cancelled" || parent.AgentID != obligation.ActorID || parent.OriginatorUserID != obligation.OriginatorUserID {
 				return false, nil
 			}
 		}

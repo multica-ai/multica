@@ -1028,6 +1028,12 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	var result any
 	if t.Result != nil {
 		json.Unmarshal(t.Result, &result)
+		// Delivery metadata is private, even for a run written by a server
+		// that kept the draft alongside the provider's output.
+		if fields, ok := result.(map[string]any); ok {
+			delete(fields, "pending_issue_reply")
+			delete(fields, "pending_issue_replies")
+		}
 	}
 	failureReason := ""
 	if t.FailureReason.Valid {

@@ -29,7 +29,7 @@ type unusedCleanupFixture struct {
 func newUnusedCleanupFixture(t *testing.T) unusedCleanupFixture {
 	t.Helper()
 	workspaceID := memberLimitWorkspace(t, 0)
-	for _, table := range []string{"attachment", "comment", "storage_cleanup_preview", "storage_cleanup_preview_attachment"} {
+	for _, table := range []string{"attachment", "comment", "task_comment_delivery", "storage_cleanup_preview", "storage_cleanup_preview_attachment"} {
 		dbfx.Cleanup(t, `DELETE FROM `+table+` WHERE workspace_id = $1`, workspaceID)
 	}
 	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
@@ -149,6 +149,11 @@ func TestStorageCleanupKeepsAttachmentsInUse(t *testing.T) {
 		f.Issue(t, "Property", testutil.Cols{"properties": testutil.Raw(`'{"spec":"` + downloadPath(id) + `"}'::jsonb`)})
 	})
 	keep("comment", func(id string) { f.Comment(t, f.openIssue, "See "+downloadPath(id)) })
+	keep("unposted task reply", func(id string) {
+		run := f.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": f.openIssue, "status": "completed"})
+		f.Exec(t, `INSERT INTO task_comment_delivery (comment_id, workspace_id, issue_id, task_id, draft, confirmed)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, TRUE)`, f.WorkspaceID, f.openIssue, run, link(id))
+	})
 	keep("chat message", func(id string) {
 		f.Insert(t, "chat_message", testutil.Cols{"chat_session_id": chat, "role": "user", "content": link(id)})
 	})

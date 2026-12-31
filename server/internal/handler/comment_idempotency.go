@@ -123,11 +123,14 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used for a comment on a different issue, thread or type")
 		return true
 	}
-	comment, err := h.Queries.GetComment(r.Context(), receipt.CommentID)
+	lookup := db.GetCommentInWorkspaceParams{WorkspaceID: c.key.WorkspaceID, ID: receipt.CommentID}
+	comment, err := h.Queries.GetCommentInWorkspace(r.Context(), lookup)
 	if errors.Is(err, pgx.ErrNoRows) && c.key.ActorType == "agent" {
 		// A terminal callback can have reserved the exact reply, but not
 		// yet posted it. Its receipt prevents a second writer in this gap.
-		owed, checkErr := h.Queries.IsReplyOwed(r.Context(), db.IsReplyOwedParams{IssueID: c.issueID, CommentID: receipt.CommentID})
+		owed, checkErr := h.Queries.IsTaskCommentPending(r.Context(), db.IsTaskCommentPendingParams{
+			WorkspaceID: c.key.WorkspaceID, IssueID: c.issueID, CommentID: receipt.CommentID,
+		})
 		if checkErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to check pending comment")
 			return true
@@ -139,7 +142,7 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 		// Posting and notification can both finish between the missing
 		// comment read and the reservation check. Confirm a real deletion
 		// before telling the caller the comment is gone.
-		comment, err = h.Queries.GetComment(r.Context(), receipt.CommentID)
+		comment, err = h.Queries.GetCommentInWorkspace(r.Context(), lookup)
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("load idempotent comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(receipt.CommentID))...)
