@@ -211,7 +211,6 @@ func TestRegisterListeners_PrivateProjectEventsReachOnlyItsAudience(t *testing.T
 		// Issue-less runs read the project too: a run-only autopilot and a
 		// quick-create into it.
 		{Type: protocol.EventTaskMessage, TaskID: ppAutopilotTask, Payload: map[string]any{"task_id": ppAutopilotTask}},
-		{Type: protocol.EventTaskProgress, TaskID: ppAutopilotTask, Payload: map[string]any{"task_id": ppAutopilotTask}},
 		{Type: protocol.EventTaskMessage, TaskID: ppQuickCreateTask, Payload: map[string]any{"task_id": ppQuickCreateTask}},
 	}
 	for _, e := range private {
@@ -305,14 +304,24 @@ func TestRegisterListeners_PrivateTaskLifecycleKeepsWorkspaceFanout(t *testing.T
 			t.Errorf("%s: workspace=%d scoped=%v; lifecycle events must reach every member", eventType, len(fb.workspaceCalls), privateAudienceScopes(fb))
 		}
 	}
-	// Run content stays with the project audience.
+	// Run content stays with the project audience; internal-only task:progress
+	// is never broadcast externally (and triggers no audience DB lookup).
 	bus := events.New()
 	fb := &fakeBroadcaster{}
 	registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{}))
+	bus.Publish(events.Event{Type: protocol.EventTaskMessage, WorkspaceID: ppWorkspace, TaskID: ppSecretTask,
+		Payload: map[string]any{"task_id": ppSecretTask, "content": "secret step"}})
+	if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 2 {
+		t.Errorf("task:message: workspace=%d scoped=%v; want only the project audience", len(fb.workspaceCalls), privateAudienceScopes(fb))
+	}
+
+	bus = events.New()
+	fb = &fakeBroadcaster{}
+	registerListeners(bus, fb, newPrivateProjectAudience(fakeAudienceQuerier{fail: true}))
 	bus.Publish(events.Event{Type: protocol.EventTaskProgress, WorkspaceID: ppWorkspace, TaskID: ppSecretTask,
 		Payload: protocol.TaskProgressPayload{TaskID: ppSecretTask, Summary: "secret step"}})
-	if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 2 {
-		t.Errorf("task:progress: workspace=%d scoped=%v; want only the project audience", len(fb.workspaceCalls), privateAudienceScopes(fb))
+	if len(fb.workspaceCalls) != 0 || len(privateAudienceScopes(fb)) != 0 {
+		t.Errorf("task:progress: workspace=%d scoped=%v; want zero external broadcasts", len(fb.workspaceCalls), privateAudienceScopes(fb))
 	}
 }
 

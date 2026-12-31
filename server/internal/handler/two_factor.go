@@ -124,8 +124,7 @@ const (
 	// totpSetupTTL is how long a started authenticator setup can be confirmed.
 	totpSetupTTL = 15 * time.Minute
 
-	twoFactorSetupCodeTTL      = 10 * time.Minute
-	twoFactorSetupCodeInterval = 60 * time.Second
+	twoFactorSetupCodeTTL = 10 * time.Minute
 
 	twoFactorSessionOnlyMessage = "two-step verification can only be managed from a signed-in session"
 	// twoFactorRequiredMessage is what a client that predates two-step
@@ -357,32 +356,8 @@ func (h *Handler) SendTwoFactorEmailCode(w http.ResponseWriter, r *http.Request)
 	}
 	email := normalizeEmail(user.Email)
 
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
-		Email: email, Purpose: auth.VerificationPurposeTwoFactor,
-	})
-	if err == nil && time.Since(latest.CreatedAt.Time) < twoFactorSetupCodeInterval {
-		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
-		return
-	}
-
-	code, err := generateCode()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate code")
-		return
-	}
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
-		Email: email, Purpose: auth.VerificationPurposeTwoFactor,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
-		return
-	}
-	if _, err := h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
-		Email:     email,
-		CodeHash:  auth.HashVerificationCodeFor(auth.VerificationPurposeTwoFactor, email, code),
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(twoFactorSetupCodeTTL), Valid: true},
-		Purpose:   auth.VerificationPurposeTwoFactor,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
+	code, ok := h.issueVerificationCode(w, r, auth.VerificationPurposeTwoFactor, email, twoFactorSetupCodeTTL)
+	if !ok {
 		return
 	}
 	if err := h.EmailService.SendTwoFactorSetupCode(service.TwoFactorCodeEmail{
@@ -440,9 +415,7 @@ func (h *Handler) redeemTwoFactorEmailCode(w http.ResponseWriter, r *http.Reques
 		writeErrorCode(w, http.StatusBadRequest, twoFactorInvalidCode, "invalid or expired code")
 		return false
 	}
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeTwoFactor, email)
 	return true
 }
 
@@ -1496,8 +1469,8 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
 	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return false
 		}
 		slog.Warn("sign-in failed to issue a token", append(logger.RequestAttrs(r), "error", err)...)

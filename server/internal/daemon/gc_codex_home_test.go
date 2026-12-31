@@ -256,3 +256,25 @@ func TestGC_LocalCodexHomeKeepsUnresolvableSessionLink(t *testing.T) {
 	d.gcWorkspace(context.Background(), filepath.Dir(taskDir), &gcStats{})
 	assertKept(t, taskDir, "codex-home/state_5.sqlite")
 }
+
+func TestGC_LocalCodexHomeRemovalRequiresOwnership(t *testing.T) {
+	for _, owned := range []bool{true, false} {
+		d := newGCTestDaemon(t, http.NewServeMux())
+		d.cfg.GCCompletedTaskTTL = DefaultGCCompletedTaskTTL
+		taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws", "local-task", &execenv.GCMeta{
+			Kind: execenv.GCKindIssue, IssueID: "issue", WorkspaceID: "ws", LocalDirectory: true,
+			CompletedAt: time.Now().Add(-15 * 24 * time.Hour),
+		})
+		writeFile(t, filepath.Join(taskDir, "codex-home", "state_5.sqlite"), 32)
+		if owned {
+			d.cleanLocalCodexHome(taskDir, &gcStats{})
+			assertGone(t, taskDir, "codex-home")
+			continue
+		}
+		if err := os.Remove(filepath.Join(taskDir, ".task_owner")); err != nil {
+			t.Fatal(err)
+		}
+		d.cleanLocalCodexHome(taskDir, &gcStats{})
+		assertKept(t, taskDir, "codex-home/state_5.sqlite")
+	}
+}

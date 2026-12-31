@@ -25,6 +25,8 @@ declare global {
         title: string;
         description: string;
         try_again: string;
+        chunk_description: string;
+        reload: string;
       };
     };
   }

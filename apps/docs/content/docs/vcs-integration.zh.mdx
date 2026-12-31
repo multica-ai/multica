@@ -49,7 +49,7 @@ MULTICA_VCS_SECRET_KEY=<base64 32 字节密钥>
 <Step>
 在代码托管中创建具备仓库读取权限的访问令牌：
 
-- **Forgejo / Gitea**：设置 → 应用。
+- **Forgejo / Gitea**：设置 → 应用。验证账号需要 `read:user` 权限，列出仓库还需要 `read:repository` 权限。
 - **GitLab**：具备 `read_api` 权限的个人（或群组/项目）访问令牌。
 </Step>
 <Step>
@@ -72,6 +72,14 @@ Webhook 密钥只显示一次，请在离开页面前复制。重新连接同一
 如果点击 **连接** 后提示提供方的证书 "is signed by a certificate authority this server does not trust"，说明实例的 HTTPS 证书由内部 CA 签发（或是自签名证书），而 Multica 服务端不信任这个 CA。需要由服务端管理员把该 CA 加入后端的信任库：使用 Helm 时设置 `backend.extraCACerts.configMap`；使用 Docker Compose 时挂载 CA 并设置 `SSL_CERT_DIR`。具体步骤见 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)。后端还会把该 CA 下发给守护进程，使守护进程的 git 也能克隆同一实例上的仓库。
 
 Multica 不提供跳过证书校验的选项，因为连接请求会携带你的访问令牌。如果提示证书与主机名不匹配，或证书校验失败（例如已过期），需要修复证书本身，信任 CA 解决不了。
+
+## 从 Gitea 或 Forgejo 批量添加仓库
+
+工作区所有者或管理员可打开**设置 → 代码 → 代码仓库 → 添加仓库**，选择已连接的 Gitea 或 Forgejo 实例。列表显示连接令牌有权读取的仓库。搜索只筛选已加载的仓库。点击**加载更多**可以继续浏览，并保留之前的勾选。
+
+如果克隆地址的协议、主机或端口与实例地址不一致，Multica 会跳过该仓库并显示跳过的数量。默认端口可以省略。请检查实例地址，或选择**添加仓库 → 输入 URL** 手动添加仓库。
+
+选好仓库后，一次确认即可添加。已归档或已加入工作区的仓库无法再选。工作区成员能看到所添加仓库的地址和描述，私有仓库也一样。运行环境仍需自己的 Git 凭据。如需同步拉取请求，请另行注册 Webhook。
 
 ## 注册 Webhook
 

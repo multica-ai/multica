@@ -978,6 +978,9 @@ func TestDeliveryFactsAreBounded(t *testing.T) {
 	if len(list) == 0 || len(list)+observed["sub_issues_omitted"].(int) != 200 {
 		t.Fatalf("listed %d, omitted %v", len(list), observed["sub_issues_omitted"])
 	}
+	if !strings.Contains(ChildDoneDeliveredInstruction, "`sub_issues_omitted`") {
+		t.Fatal("the instruction does not say the list can be cut")
+	}
 	if raw, _ := json.Marshal(list); len(raw) > maxSubIssueFacts+len(list)+2 {
 		t.Fatalf("list takes %d bytes", len(raw))
 	}

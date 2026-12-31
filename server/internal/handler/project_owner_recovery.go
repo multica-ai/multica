@@ -180,6 +180,7 @@ func (h *Handler) JoinPrivateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(inserted) == 0 {
 		// Already a member: nothing changed, nobody to tell.
+		_ = tx.Rollback(ctx)
 		resp := projectToResponse(project)
 		h.fillProjectChat(r, &resp, project)
 		writeJSON(w, http.StatusOK, resp)

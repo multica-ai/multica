@@ -341,7 +341,8 @@ func TestRunMigrationsConcurrentAlreadyApplied(t *testing.T) {
 // acquire. The expectation:
 //
 //   - While the side connection holds the lock, zero goroutines have
-//     completed (we observe a blocked contender in pg_locks).
+//     completed (we observe a contender being refused the lock and
+//     asking again).
 //   - The moment the side connection releases the lock, the goroutines
 //     start unblocking and finish in well under the test timeout.
 //
@@ -361,8 +362,8 @@ func TestRunMigrationsAdvisoryLockSerializes(t *testing.T) {
 	// (not pool.Acquire) so the lock holder is not reachable through
 	// the pool the runMigrations goroutines draw from — the lock is
 	// session-scoped and we want the behaviour to be "the next pool
-	// connection that calls pg_advisory_lock blocks", not "the same
-	// connection re-enters". (pg_advisory_lock is reentrant on the same
+	// connection that asks for the lock is refused", not "the same
+	// connection re-enters". (Advisory locks are reentrant on the same
 	// session, so re-acquiring on the same conn would not actually
 	// prove serialization.)
 	dbURL := testDatabaseURL()
@@ -375,55 +376,25 @@ func TestRunMigrationsAdvisoryLockSerializes(t *testing.T) {
 		t.Fatalf("side acquire lock: %v", err)
 	}
 
+	pool := openSessionTestPool(t, f.schema, nil)
 	var done int64
 	var startedAt = time.Now()
 	g, gctx := errgroup.WithContext(ctx)
 	for i := 0; i < concurrentRunners; i++ {
 		g.Go(func() error {
-			err := runMigrations(gctx, f.pool, f.opts())
+			err := runMigrations(gctx, pool, f.opts())
 			atomic.AddInt64(&done, 1)
 			return err
 		})
 	}
 
-	// Wait until PostgreSQL confirms that a contender is blocked on this exact
-	// advisory lock. This proves serialization directly without making the
-	// passing path pay a fixed observation delay.
-	const observeWindow = 2 * time.Second
-	const observeStep = 10 * time.Millisecond
-	deadline := time.Now().Add(observeWindow)
-	blocked := false
-	for time.Now().Before(deadline) {
-		if n := atomic.LoadInt64(&done); n != 0 {
-			t.Fatalf("advisory lock did not block: %d/%d goroutines finished while side connection held the lock for %s",
-				n, concurrentRunners, time.Since(startedAt))
-		}
-		if err := holder.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM pg_locks AS held
-				JOIN pg_locks AS waiter
-				  ON waiter.locktype = held.locktype
-				 AND waiter.database IS NOT DISTINCT FROM held.database
-				 AND waiter.classid IS NOT DISTINCT FROM held.classid
-				 AND waiter.objid IS NOT DISTINCT FROM held.objid
-				 AND waiter.objsubid IS NOT DISTINCT FROM held.objsubid
-				 AND waiter.mode = held.mode
-				WHERE held.pid = pg_backend_pid()
-				  AND held.locktype = 'advisory'
-				  AND held.granted
-				  AND NOT waiter.granted
-			)
-		`).Scan(&blocked); err != nil {
-			t.Fatalf("observe advisory-lock waiter: %v", err)
-		}
-		if blocked {
-			break
-		}
-		time.Sleep(observeStep)
-	}
-	if !blocked {
-		t.Fatal("no runMigrations contender reached the held advisory lock")
+	// Wait until PostgreSQL shows a contender queued on the held lock. This
+	// proves serialization directly without making the passing path pay a fixed
+	// observation delay.
+	waitForQueuedRunner(t, f.pool, f.schema)
+	if n := atomic.LoadInt64(&done); n != 0 {
+		t.Fatalf("advisory lock did not block: %d/%d goroutines finished while side connection held the lock for %s",
+			n, concurrentRunners, time.Since(startedAt))
 	}
 
 	// Release the side lock and wait for all goroutines to finish.
@@ -455,7 +426,7 @@ func TestRunMigrationsConcurrentMixedPoolStress(t *testing.T) {
 		t.Skipf("parse DATABASE_URL: %v", err)
 	}
 	// Small pool: half the runner count, minimum 2. This forces
-	// runners to wait on pgxpool.Acquire AND on pg_advisory_lock,
+	// runners to wait on pgxpool.Acquire AND on the advisory lock,
 	// exercising the same connection lifecycle a real multi-replica
 	// startup would.
 	cfg.MaxConns = int32(concurrentRunners / 2)

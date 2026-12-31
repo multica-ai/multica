@@ -79,17 +79,23 @@ export default function IssuesFilterRoute() {
 
   return (
     <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pt-4 pb-3">
-        <Text className="text-base font-semibold text-foreground">
+      <View className="flex-row items-center justify-between gap-2 px-4 pt-4 pb-3">
+        <Text
+          className="flex-1 min-w-0 text-base font-semibold text-foreground"
+          numberOfLines={1}
+        >
           {t("filters.title")}
         </Text>
         {hasActive ? (
           <Pressable
             onPress={onClearFilters}
             hitSlop={8}
-            className="px-2 py-1 active:opacity-60"
+            className="shrink-0 px-2 py-1 active:opacity-60"
           >
-            <Text className="text-sm text-primary font-medium">
+            <Text
+              className="text-sm text-primary font-medium"
+              numberOfLines={1}
+            >
               {t("filters.clear")}
             </Text>
           </Pressable>

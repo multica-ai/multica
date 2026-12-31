@@ -1431,3 +1431,152 @@ func TestPreparePiMcpExtensionSkipsOmp(t *testing.T) {
 		t.Fatalf("omp wrote a pi extension at %s", path)
 	}
 }
+
+func TestPiBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	t.Run("fresh", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		script := piEventStreamScript([]string{`{"type":"agent_start"}`}) + "exec sleep 300\n"
+		backend := newPiTestBackend(t, script, 50*time.Millisecond)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		session, err := backend.Execute(ctx, "hello", ExecOptions{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		var pinnedID string
+		for msg := range session.Messages {
+			if msg.Type == MessageStatus && msg.SessionID != "" {
+				pinnedID = msg.SessionID
+				cancel()
+				break
+			}
+		}
+		for range session.Messages {
+		}
+
+		result := waitPiResult(t, session, 5*time.Second)
+		if pinnedID == "" {
+			t.Fatal("expected MessageStatus with SessionID while turn is in flight")
+		}
+		wantDir := filepath.Join(home, ".multica", "pi-sessions")
+		if filepath.Dir(pinnedID) != wantDir {
+			t.Fatalf("pinned SessionID dir = %q, want %q", filepath.Dir(pinnedID), wantDir)
+		}
+		if result.SessionID != pinnedID {
+			t.Fatalf("result.SessionID = %q, want %q", result.SessionID, pinnedID)
+		}
+	})
+
+	t.Run("resumed", func(t *testing.T) {
+		resumePath := filepath.Join(t.TempDir(), "session.jsonl")
+		script := piEventStreamScript([]string{`{"type":"agent_start"}`}) + "exec sleep 300\n"
+		backend := newPiTestBackend(t, script, 50*time.Millisecond)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		session, err := backend.Execute(ctx, "follow-up", ExecOptions{
+			Timeout:         5 * time.Second,
+			ResumeSessionID: resumePath,
+		})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		var pinnedID string
+		for msg := range session.Messages {
+			if msg.Type == MessageStatus && msg.SessionID != "" {
+				pinnedID = msg.SessionID
+				cancel()
+				break
+			}
+		}
+		for range session.Messages {
+		}
+
+		result := waitPiResult(t, session, 5*time.Second)
+		if pinnedID != resumePath {
+			t.Fatalf("pinned SessionID = %q, want %q", pinnedID, resumePath)
+		}
+		if result.SessionID != resumePath {
+			t.Fatalf("result.SessionID = %q, want %q", result.SessionID, resumePath)
+		}
+	})
+
+	t.Run("rejected resume before agent_start does not pin", func(t *testing.T) {
+		resumePath := filepath.Join(t.TempDir(), "stale-session.jsonl")
+		script := "#!/bin/sh\n" +
+			"cat > /dev/null\n" +
+			"printf '%s\\n' '" + piResumeRefusedMarker + "' >&2\n" +
+			"exit 1\n"
+		backend := newPiTestBackend(t, script, 50*time.Millisecond)
+
+		session, err := backend.Execute(context.Background(), "follow-up", ExecOptions{
+			Timeout:         5 * time.Second,
+			ResumeSessionID: resumePath,
+		})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		for msg := range session.Messages {
+			if msg.Type == MessageStatus && msg.SessionID != "" {
+				t.Fatalf("unexpected SessionID pinned on rejected resume: %q", msg.SessionID)
+			}
+		}
+
+		result := waitPiResult(t, session, 5*time.Second)
+		if !result.ResumeRejected {
+			t.Fatalf("result.ResumeRejected = false, want true (result=%+v)", result)
+		}
+	})
+
+	t.Run("fresh omp without a persisted transcript leaves mid-run session ID empty", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+
+		fakePath := filepath.Join(t.TempDir(), "omp")
+		script := piEventStreamScript([]string{`{"type":"agent_start"}`}) + "exec sleep 300\n"
+		writeTestExecutable(t, fakePath, []byte(script))
+
+		backend, err := ResolveBackend("omp", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+		if err != nil {
+			t.Fatalf("ResolveBackend(omp): %v", err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		session, err := backend.Execute(ctx, "hello", ExecOptions{Timeout: 5 * time.Second})
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		sawStatus := false
+		for msg := range session.Messages {
+			if msg.Type == MessageStatus {
+				sawStatus = true
+				if msg.SessionID != "" {
+					t.Fatalf("fresh omp unexpectedly pinned mid-run SessionID %q", msg.SessionID)
+				}
+				cancel()
+				break
+			}
+		}
+		for range session.Messages {
+		}
+
+		_ = waitPiResult(t, session, 5*time.Second)
+		if !sawStatus {
+			t.Fatal("expected MessageStatus on agent_start")
+		}
+	})
+}

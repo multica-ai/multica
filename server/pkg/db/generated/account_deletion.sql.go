@@ -356,6 +356,9 @@ unread AS (
 issue_notification_levels AS (
     DELETE FROM issue_notification_level AS l WHERE l.user_id = $1
 ),
+browser_subscriptions AS (
+    DELETE FROM browser_push AS b WHERE b.user_id = $1
+),
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
 ),
@@ -382,6 +385,9 @@ composio AS (
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+user_acq AS (
+    DELETE FROM user_acquisition WHERE user_id = $1
 ),
 private_doc_ids AS (
     SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
@@ -600,7 +606,7 @@ func (q *Queries) ListCloudAgentConnectionWorkspacesByOwner(ctx context.Context,
 }
 
 const listOwnerSuccessorCandidates = `-- name: ListOwnerSuccessorCandidates :many
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member
 WHERE workspace_id = $1
   AND user_id <> $2
   AND role IN ('admin', 'member')
@@ -631,6 +637,9 @@ func (q *Queries) ListOwnerSuccessorCandidates(ctx context.Context, arg ListOwne
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.JoinSource,
+			&i.JoinSourceID,
+			&i.InvitedBy,
 		); err != nil {
 			return nil, err
 		}

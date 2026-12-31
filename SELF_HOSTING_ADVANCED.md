@@ -26,7 +26,7 @@ These have sensible defaults and only need to be set when tuning a large or cons
 | `DATABASE_REPLICA_MAX_CONNS` | Maximum replica connections per pod. This budget is independent of `DATABASE_MAX_CONNS`. | `10` |
 | `DATABASE_REPLICA_MIN_CONNS` | Warm replica connections per pod. | `0` |
 
-Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
+Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling, plus one connection per pod when data key encryption (`MULTICA_DATA_KEY_KMS_KEY_ID`) is enabled. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
 
 ### Email (Required for Authentication)
 
@@ -140,6 +140,29 @@ Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
 `16MiB` preview limit. A value below `2MiB` lowers both limits to that
 value. Restart the API to apply changes.
 
+#### Moving existing local attachments to object storage
+
+Setting `S3_BUCKET` selects the object-storage backend; it does not copy files
+from the uploads volume. Before switching, back up the uploads volume and keep
+the same Compose project and volume names during upgrades.
+
+For attachment records with site-relative `/uploads/<key>` URLs, copy each file
+relative to `LOCAL_UPLOAD_DIR` to the same `<key>` in the private bucket. For
+example, `workspaces/<workspace-id>/<attachment-id>.png` must retain the entire
+workspace path. The S3 reader strips only `/uploads/` from these records, so the
+existing attachment IDs and Markdown download links can stay unchanged. Do not
+flatten objects to their filenames. URLs written with an absolute
+`LOCAL_UPLOAD_BASE_URL` need a separately verified mapping before migration.
+
+Compare byte counts and SHA-256 hashes between source files and downloaded
+objects; exclude `.meta.json` sidecars and `.tmp` staging files from the copy.
+Keep the original volume and a separate backup until authenticated downloads,
+workspace/private-project denial cases, and anonymous object-access denial pass.
+Record which objects were copied or missing. A database backup alone does not
+contain the uploaded file bytes. Keep the bucket private and use `proxy` or
+`presign`; exposing `/uploads/` through a static file server bypasses attachment
+authorization.
+
 #### Local disk (default)
 
 | Variable | Description |
@@ -213,6 +236,8 @@ Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI a
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
+| `WEB_PUSH_PRIVATE_KEY` | empty (off) | Optional raw base64url P-256 EC private key (API only) for Web Push browser notifications after the page closes; the server derives the public key. Keep the same key across API replicas of one deployment; see [Browser notifications](#browser-notifications). |
+| `WEB_PUSH_CONTACT` | empty (off) | Monitored administrator email address (plain address without `mailto:`) paired with `WEB_PUSH_PRIVATE_KEY`. Both must be valid or browser push stays disabled; see [Browser notifications](#browser-notifications). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
@@ -375,7 +400,8 @@ Things to know:
 
 Agent environment variables, custom launch arguments and MCP server configs
 often hold API keys. By default they are stored as plain JSON and the backend
-logs a warning at startup.
+logs a warning at startup. The codes of general invite links are stored in
+plaintext by default too, and encrypted along with these settings.
 
 To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
 live in the `data_encryption_key` table wrapped by a KMS key, and the backend
@@ -434,7 +460,9 @@ Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
 `[::1]`) by default. For a browser on another LAN machine, enable
 `ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
 strictly parsed RFC 1918 IPv4 literals) and run
-`multica login --callback-host <CLI-machine-LAN-IPv4>`. If route detection
+`multica login --callback-host <CLI-machine-LAN-IPv4>`. With that setting on and
+a private-IP app URL, `multica login` over SSH on the server machine uses the
+server's LAN IPv4 without the flag. If route detection
 selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
 stops before opening the browser. When the browser and CLI run on the same
 machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines
@@ -876,6 +904,28 @@ See [WebSocket for LAN / Non-localhost Access](#websocket-for-lan--non-localhost
 
 This keeps cookies, CORS, and the WebSocket origin check on a single origin. It is both the configuration least likely to break and the safer one: the session cookie stays host-only, so no sibling subdomain can ever receive it. An `api.example.com` vhost can still be kept for CLI and daemon use: those clients authenticate with a `mul_` personal access token over `Authorization: Bearer`, which never goes through the cookie or CSRF path.
 
+### Embedding Multica in Another Site
+
+Browsers refuse to show Multica inside a page on another origin, because its pages send `X-Frame-Options: SAMEORIGIN`. An internal portal that embeds Multica in an `<iframe>` shows the browser's own "refused to connect" message instead. Opening Multica directly is not affected.
+
+To allow a portal you trust, add a `Content-Security-Policy` with `frame-ancestors` in the proxy in front of the frontend. Browsers follow `frame-ancestors` and ignore `X-Frame-Options` when both are present.
+
+```
+# Caddy: replace the reverse_proxy line for the frontend
+reverse_proxy localhost:3000 {
+    header_down +Content-Security-Policy "frame-ancestors 'self' https://portal.example.com"
+}
+```
+
+```nginx
+# Nginx: add to the frontend's "location /" block
+add_header Content-Security-Policy "frame-ancestors 'self' https://portal.example.com" always;
+```
+
+- **Add the header, do not replace it.** API responses that pass through the frontend carry their own `Content-Security-Policy`. In Caddy, the leading `+` keeps it.
+- **List only sites you trust.** A site that can embed Multica can trick a signed-in user into clicking something in it.
+- **The portal must share a parent domain and scheme with Multica**, such as `https://portal.example.com` and `https://multica.example.com`. The session cookie is `SameSite=Strict`, so on an unrelated domain the embedded page is always signed out.
+
 ## LAN / Non-localhost Access
 
 By default, Multica works on `localhost`. If you access it from another machine on the LAN (e.g. `http://192.168.1.100:3000`), you need to tell the backend to accept that origin:
@@ -994,3 +1044,19 @@ docker compose -f docker-compose.selfhost.yml up -d
 
 Pin `MULTICA_IMAGE_TAG` in `.env` to an exact release like `v0.2.4` if you want to stay on a specific version. Migrations run automatically on backend startup. They are idempotent — running them multiple times has no effect.
 If the selected GHCR tag has not been published yet, fall back to `docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build`.
+
+## Browser notifications
+
+Online alerts use the existing realtime connection. To also deliver notifications after the page closes, serve the web app over HTTPS and configure Web Push on the API. Keep the same private key on every API replica of a deployment, and generate a different key for each independent deployment. No Multica relay or additional worker service is needed.
+
+1. Generate a private key once on a trusted machine. Save its output as a secret.
+
+   ```sh
+   node -e 'console.log(require("node:crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"jwk"}).d)'
+   ```
+
+2. Set `WEB_PUSH_PRIVATE_KEY` to that base64url value and `WEB_PUSH_CONTACT` to a monitored administrator email address (without a mailto prefix). The server derives the public key. With Compose, set both in the deployment environment and recreate the API container. Never expose the private key to the frontend or commit it.
+3. Allow outbound HTTPS on port 443 to `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com` and `*.notify.windows.com` (Windows Push Notification Services for Edge). Preserve the public origin and serve `/notifications.js` as JavaScript without a login redirect. In split-host setups the browser and API need working session cookies and CSRF configuration. Use separate web origins for separate installations.
+4. Sign in on the site and enable push under **Settings → Notifications**. On iOS or iPadOS 16.4+, first install to the Home Screen and launch from there. Close the page and trigger a mention from a different account. Check that the alert opens the right site and workspace.
+
+If only online alerts are available, check HTTPS, both server settings, the browser's notification permission and the service worker registration. Sign out and back in to replace a legacy token session. Unsupported push providers cannot register. After key rotation, reopen the site and enable push again. A normal HTTP LAN address does not support Web Push. Push delivery is best effort. Browser and OS settings, network restrictions, provider availability and server restarts can delay or drop alerts. The inbox remains available independently.

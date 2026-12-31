@@ -71,6 +71,61 @@ func TestListVCSConnectionsHonorsDeploymentSwitch(t *testing.T) {
 	if len(enabled.Connections) != 1 || enabled.Connections[0].ID != connID {
 		t.Fatalf("enabled response must include seeded connection %s, got %+v", connID, enabled.Connections)
 	}
+	if !enabled.Connections[0].RepositoryBrowseConfigured {
+		t.Fatal("configured Forgejo connection should offer repository browsing")
+	}
+}
+
+func TestListVCSConnectionRepositories(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
+	box := withVCSBox(t)
+	t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+	var calls atomic.Int32
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "token tok" || r.URL.Path != "/api/v1/user/repos" {
+			t.Error("expected repository request with the stored credential")
+		}
+		if r.URL.Query().Get("page") == "2" {
+			http.Error(w, "private provider error", http.StatusForbidden)
+			return
+		}
+		fmt.Fprintf(w, `[{"id":9,"full_name":"team/docs","clone_url":"http://%s/team/docs.git"}]`, r.Host)
+	}))
+	defer forge.Close()
+	id := seedVCSConnection(t, t.Context(), box, "gitea", forge.URL)
+	gitlab := seedVCSConnection(t, t.Context(), box, "gitlab", "https://gitlab.example.com")
+	list := func(workspace, connection, query string) *testutil.Response {
+		t.Helper()
+		req := newRequest(http.MethodGet, "/api/workspaces/"+workspace+"/vcs/connections/"+connection+"/repositories"+query, nil)
+		return testutil.Call(t, testHandler.ListVCSConnectionRepositories,
+			testutil.WithURLParams(req, "id", workspace, "connectionId", connection))
+	}
+	list(testWorkspaceID, id, "?page=0").Want(http.StatusBadRequest)
+	list(testWorkspaceID, "invalid", "").Want(http.StatusBadRequest)
+	list(testWorkspaceID, gitlab, "").Want(http.StatusNotFound)
+	list(testUserID, id, "").Want(http.StatusNotFound)
+	testHandler.cfg.VCSIntegrationEnabled = false
+	list(testWorkspaceID, id, "").Want(http.StatusNotFound)
+	testHandler.cfg.VCSIntegrationEnabled = true
+	testHandler.VCSSecretBox = nil
+	list(testWorkspaceID, id, "").Want(http.StatusForbidden)
+	testHandler.VCSSecretBox = box
+	if calls.Load() != 0 {
+		t.Fatal("rejected requests reached the provider")
+	}
+	var page vcs.RepositoryPage
+	got := list(testWorkspaceID, id, "").Want(http.StatusOK).JSON(&page)
+	if len(page.Repositories) != 1 || page.Repositories[0].FullName != "team/docs" || page.NextPage != nil {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	if strings.Contains(got.Text(), "tok") || strings.Contains(got.Text(), vcsTestSecret) {
+		t.Fatal("repository discovery returned a connection secret")
+	}
+	resp := list(testWorkspaceID, id, "?page=2").Want(http.StatusBadGateway)
+	if strings.Contains(resp.Text(), "private provider error") || !strings.Contains(resp.Text(), "vcs_repository_access_denied") {
+		t.Fatalf("expected a typed access error without the provider body: %s", resp.Text())
+	}
 }
 
 func TestConnectVCSHonorsDeploymentSwitch(t *testing.T) {

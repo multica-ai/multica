@@ -51,6 +51,7 @@ import { issueColumnCategory } from "@/lib/issue-status";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import { projectStatusLabel } from "@/lib/project-status";
 import { buildSearchRows, type RowItem } from "@/lib/search-rows";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 const DEBOUNCE_MS = 300;
 const ISSUE_LIMIT = 20;
@@ -182,10 +183,14 @@ function SearchIssueRow({ item, query, slug }: SearchIssueRowProps) {
           size={14}
         />
         <PriorityIcon priority={item.priority} size={14} />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
+        <Text
+          className="text-xs text-muted-foreground shrink-0 min-w-16"
+          numberOfLines={1}
+          style={TABULAR_NUMS}
+        >
           {item.identifier}
         </Text>
-        <View className="flex-1">
+        <View className="flex-1 min-w-0">
           <HighlightText
             text={item.title}
             query={query}
@@ -193,7 +198,10 @@ function SearchIssueRow({ item, query, slug }: SearchIssueRowProps) {
             numberOfLines={1}
           />
         </View>
-        <Text className={`text-xs shrink-0 ${issueIconColor(category)}`}>
+        <Text
+          className={`text-xs shrink-0 max-w-[35%] ${issueIconColor(category)}`}
+          numberOfLines={1}
+        >
           {statusLabel}
         </Text>
       </View>
@@ -235,7 +243,7 @@ function SearchProjectRow({ item, query, slug }: SearchProjectRowProps) {
     >
       <View className="flex-row items-center gap-3">
         <ProjectIcon icon={item.icon} size="md" />
-        <View className="flex-1">
+        <View className="flex-1 min-w-0">
           <HighlightText
             text={item.title}
             query={query}
@@ -243,9 +251,9 @@ function SearchProjectRow({ item, query, slug }: SearchProjectRowProps) {
             numberOfLines={1}
           />
         </View>
-        <View className="flex-row items-center gap-1.5 shrink-0">
+        <View className="flex-row items-center gap-1.5 shrink-0 max-w-[40%]">
           <ProjectStatusIcon status={item.status} size={12} />
-          <Text className="text-xs text-muted-foreground">
+          <Text className="text-xs text-muted-foreground shrink" numberOfLines={1}>
             {projectStatusLabel(item.status)}
           </Text>
         </View>
@@ -287,13 +295,20 @@ function RecentRow({ item, slug }: RecentRowProps) {
           icon={iconOf(item.status)} color={colorOf(item.status)}
           size={14}
         />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
+        <Text
+          className="text-xs text-muted-foreground shrink-0 min-w-16"
+          numberOfLines={1}
+          style={TABULAR_NUMS}
+        >
           {item.identifier}
         </Text>
-        <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+        <Text className="flex-1 min-w-0 text-sm text-foreground" numberOfLines={1}>
           {item.title}
         </Text>
-        <Text className={`text-xs shrink-0 ${issueIconColor(category)}`}>
+        <Text
+          className={`text-xs shrink-0 max-w-[35%] ${issueIconColor(category)}`}
+          numberOfLines={1}
+        >
           {statusLabel}
         </Text>
       </View>

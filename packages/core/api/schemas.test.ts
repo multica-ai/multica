@@ -1446,6 +1446,15 @@ describe("DuplicateIssueErrorBodySchema", () => {
     const { error: _omit, ...without } = valid;
     expect(DuplicateIssueErrorBodySchema.safeParse(without).success).toBe(true);
   });
+
+  it.each([
+    ["present", { assignee_type: "member", assignee_id: "u-1" }, { assignee_type: "member", assignee_id: "u-1" }],
+    ["missing", {}, { assignee_type: null, assignee_id: null }],
+    ["malformed", { assignee_type: 7, assignee_id: {} }, { assignee_type: null, assignee_id: null }],
+  ])("reads a %s assignee without failing the body", (_case, assignee, expected) => {
+    const body = { ...valid, issue: { ...valid.issue, ...assignee } };
+    expect(DuplicateIssueErrorBodySchema.parse(body).issue).toMatchObject(expected);
+  });
 });
 
 // `user.timezone` (Viewing tz) was added in the timezone-architecture RFC.
@@ -3076,6 +3085,11 @@ describe("TaskMessageListSchema", () => {
     expect(parsed).toHaveLength(5);
     expect(parsed.map((m) => m.call_id)).toEqual(["execution:A", undefined, undefined, undefined, undefined]);
     expect(parsed.every((m) => m.output === "ok")).toBe(true);
+  });
+
+  it("keeps a runtime notice and reads an unknown type as text", () => {
+    const parsed = TaskMessageListSchema.parse([{ type: "notice" }, { type: "future_type" }]);
+    expect(parsed.map((m) => m.type)).toEqual(["notice", "text"]);
   });
 
   const row = { task_id: "task-1", issue_id: "issue-1", seq: 1, type: "tool_result", output: "log line" };

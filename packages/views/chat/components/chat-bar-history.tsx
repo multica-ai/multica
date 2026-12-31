@@ -59,16 +59,31 @@ export function ChatBarHistory({
   const { t } = useT("chat");
   const p = useWorkspacePaths();
   const [open, setOpen] = useState(false);
+  // Grouped as of when the popover opened: "today" is read off the clock then.
+  // The rows stay until the closing animation ends (packages/ui/docs/motion.md).
+  // Dropping them at once took focus off a picked row mid-exit, and the
+  // popover then pulled focus back from the chat window's compose box.
+  const [openedAt, setOpenedAt] = useState<Date | null>(null);
+  const handleOpenChange = (next: boolean) => {
+    if (next) setOpenedAt(new Date());
+    setOpen(next);
+  };
+  const handleOpenChangeComplete = (next: boolean) => {
+    if (!next) setOpenedAt(null);
+  };
   const formatTimeAgo = useFormatTimeAgo();
-  // Grouped when the popover opens: "today" is read off the clock then.
   const groups = useMemo(
-    () => (open ? groupChatHistory(sessions, new Date()) : []),
-    [open, sessions],
+    () => (openedAt ? groupChatHistory(sessions, openedAt) : []),
+    [openedAt, sessions],
   );
   const label = t(($) => $.bar.history);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={handleOpenChange}
+      onOpenChangeComplete={handleOpenChangeComplete}
+    >
       <TooltipHint label={label}>
         <PopoverTrigger aria-label={label} className={BOTTOM_BAR_ICON_ITEM_CLASS}>
           <History aria-hidden />

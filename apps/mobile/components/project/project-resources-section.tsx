@@ -46,12 +46,20 @@ export function ProjectResourcesSection({ projectId, onAdd }: Props) {
 
   return (
     <View>
-      <View className="flex-row items-center justify-between px-4 py-2 bg-background">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
+      <View className="flex-row items-center justify-between gap-2 px-4 py-2 bg-background">
+        <Text
+          className="flex-1 min-w-0 text-xs uppercase tracking-wider text-muted-foreground font-medium"
+          numberOfLines={1}
+        >
           {t("resources.title")}
         </Text>
-        <Pressable onPress={onAdd} className="px-2 py-1 active:bg-secondary rounded-xs">
-            <Text className="text-xs text-brand">{t("resources.add")}</Text>
+        <Pressable
+          onPress={onAdd}
+          className="shrink-0 px-2 py-1 active:bg-secondary rounded-xs"
+        >
+          <Text className="text-xs text-brand" numberOfLines={1}>
+            {t("resources.add")}
+          </Text>
         </Pressable>
       </View>
       {isLoading ? (
@@ -120,7 +128,7 @@ function ResourceRow({
           color={THEME[colorScheme].mutedForeground}
         />
       )}
-      <View className="flex-1">
+      <View className="flex-1 min-w-0">
         <Text className="text-sm text-foreground" numberOfLines={1}>
           {resource.label ?? describeResource(resource)}
         </Text>
@@ -133,13 +141,16 @@ function ResourceRow({
             takes the first slot, and this is the one project setting that
             silently changes what every task starts from. */}
         {checkoutRefOf(resource) ? (
-          <View className="flex-row items-center gap-1">
+          <View className="flex-row items-center gap-1 min-w-0">
             <Ionicons
               name="git-branch-outline"
               size={11}
               color={THEME[colorScheme].mutedForeground}
             />
-            <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+            <Text
+              className="flex-1 text-xs text-muted-foreground"
+              numberOfLines={1}
+            >
               {checkoutRefOf(resource)}
             </Text>
           </View>

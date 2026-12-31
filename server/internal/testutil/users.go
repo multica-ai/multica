@@ -52,6 +52,9 @@ deleted_lark_user_bindings AS (
 deleted_issue_notification_levels AS (
     DELETE FROM issue_notification_level WHERE user_id IN (SELECT id FROM doomed)
 ),
+deleted_browser_push AS (
+    DELETE FROM browser_push WHERE user_id IN (SELECT id FROM doomed)
+),
 deleted_notification_preferences AS (
     DELETE FROM notification_preference WHERE user_id IN (SELECT id FROM doomed)
 ),

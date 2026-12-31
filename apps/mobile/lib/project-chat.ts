@@ -1,4 +1,4 @@
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags/keys";
+import { isProjectWorkbenchEnabled as isWorkspaceProjectWorkbenchEnabled } from "@multica/core/feature-flags/keys";
 import type {
   ChatMessage,
   ChatPendingTask,
@@ -16,7 +16,7 @@ export interface ProjectChatAccessContext {
 export function isProjectWorkbenchEnabled(
   workspace: Pick<Workspace, "feature_flags"> | null | undefined,
 ): boolean {
-  return workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  return isWorkspaceProjectWorkbenchEnabled(workspace);
 }
 
 export function hasProjectChat(project: Project | null | undefined): boolean {
