@@ -37,5 +37,5 @@ func (h *Handler) MarkLayoutTourSeen(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update layout tour state")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.userToResponse(user))
+	writeJSON(w, http.StatusOK, h.userToResponse(r.Context(), user))
 }

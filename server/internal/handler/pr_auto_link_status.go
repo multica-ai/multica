@@ -39,7 +39,7 @@ const (
 // reason "local_gh_only" while those settings are on (or "disabled" when
 // turned off). Having a local runtime alone does not prove `gh` is configured.
 func (h *Handler) prAutoLinkStatus(ctx context.Context, ws db.Workspace) (prAutoLinkResponse, error) {
-	if h.isVCSAvailable() {
+	if h.isVCSAvailable(ctx) {
 		conns, err := h.Queries.ListVCSConnectionsByWorkspace(ctx, ws.ID)
 		if err != nil {
 			return prAutoLinkResponse{}, err

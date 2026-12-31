@@ -13,7 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/taskusagebackfill"
 )
 
-const taskUsageHourlyDirtyAgents = "1083_task_usage_hourly_recompute_dirty_agents"
+const taskUsageHourlyDirtyAgents = "1085_task_usage_hourly_recompute_dirty_agents"
 
 // newTaskUsageRollupSchema copies the tables the hourly rollup reads and
 // writes, with every index the migrated schema has, and installs the rollup as
