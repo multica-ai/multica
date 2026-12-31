@@ -751,11 +751,19 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	issue, ok := h.loadIssueForUser(w, r, issueID)
+	// Share the source issue's visibility lookup with its targets. Keep the
+	// memo on the read-only request, and resolve it before taking a connection
+	// for the property transaction even if the source has no project.
+	read := withRequestReads(r)
+	issue, ok := h.loadIssueForUser(w, read, issueID)
 	if !ok {
 		return
 	}
 	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, read, uuidToString(issue.WorkspaceID))
 	if !ok {
 		return
 	}
@@ -802,10 +810,6 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 		}
 		if issueproperty.IsIssue(def.Type) {
 			ctx := r.Context()
-			hidden, err := h.hiddenProjects(r, uuidToString(issue.WorkspaceID))
-			if err != nil {
-				return err
-			}
 			// An unset can race the initial load. Read the current bag under
 			// the row lock before exempting any previously stored references.
 			current, err := q.LockIssuePropertyValues(ctx, db.LockIssuePropertyValuesParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})

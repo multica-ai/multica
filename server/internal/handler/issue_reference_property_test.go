@@ -88,6 +88,33 @@ func TestIssueReferenceProperties(t *testing.T) {
 	}
 }
 
+func TestIssueReferenceWriteFitsOneConnection(t *testing.T) {
+	h := oneConnectionHandler(t)
+	f := newPrivateProjectFixture(t)
+	field := createTestProperty(t, map[string]any{"name": "Link " + f.marker, "type": "issue"})
+	path := "/api/issues/" + f.publicIssue + "/properties/" + field.ID
+	write := func(owner, originator string, want int) {
+		t.Helper()
+		agent := dbfx.Agent(t, "link-"+uuid.NewString()[:8], testRuntimeID, testutil.Cols{"owner_id": owner})
+		task := dbfx.Task(t, agent, testutil.Cols{
+			"runtime_id": testRuntimeID, "issue_id": f.publicIssue, "status": "running",
+			"originator_user_id": originator, "accountable_user_id": originator,
+		})
+		req := asUser(newRequest(http.MethodPut, path, map[string]any{"value": f.secretIssue}), owner)
+		req.Header.Set("X-Actor-Source", "task_token")
+		req.Header.Set("X-Agent-ID", agent)
+		req.Header.Set("X-Task-ID", task)
+		testutil.Call(t, h.SetIssueProperty, withIssuePropertyParams(req, f.publicIssue, field.ID)).Want(want)
+	}
+	// Both the run originator and agent owner must see a newly added target.
+	write(f.insider, f.outsider, http.StatusBadRequest)
+	write(f.outsider, f.insider, http.StatusBadRequest)
+	write(f.insider, testUserID, http.StatusOK)
+	if got, _ := issuePropertyValue(t, f.publicIssue, field.ID); got != f.secretIssue {
+		t.Fatalf("stored reference = %v, want %s", got, f.secretIssue)
+	}
+}
+
 func TestIssueReferencesRespectGuestProjects(t *testing.T) {
 	f := newGuestFixture(t)
 	ids := strings.Join([]string{f.sharedIssue, f.otherIssue, f.secretIssue, f.looseIssue}, ",")
@@ -101,4 +128,8 @@ func TestIssueReferencesRespectGuestProjects(t *testing.T) {
 	if len(result.Issues) != 1 || result.Issues[0].ID != f.sharedIssue {
 		t.Fatalf("guest references: %+v", result.Issues)
 	}
+	field := createTestProperty(t, map[string]any{"name": "Link " + f.marker, "type": "issue"})
+	path := "/api/issues/" + f.sharedIssue + "/properties/" + field.ID
+	guestRequest(t, testHandler.SetIssueProperty, f.guest, http.MethodPut, path,
+		map[string]any{"value": f.otherIssue}, "id", f.sharedIssue, "propertyId", field.ID).Want(http.StatusForbidden)
 }
