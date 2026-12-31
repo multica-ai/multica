@@ -531,6 +531,7 @@ func (m *mediaResolver) notify(inst engine.ResolvedInstallation, msg channel.Inb
 	m.notices.Add(1)
 	go func() {
 		defer m.notices.Done()
+		defer channel.RecoverPanic(m.logger, "dingtalk: media notice", "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), mediaNoticeTimeout)
 		defer cancel()
 		m.sendNotice(ctx, inst, msg, text)

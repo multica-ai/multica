@@ -252,6 +252,7 @@ func (r *wecomMediaResolver) ResolveMedia(ctx context.Context, inst engine.Resol
 		r.notices.Add(1)
 		go func() {
 			defer r.notices.Done()
+			defer channel.RecoverPanic(r.logger, "wecom: media notice", "message_id", msg.MessageID)
 			noticeCtx, cancel := context.WithTimeout(context.Background(), mediaNoticeTimeout)
 			defer cancel()
 			r.tellTheSender(noticeCtx, inst, wm, failures)
