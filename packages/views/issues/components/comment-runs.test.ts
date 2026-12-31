@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
-import { commentRunOutput, buildCommentRunView, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, supplementsBeforeReply, type CommentRun } from "./comment-runs";
+import { commentRunOutput, buildCommentRunView, isActiveCommentRun, isRunFailureNotice, orderThreadWithRuns, orderTimelineWithRuns, supplementsBeforeReply, type CommentRun } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
 const groupCommentRuns = (...args: Parameters<typeof buildCommentRunView>) => buildCommentRunView(...args).runs;
@@ -15,6 +15,14 @@ function comment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEn
 }
 
 describe("groupCommentRuns", () => {
+  it("shows a run waiting for verification under the comment that started it", () => {
+    const held = task("held", { trigger_comment_id: "input", status: "deferred", needs_verification_from: "user" });
+    const scheduled = task("scheduled", { trigger_comment_id: "input", status: "deferred" });
+    expect(isActiveCommentRun(held)).toBe(true);
+    expect(isActiveCommentRun(scheduled)).toBe(false);
+    expect(groupCommentRuns([held], [comment("input")]).get("input")?.map((run) => run.task.id)).toEqual(["held"]);
+  });
+
   it("links earlier agent comments to their transcript under the projected thread", () => {
     const run = task("run", { trigger_comment_id: "input", status: "failed" });
     const output = { actor_type: "agent", source_task_id: run.id } as const;

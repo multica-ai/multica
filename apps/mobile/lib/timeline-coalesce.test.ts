@@ -182,4 +182,24 @@ describe("coalesceTimeline", () => {
     expect(manual.details?.triggered_by_id).toBe("member-1");
     expect(manual.coalesced_count).toBeUndefined();
   });
+
+  it("keeps wakeup_triggered when a checked-in run's only reply is result.comment", () => {
+    const entries = [
+      activity("trig-result", "wakeup_triggered", "2026-09-07T00:00:00Z", {
+        task_id: "t-result",
+        wakeup: { id: "rule-status" },
+      }),
+      activity("chk-result", "wakeup_checkin", "2026-09-07T00:00:05Z", {
+        task_id: "t-result",
+        note: "Checked before finishing",
+        wakeup: { id: "rule-status" },
+      }),
+    ];
+    const tasks = [
+      { id: "t-result", status: "completed" as const, result: { comment: "Answered the wakeup." } },
+    ];
+
+    const result = coalesceTimeline(entries, tasks);
+    expect(result.map((e) => e.id)).toEqual(["trig-result", "chk-result"]);
+  });
 });

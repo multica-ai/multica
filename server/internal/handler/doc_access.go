@@ -116,11 +116,13 @@ func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, vi
 	h.Bus.Publish(e)
 }
 
-// canReclaimDocItem reports whether actorID (with workspace member record) may
-// reclaim a workspace doc or folder into their private space. Mirrors deletion
-// authority: workspace owners/admins, the member who created it, or the current
-// owner of the agent that created it.
-func (h *Handler) canReclaimDocItem(r *http.Request, workspaceID pgtype.UUID, actorID string, member db.Member, creatorType string, creatorID pgtype.UUID) bool {
+// canDeleteOrReclaimDocItem checks a member's authority over a shared doc or
+// folder. Look up the agent's current owner in the caller's transaction so
+// the request never waits for a second connection while holding a lock.
+func canDeleteOrReclaimDocItem(
+	ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID,
+	actorID string, member db.Member, creatorType string, creatorID pgtype.UUID,
+) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
@@ -128,7 +130,7 @@ func (h *Handler) canReclaimDocItem(r *http.Request, workspaceID pgtype.UUID, ac
 	case "member":
 		return uuidToString(creatorID) == actorID
 	case "agent":
-		agent, err := h.Queries.GetAgent(r.Context(), creatorID)
+		agent, err := qtx.GetAgent(ctx, creatorID)
 		return err == nil && agent.WorkspaceID == workspaceID && uuidToString(agent.OwnerID) == actorID
 	default:
 		return false

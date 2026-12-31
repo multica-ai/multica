@@ -1,6 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/data/api";
 
+/** Agents the viewer meets but cannot list. Display only, as on web. */
+export const agentNameListOptions = (wsId: string | null) =>
+  queryOptions({
+    queryKey: ["agent-names", wsId] as const,
+    queryFn: ({ signal }) => api.listAgentNames({ signal }),
+    enabled: !!wsId,
+  });
+
 export const agentListOptions = (wsId: string | null, opts?: { includeArchived?: boolean }) =>
   queryOptions({
     queryKey: opts?.includeArchived

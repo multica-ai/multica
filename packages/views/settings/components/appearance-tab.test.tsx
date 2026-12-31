@@ -565,4 +565,17 @@ describe("AppearanceTab", () => {
     expect(state().density).toBe("default");
     expect(reset).toBeDisabled();
   });
+
+  it("lets font size rows wrap freely instead of capping the slider column to 56%", () => {
+    const { container } = render(<AppearanceTab />, { wrapper: Wrapper });
+    for (const anchor of ["font-size", "content-size"]) {
+      const row = container.querySelector<HTMLElement>(`[data-settings-anchor="${anchor}"]`);
+      expect(row).not.toBeNull();
+      expect(row).toHaveClass("flex-wrap");
+      const controlCol = row!.children[1] as HTMLElement;
+      expect(controlCol).toHaveClass("max-w-full");
+      expect(controlCol).not.toHaveClass("sm:max-w-[56%]");
+      expect(within(controlCol).getByText("14 px · Default")).toBeVisible();
+    }
+  });
 });

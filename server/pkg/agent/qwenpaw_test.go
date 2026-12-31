@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestQwenpawModelSelectionUnsupported(t *testing.T) {
@@ -151,6 +152,61 @@ func TestQwenpawSessionLoad(t *testing.T) {
 	}
 	if result.ResumeRejected {
 		t.Fatal("expected ResumeRejected=false on successful load")
+	}
+}
+
+// QwenPaw may replay the whole conversation while it loads a session. A replay
+// longer than the message queue used to push out the only session ID report,
+// and its text was repeated in the output.
+func TestQwenpawSessionLoadDropsReplayedHistory(t *testing.T) {
+	t.Parallel()
+	bin := writeFakeQwenpawScript(t, `#!/bin/sh
+say() {
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_old","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$1"
+}
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"session/load"'*)
+      i=0
+      while [ $i -lt 400 ]; do say replayed; i=$((i+1)); done
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      say answer
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+  esac
+done
+`)
+	backend, err := New("qwenpaw", Config{ExecutablePath: bin, Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "next question", ExecOptions{
+		Cwd:             t.TempDir(),
+		ResumeSessionID: "ses_old",
+		Timeout:         20 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Read nothing until the run is over, so the queue holds all it accepted.
+	result := <-session.Result
+	var reported []string
+	for msg := range session.Messages {
+		if msg.Type == MessageStatus && msg.SessionID != "" {
+			reported = append(reported, msg.SessionID)
+		}
+	}
+	if len(reported) != 1 || reported[0] != "ses_old" {
+		t.Errorf("reported sessions = %v, want [ses_old]", reported)
+	}
+	if result.Status != "completed" || result.Output != "answer" {
+		t.Errorf("status = %q output = %.60q, want only this turn's answer", result.Status, result.Output)
 	}
 }
 

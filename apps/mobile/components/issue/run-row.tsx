@@ -53,7 +53,7 @@ export function RunRow({ task, issueId }: Props) {
   const content = (
     <>
       <ActorAvatar type="agent" id={task.agent_id} size={28} showPresence />
-      <View className="flex-1 gap-1">
+      <View className="flex-1 min-w-0 gap-1">
         <Text
           className="text-sm text-foreground"
           numberOfLines={2}
@@ -61,9 +61,12 @@ export function RunRow({ task, issueId }: Props) {
           <Text className="font-medium">{getName("agent", task.agent_id)}</Text>
           <Text className="text-muted-foreground"> · {summary}</Text>
         </Text>
-        <View className="flex-row items-center gap-2">
+        <View className="flex-row items-center gap-2 min-w-0">
           <StatusBadge task={task} />
-          <Text className="text-xs text-muted-foreground">
+          <Text
+            className="text-xs text-muted-foreground shrink-0"
+            numberOfLines={1}
+          >
             {timestamp ? timeAgo(timestamp) : ""}
           </Text>
         </View>
@@ -105,13 +108,17 @@ function StatusBadge({ task }: { task: AgentTask }) {
     const reasonLabel = runFailureBadgeLabel(task.failure_reason, t);
     if (reasonLabel) {
       return (
-        <Text className={`text-xs ${cls}`}>
+        <Text className={`text-xs shrink ${cls}`} numberOfLines={1}>
           {label} · {reasonLabel}
         </Text>
       );
     }
   }
-  return <Text className={`text-xs ${cls}`}>{label}</Text>;
+  return (
+    <Text className={`text-xs shrink ${cls}`} numberOfLines={1}>
+      {label}
+    </Text>
+  );
 }
 
 function fallbackSummary(

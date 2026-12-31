@@ -170,15 +170,6 @@ describe("UsageSection — Viewing timezone wiring", () => {
     expect(tz).toBe(VIEWER_TZ);
   });
 
-  it("renders the heatmap in the viewer's tz", () => {
-    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
-
-    // The heatmap is an opt-in toggle inside the "When" card.
-    fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
-
-    expect(screen.getByTestId("heatmap-tz").textContent).toBe(VIEWER_TZ);
-  });
-
   it("renders KPI values with NumberFlow and updates them when the period changes", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
 
@@ -253,11 +244,12 @@ describe("UsageSection — period and grain", () => {
     expect(screen.getByTestId("weekly-tokens-chart")).toBeInTheDocument();
   });
 
-  it("hides the grain toggle while the heatmap is on", () => {
+  it("shows the heatmap in the viewer's timezone without the grain toggle", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
 
     fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
 
+    expect(screen.getByTestId("heatmap-tz").textContent).toBe(VIEWER_TZ);
     expect(dimGroup()).toBeNull();
   });
 });
@@ -404,7 +396,7 @@ describe("UsageSection — KPI row layout", () => {
   });
 });
 
-describe("UsageSection — cost-by-model label truncation", () => {
+describe("UsageSection — breakdowns", () => {
   it("renders model keys as block elements so long provider-qualified ids truncate before the spend bar", () => {
     usageOverride.rows = [
       {

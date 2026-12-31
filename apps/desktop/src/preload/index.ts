@@ -63,6 +63,7 @@ import type {
   LocalRuntimeProbe,
   StorageCleanRequest,
   StorageCleanResult,
+  StorageFetchOptions,
   StorageFetchResult,
   StorageRevealResult,
 } from "../shared/daemon-types";
@@ -637,7 +638,7 @@ const daemonAPI = {
   },
   openLogFile: (): Promise<{ success: boolean; error?: string }> =>
     ipcRenderer.invoke("daemon:open-log-file"),
-  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }): Promise<StorageFetchResult> =>
+  getStorage: (opts?: StorageFetchOptions): Promise<StorageFetchResult> =>
     ipcRenderer.invoke("daemon:get-storage", opts),
   cleanStorage: (req: StorageCleanRequest): Promise<StorageCleanResult> =>
     ipcRenderer.invoke("daemon:clean-storage", req),

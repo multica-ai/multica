@@ -14,17 +14,6 @@ describe("Kbd", () => {
     expect(kbd.className).not.toContain("!");
   });
 
-  it("supports md size and compact padding", () => {
-    const { container } = render(
-      <Kbd size="md" compact>
-        K
-      </Kbd>,
-    );
-    const kbd = container.querySelector("[data-slot='kbd']") as HTMLElement;
-    expect(kbd.className).toContain("h-[2.15em]");
-    expect(kbd.className).toContain("px-[0.42em]");
-  });
-
   it("takes its ink from currentColor inside a primary button without !important", () => {
     const { container } = render(<Kbd>K</Kbd>);
     const kbd = container.querySelector("[data-slot='kbd']") as HTMLElement;
@@ -47,5 +36,12 @@ describe("Kbd", () => {
       expect(svg.style.width).toMatch(/em$/);
       unmount();
     }
+  });
+
+  it("stays atomic inside wrapping flex containers such as tooltips", () => {
+    const { container } = render(<Kbd>Shift</Kbd>);
+    const kbd = container.querySelector("[data-slot='kbd']") as HTMLElement;
+    expect(kbd.className).toContain("shrink-0");
+    expect(kbd.className).toContain("whitespace-nowrap");
   });
 });

@@ -134,6 +134,12 @@ func TestHandleTask_LocalDirectoryWaitCancellation(t *testing.T) {
 			}
 			wait(done, "handleTask cleanup")
 			wait(leaseStopped, "lease cancellation")
+			if tc.serverStatus == "cancelled" {
+				_, recent := d.snapshotTaskSummaries()
+				if len(recent) != 1 || recent[0].TaskID != task.ID || recent[0].Phase != "cancelled" {
+					t.Errorf("want a cancelled recent task, got %+v", recent)
+				}
+			}
 			if got := d.resourceWaitTasks.Load(); got != 0 {
 				t.Errorf("wait count after return=%d", got)
 			}

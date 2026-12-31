@@ -51,6 +51,8 @@ FROM issue WHERE id = sqlc.arg('issue_id');
 SELECT id FROM issue WHERE workspace_id = sqlc.arg('workspace_id') AND id = sqlc.arg('issue_id') FOR KEY SHARE;
 
 -- name: LockIssueBlockerGraph :exec
+-- Serializes changes to blockers, parents and stages in a workspace. Triggers
+-- take the same lock, so take it before any issue row lock.
 SELECT pg_advisory_xact_lock(hashtextextended('issue-blockers:' || sqlc.arg('workspace_id')::uuid::text,0));
 
 -- name: AddIssueBlocker :exec

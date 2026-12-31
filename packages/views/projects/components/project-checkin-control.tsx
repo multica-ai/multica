@@ -12,7 +12,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { projectCheckinOptions } from "@multica/core/projects/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
-import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
@@ -20,7 +19,7 @@ import { PopoverTitle } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
-import { Clock, Moon, RotateCcw, Settings2 } from "@multica/ui/icons";
+import { Clock, Moon, RotateCcw } from "@multica/ui/icons";
 import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/components/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -80,7 +79,8 @@ export function useProjectCheckin(project: Project) {
   const { data: workspaces = [] } = useQuery({ ...workspaceListOptions(), enabled: Boolean(wsSlug) });
   const workspace = wsSlug ? workspaces.find((w) => w.slug === wsSlug) : undefined;
   const workspaceQuiet = parseWorkspaceAutomationSettings(workspace?.settings).quietHours;
-  const update = useUpdateProject();
+  const update = useUpdateProject(project.id);
+  const [savedAt, setSavedAt] = useState(0);
   const sessionId = project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
@@ -89,11 +89,13 @@ export function useProjectCheckin(project: Project) {
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const running = start.isPending || run?.status === "running";
-  const scheduled = Boolean(project.checkin_enabled) && !update.isPending ? run : undefined;
+  // A save moves the next run, so the one read before it no longer holds.
+  const outdated = update.isPending || status.dataUpdatedAt < savedAt;
+  const scheduled = project.checkin_enabled && !outdated ? run : undefined;
   const { hours } = resolveEffectiveQuietHours(project.checkin_quiet_hours, workspaceQuiet);
   const interval = intervalOf(project);
   const dailyZone = interval === DAILY ? project.checkin_daily_time?.timezone : undefined;
-  const disabled = update.isPending || closed || forbidden || !sessionId;
+  const disabled = closed || forbidden || !sessionId;
 
   return {
     sessionId, closed, forbidden, disabled, status, start, run, running, workspaceQuiet,
@@ -109,7 +111,8 @@ export function useProjectCheckin(project: Project) {
       if (disabled) return;
       void update
         .mutateAsync({ id: project.id, ...change })
-        .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
+        .catch(() => toast.error(t(($) => $.wakeup.update_failed)))
+        .finally(() => setSavedAt(Date.now()));
     },
   };
 }
@@ -228,16 +231,62 @@ function DailyTimeControl({ value, nextAt, disabled, onSave }: {
   );
 }
 
-/** The first screen's check-in block: when it runs next, what it last said, and its switch. */
-export function CheckinSummary({ project, checkin, onSettings, onBrief }: {
+/** How often it runs, and at what time when that is once a day. */
+function FrequencyControl({ project, checkin }: { project: Project; checkin: Checkin }) {
+  const { t } = useT("projects");
+  const reduceMotion = useReducedMotion();
+  const { interval, disabled, save } = checkin;
+  return (
+    <>
+      <Tabs
+        value={interval}
+        onValueChange={(value) => {
+          const seconds = Number(value);
+          const pickTime = seconds === DAILY && !project.checkin_daily_time;
+          save({
+            checkin_interval_seconds: seconds,
+            ...(pickTime && { checkin_daily_time: { time: DEFAULT_DAILY_TIME, timezone: browserTimezone() } }),
+          });
+        }}
+      >
+        <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
+          {INTERVALS.map((seconds) => (
+            <TabsTrigger
+              key={seconds}
+              value={seconds}
+              disabled={disabled}
+              data-testid={`project-checkin-interval-${seconds}`}
+              className="min-w-0 whitespace-nowrap px-1 text-caption font-normal data-active:font-medium"
+            >
+              {t(($) => $.wakeup.intervals[seconds])}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <Collapsible open={interval === DAILY}>
+        <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
+          <DailyTimeControl
+            value={project.checkin_daily_time}
+            nextAt={project.checkin_next_at}
+            disabled={disabled}
+            onSave={(daily) => save({ checkin_interval_seconds: DAILY, checkin_daily_time: daily })}
+          />
+        </CollapsibleContent>
+      </Collapsible>
+    </>
+  );
+}
+
+/** The first screen's check-in block: its switch, how often and when it runs next, and what it last said. */
+export function CheckinSummary({ project, checkin, onBrief }: {
   project: Project;
   checkin: Checkin;
-  onSettings: () => void;
   onBrief: (brief: { title: string; content: string }) => void;
 }) {
   const { t } = useT("projects");
   const { t: autopilots } = useT("autopilots");
   const locale = useLocale();
+  const reduceMotion = useReducedMotion();
   const { run, running, status, start, enabled, interval, next, closed, locked, disabled } = checkin;
   const latest = useLatestCheckin(project, checkin);
   const cadence = interval === DAILY
@@ -245,14 +294,15 @@ export function CheckinSummary({ project, checkin, onSettings, onBrief }: {
     : t(($) => $.wakeup.every, { interval: t(($) => $.wakeup.intervals[interval]) });
   const nextRun = next && autopilots(($) => $.automation.popover.next_run, { time: next });
 
-  let schedule: ReactNode = [cadence, nextRun].filter(Boolean).join(" · ");
+  // The frequency has its own control below. Hold the line while a save hides the old time.
+  let schedule: ReactNode = nextRun || "\u00a0";
   if (project.archived_at) schedule = t(($) => $.wakeup.archived);
   else if (closed) schedule = t(($) => $.wakeup.closed);
   else if (checkin.forbidden) schedule = `${cadence} · ${t(($) => $.wakeup.no_permission)}`;
   else if (!enabled) {
     schedule = project.checkin_paused_reason === "idle_paused"
       ? t(($) => $.wakeup.idle)
-      : `${cadence} · ${t(($) => $.wakeup.off)}`;
+      : t(($) => $.wakeup.off);
   } else if (checkin.quiet) {
     schedule = (
       <>
@@ -261,35 +311,31 @@ export function CheckinSummary({ project, checkin, onSettings, onBrief }: {
       </>
     );
   } else if (checkin.overdue) {
-    schedule = <>{cadence} · <span className="text-warning">{t(($) => $.wakeup.overdue)}</span></>;
+    schedule = <span className="text-warning">{t(($) => $.wakeup.overdue)}</span>;
   }
 
   return (
     <section className="p-1.5">
-      <div className={cn("flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors", !locked && "hover:bg-surface-hover")}>
+      <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">
         <div className="min-w-0 flex-1">
           <PopoverTitle className="truncate text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</PopoverTitle>
           <p className="text-pretty text-caption text-muted-foreground tabular-nums">{schedule}</p>
         </div>
-        {!locked && (
-          <IconButton
-            size="icon-xs"
-            data-panel-page={SETTINGS_PAGE}
-            className="shrink-0 text-muted-foreground"
-            label={t(($) => $.wakeup.settings)}
-            onClick={onSettings}
-          >
-            <Settings2 aria-hidden />
-          </IconButton>
-        )}
         <Switch
           checked={enabled}
           disabled={disabled}
           aria-label={t(($) => $.wakeup.automatic)}
           data-testid="project-checkin-popover-switch"
-          onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked, checkin_interval_seconds: interval })}
+          onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked })}
         />
       </div>
+      <Collapsible open={enabled && !locked}>
+        <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
+          <div className="px-2 pt-1 pb-1.5">
+            <FrequencyControl project={project} checkin={checkin} />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
       {!locked && (
         <div className="flex min-h-7 items-center justify-between gap-2 px-2">
           <div role="status" className={cn("min-w-0 text-pretty text-caption tabular-nums", TONES[latest.tone])}>
@@ -338,7 +384,7 @@ export function CheckinBriefPage({ title, content, onBack }: { title: string; co
   );
 }
 
-/** Everything about the schedule. It can be prepared while check-ins are off, without turning them on. */
+/** What is rarely changed. It can be prepared while check-ins are off, without turning them on. */
 export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEditInstructions, onBack }: {
   project: Project;
   checkin: Checkin;
@@ -348,9 +394,8 @@ export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEdi
 }) {
   const { t } = useT("projects");
   const { t: autopilots } = useT("autopilots");
-  const reduceMotion = useReducedMotion();
   const locale = useLocale();
-  const { interval, disabled, next, scheduleZone, overdue, save } = checkin;
+  const { disabled, next, scheduleZone, overdue, save } = checkin;
   const localZone = browserTimezone();
   // Keep the two lines in the layout while saving, but hide the old times until the server replies.
   const nextAt = checkin.enabled && !checkin.run?.overdue ? checkin.run?.next_at : undefined;
@@ -366,42 +411,7 @@ export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEdi
       aside={!compareZones && nextRun}
       onBack={onBack}
     >
-      <section className="p-3">
-        <Tabs
-          value={interval}
-          onValueChange={(value) => {
-            const seconds = Number(value);
-            const pickTime = seconds === DAILY && !project.checkin_daily_time;
-            save({
-              checkin_interval_seconds: seconds,
-              ...(pickTime && { checkin_daily_time: { time: DEFAULT_DAILY_TIME, timezone: browserTimezone() } }),
-            });
-          }}
-        >
-          <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
-            {INTERVALS.map((seconds) => (
-              <TabsTrigger
-                key={seconds}
-                value={seconds}
-                disabled={disabled}
-                data-testid={`project-checkin-interval-${seconds}`}
-                className="min-w-0 whitespace-nowrap px-1 text-caption font-normal data-active:font-medium"
-              >
-                {t(($) => $.wakeup.intervals[seconds])}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <Collapsible open={interval === DAILY}>
-          <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
-            <DailyTimeControl
-              value={project.checkin_daily_time}
-              nextAt={project.checkin_next_at}
-              disabled={disabled}
-              onSave={(daily) => save({ checkin_interval_seconds: DAILY, checkin_daily_time: daily })}
-            />
-          </CollapsibleContent>
-        </Collapsible>
+      <section className="px-3 pb-3">
         <QuietHoursOverrideControl
           compact
           value={project.checkin_quiet_hours ?? null}

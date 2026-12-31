@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Issue, IssueProperty, UpdateIssueRequest } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { BatchActionToolbar } from "./batch-action-toolbar";
@@ -235,6 +235,10 @@ beforeEach(() => {
   toast.dismiss.mockClear();
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("BatchActionToolbar for a guest (MUL-9883)", () => {
   it("offers only Copy links in place of the field pickers and the More menu", () => {
     viewer.guest = true;
@@ -384,6 +388,30 @@ describe("BatchActionToolbar picker wiring", () => {
     const toolbar = screen.getByRole("toolbar");
     expect(toolbar.parentElement).toHaveClass("absolute");
     expect(toolbar.parentElement).not.toHaveClass("fixed");
+  });
+
+  it.each([
+    [600, ["label-picker", "project-picker", "due-date-picker"]],
+    [500, ["label-picker", "project-picker"]],
+    [400, ["label-picker"]],
+    [300, []],
+  ])("in %ipx keeps the fields that fit and lists the rest in More", async (width, onBar) => {
+    // Five controls always stay on the bar and measure 200px together; each optional field measures 100px.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "BUTTON" ? 100 : 200;
+    });
+    selection.selectedIds = new Set(["a"]);
+    renderWithI18n(<BatchActionToolbar issues={[makeIssue({ id: "a" })]} placement="inline" />);
+
+    const fields = { "label-picker": "Labels", "project-picker": "Project", "due-date-picker": "Due date" };
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const menu = await screen.findByRole("menu");
+    for (const [picker, name] of Object.entries(fields)) {
+      const inBar = onBar.includes(picker);
+      expect(screen.queryAllByTestId(picker)).toHaveLength(inBar ? 1 : 0);
+      expect(within(menu).queryAllByRole("menuitem", { name })).toHaveLength(inBar ? 0 : 1);
+    }
   });
 
   it("supports inline placement without floating classes", () => {

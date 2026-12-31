@@ -496,8 +496,11 @@ func MeasureClaudeOrphanSessions(
 ) (count int, bytes int64) {
 	orphans, _ := claudeOrphanCandidates(ctx, claudeConfigDir, workspacesRoot, activeRoots, ttl, grace, now, claudeOrphanSweepMaxPerCycle, "")
 	for _, dir := range orphans {
+		if ctx.Err() != nil {
+			break
+		}
 		count++
-		bytes += physicalReclaimableDirBytes(dir)
+		bytes += physicalReclaimableDirBytesContext(ctx, dir)
 	}
 	return count, bytes
 }

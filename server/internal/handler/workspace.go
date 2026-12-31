@@ -36,6 +36,13 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 var workspaceSlugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var issuePrefixPattern = regexp.MustCompile(`^[A-Z0-9]{1,10}$`)
 
+// Member join sources persisted on member.join_source (MUL-12580).
+const (
+	memberJoinSourceCreator     = "creator"
+	memberJoinSourceEmailInvite = "email_invite"
+	memberJoinSourceShareLink   = "share_link"
+)
+
 // defaultIssuePrefixFromSlug derives a new workspace's default issue prefix
 // from its slug: alphanumerics only, first 4 chars, uppercased.
 // Examples: "acme" → "ACME", "front-end" → "FRON", "team-2" → "TEAM".
@@ -430,6 +437,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: ws.ID,
 		UserID:      parseUUID(userID),
 		Role:        "owner",
+		JoinSource:  pgtype.Text{String: memberJoinSourceCreator, Valid: true},
 	})
 	if err != nil {
 		slog.Warn("add owner failed", append(logger.RequestAttrs(r), "error", err)...)

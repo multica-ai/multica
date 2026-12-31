@@ -1,0 +1,185 @@
+---
+title: 第一個專案教學
+description: 從一句目標開始，和你的 Lead Agent 一起為範例應用加上一個功能，最後親手驗收。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+這篇教學帶你完整走完一個[專案](/projects)。你要為一個範例應用加上 CSV 匯出：確認方案，中途做一個產品決定，最後親自檢查匯出的檔案。拆分、派工和跟進交給你的 Lead Agent。
+
+## 準備工作
+
+- 一台在**團隊 → 執行時**裡顯示**線上**的電腦，並且已登入 AI 程式設計工具。見[守護程序與執行時](/daemon-runtimes)。
+- 一個你能使用的 AI 代理，可在**團隊 → AI 代理**檢視。見[建立 AI 代理](/agents-create)。
+- 電腦上裝有 Git 和 Node.js 18 或更高版本，用來執行範例應用。
+
+## 1. 準備範例應用
+
+Beacon Feedback 是一個小型回饋列表，有 12 筆虛構回饋，可以篩選，但不能匯出。這次練習就是加上匯出。
+
+<Steps>
+<Step>
+
+把範例應用從 Multica 倉庫複製出來，放進一個獨立的倉庫：
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-examples
+git -C multica-examples sparse-checkout set examples/feedback-list
+cp -R multica-examples/examples/feedback-list feedback-list
+cd feedback-list
+git init -b main
+git add .
+git commit -m "Add the sample app"
+```
+
+</Step>
+<Step>
+
+執行 `npm start`，開啟 `http://127.0.0.1:4173`。頁面上有 12 筆回饋和兩個篩選項，沒有匯出按鈕。按 `Ctrl+C` 停止應用。
+
+</Step>
+<Step>
+
+把它推送到一個空的 GitHub 私有倉庫，確保執行時能存取。[連接 GitHub](/github-integration) 後，PR 還會顯示在專案的任務裡。
+
+如果你用 Multica 桌面應用，又不想建立遠端倉庫，可以跳過這一步，稍後直接關聯資料夾。
+
+</Step>
+</Steps>
+
+## 2. 新建專案
+
+<Steps>
+<Step>
+
+開啟**全部專案**，點擊**新建專案**。如果先看到專案功能的簡短介紹，點**新建專案**會開啟同一個對話框。在其他頁面，介紹裡的按鈕是**查看專案**：先點它進入專案列表，再點**新建專案**。
+
+</Step>
+<Step>
+
+標題填**回饋列表 CSV 匯出**，再寫上每次執行都需要知道的背景：
+
+```text
+回饋列表範例應用。
+為回饋列表加上 CSV 匯出，交付一個我能在本機執行的版本。
+不要部署或發布。
+```
+
+</Step>
+<Step>
+
+關聯程式碼：
+
+- **程式碼倉庫**：貼上測試倉庫的 URL。
+- **本地資料夾**（僅桌面應用）：選擇 `feedback-list` 資料夾和**並行執行**，AI 代理會在自己的分支上工作。只有這台電腦上的 AI 代理能使用這個資料夾。
+
+</Step>
+<Step>
+
+在**你的 Lead Agent** 中選擇要和你對話的 AI 代理。Multica 不會預先選好，你的選擇也只影響你自己。**負責人**和**存取權限**保持預設即可，[負責人和 Lead Agent 不是同一回事](/projects#project-lead)。
+
+</Step>
+<Step>
+
+點擊**建立專案**。左側是只有你能看到的**對話**，右側是團隊共享的**任務**和**概覽**。Lead Agent 線上時會先開口；離線時你可以留言，執行時恢復後它會回覆。
+
+</Step>
+</Steps>
+
+## 3. 說清目標，確認方案
+
+說清你要什麼、做到哪裡為止，不需要自己列任務清單：
+
+```text
+為回饋列表加上 CSV 匯出，給我一個能試的版本，先別上線。
+先說說你打算怎麼分工，等我確認後再建任務。
+```
+
+同意之前，確認方案：
+
+- 只做到可以試用的版本，不部署；
+- 每條任務都有一個負責人和明確的交付結果。
+
+然後回覆確認：
+
+```text
+方案可以，建任務開工吧。
+遇到需要我拍板的產品問題再來問我。
+```
+
+新任務會出現在右側，能存取專案的人都看得到。你的對話仍然只有你能看到。
+
+## 4. 決定匯出什麼
+
+先去忙別的，只要讓執行任務的電腦保持線上。側邊欄裡，專案旁的藍點表示有新回覆，紅點表示執行失敗。
+
+剛才的目標留了一個問題沒有說：匯出全部回饋，還是只匯出篩選後的結果？Lead Agent 可能會來問你。如果沒問，也直接告訴它：
+
+```text
+只匯出目前篩選出來的回饋，順序和頁面一致。
+暫時不做全量匯出。
+```
+
+開啟任務，確認要求已經寫進去。
+
+<Callout type="info">
+執行任務的 AI 代理也可能直接在任務裡提問。這類問題會出現在你的[收件箱](/inbox)，能檢視這條任務的人都能看到你的回答。
+</Callout>
+
+## 5. 親自驗收
+
+Lead Agent 告訴你版本可以試了之後，開啟實際的應用檢查，不要只看總結。
+
+<Steps>
+<Step>
+
+取得程式碼，執行 `npm start`：
+
+- **GitHub 倉庫**：在你的副本裡切換到 PR 的分支。
+- **本地資料夾，並行執行**：改動在這個資料夾的 `agent/…` 分支上。從這次執行的**執行詳情**裡複製分支名稱，再切換過去。詳細說明見[執行如何共享這個目錄](/project-resources#執行如何共享這個目錄)中的 **worktree（並行執行）** 頁籤。
+- **本地資料夾，直接修改**：改動已經在資料夾裡。
+
+</Step>
+<Step>
+
+把 **Status** 設為 `Open`，**Category** 設為 `Billing`。頁面應顯示 `Showing 3 of 12 items`，依次是 `FB-101`、`FB-106` 和 `FB-111`。
+
+</Step>
+<Step>
+
+點擊匯出按鈕，用試算表軟體開啟檔案。如果所有內容都擠在一欄，是因為試算表軟體預設使用別的分隔符號。這時可以改用下面的命令讀取，把末尾換成你的檔案路徑：
+
+```bash
+python3 -c 'import csv, sys; [print(row) for row in csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline=""))]' feedback.csv
+```
+
+</Step>
+<Step>
+
+對照頁面檢查檔案：
+
+- 有一行表頭和 3 筆記錄，不是 12 筆，順序和頁面一致。
+- `FB-101` 的標題裡有逗號，仍然在同一個儲存格裡。
+- 換一個篩選條件再匯出，檔案內容也隨之變化。
+
+</Step>
+</Steps>
+
+如果結果不對，在對話裡說明你期望的樣子，Lead Agent 會把任務退回去修改。確認沒問題後，合併 PR 或分支，把任務標為完成。
+
+## 6. 稍後再回來
+
+重新開啟專案時，之前的對話還在，頁面會停在你上次選擇的檢視。**概覽**和**活動**裡是整個團隊都能看到的內容。
+
+如果工作要持續更久，點擊對話頂欄的**巡檢**（時鐘圖示），開啟**定期巡檢**並選擇頻率。Lead Agent 會按這個頻率檢視專案，有事才告訴你。見[專案巡檢](/projects#project-check-ins)。
+
+## 7. 邀請同事一起參與
+
+把專案連結傳給同事。如果是私有專案，先在**存取權限**裡加上對方。同事會看到同樣的概覽、任務和資源，但看不到你的對話、草稿和巡檢。想自己推進工作時，同事需要選擇自己的 Lead Agent。見[哪些私密，哪些共享](/projects#private-chat-and-shared-boundaries)。
+
+## 接下來
+
+- [專案](/projects) — 全部設定、權限和故障排查。
+- [專案資源](/project-resources) — 倉庫、分支和本地資料夾。
+- [工作流](/workflows) — 讓任務按步驟自動交接。

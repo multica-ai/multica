@@ -104,6 +104,27 @@ func TestConnectedApps_GatewayAppliesAccessAllowlist(t *testing.T) {
 	}
 }
 
+// The same goes for a run started before its originator was suspended.
+func TestConnectedApps_GatewayRefusesSuspendedOriginator(t *testing.T) {
+	f := newAppsFixture(t)
+	f.executionAccount(t, "team")
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "gmail", "account_scope": "team", "level": "write"}}); w.Code != http.StatusOK {
+		t.Fatalf("attach: %d %s", w.Code, w.Body.String())
+	}
+	var originator string
+	dbfx.QueryRow(t, `SELECT originator_user_id FROM agent_task_queue WHERE id=$1`, f.taskID).Scan(&originator)
+	if code, response, isErr := f.gateway(t, f.token(t), "apps_run_tool", map[string]any{"tool": "GMAIL_SEND_EMAIL"}); code != http.StatusOK || isErr {
+		t.Fatalf("before the suspension: %d %s", code, response)
+	}
+	testutil.SetAccountState(t, originator, auth.AccountSuspended)
+	if code, response, _ := f.gateway(t, f.token(t), "apps_run_tool", map[string]any{"tool": "GMAIL_SEND_EMAIL"}); code != http.StatusUnauthorized {
+		t.Fatalf("suspended originator: %d %s", code, response)
+	}
+	if n := len(f.sdk.executions()); n != 1 {
+		t.Fatalf("executions = %d, want only the send before the suspension", n)
+	}
+}
+
 func TestConnectedApps_SystemRunRechecksInvocationPermission(t *testing.T) {
 	for _, accountable := range []string{"none", "owner", "departed_member"} {
 		for _, revoke := range []string{"private", "member_only", "no_workspace_grant"} {

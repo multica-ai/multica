@@ -583,6 +583,9 @@ deleted_personal_composio_connections AS (
 deleted_agent_apps AS (
     DELETE FROM agent_app WHERE workspace_id = $1
 ),
+deleted_agent_instruction_changes AS (
+    DELETE FROM agent_instruction_change WHERE workspace_id = $1
+),
 deleted_app_action_rules AS (
     DELETE FROM app_action_rule WHERE workspace_id = $1
 ),

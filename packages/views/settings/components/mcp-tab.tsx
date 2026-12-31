@@ -427,56 +427,61 @@ function ToolSourcesOverview() {
   if (sources.length < 2) return null;
   return (
     <SettingsSection title={t(($) => $.mcp_sources.title)}>
-      <div
-        className={cn(
-          "grid overflow-hidden rounded-xl border border-surface-border bg-surface",
-          sources.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2",
-        )}
-      >
-        {sources.map((source, index) => {
-          const Icon = source.icon;
-          const body = (
-            <>
-              <span className="flex items-center gap-2 text-body font-medium">
-                <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                {source.title}
-                {source.href ? (
-                  <ArrowRight
-                    className="ml-auto size-3.5 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-micro font-medium text-muted-foreground">
-                    {t(($) => $.mcp_sources.current)}
-                  </span>
+      <div className="@container">
+        <div
+          className={cn(
+            "grid overflow-hidden rounded-xl border border-surface-border bg-surface",
+            sources.length === 3 ? "@min-[42rem]:grid-cols-3" : "@min-[30rem]:grid-cols-2",
+          )}
+        >
+          {sources.map((source, index) => {
+            const Icon = source.icon;
+            const body = (
+              <>
+                <span className="flex min-w-0 items-center gap-2 text-body font-medium">
+                  <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{source.title}</span>
+                  {source.href ? (
+                    <ArrowRight
+                      className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-micro font-medium text-muted-foreground">
+                      {t(($) => $.mcp_sources.current)}
+                    </span>
+                  )}
+                </span>
+                <span className="mt-1.5 block text-caption leading-5 text-muted-foreground">
+                  {source.description}
+                </span>
+              </>
+            );
+            const className = cn(
+              "block min-w-0 px-4 py-3",
+              index > 0 &&
+                (sources.length === 3
+                  ? "border-t border-surface-border @min-[42rem]:border-l @min-[42rem]:border-t-0"
+                  : "border-t border-surface-border @min-[30rem]:border-l @min-[30rem]:border-t-0"),
+            );
+            return source.href ? (
+              <AppLink
+                key={source.key}
+                href={source.href}
+                className={cn(
+                  className,
+                  "transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                 )}
-              </span>
-              <span className="mt-1.5 block text-caption leading-5 text-muted-foreground">
-                {source.description}
-              </span>
-            </>
-          );
-          const className = cn(
-            "block px-4 py-3",
-            index > 0 && "border-t border-surface-border sm:border-l sm:border-t-0",
-          );
-          return source.href ? (
-            <AppLink
-              key={source.key}
-              href={source.href}
-              className={cn(
-                className,
-                "transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-              )}
-            >
-              {body}
-            </AppLink>
-          ) : (
-            <div key={source.key} className={cn(className, "bg-muted/30")}>
-              {body}
-            </div>
-          );
-        })}
+              >
+                {body}
+              </AppLink>
+            ) : (
+              <div key={source.key} className={cn(className, "bg-muted/30")}>
+                {body}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </SettingsSection>
   );

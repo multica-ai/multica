@@ -162,7 +162,11 @@ func reportSteerOutcomes(w io.Writer, targets []steerTarget, result map[string]a
 // not start. The comment is saved either way, and --output table prints no
 // body, so without this line an agent's hand-off can stall unnoticed.
 // Steered targets are already reported by reportSteerOutcomes.
-func reportBlockedMentions(w io.Writer, steerTargets []steerTarget, result map[string]any) {
+//
+// An outcome with a source is not a mention: the comment named no one, and the
+// agent it would have started on its own refused the author. It reports whether
+// it printed one, which already says that no agent was triggered.
+func reportBlockedMentions(w io.Writer, steerTargets []steerTarget, result map[string]any) (implicit bool) {
 	steered := make(map[string]bool, len(steerTargets))
 	for _, target := range steerTargets {
 		steered[target.AgentID] = true
@@ -177,6 +181,20 @@ func reportBlockedMentions(w io.Writer, steerTargets []steerTarget, result map[s
 		if targetType == "agent" && steered[targetID] {
 			continue
 		}
-		fmt.Fprintf(w, "Mention not triggered: %s %s was blocked (%s).\n", targetType, targetID, strVal(outcome, "reason_code"))
+		reason := strVal(outcome, "reason_code")
+		switch strVal(outcome, "source") {
+		case "":
+			fmt.Fprintf(w, "Mention not triggered: %s %s was blocked (%s).\n", targetType, targetID, reason)
+			continue
+		case "issue_assignee":
+			fmt.Fprintf(w, "Assignee not triggered: %s %s was blocked (%s).", targetType, targetID, reason)
+		case "thread_parent":
+			fmt.Fprintf(w, "Replied-to agent not triggered: %s %s was blocked (%s).", targetType, targetID, reason)
+		default:
+			fmt.Fprintf(w, "Not triggered: %s %s was blocked (%s).", targetType, targetID, reason)
+		}
+		fmt.Fprintln(w, " Ask its owner for access if you need it to act.")
+		implicit = true
 	}
+	return implicit
 }

@@ -18,6 +18,7 @@
     "project": "プロジェクトの巡回",
     "description": "プロジェクトのタスクを確認し、伝えることがあれば報告します。",
     "settings": "巡回の設定",
+    "more_settings": "巡回の詳細設定",
     "back": "戻る",
     "off": "オフ",
     "archived": "プロジェクトはアーカイブ済みのため、巡回しません。",
@@ -443,5 +444,32 @@
     "compact_context_busy": "現在の返信が完了してから整理してください。",
     "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。",
     "close_panel": "閉じる"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "機能アップデート",
+    "close": "閉じる",
+    "sr_description": "Lead Agent とのチャットとチーム共有タスクを備えた新しい Multica Projects の紹介。",
+    "confirm": "わかりました",
+    "explore_cta": "プロジェクトを見る",
+    "create_cta": "プロジェクトを作成",
+    "later": "あとで",
+    "preview": {
+      "chat_title": "チャット",
+      "user_message": "公式サイトを中国語と英語のバイリンガルにして。",
+      "agent_reply": "3 件のタスクに分解しました。トップページの翻訳は完了し、言語切り替えを追加中です。",
+      "issues_title": "タスク",
+      "issue_1": "トップページ文言の翻訳",
+      "issue_2": "言語切り替えの追加",
+      "issue_3": "二言語レイアウトの確認"
+    },
+    "highlights": {
+      "start_title": "一言からスタート",
+      "start_body": "Lead Agent をプロジェクト責任者に選び、目標を伝えましょう。",
+      "delegate_title": "タスク分解と進捗管理を任せる",
+      "delegate_body": "責任者がエージェントに作業を割り当て、判断が必要なときだけ確認してくれます。",
+      "private_title": "会話はプライベート、進捗は共有",
+      "private_body": "メンバーごとに専任の責任者と個別に話せ、タスクとプロジェクト概要はチームで共有します。"
+    }
   }
 }

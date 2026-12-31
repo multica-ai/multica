@@ -1059,6 +1059,7 @@ func (m *TypingIndicatorManager) armGuard(sessionID pgtype.UUID, seq roundSeq) {
 		return
 	}
 	t := time.AfterFunc(m.guardAfter, func() {
+		defer channel.RecoverPanic(m.log, "wecom: typing bubble rotation", "chat_session_id", util.UUIDToString(sessionID))
 		ctx, cancel := context.WithTimeout(context.Background(), streamCloseTimeout)
 		defer cancel()
 		m.fireGuard(ctx, sessionID, seq)
