@@ -1,4 +1,7 @@
 {
+  "attachment": {
+    "download_failed": "Couldn't open attachment. Check your connection or access permissions."
+  },
   "code": {
     "copied": "Code copied",
     "copy": "Copy code"

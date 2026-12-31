@@ -21,6 +21,24 @@ export interface VCSConnection {
   webhook_url: string;
   webhook_path: string;
   created_at: string;
+  /** Absent on older servers and providers without repository discovery. */
+  repository_browse_configured?: boolean;
+}
+
+export interface VCSRepository {
+  id: number;
+  full_name: string;
+  clone_url: string;
+  description: string | null;
+  private: boolean;
+  archived: boolean;
+}
+
+export interface ListVCSRepositoriesResponse {
+  repositories: VCSRepository[];
+  next_page: number | null;
+  /** Repositories omitted from this page because their clone URL has a different origin. */
+  url_mismatch_count: number;
 }
 
 export interface ListVCSConnectionsResponse {

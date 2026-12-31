@@ -68,6 +68,8 @@ make selfhost
 <Callout type="info">
 `make selfhost` は公開済みのイメージを取得し、checkout 中のコードをビルドしません。ローカルのソースを試すには `make selfhost-build` を使ってください。
 
+既定の Go、npm、Alpine のパッケージ取得元が遅い、またはネットワークでブロックされている場合は、`MULTICA_BUILD_GOPROXY`、`MULTICA_BUILD_NPM_REGISTRY`、`MULTICA_BUILD_ALPINE_MIRROR` を設定できます。初回のビルドでは、`MULTICA_BUILD_GOPROXY=<url> make selfhost-build` のように環境変数で渡してください。これらの設定だけを書いた `.env` は作成しないでください。`make` が必須シークレットの生成をスキップし、起動に失敗します。`.env` に追記するのは、初期化が済んでからにしてください。既定値と、これらの設定の対象外については [SELF_HOSTING.md](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) を参照してください。
+
 公開済みのイメージは最新の **release タグ** を追跡しますが、単なる `git clone` でチェックアウトされるのは `main` で、通常リリースより先行しています。この checkout から何かをビルドする場合（CLI、または `make selfhost-build` によるイメージ）は、先に対応する release タグへ切り替えて、ビルドしたバイナリと稼働中のコンテナのバージョンを揃えてください。
 
 ```bash

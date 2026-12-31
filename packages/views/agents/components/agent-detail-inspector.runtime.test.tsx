@@ -3,11 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type {
   Agent,
   AgentRuntime,
   RuntimeModelListRequest,
 } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { MINIMAL_RUNTIME_BRIEF_FLAG } from "@multica/core/feature-flags";
 import { renderWithI18n } from "../../test/i18n";
 
 const picker = vi.hoisted(() => ({
@@ -188,5 +191,115 @@ describe("AgentDetailInspector runtime access", () => {
     await waitFor(() => {
       expect(mockInitiateListModels).toHaveBeenCalledWith(privateRuntime.id, undefined, undefined);
     });
+  });
+});
+
+describe("AgentDetailInspector minimal runtime brief", () => {
+  const offline = { status: "offline" } as const;
+  const codex = makeRuntime("rt-codex", "codex", offline);
+  const openclaw = makeRuntime("rt-openclaw", "openclaw", offline);
+  const qoder = makeRuntime("rt-qoder", "qoder_cloud", offline);
+
+  function renderBriefInspector(
+    bound: AgentRuntime,
+    runtimeConfig: Record<string, unknown>,
+    canEdit = true,
+  ) {
+    const onUpdate = vi.fn(async () => {});
+    const agent = {
+      id: "agent-1",
+      workspace_id: "workspace-1",
+      name: "Lambda",
+      description: "",
+      runtime_id: bound.id,
+      model: "",
+      max_concurrent_tasks: 6,
+      runtime_config: runtimeConfig,
+    } as Agent;
+    renderWithI18n(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <AgentDetailInspector
+          agent={agent}
+          runtime={bound}
+          runtimes={[bound]}
+          members={[]}
+          currentUserId="user-1"
+          canEdit={canEdit}
+          onUpdate={onUpdate}
+        />
+      </QueryClientProvider>,
+    );
+    return onUpdate;
+  }
+
+  const briefSwitch = () =>
+    screen.getByRole("switch", { name: "Minimal runtime brief" });
+
+  beforeEach(() => {
+    configStore.getState().setFeatureFlags({ [MINIMAL_RUNTIME_BRIEF_FLAG]: true });
+  });
+  afterEach(() => {
+    cleanup();
+    configStore.getState().setFeatureFlags({});
+  });
+
+  it("is hidden unless the deployment turns the flag on", () => {
+    configStore.getState().setFeatureFlags({});
+    renderBriefInspector(codex, { runtime_brief: "minimal" });
+    expect(
+      screen.queryByRole("switch", { name: "Minimal runtime brief" }),
+    ).toBeNull();
+  });
+
+  it("is off until the agent's runtime_config selects it", () => {
+    renderBriefInspector(codex, {});
+    expect(briefSwitch()).toHaveAttribute("aria-checked", "false");
+    cleanup();
+
+    renderBriefInspector(codex, { runtime_brief: "minimal" });
+    expect(briefSwitch()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("turns on by adding the key to the saved runtime_config", async () => {
+    const onUpdate = renderBriefInspector(openclaw, {
+      mode: "gateway",
+      gateway: { host: "gw.internal", token: "***" },
+    });
+
+    await userEvent.setup().click(briefSwitch());
+
+    expect(onUpdate).toHaveBeenCalledWith("agent-1", {
+      runtime_config: {
+        mode: "gateway",
+        gateway: { host: "gw.internal", token: "***" },
+        runtime_brief: "minimal",
+      },
+    });
+  });
+
+  it("turns off by removing the key", async () => {
+    const onUpdate = renderBriefInspector(codex, { runtime_brief: "minimal" });
+
+    await userEvent.setup().click(briefSwitch());
+
+    expect(onUpdate).toHaveBeenCalledWith("agent-1", { runtime_config: {} });
+  });
+
+  it("cannot be changed without edit access", async () => {
+    const onUpdate = renderBriefInspector(codex, {}, false);
+    expect(briefSwitch()).toHaveAttribute("aria-disabled", "true");
+
+    await userEvent.setup().click(briefSwitch());
+
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("is not offered for a Qoder agent, whose runtime_config the server validates", () => {
+    renderBriefInspector(qoder, { qoder_agent_id: "remote-1" });
+    expect(
+      screen.queryByRole("switch", { name: "Minimal runtime brief" }),
+    ).toBeNull();
   });
 });

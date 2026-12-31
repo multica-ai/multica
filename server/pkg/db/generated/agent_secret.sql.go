@@ -21,6 +21,8 @@ SELECT
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NOT NULL)::bigint AS workspace_mcp_sealed,
+    (SELECT COUNT(*) FROM workspace_share_link WHERE code_sealed IS NULL)::bigint AS share_link_code_plaintext,
+    (SELECT COUNT(*) FROM workspace_share_link WHERE code_sealed IS NOT NULL)::bigint AS share_link_code_sealed,
     (SELECT COUNT(*) FROM agent_task_queue
      WHERE status NOT IN ('completed', 'failed', 'cancelled')
        AND runtime_mcp_overlay IS NOT NULL
@@ -28,15 +30,17 @@ SELECT
 `
 
 type CountAgentSecretStorageRow struct {
-	CustomEnvPlaintext    int64 `json:"custom_env_plaintext"`
-	CustomEnvSealed       int64 `json:"custom_env_sealed"`
-	CustomArgsPlaintext   int64 `json:"custom_args_plaintext"`
-	CustomArgsSealed      int64 `json:"custom_args_sealed"`
-	McpConfigPlaintext    int64 `json:"mcp_config_plaintext"`
-	McpConfigSealed       int64 `json:"mcp_config_sealed"`
-	WorkspaceMcpPlaintext int64 `json:"workspace_mcp_plaintext"`
-	WorkspaceMcpSealed    int64 `json:"workspace_mcp_sealed"`
-	TaskOverlayPlaintext  int64 `json:"task_overlay_plaintext"`
+	CustomEnvPlaintext     int64 `json:"custom_env_plaintext"`
+	CustomEnvSealed        int64 `json:"custom_env_sealed"`
+	CustomArgsPlaintext    int64 `json:"custom_args_plaintext"`
+	CustomArgsSealed       int64 `json:"custom_args_sealed"`
+	McpConfigPlaintext     int64 `json:"mcp_config_plaintext"`
+	McpConfigSealed        int64 `json:"mcp_config_sealed"`
+	WorkspaceMcpPlaintext  int64 `json:"workspace_mcp_plaintext"`
+	WorkspaceMcpSealed     int64 `json:"workspace_mcp_sealed"`
+	ShareLinkCodePlaintext int64 `json:"share_link_code_plaintext"`
+	ShareLinkCodeSealed    int64 `json:"share_link_code_sealed"`
+	TaskOverlayPlaintext   int64 `json:"task_overlay_plaintext"`
 }
 
 // Plaintext counts exclude the placeholders a sealed row leaves behind.
@@ -52,6 +56,8 @@ func (q *Queries) CountAgentSecretStorage(ctx context.Context) (CountAgentSecret
 		&i.McpConfigSealed,
 		&i.WorkspaceMcpPlaintext,
 		&i.WorkspaceMcpSealed,
+		&i.ShareLinkCodePlaintext,
+		&i.ShareLinkCodeSealed,
 		&i.TaskOverlayPlaintext,
 	)
 	return i, err
@@ -75,6 +81,10 @@ FROM (
     SELECT (get_byte(config_sealed, 1)::bigint << 24 | get_byte(config_sealed, 2) << 16
             | get_byte(config_sealed, 3) << 8 | get_byte(config_sealed, 4))::bigint
     FROM workspace_mcp_server WHERE length(config_sealed) >= 5
+    UNION ALL
+    SELECT (get_byte(code_sealed, 1)::bigint << 24 | get_byte(code_sealed, 2) << 16
+            | get_byte(code_sealed, 3) << 8 | get_byte(code_sealed, 4))::bigint
+    FROM workspace_share_link WHERE length(code_sealed) >= 5
     UNION ALL
     -- Task overlays are JSON strings "multica-sealed:v1:<unpadded base64>";
     -- the first 8 base64 characters decode to the format byte and key id.
@@ -125,6 +135,8 @@ SELECT EXISTS (
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
 ) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
+) OR EXISTS (
+    SELECT 1 FROM workspace_share_link WHERE code_sealed IS NOT NULL
 ) AS present
 `
 
@@ -187,6 +199,51 @@ func (q *Queries) ListAgentSecretBatch(ctx context.Context, arg ListAgentSecretB
 			&i.CustomEnvSealed,
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listShareLinkCodeBatch = `-- name: ListShareLinkCodeBatch :many
+SELECT id, workspace_id, code, code_sealed
+FROM workspace_share_link
+WHERE id > $1
+ORDER BY id
+LIMIT $2
+`
+
+type ListShareLinkCodeBatchParams struct {
+	AfterID   pgtype.UUID `json:"after_id"`
+	BatchSize int32       `json:"batch_size"`
+}
+
+type ListShareLinkCodeBatchRow struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Code        pgtype.Text `json:"code"`
+	CodeSealed  []byte      `json:"code_sealed"`
+}
+
+func (q *Queries) ListShareLinkCodeBatch(ctx context.Context, arg ListShareLinkCodeBatchParams) ([]ListShareLinkCodeBatchRow, error) {
+	rows, err := q.db.Query(ctx, listShareLinkCodeBatch, arg.AfterID, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListShareLinkCodeBatchRow{}
+	for rows.Next() {
+		var i ListShareLinkCodeBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Code,
+			&i.CodeSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -356,6 +413,25 @@ func (q *Queries) ResealAgentMcpConfig(ctx context.Context, arg ResealAgentMcpCo
 	return result.RowsAffected(), nil
 }
 
+const resealShareLinkCode = `-- name: ResealShareLinkCode :execrows
+UPDATE workspace_share_link SET code_sealed = $1::bytea
+WHERE id = $2 AND code_sealed = $3::bytea
+`
+
+type ResealShareLinkCodeParams struct {
+	Sealed         []byte      `json:"sealed"`
+	ID             pgtype.UUID `json:"id"`
+	ExpectedSealed []byte      `json:"expected_sealed"`
+}
+
+func (q *Queries) ResealShareLinkCode(ctx context.Context, arg ResealShareLinkCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resealShareLinkCode, arg.Sealed, arg.ID, arg.ExpectedSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resealWorkspaceMcpServerConfig = `-- name: ResealWorkspaceMcpServerConfig :execrows
 UPDATE workspace_mcp_server SET config_sealed = $1::bytea
 WHERE id = $2 AND config_sealed = $3::bytea
@@ -432,6 +508,31 @@ func (q *Queries) SealAgentMcpConfig(ctx context.Context, arg SealAgentMcpConfig
 	return result.RowsAffected(), nil
 }
 
+const sealShareLinkCode = `-- name: SealShareLinkCode :execrows
+UPDATE workspace_share_link SET code = NULL, code_sealed = $1::bytea, code_hash = $2::text
+WHERE id = $3 AND code_sealed IS NULL AND code = $4::text
+`
+
+type SealShareLinkCodeParams struct {
+	Sealed   []byte      `json:"sealed"`
+	CodeHash string      `json:"code_hash"`
+	ID       pgtype.UUID `json:"id"`
+	Expected string      `json:"expected"`
+}
+
+func (q *Queries) SealShareLinkCode(ctx context.Context, arg SealShareLinkCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sealShareLinkCode,
+		arg.Sealed,
+		arg.CodeHash,
+		arg.ID,
+		arg.Expected,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sealWorkspaceMcpServerConfig = `-- name: SealWorkspaceMcpServerConfig :execrows
 UPDATE workspace_mcp_server SET config = NULL, config_sealed = $1::bytea
 WHERE id = $2 AND config_sealed IS NULL AND config = $3::jsonb
@@ -502,6 +603,25 @@ type UnsealAgentMcpConfigParams struct {
 
 func (q *Queries) UnsealAgentMcpConfig(ctx context.Context, arg UnsealAgentMcpConfigParams) (int64, error) {
 	result, err := q.db.Exec(ctx, unsealAgentMcpConfig, arg.Plain, arg.ID, arg.ExpectedSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unsealShareLinkCode = `-- name: UnsealShareLinkCode :execrows
+UPDATE workspace_share_link SET code = $1::text, code_sealed = NULL
+WHERE id = $2 AND code_sealed = $3::bytea
+`
+
+type UnsealShareLinkCodeParams struct {
+	Plain          string      `json:"plain"`
+	ID             pgtype.UUID `json:"id"`
+	ExpectedSealed []byte      `json:"expected_sealed"`
+}
+
+func (q *Queries) UnsealShareLinkCode(ctx context.Context, arg UnsealShareLinkCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unsealShareLinkCode, arg.Plain, arg.ID, arg.ExpectedSealed)
 	if err != nil {
 		return 0, err
 	}

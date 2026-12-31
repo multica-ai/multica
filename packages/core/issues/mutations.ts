@@ -150,14 +150,9 @@ function resolveReactionActorId(actorId?: string): string {
 }
 
 function findFreshCachedIssueTasks(qc: QueryClient, issueId: string): AgentTask[] | null {
-  for (const key of [
-    issueKeys.tasks(issueId),
-    [...issueKeys.tasks(issueId), "history"] as const,
-  ]) {
-    const state = qc.getQueryState<AgentTask[]>(key);
-    if (state && !state.isInvalidated && Array.isArray(state.data)) {
-      return state.data;
-    }
+  const state = qc.getQueryState<AgentTask[]>(issueKeys.tasks(issueId));
+  if (state && !state.isInvalidated && Array.isArray(state.data)) {
+    return state.data;
   }
   return null;
 }

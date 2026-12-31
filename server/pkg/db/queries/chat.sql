@@ -172,16 +172,6 @@ WHERE m.chat_session_id = sqlc.arg('chat_session_id')
     )
   );
 
--- name: GetTaskContextTokenUsage :one
--- Aggregates reported input/cache tokens for a single completed task so the
--- idle rollover check can detect high context pressure on token-reporting
--- providers.
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = sqlc.arg('task_id');
-
 -- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
 -- Finds visible assistant updates posted by isolated scheduled Project
 -- check-ins AFTER the last completed non-isolated task on this session. When
@@ -1258,6 +1248,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1291,6 +1282,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1403,6 +1395,7 @@ WITH latest_visible AS (
                   FROM agent_task_queue AS head
                   WHERE head.chat_session_id = claimed_input.chat_session_id
                     AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+                    AND head.context->>'two_factor_hold' IS NULL
                     AND head.regenerate_quick_actions_for IS NULL
                   ORDER BY
                     CASE
@@ -1476,6 +1469,7 @@ WHERE queued_input.chat_session_id = $1
         FROM agent_task_queue AS head
         WHERE head.chat_session_id = queued_input.chat_session_id
           AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+          AND head.context->>'two_factor_hold' IS NULL
           AND head.regenerate_quick_actions_for IS NULL
         ORDER BY
           CASE
@@ -1506,6 +1500,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1599,6 +1594,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1686,6 +1682,7 @@ WHERE message.id = sqlc.arg('id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1743,6 +1740,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1802,6 +1800,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1880,6 +1879,7 @@ UPDATE agent_task_queue AS task
 SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = @chat_session_id
   AND task.status = 'deferred'
+  AND task.context->>'two_factor_hold' IS NULL
   AND task.issue_id IS NULL
   AND task.parent_task_id IS NULL
   AND task.escalation_for_task_id IS NULL
@@ -2079,6 +2079,7 @@ WITH head AS (
     FROM agent_task_queue
     WHERE chat_session_id = $1
       AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND context->>'two_factor_hold' IS NULL
       AND regenerate_quick_actions_for IS NULL
     ORDER BY
         CASE
@@ -2134,6 +2135,8 @@ SELECT
     task.wait_reason,
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
+    (task.context->>'two_factor_hold' IS NOT NULL)::bool AS needs_verification,
+    task.originator_user_id,
     message.id AS message_id,
     message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
@@ -2154,6 +2157,8 @@ WHERE task.chat_session_id = $1
 ORDER BY
     CASE
       WHEN task.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+      -- Waiting for two-step verification: never the session's current turn.
+      WHEN task.context->>'two_factor_hold' IS NOT NULL THEN 3
       WHEN task.status = 'deferred' THEN 1
       ELSE 2
     END,
@@ -2249,6 +2254,8 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  -- A run held for two-step verification waits for a person (MUL-12583).
+  AND atq.context->>'two_factor_hold' IS NULL
   AND cs.is_project_main = FALSE
   AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
@@ -2274,6 +2281,8 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    -- Nor does a run held for two-step verification (MUL-12583).
+    AND atq.context->>'two_factor_hold' IS NULL
     AND cs.is_project_main = FALSE
     AND NOT cs.is_project_channel
     AND cs.workspace_id = sqlc.arg(workspace_id)
@@ -2373,12 +2382,32 @@ WHERE workspace_id = $1
 ORDER BY id
 FOR UPDATE;
 
--- name: LockChatSessionsBySystemRuntimeAgents :many
+-- name: LockRuntimeTeardownChatSessions :exec
+-- Serialize session writers without blocking task inserts that need KEY SHARE
+-- on the session while holding an agent lock. User sessions can also reference
+-- the runtime directly: its deletion detaches those references. The ARRAY
+-- subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+-- against agent here falls back to scanning both tables.
 SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = $1 AND a.kind = 'system'
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
-FOR UPDATE OF cs;
+FOR NO KEY UPDATE OF cs;
+
+-- name: LockLateRuntimeTeardownChatSessions :exec
+-- A session created before we locked its carrier may have been missed by
+-- the first scan. Fail without waiting if a writer now holds that session.
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT;
 
 -- name: DeleteChatDraftRestoresBySystemRuntimeAgents :exec
 -- Hard-deleting a runtime's system agents deletes their sessions, and without

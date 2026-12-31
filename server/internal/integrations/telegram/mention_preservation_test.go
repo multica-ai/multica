@@ -44,3 +44,35 @@ func TestPrivateCommandsStripOnlyRoutingSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupMentionsPreserveUnicodeText(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"shorter lowercase", "İstanbul @EXAMPLE_BOT continue", "İstanbul  continue"},
+		{"shorter lowercase at end", "İ @example_bot", "İ"},
+		{"longer lowercase", "Ⱥ @example_bot continue", "Ⱥ  continue"},
+		{"longer lowercase at end", "Ⱥ @example_bot", "Ⱥ"},
+		{"multiple mentions", "İ @example_bot Ⱥ @EXAMPLE_BOT done", "İ  Ⱥ  done"},
+		{"different username", "İ @example_bot_other then @example_bot done", "İ @example_bot_other then  done"},
+		{"unicode after mention", "@example_bot İstanbul Ⱥ", "İstanbul Ⱥ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, caption := range []bool{false, true} {
+				m := &Message{MessageID: 9, From: &User{ID: 111}, Chat: Chat{ID: -100, Type: "supergroup"}}
+				want := tc.want
+				if caption {
+					m.Caption = tc.input
+					m.Photo = []PhotoSize{{FileID: "fake-photo"}}
+					want = "[Image]\n" + want
+				} else {
+					m.Text = tc.input
+				}
+				msg, ok := inboundFromUpdate(Update{Message: m}, 999, "example_bot")
+				if !ok || !msg.AddressedToBot || msg.Text != want || msg.CommandText != tc.want {
+					t.Errorf("caption=%v: ok=%v addressed=%v text=%q command=%q; want text=%q command=%q", caption, ok, msg.AddressedToBot, msg.Text, msg.CommandText, want, tc.want)
+				}
+			}
+		})
+	}
+}

@@ -68,8 +68,15 @@ describe("usePresenceRealtime", () => {
       expect.arrayContaining([
         ["runtimes", "workspace-1"],
         ["agents", "workspace-1"],
+        ["agent-names", "workspace-1"],
         ["agent-task-snapshot", "workspace-1"],
       ]),
     );
+
+    invalidateQueries.mockClear();
+    handlers.get("agent:status")?.({ status_only: true });
+    expect(invalidatedKeys()).toEqual([["agents", "workspace-1"]]);
+    handlers.get("agent:status")?.({});
+    expect(invalidatedKeys()).toContainEqual(["agent-names", "workspace-1"]);
   });
 });

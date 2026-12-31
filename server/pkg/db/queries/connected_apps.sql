@@ -425,7 +425,10 @@ UPDATE agent_task_queue
 SET handoff_note = CASE
         WHEN handoff_note IS NULL OR handoff_note = '' THEN sqlc.arg('note')::text
         ELSE handoff_note || E'\n\n' || sqlc.arg('note')::text
-    END
+    END,
+    -- A decision that was not made in a verified session takes back the run's
+    -- two-step verification release.
+    context = CASE WHEN sqlc.arg('verified')::bool THEN context ELSE context - 'two_factor_release' END
 WHERE id = $1 AND status = 'queued';
 
 -- name: SetAgentComposioToolkitAllowlist :exec

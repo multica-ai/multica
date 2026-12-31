@@ -40,6 +40,8 @@ export const REASONS = new Set([
   "runtime_access_denied",
   "runtime_access_revoked",
   "project_access_revoked",
+  "verification_expired",
+  "verification_unattributed",
 
   // Agent process side — provider.
   "agent_error.provider_auth_or_access",

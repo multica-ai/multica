@@ -83,6 +83,15 @@ const (
 	// ReasonRuntimeAccessRevoked it only ever marks a cancellation.
 	ReasonProjectAccessRevoked Reason = "project_access_revoked"
 
+	// ReasonVerificationExpired: a run on a machine that asks for two-step
+	// verification waited a day for the person it runs for. It only ever marks
+	// a cancellation.
+	ReasonVerificationExpired Reason = "verification_expired"
+
+	// ReasonVerificationUnattributed: a run reached a machine that asks for
+	// two-step verification, and no person is behind it who could verify.
+	ReasonVerificationUnattributed Reason = "verification_unattributed"
+
 	// ReasonRuntimeReconnectTimeout: a retry waiting for an offline runtime
 	// remained deferred for the full reconnect grace. Non-retryable: the
 	// runtime must return before a user starts another attempt. Written by
@@ -230,9 +239,8 @@ const (
 	// the right sub-reason from the string. IsAgentError returns true
 	// for all of these.
 
-	// ReasonAgentProviderAuthOrAccess: 401 / 403, "Not logged in",
-	// invalid API key, no access to the model. Not retryable; user
-	// must re-auth.
+	// ReasonAgentProviderAuthOrAccess covers rejected authentication or
+	// resource access. Check the model account's credentials and permissions.
 	ReasonAgentProviderAuthOrAccess Reason = "agent_error.provider_auth_or_access"
 
 	// ReasonAgentProviderQuotaLimit: 402, insufficient_balance,
@@ -320,6 +328,8 @@ var allReasons = []Reason{
 	ReasonRuntimeOffline,
 	ReasonRuntimeAccessRevoked,
 	ReasonProjectAccessRevoked,
+	ReasonVerificationExpired,
+	ReasonVerificationUnattributed,
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,

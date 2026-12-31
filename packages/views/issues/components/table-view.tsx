@@ -99,6 +99,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { buildActorNameResolver, useActorName } from "@multica/core/workspace/hooks";
 import {
   agentListOptions,
+  agentNameListOptions,
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
@@ -496,7 +497,7 @@ function SortableColumnHeader({
               <ArrowDown className="size-3 shrink-0" />
             ))}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
+        <DropdownMenuContent align="start" className="w-auto min-w-40">
           {sortField && (
             <>
               <DropdownMenuItem onClick={() => onSort(sortField, "asc")}>
@@ -2421,8 +2422,10 @@ export function TableView({
               queryClient.fetchQuery(memberListOptions(wsId)),
               queryClient.fetchQuery(agentListOptions(wsId)),
               queryClient.fetchQuery(squadListOptions(wsId)),
-            ]).then(([members, agents, squads]) =>
-              buildActorNameResolver({ members, agents, squads }),
+              // Optional names: the export must not fail without them.
+              queryClient.fetchQuery(agentNameListOptions(wsId)).catch(() => null),
+            ]).then(([members, agents, squads, agentNames]) =>
+              buildActorNameResolver({ members, agents: [...agents, ...(agentNames ?? [])], squads }),
             )
           : Promise.resolve(getActorName),
         csvColumns.some((column) => column.key === "pull_requests")
@@ -2538,7 +2541,7 @@ export function TableView({
               </Button>
             }
           />
-          <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuContent align="end" className="w-auto min-w-52">
             <DropdownMenuItem onClick={() => void handleExport("all")}>
               <Download className="size-3.5" />
               {t(($) => $.table.export_all)}

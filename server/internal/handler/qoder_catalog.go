@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -238,11 +240,36 @@ func (h *Handler) storedQoderOverrides(agent db.Agent) (qoderOverrides, error) {
 	}, nil
 }
 
+// agentRunsOnQoder reports whether the agent's runtime is Qoder Cloud. An agent
+// whose runtime does not exist is not on Qoder; a failed lookup is an error, so
+// callers never mistake it for a runtime that accepts overrides. Pass
+// transaction-bound queries when the caller holds a transaction.
+func agentRunsOnQoder(ctx context.Context, q *db.Queries, agent db.Agent) (bool, error) {
+	rt, err := q.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
+		ID:          agent.RuntimeID,
+		WorkspaceID: agent.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return rt.Provider == "qoder_cloud", nil
+}
+
 // rejectQoderOverrides writes a 400 and reports true when the agent runs on
-// Qoder and o would leave it with settings the bridge refuses at run time.
+// Qoder and o would leave it with settings the bridge refuses at run time. It
+// writes a 500 and reports true when the runtime cannot be looked up.
 func (h *Handler) rejectQoderOverrides(w http.ResponseWriter, r *http.Request, agent db.Agent, o qoderOverrides) bool {
-	provider, ok := h.resolveAgentProvider(r, agent.WorkspaceID, agent.RuntimeID)
-	if !ok || provider != "qoder_cloud" {
+	onQoder, err := agentRunsOnQoder(r.Context(), h.Queries, agent)
+	if err != nil {
+		slog.Error("resolve agent runtime failed",
+			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve agent runtime")
+		return true
+	}
+	if !onQoder {
 		return false
 	}
 	if err := o.validate(); err != nil {

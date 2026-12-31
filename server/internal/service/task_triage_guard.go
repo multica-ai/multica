@@ -41,21 +41,30 @@ import (
 //
 // Both belong to sub-issues that are not built yet.
 
-// RunOrigin tells the queue door where a run came from, which is the whole of
-// what Triage decides on.
+// RunOrigin tells the queue door where a run came from, which decides how
+// Triage and unfinished blockers treat it.
 //
 // OriginDerived is the zero value on purpose: a caller that says nothing gets
-// the strict answer, so a new enqueue path cannot leak into Triage by omission.
+// the strict answer, so a new enqueue path cannot leak past Triage or blockers
+// by omission.
 type RunOrigin int
 
 const (
-	// OriginDerived: the executor was worked out from the issue — its assignee,
-	// its squad's leader, the parent of a finished sub-issue, a retry of an
-	// earlier run. Refused in Triage.
+	// OriginDerived: the executor was worked out from the issue — its assignee
+	// on assign or status change, its squad's leader, the parent of a finished
+	// sub-issue, a retry of any of those. Refused in Triage and while the issue
+	// has unfinished blockers.
 	OriginDerived RunOrigin = iota
-	// OriginNamed: a person wrote this agent's name — an @mention, or a reply
-	// to something it said. Allowed in Triage.
+	// OriginNamed: a person or agent named this agent — an @mention, a reply
+	// to something it said, or a conversation continuation. Allowed in Triage
+	// and while the issue has unfinished blockers.
 	OriginNamed
+	// OriginCommentAssignee: a comment routed to the issue's assignee or
+	// assigned squad leader without an explicit mention. Refused in Triage
+	// (where the assignee is only a proposal), but allowed while the issue has
+	// unfinished blockers because blockers hold assignment-driven starts rather
+	// than comments.
+	OriginCommentAssignee
 )
 
 // ErrIssueHasBlockers refuses derived runs until all prerequisites end.
@@ -98,11 +107,23 @@ func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UU
 	if admission.TriageState.Valid {
 		return ErrIssueInTriage
 	}
-	if admission.Blocked {
+	if admission.Blocked && origin != OriginCommentAssignee {
 		return ErrIssueHasBlockers
 	}
 
 	return nil
+}
+
+// guardAutoRetry is the queue door for an automatic retry of parent. Blockers
+// hold assignment-driven starts rather than comments, so a run that answers a
+// comment is retried past them just as it was admitted past them. Triage
+// refuses every automatic retry, including one of a named run.
+func guardAutoRetry(ctx context.Context, q *db.Queries, parent db.AgentTaskQueue) error {
+	origin := OriginDerived
+	if parent.TriggerCommentID.Valid {
+		origin = OriginCommentAssignee
+	}
+	return guardIssueNotInTriage(ctx, q, parent.IssueID, origin)
 }
 
 // TriageContextType marks a task as a Triage run in its context JSONB

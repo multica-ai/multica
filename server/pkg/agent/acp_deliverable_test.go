@@ -173,6 +173,7 @@ var acpDeliverableCases = []acpDeliverableCase{
 	{backend: "grok", binary: "grok", notification: "session/update"},
 	{backend: "mcode", binary: "mcode", notification: "session/update"},
 	{backend: "devin", binary: "devin", notification: "session/update"},
+	{backend: "qwenpaw", binary: "qwenpaw", notification: "session/update"},
 	{backend: "kiro", binary: "kiro-cli", notification: "session/notification", camelUpdates: true},
 	{backend: "qoder", binary: "qodercli", notification: "session/notification", camelUpdates: true},
 	{backend: "qoderclicn", binary: "qoderclicn", notification: "session/notification", camelUpdates: true},

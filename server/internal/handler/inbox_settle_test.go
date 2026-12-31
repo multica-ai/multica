@@ -65,8 +65,10 @@ func TestAgentTriggerSettlesKeptInbox(t *testing.T) {
 	others := seed(otherID, "mentioned")
 
 	comment(map[string]any{"content": "/note only a note"})
-	if is, _, _ := settled(mention); is {
-		t.Fatal("a comment that starts no agent settled the mention")
+	for _, id := range []string{mention, question} {
+		if is, _, _ := settled(id); is {
+			t.Fatal("a comment that starts no agent settled a notification")
+		}
 	}
 
 	refreshes.Store(0)
@@ -74,8 +76,8 @@ func TestAgentTriggerSettlesKeptInbox(t *testing.T) {
 	if is, read, archived := settled(mention); !is || read || archived {
 		t.Fatalf("mention settled=%v read=%v archived=%v, want settled, still unread and in the inbox", is, read, archived)
 	}
-	if is, _, _ := settled(question); is {
-		t.Fatal("an open question was settled without an answer")
+	if is, read, archived := settled(question); !is || read || archived {
+		t.Fatalf("question settled=%v read=%v archived=%v, want set aside, still unread and open", is, read, archived)
 	}
 	if is, _, _ := settled(others); is {
 		t.Fatal("another member's mention was settled")
@@ -92,7 +94,7 @@ func TestAgentTriggerSettlesKeptInbox(t *testing.T) {
 	for _, item := range listed {
 		got[item.ID] = item.SettledAt != nil
 	}
-	for id, want := range map[string]bool{mention: true, question: false, later: false} {
+	for id, want := range map[string]bool{mention: true, question: true, later: false} {
 		if is, ok := got[id]; !ok || is != want {
 			t.Fatalf("row %s listed=%v settled=%v, want settled=%v", id, ok, is, want)
 		}
@@ -104,6 +106,104 @@ func TestAgentTriggerSettlesKeptInbox(t *testing.T) {
 	var after bool
 	if err := testPool.QueryRow(t.Context(), `SELECT settled_at > snoozed_until FROM inbox_item WHERE id = $1`, mention).Scan(&after); err != nil || !after {
 		t.Fatalf("reply after the snooze settled=%v err=%v, want settled again", after, err)
+	}
+}
+
+// Commenting to put an agent to work sets the member's open questions aside,
+// whether or not that archives the rest: they leave Needs me and can still be
+// answered. Nothing else that starts an agent says anything about them.
+func TestOnlyAnAgentCommentSetsOpenQuestionsAside(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	otherID := dbfx.User(t, "Aside Other", "aside-other@multica.test")
+	dbfx.Member(t, testWorkspaceID, otherID, "member")
+	setPref := func(t *testing.T, pref string) {
+		dbfx.Exec(t, `
+			INSERT INTO notification_preference (workspace_id, user_id, preferences)
+			VALUES ($1, $2, jsonb_build_object('auto_archive_on_agent_trigger', $3::text))
+			ON CONFLICT (workspace_id, user_id) DO UPDATE SET preferences = EXCLUDED.preferences
+		`, testWorkspaceID, testUserID, pref)
+		dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, testUserID)
+	}
+	comment := func(t *testing.T, f supplementFixture, userID, content string) {
+		body := map[string]any{"content": content + " [@Agent](mention://agent/" + f.agentID + ")"}
+		testutil.Call(t, testHandler.CreateComment,
+			withURLParam(newRequestAsUser(userID, http.MethodPost, "/api/issues/"+f.issueID+"/comments", body), "id", f.issueID)).Want(http.StatusCreated)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		act   func(t *testing.T, f supplementFixture, otherQuestion string)
+		aside bool
+	}{
+		{"a comment", func(t *testing.T, f supplementFixture, _ string) { comment(t, f, testUserID, "please look into it") }, true},
+		{"a message to the running turn", func(t *testing.T, f supplementFixture, _ string) {
+			supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-444444444444", "check this too").Want(http.StatusCreated)
+		}, true},
+		{"a note", func(t *testing.T, f supplementFixture, _ string) { comment(t, f, testUserID, "/note for later") }, false},
+		{"another member's comment", func(t *testing.T, f supplementFixture, _ string) { comment(t, f, otherID, "please look into it") }, false},
+		{"answering another question", func(t *testing.T, _ supplementFixture, otherQuestion string) {
+			answerQuestion(t, otherQuestion, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated)
+		}, false},
+		{"assigning the agent", func(t *testing.T, f supplementFixture, _ string) {
+			updateIssueForOutcome(t, f.issueID, map[string]any{"status": "todo", "assignee_type": "agent", "assignee_id": f.agentID})
+		}, false},
+		{"a rerun", func(t *testing.T, f supplementFixture, _ string) {
+			dbfx.Exec(t, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, f.issueID, f.agentID)
+			testutil.Call(t, testHandler.RerunIssue,
+				withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/rerun", map[string]any{}), "id", f.issueID)).Want(http.StatusAccepted)
+		}, false},
+	} {
+		for _, pref := range []string{"muted", "all"} {
+			t.Run(tc.name+", auto-archive "+pref, func(t *testing.T) {
+				setPref(t, pref)
+				f := newSupplementFixture(t, "claude", "running", true)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+				dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+				seed := func(notifType, commentID string) string {
+					id := uuidToString(dbid.NewV7())
+					dbfx.Exec(t, `
+						INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, details)
+						VALUES ($1, $2, 'member', $3, $4, 'action_required', $5, 'aside test', jsonb_build_object('comment_id', $6::text))
+					`, id, testWorkspaceID, testUserID, notifType, f.issueID, commentID)
+					return id
+				}
+				state := func(id string) (settled, read, archived bool) {
+					if err := testPool.QueryRow(t.Context(),
+						`SELECT settled_at IS NOT NULL, read, archived FROM inbox_item WHERE id = $1`, id).Scan(&settled, &read, &archived); err != nil {
+						t.Fatalf("read inbox row: %v", err)
+					}
+					return settled, read, archived
+				}
+				question := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+				other := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+				open := seed("agent_question", question.ID)
+				seed("agent_question", other.ID)
+				mention := seed("mentioned", f.triggerID)
+
+				tc.act(t, f, other.ID)
+				if settled, read, archived := state(open); settled != tc.aside || read || archived {
+					t.Fatalf("question settled=%v read=%v archived=%v, want settled=%v, unread and open", settled, read, archived, tc.aside)
+				}
+				if !tc.aside {
+					return
+				}
+				// The same comment clears the mention the way the preference says.
+				if settled, _, archived := state(mention); archived != (pref == "all") || settled != (pref == "muted") {
+					t.Fatalf("mention settled=%v archived=%v with auto-archive %s", settled, archived, pref)
+				}
+				later := seed("agent_question", question.ID)
+				if settled, _, _ := state(later); settled {
+					t.Fatal("a question that arrived afterwards is set aside")
+				}
+				// Set aside is not closed.
+				answerQuestion(t, question.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"all"}}}).Want(http.StatusCreated)
+				if _, _, archived := state(open); !archived {
+					t.Fatal("answering a question set aside did not retire its notification")
+				}
+			})
+		}
 	}
 }
 

@@ -594,6 +594,13 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
         expect.objectContaining({ status: "uploading", filename: "second.png" }),
       );
       expect(addUpload).not.toHaveBeenCalledWith("session-b", expect.anything());
+      // Upload request metadata must also target the pinned source session A,
+      // never the newly selected session B.
+      expect(mockApiUploadFile).toHaveBeenCalledWith(
+        expect.any(File),
+        expect.objectContaining({ chatSessionId: "session-a" }),
+        expect.any(AbortSignal),
+      );
     });
 
     it("refuses to send while the composer still holds the source draft's document", () => {
@@ -624,6 +631,30 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
       });
 
       expect(onSend).not.toHaveBeenCalled();
+    });
+
+    it("reports the draft it holds, which lags the chat switched to until the upload settles", () => {
+      // The surface holds a switch's focus request until the editor holds the
+      // target chat's draft; focusing earlier would file what the user types
+      // under the chat they just left.
+      store().activeSessionId = "session-a";
+      const onDraftLoaded = vi.fn();
+      const { rerender, unmount } = render(element({ onDraftLoaded }));
+      expect(onDraftLoaded).toHaveBeenLastCalledWith("session-a");
+
+      beginUpload("uploading ![](blob:local-preview)");
+      store().activeSessionId = "session-b";
+      rerender(element({ onDraftLoaded }));
+      expect(onDraftLoaded).toHaveBeenLastCalledWith("session-a");
+
+      finishUpload("uploaded ![](/api/attachments/att-1/download)");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(onDraftLoaded).toHaveBeenLastCalledWith("session-b");
+
+      unmount();
+      expect(onDraftLoaded).toHaveBeenLastCalledWith(null);
     });
 
     it("loads the target draft once the upload guard clears", () => {

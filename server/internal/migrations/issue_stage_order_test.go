@@ -35,10 +35,10 @@ func TestStageOrderUpDownUp(t *testing.T) {
 		CREATE TABLE issue (id uuid PRIMARY KEY, parent_issue_id uuid, stage integer, position integer);
 		INSERT INTO issue VALUES (gen_random_uuid(), gen_random_uuid(), 1, 42);
 	`)
-	const up = "1066_issue_stage_order.up.sql"
+	const up = "1089_issue_stage_order.up.sql"
 	applyMigrationFile(t, ctx, tx, up)
 	exec("INSERT INTO issue_stage_order SELECT id, 2 FROM issue")
-	applyMigrationFile(t, ctx, tx, "1066_issue_stage_order.down.sql")
+	applyMigrationFile(t, ctx, tx, "1089_issue_stage_order.down.sql")
 	var intact bool
 	if err := tx.QueryRow(ctx, `
 		SELECT to_regclass('issue_stage_order') IS NULL

@@ -73,6 +73,7 @@ export class TestApiClient {
   private email: string | null = null;
   private createdIssueIds: string[] = [];
   private createdProjectIds: string[] = [];
+  private createdAgentIds: string[] = [];
   private createdDocIds: string[] = [];
   private createdDocFolderIds: string[] = [];
   private seededIssueIds: string[] = [];
@@ -85,6 +86,7 @@ export class TestApiClient {
       // Keep each E2E login isolated so previous test runs do not trip the
       // per-email send-code rate limit or email lockout.
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_send WHERE email = $1", [email]);
       await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       // Step 1: Send verification code
@@ -142,6 +144,7 @@ export class TestApiClient {
       }
 
       await client.query("DELETE FROM verification_code WHERE email = $1", [email]);
+      await client.query("DELETE FROM verification_code_send WHERE email = $1", [email]);
       await client.query("DELETE FROM verification_code_lockout WHERE email = $1", [email]);
 
       return data;
@@ -270,6 +273,13 @@ export class TestApiClient {
     const property = await res.json();
     this.createdPropertyIds.push(property.id);
     return property as { id: string; name: string; config: { options?: { id: string; name: string; color: string }[] } };
+  }
+
+  async archiveProject(id: string) {
+    const res = await this.authedFetch(`/api/projects/${id}/archive`, { method: "POST" });
+    if (!res.ok) {
+      throw new Error(`archive project failed: ${res.status} ${await res.text()}`);
+    }
   }
 
   async updateProject(id: string, updates: Record<string, unknown>) {
@@ -451,6 +461,22 @@ export class TestApiClient {
     }
   }
 
+  /** Create an agent on a seeded runtime. Nothing picks up its tasks. */
+  async createAgent(name: string): Promise<{ id: string; name: string }> {
+    const res = await this.authedFetch("/api/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        runtime_id: await this.seedRuntime(`${name} runtime`),
+        visibility: "workspace",
+      }),
+    });
+    if (!res.ok) throw new Error(`createAgent failed: ${res.status} ${await res.text()}`);
+    const agent = (await res.json()) as { id: string; name: string };
+    this.createdAgentIds.push(agent.id);
+    return agent;
+  }
+
   /** Adds an existing user to this client's workspace and returns the member id. */
   async addMemberByEmail(email: string, role: "admin" | "member" = "member"): Promise<string> {
     if (!this.workspaceId) throw new Error("Cannot add a member before a workspace is selected");
@@ -568,6 +594,10 @@ export class TestApiClient {
       }
     }
     this.createdProjectIds = [];
+    for (const id of this.createdAgentIds) {
+      await this.authedFetch(`/api/agents/${id}/archive`, { method: "POST" });
+    }
+    this.createdAgentIds = [];
     // Definitions cannot be deleted, only archived; archiving takes them out
     // of every picker so later tests see the catalog they expect.
     for (const id of this.createdPropertyIds) {

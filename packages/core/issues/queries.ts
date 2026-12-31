@@ -26,13 +26,11 @@ import type { SidebarIssuesRequest } from "./sidebar-list";
 import { ALL_STATUSES } from "./config";
 import { issueColumnCategory } from "./status-category";
 
-export function issueTasksOptions(issueId: string, includeDescendants = false, view: "timeline" | "history" = "timeline") {
+export function issueTasksOptions(issueId: string, includeDescendants = false) {
   const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
   return queryOptions({
-    queryKey: view === "history" ? [...key, "history"] : key,
-    queryFn: () => view === "timeline"
-      ? api.listTasksByIssue(issueId, includeDescendants, { view })
-      : api.listTasksByIssue(issueId, includeDescendants),
+    queryKey: key,
+    queryFn: () => api.listTasksByIssue(issueId, includeDescendants, { view: "timeline" }),
     enabled: !!issueId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
