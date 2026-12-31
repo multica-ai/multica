@@ -343,6 +343,7 @@ export function ChatInput({
   const submitModeOverrideRef = useRef<RunningAgentReply | null>(null);
   const editorRef = useRef<ContentEditorRef>(null);
   const editorAreaRef = useRef<HTMLDivElement>(null);
+
   const composerRef = useRef<HTMLDivElement>(null);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const selectedAgentId = useChatStore((s) => s.selectedAgentId);
@@ -1485,12 +1486,17 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        {/* The padding sits on the editable surface (ContentEditor's
+            className lands on ProseMirror), so a press in the padding is a
+            press on the editor and focuses it natively instead of landing on
+            the scroll container outside the editor. */}
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.
             key={editorKey}
             ref={editorRef}
+            className="px-3 py-3"
             value={inputDraft}
             placeholder={placeholder}
             onUpdate={(md) => {
