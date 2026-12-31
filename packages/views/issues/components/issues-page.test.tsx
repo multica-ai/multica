@@ -264,6 +264,8 @@ const mockListSquads = vi.hoisted(() =>
 vi.mock("@multica/core/api", () => ({
   api: {
     getBaseUrl: () => "http://127.0.0.1:8080",
+    listInbox: async () => [],
+    getAgentTaskSnapshot: async () => [],
     listIssues: (...args: any[]) => mockListIssues(...args),
     listIssueTableGroups: (request: any) => mockListIssueTableGroups(request),
     listIssueTableRows: (request: any) => mockListIssueTableRows(request),
@@ -275,6 +277,8 @@ vi.mock("@multica/core/api", () => ({
     listSquads: (...args: any[]) => mockListSquads(...args),
   },
   getApi: () => ({
+    listInbox: async () => [],
+    getAgentTaskSnapshot: async () => [],
     listIssues: (...args: any[]) => mockListIssues(...args),
     listIssueTableGroups: (request: any) => mockListIssueTableGroups(request),
     listIssueTableRows: (request: any) => mockListIssueTableRows(request),
