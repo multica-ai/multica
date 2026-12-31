@@ -724,8 +724,8 @@ func TestClaudeOrphanSessionsRetainFolderModifiedAfterScan(t *testing.T) {
 
 func TestClaudeOrphanSessionsRetainOversizedOrDeepCwd(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		buildCwd  func(projectCwd string) string
+		name     string
+		buildCwd func(projectCwd string) string
 	}{
 		{
 			name: "64KiB_cwd",
@@ -784,5 +784,131 @@ func TestClaudeOrphanSessionsRetainOversizedOrDeepCwd(t *testing.T) {
 				t.Fatalf("transcript dir with oversized/deep cwd should be retained: %v", err)
 			}
 		})
+	}
+}
+
+func TestClaudeOrphanSessionsRetainParentDirSegmentCwd(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspaces")
+	config := filepath.Join(base, "claude")
+	outside := filepath.Join(base, "outside", "repo")
+	if err := os.MkdirAll(filepath.Join(root, "ws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "ws", "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	normalCwd := filepath.Join(root, "ws", "gone", "workdir")
+	// Build the raw cwd without filepath.Clean so the ".." segment stays intact
+	// after the symlink component.
+	traversalCwd := filepath.Join(root, "ws", "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "gone" + string(filepath.Separator) + "workdir"
+	dir := filepath.Join(config, "projects", encodeTranscriptCwd(normalCwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "session.jsonl")
+	content := append(
+		transcriptOwnershipLine(t, normalCwd),
+		transcriptOwnershipLine(t, traversalCwd)...,
+	)
+	if err := os.WriteFile(file, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	aged := now.Add(-20 * 24 * time.Hour)
+	for _, p := range []string{file, dir} {
+		if err := os.Chtimes(p, aged, aged); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+	if count != 0 {
+		t.Fatalf("preview count = %d, want 0 when transcript mixes normal and .. cwd", count)
+	}
+	removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+	if removed != 0 {
+		t.Fatalf("removed = %d, want 0 when transcript mixes normal and .. cwd", removed)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("transcript dir with .. cwd segment should be retained: %v", err)
+	}
+}
+
+func TestClaudeOrphanSessionsAliasWalkRejectsTaskSelfLink(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "a", "b")
+	alias := filepath.Join(base, "a-b")
+	config := filepath.Join(base, "claude")
+	if err := os.MkdirAll(filepath.Join(root, "ws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Task entry links back to the root itself.
+	if err := os.Symlink(root, filepath.Join(root, "ws", "task")); err != nil {
+		t.Fatal(err)
+	}
+	if encodeTranscriptCwd(alias) != encodeTranscriptCwd(root) {
+		t.Fatal("fixture alias must share encoded root path")
+	}
+
+	now := time.Now()
+	aged := now.Add(-20 * 24 * time.Hour)
+	writeAgedTranscript := func(projectCwd, recordCwd string) string {
+		dir := filepath.Join(config, "projects", encodeTranscriptCwd(projectCwd))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "session.jsonl")
+		if err := os.WriteFile(file, transcriptOwnershipLine(t, recordCwd), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{file, dir} {
+			if err := os.Chtimes(p, aged, aged); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	selfLinkProject := filepath.Join(alias, "ws", "task", "workdir")
+	selfLinkCwd := filepath.Join(selfLinkProject, "repo")
+	selfLinkDir := writeAgedTranscript(selfLinkProject, selfLinkCwd)
+
+	count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+	if count != 0 {
+		t.Fatalf("preview count = %d, want 0 when alias path traverses task symlink to root", count)
+	}
+	removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+	if removed != 0 {
+		t.Fatalf("removed = %d, want 0 when alias path traverses task symlink to root", removed)
+	}
+	if _, err := os.Stat(selfLinkDir); err != nil {
+		t.Fatalf("transcript dir for task symlink back to root should be retained: %v", err)
+	}
+
+	// A genuinely gone task referenced via the same encoded-matching root alias
+	// must still be reclaimed while keeping the self-linked task folder intact.
+	goneCwd := filepath.Join(alias, "ws", "gone", "workdir")
+	goneDir := writeAgedTranscript(goneCwd, goneCwd)
+	count, _ = MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+	if count != 1 {
+		t.Fatalf("preview count for gone task via encoded-matching alias = %d, want 1", count)
+	}
+	removed, _ = PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+	if removed != 1 {
+		t.Fatalf("removed for gone task via encoded-matching alias = %d, want 1", removed)
+	}
+	if _, err := os.Stat(goneDir); !os.IsNotExist(err) {
+		t.Fatalf("gone task transcript dir via encoded-matching alias should be removed: %v", err)
+	}
+	if _, err := os.Stat(selfLinkDir); err != nil {
+		t.Fatalf("self-linked task transcript dir should still be retained: %v", err)
 	}
 }

@@ -53,8 +53,9 @@ var (
 	claudeOwnershipMaxDirsPerSweep  = 1000
 	claudeOwnershipSweepTimeout     = 10 * time.Second
 
-	// Test hook invoked right before re-verifying a candidate directory's
-	// snapshot prior to os.RemoveAll. Always nil in production.
+	// Test hook invoked right after measuring size and right before re-verifying
+	// a candidate directory's snapshot prior to os.RemoveAll. Always nil in
+	// production.
 	beforePruneClaudeOrphanDir func(dir string)
 )
 
@@ -459,6 +460,9 @@ func verifyClaudeTranscriptCwdOwnedOrphan(
 	if !filepath.IsAbs(rawCwd) {
 		return errors.New("transcript cwd does not match project directory")
 	}
+	if claudeHasParentDirSegment(rawCwd) {
+		return errors.New("transcript cwd contains parent directory segment")
+	}
 	cleanCwd := filepath.Clean(rawCwd)
 	if claudePathDepth(cleanCwd) > claudeOwnershipMaxCwdDepth {
 		return errors.New("transcript cwd exceeds depth limit")
@@ -515,20 +519,51 @@ func claudeUnresolvedRelToRoot(rawRoot, resolvedRoot, cleanPath string) (string,
 		rel, err := filepath.Rel(rawRoot, cleanPath)
 		return rel, err == nil
 	}
-	// Handle an alternate alias of workspacesRoot (e.g. /var vs /private/var)
-	// by walking ancestors up from cleanPath and matching only an ancestor that
-	// resolves to resolvedRoot itself.
+	// Handle an alternate alias of workspacesRoot whose encoded path matches
+	// the encoded root (e.g. /a-b -> /a/b). Walk all ancestors so an alias
+	// beneath the root (such as a task symlink pointing back to the root)
+	// cannot hijack the match; retain if more than one ancestor could be the
+	// root or if the matched ancestor's encoded path does not match the root.
+	encodedRoots := map[string]struct{}{
+		encodeTranscriptCwd(resolvedRoot): {},
+	}
+	if rawRoot != "" {
+		encodedRoots[encodeTranscriptCwd(rawRoot)] = struct{}{}
+	}
+	var matchedAncestor string
+	resolvedMatches := 0
 	for p := filepath.Dir(cleanPath); ; {
 		if r, err := util.ResolveSymlinks(p); err == nil && filepath.Clean(r) == resolvedRoot {
-			rel, err := filepath.Rel(p, cleanPath)
-			return rel, err == nil
+			resolvedMatches++
+			if resolvedMatches > 1 {
+				return "", false
+			}
+			if _, ok := encodedRoots[encodeTranscriptCwd(p)]; ok {
+				matchedAncestor = p
+			}
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return "", false
+			break
 		}
 		p = parent
 	}
+	if matchedAncestor == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(matchedAncestor, cleanPath)
+	return rel, err == nil
+}
+
+func claudeHasParentDirSegment(rawPath string) bool {
+	for _, seg := range strings.FieldsFunc(rawPath, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func claudePathDepth(cleanPath string) int {
@@ -689,6 +724,10 @@ func PruneClaudeOrphanSessions(
 		if ctx.Err() != nil {
 			break
 		}
+		size := physicalReclaimableDirBytesContext(ctx, candidate.dir)
+		if ctx.Err() != nil {
+			break
+		}
 		if beforePruneClaudeOrphanDir != nil {
 			beforePruneClaudeOrphanDir(candidate.dir)
 		}
@@ -698,7 +737,6 @@ func PruneClaudeOrphanSessions(
 			}
 			continue
 		}
-		size := physicalReclaimableDirBytes(candidate.dir)
 		if err := os.RemoveAll(candidate.dir); err != nil {
 			if logger != nil {
 				logger.Warn("gc: remove orphan claude session dir failed", "dir", candidate.dir, "error", err)
