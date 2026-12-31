@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 O Multica lê variáveis de ambiente na inicialização do processo. Depois de alterar alguma, reinicie o processo afetado da API, do frontend web ou do daemon. O comando `docker compose restart` do Docker Compose não relê `.env`; recrie os contêineres com `up -d` para que as alterações tenham efeito.
 
+Com o Docker Compose, uma variável do `.env` só chega a um contêiner se o `docker-compose.selfhost.yml` a listar em `environment` no serviço correspondente. Algumas variáveis desta página, como `RATE_LIMIT_AUTH`, não estão listadas lá; adicione-as você mesmo ao serviço `backend`.
+
 Esta página agrupa configurações voltadas à implantação; variáveis de teste e variáveis internas de execução não são abordadas aqui. Para o passo a passo completo de implantação, veja o [início rápido self-hosted](/self-host-quickstart).
 
 ## Configuração mínima para produção
@@ -196,6 +198,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Convites de espaço de trabalho que cada remetente pode criar em uma janela deslizante de 10 minutos; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Convites de espaço de trabalho que todos os administradores podem criar por espaço de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Convites que um único e-mail destinatário normalizado pode receber entre espaços de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | Requisições por minuto que cada token de acesso pode fazer ao endpoint do [Multica MCP](/multica-mcp). Requer `REDIS_URL` |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | Registros de clientes MCP por hora a partir de um IP. Requer `REDIS_URL` |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requisições à API por hora que os tokens de acesso pessoal de uma pessoa podem fazer em cada espaço de trabalho, e de novo fora de qualquer espaço de trabalho; `0` é ilimitado. Requer `REDIS_URL`. Veja [Limites de taxa](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Bytes de resposta não comprimidos por unidade de cota para tokens de acesso pessoal (`0` conta cada resposta como `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (quando limites de PAT se aplicam, senão `0`) | Respostas grandes (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` ou mais) em `GET /api/issues/{id}/comments` por hora para os tokens de acesso pessoal de uma pessoa em uma mesma tarefa; `0` desativa |
@@ -312,6 +316,9 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
+| `MULTICA_WARM_POOL` | ativado | Mantém os processos integrados do Claude Code e do Codex ativos após uma execução, para que a próxima na mesma sessão comece mais rápido; `0` desativa. Execuções em diretório local no modo worktree [sempre iniciam um processo novo](/daemon-runtimes#task-runtime-environment) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | Por quanto tempo um processo ocioso é mantido antes de ser encerrado |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Processos ociosos mantidos por daemon; acima disso, o que está ocioso há mais tempo é encerrado |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Limite de silêncio sem saída nem execução de ferramentas; `0` desativa completamente o watchdog; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado. Quando o Claude Code informa o estado da sessão, a execução permanece aberta mesmo sem saída enquanto uma tarefa em segundo plano que ela iniciou e que o Claude Code não marcou como `ambient` (`run_in_background`, um agente em segundo plano ou Monitor) ainda estiver rodando ou seu resultado ainda não tiver sido processado. Essa espera conta como tempo de silêncio. Sem o estado da sessão, a execução termina no primeiro resultado e falha se uma dessas tarefas ainda estiver rodando |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | igual a `MULTICA_AGENT_IDLE_WATCHDOG` | Limite de silêncio para uma única chamada de ferramenta; defina apenas para dar mais margem às ferramentas do que ao modelo, e `0` nunca força a parada de uma chamada de ferramenta. Shells em segundo plano do Cursor permanecem em andamento até que seus processos próprios terminem; nesse limite, o daemon encerra esses processos e dá ao Cursor um novo orçamento de watchdog para produzir o resultado final. Se não for possível confirmar a posse ou a limpeza dos processos, aplica-se a política comum de cancelamento de execução |

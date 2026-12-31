@@ -20,7 +20,7 @@ func TestOpencodeHandleTextEvent(t *testing.T) {
 
 	b := &opencodeBackend{}
 	ch := make(chan Message, 10)
-	var output strings.Builder
+	var output acpDeliverableTracker
 
 	event := opencodeEvent{
 		Type:      "text",
@@ -33,8 +33,8 @@ func TestOpencodeHandleTextEvent(t *testing.T) {
 
 	b.handleTextEvent(event, ch, &output)
 
-	if output.String() != "Hello from opencode" {
-		t.Errorf("output: got %q, want %q", output.String(), "Hello from opencode")
+	if got, _ := output.result(); got != "Hello from opencode" {
+		t.Errorf("output: got %q, want %q", got, "Hello from opencode")
 	}
 	msg := <-ch
 	if msg.Type != MessageText {
@@ -50,7 +50,7 @@ func TestOpencodeHandleTextEventEmpty(t *testing.T) {
 
 	b := &opencodeBackend{}
 	ch := make(chan Message, 10)
-	var output strings.Builder
+	var output acpDeliverableTracker
 
 	event := opencodeEvent{
 		Type: "text",
@@ -59,8 +59,8 @@ func TestOpencodeHandleTextEventEmpty(t *testing.T) {
 
 	b.handleTextEvent(event, ch, &output)
 
-	if output.String() != "" {
-		t.Errorf("expected empty output, got %q", output.String())
+	if got, _ := output.result(); got != "" {
+		t.Errorf("expected empty output, got %q", got)
 	}
 	if len(ch) != 0 {
 		t.Errorf("expected no messages, got %d", len(ch))
@@ -507,8 +507,8 @@ func TestOpencodeProcessEventsHappyPath(t *testing.T) {
 	if result.sessionID != "ses_happy" {
 		t.Errorf("sessionID: got %q, want %q", result.sessionID, "ses_happy")
 	}
-	if result.output != "Analyzing the issue... Done." {
-		t.Errorf("output: got %q, want %q", result.output, "Analyzing the issue... Done.")
+	if result.output != " Done." {
+		t.Errorf("output: got %q, want only the text after the tool call", result.output)
 	}
 	if result.errMsg != "" {
 		t.Errorf("errMsg: got %q, want empty", result.errMsg)
@@ -787,8 +787,8 @@ func TestOpencodeProcessEventsMultiStepHappyPath(t *testing.T) {
 	if result.status != "completed" {
 		t.Errorf("status: got %q, want %q", result.status, "completed")
 	}
-	if result.output != "step one step two" {
-		t.Errorf("output: got %q", result.output)
+	if result.output != " step two" {
+		t.Errorf("output: got %q, want only the text after the tool call", result.output)
 	}
 	if result.errMsg != "" {
 		t.Errorf("errMsg: got %q, want empty", result.errMsg)
