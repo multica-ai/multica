@@ -935,8 +935,15 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 		return
 	}
 
+	// The mobile app authenticates with its token and waits for auth_ack, but
+	// React Native adds the login cookie to the upgrade request by itself.
+	// Ignoring that cookie keeps the token as the only identity, as a bearer
+	// header is over HTTP. The parameter is client-controlled; setting it only
+	// gives up cookie auth.
+	tokenOnly := r.URL.Query().Get("client_platform") == "mobile"
+
 	var userID string
-	if cookie, err := r.Cookie(auth.AuthCookieName); err == nil && cookie.Value != "" {
+	if cookie, err := r.Cookie(auth.AuthCookieName); !tokenOnly && err == nil && cookie.Value != "" {
 		uid, errMsg := authenticateToken(cookie.Value, workspaceID, pr, r.Context())
 		if errMsg != "" {
 			http.Error(w, errMsg, handshakeAuthStatus(errMsg))
