@@ -60,6 +60,15 @@ func writeHeader(b *strings.Builder) {
 	if runtimeGOOS == "windows" {
 		b.WriteString("In Git Bash, use `\"$MULTICA_GH_PATH\" ...`.\n\n")
 	}
+	// name the daemon-exported workdir anchor.
+	fmt.Fprintf(b, "`MULTICA_WORKDIR` holds the absolute path of the directory this run starts in and does not change when you `cd`, for example into a checkout. Build paths to skills, helper scripts and reply files from it (`%s`) instead of from `./`.\n\n", multicaWorkdirExample())
+}
+
+func multicaWorkdirExample() string {
+	if runtimeGOOS == "windows" {
+		return `--content-file "$env:MULTICA_WORKDIR\reply.md"`
+	}
+	return `--content-file "$MULTICA_WORKDIR/reply.md"`
 }
 
 func multicaCLICommand() string {

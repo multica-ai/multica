@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -125,13 +126,32 @@ func ensureFileFlagWithinWorkdir(cmd *cobra.Command, fileFlag, flagName, filePat
 				fileFlag, filePath, flagName)
 		}
 		return fmt.Errorf(
-			"--%s path %q resolves outside the current working directory; "+
+			"--%s path %q resolves outside the current working directory%s; "+
 				"write agent temp files inside the run workdir (e.g. ./%s.md) rather than machine-shared "+
 				"paths like /tmp, where another run's stale file can be read by mistake. "+
 				"Pass --allow-external-file to override.",
-			fileFlag, filePath, flagName)
+			fileFlag, filePath, taskWorkdirGuardNote(), flagName)
 	}
 	return nil
+}
+
+// taskWorkdirGuardNote names the second root fileWithinWorkingDir accepted, so
+// a rejection inside an agent run says where a file may also live.
+func taskWorkdirGuardNote() string {
+	if root := taskWorkdirRoot(); root != "" {
+		return " and the task workdir in $" + daemon.TaskWorkdirEnv + " (" + root + ")"
+	}
+	return ""
+}
+
+// taskWorkdirRoot is the daemon-exported task workdir, or "" when it is unset
+// or not absolute (a relative value would be resolved against the very cwd it
+// is meant to be independent of).
+func taskWorkdirRoot() string {
+	if root := strings.TrimSpace(os.Getenv(daemon.TaskWorkdirEnv)); filepath.IsAbs(root) {
+		return root
+	}
+	return ""
 }
 
 // pathExists reports whether filePath names something on disk. It exists to
@@ -164,7 +184,25 @@ func fileWithinWorkingDir(filePath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	base, err := util.ResolveSymlinksBestEffort(cwd)
+	within, err := fileWithinDir(cwd, filePath)
+	if within || err != nil {
+		return within, err
+	}
+	// a daemon-managed run also accepts its own
+	// task workdir, which the daemon exports as MULTICA_WORKDIR and which
+	// stays fixed when the agent cds into a checkout. It is as private to the run as the cwd it starts in, so a
+	// reply file written there is not the machine-shared path this guard
+	// exists to refuse. Only an absolute value counts.
+	if root := taskWorkdirRoot(); root != "" {
+		return fileWithinDir(root, filePath)
+	}
+	return false, nil
+}
+
+// fileWithinDir reports whether filePath resolves inside dir; see
+// fileWithinWorkingDir for how both sides are canonicalized.
+func fileWithinDir(dir, filePath string) (bool, error) {
+	base, err := util.ResolveSymlinksBestEffort(dir)
 	if err != nil {
 		// The workdir's own resolution cannot be determined (an unobservable
 		// drive, a reparse point no query can name). Comparing a candidate
@@ -1745,11 +1783,11 @@ func ensureAttachmentWithinWorkdir(cmd *cobra.Command, filePath string) error {
 				filePath)
 		}
 		return fmt.Errorf(
-			"--attachment path %q resolves outside the current working directory; "+
+			"--attachment path %q resolves outside the current working directory%s; "+
 				"attach files generated inside the run workdir rather than machine-shared "+
 				"paths like /tmp, where another run's stale file can be attached by mistake. "+
 				"Pass --allow-external-file to override.",
-			filePath)
+			filePath, taskWorkdirGuardNote())
 	}
 	return nil
 }

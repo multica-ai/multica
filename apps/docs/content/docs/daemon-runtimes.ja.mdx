@@ -354,6 +354,7 @@ Multica はデーモンユーザーの `hooks.json`（最大 32 MiB）をタス�
 | `MULTICA_SERVER_URL` | デーモンが選択した Multica サーバー URL | **連携契約** |
 | `MULTICA_TASK_CONFIG_ROOT` | 作業専用の Multica CLI 設定ルート | 参考情報 |
 | `MULTICA_TASK_WORKSPACES_ROOT` | デーモンが管理する作業用ワークスペースのルート | 参考情報 |
+| `MULTICA_WORKDIR` | 実行を開始したディレクトリの絶対パス。`PWD` と違い、エージェントが `cd` しても変わりません。`--content-file` / `--attachment` はこの配下のファイルも受け付けます | 参考情報 |
 | `MULTICA_AGENT_NAME` | 割り当てられたエージェントの表示名 | 参考情報 |
 | `MULTICA_DAEMON_PORT` | `multica repo checkout` など作業専用コマンドが使うローカルデーモンのヘルス/API ポート | 参考情報 |
 | `MULTICA_TASK_SLOT` | デーモン全体の同時実行プール内のスロット。GPU などスロット番号付きリソースに使用可能 | 参考情報 |

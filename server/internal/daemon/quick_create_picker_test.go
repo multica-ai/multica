@@ -58,7 +58,7 @@ func TestQuickCreatePickerEnvironment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := taskMulticaEnvironment(Task{
 				AgentID: agentID, QuickCreatePrompt: tc.prompt, SquadID: tc.squad,
-			}, "codex", "picker-agent", "mat_fixture", "/task/config", "/task/workspaces", "https://task.example", 19514, 0, "/task/tmp")
+			}, "codex", "picker-agent", "mat_fixture", "/task/config", "/task/workspaces", "/task/workdir", "https://task.example", 19514, 0, "/task/tmp")
 			if tc.prompt == "" {
 				for _, key := range []string{typeKey, idKey} {
 					if _, ok := env[key]; ok {
