@@ -1,15 +1,19 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  archiveFormat,
   extensionToLanguage,
+  fileTypeLabel,
   getPreviewKind,
   isPreviewable,
+  isSvgAttachment,
   structuredFormat,
   tableDelimiter,
   wrapsByDefault,
   type PreviewKind,
 } from "./preview";
 import {
+  TEXT_PREVIEW_BASENAME_PREFIXES,
   TEXT_PREVIEW_BASENAMES,
   TEXT_PREVIEW_CONTENT_TYPE_PREFIXES,
   TEXT_PREVIEW_CONTENT_TYPES,
@@ -58,14 +62,38 @@ describe("getPreviewKind", () => {
     ["application/octet-stream", "Dockerfile", "text"],
     ["application/octet-stream", "Makefile", "text"],
     ["application/octet-stream", ".env", "text"],
+    ["application/octet-stream", ".env.local", "text"],
     ["application/octet-stream", ".gitignore", "text"],
     ["application/octet-stream", "service.dockerfile", "text"],
     ["application/octet-stream", "rules.makefile", "text"],
 
-    // Out of scope
-    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "report.docx", null],
+    // Newly supported office, archive, and engineering formats (MUL-11302)
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "report.xlsx", "spreadsheet"],
+    ["application/octet-stream", "report.xlsx", "spreadsheet"],
+    ["application/vnd.ms-excel", "legacy.xls", "spreadsheet"],
+    ["application/octet-stream", "legacy.xls", "spreadsheet"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "report.docx", "docx"],
+    ["application/octet-stream", "spec.docx", "docx"],
+    ["application/zip", "archive.zip", "archive"],
+    ["application/zip", "payload", "archive"],
+    ["application/octet-stream", "release.tar.gz", "archive"],
+    ["application/octet-stream", "release.tgz", "archive"],
+    ["application/x-tar", "backup.tar", "archive"],
+    ["text/plain", "changes.diff", "diff"],
+    ["application/octet-stream", "fix.patch", "diff"],
+    ["application/octet-stream", "flow.mmd", "mermaid"],
+    ["text/plain", "arch.mermaid", "mermaid"],
+    ["application/x-ipynb+json", "analysis.ipynb", "notebook"],
+    ["application/octet-stream", "analysis.ipynb", "notebook"],
+    ["application/octet-stream", "doc.mdx", "markdown"],
+    ["image/svg+xml", "diagram.svg", "image"],
+
+    // Out of scope (including ZIP-container formats sniffed as application/zip)
     ["application/octet-stream", "blob.bin", null],
-    ["application/zip", "archive.zip", null],
+    ["application/zip", "slides.pptx", null],
+    ["application/zip", "document.odt", null],
+    ["application/gzip", "dump.sql.gz", null],
+    ["application/x-rar-compressed", "archive.rar", null],
   ];
 
   for (const [ct, filename, want] of cases) {
@@ -120,8 +148,23 @@ describe("isPreviewable", () => {
   });
 
   it("is false for unsupported types", () => {
-    expect(isPreviewable("application/zip", "x.zip")).toBe(false);
+    expect(isPreviewable("application/x-rar-compressed", "x.rar")).toBe(false);
     expect(isPreviewable("application/octet-stream", "x.bin")).toBe(false);
+    expect(isPreviewable("application/gzip", "dump.sql.gz")).toBe(false);
+  });
+
+  it("recognizes archive formats, SVG attachments, and compound labels", () => {
+    expect(archiveFormat("application/zip", "a.zip")).toBe("zip");
+    expect(archiveFormat("application/zip", "payload")).toBe("zip");
+    expect(archiveFormat("application/zip", "deck.pptx")).toBeNull();
+    expect(archiveFormat("application/octet-stream", "a.tar.gz")).toBe("targz");
+    expect(archiveFormat("application/octet-stream", "a.tgz")).toBe("targz");
+    expect(archiveFormat("application/x-tar", "a.tar")).toBe("tar");
+    expect(archiveFormat("application/gzip", "dump.sql.gz")).toBeNull();
+    expect(fileTypeLabel("release.tar.gz")).toBe("TAR.GZ");
+    expect(isSvgAttachment("image/svg+xml", "logo")).toBe(true);
+    expect(isSvgAttachment("application/octet-stream", "logo.svg")).toBe(true);
+    expect(isSvgAttachment("image/png", "logo.png")).toBe(false);
   });
 });
 
@@ -157,10 +200,25 @@ describe("extensionToLanguage", () => {
 });
 
 describe("generated text preview whitelist", () => {
-  const TEXT_BACKED = new Set<PreviewKind>(["markdown", "html", "table", "structured", "text"]);
+  const TEXT_BACKED = new Set<PreviewKind>([
+    "markdown",
+    "html",
+    "table",
+    "diff",
+    "mermaid",
+    "notebook",
+    "structured",
+    "text",
+  ]);
 
   function expectTextBacked(contentType: string, filename: string) {
     const kind = getPreviewKind(contentType, filename);
+    if (isSvgAttachment(contentType, filename)) {
+      // SVG stays `image` for ZoomCanvas / gallery parity while still being
+      // allowed on `/content` for its source-view toggle.
+      expect(kind).toBe("image");
+      return;
+    }
     expect(kind !== null && TEXT_BACKED.has(kind)).toBe(true);
   }
 
@@ -185,6 +243,12 @@ describe("generated text preview whitelist", () => {
   it("accepts every generated basename", () => {
     for (const basename of TEXT_PREVIEW_BASENAMES) {
       expectTextBacked("application/octet-stream", basename);
+    }
+  });
+
+  it("accepts every generated basename prefix", () => {
+    for (const prefix of TEXT_PREVIEW_BASENAME_PREFIXES) {
+      expectTextBacked("application/octet-stream", `${prefix}local`);
     }
   });
 

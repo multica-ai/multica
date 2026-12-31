@@ -16,7 +16,7 @@ import (
 
 // maxImportArchiveUploadSize bounds the compressed upload accepted by the
 // archive import path. The decompressed bundle is still held to the existing
-// per-file / total / file-count caps (maxImportFileSize, maxImportTotalSize,
+// per-file / total / file-count caps (maxImportSkillMdSize, maxImportFileSize, maxImportTotalSize,
 // maxImportFileCount); this outer cap just stops a client from streaming an
 // unbounded compressed body before those decompression limits can apply.
 const maxImportArchiveUploadSize = 16 << 20 // 16 MiB
@@ -54,6 +54,22 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 	if strategy == "" {
 		strategy = importOnConflictFail
 	}
+	var visibility *string
+	if v := r.FormValue("visibility"); v != "" {
+		visibility = &v
+	}
+	var visibleTo []string
+	for _, value := range r.MultipartForm.Value["visible_to"] {
+		for _, id := range strings.Split(value, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				visibleTo = append(visibleTo, id)
+			}
+		}
+	}
+	access, ok := h.resolveNewSkillAccess(w, r, workspaceUUID, creatorUUID, visibility, visibleTo)
+	if !ok {
+		return
+	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -78,7 +94,7 @@ func (h *Handler) importSkillFromArchive(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, true, imported)
+	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, true, imported, access)
 }
 
 // parseSkillArchive decompresses an uploaded skill archive (.skill / .zip) into
@@ -132,7 +148,7 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 		return nil, fmt.Errorf("archive does not contain a SKILL.md")
 	}
 
-	content, err := readZipFile(skillMd, maxImportFileSize)
+	content, err := readZipFile(skillMd, maxImportSkillMdSize)
 	if err != nil {
 		return nil, fmt.Errorf("read SKILL.md: %w", err)
 	}

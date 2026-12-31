@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -56,11 +57,11 @@ func (r BackfillReport) Failed() int {
 	return n
 }
 
-// Backfill walks agent and workspace_mcp_server in id order and seals, opens
-// or reseals every stored value. Encrypt and Reencrypt use the newest key in
-// the key table. Each write is conditional on the row still holding what was
-// read, so it is safe to run against a live database and to rerun at any
-// point.
+// Backfill walks agent, workspace_mcp_server and workspace_share_link in id
+// order and seals, opens or reseals every stored value. Encrypt and Reencrypt
+// use the newest key in the key table. Each write is conditional on the row
+// still holding what was read, so it is safe to run against a live database
+// and to rerun at any point.
 func Backfill(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, batchSize int32) (BackfillReport, error) {
 	if !codec.Configured() {
 		return nil, ErrNotConfigured
@@ -80,6 +81,9 @@ func Backfill(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, b
 		return report, err
 	}
 	if err := backfillWorkspaceMcpServers(ctx, q, codec, dir, batchSize, report); err != nil {
+		return report, err
+	}
+	if err := backfillShareLinks(ctx, q, codec, dir, batchSize, report); err != nil {
 		return report, err
 	}
 	if err := backfillTaskOverlays(ctx, q, codec, dir, report); err != nil {
@@ -234,6 +238,47 @@ func backfillWorkspaceMcpServers(ctx context.Context, q *db.Queries, codec *Code
 				},
 				func(sealed, expectedSealed []byte) (int64, error) {
 					return q.ResealWorkspaceMcpServerConfig(ctx, db.ResealWorkspaceMcpServerConfigParams{ID: id, Sealed: sealed, ExpectedSealed: expectedSealed})
+				},
+				report)
+			if err != nil {
+				return err
+			}
+		}
+		if len(rows) < int(batchSize) {
+			return nil
+		}
+		after = rows[len(rows)-1].ID
+	}
+}
+
+// backfillShareLinks handles the invite codes. Sealing one also fills its
+// code_hash, which a link created by an older build lacks: once the code is
+// sealed, the hash is the only way to find the link.
+func backfillShareLinks(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, batchSize int32, report BackfillReport) error {
+	var after pgtype.UUID
+	after.Valid = true
+	for {
+		rows, err := q.ListShareLinkCodeBatch(ctx, db.ListShareLinkCodeBatchParams{AfterID: after, BatchSize: batchSize})
+		if err != nil {
+			return fmt.Errorf("list share links: %w", err)
+		}
+		for _, row := range rows {
+			id := row.ID
+			var code []byte
+			if row.Code.Valid {
+				code = []byte(row.Code.String)
+			}
+			err := backfillValue(codec, dir, row.WorkspaceID, FieldShareLinkCode, code, row.CodeSealed, nil,
+				func(sealed, expected []byte) (int64, error) {
+					return q.SealShareLinkCode(ctx, db.SealShareLinkCodeParams{
+						ID: id, Sealed: sealed, CodeHash: auth.HashToken(string(expected)), Expected: string(expected),
+					})
+				},
+				func(plain, expectedSealed []byte) (int64, error) {
+					return q.UnsealShareLinkCode(ctx, db.UnsealShareLinkCodeParams{ID: id, Plain: string(plain), ExpectedSealed: expectedSealed})
+				},
+				func(sealed, expectedSealed []byte) (int64, error) {
+					return q.ResealShareLinkCode(ctx, db.ResealShareLinkCodeParams{ID: id, Sealed: sealed, ExpectedSealed: expectedSealed})
 				},
 				report)
 			if err != nil {

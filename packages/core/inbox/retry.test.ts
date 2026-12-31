@@ -6,11 +6,11 @@ import { INBOX_TRANSIENT_RETRIES, inboxQueryRetry, inboxQueryRetryDelay, isTrans
 const status = (code: number, retryAfterMs?: number) => new ApiError("failed", code, "", undefined, retryAfterMs);
 
 describe("isTransientInboxError", () => {
-  it.each([408, 429, 502, 503, 504])("treats %i as worth another try", (code) => {
+  it.each([408, 502, 503, 504])("treats %i as worth another try", (code) => {
     expect(isTransientInboxError(status(code))).toBe(true);
   });
 
-  it.each([400, 401, 403, 404, 500])("treats %i as an answer", (code) => {
+  it.each([400, 401, 403, 404, 429, 500])("treats %i as an answer", (code) => {
     expect(isTransientInboxError(status(code))).toBe(false);
   });
 
@@ -32,6 +32,10 @@ describe("inboxQueryRetry", () => {
   it("retries any other failure once, as every other query does", () => {
     expect(inboxQueryRetry(0, status(500))).toBe(true);
     expect(inboxQueryRetry(1, status(500))).toBe(false);
+  });
+
+  it("never retries a rate-limited read", () => {
+    expect(inboxQueryRetry(0, status(429, 5000))).toBe(false);
   });
 });
 

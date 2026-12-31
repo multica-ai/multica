@@ -178,7 +178,7 @@ export const koDemoCopy: DemoDict = {
       server: "Linux · Leo Park",
       laptop: "Mia의 MacBook Pro",
       thisDevice: "이 기기",
-      sandboxes: "클라우드 샌드박스",
+      sandboxes: "클라우드 샌드박스 · 출시 예정",
     },
     workflow: {
       breadcrumb: "워크플로",

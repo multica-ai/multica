@@ -94,6 +94,17 @@ func (h *Handler) triggerDocCommentAgents(r *http.Request, doc db.Doc, root db.D
 		if !h.canInvokeAgent(ctx, agent, actorType, actorID, originator, workspaceID) || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
 			continue
 		}
+		// On a private doc, only agents that will pass PreferTrigger for the
+		// doc's owner (owned by them or unowned, triggered by them) can read
+		// and reply to the doc.
+		if doc.Visibility == docVisibilityPrivate {
+			if !doc.OwnerID.Valid || originator != uuidToString(doc.OwnerID) {
+				continue
+			}
+			if agent.OwnerID.Valid && agent.OwnerID != doc.OwnerID {
+				continue
+			}
+		}
 		if _, _, err := h.TaskService.EnqueueDocCommentTask(ctx, agent, doc, comment); err != nil {
 			slog.Warn("doc comment: start agent run failed",
 				"doc_id", uuidToString(doc.ID), "comment_id", uuidToString(comment.ID), "agent_id", id, "error", err)
@@ -112,9 +123,11 @@ type DocTaskRunResponse struct {
 	FailureReason string                 `json:"failure_reason,omitempty"`
 	Error         *string                `json:"error"`
 	CancelledBy   *TaskCancellationActor `json:"cancelled_by,omitempty"`
-	CreatedAt     string                 `json:"created_at"`
-	CompletedAt   *string                `json:"completed_at"`
-	CanCancel     bool                   `json:"can_cancel"`
+	// Whose two-step verification the run waits for.
+	NeedsVerificationFrom string  `json:"needs_verification_from,omitempty"`
+	CreatedAt             string  `json:"created_at"`
+	CompletedAt           *string `json:"completed_at"`
+	CanCancel             bool    `json:"can_cancel"`
 }
 
 // ListDocTaskRuns lists a doc's recent agent runs, newest first, so its
@@ -157,6 +170,9 @@ func (h *Handler) ListDocTaskRuns(w http.ResponseWriter, r *http.Request) {
 		if t.FailureReason.Valid {
 			run.FailureReason = t.FailureReason.String
 		}
+		if service.TaskHeldForVerification(t) {
+			run.NeedsVerificationFrom = uuidToString(t.OriginatorUserID)
+		}
 		if canSee(run.AgentID) {
 			run.Error = textToPtr(t.Error)
 			switch t.Status {
@@ -196,6 +212,24 @@ func (h *Handler) applyDocCommentClaim(r *http.Request, task *db.AgentTaskQueue,
 	doc, err := h.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "doc", uuidToString(task.DocID))
+	}
+	if doc.Visibility == docVisibilityPrivate {
+		if !doc.OwnerID.Valid || task.OriginatorUserID != doc.OwnerID {
+			return h.failClaimedTaskBeforeLaunch(ctx, task,
+				"This doc is private and no longer accessible to this run.",
+				taskfailure.ReasonInvalidTaskIdentity,
+				"error_doc_private", http.StatusConflict, "doc is private to another member")
+		}
+		agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: wsUUID})
+		if err != nil {
+			return h.rejectClaimSourceLoad(ctx, task, err, "agent", uuidToString(task.AgentID))
+		}
+		if agent.OwnerID.Valid && agent.OwnerID != doc.OwnerID {
+			return h.failClaimedTaskBeforeLaunch(ctx, task,
+				"This doc is private and cannot run on another member's agent.",
+				taskfailure.ReasonInvalidTaskIdentity,
+				"error_doc_private", http.StatusConflict, "agent is owned by another member")
+		}
 	}
 	root, err := h.Queries.GetDocComment(ctx, db.GetDocCommentParams{ID: task.DocThreadID, DocID: doc.ID, WorkspaceID: wsUUID})
 	if err != nil {

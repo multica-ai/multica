@@ -179,6 +179,7 @@ func cloneBotCallbackData(data *botCallbackData) botCallbackData {
 // the shared engine and surface pipeline errors the way the old inline path did.
 func (c *dingtalkChannel) runInbound(ctx context.Context, job inboundJob) {
 	data := &job.callback
+	defer channel.RecoverPanic(c.logger, "dingtalk: inbound message", "app_id", c.appID, "msg_id", data.MsgId)
 	botName := ""
 	if data.ConversationType == convTypeGroup && data.IsInAtList && c.botNames != nil {
 		resolved, err := c.botNames.resolveCredentials(ctx, credentials{
@@ -224,6 +225,7 @@ func (c *dingtalkChannel) notifyIssueDispatchError(msg channel.InboundMessage) {
 		return
 	}
 	go func() {
+		defer channel.RecoverPanic(c.logger, "dingtalk: issue dispatch-error reply", "app_id", c.appID, "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), issueErrorReplyTimeout)
 		defer cancel()
 		s := &sender{client: c.client, robotCode: c.robotCode, appKey: c.appKey, appSecret: c.appSecret}

@@ -11,10 +11,13 @@
  *   - `composer-attachment-row.tsx`         → completed non-image chip
  *                                             tap → Linking.openURL
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  buildAttachmentImageSourceWithBase,
+  extractOwnApiAttachmentDownloadIdWithBases,
   resolveAttachmentUrl,
   resolveAttachmentUrlWithBase,
+  resolveOpenableAttachmentUrl,
 } from "./attachment-url";
 
 describe("resolveAttachmentUrlWithBase", () => {
@@ -121,5 +124,183 @@ describe("resolveAttachmentUrl (env-bound)", () => {
     expect(resolveAttachmentUrl(undefined)).toBeNull();
     expect(resolveAttachmentUrl(null)).toBeNull();
     expect(resolveAttachmentUrl("")).toBeNull();
+  });
+});
+
+describe("extractOwnApiAttachmentDownloadIdWithBases", () => {
+  const API = "https://api.example.test";
+  const WEB = "https://app.example.test";
+  const UUID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
+
+  it("extracts UUID for site-relative, API-origin, and web-origin /api/attachments/<id>/download URLs", () => {
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`/api/attachments/${UUID}/download`, API, WEB),
+    ).toBe(UUID);
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`${API}/api/attachments/${UUID}/download`, API, WEB),
+    ).toBe(UUID);
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`${WEB}/api/attachments/${UUID}/download`, API, WEB),
+    ).toBe(UUID);
+  });
+
+  it("rejects foreign origins, signed capability links, CDN URLs, and credentials-in-URL", () => {
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`https://evil.example/api/attachments/${UUID}/download`, API, WEB),
+    ).toBeNull();
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`https://user:pass@api.example.test/api/attachments/${UUID}/download`, API, WEB),
+    ).toBeNull();
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases(`/api/attachments/${UUID}/signed-download?exp=999&sig=abc`, API, WEB),
+    ).toBeNull();
+    expect(
+      extractOwnApiAttachmentDownloadIdWithBases("https://cdn.example.test/file.png?Signature=abc", API, WEB),
+    ).toBeNull();
+  });
+});
+
+describe("buildAttachmentImageSourceWithBase", () => {
+  const API = "https://api.example.test";
+  const WEB = "https://app.example.test";
+  const UUID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
+
+  it("attaches Bearer auth and cache=reload for own API attachment downloads", () => {
+    const res = buildAttachmentImageSourceWithBase(
+      `${API}/api/attachments/${UUID}/download`,
+      "jwt-token-1",
+      API,
+      WEB,
+    );
+    expect(res).toEqual({
+      isPrivateApiDownload: true,
+      source: {
+        uri: `${API}/api/attachments/${UUID}/download`,
+        headers: { Authorization: "Bearer jwt-token-1" },
+        cache: "reload",
+      },
+    });
+  });
+
+  it("rewrites web-origin attachment download URLs to the API origin before attaching Bearer auth", () => {
+    const res = buildAttachmentImageSourceWithBase(
+      `${WEB}/api/attachments/${UUID}/download`,
+      "jwt-token-2",
+      API,
+      WEB,
+    );
+    expect(res.isPrivateApiDownload).toBe(true);
+    expect(res.source.uri).toBe(`${API}/api/attachments/${UUID}/download`);
+    expect(res.source.headers).toEqual({ Authorization: "Bearer jwt-token-2" });
+  });
+
+  it("keeps cache=reload without headers when signed out so private bytes are never served from cache", () => {
+    const res = buildAttachmentImageSourceWithBase(
+      `${API}/api/attachments/${UUID}/download`,
+      null,
+      API,
+      WEB,
+    );
+    expect(res).toEqual({
+      isPrivateApiDownload: true,
+      source: {
+        uri: `${API}/api/attachments/${UUID}/download`,
+        cache: "reload",
+      },
+    });
+  });
+
+  it("leaves CloudFront/S3/external/local image URIs untouched without leaking auth headers", () => {
+    for (const uri of [
+      "https://cdn.example.test/workspaces/ws/img.png?Signature=abc",
+      `https://other.multica.test/api/attachments/${UUID}/download`,
+      "file:///var/mobile/photo.jpg",
+    ]) {
+      expect(buildAttachmentImageSourceWithBase(uri, "jwt-secret", API, WEB)).toEqual({
+        isPrivateApiDownload: false,
+        source: { uri },
+      });
+    }
+  });
+});
+
+describe("resolveOpenableAttachmentUrl", () => {
+  const API = "https://api.example.test";
+  const WEB = "https://app.example.test";
+  const UUID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
+
+  it("exchanges own /api/attachments/<id>/download for a fresh revocable capability URL on every tap", async () => {
+    let call = 0;
+    const fetchDownloadMetadata = vi.fn(async (id: string) => {
+      call += 1;
+      return {
+        download_url: `/api/attachments/${id}/signed-download?exp=${1700000000 + call * 60}&uid=u1&sig=sig-${call}`,
+      };
+    });
+
+    // First tap (post-upload or post-send)
+    const first = await resolveOpenableAttachmentUrl(`/api/attachments/${UUID}/download`, {
+      attachmentId: UUID,
+      fetchDownloadMetadata,
+      apiBase: API,
+      webBase: WEB,
+    });
+    expect(first).toBe(
+      `${API}/api/attachments/${UUID}/signed-download?exp=1700000060&uid=u1&sig=sig-1`,
+    );
+
+    // Second tap after expiry mints a fresh capability rather than reusing an expired URL
+    const second = await resolveOpenableAttachmentUrl(`/api/attachments/${UUID}/download`, {
+      attachmentId: UUID,
+      fetchDownloadMetadata,
+      apiBase: API,
+      webBase: WEB,
+    });
+    expect(second).toBe(
+      `${API}/api/attachments/${UUID}/signed-download?exp=1700000120&uid=u1&sig=sig-2`,
+    );
+    expect(fetchDownloadMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates revocation errors from fetchDownloadMetadata instead of falling back to an unauthenticated URL", async () => {
+    const fetchDownloadMetadata = vi.fn(async () => {
+      throw new Error("404 attachment not found");
+    });
+
+    await expect(
+      resolveOpenableAttachmentUrl(`/api/attachments/${UUID}/download`, {
+        attachmentId: UUID,
+        fetchDownloadMetadata,
+        apiBase: API,
+        webBase: WEB,
+      }),
+    ).rejects.toThrow("404 attachment not found");
+  });
+
+  it("returns null if metadata still yields an unauthenticated /download path", async () => {
+    const fetchDownloadMetadata = vi.fn(async () => ({
+      download_url: `/api/attachments/${UUID}/download`,
+    }));
+
+    const res = await resolveOpenableAttachmentUrl(`/api/attachments/${UUID}/download`, {
+      fetchDownloadMetadata,
+      apiBase: API,
+      webBase: WEB,
+    });
+    expect(res).toBeNull();
+  });
+
+  it("passes already-signed CloudFront/ordinary-chat URLs straight through without calling fetchDownloadMetadata", async () => {
+    const signed = "https://cdn.example.test/ordinary.pdf?Signature=abc&Key-Pair-Id=K1";
+    const fetchDownloadMetadata = vi.fn();
+
+    const res = await resolveOpenableAttachmentUrl(signed, {
+      attachmentId: UUID,
+      fetchDownloadMetadata,
+      apiBase: API,
+      webBase: WEB,
+    });
+    expect(res).toBe(signed);
+    expect(fetchDownloadMetadata).not.toHaveBeenCalled();
   });
 });

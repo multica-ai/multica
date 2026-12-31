@@ -19,12 +19,18 @@ interface ResolvedDownload {
   // external URLs so Electron still routes through the IPC bridge instead of
   // letting `window.open` hit the `setWindowOpenHandler` deny path.
   openByUrl: (url: string) => void;
+  // True while the surrounding surface's attachment inventory is still being
+  // fetched. Lets inline image renderers wait for the batch metadata (signed
+  // URLs + intrinsic dimensions) instead of firing premature N+1 fetches or
+  // painting an un-upgraded URL that immediately reloads once the list lands.
+  isLoading: boolean;
 }
 
 const AttachmentDownloadContext = createContext<ResolvedDownload | null>(null);
 
 interface ProviderProps {
   attachments?: Attachment[];
+  loading?: boolean;
   children: ReactNode;
 }
 
@@ -41,7 +47,7 @@ interface ProviderProps {
  * exact-url equality covers legacy and S3/CloudFront markdown that
  * never got the new shape.
  */
-export function AttachmentDownloadProvider({ attachments, children }: ProviderProps) {
+export function AttachmentDownloadProvider({ attachments, loading = false, children }: ProviderProps) {
   const download = useDownloadAttachment();
   const value = useMemo<ResolvedDownload>(
     () => {
@@ -60,9 +66,10 @@ export function AttachmentDownloadProvider({ attachments, children }: ProviderPr
           }
           if (url) openExternal(url);
         },
+        isLoading: loading,
       };
     },
-    [attachments, download],
+    [attachments, download, loading],
   );
   return (
     <AttachmentDownloadContext.Provider value={value}>
@@ -89,5 +96,6 @@ export function useAttachmentDownloadResolver(): ResolvedDownload {
     openByUrl: (url) => {
       if (url) openExternal(url);
     },
+    isLoading: false,
   };
 }

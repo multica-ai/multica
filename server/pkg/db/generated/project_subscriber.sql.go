@@ -97,11 +97,12 @@ JOIN project_subscriber ps
   ON ps.project_id = p.id AND ps.workspace_id = p.workspace_id
 JOIN member m ON m.workspace_id = ps.workspace_id AND m.user_id = ps.user_id
 WHERE target.id = $1
+  AND m.role IN ('owner', 'admin', 'member', 'guest')
   AND (
-      p.visibility <> 'private'
+      (p.visibility <> 'private' AND m.role <> 'guest')
       OR EXISTS (
           SELECT 1 FROM project_member pm
-          WHERE pm.project_id = p.id AND pm.user_id = ps.user_id
+          WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = ps.user_id
       )
   )
   AND NOT EXISTS (

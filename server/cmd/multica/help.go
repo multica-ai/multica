@@ -161,10 +161,8 @@ COMMANDS
 {{- if .HasLocalFlags}}
 
 FLAGS
-{{.LocalFlags.FlagUsages}}
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}
 {{- end}}
-INHERITED FLAGS
-  --help   Show help for command
 {{- if .Example}}
 
 EXAMPLES
@@ -182,10 +180,8 @@ USAGE
 {{- if .HasLocalFlags}}
 
 FLAGS
-{{.LocalFlags.FlagUsages}}
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}
 {{- end}}
-INHERITED FLAGS
-  --help   Show help for command
 {{- if .Example}}
 
 EXAMPLES

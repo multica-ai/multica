@@ -79,3 +79,25 @@ func TestNormalizeLegacyContentFilterReason(t *testing.T) {
 		t.Errorf("real network failure changed to %q", got)
 	}
 }
+
+// Only a refusal with a known cause is a content filter (GH #13909). Daemons
+// that predate the rule report these texts as unknown, so the server must
+// relabel the known ones and leave the rest alone.
+func TestAgentRefusalContentFilter(t *testing.T) {
+	t.Parallel()
+	for message, want := range map[string]Reason{
+		"opencode stopped: the provider refused the request":                                 ReasonAgentProviderContentFilter,
+		"kimi turn failed: [provider.filtered] Provider safety policy blocked the response.": ReasonAgentProviderContentFilter,
+		"kimi stopped: the provider refused the request":                                     ReasonAgentUnknown,
+		"grok stopped: the provider refused the request":                                     ReasonAgentUnknown,
+		"opencode stopped: the model hit its output length limit":                            ReasonAgentUnknown,
+		"tool output: opencode stopped: the provider refused the request":                    ReasonAgentUnknown,
+	} {
+		if got := Classify(message); got != want {
+			t.Errorf("Classify(%q) = %q, want %q", message, got, want)
+		}
+		if got := NormalizeDaemonReason(ReasonAgentUnknown.String(), message); got != want {
+			t.Errorf("legacy unknown label for %q normalized to %q, want %q", message, got, want)
+		}
+	}
+}

@@ -141,6 +141,10 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 	if err != nil {
 		return nil, err
 	}
+	return issueDependentRefs(rows, prefix, hidden), nil
+}
+
+func issueDependentRefs(rows []db.ListIssueDependentsRow, prefix string, hidden projectaccess.Hidden) []IssueBlockerResponse {
 	refs := make([]IssueBlockerResponse, 0, len(rows))
 	for _, row := range rows {
 		if !hidden.CanSeeProject(row.ProjectID) {
@@ -148,19 +152,42 @@ func (h *Handler) issueDependents(ctx context.Context, issue db.Issue, prefix st
 		}
 		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
 	}
-	return refs, nil
+	return refs
 }
 
 // listIssueBlockers reads primary unless the request is a list read marked by
-// withListBlockerViewer.
+// withListBlockerViewer. One issue's blockers that the request already read
+// (requestReads) are not read again.
 func (h *Handler) listIssueBlockers(ctx context.Context, params db.ListIssueBlockersParams) ([]db.ListIssueBlockersRow, error) {
-	if replica, _ := ctx.Value(replicaBlockersKey{}).(bool); !replica {
-		return h.Queries.ListIssueBlockers(ctx, params)
+	list := func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
+		return q.ListIssueBlockers(ctx, params)
 	}
-	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueBlockers, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
-			return q.ListIssueBlockers(ctx, params)
-		})
+	if len(params.IssueIds) == 1 {
+		if read, ok := requestReadsFrom(ctx).blockers().get(issueKey{params.WorkspaceID, params.IssueIds[0]}); ok {
+			return read.rows, read.err
+		}
+		list = func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
+			return listIssueBlockersForIssue(ctx, q, params.WorkspaceID, params.IssueIds[0])
+		}
+	}
+	if replica, _ := ctx.Value(replicaBlockersKey{}).(bool); !replica {
+		return list(ctx, h.Queries)
+	}
+	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueBlockers, dbreader.EventualConsistency, list)
+}
+
+// listIssueBlockersForIssue reads one issue's blockers through the scalar
+// query, whose cached generic plan a single id can reuse (MUL-11540).
+func listIssueBlockersForIssue(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID) ([]db.ListIssueBlockersRow, error) {
+	rows, err := q.ListIssueBlockersForIssue(ctx, db.ListIssueBlockersForIssueParams{WorkspaceID: workspaceID, IssueID: issueID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]db.ListIssueBlockersRow, len(rows))
+	for i, row := range rows {
+		out[i] = db.ListIssueBlockersRow(row)
+	}
+	return out, nil
 }
 
 type blockerViewerKey struct{}
@@ -234,7 +261,9 @@ func (h *Handler) validateBlockerVisibility(w http.ResponseWriter, r *http.Reque
 // and the transaction writes these parsed IDs: the IDs that pass the checks
 // are the IDs written.
 type issueBlockerEdit struct {
-	add, remove []pgtype.UUID
+	add, remove    []pgtype.UUID
+	appliedAdded   []string
+	appliedRemoved []string
 }
 
 func (e issueBlockerEdit) changes() bool {

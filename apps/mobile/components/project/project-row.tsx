@@ -1,8 +1,7 @@
 /**
  * Project list row. Mirrors the IssueRow layout shape from
  * `(tabs)/my-issues.tsx` (left icon + flex title + right column for
- * counts + time), per apps/mobile/CLAUDE.md "Visual alignment is baseline
- * → row's right-side elements stack vertically into a column".
+ * counts + time stacked vertically in the right column).
  *
  * Layout:
  *   [📦 icon]  Project title          [3/12]
@@ -19,6 +18,7 @@ import {
   projectStatusLabel,
 } from "@/lib/project-status";
 import { timeAgo } from "@/lib/time-ago";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 interface Props {
   project: Project;
@@ -33,39 +33,48 @@ export function ProjectRow({ project, onPress }: Props) {
     <Pressable onPress={onPress} className="active:bg-secondary px-4 py-3">
       <View className="flex-row items-start gap-3">
         <ProjectIcon icon={project.icon} size="lg" />
-        <View className="flex-1 gap-1">
+        <View className="flex-1 min-w-0 gap-1">
           <Text
             className="text-base text-foreground font-medium"
             numberOfLines={1}
           >
             {project.title}
           </Text>
-          <View className="flex-row items-center gap-3">
-            <View className="flex-row items-center gap-1.5">
+          <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+            <View className="flex-row items-center gap-1.5 shrink-0">
               <ProjectStatusIcon status={project.status} size={12} />
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                 {projectStatusLabel(project.status)}
               </Text>
             </View>
             {project.priority !== "none" ? (
-              <View className="flex-row items-center gap-1.5">
+              <View className="flex-row items-center gap-1.5 shrink-0">
                 <ProjectPriorityIcon priority={project.priority} size={12} />
-                <Text className="text-xs text-muted-foreground">
+                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                   {projectPriorityLabel(project.priority)}
                 </Text>
               </View>
             ) : null}
           </View>
         </View>
-        <View className="items-end gap-1">
+        <View className="items-end gap-1 shrink-0">
           {showCount ? (
-            <Text className="text-xs text-muted-foreground tabular-nums">
+            <Text
+              className="text-xs text-muted-foreground"
+              numberOfLines={1}
+              style={TABULAR_NUMS}
+            >
               {project.done_count}/{totalIssues}
             </Text>
           ) : (
-            <Text className="text-xs text-muted-foreground/60">—</Text>
+            <Text className="text-xs text-muted-foreground/60" numberOfLines={1}>
+              —
+            </Text>
           )}
-          <Text className="text-[11px] text-muted-foreground/70">
+          <Text
+            className="text-[11px] text-muted-foreground/70"
+            numberOfLines={1}
+          >
             {timeAgo(project.updated_at)}
           </Text>
         </View>

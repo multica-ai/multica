@@ -15,6 +15,9 @@ import {
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { ProjectIcon } from "../../projects/components/project-icon";
+import { useRef } from "react";
+import { capturePaywallSeen } from "@multica/core/billing";
+import { useWorkspaceId } from "@multica/core/hooks";
 import { useT } from "../../i18n";
 import {
   ALL_PROJECTS,
@@ -62,11 +65,25 @@ export function TimeRangeFilter({
   ranges?: readonly TimeRangeOption[];
 }) {
   const { t } = useT("usage");
+  const wsId = useWorkspaceId();
+  const lockedTrackedRef = useRef(false);
   const current = ranges.find((r) => r.days === days) ?? TIME_RANGES[2];
   const hasLocked = ranges.some((r) => !isRangeAllowed(r.days, maxDays));
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (!open || !hasLocked || maxDays === null || lockedTrackedRef.current) return;
+        lockedTrackedRef.current = true;
+        capturePaywallSeen({
+          workspaceId: wsId,
+          gate: "dashboard_history_days",
+          mode: "enforce",
+          state: "locked",
+          triggerSource: "dashboard_history_days",
+        });
+      }}
+    >
       <DropdownMenuTrigger
         render={
           <Button

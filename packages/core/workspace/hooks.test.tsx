@@ -162,4 +162,29 @@ describe("useActorName", () => {
     expect(result.current.hasActor("member", "user-1")).toBe(true);
     expect(result.current.hasActor("member", "departed-user")).toBe(false);
   });
+
+  // #12377: someone else's private agent is not in the viewer's directory but
+  // writes comments they read. It is named without counting as an actor the
+  // viewer can open.
+  it("names an agent the directory leaves out, without adding it to the directory", () => {
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [{ id: "agent-1", name: "Walt", avatar_url: null }]);
+    qc.setQueryData(workspaceKeys.agentNames("ws-1"), [
+      { id: "agent-2", name: "Release Bot", avatar_url: "https://example.com/bot.png" },
+    ]);
+    const pending = () => new Promise<never>(() => {});
+    setApiInstance({
+      listMembers: pending, listAgents: pending, listAgentNames: pending, listSquads: pending,
+      getBaseUrl: () => "",
+    } as unknown as ApiClient);
+
+    const { result } = renderHook(() => useActorName(), { wrapper: createWrapper(qc) });
+
+    expect(result.current.getActorName("agent", "agent-1")).toBe("Walt");
+    expect(result.current.getActorName("agent", "agent-2")).toBe("Release Bot");
+    expect(result.current.getAgentName("agent-2")).toBe("Release Bot");
+    expect(result.current.getActorInitials("agent", "agent-2")).toBe("RB");
+    expect(result.current.getActorAvatarUrl("agent", "agent-2")).toBe("https://example.com/bot.png");
+    expect(result.current.hasActor("agent", "agent-2")).toBe(false);
+    expect(result.current.getActorName("agent", "agent-3")).toBe("Unknown Agent");
+  });
 });

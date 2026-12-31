@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   Activity,
   AtSign,
@@ -204,7 +204,7 @@ export function InboxFilterChipsBar({ wsId, filters }: { wsId: string; filters: 
             height: "auto",
             marginBottom: 8,
             transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            transitionEnd: { overflow: "visible" },
+            ...UI_CLIP_UNTIL_SETTLED,
           }}
           exit={
             reduceMotion
@@ -221,11 +221,13 @@ export function InboxFilterChipsBar({ wsId, filters }: { wsId: string; filters: 
         >
           <div
             data-testid="inbox-filter-chips"
-            className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-1.5 py-1.5"
+            className="relative flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-1.5 py-1.5"
           >
-            {chips.map((chip) => (
-              <ChipSpan key={chip.key} chip={chip} compact />
-            ))}
+            <AnimatePresence initial={false} mode="popLayout">
+              {chips.map((chip) => (
+                <ChipSpan key={chip.key} chip={chip} compact />
+              ))}
+            </AnimatePresence>
             <Button
               variant="ghost"
               size="icon-xs"

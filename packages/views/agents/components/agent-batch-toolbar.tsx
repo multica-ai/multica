@@ -222,7 +222,7 @@ export function AgentBatchToolbar({
       {rows.length > 0 && <Dialog open={confirmArchive} onOpenChange={setConfirmArchive}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="break-all">
+            <DialogTitle className="break-all pr-6 leading-tight">
               {t(($) => $.row_actions.archive_dialog_title, {
                 name:
                   rows.length === 1 && rows[0]
@@ -258,7 +258,7 @@ export function AgentBatchToolbar({
               }}
             >
               {busy ? (
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
               ) : null}
               {t(($) => $.row_actions.archive_dialog_confirm)}
             </Button>
@@ -311,6 +311,7 @@ export function AgentBatchToolbar({
             canEdit
             hideFooter
             membersAccess={membersAccess}
+            workspaceId={wsId}
             lockedMemberPool={sharedMembers}
             onReadyChange={handleAccessReadyChange}
           />
@@ -336,7 +337,7 @@ export function AgentBatchToolbar({
               }}
             >
               {busy ? (
-                <Loader2 className="mr-1 size-3.5 animate-spin" />
+                <Loader2 className="mr-1 size-3.5 animate-spin motion-reduce:animate-none" />
               ) : null}
               {t(($) => $.row_actions.set_access_dialog_confirm)}
             </Button>

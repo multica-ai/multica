@@ -25,7 +25,11 @@ func (q *Queries) CountRecentFeedbackByUser(ctx context.Context, userID pgtype.U
 
 const createFeedback = `-- name: CreateFeedback :one
 INSERT INTO feedback (user_id, workspace_id, message, metadata)
-VALUES ($1, $4, $2, $3)
+VALUES (
+    $1,
+    (SELECT workspace.id FROM workspace WHERE workspace.id = $4 FOR KEY SHARE),
+    $2, $3
+)
 RETURNING id, user_id, workspace_id, message, metadata, created_at
 `
 
@@ -36,6 +40,10 @@ type CreateFeedbackParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete) without making
+// it a condition: feedback outlives its workspace, which teardown detaches
+// (DeleteWorkspaceAdministration), so feedback naming a workspace that is gone
+// is kept with no workspace, as if it had been written just before.
 func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) (Feedback, error) {
 	row := q.db.QueryRow(ctx, createFeedback,
 		arg.UserID,

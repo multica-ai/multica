@@ -6,9 +6,13 @@
 
 # --- Dependencies + sources ---
 # Same pinned Node as Dockerfile.web; bump them together.
-FROM node:22.23.4-alpine AS deps
+FROM node:22.23.4-alpine3.24 AS deps
 
 WORKDIR /app
+
+# npm registry for corepack and pnpm. Override it to build behind a mirror.
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY npm_config_registry=$NPM_REGISTRY
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
 # Root pnpm patchedDependencies is read even without the mobile workspace.
@@ -35,12 +39,24 @@ COPY packages/views/ packages/views/
 COPY packages/core/ packages/core/
 COPY packages/ui/ packages/ui/
 
-# --- Runtime ---
-FROM node:22.23.4-alpine AS runner
+# Extract only the release license from the npm tarball on every architecture.
+# Update the checksum from upstream's LICENSE when bumping Node.
+RUN wget -O /tmp/node-release.tgz "${NPM_REGISTRY%/}/node-linux-x64/-/node-linux-x64-${NODE_VERSION}.tgz" && \
+    tar -xOzf /tmp/node-release.tgz package/LICENSE > /usr/local/LICENSE && \
+    echo "c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4  /usr/local/LICENSE" | sha256sum -c - && \
+    rm /tmp/node-release.tgz
 
-# Alpine openssl security fixes (CVE-2026-63073, CVE-2026-75803).
-# Remove once the pinned node image includes libssl3 >= 3.5.8-r0.
-RUN apk add --no-cache "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0"
+# --- Runtime ---
+# Match the deps stage's Alpine series, but do not inherit its npm layers.
+FROM alpine:3.24 AS runner
+
+# libstdc++ provides the C++ runtime for Node. Keep the OpenSSL security floors.
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|" /etc/apk/repositories && \
+    apk add --no-cache libstdc++ "libcrypto3>=3.5.8-r0" "libssl3>=3.5.8-r0" && \
+    addgroup -g 1000 node && adduser -u 1000 -G node -s /bin/sh -D node
+COPY --from=deps /usr/local/bin/node /usr/local/bin/docker-entrypoint.sh /usr/local/bin/
+COPY --from=deps /usr/local/LICENSE /usr/local/LICENSE
 
 ENV NODE_ENV=production
 ENV COLLAB_PORT=8095
@@ -55,5 +71,6 @@ WORKDIR /app/apps/collab
 
 EXPOSE 8095
 
+ENTRYPOINT ["docker-entrypoint.sh"]
 # One process, so SIGTERM reaches the handler that stores open docs.
 CMD ["node", "--import", "tsx", "src/index.ts"]

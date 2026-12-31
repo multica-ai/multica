@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 )
@@ -337,5 +338,29 @@ func TestCallbackForAMemberOutsideAccessAllowlistIsRefused(t *testing.T) {
 	}
 	if comment := latestComment(t, issueID); comment.AuthorType != "plugin" {
 		t.Fatalf("only the plugin's comment may land, got author_type=%q", comment.AuthorType)
+	}
+}
+
+// A suspension keeps the membership, so the callback has to check the account
+// itself: a token issued before the suspension stops working at once.
+func TestCallbackForASuspendedMemberIsRefused(t *testing.T) {
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	withCallbackTokens(t)
+	installationID := installHookPlugin(t)
+	issueID := createTestIssue(t, "Callback suspended account", "todo", "none")
+	token := issueCallbackToken(t, installationID, service.HookActor{Type: "member", ID: parseUUID(testUserID)})
+	read := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		testHandler.GetPluginIssue(recorder, callbackRequest(token, http.MethodGet,
+			"/v1/issues/"+issueID, nil, map[string]string{"issue_ref": issueID}))
+		return recorder
+	}
+	if recorder := read(); recorder.Code != http.StatusOK {
+		t.Fatalf("before the suspension: status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	testutil.SetAccountState(t, testUserID, auth.AccountSuspended)
+	if recorder := read(); recorder.Code != http.StatusForbidden {
+		t.Fatalf("after the suspension: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }

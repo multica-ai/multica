@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/chattitle"
@@ -25,6 +26,31 @@ func chatTitleSource(body, commandText string, consumedFresh bool) string {
 			}
 		}
 		return commandText
+	}
+	return selectedContextTitleSource(body)
+}
+
+var (
+	recentContextBlock = regexp.MustCompile(`(?s)<recent_context[^>]*>.*?</recent_context>`)
+	selectedBlocks     = []*regexp.Regexp{
+		regexp.MustCompile(`(?s)<quoted_part>\n?(.*?)\n?</quoted_part>`),
+		// Attribute values are Go-quoted by every renderer, so a sender
+		// named "Dev > Ops" does not end the tag early.
+		regexp.MustCompile(`(?s)<quoted_message(?:\s+[a-z_]+="(?:[^"\\]|\\.)*")*>\n?(.*?)\n?</quoted_message>`),
+	}
+)
+
+// selectedContextTitleSource names a Chat whose first turn carries no typed
+// text — a bare /new or /clear sent as a reply — after what the sender
+// selected rather than the markup around it: the passage they picked out,
+// else the message they replied to. Recent history is never theirs to name
+// the Chat after.
+func selectedContextTitleSource(body string) string {
+	rest := recentContextBlock.ReplaceAllString(body, "")
+	for _, block := range selectedBlocks {
+		if m := block.FindStringSubmatch(rest); m != nil {
+			return m[1]
+		}
 	}
 	return body
 }

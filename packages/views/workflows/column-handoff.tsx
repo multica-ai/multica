@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { Plus, Workflow } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses";
 import { statusAcceptsHandoff, workflowStep } from "@multica/core/issue-workflows";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { IssueWorkflow, Project } from "@multica/core/types";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { ActorAvatar } from "../common/actor-avatar";
 import { useStatusLabel } from "../issues/utils/status-label";
@@ -30,6 +32,7 @@ export function ColumnHandoff({
 }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
+  const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
   const handlerLabel = useStepHandlerLabel(project);
   const { getActorName } = useActorName();
@@ -37,36 +40,43 @@ export function ColumnHandoff({
   const [open, setOpen] = useState(false);
   const sharing = useWorkflowSharing(workflow, project.id);
   const step = workflowStep(workflow, status);
-  if (!step || !statusAcceptsHandoff(status)) return null;
+  if (!step || !statusAcceptsHandoff(status, catalog)) return null;
   const label = handlerLabel(step);
   if (!label && !canEdit) return null;
   const actor = stepHandlerActor(step, project);
+  const action = label
+    ? t(($) => $.workflows.hands_off_to, { name: label })
+    : t(($) => $.workflows.handoff.add);
+  const text = actor ? getActorName(actor.type, actor.id) : label ?? action;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          label ? (
+      {/* Start at one third of the header, capped at the natural label width.
+          Longer names can grow into space left by a short status. The add
+          button keeps its hit area in the vertical padding around the row. */}
+      <TruncatedTooltip content={action}>
+        <PopoverTrigger
+          render={
             <button
               type="button"
-              className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-md border border-surface-border bg-background/70 py-0.5 pl-0.5 pr-2 text-caption transition-colors hover:bg-accent"
-              aria-label={t(($) => $.workflows.hands_off_to, { name: label })}
-              title={t(($) => $.workflows.hands_off_to, { name: label })}
+              className={`ml-auto inline-flex min-w-0 max-w-max basis-1/3 grow shrink-0 items-center rounded-md py-0.5 text-caption hover:bg-accent ${
+                label
+                  ? "gap-1 border border-surface-border bg-background/70 pl-0.5 pr-2 transition-colors"
+                  : "relative min-h-7 gap-0.5 px-1.5 after:absolute after:inset-x-0 after:-inset-y-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/column:opacity-100 data-popup-open:opacity-100"
+              }`}
+              aria-label={action}
+              title={step.handler.type === "project_lead" ? action : undefined}
             >
-              {actor && <ActorAvatar actorType={actor.type} actorId={actor.id} size="xs" profileLink={false} />}
-              <span className="truncate">{actor ? getActorName(actor.type, actor.id) : label}</span>
+              {label ? (
+                actor && <ActorAvatar actorType={actor.type} actorId={actor.id} size="xs" profileLink={false} />
+              ) : (
+                <Plus aria-hidden className="size-3 shrink-0" />
+              )}
+              <span className="truncate">{text}</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/column:opacity-100 data-popup-open:opacity-100"
-            >
-              <Plus aria-hidden className="size-3" />
-              {t(($) => $.workflows.handoff.add)}
-            </button>
-          )
-        }
-      />
+          }
+        />
+      </TruncatedTooltip>
       <PopoverContent align="end" className="w-[26rem] max-w-[calc(100vw-2rem)] p-4">
         <div className="mb-3 space-y-0.5">
           <p className="text-body font-medium">{t(($) => $.workflows.handoff.title, { status: labelOf(status) })}</p>

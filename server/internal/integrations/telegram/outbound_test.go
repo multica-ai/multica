@@ -244,7 +244,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		requests = append(requests, requestRecord{method: method, body: body})
 		w.Header().Set("Content-Type", "application/json")
-		if method == "sendMessage" {
+		if method == "sendRichMessage" {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":42,"type":"private"},"date":0,"text":"hello"}}`))
 			return
 		}
@@ -257,8 +257,9 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	o := NewOutbound(q, nil, api.URL, api.Client(), nil)
 	taskID := telegramTestEvent().TaskID
 	partial := events.Event{
-		TaskID: taskID,
-		Type:   protocol.EventTaskMessage,
+		TaskID:        taskID,
+		ChatSessionID: telegramTestEvent().ChatSessionID,
+		Type:          protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{
 			TaskID:  taskID,
 			Type:    "text",
@@ -267,7 +268,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	}
 
 	o.handleTaskMessage(partial)
-	if len(requests) != 1 || requests[0].method != "sendMessage" {
+	if len(requests) != 1 || requests[0].method != "sendRichMessage" {
 		t.Fatalf("first partial requests = %+v", requests)
 	}
 	reply, ok := requests[0].body["reply_parameters"].(map[string]any)
@@ -290,7 +291,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	if len(requests) != 2 || requests[1].method != "editMessageText" {
 		t.Fatalf("second partial requests = %+v", requests)
 	}
-	if requests[1].body["message_id"] != float64(99) || requests[1].body["text"] != "hello world" {
+	if requests[1].body["message_id"] != float64(99) || sentText(requests[1].body) != "hello world" {
 		t.Fatalf("second partial body = %#v", requests[1].body)
 	}
 
@@ -309,7 +310,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	if len(requests) != 3 || requests[2].method != "editMessageText" {
 		t.Fatalf("final requests = %+v", requests)
 	}
-	if requests[2].body["message_id"] != float64(99) || requests[2].body["text"] != "hello world!" {
+	if requests[2].body["message_id"] != float64(99) || sentText(requests[2].body) != "hello world!" {
 		t.Fatalf("final body = %#v", requests[2].body)
 	}
 	if _, exists := o.streams[taskID]; exists {
@@ -333,7 +334,7 @@ func TestOutboundThrottlesConcurrentTasksPerChat(t *testing.T) {
 	second := "00000000-0000-0000-0000-000000000005"
 	for _, taskID := range []string{first, second} {
 		o.handleTaskMessage(events.Event{
-			TaskID: taskID, Type: protocol.EventTaskMessage,
+			TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 			Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: taskID},
 		})
 	}
@@ -358,7 +359,7 @@ func TestOutboundCancellationClearsStateAndKeepsPartialMessage(t *testing.T) {
 
 	bus := events.New()
 	o.Register(bus)
-	bus.Publish(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID})
+	bus.Publish(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID})
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -420,7 +421,7 @@ func TestOutboundCancellationPreservesActiveRetryAfter(t *testing.T) {
 	o.streams[taskID] = &streamState{chatID: 42, schedule: schedule}
 	o.mu.Unlock()
 
-	o.handleTaskCancelled(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID})
+	o.handleTaskCancelled(events.Event{Type: protocol.EventTaskCancelled, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID})
 
 	o.mu.Lock()
 	reused := o.retainChatLocked("bot-a", 42)
@@ -695,7 +696,7 @@ func TestOutboundCompletionWaitsForRetryAfterBackoff(t *testing.T) {
 	}
 	taskID := telegramTestEvent().TaskID
 	partial := events.Event{
-		TaskID: taskID, Type: protocol.EventTaskMessage,
+		TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: "hello"},
 	}
 	o.handleTaskMessage(partial)
@@ -710,7 +711,7 @@ func TestOutboundCompletionWaitsForRetryAfterBackoff(t *testing.T) {
 	if err := sendTerminalReplySynchronouslyForTest(context.Background(), o, done); err != nil {
 		t.Fatalf("finish chat after 429: %v", err)
 	}
-	if strings.Join(methods, ",") != "sendMessage,editMessageText,editMessageText" {
+	if strings.Join(methods, ",") != "sendRichMessage,editMessageText,editMessageText" {
 		t.Fatalf("methods = %v", methods)
 	}
 	if len(waited) != 1 || waited[0] != 2*time.Second {
@@ -924,14 +925,12 @@ func TestOutboundSameSessionSecondReplyCannotOvertakeFirst(t *testing.T) {
 	var firstOnce sync.Once
 	var secondOnce sync.Once
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Text string `json:"text"`
-		}
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Text == "first" {
+		if sentText(body) == "first" {
 			firstOnce.Do(func() { close(firstStarted) })
 			<-releaseFirst
-		} else if body.Text == "second" {
+		} else if sentText(body) == "second" {
 			secondOnce.Do(func() { close(secondStarted) })
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -1095,11 +1094,9 @@ func TestOutboundRetryResumesAtFailedChunkWithoutRepeatingSuccess(t *testing.T) 
 	var sequence []byte
 	var requests atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Text string `json:"text"`
-		}
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		sequence = append(sequence, body.Text[0])
+		sequence = append(sequence, sentText(body)[0])
 		request := requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if request == 2 {
@@ -1328,6 +1325,54 @@ func TestOutboundInvalidTerminalReplyIdentityFailsFast(t *testing.T) {
 	}
 }
 
+// countingDeliveryQueries counts the lookups that ask whether a run answers a
+// Telegram message. Nothing else is reachable for a run that does not.
+type countingDeliveryQueries struct {
+	outboundQueries
+	lookups int
+}
+
+func (q *countingDeliveryQueries) GetChannelTaskDelivery(context.Context, pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	q.lookups++
+	return db.ChannelTaskDelivery{}, pgx.ErrNoRows
+}
+
+// Every run on the server publishes these events, and most of them work on
+// issues. Those must cost no query per line of output, and a failed or
+// cancelled one is not a fault in the Telegram integration.
+func TestOutboundIgnoresRunsOutsideAChat(t *testing.T) {
+	var logs bytes.Buffer
+	q := &countingDeliveryQueries{}
+	o := NewOutbound(q, nil, "", nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	bus := events.New()
+	o.Register(bus)
+
+	const taskID = "0199a4e8-22ce-7b01-bba5-000000000001"
+	publish := func(eventType, chatSessionID string, payload any) {
+		bus.Publish(events.Event{Type: eventType, TaskID: taskID, ChatSessionID: chatSessionID, Payload: payload})
+	}
+	text := protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: "working on it"}
+	for range 3 {
+		publish(protocol.EventTaskMessage, "", text)
+		publish(protocol.EventTaskMessage, "", protocol.TaskMessagePayload{TaskID: taskID, Type: "tool_use", Tool: "Bash"})
+	}
+	publish(protocol.EventTaskFailed, "", map[string]any{"task_id": taskID, "retry_pending": false})
+	publish(protocol.EventTaskCancelled, "", map[string]any{"task_id": taskID})
+
+	if q.lookups != 0 {
+		t.Errorf("an issue run cost %d delivery lookups, want 0", q.lookups)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("an issue run was logged: %s", logs.String())
+	}
+
+	// A chat run still has to be looked up: it may have come from Telegram.
+	publish(protocol.EventTaskMessage, "0199a4e8-22ce-7b01-bba5-000000000002", text)
+	if q.lookups != 1 {
+		t.Errorf("a chat run cost %d delivery lookups, want 1", q.lookups)
+	}
+}
+
 func TestOutboundTerminalReplyUsesPayloadTaskIDFromProductionEvent(t *testing.T) {
 	delivered := make(chan struct{})
 	var deliveredOnce sync.Once
@@ -1379,7 +1424,7 @@ func TestOutboundRetryPendingFailureCleansStreamWithoutNotice(t *testing.T) {
 	o.mu.Unlock()
 
 	o.handleTaskFailed(events.Event{
-		Type: protocol.EventTaskFailed, TaskID: taskID,
+		Type: protocol.EventTaskFailed, TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID,
 		Payload: map[string]any{"retry_pending": true},
 	})
 

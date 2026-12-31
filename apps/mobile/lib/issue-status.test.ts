@@ -270,3 +270,23 @@ describe("isCustomStatus", () => {
     expect(isCustomStatus(buildIssueStatusCatalog([]), "qa")).toBe(false);
   });
 });
+
+describe("isParked", () => {
+  it("falls back to legacy backlog parking when parks_agent is absent", () => {
+    const unloaded = buildIssueStatusCatalog(undefined);
+    expect(unloaded.isParked("backlog")).toBe(true);
+    expect(unloaded.isParked("todo")).toBe(false);
+    expect(unloaded.isParked("done")).toBe(false);
+  });
+
+  it("honors explicit parks_agent on backlog and custom non-terminal statuses", () => {
+    const c = buildIssueStatusCatalog([
+      entry("backlog", "unstarted", { is_system: true, parks_agent: false }),
+      entry("triage_wait", "unstarted", { parks_agent: true }),
+      entry("shipped", "done", { parks_agent: true }),
+    ]);
+    expect(c.isParked("backlog")).toBe(false);
+    expect(c.isParked("triage_wait")).toBe(true);
+    expect(c.isParked("shipped")).toBe(false);
+  });
+});

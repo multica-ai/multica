@@ -6,6 +6,8 @@
   "error_boundary": {
     "title": "Something went wrong displaying this section.",
     "description": "An unexpected error occurred.",
-    "try_again": "Try again"
+    "try_again": "Try again",
+    "chunk_description": "This part of the page could not be loaded. Reload the page and try again.",
+    "reload": "Reload"
   }
 }

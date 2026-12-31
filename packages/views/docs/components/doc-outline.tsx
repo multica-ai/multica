@@ -17,15 +17,14 @@ const ACTIVE_OFFSET = 96;
 /** Space kept above a heading the outline scrolls to. */
 const SCROLL_MARGIN = 24;
 
-const DEFAULT_HEADING_SELECTOR = ".ProseMirror > h1, .ProseMirror > h2, .ProseMirror > h3";
-
 /** Top-level H1–H3 of the rendered document, in order; empty headings skipped.
  *  An editor still mounting behind `hidden` has no positions yet, so it is not read. */
-export function readOutline(
-  root: ParentNode,
-  selector: string = DEFAULT_HEADING_SELECTOR,
-): OutlineHeading[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(selector))
+export function readOutline(root: ParentNode): OutlineHeading[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      ".ProseMirror > h1, .ProseMirror > h2, .ProseMirror > h3",
+    ),
+  )
     .filter((element) => !element.closest("[hidden]"))
     .map((element) => ({
       level: Number(element.tagName.slice(1)),
@@ -57,7 +56,6 @@ export function useDocOutline(
   rootRef: RefObject<HTMLElement | null>,
   scrollRef: RefObject<HTMLElement | null>,
   bodyKey?: string | number,
-  selector: string = DEFAULT_HEADING_SELECTOR,
 ) {
   const [headings, setHeadings] = useState<OutlineHeading[]>([]);
 
@@ -67,10 +65,10 @@ export function useDocOutline(
     // The editor mounts after first paint and re-renders headings in place, so
     // watch the DOM rather than the Markdown.
     return watchDom(root, () => {
-      const next = readOutline(root, selector);
+      const next = readOutline(root);
       setHeadings((prev) => (sameOutline(prev, next) ? prev : next));
     });
-  }, [rootRef, bodyKey, selector]);
+  }, [rootRef, bodyKey]);
 
   const scrollTo = (heading: OutlineHeading) => {
     const scroller = scrollRef.current;
@@ -115,12 +113,10 @@ export function DocOutline({
   headings,
   scrollRef,
   onSelect,
-  className,
 }: {
   headings: OutlineHeading[];
   scrollRef: RefObject<HTMLElement | null>;
   onSelect: (heading: OutlineHeading) => void;
-  className?: string;
 }) {
   const { t } = useT("docs");
   const activeIndex = useActiveHeading(headings, scrollRef);
@@ -128,7 +124,7 @@ export function DocOutline({
   return (
     <nav
       aria-label={t(($) => $.outline)}
-      className={cn("sticky top-8 max-h-[70vh] overflow-y-auto", className)}
+      className="sticky top-8 max-h-[70vh] overflow-y-auto"
     >
       <ul className="border-l">
         {headings.map((heading, i) => (

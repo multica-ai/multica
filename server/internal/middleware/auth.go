@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -19,12 +21,13 @@ import (
 func uuidToString(u pgtype.UUID) string { return util.UUIDToString(u) }
 
 // rejectDeniedUser writes the response and returns true when the
-// authenticated user's account has been deleted, is temporarily disabled, or
-// is outside ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
+// authenticated user's account has been deleted, is suspended, or is outside
+// ACCESS_ALLOWED_EMAILS. email is the credential's own email claim
 // when it carries one; otherwise the allowlist resolves it from userID.
 func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, authPath string) bool {
-	if err := auth.CheckAccountNotDeleted(r.Context(), userID); err != nil {
-		if errors.Is(err, auth.ErrAccountDeleted) {
+	if err := auth.CheckAccountState(r.Context(), userID); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrAccountDeleted):
 			slog.Info(
 				"auth: deleted account rejected",
 				"path", r.URL.Path,
@@ -34,20 +37,18 @@ func rejectDeniedUser(w http.ResponseWriter, r *http.Request, userID, email, aut
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(auth.AccountDeletedBody))
-			return true
+		case errors.Is(err, auth.ErrAccountSuspended):
+			slog.Warn(
+				"auth: suspended account rejected",
+				"path", r.URL.Path,
+				"user_id", userID,
+				"auth_path", authPath,
+			)
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
+		default:
+			slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
+			writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
 		}
-		slog.Error("auth: account state check failed", "path", r.URL.Path, "user_id", userID, "error", err)
-		writeError(w, http.StatusServiceUnavailable, "failed to verify account access")
-		return true
-	}
-	if auth.IsTemporarilyDisabledUser(userID, email) {
-		slog.Warn(
-			"auth: temporarily disabled user rejected",
-			"path", r.URL.Path,
-			"user_id", userID,
-			"auth_path", authPath,
-		)
-		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return true
 	}
 	if err := auth.CheckUserAccess(r.Context(), userID, email); err != nil {
@@ -185,64 +186,31 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 				// client tried to send.
 				r.Header.Set("X-Actor-Source", "task_token")
 				run := NewTaskRun(tt.UserID, tt.AgentOwnerID, tt.OriginatorUserID, tt.AccountableUserID)
-				next.ServeHTTP(w, r.WithContext(WithTaskRun(r.Context(), run)))
+				ctx := WithPrincipal(r.Context(), Principal{
+					CredentialType: CredentialTaskToken,
+					CredentialRef:  uuidToString(tt.TaskID),
+					UserID:         userID,
+					AgentID:        uuidToString(tt.AgentID),
+					TaskID:         uuidToString(tt.TaskID),
+				})
+				next.ServeHTTP(w, r.WithContext(WithTaskRun(ctx, run)))
 				return
 			}
 
 			// PAT: tokens starting with "mul_"
 			if strings.HasPrefix(tokenString, "mul_") {
-				hash := auth.HashToken(tokenString)
-
-				// Cache hit: TTL has not expired, the token was valid the
-				// last time we looked, and nothing has invalidated the
-				// entry since. Skip the DB SELECT and the last_used_at
-				// UPDATE — last_used_at is bumped once per TTL window.
-				if userID, ok := patCache.Get(r.Context(), hash); ok {
-					if rejectDeniedUser(w, r, userID, "", "pat_cache") {
-						return
-					}
-					r.Header.Set("X-User-ID", userID)
-					next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(r.Context())))
+				patAuth, ok := resolvePAT(w, r, queries, patCache, tokenString, "pat")
+				if !ok {
 					return
 				}
-
-				if queries == nil {
-					http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+				if !auth.PATAllowsREST(patAuth.Scopes) {
+					slog.Warn("auth: scoped PAT rejected on REST API", "path", r.URL.Path, "user_id", patAuth.UserID)
+					writeError(w, http.StatusForbidden, "token scope does not allow REST API access")
 					return
 				}
-				pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
-				if err != nil {
-					if errors.Is(err, pgx.ErrNoRows) {
-						slog.Warn("auth: invalid PAT", "path", r.URL.Path, "error", err)
-						http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
-						return
-					}
-					slog.Warn("auth: PAT lookup unavailable", "path", r.URL.Path, "error", err)
-					http.Error(w, `{"error":"pat lookup unavailable"}`, http.StatusServiceUnavailable)
-					return
-				}
-
-				userID := uuidToString(pat.UserID)
-				if rejectDeniedUser(w, r, userID, "", "pat") {
-					return
-				}
-				r.Header.Set("X-User-ID", userID)
-
-				// Clamp cache TTL to the token's remaining lifetime so a
-				// PAT expiring in <AuthCacheTTL can't continue passing
-				// auth on a cache hit after expires_at.
-				var expiresAt time.Time
-				if pat.ExpiresAt.Valid {
-					expiresAt = pat.ExpiresAt.Time
-				}
-				patCache.Set(r.Context(), hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
-
-				// Cache miss = TTL expired (or first use after revoke /
-				// process restart). Refresh last_used_at; subsequent hits
-				// within the TTL window skip this write entirely.
-				go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
-
-				next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(r.Context())))
+				r.Header.Set("X-User-ID", patAuth.UserID)
+				ctx := WithPrincipal(r.Context(), patPrincipal(patAuth))
+				next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(ctx, patAuth)))
 				return
 			}
 
@@ -287,9 +255,45 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 			// (MUL-7436).
 			r = renewCookieSession(w, r, claims, fromCookie, cfSigner)
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), sessionPrincipal(claims, fromCookie))))
 		})
 	}
+}
+
+// sessionPrincipal describes a request authenticated by a login session JWT.
+// The session is referenced by a digest of its `sid`, which groups one
+// login's requests without putting a value the CSRF binding uses into logs.
+func sessionPrincipal(claims jwt.MapClaims, fromCookie bool) Principal {
+	sub, _ := claims["sub"].(string)
+	client, _ := claims[auth.SessionClientClaim].(string)
+	p := Principal{
+		CredentialType: CredentialSessionBearer,
+		UserID:         sub,
+		Client:         client,
+	}
+	if fromCookie {
+		p.CredentialType = CredentialSessionCookie
+	}
+	if sid, _ := claims["sid"].(string); sid != "" {
+		sum := sha256.Sum256([]byte(sid))
+		p.CredentialRef = "sid:" + hex.EncodeToString(sum[:8])
+	}
+	return p
+}
+
+// patPrincipal describes a request authenticated by a mul_ personal access
+// token or a moa_ MCP OAuth access token. Both are referenced by their
+// public prefix, the same value the token list shows.
+func patPrincipal(pat PATAuth) Principal {
+	p := Principal{
+		CredentialType: CredentialPAT,
+		CredentialRef:  pat.TokenPrefix,
+		UserID:         pat.UserID,
+	}
+	if pat.AuthType == "oauth" {
+		p.CredentialType = CredentialMCPOAuth
+	}
+	return p
 }
 
 // extractToken returns the bearer token and whether it came from a cookie.
@@ -307,4 +311,227 @@ func extractToken(r *http.Request) (token string, fromCookie bool) {
 	}
 
 	return "", false
+}
+
+// resolvePAT validates a raw mul_ Personal Access Token against patCache and
+// Postgres, applies deleted/suspended/allowlist checks, and returns its verified
+// authorization metadata. Writes an HTTP error and returns ok=false on failure.
+func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, patCache *auth.PATCache, tokenString, authPath string) (PATAuth, bool) {
+	hash := auth.HashToken(tokenString)
+
+	if entry, ok := patCache.GetEntry(r.Context(), hash); ok {
+		if rejectDeniedUser(w, r, entry.UserID, "", authPath+"_cache") {
+			return PATAuth{}, false
+		}
+		return PATAuth{
+			UserID:      entry.UserID,
+			TokenID:     entry.TokenID,
+			TokenName:   entry.TokenName,
+			TokenPrefix: entry.TokenPrefix,
+			Scopes:      entry.Scopes,
+			WorkspaceID: entry.WorkspaceID,
+		}, true
+	}
+
+	if queries == nil {
+		http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+		return PATAuth{}, false
+	}
+	pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("auth: invalid PAT", "path", r.URL.Path, "error", err)
+			http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+			return PATAuth{}, false
+		}
+		if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
+			w.WriteHeader(StatusClientClosedRequest)
+			return PATAuth{}, false
+		}
+		slog.Warn("auth: PAT lookup unavailable", "path", r.URL.Path, "error", err)
+		http.Error(w, `{"error":"pat lookup unavailable"}`, http.StatusServiceUnavailable)
+		return PATAuth{}, false
+	}
+
+	userID := uuidToString(pat.UserID)
+	if rejectDeniedUser(w, r, userID, "", authPath) {
+		return PATAuth{}, false
+	}
+
+	wsID := ""
+	if pat.WorkspaceID.Valid {
+		wsID = uuidToString(pat.WorkspaceID)
+	}
+	entry := auth.CachedPAT{
+		UserID:      userID,
+		TokenID:     uuidToString(pat.ID),
+		TokenName:   pat.Name,
+		TokenPrefix: pat.TokenPrefix,
+		Scopes:      pat.Scopes,
+		WorkspaceID: wsID,
+	}
+
+	var expiresAt time.Time
+	if pat.ExpiresAt.Valid {
+		expiresAt = pat.ExpiresAt.Time
+	}
+	patCache.SetEntry(r.Context(), hash, entry, auth.TTLForExpiry(time.Now(), expiresAt))
+
+	// Cache miss = TTL expired (or first use after revoke / process restart).
+	// Refresh last_used_at; subsequent hits within the TTL window skip this write.
+	go queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
+
+	return PATAuth{
+		UserID:      userID,
+		TokenID:     entry.TokenID,
+		TokenName:   pat.Name,
+		TokenPrefix: pat.TokenPrefix,
+		Scopes:      pat.Scopes,
+		WorkspaceID: wsID,
+	}, true
+}
+
+// MCPAuth authenticates external callers to the public MCP gateway (/mcp and
+// /w/{slug}/mcp). It accepts Bearer OAuth 2.1 access tokens (moa_) and Personal
+// Access Tokens (mul_), refusing browser cookies (no CSRF surface), JWTs, and
+// mat_ agent task tokens. Every authenticated request is stamped with
+// X-Actor-Source: mcp so downstream handlers always classify it as a machine
+// credential and deny human-only routes.
+func MCPAuth(queries *db.Queries, patCache *auth.PATCache) func(http.Handler) http.Handler {
+	return MCPAuthWithPublicURL(queries, patCache, "")
+}
+
+// MCPAuthWithPublicURL is like MCPAuth but uses publicAPIURL (when non-empty)
+// to emit RFC 9728 resource_metadata URLs in WWW-Authenticate challenge headers.
+func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAPIURL string) func(http.Handler) http.Handler {
+	trimmedPublic := strings.TrimRight(strings.TrimSpace(publicAPIURL), "/")
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Del("X-Actor-Source")
+			r.Header.Del("X-Agent-ID")
+			r.Header.Del("X-Task-ID")
+			r.Header.Del("X-User-ID")
+			r.Header.Del("X-User-Email")
+
+			wwwChallenge := func(errCode string) string {
+				metaURL := mcpResourceMetadataURL(trimmedPublic, r)
+				parts := []string{`Bearer realm="multica-mcp"`}
+				if metaURL != "" {
+					parts = append(parts, `resource_metadata="`+metaURL+`"`)
+				}
+				if errCode != "" {
+					parts = append(parts, `error="`+errCode+`"`)
+				}
+				return strings.Join(parts, ", ")
+			}
+
+			authHeader := r.Header.Get("Authorization")
+			tokenString, ok := strings.CutPrefix(authHeader, "Bearer ")
+			tokenString = strings.TrimSpace(tokenString)
+			if !ok || tokenString == "" {
+				w.Header().Set("WWW-Authenticate", wwwChallenge(""))
+				writeError(w, http.StatusUnauthorized, "missing bearer token")
+				return
+			}
+
+			var patAuth PATAuth
+			switch {
+			case strings.HasPrefix(tokenString, "moa_"):
+				resolved, resolvedOK := resolveMCPOAuthAccessToken(w, r, queries, tokenString, wwwChallenge("invalid_token"))
+				if !resolvedOK {
+					return
+				}
+				patAuth = resolved
+			case strings.HasPrefix(tokenString, "mul_"):
+				w.Header().Set("WWW-Authenticate", wwwChallenge("invalid_token"))
+				resolved, resolvedOK := resolvePAT(w, r, queries, patCache, tokenString, "mcp_pat")
+				if !resolvedOK {
+					return
+				}
+				w.Header().Del("WWW-Authenticate")
+				resolved.AuthType = "pat"
+				patAuth = resolved
+			default:
+				w.Header().Set("WWW-Authenticate", wwwChallenge("invalid_token"))
+				writeError(w, http.StatusUnauthorized, "MCP requires an OAuth access token (moa_) or personal access token (mul_)")
+				return
+			}
+
+			if !auth.PATAllowsMCPRead(patAuth.Scopes) {
+				writeError(w, http.StatusForbidden, "token scope does not allow MCP access")
+				return
+			}
+
+			r.Header.Set("X-User-ID", patAuth.UserID)
+			r.Header.Set("X-Actor-Source", "mcp")
+			ctx := WithPrincipal(r.Context(), patPrincipal(patAuth))
+			next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(ctx, patAuth)))
+		})
+	}
+}
+
+func resolveMCPOAuthAccessToken(w http.ResponseWriter, r *http.Request, queries *db.Queries, rawToken, wwwAuthenticate string) (PATAuth, bool) {
+	if queries == nil {
+		w.Header().Set("WWW-Authenticate", wwwAuthenticate)
+		writeError(w, http.StatusUnauthorized, "invalid or expired token")
+		return PATAuth{}, false
+	}
+	hash := auth.HashToken(rawToken)
+	row, err := queries.GetActiveMCPOAuthAccessTokenByHash(r.Context(), hash)
+	if err != nil {
+		w.Header().Set("WWW-Authenticate", wwwAuthenticate)
+		writeError(w, http.StatusUnauthorized, "invalid or expired token")
+		return PATAuth{}, false
+	}
+	userID := uuidToString(row.UserID)
+	if rejectDeniedUser(w, r, userID, "", "mcp_oauth") {
+		return PATAuth{}, false
+	}
+	go func(grantID pgtype.UUID) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = queries.TouchMCPOAuthGrantLastUsed(ctx, grantID)
+	}(row.GrantID)
+
+	return PATAuth{
+		UserID:      userID,
+		TokenPrefix: row.TokenPrefix,
+		Scopes:      row.Scopes,
+		WorkspaceID: uuidToString(row.WorkspaceID),
+		AuthType:    "oauth",
+		GrantID:     uuidToString(row.GrantID),
+		ClientName:  row.ClientName,
+	}, true
+}
+
+func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
+	origin := publicAPIURL
+	if origin == "" && r != nil {
+		proto := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+		if proto != "http" && proto != "https" {
+			if r.TLS != nil {
+				proto = "https"
+			} else {
+				proto = "http"
+			}
+		}
+		host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+		if host == "" {
+			host = strings.TrimSpace(r.Host)
+		}
+		if host != "" {
+			origin = proto + "://" + host
+		}
+	}
+	reqPath := "/mcp"
+	if r != nil && strings.TrimSpace(r.URL.Path) != "" {
+		reqPath = strings.TrimRight(r.URL.Path, "/")
+		if reqPath == "" {
+			reqPath = "/mcp"
+		}
+	}
+	if origin == "" {
+		return "/.well-known/oauth-protected-resource" + reqPath
+	}
+	return origin + "/.well-known/oauth-protected-resource" + reqPath
 }

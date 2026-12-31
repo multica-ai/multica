@@ -88,3 +88,129 @@ describe("parseIssueDeepLink for chats", () => {
     expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
   });
 });
+
+const projectLink = (url: string) => `multica://open/project?url=${encodeURIComponent(url)}`;
+
+describe("parseIssueDeepLink for projects", () => {
+  it("opens a project detail preserving query and hash", () => {
+    expect(
+      parseIssueDeepLink(
+        projectLink("https://tasks.example/acme/projects/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?tab=activity#top"),
+        "https://tasks.example",
+      ),
+    ).toEqual({
+      kind: "project",
+      workspaceSlug: "acme",
+      path: "/acme/projects/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?tab=activity#top",
+    });
+  });
+
+  it("handles a configured base path", () => {
+    expect(
+      parseIssueDeepLink(
+        projectLink("http://localhost:3000/multica/acme/projects/proj-1"),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "project",
+      workspaceSlug: "acme",
+      path: "/acme/projects/proj-1",
+    });
+  });
+
+  it("rejects a project on a different instance", () => {
+    expect(
+      parseIssueDeepLink(projectLink("https://other.example/acme/projects/proj-1"), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    projectLink("https://tasks.example/acme/projects"),
+    projectLink("https://tasks.example/acme/projects/proj-1/extra"),
+    projectLink("https://tasks.example/acme/issues/ACM-42"),
+    link("https://tasks.example/acme/projects/proj-1"),
+    projectLink("https://tasks.example/acme%2Fevil/projects/proj-1"),
+  ])("ignores malformed or mismatched project links: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});
+
+const docLink = (url: string) => `multica://open/doc?url=${encodeURIComponent(url)}`;
+
+describe("parseIssueDeepLink for docs", () => {
+  it("opens a doc detail preserving query and comment hash", () => {
+    expect(
+      parseIssueDeepLink(
+        docLink("https://tasks.example/acme/docs/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?comment=c1#comment-c1"),
+        "https://tasks.example",
+      ),
+    ).toEqual({
+      kind: "doc",
+      workspaceSlug: "acme",
+      path: "/acme/docs/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?comment=c1#comment-c1",
+    });
+  });
+
+  it("opens a doc history route behind a base path", () => {
+    expect(
+      parseIssueDeepLink(
+        docLink("http://localhost:3000/multica/acme/docs/doc-1/history"),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "doc",
+      workspaceSlug: "acme",
+      path: "/acme/docs/doc-1/history",
+    });
+  });
+
+  it("rejects a doc on a different instance", () => {
+    expect(
+      parseIssueDeepLink(docLink("https://other.example/acme/docs/doc-1"), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    docLink("https://tasks.example/acme/docs"),
+    docLink("https://tasks.example/acme/docs/folders/folder-1"),
+    docLink("https://tasks.example/acme/docs/doc-1/extra"),
+    docLink("https://tasks.example/acme/issues/ACM-42"),
+    link("https://tasks.example/acme/docs/doc-1"),
+  ])("ignores malformed, collection, folder, or mismatched doc links: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});
+
+const settingsLink = (url: string) => `multica://open/settings?url=${encodeURIComponent(url)}`;
+const grant = `eyJ3b3Jrc3BhY2VfaWQiOiIxIn0.${"a1".repeat(32)}`;
+
+describe("parseIssueDeepLink for GitHub confirmations", () => {
+  it("opens Settings → Code with only the grant from the link", () => {
+    expect(
+      parseIssueDeepLink(
+        settingsLink(`http://localhost:3000/multica/acme/settings?tab=members&github_grant=${grant}&x=1#top`),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "settings",
+      workspaceSlug: "acme",
+      path: `/acme/settings?tab=code&github_grant=${grant}`,
+    });
+  });
+
+  it("rejects a grant for a different instance", () => {
+    expect(
+      parseIssueDeepLink(settingsLink(`https://other.example/acme/settings?github_grant=${grant}`), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    settingsLink("https://tasks.example/acme/settings?tab=code"),
+    settingsLink("https://tasks.example/acme/settings?github_grant=not-a-grant"),
+    settingsLink(`https://tasks.example/acme/issues?github_grant=${grant}`),
+    settingsLink(`https://tasks.example/acme%2Fevil/settings?github_grant=${grant}`),
+    link(`https://tasks.example/acme/settings?github_grant=${grant}`),
+  ])("ignores settings links without a grant: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});

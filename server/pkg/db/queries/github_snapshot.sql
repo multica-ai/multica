@@ -16,6 +16,70 @@ SELECT id, workspace_id, head_sha, state
 FROM github_pull_request
 WHERE installation_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4;
 
+-- name: HasGitHubPRSnapshotConsumer :one
+-- Gate for the event-driven snapshot triggers (pull_request webhook and CI
+-- events). A snapshot is only worth an installation API call when something
+-- reads it: a PR linked to at least one issue renders a snapshot card, and a
+-- PR watched by an active chat "checks finished" wakeup is matched by address
+-- without any issue link (same matching as watched_chat_prs in
+-- ListStaleChecksWatchedGitHubPRs). The same address can map to several
+-- per-workspace rows; a consumer in any of them justifies the single
+-- address-scoped fetch.
+SELECT (
+    EXISTS (
+        SELECT 1
+        FROM github_pull_request AS pr
+        JOIN issue_pull_request AS ipr ON ipr.pull_request_id = pr.id
+        WHERE pr.installation_id = sqlc.arg('installation_id')
+          AND pr.repo_owner = sqlc.arg('repo_owner')
+          AND pr.repo_name = sqlc.arg('repo_name')
+          AND pr.pr_number = sqlc.arg('pr_number')
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM github_pull_request AS pr
+        JOIN chat_wakeup AS cw
+          ON cw.workspace_id = pr.workspace_id
+         AND lower(pr.repo_owner) = lower(split_part(cw.condition->>'repo', '/', 1))
+         AND lower(pr.repo_name) = lower(split_part(cw.condition->>'repo', '/', 2))
+         AND pr.pr_number = CASE
+             WHEN COALESCE(cw.condition->>'number', '') ~ '^[0-9]{1,9}$' THEN (cw.condition->>'number')::INTEGER
+         END
+        WHERE pr.installation_id = sqlc.arg('installation_id')
+          AND pr.repo_owner = sqlc.arg('repo_owner')
+          AND pr.repo_name = sqlc.arg('repo_name')
+          AND pr.pr_number = sqlc.arg('pr_number')
+          AND cw.status = 'active'
+          AND cw.kind = 'condition'
+          AND cw.condition->>'type' = 'pull_request'
+          AND cw.condition->>'event' = 'checks_finished'
+    )
+)::boolean AS has_consumer;
+
+-- name: GetGitHubPRSnapshotForUpdate :one
+-- Reads the stored snapshot inside the write transaction so an identical
+-- fetch can skip the rewrite and the broadcast (MUL-11316). The lock is the
+-- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
+-- and the write see the same row.
+SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+       api_mergeable, api_merge_state_status, checks_rollup_state
+FROM github_pull_request
+WHERE id = $1
+FOR NO KEY UPDATE;
+
+-- name: ListGitHubPRCheckRunsForCompare :many
+SELECT head_sha, name, status, conclusion, details_url, is_status_context
+FROM github_pull_request_check_run
+WHERE pr_id = $1;
+
+-- name: TouchGitHubPRSnapshot :execrows
+-- The fetch matched the stored snapshot: only record when it was fetched.
+UPDATE github_pull_request
+SET snapshot_fetched_at = sqlc.arg('fetched_at')
+WHERE id = sqlc.arg('pr_id')
+  AND head_sha = sqlc.arg('head_sha')
+  AND snapshot_head_sha = sqlc.arg('head_sha');
+
 -- name: UpdateGitHubPRSnapshot :execrows
 -- Head-SHA anti-stale write (acceptance criterion 1): the snapshot is written
 -- only when the row's current head_sha still equals the head the snapshot was
@@ -31,6 +95,23 @@ SET api_mergeable          = sqlc.narg('api_mergeable'),
     updated_at             = now()
 WHERE id = sqlc.arg('pr_id') AND head_sha = sqlc.arg('head_sha');
 
+-- name: UpdateLocalGitHubPRSnapshot :execrows
+-- Atomic local-gh snapshot write: only succeeds while the PR still belongs to
+-- local sync (installation_id = 0) AND head_sha matches. If a GitHub App
+-- webhook took ownership (installation_id > 0) for the same head while this
+-- local snapshot was in flight, 0 rows are updated and the transaction aborts
+-- without replacing check runs.
+UPDATE github_pull_request
+SET api_mergeable          = sqlc.narg('api_mergeable'),
+    api_merge_state_status = sqlc.narg('api_merge_state_status'),
+    checks_rollup_state    = sqlc.narg('checks_rollup_state'),
+    snapshot_head_sha      = sqlc.arg('head_sha'),
+    snapshot_fetched_at    = sqlc.arg('fetched_at'),
+    updated_at             = now()
+WHERE id = sqlc.arg('pr_id')
+  AND installation_id = 0
+  AND head_sha = sqlc.arg('head_sha');
+
 -- name: DeleteGitHubPRCheckRuns :exec
 -- First half of the atomic per-check replace. Runs inside the same transaction
 -- as UpdateGitHubPRSnapshot and the inserts below.
@@ -44,36 +125,54 @@ INSERT INTO github_pull_request_check_run (
 );
 
 -- name: ListStaleUndecidedGitHubPRs :many
--- TTL / safety-net sweep source. Returns distinct addresses of open/draft PRs
--- whose snapshot is missing for the current head (never fetched or head_sha
--- advanced past snapshot_head_sha) or both stale and undecided. A decided
--- snapshot for the current head leaves the periodic refresh set; later webhook,
--- watched-wakeup, or view activity can still refresh it.
+-- TTL / safety-net sweep source. Returns distinct addresses of issue-linked
+-- open/draft PRs whose snapshot is missing for the current head (never
+-- fetched or head_sha advanced past snapshot_head_sha) or both stale and
+-- undecided. A decided snapshot for the current head leaves the periodic
+-- refresh set; later webhook, watched-wakeup, or view activity can still
+-- refresh it. Unlinked PRs watched by an active chat wakeup are swept by
+-- ListStaleChecksWatchedGitHubPRs on its tighter TTL instead.
 -- The caller advances an address cursor after each bounded batch. Rows after
 -- the cursor sort first, followed by a wrap to the start, so even perpetually
 -- failing addresses cannot pin the same first LIMIT rows forever.
+-- The snapshot checks run on the open/draft rows first, and only the rows they
+-- keep are looked up in idx_issue_pull_request_pr, one LIMIT 1 probe each. As
+-- an EXISTS semi-join the link check could be planned as a read of every
+-- issue_pull_request row, merged and closed PRs included, so its cost grew
+-- with link history rather than with the open PRs (MUL-11712). A LATERAL
+-- subquery with a LIMIT is never turned into a join: the probe cannot become
+-- that read, and the query cannot be driven from the link side, the plan that
+-- fetched every linked PR by primary key, most of them merged or closed
+-- (MUL-11199).
 WITH candidates AS (
-    SELECT installation_id, repo_owner, repo_name, pr_number
+    SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE state IN ('open', 'draft')
+    CROSS JOIN LATERAL (
+        SELECT 1
+        FROM issue_pull_request AS ipr
+        WHERE ipr.pull_request_id = pr.id
+        LIMIT 1
+    ) AS linked
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
-          snapshot_fetched_at IS NULL
-          OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
-          OR snapshot_fetched_at < sqlc.arg('older_than')
+          pr.snapshot_fetched_at IS NULL
+          OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
+          OR pr.snapshot_fetched_at < sqlc.arg('older_than')
       )
       AND (
-          snapshot_fetched_at IS NULL
-          OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
-          OR api_mergeable IS NULL
-          OR api_mergeable = 'UNKNOWN'
-          OR checks_rollup_state IN ('PENDING', 'EXPECTED')
+          pr.snapshot_fetched_at IS NULL
+          OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
+          OR pr.api_mergeable IS NULL
+          OR pr.api_mergeable = 'UNKNOWN'
+          OR pr.checks_rollup_state IN ('PENDING', 'EXPECTED')
           OR EXISTS (
               SELECT 1
               FROM github_pull_request_check_run AS cr
               WHERE cr.pr_id = pr.id AND cr.status <> 'completed'
           )
       )
-    GROUP BY installation_id, repo_owner, repo_name, pr_number
+    GROUP BY pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
 )
 SELECT installation_id, repo_owner, repo_name, pr_number
 FROM candidates
@@ -97,10 +196,13 @@ LIMIT sqlc.arg('max_rows');
 -- comes from the enabled rules, whose count is capped. Like the undecided
 -- sweep, an address cursor rotates the bounded batch, so addresses whose
 -- fetches keep failing (their snapshot never gets newer) cannot pin it.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820).
 WITH candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
@@ -139,6 +241,11 @@ LIMIT sqlc.arg('max_rows');
 -- Sweeping watched PRs on a shorter TTL keeps --until-pr checks responsive
 -- without relying on a manual page visit. Rotates an address cursor like the
 -- other sweeps.
+-- Both watcher sources are merged into one set before joining the PRs: two
+-- OR'ed IN subqueries cannot become a semi-join, so the planner would filter
+-- every open/draft PR through hashed subplans (MUL-11645).
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_checks_issue (migration 951).
 WITH watched_issue_prs AS (
     SELECT ipr.pull_request_id AS pr_id
     FROM issue_wakeup AS w
@@ -162,18 +269,21 @@ watched_chat_prs AS (
       AND cw.condition->>'type' = 'pull_request'
       AND cw.condition->>'event' = 'checks_finished'
 ),
+watched AS (
+    SELECT pr_id FROM watched_issue_prs
+    UNION
+    SELECT pr_id FROM watched_chat_prs
+),
 candidates AS (
     SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
-    FROM github_pull_request AS pr
-    WHERE pr.state IN ('open', 'draft')
+    FROM watched
+    JOIN github_pull_request AS pr ON pr.id = watched.pr_id
+    WHERE pr.installation_id > 0
+      AND pr.state IN ('open', 'draft')
       AND (
           pr.snapshot_fetched_at IS NULL
           OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
           OR pr.snapshot_fetched_at < sqlc.arg('older_than')
-      )
-      AND (
-          pr.id IN (SELECT pr_id FROM watched_issue_prs)
-          OR pr.id IN (SELECT pr_id FROM watched_chat_prs)
       )
     GROUP BY pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
 )
@@ -207,6 +317,9 @@ LIMIT 1;
 -- Open/draft PRs in one repository that an enabled "wake on merge conflict"
 -- rule watches. A merge into the repository can make them conflicting without
 -- an event of their own, so the merge webhook re-fetches them.
+-- The issue_wakeup predicate must stay identical to the partial index
+-- idx_issue_wakeup_pr_conflicts_issue (migration 820), otherwise every merge
+-- walks all enabled wakeup rules.
 SELECT DISTINCT pr.pr_number
 FROM issue_wakeup AS w
 JOIN issue_pull_request AS ipr ON ipr.issue_id = w.issue_id

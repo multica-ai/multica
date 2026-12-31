@@ -127,23 +127,10 @@ func (c *weixinChannel) Connect(ctx context.Context) error {
 			}
 			return err
 		}
+		// The shared engine commits dedup and inbound persistence before
+		// returning; advance the provider cursor only after the entire batch.
 		for _, msg := range result.Messages {
-			in, ok := normalizeMessage(c.creds, msg)
-			if !ok {
-				continue
-			}
-			if msg.ContextToken != "" {
-				sealed, err := c.box.Seal([]byte(msg.ContextToken))
-				if err != nil {
-					return err
-				}
-				if _, err := c.q.SaveWeixinContext(ctx, db.SaveWeixinContextParams{InstallationID: c.id, BotID: c.creds.AppID, UserID: c.creds.UserID, ContextTokenEncrypted: sealed, ContextTimeMs: msg.CreatedAt}); err != nil {
-					return err
-				}
-			}
-			// The shared engine commits dedup and inbound persistence before
-			// returning; advance the provider cursor only after the entire batch.
-			if err := c.handler(ctx, in); err != nil {
+			if err := c.handleMessage(ctx, msg); err != nil {
 				return err
 			}
 		}
@@ -167,6 +154,26 @@ func (c *weixinChannel) Connect(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// handleMessage hands one message to the engine, after storing the reply token
+// it carries.
+func (c *weixinChannel) handleMessage(ctx context.Context, msg message) error {
+	defer channel.RecoverPanic(c.logger, "weixin: inbound message", "installation_id", util.UUIDToString(c.id), "message_id", msg.ID)
+	in, ok := normalizeMessage(c.creds, msg)
+	if !ok {
+		return nil
+	}
+	if msg.ContextToken != "" {
+		sealed, err := c.box.Seal([]byte(msg.ContextToken))
+		if err != nil {
+			return err
+		}
+		if _, err := c.q.SaveWeixinContext(ctx, db.SaveWeixinContextParams{InstallationID: c.id, BotID: c.creds.AppID, UserID: c.creds.UserID, ContextTokenEncrypted: sealed, ContextTimeMs: msg.CreatedAt}); err != nil {
+			return err
+		}
+	}
+	return c.handler(ctx, in)
 }
 
 func (c *weixinChannel) Send(ctx context.Context, out channel.OutboundMessage) (channel.SendResult, error) {

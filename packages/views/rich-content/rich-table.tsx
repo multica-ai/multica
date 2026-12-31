@@ -173,6 +173,8 @@ function measureBasis(table: HTMLTableElement): string {
 function fitTables(fits: Iterable<TableFit>) {
   const due: [TableFit, number][] = [];
   for (const fit of fits) {
+    pendingInitialFits.delete(fit);
+    if (!fit.wrapper.isConnected || fit.table.rows.length === 0) continue;
     const available = fit.wrapper.clientWidth;
     // A hidden table has no layout to measure; it fits once it shows.
     if (available === 0) continue;
@@ -185,6 +187,7 @@ function fitTables(fits: Iterable<TableFit>) {
     }
     due.push([fit, available]);
   }
+  if (due.length === 0) return;
   const measure = (pending: [TableFit, number][], size: ContentSize, keep: (fit: TableFit, widths: number[]) => void) => {
     if (pending.length === 0) return;
     measureColumns(
@@ -216,15 +219,33 @@ function fitTables(fits: Iterable<TableFit>) {
   }
 }
 
-// One observer for every table, so a width change is fitted in one callback.
-// A table is fitted first when the observer reports it, not while it mounts:
-// a document's tables mount one after another, and a fit read in between
-// laid the whole document out once per table. The observer reports every new
-// table in one callback, after layout and before paint, and that first fit is
-// rendered at once, so no table paints before it is fitted.
+// One observer and one initial-mount microtask batch for every table:
+// mounting tables read no layout between renders (one pass per commit), while
+// newly mounted tables still finish fitting before ResizeObserver fires so
+// virtualized scroll containers never observe unfitted table heights.
 const tableFits = new Map<Element, TableFit>();
+const pendingInitialFits = new Set<TableFit>();
+let initialFitScheduled = false;
 let fitObserver: ResizeObserver | null = null;
 let awaitedFonts: Promise<unknown> | null = null;
+
+function flushInitialFits(): void {
+  initialFitScheduled = false;
+  if (pendingInitialFits.size === 0) return;
+  const batch = Array.from(pendingInitialFits);
+  pendingInitialFits.clear();
+  const ready = batch.filter(
+    (fit) => fit.wrapper.isConnected && fit.wrapper.clientWidth > 0 && fit.table.rows.length > 0,
+  );
+  if (ready.length > 0) flushSync(() => fitTables(ready));
+}
+
+function scheduleInitialFit(fit: TableFit): void {
+  pendingInitialFits.add(fit);
+  if (initialFitScheduled) return;
+  initialFitScheduled = true;
+  queueMicrotask(flushInitialFits);
+}
 
 function watchFit(fit: TableFit): () => void {
   tableFits.set(fit.wrapper, fit);
@@ -235,6 +256,7 @@ function watchFit(fit: TableFit): () => void {
       else fitTables(fits);
     });
     fitObserver.observe(fit.wrapper);
+    scheduleInitialFit(fit);
   } else {
     fitTables([fit]);
   }
@@ -250,6 +272,7 @@ function watchFit(fit: TableFit): () => void {
     });
   }
   return () => {
+    pendingInitialFits.delete(fit);
     tableFits.delete(fit.wrapper);
     fitObserver?.unobserve(fit.wrapper);
     if (tableFits.size === 0) {
@@ -406,10 +429,19 @@ export function RichTableFrame({
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const rowSlotRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const hasActions = rowAction !== undefined || columnAction !== undefined;
   const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
   // While a menu is open, or a handle has focus, its cell stays the target
@@ -657,9 +689,10 @@ export function RichTableFrame({
   };
 
   const copyMarkdown = async () => {
-    if (await copyText(getMarkdown())) {
+    if ((await copyText(getMarkdown())) && mountedRef.current) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -706,7 +739,7 @@ export function RichTableFrame({
     },
   };
   const actionHandleClass = cn(
-    "absolute z-20 flex size-6 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+    "absolute z-20 flex size-6 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
     !actionsVisible && "pointer-events-none opacity-0",
   );
 
@@ -722,43 +755,51 @@ export function RichTableFrame({
     >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
-          would make the space above the table taller than the space below. */}
-      <div
-        {...chrome}
-        className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
-      >
-        {resized && (
-          <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
-            <RotateCcw className="size-3.5" />
-            {t(($) => $.table.reset_widths)}
-          </button>
-        )}
-        <DeferredTooltip
-          content={t(($) => $.table.expand)}
-          trigger={
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              className={cn(toolbarButton, "w-6")}
-              aria-label={t(($) => $.table.expand)}
-            >
-              <Maximize2 className="size-3.5" />
+          would make the space above the table taller than the space below.
+          The outer strip stays hoverable and only as wide as its buttons, so
+          the pointer moving from the table into the toolbar area still counts
+          as hovering the table. The inner wrapper holds the hidden state: no
+          fade and no pointer events while hidden. As tables scroll under a
+          stationary pointer, an opacity transition on every table restarts
+          continually (keeping style and paint on the main thread), and hidden
+          buttons passing under the cursor must not capture hover or arm
+          tooltips. They become interactive once the table is hovered or holds
+          keyboard focus. */}
+      <div {...chrome} className="rich-table-toolbar absolute right-0 bottom-full h-6">
+        <div className="flex h-full items-center gap-0.5 pointer-events-none opacity-0 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          {resized && (
+            <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
+              <RotateCcw className="size-3.5" />
+              {t(($) => $.table.reset_widths)}
             </button>
-          }
-        />
-        <DeferredTooltip
-          content={copied ? t(($) => $.table.copied) : t(($) => $.table.copy_markdown)}
-          trigger={
-            <button
-              type="button"
-              onClick={copyMarkdown}
-              className={cn(toolbarButton, "w-6")}
-              aria-label={t(($) => $.table.copy_markdown)}
-            >
-              <CopyCheckIcon copied={copied} />
-            </button>
-          }
-        />
+          )}
+          <DeferredTooltip
+            content={t(($) => $.table.expand)}
+            trigger={
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                className={cn(toolbarButton, "w-6")}
+                aria-label={t(($) => $.table.expand)}
+              >
+                <Maximize2 className="size-3.5" />
+              </button>
+            }
+          />
+          <DeferredTooltip
+            content={copied ? t(($) => $.table.copied) : t(($) => $.table.copy_markdown)}
+            trigger={
+              <button
+                type="button"
+                onClick={copyMarkdown}
+                className={cn(toolbarButton, "w-6")}
+                aria-label={t(($) => $.table.copy_markdown)}
+              >
+                <CopyCheckIcon copied={copied} />
+              </button>
+            }
+          />
+        </div>
       </div>
       <div className="relative">
         <div ref={wrapperRef} className="tableWrapper">
@@ -804,7 +845,7 @@ export function RichTableFrame({
           aria-hidden
           data-overflow-shadow={overflow.start ? "start" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px left-px w-3 rounded-l-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.start ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to right, ${SCROLL_SHADOW}, transparent)` }}
@@ -813,7 +854,7 @@ export function RichTableFrame({
           aria-hidden
           data-overflow-shadow={overflow.end ? "end" : undefined}
           className={cn(
-            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-px right-px w-3 rounded-r-[var(--radius)] transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
             overflow.end ? "opacity-100" : "opacity-0",
           )}
           style={{ background: `linear-gradient(to left, ${SCROLL_SHADOW}, transparent)` }}

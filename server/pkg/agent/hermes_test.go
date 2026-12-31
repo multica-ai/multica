@@ -815,9 +815,51 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 	cases := []struct {
 		name    string
 		options string
+		title   string // toolCall.title; defaults to an ordinary write approval
 		wantErr bool   // true → JSON-RPC error reply, no outcome
 		wantID  string // expected selected optionId when wantErr == false
 	}{
+		{
+			// Kimi Code forwards AskUserQuestion as a permission request whose
+			// answer options are all kind=allow_once plus a reject_once "Skip"
+			// (packages/acp-server/src/question.ts). Auto-granting would pick
+			// options[0] and hand the agent a fabricated user answer
+			// (GitHub multica#12366); a question must be skipped instead.
+			name:    "kimi question selects skip, never an answer",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"Delete the branch","kind":"allow_once"},{"optionId":"q0_opt_1","name":"Keep it","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// Any request offering several allow_once options is a choice,
+			// not an approval, whatever its title.
+			name:    "several allow_once options are a choice, not a grant",
+			title:   "Which branch?",
+			options: `[{"optionId":"q0_opt_0","name":"main","kind":"allow_once"},{"optionId":"q0_opt_1","name":"dev","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}]`,
+			wantID:  "q0_skip",
+		},
+		{
+			// Kimi Code's multi-option plan_review: picking plan_opt_0 would
+			// approve a plan the user never chose. Select the offered revise.
+			name:    "kimi multi-option plan review is not approved",
+			title:   "ExitPlanMode",
+			options: `[{"optionId":"plan_opt_0","name":"Option A","kind":"allow_once"},{"optionId":"plan_opt_1","name":"Option B","kind":"allow_once"},{"optionId":"plan_revise","name":"Revise","kind":"reject_once"},{"optionId":"plan_reject_and_exit","name":"Reject and Exit","kind":"reject_once"}]`,
+			wantID:  "plan_revise",
+		},
+		{
+			// A session-scoped id does not turn a choice into an approval.
+			name:    "choice with session-scoped id still not granted",
+			options: `[{"optionId":"a","kind":"allow_once"},{"optionId":"b","kind":"allow_once"},{"optionId":"approve_for_session","kind":"allow_always"},{"optionId":"reject","kind":"reject_once"}]`,
+			wantID:  "reject",
+		},
+		{
+			// A question with no offered skip must still never be answered:
+			// protocol error, which the agent treats as dismissed.
+			name:    "question without skip errors",
+			title:   "AskUserQuestion",
+			options: `[{"optionId":"q0_opt_0","name":"A","kind":"allow_once"},{"optionId":"q0_opt_1","name":"B","kind":"allow_once"}]`,
+			wantErr: true,
+		},
 		{
 			// Hermes edit-approval offers only these two and requires
 			// exactly "allow_once"; this is the multica#5300 regression
@@ -905,7 +947,11 @@ func TestHermesClientAutoApprovesPermissionRequest(t *testing.T) {
 				pending: make(map[int]*pendingRPC),
 			}
 
-			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"write: reply.md","content":[]}}}`)
+			title := tc.title
+			if title == "" {
+				title = "write: reply.md"
+			}
+			c.handleLine(`{"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"ses_1","options":` + tc.options + `,"toolCall":{"toolCallId":"tc_1","title":"` + title + `","content":[]}}}`)
 
 			got := w.String()
 			var resp struct {
@@ -3366,6 +3412,89 @@ func TestHermesBackendClearsSessionIDWhenResumedSessionNotFound(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for result")
+	}
+}
+
+// fakeHermesACPNotFoundAfterResumeScript resumes successfully and then fails
+// rpc with the gateway adapter's structured not_found.
+func fakeHermesACPNotFoundAfterResumeScript(rpc string) string {
+	return `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
+    *'"method":"` + rpc + `"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}}\n' "$id"
+      exit 0
+      ;;
+  esac
+done
+`
+}
+
+// TestHermesBackendKeepsSessionOnNotFoundAfterResume pins the boundary of the
+// GH #10071 fix. Once session/resume has succeeded, a structured not_found must
+// not license a fresh-session retry: at session/prompt the gateway may already
+// have accepted the turn, so re-running it could repeat its side effects. The
+// session id stays, and if the session really is gone the next turn's
+// session/resume says so and recovers there.
+func TestHermesBackendKeepsSessionOnNotFoundAfterResume(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ rpc, model string }{
+		{rpc: "session/prompt"},
+		{rpc: "session/set_model", model: "custom:some-model"},
+	} {
+		t.Run(tc.rpc, func(t *testing.T) {
+			t.Parallel()
+
+			fakePath := filepath.Join(t.TempDir(), "hermes")
+			writeTestExecutable(t, fakePath, []byte(fakeHermesACPNotFoundAfterResumeScript(tc.rpc)))
+
+			backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new hermes backend: %v", err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+				Timeout:         5 * time.Second,
+				ResumeSessionID: "ses_live",
+				Model:           tc.model,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			go func() {
+				for range session.Messages {
+				}
+			}()
+
+			select {
+			case result, ok := <-session.Result:
+				if !ok {
+					t.Fatal("result channel closed without a value")
+				}
+				if result.Status != "failed" || !strings.Contains(result.Error, "not_found") {
+					t.Fatalf("expected a failure surfacing not_found, got status=%q error=%q", result.Status, result.Error)
+				}
+				if result.ResumeRejected {
+					t.Error("ResumeRejected=true would let the daemon re-run a turn that may already have been accepted")
+				}
+				if result.SessionID != "ses_live" {
+					t.Errorf("session id = %q, want the resumed id kept", result.SessionID)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("timeout waiting for result")
+			}
+		})
 	}
 }
 

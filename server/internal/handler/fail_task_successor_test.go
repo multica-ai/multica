@@ -61,7 +61,7 @@ func failTaskSuccessorCase(t *testing.T, failureReason string) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	// The in-flight run. attempt/max_attempts leave the auto-retry budget open,
@@ -145,7 +145,7 @@ func TestCreateRetryTask_YieldsPendingSlotInsteadOfRaising(t *testing.T) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	// A failed parent that is otherwise a perfectly good retry candidate.
@@ -193,7 +193,7 @@ func TestFailTaskAndRerunConcurrently_NeverStrandsRunningTask(t *testing.T) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	const rounds = 15
@@ -250,7 +250,7 @@ func TestFailTaskAndRerunConcurrently_NeverStrandsRunningTask(t *testing.T) {
 			t.Fatalf("round %d: the unique index allows one runnable successor, found %d", i, pending)
 		}
 
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	}
 }
 
@@ -280,7 +280,7 @@ func TestPromoteDueDeferred_CancelsSupersededRetry(t *testing.T) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	failedID := dbfx.Task(t, agentID, testutil.Cols{
@@ -338,7 +338,7 @@ func TestPromoteDueDeferred_LeavesNonRetryDeferredRowsAlone(t *testing.T) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	primaryID := dbfx.Task(t, agentID, testutil.Cols{
@@ -396,7 +396,7 @@ func TestFailTaskAndRerunConcurrently_NonAssigneeTarget(t *testing.T) {
 		"assignee_id":   assigneeID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	// The execution-log row the operator clicks retry on: it belonged to the
@@ -456,7 +456,7 @@ func TestFailTaskAndRerunConcurrently_NonAssigneeTarget(t *testing.T) {
 			t.Fatalf("round %d: expected at most one runnable successor, found %d", i, pending)
 		}
 
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, issueID, sourceTaskID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1 AND id <> $2`), issueID, sourceTaskID)
 	}
 }
 
@@ -484,7 +484,7 @@ func TestPromoteDueDeferred_ToleratesConcurrentUncommittedEnqueue(t *testing.T) 
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	// A due deferred row with no visible competitor: neither the supersede sweep

@@ -19,6 +19,7 @@ func TestTaskSupplementVersionGate(t *testing.T) {
 		{"kiro", "kiro-cli 2.33.0", true}, {"kiro", "2.34.1", true}, {"kiro", "kiro-cli 2.32.9", false},
 		{"hermes", "0.22.3", true}, {"hermes", "0.22.5", true}, {"hermes", "0.22.2", false}, {"hermes", "", false},
 		{"mcode", "0.7.4", true}, {"mcode", "0.7.6", true}, {"mcode", "0.7.3", false}, {"mcode", "", false},
+		{"opencode", "opencode v2.2.7", true}, {"opencode", "2.2.6", false}, {"opencode", "1.19.4", false}, {"opencode", "", false},
 		{"codex", "", false}, {"claude", "dev", false}, {"kimi", "9.0.0", false},
 	} {
 		if got := SupportsTaskSupplement(tc.provider, tc.version); got != tc.want {
@@ -210,8 +211,8 @@ func TestCheckMinVersion(t *testing.T) {
 		{"claude", "v2.0.0", false},
 		{"claude", "1.0.128", true},
 		{"claude", "1.9.99", true},
-		{"antigravity", "agy version 1.1.10", false},
-		{"antigravity", "1.1.9", true},
+		{"antigravity", "agy version 1.1.15", false},
+		{"antigravity", "1.1.14", true},
 		{"claude", "invalid", true},
 		{"codex", "codex-cli 0.118.0", false},
 		{"codex", "codex-cli 0.100.0", false},

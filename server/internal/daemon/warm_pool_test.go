@@ -16,16 +16,23 @@ func TestSelectTaskWarmPoolDisablesCustomProfileCommands(t *testing.T) {
 	})
 	defer pool.Close()
 
-	if got := selectTaskWarmPool(pool, false, false); got != pool {
-		t.Fatalf("selectTaskWarmPool(pool, false, false) = %v, want %v", got, pool)
+	for _, provider := range []string{"claude", "codex"} {
+		if got := selectTaskWarmPool(pool, provider, false, false); got != pool {
+			t.Fatalf("selectTaskWarmPool(pool, %q, false, false) = %v, want %v", provider, got, pool)
+		}
 	}
-	if got := selectTaskWarmPool(pool, true, false); got != nil {
-		t.Fatalf("selectTaskWarmPool(pool, true, false) = %v, want nil for custom profile command", got)
+	for _, provider := range []string{"opencode", "hermes", "gemini", "cursor"} {
+		if got := selectTaskWarmPool(pool, provider, false, false); got != nil {
+			t.Fatalf("selectTaskWarmPool(pool, %q, false, false) = %v, want nil for non-pooled provider", provider, got)
+		}
 	}
-	if got := selectTaskWarmPool(pool, false, true); got != nil {
-		t.Fatalf("selectTaskWarmPool(pool, false, true) = %v, want nil for worktree mode", got)
+	if got := selectTaskWarmPool(pool, "claude", true, false); got != nil {
+		t.Fatalf("selectTaskWarmPool(pool, claude, true, false) = %v, want nil for custom profile command", got)
 	}
-	if got := selectTaskWarmPool(nil, false, false); got != nil {
-		t.Fatalf("selectTaskWarmPool(nil, false, false) = %v, want nil", got)
+	if got := selectTaskWarmPool(pool, "claude", false, true); got != nil {
+		t.Fatalf("selectTaskWarmPool(pool, claude, false, true) = %v, want nil for worktree mode", got)
+	}
+	if got := selectTaskWarmPool(nil, "claude", false, false); got != nil {
+		t.Fatalf("selectTaskWarmPool(nil, claude, false, false) = %v, want nil", got)
 	}
 }

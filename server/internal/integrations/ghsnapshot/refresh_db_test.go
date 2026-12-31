@@ -3,15 +3,21 @@ package ghsnapshot
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -59,7 +65,7 @@ func seedWorkspace(t *testing.T, pool *pgxpool.Pool) pgtype.UUID {
 		t.Fatalf("seed workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id=$1`, wsID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	return wsID
 }
@@ -115,6 +121,27 @@ func checkRunCount(t *testing.T, pool *pgxpool.Pool, prID pgtype.UUID) int {
 	return n
 }
 
+// linkPRToIssue creates a minimal issue in the PR's workspace and links the PR
+// to it, so the sweep source and the event gate treat the PR as issue-linked.
+func linkPRToIssue(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest) {
+	t.Helper()
+	var issueID pgtype.UUID
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO issue (workspace_id, title, creator_type, creator_id)
+		 VALUES ($1, 'ghsnap test', 'agent', gen_random_uuid()) RETURNING id`,
+		pr.WorkspaceID).Scan(&issueID); err != nil {
+		t.Fatalf("seed issue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
+	})
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`,
+		issueID, pr.ID); err != nil {
+		t.Fatalf("link PR to issue: %v", err)
+	}
+}
+
 func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T) {
 	pool := testDBPool(t)
 	q := db.New(pool)
@@ -133,13 +160,19 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	oldest := seedPRAt(t, pool, q, firstInstallationID, "oldest", 2, "O")
 	running := seedPRAt(t, pool, q, secondInstallationID, "running", 3, "R")
 	newer := seedPRAt(t, pool, q, secondInstallationID, "newer", 4, "N")
-	prs := []db.GithubPullRequest{settled, oldest, running, newer}
+	unlinked := seedPRAt(t, pool, q, secondInstallationID, "unlinked", 5, "U")
+	prs := []db.GithubPullRequest{settled, oldest, running, newer, unlinked}
 	t.Cleanup(func() {
 		for _, pr := range prs {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep refreshes only issue-linked PRs: unlinked open PRs never show
+	// a snapshot card, so feeding them to the sweep is quota spend for nothing.
+	for _, pr := range []db.GithubPullRequest{settled, oldest, running, newer} {
+		linkPRToIssue(t, pool, pr)
+	}
 
 	setSnapshot := func(pr db.GithubPullRequest, fetchedAt time.Time, mergeable, rollup string) {
 		t.Helper()
@@ -182,12 +215,14 @@ func TestListStaleUndecidedGitHubPRsExcludesDecidedAndRotatesCursor(t *testing.T
 	if gotRepos["settled"] {
 		t.Fatal("decided snapshot remained in the periodic TTL sweep")
 	}
+	if gotRepos["unlinked"] {
+		t.Fatal("unlinked PR remained in the periodic TTL sweep")
+	}
 	for _, repo := range []string{"oldest", "running", "newer"} {
 		if !gotRepos[repo] {
 			t.Fatalf("undecided repo %q missing from TTL sweep: %+v", repo, rows)
 		}
 	}
-
 	first, err := q.ListStaleUndecidedGitHubPRs(ctx, db.ListStaleUndecidedGitHubPRsParams{
 		OlderThan:           tsFromTime(now.Add(-10 * time.Minute)),
 		AfterInstallationID: beforeFixtures,
@@ -234,7 +269,7 @@ func watchPR(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest, event st
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id=$1`, issueID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_pull_request WHERE issue_id=$1`, issueID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	if _, err := pool.Exec(ctx, `INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)`, issueID, pr.ID); err != nil {
 		t.Fatal(err)
@@ -420,6 +455,10 @@ func TestListStaleUndecidedGitHubPRsIncludesHeadMismatch(t *testing.T) {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
 		}
 	})
+	// The sweep source selects only issue-linked PRs, so the PR the test
+	// expects swept needs a link; the unlinked exclusion is covered by the
+	// cursor test's unlinked fixture.
+	linkPRToIssue(t, pool, advanced)
 
 	for _, tc := range []struct {
 		pr           db.GithubPullRequest
@@ -544,6 +583,24 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	watchPR(t, pool, conflictsOnly, "conflicts", true)
 	closedWatched := seed(9, "closed", "h9", "h9", stale)
 	watchPR(t, pool, closedWatched, "checks_finished", true)
+	// Watched from both sources: still one address.
+	issueAndChat := seed(10, "open", "h10", "h10", stale)
+	watchPR(t, pool, issueAndChat, "checks_finished", true)
+	watchPRInChat(t, pool, issueAndChat, "", "checks_finished", "active")
+	// Local-gh synced PRs (installation_id = 0) are refreshed by the owner's
+	// daemon poller, never by the GitHub App snapshot sweep.
+	localWatched := seedPRAt(t, pool, q, 0, repo, 11, "h11")
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request
+		SET state='open', snapshot_head_sha='h11', snapshot_fetched_at=$2,
+		    api_mergeable='MERGEABLE', checks_rollup_state='FAILURE'
+		WHERE id=$1`, localWatched.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, localWatched.ID)
+	})
+	watchPR(t, pool, localWatched, "checks_finished", true)
+	watchPRInChat(t, pool, localWatched, "", "checks_finished", "active")
 
 	rows, err := q.ListStaleChecksWatchedGitHubPRs(ctx, db.ListStaleChecksWatchedGitHubPRsParams{
 		OlderThan: tsFromTime(now.Add(-2 * time.Minute)),
@@ -552,19 +609,25 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[int32]bool{}
+	got := map[int32]int{}
 	for _, r := range rows {
-		if r.InstallationID == installationID && r.RepoName == repo {
-			got[r.PrNumber] = true
+		if r.RepoName != repo {
+			continue
+		}
+		if r.InstallationID == 0 {
+			t.Fatalf("checks-watched sweep returned local-gh PR %s#%d (installation_id=0)", r.RepoName, r.PrNumber)
+		}
+		if r.InstallationID == installationID {
+			got[r.PrNumber]++
 		}
 	}
-	want := map[int32]bool{1: true, 2: true, 4: true, 5: true}
+	want := map[int32]bool{1: true, 2: true, 4: true, 5: true, 10: true}
 	if len(got) != len(want) {
 		t.Fatalf("checks-watched sweep = %v, want %v", got, want)
 	}
 	for n := range want {
-		if !got[n] {
-			t.Fatalf("checks-watched sweep missing PR %d: got %v", n, got)
+		if got[n] != 1 {
+			t.Fatalf("checks-watched sweep returned PR %d %d times, want once: got %v", n, got[n], got)
 		}
 	}
 
@@ -573,7 +636,7 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	m := NewManager(enabledClient(t), q, pool, nil)
 	m.sweepMaxRows = 1
 	seen := map[int32]bool{}
-	for sweep := 0; sweep < 50 && !(seen[1] && seen[2] && seen[4] && seen[5]); sweep++ {
+	for sweep := 0; sweep < 50 && len(seen) < len(want); sweep++ {
 		m.sweepChecksWatched(ctx)
 		for len(m.queue) > 0 {
 			addr := <-m.queue
@@ -588,6 +651,68 @@ func TestChecksWatchedGitHubPRQueriesAndRotation(t *testing.T) {
 	for n := range want {
 		if !seen[n] {
 			t.Fatalf("bounded checks-watch sweeps visited %v, missing PR %d", seen, n)
+		}
+	}
+}
+
+// TestEnqueueIfConsumedGatesEventTriggers covers the event-trigger gate: a PR
+// is refreshed only when something reads its snapshot — an issue link (in any
+// workspace mirroring the address) or an active chat "checks finished"
+// wakeup. Unlinked PRs, and PRs whose only chat wakeup has ended or watches
+// another event, are skipped.
+func TestEnqueueIfConsumedGatesEventTriggers(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	const installationID int64 = 7_313_000_005
+	repo := "gate-" + randHex(t)
+
+	seed := func(number int32) db.GithubPullRequest {
+		t.Helper()
+		pr := seedPRAt(t, pool, q, installationID, repo, number, fmt.Sprintf("h%d", number))
+		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID) })
+		return pr
+	}
+
+	linked := seed(1)
+	linkPRToIssue(t, pool, linked)
+	chatWatched := seed(2)
+	// Mixed case: chat wakeups match the repo case-insensitively.
+	watchPRInChat(t, pool, chatWatched, "O/"+repo, "checks_finished", "active")
+	_ = seed(3) // unlinked, unwatched
+	endedChat := seed(4)
+	watchPRInChat(t, pool, endedChat, "", "checks_finished", "fired")
+	otherEvent := seed(5)
+	watchPRInChat(t, pool, otherEvent, "", "merged", "active")
+	// Same address mirrored into two workspaces; only the second row is linked.
+	_ = seed(6)
+	linkPRToIssue(t, pool, seed(6))
+
+	want := map[int32]bool{1: true, 2: true, 3: false, 4: false, 5: false, 6: true}
+	for number, wantConsumed := range want {
+		got, err := q.HasGitHubPRSnapshotConsumer(ctx, db.HasGitHubPRSnapshotConsumerParams{
+			InstallationID: installationID, RepoOwner: "o", RepoName: repo, PrNumber: number,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != wantConsumed {
+			t.Fatalf("HasGitHubPRSnapshotConsumer(PR %d) = %v, want %v", number, got, wantConsumed)
+		}
+	}
+
+	m := NewManager(enabledClient(t), q, pool, nil)
+	for number := range want {
+		m.EnqueueIfConsumed(ctx, installationID, "o", repo, number)
+	}
+	enqueued := map[int32]bool{}
+	for len(m.queue) > 0 {
+		addr := <-m.queue
+		enqueued[addr.Number] = true
+	}
+	for number, wantConsumed := range want {
+		if enqueued[number] != wantConsumed {
+			t.Fatalf("EnqueueIfConsumed(PR %d) enqueued = %v, want %v (got %v)", number, enqueued[number], wantConsumed, enqueued)
 		}
 	}
 }
@@ -645,6 +770,85 @@ func TestProcessHeadMismatchSchedulesBoundedChase(t *testing.T) {
 	}
 }
 
+// TestEarlyRefreshSettlesChase is the #13173 regression: an undecided fetch
+// schedules a chase retry, then an early webhook refresh stores a settled
+// snapshot for the same head. When the retry's deadline passes, it must not
+// fetch again. Refreshes run synchronously and the retry fires on demand, so
+// the result never depends on how fast the shared database answers.
+func TestEarlyRefreshSettlesChase(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+
+	pr := seedPRAt(t, pool, q, 7_313_000_006, "early-settle-"+randHex(t), 12, "A")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+	linkPRToIssue(t, pool, pr)
+
+	fetches := 0
+	m := NewManager(enabledClient(t), q, pool, nil)
+	m.jitter = func() time.Duration { return 0 }
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		fetches++
+		if fetches == 1 {
+			return &PRSnapshot{HeadSHA: "A", Mergeable: "UNKNOWN"}, nil
+		}
+		return &PRSnapshot{HeadSHA: "A", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN"}, nil
+	}
+	var retries []func()
+	m.afterFunc = func(_ time.Duration, f func()) *time.Timer {
+		retries = append(retries, f)
+		timer := time.NewTimer(time.Hour) // inert handle; the test fires f itself
+		timer.Stop()
+		return timer
+	}
+	// runQueued does what a worker does with the next queued address.
+	runQueued := func(step string) {
+		t.Helper()
+		select {
+		case addr := <-m.queue:
+			beginChaseRefresh(m, addr)
+			m.finish(addr, m.process(ctx, addr))
+		default:
+			t.Fatalf("%s: no refresh queued", step)
+		}
+	}
+	storedMergeable := func() string {
+		t.Helper()
+		got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ApiMergeable.String
+	}
+
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("undecided refresh")
+	if got := storedMergeable(); got != "UNKNOWN" || len(retries) != 1 {
+		t.Fatalf("after undecided refresh: mergeable=%q retries=%d, want UNKNOWN and one scheduled retry", got, len(retries))
+	}
+
+	// The webhook arrives before the chase retry is due.
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("early webhook refresh")
+	if got := storedMergeable(); got != "MERGEABLE" {
+		t.Fatalf("stored mergeability = %q, want MERGEABLE", got)
+	}
+
+	retries[0]() // the original deadline passes
+	if len(m.queue) != 0 {
+		runQueued("stale chase retry")
+	}
+	if fetches != 2 {
+		t.Fatalf("fetch calls = %d, want 2: a stale chase retry fetched a settled PR", fetches)
+	}
+	if len(retries) != 1 || len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+		t.Fatal("settled chase retained state or scheduled another retry")
+	}
+}
+
 // TestApplySnapshotHeadSHAGuard is the acceptance-criterion-1 regression: a slow
 // response for an old head must never overwrite a newer head's snapshot.
 func TestApplySnapshotHeadSHAGuard(t *testing.T) {
@@ -662,11 +866,11 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	m := &Manager{queries: q, pool: pool, now: func() time.Time { return now }}
 
 	// 1. A response for head "A" while the row is at "B" → discarded, nothing written.
-	applied, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied {
+	if outcome != applyDiscarded {
 		t.Fatal("mismatched-head snapshot must be discarded")
 	}
 	got, _ := q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -675,7 +879,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	}
 
 	// 2. Matching head "B" → applied; snapshot columns + per-check rows written.
-	applied, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
+	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
 		HeadSHA: "B", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "FAILURE",
 		Contexts: []CheckContext{
 			{Name: "backend", Status: "completed", Conclusion: "failure"},
@@ -685,7 +889,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !applied {
+	if outcome != applyChanged {
 		t.Fatal("matching-head snapshot must apply")
 	}
 	got, _ = q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -702,11 +906,11 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET head_sha='C' WHERE id=$1`, pr.ID); err != nil {
 		t.Fatal(err)
 	}
-	applied, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied {
+	if outcome != applyDiscarded {
 		t.Fatal("late response for the old head must be discarded once head advanced")
 	}
 	got, _ = q.GetGitHubPullRequestByID(ctx, pr.ID)
@@ -892,5 +1096,198 @@ func TestRESTSnapshotRefreshStoresResultsAndPreservesThemOnPermissionFailure(t *
 	}
 	if applied != 2 || len(m.rateUntil) != 0 {
 		t.Fatalf("permission failure must preserve snapshot without notification or installation pause: applied=%d limits=%v", applied, m.rateUntil)
+	}
+}
+
+type resultRecorder struct{ results []string }
+
+func (r *resultRecorder) RecordGitHubPRSnapshotRefresh(result string) {
+	r.results = append(r.results, result)
+}
+
+// checkRunVersions returns each stored check row's inserting transaction id in
+// ordinal order. A delete + insert rewrite changes them; leaving rows alone
+// keeps them.
+func checkRunVersions(t *testing.T, pool *pgxpool.Pool, prID pgtype.UUID) string {
+	t.Helper()
+	var v string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COALESCE(string_agg(xmin::text, ',' ORDER BY ordinal), '') FROM github_pull_request_check_run WHERE pr_id=$1`,
+		prID).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestProcessNotifiesOnlyWhenTheCardChanges is the MUL-11316 regression: a
+// refresh that fetches the snapshot a row already holds must not rewrite its
+// check rows or broadcast, since every broadcast makes each open client re-read
+// the PR list. It still broadcasts for a first snapshot, a changed snapshot,
+// and a fresh fetch after the stored one went stale. Each row sharing the
+// address is compared and notified on its own.
+func TestProcessNotifiesOnlyWhenTheCardChanges(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+
+	repo := "unchanged-" + randHex(t)
+	pr := seedPRAt(t, pool, q, 7_313_000_011, repo, 1, "H")
+	other := seedPRAt(t, pool, q, 7_313_000_011, repo, 1, "H") // same PR bound to a second workspace
+	t.Cleanup(func() {
+		for _, id := range []pgtype.UUID{pr.ID, other.ID} {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, id)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, id)
+		}
+	})
+
+	var notified []pgtype.UUID
+	rec := &resultRecorder{}
+	m := NewManager(enabledClient(t), q, pool, func(_ context.Context, id pgtype.UUID) {
+		notified = append(notified, id)
+	})
+	m.SetRecorder(rec)
+	m.jitter = func() time.Duration { return 0 }
+	now := time.Unix(1_700_100_000, 0)
+	m.now = func() time.Time { return now }
+	var snap *PRSnapshot
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		return snap, nil
+	}
+	addr := address{InstallationID: pr.InstallationID, Owner: pr.RepoOwner, Repo: pr.RepoName, Number: pr.PrNumber}
+	refresh := func(step string, wantNotified []pgtype.UUID, wantResults ...string) {
+		t.Helper()
+		notified, rec.results = nil, nil
+		m.process(ctx, addr)
+		if len(notified) != len(wantNotified) {
+			t.Fatalf("%s: notified %d rows, want %d", step, len(notified), len(wantNotified))
+		}
+		for _, id := range wantNotified {
+			if !slices.Contains(notified, id) {
+				t.Fatalf("%s: row %v was not notified", step, id)
+			}
+		}
+		slices.Sort(rec.results)
+		slices.Sort(wantResults)
+		if !slices.Equal(rec.results, wantResults) {
+			t.Fatalf("%s: results = %v, want %v", step, rec.results, wantResults)
+		}
+	}
+	fetchedAt := func(id pgtype.UUID) time.Time {
+		t.Helper()
+		got, err := q.GetGitHubPullRequestByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.SnapshotFetchedAt.Time
+	}
+
+	checks := func(backend string) []CheckContext {
+		return []CheckContext{
+			{Name: "backend", Status: "completed", Conclusion: backend, DetailsURL: "https://ci/backend"},
+			{Name: "frontend", Status: "completed", Conclusion: "success"},
+			{Name: "vercel", Status: "completed", Conclusion: "success", IsStatusContext: true},
+		}
+	}
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "SUCCESS", Contexts: checks("success")}
+
+	// First snapshot for the current head: the card goes from "no snapshot" to
+	// showing one.
+	refresh("first snapshot", []pgtype.UUID{pr.ID, other.ID}, RefreshChanged, RefreshChanged)
+	versions := checkRunVersions(t, pool, pr.ID)
+
+	// Same snapshot, checks listed in another order: only the fetch time moves.
+	now = now.Add(time.Minute)
+	reordered := checks("success")
+	slices.Reverse(reordered)
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "SUCCESS", Contexts: reordered}
+	refresh("unchanged", nil, RefreshUnchanged, RefreshUnchanged)
+	if got := fetchedAt(pr.ID); !got.Equal(now) {
+		t.Fatalf("snapshot_fetched_at = %v, want %v", got, now)
+	}
+	if got := checkRunVersions(t, pool, pr.ID); got != versions {
+		t.Fatalf("unchanged snapshot rewrote check rows: %s -> %s", versions, got)
+	}
+
+	// A check result changed.
+	now = now.Add(time.Minute)
+	snap = &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "FAILURE", Contexts: checks("failure")}
+	refresh("check changed", []pgtype.UUID{pr.ID, other.ID}, RefreshChanged, RefreshChanged)
+
+	// Only one row differs from the fetch: only that row is rewritten and
+	// notified.
+	now = now.Add(time.Minute)
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET api_merge_state_status='BLOCKED' WHERE id=$1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	refresh("one row differs", []pgtype.UUID{other.ID}, RefreshUnchanged, RefreshChanged)
+
+	// Nothing changed, but the previous fetch is past the stale threshold, so a
+	// card may be greyed out as stale and must learn the data is current.
+	now = now.Add(StaleThreshold + time.Second)
+	refresh("stale recovered", []pgtype.UUID{pr.ID, other.ID}, RefreshUnchanged, RefreshUnchanged)
+	if got := fetchedAt(other.ID); !got.Equal(now) {
+		t.Fatalf("snapshot_fetched_at after stale refresh = %v, want %v", got, now)
+	}
+
+	// A response for an old head is still discarded per row.
+	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET head_sha='H2' WHERE id=$1`, pr.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	refresh("head moved on one row", nil, RefreshHeadMismatch, RefreshUnchanged)
+}
+
+// A checks wakeup created while a check is failing (#13153) fires once when a
+// rerun on the same head passes, not while the rerun is under way, and not
+// again when another run merely starts.
+func TestRerunWakesOncePerGreenResult(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+	pr := seedPRAt(t, pool, q, 1, "r", 5, "sha1")
+	if err := q.SeedIssueStatusEntries(ctx, pr.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	f := testutil.New(pool, util.UUIDToString(pr.WorkspaceID), "")
+	f.UserID = f.User(t, "rerun owner", randHex(t)+"@multica.test")
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	agent := f.Agent(t, "rerun agent", f.Runtime(t, "rerun runtime", testutil.Cols{"owner_id": f.UserID}), testutil.Cols{"owner_id": f.UserID})
+	issue := f.Issue(t, "rerun")
+	f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
+	f.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr.ID)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr.ID)
+
+	steps := rerunSteps()
+	var at atomic.Int32
+	srv := rerunServer(t, steps, &at)
+	defer srv.Close()
+	m := NewManager(newTestClient(t, srv.URL), q, pool, nil)
+	addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 5}
+	wakeups := &service.IssueWakeupService{Tasks: &service.TaskService{Queries: q, TxStarter: pool, Bus: events.New(), PRSnapshotsEnabled: true}}
+	for i, step := range steps {
+		at.Store(int32(i))
+		m.process(ctx, addr)
+		if i == 0 {
+			if _, err := wakeups.Create(ctx, util.MustParseUUID(issue), util.MustParseUUID(f.UserID), pgtype.UUID{}, service.WakeupInput{
+				AgentID: agent, Kind: "event", Mode: "continuous", Instruction: "Look at CI",
+				Condition: json.RawMessage(`{"type":"pull_request","event":"checks_finished"}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each run ends before the next pass, so every firing starts its own.
+		f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE issue_id=$1", issue)
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE issue_id=$1", issue)
+		if err := wakeups.TickWorkspaces(ctx, pr.WorkspaceID); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); n != step.wakes {
+			t.Fatalf("%s: wakeup fired %d times, want %d", step.name, n, step.wakes)
+		}
 	}
 }

@@ -26,13 +26,18 @@ import { Text } from "@/components/ui/text";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
-import { formatActivity } from "@/lib/format-activity";
+import {
+  MOBILE_WAKEUP_ACTIVITY_ACTIONS,
+  formatActivity,
+  formatWakeupActivityChip,
+} from "@/lib/format-activity";
 import { timeAgo } from "@/lib/time-ago";
 import { useActorLookup } from "@/data/use-actor-name";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import type { IssueStatusCatalog } from "@/lib/issue-status";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 function CalendarGlyph({
   size = 14,
@@ -127,13 +132,19 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
     id: string | null | undefined,
   ): string =>
     getName(type as "member" | "agent" | null | undefined, id);
-  const actorName =
-    entry.actor_name || resolveName(entry.actor_type, entry.actor_id);
+  const isSystemWakeupRow =
+    MOBILE_WAKEUP_ACTIVITY_ACTIONS.has(entry.action ?? "") &&
+    entry.actor_type === "system";
+  const actorName = isSystemWakeupRow
+    ? ""
+    : entry.actor_name || resolveName(entry.actor_type, entry.actor_id);
   const verb = formatActivity(entry, resolveName, catalog.labelOf);
+  const chip = formatWakeupActivityChip(entry, resolveName, catalog.labelOf);
   const showCoalesceBadge =
     (entry.coalesced_count ?? 1) > 1 &&
     entry.action !== "task_completed" &&
-    entry.action !== "task_failed";
+    entry.action !== "task_failed" &&
+    entry.action !== "wakeup_checkin";
 
   return (
     <View className="flex-row items-center px-4 gap-2">
@@ -141,24 +152,45 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
         <LeadIcon entry={entry} catalog={catalog} mutedFg={mutedFg} />
       </View>
       <Text
-        className="text-xs text-muted-foreground flex-1"
+        className="text-xs text-muted-foreground flex-1 min-w-0"
         numberOfLines={1}
       >
-        <Text className="text-xs text-muted-foreground font-medium">
-          {actorName}
-        </Text>
+        {actorName ? (
+          <Text className="text-xs text-muted-foreground font-medium">
+            {actorName}
+          </Text>
+        ) : null}
         {verb ? (
-          <Text className="text-xs text-muted-foreground"> {verb}</Text>
+          <Text className="text-xs text-muted-foreground">
+            {actorName ? ` ${verb}` : verb}
+          </Text>
         ) : null}
       </Text>
+      {chip ? (
+        <View className="bg-muted rounded-xs px-1.5 py-0.5 max-w-[140px] shrink-0">
+          <Text
+            className="text-xs text-muted-foreground"
+            numberOfLines={1}
+          >
+            {chip}
+          </Text>
+        </View>
+      ) : null}
       {showCoalesceBadge ? (
         <View className="bg-muted rounded-xs px-1.5 py-0.5 shrink-0">
-          <Text className="text-xs font-medium text-muted-foreground tabular-nums">
+          <Text
+            className="text-xs font-medium text-muted-foreground"
+            numberOfLines={1}
+            style={TABULAR_NUMS}
+          >
             ×{entry.coalesced_count}
           </Text>
         </View>
       ) : null}
-      <Text className="text-xs text-muted-foreground shrink-0">
+      <Text
+        className="text-xs text-muted-foreground shrink-0"
+        numberOfLines={1}
+      >
         {timeAgo(entry.created_at)}
       </Text>
     </View>

@@ -127,7 +127,7 @@ export function AttachmentPreviewPage({
     <div className="dark flex h-full w-full items-center justify-center gap-2 bg-black/95 px-4 text-body text-muted-foreground">
       {query.isPending || imagePending ? (
         <>
-          <Loader2 className="size-4 animate-spin" />
+          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
           {t(($) => $.attachment.preview_loading)}
         </>
       ) : (
