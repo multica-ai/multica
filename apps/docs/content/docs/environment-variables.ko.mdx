@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Multica는 프로세스를 시작할 때 환경 변수를 읽습니다. 수정 후에는 보통 해당 API, Web 또는 데몬을 다시 시작해야 합니다. Docker Compose의 `docker compose restart`는 `.env`를 다시 읽지 않으므로 `up -d`로 컨테이너를 다시 만들어야 적용됩니다.
 
+Docker Compose에서는 `docker-compose.selfhost.yml`의 해당 서비스 `environment`에 나열된 변수만 `.env`에서 컨테이너로 전달됩니다. `RATE_LIMIT_AUTH`처럼 이 페이지의 일부 변수는 나열되어 있지 않으므로 `backend` 서비스에 직접 추가하세요.
+
 이 페이지는 배포자를 위한 설정을 그룹별로 정리하며 테스트 변수와 내부 실행 변수는 다루지 않습니다. 전체 배포 단계는 [자체 호스팅 빠른 시작](/self-host-quickstart)을 참고하세요.
 
 ## 프로덕션 최소 설정
@@ -196,6 +198,8 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 초대자별 10분 슬라이딩 윈도 내 워크스페이스 초대 생성 횟수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 워크스페이스의 모든 관리자가 24시간 슬라이딩 윈도 내 생성할 수 있는 총 초대 수. `0`이면 이 제한을 비활성화 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 정규화된 동일 수신 이메일이 워크스페이스 전체에서 24시간 슬라이딩 윈도 내 받을 수 있는 초대 수. `0`이면 이 제한을 비활성화 |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | 액세스 토큰마다 [Multica MCP](/multica-mcp) 엔드포인트에 보낼 수 있는 분당 요청 수. `REDIS_URL` 필요 |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | IP 하나에서 시간당 등록할 수 있는 MCP 클라이언트 수. `REDIS_URL` 필요 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 한 사람의 개인 액세스 토큰이 워크스페이스마다 시간당 보낼 수 있는 API 요청 수. 워크스페이스가 없는 요청은 따로 집계. `0`이면 무제한. `REDIS_URL` 필요. [Rate limit](/auth-tokens#rate-limits) 참고 |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 개인 액세스 토큰 한도 `1`단위당 비압축 응답 바이트 수(`0`이면 모든 응답을 `1`회로 계산) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`(PAT 한도가 적용될 때, 그 외 `0`) | 한 사람의 개인 액세스 토큰이 단일 이슈에서 시간당 받을 수 있는 큰(`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 이상) `GET /api/issues/{id}/comments` 응답 수. `0`이면 비활성화 |
@@ -312,6 +316,9 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 정상 WebSocket에서 claim 안전 polling의 상한. `MULTICA_DAEMON_POLL_INTERVAL`과 독립적으로 설정되며, 하향 jitter를 적용한 기본 실제 간격은 `2m30s`–`2m45s`이고 구형 Server 또는 결과가 불확실한 claim은 일반 polling 간격을 유지합니다 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 기본 하트비트 간격. HTTP 일괄 전송으로 대체할 때 서버는 이 간격을 늘릴 수 있지만 줄일 수는 없습니다 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 데몬 하나의 동시 실행 상한 |
+| `MULTICA_WARM_POOL` | 켜짐 | 실행이 끝난 뒤에도 내장 Claude Code 및 Codex 프로세스를 유지해 같은 세션의 다음 실행을 더 빨리 시작합니다. `0`이면 끕니다. 로컬 디렉터리의 워크트리 모드 실행은 [매번 새 프로세스를 시작합니다](/daemon-runtimes#작업-런타임-환경) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | 유휴 프로세스를 종료하기 전까지 유지하는 시간 |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | 데몬마다 유지하는 유휴 프로세스 수 상한. 초과하면 가장 오래 유휴 상태인 프로세스를 종료합니다 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 출력과 도구 실행이 모두 없을 때의 무응답 상한. `0`이면 watchdog 전체가 비활성화됩니다. Codex `clock.sleep`(최대 `12h`) 동안의 무응답은 세지 않으며, sleep이 끝나거나 선언된 종료 시각이 지난 뒤부터 계산합니다. Claude Code가 세션 상태를 보고하면, 실행은 직접 시작한 ambient가 아닌 백그라운드 작업(`run_in_background`, 백그라운드 에이전트, Monitor)이 아직 실행 중이거나 그 결과가 아직 처리되지 않은 동안 출력 없이 계속되며, 이 대기 시간도 무응답으로 셉니다. 세션 상태를 보고하지 않으면 실행은 첫 결과에서 끝나고, 그런 작업이 아직 실행 중이면 실패합니다 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG`와 동일 | 단일 도구 호출이 계속 무응답인 시간 상한. 모델보다 도구에 더 여유를 주고 싶을 때만 따로 설정하며, `0`이면 도구 실행 중에는 강제 종료하지 않습니다. Cursor의 백그라운드 셸은 실행한 프로세스가 종료될 때까지 실행 중으로 간주됩니다. 이 상한에 도달하면 데몬이 해당 프로세스를 정리하고, Cursor가 최종 결과를 내도록 새 watchdog 예산을 부여합니다. 프로세스 소유권이나 정리를 검증할 수 없으면 일반적인 실행 취소 정책이 적용됩니다 |

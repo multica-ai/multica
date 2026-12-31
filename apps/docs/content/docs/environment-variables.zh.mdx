@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Multica 在进程启动时读取环境变量。修改后通常需要重启对应的 API、Web 或守护进程。Docker Compose 的 `docker compose restart` 不会重新读取 `.env`，要用 `up -d` 重建容器才能生效。
 
+使用 Docker Compose 时，只有在 `docker-compose.selfhost.yml` 对应服务的 `environment` 中列出的变量，才会从 `.env` 传入容器。本页的部分变量（例如 `RATE_LIMIT_AUTH`）没有列在其中，需要自行添加到 `backend` 服务。
+
 本页按分组列出面向部署者的配置，测试变量和内部运行变量不在这里展开。完整部署步骤见[自托管快速上手](/self-host-quickstart)。
 
 ## 生产环境最小配置
@@ -196,6 +198,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀请人在 10 分钟滑动窗口内可创建的工作区邀请数；设为 `0` 可关闭此项限流 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作区内所有管理员在 24 小时滑动窗口内可创建的邀请总数；设为 `0` 可关闭此项限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一规范化收件邮箱跨工作区在 24 小时滑动窗口内可收到的邀请数；设为 `0` 可关闭此项限流 |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | 每个访问令牌每分钟可以向 [Multica MCP](/multica-mcp) 端点发起的请求数。需要 `REDIS_URL` |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | 单 IP 每小时可以注册的 MCP 客户端数。需要 `REDIS_URL` |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的个人访问令牌在每个工作区每小时可发出的 API 请求数，不带工作区的请求另计一份；`0` 为不限。需要 `REDIS_URL`。见[限流](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 个人访问令牌每消耗 `1` 个额度单位对应的未压缩响应字节数（`0` 表示每次响应固定算 `1` 次） |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（启用 PAT 限流时，否则 `0`） | 同一人的个人访问令牌对单个 issue 每小时允许的大体积（不少于 `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES`）`GET /api/issues/{id}/comments` 响应次数；`0` 为关闭 |
@@ -312,6 +316,9 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全轮询的上限，与 `MULTICA_DAEMON_POLL_INTERVAL` 独立配置；向下抖动后默认实际为 `2m30s`–`2m45s`，旧 Server 或结果不确定的 claim 仍使用普通轮询间隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基础心跳间隔。回退到 HTTP 批量发送时，服务端可以延长此间隔，但不能缩短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 单个守护进程的并发运行上限 |
+| `MULTICA_WARM_POOL` | 开启 | 运行结束后保留内置 Claude Code 和 Codex 的进程，让同一会话的下一次运行更快启动；设为 `0` 关闭。以 worktree 模式运行的本地目录任务[每次都会启动新进程](/daemon-runtimes#task-运行时环境) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | 空闲进程保留多久后关闭 |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | 每个守护进程保留的空闲进程数上限；超出时关闭空闲最久的进程 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 单次执行的绝对时限；`0` 表示不设置 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 单个工具调用持续静默的上限；只有希望工具比模型有更多余量时才单独设置，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |

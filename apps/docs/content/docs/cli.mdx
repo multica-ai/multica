@@ -698,7 +698,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download a file or attach a local file to a chat reply | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
-| `update` | — | Update the CLI to the latest version | |
+| `update` | — | Update the CLI to the latest version | `--download-timeout` (default `2m`; raise it on a slow connection) |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
 
 ## Driving Multica from another coding agent
