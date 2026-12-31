@@ -714,7 +714,7 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 	}
 }
 
-func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
+func TestPriceForModelAliasAnthropicClaude5Minors(t *testing.T) {
 	cases := []struct {
 		aliases []string
 		want    ModelPrice
@@ -729,6 +729,32 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 				"claude-sonnet-5-latest",
 			},
 			want: ModelPrice{Provider: "anthropic", Model: "claude-sonnet-5", InputPerM: 2, CacheReadPerM: 0.2, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			aliases: []string{
+				"claude-opus-5-6",
+				"claude-opus-5.6",
+				"anthropic/claude-opus-5-6",
+				"anthropic:claude-opus-5.6",
+				"claude-opus-5-6[1m]",
+				"claude-opus-5-6-20261201",
+				"claude-opus-5-6-2026-12-01[1m]",
+				"claude-opus-5-6-latest",
+			},
+			want: ModelPrice{Provider: "anthropic", Model: "claude-opus-5-6", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 5, OutputPerM: 20},
+		},
+		{
+			aliases: []string{
+				"claude-sonnet-5-6",
+				"claude-sonnet-5.6",
+				"anthropic/claude-sonnet-5-6",
+				"anthropic:claude-sonnet-5.6",
+				"claude-sonnet-5-6[1m]",
+				"claude-sonnet-5-6-20261201",
+				"claude-sonnet-5-6-2026-12-01[1m]",
+				"claude-sonnet-5-6-latest",
+			},
+			want: ModelPrice{Provider: "anthropic", Model: "claude-sonnet-5-6", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
 		},
 		{
 			aliases: []string{
@@ -769,10 +795,10 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 	}
 }
 
-func TestPriceForModelAliasAnthropicSonnetAndHaikuUnknownVariants(t *testing.T) {
+func TestPriceForModelAliasAnthropicUnknownVariants(t *testing.T) {
 	for _, model := range []string{
-		"claude-sonnet-5-6",
-		"claude-sonnet-5.6",
+		"claude-sonnet-5-7",
+		"claude-sonnet-5.7",
 		"claude-sonnet-5-55",
 		"claude-haiku-5-6",
 		"claude-haiku-5.6",
@@ -783,7 +809,7 @@ func TestPriceForModelAliasAnthropicSonnetAndHaikuUnknownVariants(t *testing.T) 
 			t.Errorf("PriceForModelAlias(%q) resolved to %+v; want unmapped", model, got)
 		}
 	}
-	for _, base := range []string{"claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+	for _, base := range []string{"claude-opus-5-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"} {
 		for _, suffix := range []string{"x", "-preview", "-latest-preview", "-20261001x", "[1m]junk", "[1m][2m]", "[]"} {
 			model := base + suffix
 			if got, ok := PriceForModelAlias(model); ok {
@@ -837,7 +863,8 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	// frontend's exact-key lookup.
 	for _, model := range []string{
 		"claude-opus-5-1",
-		"claude-opus-5.6",
+		"claude-opus-5-7",
+		"claude-opus-5.7",
 		"claude-opus-5-55",
 		"claude-opus-5-5x",
 		"claude-opus-5-5-latest-preview",

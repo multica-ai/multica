@@ -44,7 +44,7 @@ export const koSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     pricing: {
       title: "요금",
-      description: "작은 팀은 무료, Pro와 Business는 멤버당 요금, Enterprise는 보안과 셀프 호스팅을 위한 요금제입니다. 에이전트는 모든 요금제에서 무제한입니다.",
+      description: "작은 팀은 무료, Pro와 Business는 멤버당 요금, Scale은 멤버 무제한 고정 요금, Enterprise는 보안과 셀프 호스팅을 위한 요금제입니다. 에이전트는 모든 요금제에서 무제한입니다.",
       ogTitle: "요금 — Multica",
       ogDescription: "팀원 수만큼만 내고, 에이전트는 마음껏 쓰세요.",
     },

@@ -91,6 +91,12 @@
     "auto_fold_agent_handoffs": {
       "title": "收合小隊內部交接",
       "hint": "自動收合任務時間軸中 AI 代理之間的過程交接留言。"
+    },
+    "running_agent_reply": {
+      "title": "回覆正在執行的 AI 代理時",
+      "steer": "插話到目前執行",
+      "after_run": "本輪結束後開始",
+      "hint": "只決定預設選項，每則訊息傳送前仍可單獨修改。"
     }
   }
 }

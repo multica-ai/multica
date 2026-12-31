@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { LayoutGrid, Link2, MessageSquareText, X } from "@multica/ui/icons";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import type { DeliverableFile } from "@multica/core/attachments/deliverables";
 import type { TimelineEntry } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -51,7 +52,8 @@ interface FileGroup {
  *
  * A full-window Dialog: the primitive owns focus (moved in on open, trapped
  * while open, returned to the opener on close) and Escape; this only restyles
- * the popup to cover the window.
+ * the popup to cover the window, below any native window controls the host
+ * draws over the page (Windows caption buttons).
  */
 export function DeliverablesOverview({
   open,
@@ -112,7 +114,7 @@ export function DeliverablesOverview({
         <DialogContent
           showCloseButton={false}
           style={NO_DRAG}
-          className="dark top-0 left-0 flex h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none bg-black/95 p-0 text-foreground shadow-none ring-0 backdrop-blur-xl sm:max-w-none"
+          className="dark top-[var(--window-controls-inset-top,0px)] left-0 flex h-[calc(100%-var(--window-controls-inset-top,0px))] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none bg-black/95 p-0 text-foreground shadow-none ring-0 backdrop-blur-xl sm:max-w-none"
         >
           <OverviewBody
             identifier={identifier}
@@ -156,6 +158,8 @@ function OverviewBody({
   const { t } = useT("issues");
   const files = useMemo(() => displayDeliverableFiles(groupedFiles), [groupedFiles]);
   const [filter, setFilter] = useState<Filter>("all");
+  const filterScrollRef = useRef<HTMLDivElement>(null);
+  const filterFadeStyle = useScrollFade(filterScrollRef, 20, "horizontal");
   const count = files.length;
 
   const categoryByKey = useMemo(
@@ -214,14 +218,12 @@ function OverviewBody({
   return (
     <>
       {/* Three columns keep the filters centered on the window; on a phone
-          they drop to a row of their own under the title. The right padding
-          clears native window controls a host draws over the corner
-          (Windows caption buttons); the inset is unset, so 0, elsewhere. */}
+          they drop to a row of their own under the title. */}
       <header
-        className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-[calc(0.5rem+var(--window-controls-inset-end,0px))] sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
+        className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-2 sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
         style={DRAG}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
             <LayoutGrid className="size-4" />
           </span>
@@ -240,10 +242,16 @@ function OverviewBody({
           </div>
         </div>
         <div
-          className="col-span-2 row-start-2 justify-self-center sm:col-span-1 sm:row-start-auto"
-          style={NO_DRAG}
+          ref={filterScrollRef}
+          className="col-span-2 row-start-2 max-w-full justify-self-center overflow-x-auto no-scrollbar sm:col-span-1 sm:row-start-auto"
+          style={{ ...NO_DRAG, ...filterFadeStyle }}
         >
-          <SegmentedToggle value={filter} options={filterOptions} onChange={setFilter} />
+          <SegmentedToggle
+            value={filter}
+            options={filterOptions}
+            onChange={setFilter}
+            equalWidth={false}
+          />
         </div>
         <div className="flex items-center justify-self-end" style={NO_DRAG}>
           <TooltipHint label={t(($) => $.deliverables.overview_close)} side="bottom">
@@ -288,7 +296,7 @@ function OverviewBody({
 
 function FilterLabel({ label, count }: { label: string; count: number }) {
   return (
-    <span className="inline-flex items-center gap-1.5 px-1">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap px-1">
       {label}
       <span className="tabular-nums text-muted-foreground">{count}</span>
     </span>
@@ -340,7 +348,7 @@ function CommentGroup({
         {onLocate && (
           <button
             type="button"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
             onClick={onLocate}
           >
             <MessageSquareText className="size-3.5" />

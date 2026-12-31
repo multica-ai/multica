@@ -275,7 +275,12 @@ func runDaemonAfterSetup(cmd *cobra.Command, args []string) error {
 	profile := resolveProfile(cmd)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	health := checkDaemonHealthOnPort(ctx, resolveHealthPort(profile))
+	port := resolveHealthPort(profile)
+	health := checkDaemonHealthOnPort(ctx, port)
+	if daemonIdentityMismatch(health, profile, port) != nil {
+		// Someone else's daemon holds the port; ours still has to be started.
+		health = nil
+	}
 
 	return dispatchDaemonAfterSetup(
 		cmd,

@@ -3,13 +3,17 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // An agent assignee's runs that no daemon has claimed yet follow the issue's
-// status and assignee (MUL-10519, MUL-10597). Claimed work, comment runs and
+// status and assignee (MUL-10519, MUL-10597); a squad's follow its assignee. Claimed work, comment runs and
 // other agents' runs are never touched.
 
 type unclaimedRunsFixture struct {
@@ -21,7 +25,7 @@ func newUnclaimedRunsFixture(t *testing.T, name string, issue testutil.Cols) unc
 	t.Helper()
 	runtimeID := dbfx.Runtime(t, name+" runtime")
 	issueID := dbfx.Issue(t, name+" issue", issue)
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	return unclaimedRunsFixture{runtimeID: runtimeID, issueID: issueID}
 }
 
@@ -103,6 +107,169 @@ func TestUnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t *testing.T) {
 	}
 }
 
+// The previous owner is a squad: its leader's waiting run is cancelled the same
+// way, and the one assignment run left belongs to the new owner. Two of the
+// new owners run as the same agent as the old squad, so its waiting run would
+// otherwise take the slot the new assignment needs (MUL-12381).
+func TestUnclaimedRunOfThePreviousSquadIsCancelledOnReassign(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "unclaimed squad reassign runtime")
+	leader := dbfx.Agent(t, "unclaimed squad reassign leader", runtimeID)
+	other := dbfx.Agent(t, "unclaimed squad reassign other", runtimeID)
+	squadA := dbfx.Squad(t, "unclaimed squad reassign A", leader)
+	squadB := dbfx.Squad(t, "unclaimed squad reassign B", leader)
+
+	type run struct{ agent, squad string }
+	liveRuns := func(t *testing.T, issueID string) []run {
+		t.Helper()
+		rows, err := testPool.Query(t.Context(), `SELECT agent_id::text, COALESCE(squad_id::text, '') FROM agent_task_queue
+			WHERE issue_id = $1 AND status IN ('queued', 'deferred', 'dispatched', 'running')`, issueID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []run
+		for rows.Next() {
+			var r run
+			if err := rows.Scan(&r.agent, &r.squad); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	batchUpdate := func(t *testing.T, issueID string, updates map[string]any) {
+		t.Helper()
+		testutil.Call(t, testHandler.BatchUpdateIssues, newRequest("POST", "/api/issues/batch-update", map[string]any{
+			"issue_ids": []string{issueID}, "updates": updates,
+		})).Want(http.StatusOK)
+	}
+	singleUpdate := func(t *testing.T, issueID string, updates map[string]any) {
+		t.Helper()
+		updateIssueForTest(t, issueID, updates).Want(http.StatusOK)
+	}
+
+	for _, target := range []struct {
+		name, assigneeType, assigneeID string
+		want                           []run
+	}{
+		{"the leader in person", "agent", leader, []run{{leader, ""}}},
+		{"another squad of the same leader", "squad", squadB, []run{{leader, squadB}}},
+		{"another agent", "agent", other, []run{{other, ""}}},
+		{"a member", "member", testUserID, nil},
+	} {
+		for _, write := range []struct {
+			name   string
+			update func(*testing.T, string, map[string]any)
+		}{{"update", singleUpdate}, {"batch", batchUpdate}} {
+			t.Run(target.name+"/"+write.name, func(t *testing.T) {
+				issue := blockerTestIssue(t, map[string]any{"status": "todo", "assignee_type": "squad", "assignee_id": squadA})
+				t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issue.ID) })
+				if got := liveRuns(t, issue.ID); !slices.Equal(got, []run{{leader, squadA}}) {
+					t.Fatalf("runs after assigning squad A = %v, want its leader's run", got)
+				}
+
+				write.update(t, issue.ID, map[string]any{"assignee_type": target.assigneeType, "assignee_id": target.assigneeID})
+
+				if got := liveRuns(t, issue.ID); !slices.Equal(got, target.want) {
+					t.Fatalf("runs after reassigning = %v, want %v", got, target.want)
+				}
+			})
+		}
+	}
+}
+
+// Only the squad's own unclaimed assignment work goes, workflow stages and
+// reruns included: its comment runs, wakeups and claimed work stay, and so does
+// another squad's run.
+func TestReassigningFromASquadKeepsItsOtherRuns(t *testing.T) {
+	f := newUnclaimedRunsFixture(t, "unclaimed squad keep", testutil.Cols{"status": "in_progress"})
+	leader := dbfx.Agent(t, "unclaimed squad keep leader", f.runtimeID)
+	next := dbfx.Agent(t, "unclaimed squad keep next", f.runtimeID)
+	squadID := dbfx.Squad(t, "unclaimed squad keep squad", leader)
+	otherSquad := dbfx.Squad(t, "unclaimed squad keep other squad", leader)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
+	stage := func(squad string, cols testutil.Cols) string {
+		base := testutil.Cols{"squad_id": squad, "is_leader_task": true, "status": "deferred", "fire_at": testutil.Raw("now()")}
+		for k, v := range cols {
+			base[k] = v
+		}
+		return f.task(t, leader, base)
+	}
+	finished := stage(squadID, testutil.Cols{"status": "completed", "fire_at": nil, "completed_at": testutil.Raw("now()")})
+	rerun, err := testHandler.TaskService.RerunIssue(t.Context(), parseUUID(f.issueID), parseUUID(finished), pgtype.UUID{}, parseUUID(testUserID), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the rerun, which clears the leader's other waiting runs itself.
+	assignment := stage(squadID, nil)
+	handedOver := stage(squadID, testutil.Cols{"context": `{"workflow_handoff_revision": 1}`})
+	commentID := dbfx.Comment(t, f.issueID, "squad, can you take a look?")
+	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM comment WHERE id = $1", commentID) })
+	kept := map[string][2]string{
+		"comment run":         {stage(squadID, testutil.Cols{"trigger_comment_id": commentID, "comment_thread_id": commentID}), "deferred"},
+		"wakeup":              {stage(squadID, testutil.Cols{"context": `{"wakeup_id": "` + uuid.NewString() + `"}`}), "deferred"},
+		"running run":         {stage(squadID, testutil.Cols{"status": "running", "fire_at": nil}), "running"},
+		"another squad's run": {stage(otherSquad, nil), "deferred"},
+	}
+
+	updateIssueForTest(t, f.issueID, map[string]any{"assignee_type": "agent", "assignee_id": next}).Want(http.StatusOK)
+
+	wantRunStatus(t, "squad's assignment run", assignment, "cancelled")
+	wantRunStatus(t, "squad's workflow stage run", handedOver, "cancelled")
+	wantRunStatus(t, "squad's rerun", uuidToString(rerun.ID), "cancelled")
+	for label, run := range kept {
+		wantRunStatus(t, label, run[0], run[1])
+	}
+}
+
+// A run a workflow step queued for the squad goes like any other assignment
+// run, whether the issue was created in the step or moved into it, and however
+// many steps are waiting. The new owner's run is then the only one left.
+func TestReassigningFromASquadCancelsItsWorkflowRuns(t *testing.T) {
+	seedTestCatalog(t)
+	runtimeID := dbfx.Runtime(t, "unclaimed squad steps runtime")
+	leader := dbfx.Agent(t, "unclaimed squad steps leader", runtimeID)
+	squadID := dbfx.Squad(t, "unclaimed squad steps squad", leader)
+	projectID := createWorkflowTestProject(t, "unclaimed squad steps project")
+	for _, step := range []string{"in_progress", "in_review"} {
+		setColumnHandoff(t, projectID, step, map[string]any{"handler": map[string]any{"type": "squad", "id": squadID}}).Want(http.StatusOK)
+	}
+	for _, tc := range []struct {
+		name, createdIn string
+		moves           []string
+		waiting         int
+	}{
+		{"created in the step", "in_progress", nil, 1},
+		{"moved into the step", "todo", []string{"in_progress"}, 1},
+		{"two steps waiting", "todo", []string{"in_progress", "in_review"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := blockerTestIssue(t, map[string]any{"status": tc.createdIn, "project_id": projectID})
+			t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issue.ID) })
+			for _, status := range tc.moves {
+				updateIssueForTest(t, issue.ID, map[string]any{"status": status}).Want(http.StatusOK)
+			}
+			const live = `SELECT count(*) FROM agent_task_queue
+				WHERE issue_id = $1 AND status IN ('queued', 'deferred') AND squad_id IS NOT DISTINCT FROM $2`
+			if n := dbfx.Count(t, live, issue.ID, squadID); n != tc.waiting {
+				t.Fatalf("squad runs waiting = %d, want %d", n, tc.waiting)
+			}
+
+			updateIssueForTest(t, issue.ID, map[string]any{"assignee_type": "agent", "assignee_id": leader}).Want(http.StatusOK)
+
+			if n := dbfx.Count(t, live, issue.ID, squadID); n != 0 {
+				t.Fatalf("squad runs left after reassigning = %d, want none", n)
+			}
+			if n := dbfx.Count(t, live, issue.ID, nil); n != 1 {
+				t.Fatalf("leader's own runs = %d, want one", n)
+			}
+		})
+	}
+}
+
 func TestUnclaimedReviewRunIsCancelledWhenTheIssueLeavesReview(t *testing.T) {
 	f := newUnclaimedRunsFixture(t, "unclaimed leave review", testutil.Cols{"status": "in_review"})
 	reviewer := dbfx.Agent(t, "unclaimed leave review reviewer", f.runtimeID)
@@ -153,7 +320,7 @@ func handoffFixture(t *testing.T, name, implementer, reviewer string) (unclaimed
 	issueID := dbfx.Issue(t, name+" issue", testutil.Cols{
 		"project_id": projectID, "status": "in_progress", "assignee_type": "agent", "assignee_id": implementer,
 	})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	return unclaimedRunsFixture{runtimeID: runtimeID, issueID: issueID}, implementer
 }
 
@@ -244,7 +411,7 @@ func TestHandoffFromASquadToItsLeaderGetsItsOwnRun(t *testing.T) {
 	f, _ := handoffFixture(t, "handoff squad leader", "", leader)
 	f.runtimeID = runtimeID
 	squadID := dbfx.Squad(t, "handoff squad leader squad", leader)
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM squad WHERE id = $1", squadID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteSquadByID, squadID) })
 	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, f.issueID, squadID)
 	stage := f.task(t, leader, testutil.Cols{"squad_id": squadID, "is_leader_task": true, "workflow_step": "in_progress"})
 

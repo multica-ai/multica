@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Editor, Extension } from "@tiptap/core";
@@ -115,6 +115,34 @@ describe("BlockInsertList", () => {
     expect(
       ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) }),
     ).toBe(false);
+  });
+
+  it("ignores stationary hover and resets selection when query changes", () => {
+    const command = vi.fn();
+    const ref = createRef<BlockInsertListRef>();
+    const { rerender } = render(
+      <BlockInsertList ref={ref} items={items} query="list" command={command} />,
+      { wrapper: wrapper("en") },
+    );
+
+    const selectedText = () =>
+      screen.getAllByRole("option").find((el) => el.getAttribute("aria-selected") === "true")?.textContent ?? "";
+
+    expect(selectedText()).toContain("Bulleted list");
+    const secondOption = screen.getAllByRole("option")[1]!;
+    fireEvent.mouseEnter(secondOption, { clientX: 50, clientY: 50 });
+    fireEvent.mouseMove(secondOption, { clientX: 50, clientY: 50 });
+    expect(selectedText()).toContain("Bulleted list");
+
+    fireEvent.mouseMove(secondOption, { clientX: 55, clientY: 50 });
+    expect(selectedText()).toContain("Numbered list");
+
+    rerender(<BlockInsertList ref={ref} items={items} query="li" command={command} />);
+    expect(selectedText()).toContain("Bulleted list");
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ kind: "bulletList" }));
   });
 });
 

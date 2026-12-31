@@ -1,114 +1,170 @@
 "use client";
 
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { workspaceSubscriptionSummaryOptions } from "@multica/core/billing";
+import { autopilotDetailOptions, autopilotRunsOptions } from "@multica/core/autopilots/queries";
+import { useWorkspacePaths } from "@multica/core/paths";
+import type { AutopilotRun, InboxItem } from "@multica/core/types";
+import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import { CircleCheck, Loader2, Play, Zap } from "@multica/ui/icons";
+import { useRunAutopilotNow } from "../../autopilots/components/use-run-autopilot-now";
 import {
-  autopilotQuotaAdminAsk,
-  resolveBillingRecovery,
-} from "@multica/core/billing/recovery";
-import { useFeatureEnabled } from "@multica/core/config";
-import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
-import type { InboxItem } from "@multica/core/types";
-import { Button } from "@multica/ui/components/ui/button";
-import { AutopilotAddonDialog } from "../../billing/autopilot-addon-dialog";
-import { useT } from "../../i18n";
+  AutopilotLimitActions,
+  useAutopilotLimit,
+  useFormatLimitDate,
+} from "../../billing/autopilot-limit";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
+import { AppLink } from "../../navigation";
+import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
 
-function formatResetAt(value: string | undefined): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+/**
+ * The workspace ran out of autopilot runs. The notice follows the live
+ * allowance rather than the moment it was sent: while runs are refused it
+ * offers this reader's way out in place, and once they are admitted again it
+ * says so and offers the run that was missed.
+ */
+export function AutopilotQuotaNotice({ item }: { item: InboxItem }) {
+  const { t } = useT("billing");
+  const locale = useLocale();
+  const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const formatDate = useFormatLimitDate();
+  const wsId = item.workspace_id;
+  const limit = useAutopilotLimit(wsId, { assumeReached: true });
+  const details = item.details ?? {};
+
+  if (limit.status === "available") {
+    const trial = limit.summary?.trial;
+    const trialEnd = trial?.state === "active" ? formatDate(trial.endsAt) : "";
+    return (
+      <>
+        <h2 className="flex items-center gap-2 text-title font-semibold">
+          <CircleCheck className="size-5 shrink-0 text-success" aria-hidden />
+          {t(($) => $.autopilot_limit.recovered_title)}
+        </h2>
+        <p role="status" className="mt-3 text-body leading-relaxed">
+          {trialEnd
+            ? t(($) => $.autopilot_limit.recovered_trial, { date: trialEnd })
+            : t(($) => $.autopilot_limit.recovered_body)}
+        </p>
+        <MissedAutopilotRun item={item} />
+      </>
+    );
+  }
+
+  // The live figures win: an add-on may have moved the limit since.
+  const runs = limit.usage?.limit ?? (details.limit ? Number(details.limit) : null);
+  const date = formatDate(limit.usage?.reset_at ?? details.reset_at);
+  return (
+    <>
+      <h2 className="text-title font-semibold">{typeLabels[item.type]}</h2>
+      <p className="mt-1 text-body text-muted-foreground">
+        <InboxDetailLabel item={item} /> · {timeAgo(item.created_at)}
+      </p>
+      <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed tabular-nums">
+        {runs !== null && Number.isFinite(runs) && date ? (
+          <>
+            <p>
+              {t(($) => $.autopilot_limit.stopped_until, {
+                limit: new Intl.NumberFormat(locale).format(runs),
+                date,
+              })}
+            </p>
+            <p>{t(($) => $.autopilot_limit.manual_runs)}</p>
+          </>
+        ) : (
+          item.body
+        )}
+      </div>
+      <AutopilotLimitActions wsId={wsId} limit={limit} variant="notice" />
+    </>
+  );
+}
+
+const STARTED_RUN_STATUSES = new Set(["issue_created", "running", "completed"]);
+
+/**
+ * Whether the run got to work, even if it failed later; a refused one did not.
+ * Only a failure to start carries a reason code. The links alone would not do:
+ * deleting the issue a run created clears them.
+ */
+function runStarted(run: AutopilotRun): boolean {
+  return (
+    STARTED_RUN_STATUSES.has(run.status) ||
+    (run.status === "failed" && (!run.reason_code || run.issue_id !== null || run.task_id !== null))
+  );
 }
 
 /**
- * The workspace ran out of autopilot runs. The recovery action follows
- * Cloud's billing actions for this reader: upgrade from Free, buy more runs on
- * a paid plan, or, for a member without billing access, who to ask.
+ * The autopilot whose refused run sent the notice. A schedule can simply run
+ * now. A webhook run needs the event that triggered it, which a manual run does
+ * not have, so that one leads to its deliveries instead.
  */
-export function AutopilotQuotaNotice({
-  item,
-  onOpenRecovery,
-}: {
-  item: InboxItem;
-  onOpenRecovery: () => void;
-}) {
-  const { t } = useT("inbox");
+function MissedAutopilotRun({ item }: { item: InboxItem }) {
+  const { t } = useT("billing");
+  const paths = useWorkspacePaths();
   const wsId = item.workspace_id;
-  const billingEnabled = useFeatureEnabled(
-    BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
-    false,
-  );
-  const summaryQuery = useQuery({
-    ...workspaceSubscriptionSummaryOptions(wsId),
-    enabled: billingEnabled && wsId.length > 0,
-  });
-  const [addonOpen, setAddonOpen] = useState(false);
   const details = item.details ?? {};
-  const resetAt = formatResetAt(details.reset_at);
+  const autopilotId = details.autopilot_id ?? "";
+  // Once the allowance has reset by itself, the missed run is old news.
+  const current = !!details.reset_at && Date.parse(details.reset_at) > Date.now();
+  const enabled = current && autopilotId.length > 0;
+  const autopilot = useQuery({ ...autopilotDetailOptions(wsId, autopilotId), enabled }).data
+    ?.autopilot;
+  const runs = useQuery({ ...autopilotRunsOptions(wsId, autopilotId), enabled });
+  const { runNow, isPending } = useRunAutopilotNow();
+  if (!enabled || !autopilot || runs.isPending) return null;
 
-  let body = item.body;
-  if (details.limit && resetAt) {
-    body = t(($) => $.detail.autopilot_quota_exceeded_body, {
-      limit: details.limit,
-      resetAt,
-    });
-  }
-
-  const summary = summaryQuery.data;
-  const recovery = resolveBillingRecovery({
-    actions: summary?.availableActions,
-    billingEnabled,
-    loading: billingEnabled && !summary && summaryQuery.isFetching,
-    autopilotAddon: true,
-  });
-  const adminAsk = autopilotQuotaAdminAsk(summary);
-
-  let action: { label: string; onClick: () => void } | null = null;
-  let note: string | null = null;
-  switch (recovery) {
-    case "checkout":
-      action = { label: t(($) => $.detail.autopilot_quota_upgrade_action), onClick: onOpenRecovery };
-      break;
-    case "autopilot_addon":
-      action = { label: t(($) => $.detail.autopilot_quota_addon_action), onClick: () => setAddonOpen(true) };
-      break;
-    case "portal":
-      action = { label: t(($) => $.detail.autopilot_quota_portal_action), onClick: onOpenRecovery };
-      break;
-    case "contact_admin":
-      note =
-        adminAsk === "addon"
-          ? t(($) => $.detail.autopilot_quota_contact_addon)
-          : adminAsk === "addon_or_upgrade"
-            ? t(($) => $.detail.autopilot_quota_contact_addon_or_upgrade)
-            : t(($) => $.detail.autopilot_quota_contact_upgrade);
-      break;
-    default:
-      action = { label: t(($) => $.detail.autopilot_quota_upgrade), onClick: onOpenRecovery };
-  }
+  const missedAt = Date.parse(item.created_at);
+  const ranSince = (runs.data ?? []).some(
+    (run) => Date.parse(run.triggered_at) > missedAt && runStarted(run),
+  );
+  // One key per missed run, the same for everyone notified, so a second click,
+  // window, recipient or lost answer cannot run it twice. The server frees it
+  // if the attempt is refused. A notice from before the ID shares its creation
+  // time instead: all recipients of a refusal are written together.
+  const requestKey = `missed-run:${details.rejection_id || item.created_at}`;
+  const canRunNow =
+    !ranSince &&
+    // Without the history, it may have run already: leave it to the autopilot's page.
+    !runs.isError &&
+    details.source !== "webhook" &&
+    autopilot.status === "active" &&
+    autopilot.can_write !== false;
 
   return (
-    <>
-      {body && (
-        <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
-          {body}
-        </div>
-      )}
-      {note ? (
-        <p className="mt-4 text-body text-muted-foreground">{note}</p>
-      ) : null}
-      {action ? (
-        <Button className="mt-4" size="sm" onClick={action.onClick}>
-          {action.label}
+    <div className="mt-6 flex max-w-2xl items-center gap-3 border-t pt-4">
+      <Zap className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-body font-medium">{autopilot.title}</p>
+        <p className="text-label text-muted-foreground">
+          {ranSince
+            ? t(($) => $.autopilot_limit.ran_since)
+            : t(($) => $.autopilot_limit.missed)}
+        </p>
+      </div>
+      {canRunNow ? (
+        <Button
+          type="button"
+          size="sm"
+          className="shrink-0"
+          disabled={isPending}
+          onClick={() => void runNow(autopilotId, requestKey)}
+        >
+          {isPending ? (
+            <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />
+          ) : (
+            <Play aria-hidden />
+          )}
+          {t(($) => $.autopilot_limit.run_missed)}
         </Button>
-      ) : null}
-      {addonOpen ? (
-        <AutopilotAddonDialog wsId={wsId} open={addonOpen} onOpenChange={setAddonOpen} />
-      ) : null}
-    </>
+      ) : (
+        <AppLink
+          href={paths.autopilotDetail(autopilotId)}
+          className={buttonVariants({ variant: "outline", size: "sm", className: "shrink-0" })}
+        >
+          {t(($) => $.autopilot_limit.view_autopilot)}
+        </AppLink>
+      )}
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { strToU8, zipSync } from "fflate";
@@ -29,7 +29,7 @@ vi.mock("../i18n", () => ({
           table_columns: `${params?.count ?? 0} columns`,
           spreadsheet_sheets: "Sheets",
           spreadsheet_truncated: `Showing first ${params?.max ?? 0} rows`,
-          docx_empty: "This document is empty.",
+          docx_frame_title: "Word document preview",
           archive_empty: "This archive is empty.",
           archive_filter: "Filter files...",
           archive_no_matches: "No matching files",
@@ -162,13 +162,22 @@ function buildMinimalXlsx(): ArrayBuffer {
   return toArrayBuffer(zipped);
 }
 
-function buildMinimalDocx(paragraphText: string): ArrayBuffer {
+function buildDocx({
+  body,
+  documentRels = "",
+  files = {},
+}: {
+  body: string;
+  documentRels?: string;
+  files?: Record<string, string>;
+}): ArrayBuffer {
   const zipped = zipSync({
     "[Content_Types].xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8"?>` +
         `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
         `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
         `<Default Extension="xml" ContentType="application/xml"/>` +
+        `<Default Extension="html" ContentType="text/html"/>` +
         `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
         `</Types>`,
     ),
@@ -178,14 +187,50 @@ function buildMinimalDocx(paragraphText: string): ArrayBuffer {
         `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
         `</Relationships>`,
     ),
+    ...(documentRels && {
+      "word/_rels/document.xml.rels": strToU8(
+        `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+          documentRels +
+          `</Relationships>`,
+      ),
+    }),
     "word/document.xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8"?>` +
-        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
-        `<w:body><w:p><w:r><w:t>${paragraphText}</w:t></w:r></w:p></w:body>` +
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `<w:body>${body}</w:body>` +
         `</w:document>`,
     ),
+    ...Object.fromEntries(Object.entries(files).map(([path, text]) => [path, strToU8(text)])),
   });
   return toArrayBuffer(zipped);
+}
+
+function docxParagraph(text: string, runProps = "", paragraphProps = ""): string {
+  return `<w:p><w:pPr>${paragraphProps}</w:pPr><w:r><w:rPr>${runProps}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+}
+
+// jsdom fires an iframe's load event but ignores `srcdoc`; write the markup
+// into the frame first, as a browser would have parsed it.
+const emulatedFrames = new WeakSet<HTMLIFrameElement>();
+function emulateSrcdoc(event: Event) {
+  const frame = event.target;
+  if (!(frame instanceof HTMLIFrameElement) || !frame.hasAttribute("srcdoc")) return;
+  if (emulatedFrames.has(frame)) return;
+  emulatedFrames.add(frame);
+  const doc = frame.contentDocument!;
+  doc.open();
+  doc.write(frame.getAttribute("srcdoc")!);
+  doc.close();
+}
+
+async function renderedDocxFrame(): Promise<Document> {
+  const frame = (await screen.findByTestId("docx-preview")) as HTMLIFrameElement;
+  await waitFor(() => {
+    expect(frame.parentElement!.className).not.toContain("invisible");
+  });
+  return frame.contentDocument!;
 }
 
 function wrapQuery(ui: React.ReactElement) {
@@ -196,6 +241,11 @@ function wrapQuery(ui: React.ReactElement) {
 describe("new attachment preview renderers (MUL-11302)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    document.addEventListener("load", emulateSrcdoc, true);
+  });
+
+  afterEach(() => {
+    document.removeEventListener("load", emulateSrcdoc, true);
   });
 
   it("SpreadsheetPreview renders multi-sheet XLSX and switches tabs", async () => {
@@ -215,8 +265,13 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     });
   });
 
-  it("DocxPreview converts DOCX to sanitized HTML", async () => {
-    const data = buildMinimalDocx("Quarterly product roadmap");
+  it("DocxPreview lays the document out with its own formatting inside a script-free frame", async () => {
+    const data = buildDocx({
+      body:
+        docxParagraph("Quarterly product roadmap", `<w:color w:val="FF0000"/><w:sz w:val="44"/>`, `<w:jc w:val="center"/>`) +
+        docxParagraph("Name:", "") +
+        docxParagraph("          ", `<w:u w:val="single"/>`),
+    });
     render(
       <DocxPreview
         data={data}
@@ -225,10 +280,334 @@ describe("new attachment preview renderers (MUL-11302)", () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId("docx-preview")).toBeTruthy();
+    const frame = (await screen.findByTestId("docx-preview")) as HTMLIFrameElement;
+    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+    expect(frame.getAttribute("srcdoc")).toContain("default-src 'none'");
+    const doc = await renderedDocxFrame();
+    // Rendered into the frame, not the app document.
+    expect(screen.queryByText("Quarterly product roadmap")).toBeNull();
+    const title = [...doc.querySelectorAll("span")].find(
+      (span) => span.textContent === "Quarterly product roadmap",
+    );
+    expect(title?.style.color).toBe("rgb(255, 0, 0)");
+    expect(title?.closest("p")?.style.textAlign).toBe("center");
+    const blank = [...doc.querySelectorAll("span")].find((span) => span.textContent === "          ");
+    expect(blank?.style.textDecoration).toContain("underline");
+  });
+
+  it("DocxPreview drops unsafe links and embedded HTML chunks, and opens safe links in a new tab", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const data = buildDocx({
+      body:
+        `<w:p><w:hyperlink r:id="rIdSafe"><w:r><w:t>Safe link</w:t></w:r></w:hyperlink></w:p>` +
+        `<w:p><w:hyperlink r:id="rIdScript"><w:r><w:t>Script link</w:t></w:r></w:hyperlink></w:p>` +
+        `<w:altChunk r:id="rIdChunk"/>`,
+      documentRels:
+        `<Relationship Id="rIdSafe" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/guide" TargetMode="External"/>` +
+        `<Relationship Id="rIdScript" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="javascript:alert(1)" TargetMode="External"/>` +
+        `<Relationship Id="rIdChunk" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="chunk.html"/>`,
+      files: { "word/chunk.html": "<html><body><script>alert(1)</script>Chunk</body></html>" },
     });
-    expect(screen.getByText("Quarterly product roadmap")).toBeTruthy();
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    const doc = await renderedDocxFrame();
+    const anchors = [...doc.querySelectorAll("a")];
+    const safe = anchors.find((a) => a.textContent === "Safe link")!;
+    const script = anchors.find((a) => a.textContent === "Script link")!;
+    expect(safe.getAttribute("href")).toBe("https://example.com/guide");
+    expect(script.hasAttribute("href")).toBe(false);
+    expect(doc.querySelector("iframe")).toBeNull();
+
+    fireEvent.click(safe);
+    expect(open).toHaveBeenCalledWith("https://example.com/guide", "_blank", "noopener,noreferrer");
+  });
+
+  it("DocxPreview turns HYPERLINK fields into links and exposes Word headings as headings", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const fieldRun = (inner: string) => `<w:r>${inner}</w:r>`;
+    const data = buildDocx({
+      body:
+        `<w:p><w:pPr><w:pStyle w:val="Custom1"/></w:pPr><w:r><w:t>Section Heading</w:t></w:r></w:p>` +
+        `<w:p><w:pPr><w:pStyle w:val="Sub"/></w:pPr><w:r><w:t>Sub Heading</w:t></w:r></w:p>` +
+        `<w:p>` +
+        fieldRun(`<w:fldChar w:fldCharType="begin"/>`) +
+        fieldRun(`<w:instrText xml:space="preserve"> HYPERLINK "https://example.org/form" </w:instrText>`) +
+        fieldRun(`<w:fldChar w:fldCharType="separate"/>`) +
+        `<w:r><w:t>Open Form</w:t></w:r>` +
+        fieldRun(`<w:fldChar w:fldCharType="end"/>`) +
+        `</w:p>` +
+        `<w:p>` +
+        fieldRun(`<w:fldChar w:fldCharType="begin"/>`) +
+        fieldRun(`<w:instrText xml:space="preserve"> HYPERLINK "javascript:alert(1)" </w:instrText>`) +
+        fieldRun(`<w:fldChar w:fldCharType="separate"/>`) +
+        `<w:r><w:t>Script Field</w:t></w:r>` +
+        fieldRun(`<w:fldChar w:fldCharType="end"/>`) +
+        `</w:p>`,
+      documentRels: `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+      files: {
+        "word/styles.xml":
+          `<?xml version="1.0" encoding="UTF-8"?>` +
+          `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+          `<w:style w:type="paragraph" w:styleId="Custom1"><w:name w:val="heading 1"/></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="Sub"><w:name w:val="My Subheading"/><w:basedOn w:val="H2"/></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="H2"><w:name w:val="heading 2"/></w:style>` +
+          `</w:styles>`,
+      },
+    });
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    const doc = await renderedDocxFrame();
+    const form = [...doc.querySelectorAll("a")].find((a) => a.textContent === "Open Form");
+    expect(form?.getAttribute("href")).toBe("https://example.org/form");
+    const script = [...doc.querySelectorAll("a")].find((a) => a.textContent === "Script Field");
+    expect(script?.hasAttribute("href")).toBe(false);
+    fireEvent.click(form!);
+    expect(open).toHaveBeenCalledWith("https://example.org/form", "_blank", "noopener,noreferrer");
+
+    const headings = [...doc.querySelectorAll('[role="heading"]')].map((el) => [
+      el.textContent,
+      el.getAttribute("aria-level"),
+    ]);
+    expect(headings).toEqual([
+      ["Section Heading", "1"],
+      ["Sub Heading", "2"],
+    ]);
+  });
+
+  it("DocxPreview links fields even without word/_rels/document.xml.rels", async () => {
+    const data = buildDocx({
+      body:
+        `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+        `<w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.org/form" </w:instrText></w:r>` +
+        `<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Open Form</w:t></w:r>` +
+        `<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`,
+    });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => null} />);
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector('a[href="https://example.org/form"]')?.textContent).toBe("Open Form");
+  });
+
+  it("DocxPreview replaces the pages and styles when refetched in the same frame", async () => {
+    const data = buildDocx({ body: docxParagraph("Only once") });
+    const preview = (bytes: ArrayBuffer) => (
+      <DocxPreview data={bytes} onBackdropClick={() => {}} onErrorFallback={() => null} />
+    );
+    const { rerender } = render(preview(data));
+    const doc = await renderedDocxFrame();
+    const firstPage = doc.querySelector("section.docx");
+    const styles = doc.querySelectorAll("#docx-styles style").length;
+    rerender(preview(data.slice(0)));
+    await waitFor(() => expect(doc.querySelector("section.docx")).not.toBe(firstPage));
+    expect(doc.querySelectorAll("section.docx")).toHaveLength(1);
+    expect(doc.querySelectorAll("#docx-styles style")).toHaveLength(styles);
+    expect(doc.querySelector("section.docx")?.textContent).toBe("Only once");
+  });
+
+  const savedPageTwo = `<w:p><w:r><w:lastRenderedPageBreak/><w:t>Page two</w:t></w:r></w:p>`;
+  const section = (type: string) => `<w:sectPr><w:type w:val="${type}"/></w:sectPr>`;
+  it.each([
+    ["a saved page break", docxParagraph("Page one") + savedPageTwo],
+    [
+      "a manual break followed by a saved break",
+      `<w:p><w:r><w:t>Page one</w:t><w:br w:type="page"/></w:r></w:p>` + savedPageTwo,
+    ],
+    [
+      "a next-page section without a saved break",
+      docxParagraph("Page one", "", section("continuous")) +
+        docxParagraph("Page two") + section("nextPage"),
+    ],
+    [
+      "a next-page section followed by a saved break",
+      docxParagraph("Page one", "", section("nextPage")) + savedPageTwo + section("nextPage"),
+    ],
+  ])("DocxPreview splits once at %s", async (_, body) => {
+    const data = buildDocx({ body });
+    render(
+      <DocxPreview
+        data={data}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+
+    const doc = await renderedDocxFrame();
+    const pages = [...doc.querySelectorAll("section.docx")].map((page) => page.textContent);
+    expect(pages).toEqual(["Page one", "Page two"]);
+  });
+
+  it("DocxPreview keeps a continuous section on the same page", async () => {
+    const data = buildDocx({
+      body: docxParagraph("First", "", section("nextPage")) + docxParagraph("Second") + section("continuous"),
+    });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => null} />);
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelectorAll("section.docx")).toHaveLength(1);
+    expect(doc.querySelector("section.docx")?.textContent).toBe("FirstSecond");
+  });
+
+  it("DocxPreview gives automatic numbers the font of their paragraph style", async () => {
+    const ns = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`;
+    const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const data = buildDocx({
+      body: docxParagraph("Overview", "", `<w:pStyle w:val="H1"/>`),
+      documentRels:
+        `<Relationship Id="rS" Type="${rel}/styles" Target="styles.xml"/>` +
+        `<Relationship Id="rN" Type="${rel}/numbering" Target="numbering.xml"/>`,
+      files: {
+        "word/styles.xml":
+          `<w:styles ${ns}><w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:b/><w:u w:val="single"/></w:rPr></w:style>` +
+          `<w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:basedOn w:val="Base"/>` +
+          `<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:rPr><w:sz w:val="44"/></w:rPr></w:style></w:styles>`,
+        "word/numbering.xml":
+          `<w:numbering ${ns}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>` +
+          `<w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>` +
+          `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+      },
+    });
+    render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector("p")?.className).toContain("docx-num-1-0");
+    const css = [...doc.querySelectorAll("#docx-styles style")].map((style) => style.textContent).join("\n");
+    const rule = /:where\(p\.docx_h1\)::before \{([^}]*)\}/.exec(css)?.[1];
+    expect(rule).toContain("font-size: 22.00pt");
+    expect(rule).toContain("font-weight: bold");
+    // Only the font carries over; the heading's underline stays off its number.
+    expect(rule).not.toContain("text-decoration");
+  });
+
+  describe("DocxPreview tab stops", () => {
+    // jsdom has no layout: tabs start at 100px and are 16px wide, the text
+    // after them is 10px per character, and "Methods" sits on the next line.
+    const rect = (left: number, width: number, top = 0) =>
+      ({ left, width, right: left + width, top, bottom: top + 20, height: 20 }) as DOMRect;
+    async function renderTabs(body: string, paragraphWidth: number): Promise<Document> {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        return this.nodeName === "P" ? rect(0, paragraphWidth) : rect(100, 16);
+      });
+      const install = () => {
+        const win = (screen.getByTestId("docx-preview") as HTMLIFrameElement)
+          .contentWindow as unknown as typeof globalThis;
+        win.Range.prototype.getClientRects = function (this: Range) {
+          const [line, next] = this.toString().split("Methods");
+          const rects = [rect(116, line!.length * 10)];
+          if (next !== undefined) rects.push(rect(0, 100, 20));
+          return rects as unknown as DOMRectList;
+        };
+      };
+      document.addEventListener("load", install, true);
+      try {
+        render(
+          <DocxPreview data={buildDocx({ body })} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />,
+        );
+        return await renderedDocxFrame();
+      } finally {
+        document.removeEventListener("load", install, true);
+      }
+    }
+    const tabbed = (runs: string, align: string, pos: number) =>
+      `<w:p><w:pPr><w:tabs><w:tab w:val="${align}" w:leader="dot" w:pos="${pos}"/></w:tabs></w:pPr>${runs}</w:p>`;
+    const entry = (title: string, page: string) => `<w:r><w:t>${title}</w:t><w:tab/><w:t>${page}</w:t></w:r>`;
+    const widths = (doc: Document) =>
+      [...doc.querySelectorAll<HTMLElement>("[data-leader]")].map((tab) => tab.style.width);
+
+    it("fills a right-aligned tab up to its stop with the leader", async () => {
+      const doc = await renderTabs(
+        tabbed(entry("Overview", "3"), "right", 6000) + `<w:p>${entry("Overview", "3")}</w:p>`,
+        600,
+      );
+      const [listed, plain] = [...doc.querySelectorAll("p")];
+      // Stop at 6000 twips = 400px, minus the 100px before and 10px after it.
+      expect(widths(doc)).toEqual(["290px"]);
+      expect(listed!.querySelector<HTMLElement>("[data-leader]")?.dataset.leader).toBe("dot");
+      expect(listed!.textContent).toBe("Overview\u20033");
+      expect(plain!.querySelector("[data-leader]")).toBeNull();
+    });
+
+    it("aligns each line of a paragraph split by manual line breaks", async () => {
+      const lines = `${entry("Overview", "3")}<w:r><w:br/></w:r>${entry("Methods", "12")}`;
+      const doc = await renderTabs(tabbed(lines, "right", 6000), 600);
+      expect(widths(doc)).toEqual(["290px", "280px"]);
+    });
+
+    // A 624px stop in a 240px cell: a right tab ends at the cell's edge, the
+    // others have no room for the text after them and keep the plain space.
+    it.each([
+      ["left", []],
+      ["center", []],
+      ["right", ["120px"]],
+    ])("does not widen a narrow cell with a %s tab", async (align, expected) => {
+      const doc = await renderTabs(tabbed(entry("Cell", "12"), align, 9360), 240);
+      expect(widths(doc)).toEqual(expected);
+    });
+  });
+
+  // An 800px page with its 600px text from 100px, and a 650px table.
+  it.each<[string, string, string, number?]>([
+    ["centered", `<w:jc w:val="center"/>`, "-25px"],
+    ["left-aligned", "", ""],
+    ["floating, centered", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin" w:tblpXSpec="center"/>`, "-25px"],
+    ["floating, left", `<w:tblpPr w:leftFromText="180" w:horzAnchor="margin"/>`, "0px"],
+    ["floating, right", `<w:tblpPr w:horzAnchor="margin" w:tblpXSpec="right"/>`, "-50px"],
+    ["floating, offset", `<w:tblpPr w:horzAnchor="text" w:tblpX="-300"/>`, "-20px"],
+    ["floating, offset from the page", `<w:tblpPr w:horzAnchor="page" w:tblpX="900"/>`, "-40px"],
+    ["floating, past the page's left edge", `<w:tblpPr w:horzAnchor="page" w:tblpX="-900"/>`, "-100px"],
+    ["floating, past the page's right edge", `<w:tblpPr w:horzAnchor="text" w:tblpX="1800"/>`, "50px"],
+    ["floating, wider than the page", `<w:tblpPr w:horzAnchor="text" w:tblpX="1800"/>`, "-100px", 900],
+  ])("DocxPreview places a table wider than the text: %s", async (_, tableProps, marginLeft, width = 650) => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.nodeName === "SECTION") return { left: 0, right: 800, width: 800 } as DOMRect;
+      if (this.nodeName === "TABLE") return { left: 100, right: 100 + width, width } as DOMRect;
+      return { left: 100, right: 700, width: 600, height: 20 } as DOMRect;
+    });
+    const table = `<w:tbl><w:tblPr>${tableProps}</w:tblPr><w:tr><w:tc>${docxParagraph("Cell")}</w:tc></w:tr></w:tbl>`;
+    render(
+      <DocxPreview data={buildDocx({ body: table })} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />,
+    );
+    const doc = await renderedDocxFrame();
+    expect(doc.querySelector("table")?.style.marginLeft).toBe(marginLeft);
+  });
+
+  it("DocxPreview sizes the frame to cover pages with a fractional height", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 841.7, height: 1170.5 } as DOMRect);
+    render(
+      <DocxPreview
+        data={buildDocx({ body: docxParagraph("One page") })}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+      />,
+    );
+    await renderedDocxFrame();
+    const frame = screen.getByTestId("docx-preview") as HTMLIFrameElement;
+    expect(frame.style.width).toBe("842px");
+    expect(frame.style.height).toBe("1171px");
+  });
+
+  it("DocxPreview invokes onTooLargeFallback when ZIP unpack budget is exceeded", async () => {
+    vi.spyOn(zipBudget, "assertZipUnpackBudget").mockRejectedValueOnce(
+      new zipBudget.PreviewBudgetExceededError(),
+    );
+    render(
+      <DocxPreview
+        data={buildDocx({ body: docxParagraph("Too big") })}
+        onBackdropClick={() => {}}
+        onErrorFallback={() => <div>err</div>}
+        onTooLargeFallback={() => <div>too large</div>}
+      />,
+    );
+    expect(await screen.findByText("too large")).toBeTruthy();
   });
 
   it("ArchivePreview renders file tree, auto-selects README, and switches files", async () => {
@@ -253,6 +632,31 @@ describe("new attachment preview renderers (MUL-11302)", () => {
       expect(screen.getByText(/answer/)).toBeTruthy();
     });
   });
+
+  it.each(["utf-16le", "utf-16be", "utf-8"])(
+    "ArchivePreview decodes non-BMP JSON content from %s before parsing",
+    async (encoding) => {
+      const json = JSON.stringify({ message: "build 🎉 完成" });
+      let bytes: Uint8Array;
+      if (encoding === "utf-8") {
+        bytes = new TextEncoder().encode(json);
+      } else {
+        const text = "\ufeff" + json;
+        bytes = new Uint8Array(text.length * 2);
+        const view = new DataView(bytes.buffer);
+        // Iterate UTF-16 code units, including both halves of the emoji.
+        for (let i = 0; i < text.length; i++) {
+          view.setUint16(i * 2, text.charCodeAt(i), encoding === "utf-16le");
+        }
+      }
+      const data = toArrayBuffer(zipSync({ "report.json": bytes }));
+      render(wrapQuery(<ArchivePreview data={data} format="zip" onErrorFallback={() => <div>err</div>} />));
+      fireEvent.click(await screen.findByRole("button", { name: /report\.json/ }));
+      // The parsed tree renders the field as a list row; the source-code
+      // fallback (used when JSON parsing fails) has no rows.
+      expect(await screen.findByRole("listitem")).toHaveTextContent('message:"build 🎉 完成"');
+    },
+  );
 
   it.each([
     ["little-endian", true],

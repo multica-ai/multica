@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -184,7 +185,7 @@ func TestUploadFileIntoChatOfDeletedWorkspaceDeletesObject(t *testing.T) {
 	store := &mockStorage{}
 	h := *testHandler
 	h.Storage = workspaceGoneUploadStorage{mockStorage: store, during: func() {
-		if _, err := testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsID); err != nil {
+		if _, err := testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID); err != nil {
 			t.Errorf("delete workspace during upload: %v", err)
 		}
 	}}

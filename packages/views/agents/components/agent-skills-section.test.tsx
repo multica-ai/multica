@@ -31,8 +31,8 @@ describe("AgentSkillsSection restricted skills", () => {
   it("shows a restricted skill by name with a lock and keeps it removable", () => {
     renderSection({
       skills: [
-        { id: "skill-1", name: "review", description: "" },
-        { id: "skill-2", name: "pricing-playbook", description: "", restricted: true },
+        { id: "skill-1", name: "review" },
+        { id: "skill-2", name: "pricing-playbook", restricted: true },
       ],
     });
     expect(screen.getByText("review")).toBeInTheDocument();
@@ -43,7 +43,7 @@ describe("AgentSkillsSection restricted skills", () => {
   });
 
   it("marks nothing restricted for skills the viewer can open", () => {
-    renderSection({ skills: [{ id: "skill-1", name: "review", description: "" }] });
+    renderSection({ skills: [{ id: "skill-1", name: "review" }] });
     expect(screen.queryByLabelText(/don't have access/)).toBeNull();
   });
 });

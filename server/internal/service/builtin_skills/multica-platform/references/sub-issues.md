@@ -57,7 +57,7 @@ earlier stages close.
 
 | Need | Create the child with |
 |---|---|
-| Children that run in parallel | `--status todo`, no stage |
+| Children that may run in parallel | `--status todo`, no stage; an `in_place` directory still runs them one at a time (below) |
 | Children that run in order, each starting on its own | `--stage <N>` and `--status todo` |
 | A step the parent reviews results before starting | that step's stage in a parked status (e.g. `--status backlog` only if parked in this workspace), or unassigned in a status with no workflow handoff |
 | Skip starting on this `issue create` write only (does not park later unblocks) | `--no-start` |
@@ -65,11 +65,28 @@ earlier stages close.
 
 Order sub-issues of one parent with stages, not with `--blocked-by` chains.
 
-Parallel children — all start now:
+Parallel children — all are queued now, and overlap as far as agent and runtime
+capacity and the project's directory allow:
 
 ```bash
 multica issue create --title "..." --parent <issue-id> --assignee <agent> --status todo
 ```
+
+**A `local_directory` in `in_place` mode (the default) runs them one at a
+time**, read-only reviews included: each run locks the directory, and the others
+wait in `waiting_local_directory` while their issues still show `todo`. Before
+you tell anyone the children run in parallel, check the project's resources, and
+say so when they will run in sequence:
+
+```bash
+multica project resource list <project-id> --output json   # resource_ref.execution_mode; missing means in_place
+multica issue runs <child-id> --active --output json       # is this child running or waiting?
+```
+
+`worktree` mode lets them overlap, but the path must be a git repository with at
+least one commit; a plain folder holding several repositories cannot use it. The
+mode is the project owner's choice, so suggest it instead of switching it. See
+local_directory execution modes in `references/projects.md`.
 
 ### Stages: order sub-issues into barrier groups
 
@@ -88,14 +105,33 @@ without a workflow handoff when no parked status exists) when the parent must
 review results before promoting it. Manual blockers combine with stage waits; a
 manual edge that cycles through a stage is rejected.
 
-The platform's sub-issue wakeup **wakes the parent assignee when a stage
-closes while the next stage has parked or unassigned work to promote** — every
-sub-issue up to that stage has reached a terminal status (`done`/`cancelled`) —
-and **once more when every sub-issue, staged or not, is closed**. A completion
-that closes nothing is silent. A sibling set with **no** stages wakes the
-parent once, when the *last* sub-issue finishes. A parent in a parked status is
-not woken; it catches up once it leaves that parked status. A member assignee
-gets an inbox notification instead of a run.
+The platform's sub-issue wakeup has two timings. People choose one per parent
+or as the workspace default.
+
+**After all are closed**, the default in workspaces created before the second
+timing existed: it **wakes the parent assignee when a stage closes while the
+next stage has parked or unassigned work to promote** — every sub-issue up to
+that stage has reached a terminal status (`done`/`cancelled`) — and **once more
+when every sub-issue, staged or not, is closed**. A completion that closes
+nothing is silent. A sibling set with **no** stages wakes the parent once, when
+the *last* sub-issue finishes. A parent in a parked status is not woken; it
+catches up once it leaves that parked status. A member assignee gets an inbox
+notification instead of a run.
+
+**After all are delivered**, the default in new workspaces: it wakes the parent
+assignee **once per round, when nobody is working on a sub-issue any more**.
+`in_review` and closed count as delivered. `blocked`, a failed run and a run
+that ended without a new status count as stopped without delivering; they do
+not hold up the others. Queued and running runs, a member who has not reached
+`in_review`, and an agent waiting for its own wakeup or its own sub-issues are
+waited for; parked, unassigned and stage-blocked sub-issues are not. The facts
+list the sub-issues with their outcome and mark the changed ones, which come
+first. A long list is cut: `sub_issues_omitted` counts the rest, and
+`multica issue children <parent-id>` shows them. To send one back, comment on
+that sub-issue and mention its agent; the parent wakes again when it stops.
+Accepting a sub-issue by closing it does not wake the parent again, but
+closing a stage still does when the next one needs promoting: delivery never
+starts a stage by itself.
 
 ```bash
 # Stages start in order on their own; the parent reviews before Ship

@@ -3,6 +3,7 @@
 package worktreemat
 
 import (
+	"context"
 	"errors"
 
 	"golang.org/x/sys/unix"
@@ -14,8 +15,9 @@ import (
 //
 // Returns (true, nil) on success, (false, nil) when the filesystem or volume
 // topology does not support cloning (triggering bounded-copy fallback), or
-// (false, err) on unexpected errors.
-func tryCloneTree(src, dst string) (bool, error) {
+// (false, err) on unexpected errors. clonefile(2) is a single system call, so
+// the context cannot interrupt it.
+func tryCloneTree(_ context.Context, src, dst string) (bool, error) {
 	err := unix.Clonefile(src, dst, unix.CLONE_NOFOLLOW)
 	if err == nil {
 		return true, nil

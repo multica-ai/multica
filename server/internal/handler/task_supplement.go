@@ -26,22 +26,27 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 		return
 	}
 	taskIDs := make([]pgtype.UUID, 0, len(tasks))
+	var runningIDs []pgtype.UUID
 	for i := range tasks {
 		if tasks[i].IssueID.Valid || tasks[i].ChatSessionID.Valid {
 			taskIDs = append(taskIDs, tasks[i].ID)
+			if tasks[i].Status == "running" {
+				runningIDs = append(runningIDs, tasks[i].ID)
+			}
 		}
 	}
 	if len(taskIDs) == 0 {
 		return
 	}
-	// Run-history refetches carry this lookup, so it reads the replica when one
-	// is configured. A lagging replica can omit a just-started run's capability
-	// or its newest steering comments; can_supplement is then false until the
-	// next refetch. Steering writes re-check the run and its capability on
-	// primary, so a stale true cannot add a message to a run that cannot take it.
-	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementMetadataRow, error) {
-			return q.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
+	// Run-history refetches carry these lookups, so they read the replica when
+	// one is configured. A lagging replica can omit a just-started run's
+	// capability or its newest steering comments; can_supplement is then false
+	// until the next refetch. Steering writes re-check the run and its capability
+	// on primary, so a stale true cannot add a message to a run that cannot take
+	// it.
+	commentRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCommentIDsRow, error) {
+			return q.ListTaskSupplementCommentIDs(ctx, db.ListTaskSupplementCommentIDsParams{
 				WorkspaceID: workspaceID,
 				TaskIds:     taskIDs,
 			})
@@ -49,9 +54,31 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	if err != nil {
 		return // metadata is optional and must fail closed
 	}
-	byTask := make(map[string]db.ListTaskSupplementMetadataRow, len(rows))
-	for _, row := range rows {
-		byTask[uuidToString(row.TaskID)] = row
+	commentIDs := make(map[pgtype.UUID][]pgtype.UUID, len(commentRows))
+	for _, row := range commentRows {
+		commentIDs[row.TaskID] = row.CommentIds
+	}
+	for i, task := range tasks {
+		resp[i].SupplementCommentIDs = uuidsToStrings(commentIDs[task.ID])
+	}
+
+	// A finished run cannot take a message, so its capability is not looked up.
+	if len(runningIDs) == 0 {
+		return
+	}
+	capabilityRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCapabilitiesRow, error) {
+			return q.ListTaskSupplementCapabilities(ctx, db.ListTaskSupplementCapabilitiesParams{
+				WorkspaceID:    workspaceID,
+				RunningTaskIds: runningIDs,
+			})
+		})
+	if err != nil {
+		return
+	}
+	capabilities := make(map[pgtype.UUID]string, len(capabilityRows))
+	for _, row := range capabilityRows {
+		capabilities[row.TaskID] = row.Capability
 	}
 
 	userID := requestUserID(r)
@@ -64,13 +91,12 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	}
 	permission := make(map[string]bool)
 	for i, task := range tasks {
-		row, ok := byTask[uuidToString(task.ID)]
+		capability, ok := capabilities[task.ID]
 		if !ok {
 			continue
 		}
-		resp[i].SupplementCapability = row.Capability
-		resp[i].SupplementCommentIDs = uuidsToStrings(row.CommentIds)
-		if task.Status != "running" || row.Capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
+		resp[i].SupplementCapability = capability
+		if capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
 			continue
 		}
 		agentID := uuidToString(task.AgentID)
@@ -100,11 +126,25 @@ type taskSupplementReceiptResponse struct {
 	DeliveredAt   *string `json:"supplement_delivered_at,omitempty"`
 }
 
+// supplementFailureReason maps turn_missed, which only the server and daemon
+// use, to what clients know: still in flight while the run is active, then the
+// ordinary turn_ended failure with its manual resend.
+func supplementFailureReason(status string, reason pgtype.Text) *string {
+	if reason.String != protocol.TaskSupplementFailureTurnMissed {
+		return textToPtr(reason)
+	}
+	if status != "failed" {
+		return nil
+	}
+	ended := protocol.TaskSupplementFailureTurnEnded
+	return &ended
+}
+
 func supplementReceipt(s db.TaskSupplement) taskSupplementReceiptResponse {
 	return taskSupplementReceiptResponse{
 		TaskID:        uuidToString(s.TaskID),
 		Status:        s.Status,
-		FailureReason: textToPtr(s.FailureReason),
+		FailureReason: supplementFailureReason(s.Status, s.FailureReason),
 		DeliveredAt:   timestampToPtr(s.DeliveredAt),
 	}
 }
@@ -138,7 +178,7 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 			TaskID:        uuidToString(row.TaskID),
 			AgentID:       uuidToString(row.AgentID),
 			Status:        row.Status,
-			FailureReason: textToPtr(row.FailureReason),
+			FailureReason: supplementFailureReason(row.Status, row.FailureReason),
 			DeliveredAt:   timestampToPtr(row.DeliveredAt),
 		})
 	}
@@ -229,6 +269,16 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		// Some trigger routes (a worker's reply reaching its assigned leader)
 		// do not pass the invoke gate, so an agent author is re-checked here.
 		if actorType == "agent" && !h.agentMaySteer(ctx, trigger.Agent, actorID, originatorUserID, uuidToString(issue.WorkspaceID)) {
+			kept = append(kept, trigger)
+			continue
+		}
+		// On a machine that asks for two-step verification only the author's
+		// own verified session adds to a running turn; the rest waits as a run.
+		var author pgtype.UUID
+		if actorType == "member" {
+			author = comment.AuthorID
+		}
+		if !h.TaskService.MayReachTask(ctx, author, taskID) {
 			kept = append(kept, trigger)
 			continue
 		}
@@ -369,10 +419,19 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to check additional-message support")
 		return
 	}
+	if !h.requireMachineGrant(w, r, task.RuntimeID) {
+		return
+	}
 
+	// The steering message is an ordinary comment: it is scanned like one
+	// before it is stored, broadcast, or handed to the running turn.
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	created, err := h.Queries.CreateTaskSupplement(r.Context(), db.CreateTaskSupplementParams{
 		TaskID: task.ID, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		AuthorID: authorID, Content: req.Content, ClientRequestID: requestID,
+		AuthorID: authorID, Content: scanned.Content, ClientRequestID: requestID,
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {
@@ -406,6 +465,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
 	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 	resp := commentToResponse(comment, nil, nil)
 	resp.IssueRevision = created.IssueRevision
 	applyCommentSupplements(&resp, []CommentSupplementResponse{{
@@ -421,7 +483,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID))
+	h.archiveActorInboxOnAgentComment(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -662,7 +724,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 // claimTaskSupplement runs the claiming write for an authorized caller.
 func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, chatOnly bool, wsUUID pgtype.UUID, rendersAuthorType bool) {
 	if chatOnly {
-		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), taskID)
+		row, err := h.claimNextChatSupplement(r.Context(), taskID, wsUUID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
@@ -710,6 +772,38 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		body["attachments"] = supplementAttachmentMetas(atts)
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// claimNextChatSupplement claims the next guidance message with its quote. One
+// transaction covers both: if the quoted message cannot be read, the claim
+// rolls back and the next poll delivers the message whole.
+func (h *Handler) claimNextChatSupplement(ctx context.Context, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	if h.TxStarter == nil {
+		return claimQuotedChatSupplement(ctx, h.Queries, taskID, workspaceID)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	row, err := claimQuotedChatSupplement(ctx, h.Queries.WithTx(tx), taskID, workspaceID)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+func claimQuotedChatSupplement(ctx context.Context, q *db.Queries, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	row, err := q.ClaimNextChatTaskSupplement(ctx, taskID)
+	if err != nil {
+		return row, err
+	}
+	message := []db.ChatMessage{{ID: row.MessageID, Content: row.Content, QuotedMessageID: row.QuotedMessageID}}
+	if err := prependChatQuotes(ctx, q, row.ChatSessionID, workspaceID, message); err != nil {
+		return row, err
+	}
+	row.Content = message[0].Content
+	return row, nil
 }
 
 func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
@@ -772,11 +866,18 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, "chat turn has ended")
 		return
 	}
-	var queued []db.AgentTaskQueue
+	// Reload the task under its row lock so sticky flags written concurrently
+	// (such as project_lead_cleared from clearing Lead Agent) are always seen.
+	freshTask, err := q.GetAgentTask(r.Context(), task.ID)
+	if err != nil {
+		writeError(w, http.StatusConflict, "chat turn has ended")
+		return
+	}
+	var settlement service.ChatSupplementSettlement
 	if delivered {
-		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: task.ID, MessageID: messageID})
+		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: freshTask.ID, MessageID: messageID})
 	} else {
-		queued, err = service.RequeueChatTaskSupplements(r.Context(), q, task, messageID)
+		settlement, err = h.TaskService.RequeueChatTaskSupplementsTx(r.Context(), q, freshTask, messageID)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -790,10 +891,7 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to acknowledge chat guidance")
 		return
 	}
-	for _, next := range queued {
-		h.TaskService.BroadcastTaskQueued(r.Context(), next)
-		h.TaskService.NotifyTaskEnqueued(r.Context(), next)
-	}
+	h.TaskService.PublishChatSupplementSettlement(r.Context(), settlement)
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -801,7 +899,8 @@ func stableTaskSupplementFailureReason(reason string) string {
 	reason = strings.TrimSpace(sanitizeNullBytes(reason))
 	switch reason {
 	case protocol.TaskSupplementFailureTurnNotStarted, protocol.TaskSupplementFailureTimeout,
-		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureProviderRejected:
+		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureTurnMissed,
+		protocol.TaskSupplementFailureProviderRejected:
 		return reason
 	default:
 		// Provider and Go errors are private daemon diagnostics. Never persist or

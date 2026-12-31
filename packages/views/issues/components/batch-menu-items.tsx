@@ -22,7 +22,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { PRIORITY_CONFIG, PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, nextWeekDateOnly, todayDateOnly } from "@multica/core/issues/date";
 import type { CommonIssueFields } from "@multica/core/issues/batch";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { propertyListOptions } from "@multica/core/properties";
@@ -36,7 +36,7 @@ import type {
 } from "@multica/core/types";
 import type { MenuPrimitives } from "../../common/menu-primitives";
 import { PropertyIcon } from "../../common/property-icon";
-import { ProjectIcon } from "../../projects/components/project-icon";
+import { ProjectMenuItems } from "../../projects/components/project-menu-items";
 import { useNavigation } from "../../navigation";
 import { SubmenuPanel } from "../actions/issue-actions-menu-items";
 import { useIssueStatusOptions } from "../utils/status-options";
@@ -81,10 +81,16 @@ export function useCopyIssueLinks(issues: readonly Issue[]) {
   };
 }
 
+/** The toolbar buttons that move into its More menu when the bar runs out of room, in bar order: the last one leaves first. */
+export const BATCH_BAR_OPTIONAL_FIELDS = ["labels", "project", "due_date"] as const;
+export type BatchBarOptionalField = (typeof BATCH_BAR_OPTIONAL_FIELDS)[number];
+
 interface BatchMenuItemsProps {
   primitives: MenuPrimitives;
   /** `more` is the toolbar's overflow menu; `context` is the right-click menu, which repeats the toolbar's own fields. */
   variant: "more" | "context";
+  /** The fields the toolbar has no room for, which the `more` menu lists instead. */
+  overflowFields?: readonly BatchBarOptionalField[];
   issues: Issue[];
   common: CommonIssueFields;
   projectId: string | null;
@@ -110,6 +116,7 @@ interface BatchMenuItemsProps {
 export function BatchMenuItems({
   primitives: P,
   variant,
+  overflowFields = [],
   issues,
   common,
   projectId,
@@ -159,7 +166,7 @@ export function BatchMenuItems({
       <>
         <P.Item onClick={() => onUpdate(dateUpdate(field, todayDateOnly()))}>{labels.today}</P.Item>
         <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(1)))}>{labels.tomorrow}</P.Item>
-        <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(7)))}>{labels.nextWeek}</P.Item>
+        <P.Item onClick={() => onUpdate(dateUpdate(field, nextWeekDateOnly()))}>{labels.nextWeek}</P.Item>
         <P.Item onClick={() => onEditor({ kind: field })}>{t(($) => $.batch.pick_date)}</P.Item>
         {hasValue && (
           <>
@@ -265,6 +272,36 @@ export function BatchMenuItems({
             </P.SubTrigger>
             <P.SubContent>{dateItems("due_date")}</P.SubContent>
           </P.Sub>
+          <P.Separator />
+        </>
+      )}
+      {variant === "more" && overflowFields.length > 0 && (
+        <>
+          {overflowFields.includes("labels") && (
+            <P.Sub>
+              <P.SubTrigger disabled={disabled}>
+                <Tag className="h-3.5 w-3.5" />
+                {t(($) => $.batch.labels)}
+              </P.SubTrigger>
+              <P.SubContent className="w-72 p-0">
+                <SubmenuPanel>
+                  <BatchLabelPanel issues={issues} onApply={onLabels} onClose={onClose} />
+                </SubmenuPanel>
+              </P.SubContent>
+            </P.Sub>
+          )}
+          {overflowFields.includes("project") && (
+            <ProjectSub P={P} issues={issues} disabled={disabled} onUpdate={onUpdate} />
+          )}
+          {overflowFields.includes("due_date") && (
+            <P.Sub>
+              <P.SubTrigger disabled={disabled}>
+                <Calendar className="h-3.5 w-3.5" />
+                {t(($) => $.batch.due_date)}
+              </P.SubTrigger>
+              <P.SubContent>{dateItems("due_date")}</P.SubContent>
+            </P.Sub>
+          )}
           <P.Separator />
         </>
       )}
@@ -441,13 +478,12 @@ function ProjectSub({
           <span className="text-muted-foreground">{tProjects(($) => $.picker.no_project)}</span>
           {current === null && <Check className="ml-auto size-3.5 text-muted-foreground" />}
         </P.Item>
-        {live.map((project) => (
-          <P.Item key={project.id} onClick={() => onUpdate({ project_id: project.id })}>
-            <ProjectIcon project={project} size="sm" />
-            <span className="max-w-56 truncate">{project.title}</span>
-            {current === project.id && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-          </P.Item>
-        ))}
+        <ProjectMenuItems
+          Item={P.Item}
+          projects={live}
+          current={current}
+          onSelect={(id) => onUpdate({ project_id: id })}
+        />
       </P.SubContent>
     </P.Sub>
   );

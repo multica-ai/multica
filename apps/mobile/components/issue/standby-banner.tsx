@@ -94,8 +94,8 @@ export function StandbyBanner({ issue }: { issue: Issue }) {
   };
 
   return (
-    <View className="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-secondary/60 px-3 py-2.5">
-      <View className="flex-1 flex-row items-center gap-2">
+    <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-border bg-secondary/60 px-3 py-2.5">
+      <View className="flex-1 min-w-[160px] flex-row items-center gap-2">
         <Ionicons name="pause-circle-outline" size={16} color={mutedFg} />
         <Text className="flex-1 text-xs text-foreground">
           {t("parked.banner_agent", { name: assigneeName, status: statusName })}
@@ -104,9 +104,12 @@ export function StandbyBanner({ issue }: { issue: Issue }) {
       <Pressable
         disabled={checkingHandoff || updateIssue.isPending}
         onPress={() => void handleMoveToTodo()}
-        className="rounded-md bg-primary px-2.5 py-1.5 active:opacity-80"
+        className="shrink-0 max-w-full rounded-md bg-primary px-2.5 py-1.5 active:opacity-80"
       >
-        <Text className="text-xs font-medium text-primary-foreground">
+        <Text
+          className="text-xs font-medium text-primary-foreground"
+          numberOfLines={1}
+        >
           {t("parked.banner_move_and_start")}
         </Text>
       </Pressable>

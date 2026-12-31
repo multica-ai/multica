@@ -132,6 +132,60 @@ node -e '
   if (collab.ports && collab.ports.length) throw new Error("collab must not publish a port; editors reach it through the backend");
 ' "$collab_config"
 
+# Package mirrors for `make selfhost-build`. Empty values must fall back to the
+# default sources, and a GOPROXY exported for local Go work must not reach the
+# image build.
+mirror_build_args() {
+  local env_file=$1
+  env -u MULTICA_BUILD_GOPROXY -u MULTICA_BUILD_NPM_REGISTRY -u MULTICA_BUILD_ALPINE_MIRROR GOPROXY=off \
+    docker compose --env-file "$env_file" --profile collab \
+    -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml config --format json |
+    node -e '
+let raw = "";
+process.stdin.on("data", (chunk) => (raw += chunk));
+process.stdin.on("end", () => {
+  const { services } = JSON.parse(raw);
+  for (const service of ["backend", "frontend", "collab"]) {
+    for (const name of ["GOPROXY", "NPM_REGISTRY", "ALPINE_MIRROR"]) {
+      const value = services[service].build.args[name];
+      if (value !== undefined) console.log(service + " " + name + "=" + value);
+    }
+  }
+});
+'
+}
+require_mirror_build_args() {
+  local label=$1 env_file=$2 goproxy=$3 npm=$4 alpine=$5 actual expected
+  actual="$(mirror_build_args "$env_file")"
+  expected="backend GOPROXY=$goproxy
+backend ALPINE_MIRROR=$alpine
+frontend NPM_REGISTRY=$npm
+frontend ALPINE_MIRROR=$alpine
+collab NPM_REGISTRY=$npm
+collab ALPINE_MIRROR=$alpine"
+  if [ "$actual" != "$expected" ]; then
+    echo "[$label] Unexpected package mirror build args:"
+    echo "$actual"
+    echo "Expected:"
+    echo "$expected"
+    exit 1
+  fi
+}
+default_mirrors=(https://proxy.golang.org,direct https://registry.npmjs.org https://dl-cdn.alpinelinux.org/alpine)
+custom_mirrors=(https://go.example,direct https://npm.example https://alpine.example/alpine)
+require_mirror_build_args "mirrors unset" "$tmp_env" "${default_mirrors[@]}"
+mirror_env="$tmp_dir/.env.mirror"
+{
+  cat "$tmp_env"
+  printf 'MULTICA_BUILD_GOPROXY=\nMULTICA_BUILD_NPM_REGISTRY=\nMULTICA_BUILD_ALPINE_MIRROR=\n'
+} >"$mirror_env"
+require_mirror_build_args "mirrors empty" "$mirror_env" "${default_mirrors[@]}"
+{
+  cat "$tmp_env"
+  printf 'MULTICA_BUILD_GOPROXY=%s\nMULTICA_BUILD_NPM_REGISTRY=%s\nMULTICA_BUILD_ALPINE_MIRROR=%s\n' "${custom_mirrors[@]}"
+} >"$mirror_env"
+require_mirror_build_args "custom mirrors" "$mirror_env" "${custom_mirrors[@]}"
+
 # The backend environment is an explicit allowlist, so a variable documented in
 # .env.example but missing here silently never reaches the container: the
 # operator configures it, the server never sees it, and nothing reports the gap.

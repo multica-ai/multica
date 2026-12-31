@@ -1,0 +1,14 @@
+{
+  "name": "beacon-feedback",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sample customer feedback triage app with status, category, and search filtering.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

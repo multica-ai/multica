@@ -41,6 +41,10 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"orphan_ttl", d.cfg.GCOrphanTTL,
 		"artifact_ttl", d.cfg.GCArtifactTTL,
 		"max_bytes", d.cfg.GCMaxBytes,
+		"go_cache_max_bytes", d.cfg.GCGoCacheMaxBytes,
+		"go_cache_dir_managed", d.goCacheDir != "",
+		"disk_low_watermark", d.cfg.GCDiskLowWatermark,
+		"disk_critical_watermark", d.cfg.GCDiskCriticalWatermark,
 		"repo_ttl", d.cfg.GCRepoTTL,
 		"repo_maintenance_enabled", d.cfg.GCRepoMaintenanceEnabled,
 		"repo_prune_age", d.cfg.GCRepoMaintenancePruneAge,
@@ -87,6 +91,7 @@ type gcStats struct {
 	repoCachesReclaimed           int            // bare repo caches under .repos evicted past their TTL
 	taskTempDirsReclaimed         int            // per-task temp dirs under the temp base reclaimed after their owning execution ended
 	taskRootIndexEntriesReclaimed int            // abandoned stable-root records and unpublished entries reclaimed past the orphan TTL
+	goCacheEntriesReclaimed       int            // least recently used entries evicted from the task Go build cache
 	bytesReclaimed                int64          // total bytes freed in this cycle
 	byPattern                     map[string]int // configured basename or managed path label -> reclaim count
 }
@@ -98,22 +103,34 @@ func (d *Daemon) runGC(ctx context.Context) {
 	d.runGCWithContext(ctx, newGCRunContext(false, d.cfg.GCMaxBytes, nil))
 }
 
-func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
+// runGCWithContext runs one GC cycle and returns the bytes it reclaimed.
+func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
+	dryRun := rc != nil && rc.dryRun
+	stats := &gcStats{byPattern: map[string]int{}}
+	if !dryRun {
+		// Build output is the cheapest thing on the disk to lose, so it goes
+		// before anything a task directory holds. It lives outside
+		// WorkspacesRoot, which neither the walk nor the quota below sees.
+		var extraBytes int64
+		if rc != nil {
+			extraBytes = rc.diskShortfall
+		}
+		d.pruneTaskGoCache(ctx, extraBytes, stats)
+	}
+
 	root := d.cfg.WorkspacesRoot
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return
+			return stats.bytesReclaimed
 		}
 		if rc != nil && rc.report != nil {
 			rc.report.Errors = append(rc.report.Errors, err.Error())
 		}
 		d.logger.Warn("gc: read workspaces root failed", "error", err)
-		return
+		return stats.bytesReclaimed
 	}
 
-	dryRun := rc != nil && rc.dryRun
-	stats := &gcStats{byPattern: map[string]int{}}
 	for _, wsEntry := range entries {
 		// Skip every daemon-internal dot directory, not just .repos. A
 		// workspace directory is always a UUID, so a dot-prefixed entry is one
@@ -221,7 +238,8 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			}
 		}
 
-		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 {
+		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
+			d.invalidateStorageCache()
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -238,11 +256,13 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 				"repo_caches_reclaimed", stats.repoCachesReclaimed,
 				"task_temp_dirs_reclaimed", stats.taskTempDirsReclaimed,
 				"task_root_index_entries_reclaimed", stats.taskRootIndexEntriesReclaimed,
+				"go_cache_entries_reclaimed", stats.goCacheEntriesReclaimed,
 				"bytes_reclaimed", stats.bytesReclaimed,
 				"by_pattern", stats.byPattern,
 			)
 		}
 	}
+	return stats.bytesReclaimed
 }
 
 // gcWorkspace scans task directories inside a single workspace directory.
@@ -590,13 +610,16 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 			})
 			return 1
 		}
+		var stillSafe func() bool
 		if action == gcActionClean && removal.verifyMergedBeforeClean {
-			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta) {
+			ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+			if !d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta, ask) {
 				stats.skipped++
 				return 0
 			}
+			stillSafe = func() bool { return d.reverifyMergedTaskDirLocked(ctx, taskDir, checkedMeta, known) }
 		}
-		bytes, removed := d.cleanTaskDir(taskDir)
+		bytes, removed := d.cleanTaskDirIf(taskDir, stillSafe)
 		if !removed {
 			stats.skipped++
 			return 0
@@ -1148,7 +1171,7 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 		canReclaimUnchanged := d.cfg.GCUnchangedCheckoutTTL > 0 && idle > d.cfg.GCUnchangedCheckoutTTL
 		if canReclaimMerged || canReclaimUnchanged {
 			// Only the merged rule removes the whole task directory.
-			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged)
+			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged, d.mergedPRHeadsFor(taskDir))
 			checkouts := repos.checkouts
 			if len(checkouts) > 0 {
 				if canReclaimMerged && !repos.hasNonCheckoutContent &&
@@ -1294,7 +1317,7 @@ func (d *Daemon) gcDecisionChatResult(ctx context.Context, taskDir string, meta 
 			d.cfg.GCIdleChatCheckoutTTL > 0 &&
 			!meta.CompletedAt.IsZero() &&
 			time.Since(meta.CompletedAt) > d.cfg.GCIdleChatCheckoutTTL {
-			checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+			checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
 			if anyCheckoutMatches(checkouts, func(s checkoutGitState) bool { return s.isCleanAndPushed() }) {
 				return gcActionCleanIdleChatCheckouts, gcRemovalDetails{
 					reason:    "idle active chat checkout retention expired",
@@ -1493,16 +1516,38 @@ func (d *Daemon) gcTaskDirOwner(taskDir string) (*execenv.EnvRootOwner, error) {
 	return &validated, nil
 }
 
+// stillOwnsTaskDir repeats the ownership proof right before something inside
+// taskDir is removed. Measuring and inspecting take long enough for the
+// directory to be replaced after an earlier proof, so every removal under a
+// task directory calls this last, and stops working on taskDir if it fails.
+func (d *Daemon) stillOwnsTaskDir(taskDir string) bool {
+	if _, err := d.gcTaskDirOwner(taskDir); err != nil {
+		d.warnUnownedTaskDir(taskDir, err)
+		return false
+	}
+	return true
+}
+
 // cleanTaskDir removes a proven daemon-owned task directory and returns the
 // reclaimed bytes for the removal log and cycle summary. A failed or
 // refused removal reports removed=false.
 func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
-	// Measure first, prove ownership second. dirSize walks the entire tree,
-	// which on a large task directory takes long enough for the validated
-	// directory to be replaced underneath us — checking before that walk would
-	// hand RemoveAll a path last proven ours tens of seconds earlier. This is
-	// the defense-in-depth check, so it sits immediately before the removal.
+	return d.cleanTaskDirIf(taskDir, nil)
+}
+
+// cleanTaskDirIf is cleanTaskDir for a removal before the retention ends.
+// stillSafe repeats the check of the local work once the directory has been
+// measured, so that files saved in the meantime are kept.
+func (d *Daemon) cleanTaskDirIf(taskDir string, stillSafe func() bool) (bytes int64, removed bool) {
+	// Measure and inspect first, prove ownership last. Both walk the entire
+	// tree, which on a large task directory takes long enough for the validated
+	// directory to be replaced underneath us — checking before them would hand
+	// RemoveAll a path last proven ours tens of seconds earlier. This is the
+	// defense-in-depth check, so it sits immediately before the removal.
 	bytes = dirSize(taskDir)
+	if stillSafe != nil && !stillSafe() {
+		return 0, false
+	}
 	owner, ownerErr := d.gcTaskDirOwner(taskDir)
 	if ownerErr != nil {
 		d.logger.Warn("gc: refusing to remove unowned task directory", "dir", taskDir, "error", ownerErr)
@@ -1599,6 +1644,9 @@ func (d *Daemon) cleanManagedTaskArtifacts(taskDir string) (removed int, bytes i
 			continue
 		}
 		size := dirSize(target)
+		if !d.stillOwnsTaskDir(taskDir) {
+			return
+		}
 		if rmErr := os.RemoveAll(target); rmErr != nil {
 			d.logger.Warn("gc: artifact remove failed", "path", target, "error", rmErr)
 			continue
@@ -1752,6 +1800,10 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return context.Cause(ctx)
 		}
 		if !dryRun {
+			if !d.stillOwnsTaskDir(taskDir) {
+				complete = false
+				return filepath.SkipAll
+			}
 			if rmErr := d.removeDirAsyncOrSync(path); rmErr != nil {
 				d.logger.Warn("gc: artifact remove failed", "path", path, "error", rmErr)
 				complete = false
@@ -2444,7 +2496,14 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		timeout time.Duration
 	}{
 		{args: []string{"reflog", "expire", "--expire=" + pruneHorizon, "--all"}, timeout: gitCmdTimeout},
-		{args: []string{"gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
+		// Bare repositories default to repack.writeBitmaps=true. On partial-clone
+		// caches (--filter=blob:none), once a linked worktree creates any local
+		// commit, repacking non-promisor objects with bitmap generation enabled
+		// fails with "Packfile doesn't have full closure" / "fatal: failed to
+		// write bitmap index" (exit 128). Local bare caches never serve remote
+		// upload-pack clients, so disabling bitmaps avoids the crash without
+		// affecting checkout performance.
+		{args: []string{"-c", "repack.writeBitmaps=false", "gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
 	}
 	completed := true
 	for _, step := range maintenance {
@@ -2483,16 +2542,21 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 	return runGitCommandContext(ctx, barePath, gitCmdTimeout, args...)
 }
 
+// gitGCReadOnlyEnv keeps inspection commands from writing index.lock or
+// contending with concurrent tasks, from prompting for credentials, and from
+// following refs/replace: a local `git replace` can give a commit any parent,
+// which would make work that was never pushed look reachable from a remote.
+var gitGCReadOnlyEnv = []string{
+	"GIT_OPTIONAL_LOCKS=0",
+	"GIT_TERMINAL_PROMPT=0",
+	"GCM_INTERACTIVE=never",
+	"GIT_NO_REPLACE_OBJECTS=1",
+}
+
 // runGitGCReadOnlyCommandContext executes a read-only Git inspection command
-// with GIT_OPTIONAL_LOCKS=0 so status/inspection probes never write index.lock
-// or contend with concurrent tasks, and with interactive credential prompts
-// disabled.
+// with gitGCReadOnlyEnv.
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
-	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_TERMINAL_PROMPT=0",
-		"GCM_INTERACTIVE=never",
-	}, args...)
+	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, gitGCReadOnlyEnv, args...)
 }
 
 func runGitCommandContext(parent context.Context, barePath string, timeout time.Duration, args ...string) (string, error) {
@@ -2519,7 +2583,7 @@ func runGitCommandWithEnvContext(parent context.Context, dir string, timeout tim
 // the env-root reservation before deleting a whole task directory selected by
 // the merged-branch early reclamation rule, closing any TOCTOU window between
 // decision and removal.
-func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string, checked *execenv.GCMeta) bool {
+func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string, checked *execenv.GCMeta, merged mergedPRHeads) bool {
 	meta, err := execenv.ReadGCMeta(taskDir)
 	if err != nil || meta.LocalDirectory || meta.CompletedAt.IsZero() {
 		return false
@@ -2530,7 +2594,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
 		return false
 	}
-	repos := inspectTaskWorkdir(ctx, taskDir)
+	repos := inspectTaskWorkdir(ctx, taskDir, merged)
 	if repos.hasNonCheckoutContent || len(repos.checkouts) == 0 || !repos.allCleanAndPushed() {
 		return false
 	}
