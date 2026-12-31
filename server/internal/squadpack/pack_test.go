@@ -324,6 +324,7 @@ func TestUnpackZipToDir_RejectsNonEmptySquadDir(t *testing.T) {
 
 func TestRenderFiles_PreservesNamelessSkillFrontmatter(t *testing.T) {
 	t.Parallel()
+
 	renderSkill := func(sk BundledSkill) (string, map[string]any, string) {
 		t.Helper()
 		entries, err := RenderFiles(Blueprint{Name: "TestSquad", Skills: []BundledSkill{sk}})
@@ -332,11 +333,14 @@ func TestRenderFiles_PreservesNamelessSkillFrontmatter(t *testing.T) {
 		}
 		for _, e := range entries {
 			if strings.HasSuffix(e.Path, "/SKILL.md") {
-				rest, ok := strings.CutPrefix(e.Content, "---\n")
-				fmRaw, body, ok2 := strings.Cut(rest, "\n---\n")
+				parts, ok := splitSkillFrontmatter(e.Content)
 				var fm map[string]any
-				if !ok || !ok2 || yaml.Unmarshal([]byte(fmRaw), &fm) != nil {
-					t.Fatalf("invalid frontmatter:\n%s", e.Content)
+				if !ok || yaml.Unmarshal([]byte(parts.fmRaw), &fm) != nil {
+					t.Fatalf("invalid frontmatter:\n%q", e.Content)
+				}
+				var body string
+				if nl := strings.IndexByte(parts.closeAndBody, '\n'); nl >= 0 {
+					body = parts.closeAndBody[nl+1:]
 				}
 				return e.Content, fm, body
 			}
@@ -345,58 +349,334 @@ func TestRenderFiles_PreservesNamelessSkillFrontmatter(t *testing.T) {
 		return "", nil, ""
 	}
 
-	cases := []struct {
-		label, name, desc, content, wantDesc, wantBody string
-		wantFirst                                      bool
-	}{
-		{"omitted name", "Deploy: Prod", "Fallback", "---\ndescription: Keep existing\ndisable-model-invocation: true\nallowed-tools:\n  - Read\n  - Grep\nuser-invocable: false\n---\n\n# Body\n\n---\n\nMore\n", "Keep existing", "# Body\n\n---\n\nMore", true},
-		{"null name CRLF", "null-name", "Filled desc", "---\r\nname: null\r\ndisable-model-invocation: true\r\n---\r\n# Body", "Filled desc", "# Body", false},
-		{"quoted empty EOF", "eof-skill", "Filled at EOF", "---\n\"name\": \"\"\ndescription:\ndisable-model-invocation: true\n---", "Filled at EOF", "", false},
-		{"flow mapping", "flow-skill", "", "---\n{description: Flow desc, disable-model-invocation: true}\n---\n# Flow", "Flow desc", "# Flow", true},
-		{"trailing-space close", "trail-skill", "", "---\ndisable-model-invocation: true\n--- \n\n# Part 1\n\n---\n\nPart 2\n", "", "# Part 1\n\n---\n\nPart 2", true},
-		{"anchored description", "anchor-desc", "Keep me", "---\ndescription: &d Keep me\nsummary: *d\ndisable-model-invocation: true\n---\n# Keep\n", "Keep me", "# Keep", true},
-	}
+	t.Run("exact byte-for-byte preservation", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			label    string
+			name     string
+			desc     string
+			content  string
+			want     string
+			wantDesc string
+			wantTail string
+		}{
+			{
+				label:    "indented code block body and comments untouched",
+				name:     "Deploy: Prod",
+				desc:     "Fallback",
+				content:  "---\n# keep comment\ndescription: Keep existing\ndisable-model-invocation: true\nallowed-tools:\n  - Read\n  - Grep\nuser-invocable: false\n---\n\n    code line\n    second\n\n---\n\nMore\n",
+				want:     "---\nname: 'Deploy: Prod'\n# keep comment\ndescription: Keep existing\ndisable-model-invocation: true\nallowed-tools:\n  - Read\n  - Grep\nuser-invocable: false\n---\n\n    code line\n    second\n\n---\n\nMore\n",
+				wantDesc: "Keep existing",
+			},
+			{
+				label:    "tail literal keep chomping preserved on fast path",
+				name:     "tail-fast",
+				desc:     "",
+				content:  "---\ndisable-model-invocation: true\ntail: |+\n  line\n\n\n---\n\n    code line\n    second\n",
+				want:     "---\nname: tail-fast\ndisable-model-invocation: true\ntail: |+\n  line\n\n\n---\n\n    code line\n    second\n",
+				wantTail: "line\n\n\n",
+			},
+			{
+				label:    "tail literal keep chomping preserved on node rewrite",
+				name:     "tail-rewrite",
+				desc:     "",
+				content:  "---\nname: \"\"\ndisable-model-invocation: true\ntail: |+\n  line\n\n\n---\n\n    code line\n    second\n",
+				want:     "---\nname: tail-rewrite\ndisable-model-invocation: true\ntail: |+\n  line\n\n\n---\n\n    code line\n    second\n",
+				wantTail: "line\n\n\n",
+			},
+			{
+				label:    "CRLF fast path preserves CRLF and indented body",
+				name:     "crlf-fast",
+				desc:     "Filled desc",
+				content:  "---\r\ndisable-model-invocation: true\r\ntail: |+\r\n  line\r\n\r\n\r\n---\r\n\r\n    code line\r\n    second\r\n",
+				want:     "---\r\nname: crlf-fast\r\ndescription: Filled desc\r\ndisable-model-invocation: true\r\ntail: |+\r\n  line\r\n\r\n\r\n---\r\n\r\n    code line\r\n    second\r\n",
+				wantDesc: "Filled desc",
+				wantTail: "line\n\n\n",
+			},
+			{
+				label:    "CRLF node rewrite preserves CRLF and adds CRLF at EOF",
+				name:     "null-name",
+				desc:     "Filled desc",
+				content:  "---\r\nname: null\r\ndisable-model-invocation: true\r\n---\r\n# Body",
+				want:     "---\r\ndescription: Filled desc\r\nname: null-name\r\ndisable-model-invocation: true\r\n---\r\n# Body\r\n",
+				wantDesc: "Filled desc",
+			},
+			{
+				label:    "CRLF node rewrite preserves tail keep chomping and indented body",
+				name:     "crlf-rewrite",
+				desc:     "",
+				content:  "---\r\nname: \"\"\r\ndisable-model-invocation: true\r\ntail: |+\r\n  line\r\n\r\n\r\n---\r\n\r\n    code line\r\n    second\r\n",
+				want:     "---\r\nname: crlf-rewrite\r\ndisable-model-invocation: true\r\ntail: |+\r\n  line\r\n\r\n\r\n---\r\n\r\n    code line\r\n    second\r\n",
+				wantTail: "line\n\n\n",
+			},
+			{
+				label:    "quoted empty EOF preserves closing delimiter and appends LF",
+				name:     "eof-skill",
+				desc:     "Filled at EOF",
+				content:  "---\n\"name\": \"\"\ndescription:\ndisable-model-invocation: true\n---",
+				want:     "---\n\"name\": eof-skill\ndescription: Filled at EOF\ndisable-model-invocation: true\n---\n",
+				wantDesc: "Filled at EOF",
+			},
+			{
+				label:   "trailing-space close and body horizontal rule preserved verbatim",
+				name:    "trail-skill",
+				desc:    "",
+				content: "---\ndisable-model-invocation: true\n--- \n\n    code line\n\n---\n\nPart 2\n",
+				want:    "---\nname: trail-skill\ndisable-model-invocation: true\n--- \n\n    code line\n\n---\n\nPart 2\n",
+			},
+			{
+				label:    "merge key inherited description is not overwritten",
+				name:     "merge-keep",
+				desc:     "Fallback",
+				content:  "---\n<<: {description: Keep}\ndisable-model-invocation: true\n---\n\n    code line\n",
+				want:     "---\nname: merge-keep\n<<: {description: Keep}\ndisable-model-invocation: true\n---\n\n    code line\n",
+				wantDesc: "Keep",
+			},
+			{
+				label:    "merge key empty description still receives fallback",
+				name:     "merge-empty",
+				desc:     "Fallback",
+				content:  "---\n<<: {description: \"\"}\ndisable-model-invocation: true\n---\n# Body\n",
+				want:     "---\nname: merge-empty\ndescription: Fallback\n<<: {description: \"\"}\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "Fallback",
+			},
+			{
+				label:    "anchored non-empty description kept verbatim",
+				name:     "anchor-desc",
+				desc:     "Fallback",
+				content:  "---\ndescription: &d Keep me\nsummary: *d\ndisable-model-invocation: true\n---\n# Keep\n",
+				want:     "---\nname: anchor-desc\ndescription: &d Keep me\nsummary: *d\ndisable-model-invocation: true\n---\n# Keep\n",
+				wantDesc: "Keep me",
+			},
+		}
 
-	for _, tc := range cases {
-		out, fm, body := renderSkill(BundledSkill{Slug: "s", Name: tc.name, Description: tc.desc, Content: tc.content})
-		if gotName, gotDesc := skill.ParseSkillFrontmatter(out); gotName != tc.name || gotDesc != tc.wantDesc {
-			t.Fatalf("%s: ParseSkillFrontmatter = (%q, %q), want (%q, %q)\n%s", tc.label, gotName, gotDesc, tc.name, tc.wantDesc, out)
+		for _, tc := range cases {
+			t.Run(tc.label, func(t *testing.T) {
+				out, fm, _ := renderSkill(BundledSkill{Slug: "s", Name: tc.name, Description: tc.desc, Content: tc.content})
+				if out != tc.want {
+					t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", out, tc.want)
+				}
+				if gotName, gotDesc := skill.ParseSkillFrontmatter(out); gotName != tc.name || gotDesc != tc.wantDesc {
+					t.Fatalf("ParseSkillFrontmatter = (%q, %q), want (%q, %q)", gotName, gotDesc, tc.name, tc.wantDesc)
+				}
+				if fm["disable-model-invocation"] != true {
+					t.Fatalf("disable-model-invocation lost: %#v", fm)
+				}
+				if tc.wantTail != "" && fm["tail"] != tc.wantTail {
+					t.Fatalf("tail = %q, want %q", fm["tail"], tc.wantTail)
+				}
+				if strings.HasPrefix(tc.content, "---\r\n") && strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") {
+					t.Fatalf("CRLF file gained bare LF: %q", out)
+				}
+				if second := ensureSkillFrontmatter(out, tc.name, tc.desc); second != out {
+					t.Fatalf("not idempotent:\nfirst:  %q\nsecond: %q", out, second)
+				}
+			})
 		}
-		if fm["disable-model-invocation"] != true || (tc.wantFirst && !strings.HasPrefix(out, "---\nname:")) {
-			t.Fatalf("%s: unexpected frontmatter:\n%s", tc.label, out)
+	})
+
+	t.Run("node rewrite edge cases including anchors aliases merge and styles", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			label    string
+			name     string
+			desc     string
+			content  string
+			wantDesc string
+			wantBody string
+			check    func(t *testing.T, out string, fm map[string]any)
+		}{
+			{
+				label:    "anchored empty name expands alias and keeps policy",
+				name:     "anchored-name",
+				desc:     "",
+				content:  "---\nname: &a \"\"\nref: *a\ndisable-model-invocation: true\n---\n\n    code line\n",
+				wantBody: "\n    code line\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if fm["ref"] != "" {
+						t.Fatalf("ref = %#v, want empty string", fm["ref"])
+					}
+					if strings.Count(out, "---\n") != 2 {
+						t.Fatalf("expected single frontmatter header:\n%q", out)
+					}
+				},
+			},
+			{
+				label:    "aliased empty name keeps anchor target and policy",
+				name:     "aliased-name",
+				desc:     "",
+				content:  "---\nbase: &a \"\"\nname: *a\ndisable-model-invocation: true\n---\n\n    code line\n",
+				wantBody: "\n    code line\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if fm["base"] != "" {
+						t.Fatalf("base = %#v, want empty string", fm["base"])
+					}
+					if strings.Count(out, "---\n") != 2 {
+						t.Fatalf("expected single frontmatter header:\n%q", out)
+					}
+				},
+			},
+			{
+				label:    "anchored empty description expands alias when filled",
+				name:     "anchored-desc",
+				desc:     "Filled desc",
+				content:  "---\ndescription: &d \"\"\nref: *d\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "Filled desc",
+				wantBody: "# Body\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if fm["ref"] != "" {
+						t.Fatalf("ref = %#v, want empty string", fm["ref"])
+					}
+				},
+			},
+			{
+				label:    "anchored null name expands alias to nil and keeps policy",
+				name:     "anchored-null",
+				desc:     "",
+				content:  "---\nname: &a null\nref: *a\ndisable-model-invocation: true\n---\n# Body\n",
+				wantBody: "# Body\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					v, exists := fm["ref"]
+					if !exists || v != nil {
+						t.Fatalf("ref = (%#v, exists=%v), want (nil, true)", v, exists)
+					}
+				},
+			},
+			{
+				label:    "aliased empty description keeps anchor target when filled",
+				name:     "aliased-desc",
+				desc:     "Filled desc",
+				content:  "---\nbase: &d \"\"\ndescription: *d\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "Filled desc",
+				wantBody: "# Body\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if fm["base"] != "" {
+						t.Fatalf("base = %#v, want empty string", fm["base"])
+					}
+				},
+			},
+			{
+				label:    "nested aliases of anchored empty name stay empty",
+				name:     "nested-anchor",
+				desc:     "",
+				content:  "---\nname: &a \"\"\nmeta:\n  ref: *a\nitems: [*a]\ndisable-model-invocation: true\n---\n# Body\n",
+				wantBody: "# Body\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					meta, _ := fm["meta"].(map[string]any)
+					items, _ := fm["items"].([]any)
+					if meta["ref"] != "" || len(items) != 1 || items[0] != "" {
+						t.Fatalf("nested aliases mutated: %#v", fm)
+					}
+				},
+			},
+			{
+				label:    "merge key via anchor preserves description during anchored name rewrite",
+				name:     "merge-anchor-rewrite",
+				desc:     "Fallback",
+				content:  "---\ndefaults: &defs\n  description: Keep\n<<: *defs\nname: &a \"\"\nref: *a\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "Keep",
+				wantBody: "# Body\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if fm["ref"] != "" {
+						t.Fatalf("ref = %#v, want empty string", fm["ref"])
+					}
+				},
+			},
+			{
+				label:    "merge key inherited description preserved on node rewrite",
+				name:     "merge-rewrite",
+				desc:     "Fallback",
+				content:  "---\n<<: {description: Keep}\nname: \"\"\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "Keep",
+				wantBody: "# Body\n",
+			},
+			{
+				label:    "flow mapping converted cleanly with body preserved",
+				name:     "flow-skill",
+				desc:     "",
+				content:  "---\n{description: Flow desc, disable-model-invocation: true}\n---\n\n    # Flow\n",
+				wantDesc: "Flow desc",
+				wantBody: "\n    # Flow\n",
+				check: func(t *testing.T, out string, fm map[string]any) {
+					if !strings.HasPrefix(out, "---\nname:") {
+						t.Fatalf("expected block-style name first:\n%q", out)
+					}
+				},
+			},
+			{
+				label:    "indented block mapping falls back to node rewrite",
+				name:     "indented-skill",
+				desc:     "",
+				content:  "---\n  description: Indented\n  disable-model-invocation: true\n---\n\n    code\n",
+				wantDesc: "Indented",
+				wantBody: "\n    code\n",
+			},
+			{
+				label:    "special YAML values in name and description round-trip",
+				name:     "true",
+				desc:     "line1\n---\nline2: \"quoted\"",
+				content:  "---\ndisable-model-invocation: true\n---\n# Body\n",
+				wantDesc: "line1\n---\nline2: \"quoted\"",
+				wantBody: "# Body\n",
+			},
 		}
-		if tc.label == cases[0].label {
-			tools, ok := fm["allowed-tools"].([]any)
-			if fm["user-invocable"] != false || !ok || len(tools) != 2 || tools[0] != "Read" || tools[1] != "Grep" {
-				t.Fatalf("%s: lost policy fields: %#v", tc.label, fm)
+
+		for _, tc := range cases {
+			t.Run(tc.label, func(t *testing.T) {
+				out, fm, body := renderSkill(BundledSkill{Slug: "s", Name: tc.name, Description: tc.desc, Content: tc.content})
+				if gotName, gotDesc := skill.ParseSkillFrontmatter(out); gotName != tc.name || gotDesc != tc.wantDesc {
+					t.Fatalf("ParseSkillFrontmatter = (%q, %q), want (%q, %q)\n%s", gotName, gotDesc, tc.name, tc.wantDesc, out)
+				}
+				if fm["disable-model-invocation"] != true {
+					t.Fatalf("disable-model-invocation lost: %#v", fm)
+				}
+				if body != tc.wantBody {
+					t.Fatalf("body = %q, want %q", body, tc.wantBody)
+				}
+				if tc.check != nil {
+					tc.check(t, out, fm)
+				}
+				if second := ensureSkillFrontmatter(out, tc.name, tc.desc); second != out {
+					t.Fatalf("not idempotent:\nfirst:  %q\nsecond: %q", out, second)
+				}
+			})
+		}
+	})
+
+	t.Run("named and plain skills match baseline verbatim", func(t *testing.T) {
+		t.Parallel()
+		named := "---\nname: author-name\ndisable-model-invocation: true\n---\n\n    # Keep\n"
+		if got, _, _ := renderSkill(BundledSkill{Slug: "s", Name: "other", Content: named}); got != named {
+			t.Fatalf("named skill mutated:\ngot:  %q\nwant: %q", got, named)
+		}
+		namedNoEOF := "---\nname: author-name\n---\n# Keep"
+		if got, _, _ := renderSkill(BundledSkill{Slug: "s", Name: "other", Content: namedNoEOF}); got != namedNoEOF+"\n" {
+			t.Fatalf("named skill without trailing newline mismatch:\ngot:  %q\nwant: %q", got, namedNoEOF+"\n")
+		}
+		plain := "# Plain Skill\n\nBody text.\n"
+		wantPlain := "---\nname: plain-skill\ndescription: Plain desc\n---\n\n# Plain Skill\n\nBody text.\n"
+		if got, _, _ := renderSkill(BundledSkill{Slug: "s", Name: "plain-skill", Description: "Plain desc", Content: plain}); got != wantPlain {
+			t.Fatalf("plain skill mismatch:\ngot:  %q\nwant: %q", got, wantPlain)
+		}
+	})
+
+	t.Run("unmergeable frontmatter falls back safely", func(t *testing.T) {
+		t.Parallel()
+		for _, raw := range []string{
+			"---\n---\nnote: keep in body\n---\nmore\n",
+			"---\n---   \nnote: keep in body\n---\nmore\n",
+			"---\ndisable-model-invocation: true\n...\n# Part 1\n---\nPart 2\n",
+			"---\ndisable-model-invocation: true\n--- # end\n# Part 1\n---\nPart 2\n",
+			"---\ndescription: unclosed\n# Body\n",
+			"---\ndisable-model-invocation: [unclosed\n---\n# Body\n",
+			"---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n# Body\n",
+			"---\n- item1\n- item2\n---\n# Body\n",
+			"---\njust a scalar\n---\n# Body\n",
+		} {
+			out, fm, body := renderSkill(BundledSkill{Slug: "fb", Name: "fb", Description: "d", Content: raw})
+			if fm["name"] != "fb" || fm["note"] != nil || fm["disable-model-invocation"] != nil || !strings.Contains(body, strings.TrimSpace(raw)) {
+				t.Fatalf("unexpected fallback for %q:\n%s", raw, out)
 			}
 		}
-		if strings.Contains(body, "disable-model-invocation") || strings.TrimSpace(body) != tc.wantBody {
-			t.Fatalf("%s: unexpected body %q:\n%s", tc.label, body, out)
-		}
-		if second := ensureSkillFrontmatter(out, tc.name, tc.desc); second != out {
-			t.Fatalf("%s: not idempotent:\nfirst:\n%s\nsecond:\n%s", tc.label, out, second)
-		}
-	}
-
-	named := "---\nname: author-name\ndisable-model-invocation: true\n---\n# Keep\n"
-	if got, _, _ := renderSkill(BundledSkill{Slug: "s", Name: "other", Content: named}); got != named {
-		t.Fatalf("named skill mutated:\ngot:\n%s\nwant:\n%s", got, named)
-	}
-	for _, raw := range []string{
-		"---\n---\nnote: keep in body\n---\nmore\n",
-		"---\n---   \nnote: keep in body\n---\nmore\n",
-		"---\ndisable-model-invocation: true\n...\n# Part 1\n---\nPart 2\n",
-		"---\ndisable-model-invocation: true\n--- # end\n# Part 1\n---\nPart 2\n",
-		"---\ndescription: unclosed\n# Body\n",
-		"---\ndisable-model-invocation: [unclosed\n---\n# Body\n",
-		"---\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\n# Body\n",
-		"---\nname: &a \"\"\nref: *a\n---\n# Body\n",
-		"---\nbase: &a \"\"\nname: *a\n---\n# Body\n",
-	} {
-		out, fm, body := renderSkill(BundledSkill{Slug: "fb", Name: "fb", Description: "d", Content: raw})
-		if fm["name"] != "fb" || fm["note"] != nil || fm["ref"] != nil || fm["disable-model-invocation"] != nil || !strings.Contains(body, strings.TrimSpace(raw)) {
-			t.Fatalf("unexpected fallback for %q:\n%s", raw, out)
-		}
-	}
+	})
 }
