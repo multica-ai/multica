@@ -316,7 +316,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 正常な WebSocket での claim 安全ポーリング上限。`MULTICA_DAEMON_POLL_INTERVAL` とは独立して設定され、下方向のジッターにより既定値は実際には `2m30s`–`2m45s` となり、旧 Server または結果が不確実な claim では通常のポーリング間隔を維持します |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビートの基本間隔。HTTP のバッチ送信に切り替わった場合、サーバーは間隔を延長できますが、短縮はできません |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | デーモン 1 つあたりの同時実行上限 |
-| `MULTICA_WARM_POOL` | 有効 | 組み込みの Claude Code と Codex のプロセスを実行後も残し、同じセッションの次の実行を速く開始します。`0` で無効になります |
+| `MULTICA_WARM_POOL` | 有効 | 組み込みの Claude Code と Codex のプロセスを実行後も残し、同じセッションの次の実行を速く開始します。`0` で無効になります。ローカルディレクトリのワークツリーモードでは、[実行のたびに新しいプロセスを起動します](/daemon-runtimes#作業ランタイム環境) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | アイドル状態のプロセスを終了するまでの保持時間 |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | デーモンごとに保持するアイドルプロセスの上限。超えると、アイドル時間が最も長いプロセスを終了します |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |

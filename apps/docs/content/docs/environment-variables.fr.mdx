@@ -316,7 +316,7 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Borne supérieure des interrogations de sécurité de la prise en charge via WebSocket lorsque celle-ci est saine, configurée indépendamment de `MULTICA_DAEMON_POLL_INTERVAL` ; une gigue à la baisse ramène la valeur par défaut effective à `2m30s`–`2m45s`, tandis que les anciens serveurs et les prises en charge incertaines conservent l'intervalle d'interrogation ordinaire |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle de base des signaux de présence. En cas de repli sur les envois groupés par HTTP, le serveur peut allonger cet intervalle, mais pas le raccourcir |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Plafond d'exécutions simultanées par daemon |
-| `MULTICA_WARM_POOL` | activé | Garde les processus Claude Code et Codex intégrés actifs après une exécution, pour que la suivante démarre plus vite dans la même session ; `0` le désactive |
+| `MULTICA_WARM_POOL` | activé | Garde les processus Claude Code et Codex intégrés actifs après une exécution, pour que la suivante démarre plus vite dans la même session ; `0` le désactive. Les exécutions dans un répertoire local en mode worktree [démarrent toujours un nouveau processus](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | Durée de conservation d'un processus inactif avant sa fermeture |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Nombre maximal de processus inactifs conservés par daemon ; au-delà, celui qui est inactif depuis le plus longtemps est fermé |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Durée maximale absolue par exécution ; `0` signifie aucune limite |

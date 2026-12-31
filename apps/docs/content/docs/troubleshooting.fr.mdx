@@ -276,9 +276,9 @@ Pour un exemple complet de proxy inverse, consultez le [démarrage rapide de l'a
 </Accordion>
 <Accordion title="Multica ne s'affiche pas dans la page d'un autre site" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
 
-Si un portail intègre Multica dans un `<iframe>` et que le navigateur indique que la connexion est refusée, c'est le comportement attendu : les pages de Multica envoient `X-Frame-Options: SAMEORIGIN`, donc seules les pages de même origine peuvent les intégrer. L'ouverture directe de Multica n'est pas concernée.
+Si un portail intègre Multica dans un `<iframe>` et que le navigateur indique que la connexion est refusée, c'est le comportement attendu : les pages de Multica envoient `X-Frame-Options: SAMEORIGIN`, donc seules les pages de même origine peuvent les intégrer. Ouvrez plutôt Multica directement dans son propre onglet.
 
-Pour autoriser un site de confiance sur une instance auto-hébergée, ajoutez une règle `frame-ancestors` dans votre proxy inverse. Des exemples pour Caddy et Nginx figurent dans [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
+Pour les instances auto-hébergées, consultez [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
 
 </Accordion>
 <Accordion title="Les e-mails de code de vérification et d'invitation ne sont pas reçus" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">

@@ -316,7 +316,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
-| `MULTICA_WARM_POOL` | on | Keeps built-in Claude Code and Codex processes running after a run, so the next run in the same session starts faster; `0` turns it off |
+| `MULTICA_WARM_POOL` | on | Keeps built-in Claude Code and Codex processes running after a run, so the next run in the same session starts faster; `0` turns it off. Local directory runs in worktree mode [always start a new process](/daemon-runtimes#task-runtime-environment) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | How long an idle process is kept before it is closed |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Idle processes kept per daemon; above this, the one idle longest is closed |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |

@@ -316,7 +316,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 정상 WebSocket에서 claim 안전 polling의 상한. `MULTICA_DAEMON_POLL_INTERVAL`과 독립적으로 설정되며, 하향 jitter를 적용한 기본 실제 간격은 `2m30s`–`2m45s`이고 구형 Server 또는 결과가 불확실한 claim은 일반 polling 간격을 유지합니다 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 기본 하트비트 간격. HTTP 일괄 전송으로 대체할 때 서버는 이 간격을 늘릴 수 있지만 줄일 수는 없습니다 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 데몬 하나의 동시 실행 상한 |
-| `MULTICA_WARM_POOL` | 켜짐 | 실행이 끝난 뒤에도 내장 Claude Code 및 Codex 프로세스를 유지해 같은 세션의 다음 실행을 더 빨리 시작합니다. `0`이면 끕니다 |
+| `MULTICA_WARM_POOL` | 켜짐 | 실행이 끝난 뒤에도 내장 Claude Code 및 Codex 프로세스를 유지해 같은 세션의 다음 실행을 더 빨리 시작합니다. `0`이면 끕니다. 로컬 디렉터리의 워크트리 모드 실행은 [매번 새 프로세스를 시작합니다](/daemon-runtimes#작업-런타임-환경) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | 유휴 프로세스를 종료하기 전까지 유지하는 시간 |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | 데몬마다 유지하는 유휴 프로세스 수 상한. 초과하면 가장 오래 유휴 상태인 프로세스를 종료합니다 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |

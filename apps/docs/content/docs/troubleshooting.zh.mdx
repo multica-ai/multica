@@ -276,9 +276,9 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="Multica 无法嵌入其他网站的页面" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
 
-如果门户网站用 `<iframe>` 嵌入 Multica，而浏览器提示拒绝连接，这是预期行为：Multica 的页面会发送 `X-Frame-Options: SAMEORIGIN`，只有同源页面才能嵌入。直接打开 Multica 不受影响。
+如果门户网站用 `<iframe>` 嵌入 Multica，而浏览器提示拒绝连接，这是预期行为：Multica 的页面会发送 `X-Frame-Options: SAMEORIGIN`，只有同源页面才能嵌入。请改为在单独的标签页中直接打开 Multica。
 
-在自托管实例上，如果要允许你信任的网站嵌入，请在反向代理中添加 `frame-ancestors` 策略。Caddy 和 Nginx 示例见 [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site)。
+自托管实例请参阅 [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site)。
 
 </Accordion>
 <Accordion title="验证码与邀请邮件未送达" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">

@@ -316,7 +316,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Limite superior para polls de segurança de claim em WebSocket saudável, configurado independentemente de `MULTICA_DAEMON_POLL_INTERVAL`; o jitter para baixo torna o padrão normal entre `2m30s` e `2m45s`, enquanto servidores antigos e claims incertos mantêm o intervalo comum de polling |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalo básico de heartbeat. No envio em lote por HTTP como alternativa, o servidor pode aumentar esse intervalo, mas não reduzi-lo |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Limite de execuções simultâneas por daemon |
-| `MULTICA_WARM_POOL` | ativado | Mantém os processos integrados do Claude Code e do Codex ativos após uma execução, para que a próxima na mesma sessão comece mais rápido; `0` desativa |
+| `MULTICA_WARM_POOL` | ativado | Mantém os processos integrados do Claude Code e do Codex ativos após uma execução, para que a próxima na mesma sessão comece mais rápido; `0` desativa. Execuções em diretório local no modo worktree [sempre iniciam um processo novo](/daemon-runtimes#task-runtime-environment) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | Por quanto tempo um processo ocioso é mantido antes de ser encerrado |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Processos ociosos mantidos por daemon; acima disso, o que está ocioso há mais tempo é encerrado |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Limite absoluto de tempo por execução; `0` significa sem limite |

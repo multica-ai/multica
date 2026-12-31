@@ -316,7 +316,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全轮询的上限，与 `MULTICA_DAEMON_POLL_INTERVAL` 独立配置；向下抖动后默认实际为 `2m30s`–`2m45s`，旧 Server 或结果不确定的 claim 仍使用普通轮询间隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基础心跳间隔。回退到 HTTP 批量发送时，服务端可以延长此间隔，但不能缩短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 单个守护进程的并发运行上限 |
-| `MULTICA_WARM_POOL` | 开启 | 运行结束后保留内置 Claude Code 和 Codex 的进程，让同一会话的下一次运行更快启动；设为 `0` 关闭 |
+| `MULTICA_WARM_POOL` | 开启 | 运行结束后保留内置 Claude Code 和 Codex 的进程，让同一会话的下一次运行更快启动；设为 `0` 关闭。以 worktree 模式运行的本地目录任务[每次都会启动新进程](/daemon-runtimes#task-运行时环境) |
 | `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | 空闲进程保留多久后关闭 |
 | `MULTICA_WARM_POOL_MAX_IDLE` | `8` | 每个守护进程保留的空闲进程数上限；超出时关闭空闲最久的进程 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 单次执行的绝对时限；`0` 表示不设置 |
