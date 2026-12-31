@@ -93,9 +93,13 @@ func (h *Handler) GetAttachmentThumbnail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	cacheControl := thumbnailCacheControl
+	if projectChat, checkErr := h.isProjectMainChatAttachment(r.Context(), att); checkErr != nil || projectChat {
+		cacheControl = "no-store"
+	}
 	w.Header().Set("Content-Type", thumb.ContentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(thumb.Data)))
-	w.Header().Set("Cache-Control", thumbnailCacheControl)
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	h.setAttachmentPreviewSecurityHeaders(w)
 	if _, err := w.Write(thumb.Data); err != nil && !isRequestCancellation(r, err) {

@@ -22,10 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
-	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -93,6 +91,9 @@ type UserResponse struct {
 	// Always serialized (null when unset): clients treat a missing key as
 	// "server cannot track What's new" and suppress the auto-opening card.
 	WhatsNewSeenVersion *string `json:"whats_new_seen_version"`
+	// Always serialized (null while the tour is due): clients treat a missing
+	// key as "server cannot track the layout tour" and never start it.
+	LayoutTourSeenAt *string `json:"layout_tour_seen_at"`
 	// Star prompt bookkeeping. The count is always serialized: clients treat
 	// a missing key as "server cannot track the prompt" and never show it.
 	StarPromptShownCount  int32   `json:"star_prompt_shown_count"`
@@ -131,6 +132,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		GitName:                 textToPtr(u.GitName),
 		GitEmail:                textToPtr(u.GitEmail),
 		WhatsNewSeenVersion:     textToPtr(u.WhatsNewSeenVersion),
+		LayoutTourSeenAt:        timestampToPtr(u.LayoutTourSeenAt),
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
 		StarPromptStarredAt:     timestampToPtr(u.StarPromptStarredAt),
@@ -149,8 +151,9 @@ type SendCodeRequest struct {
 }
 
 type VerifyCodeRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email        string `json:"email"`
+	Code         string `json:"code"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 func generateCode() (string, error) {
@@ -214,12 +217,14 @@ func isSixDigitCode(code string) bool {
 	return true
 }
 
-func (h *Handler) issueJWT(user db.User) (string, error) {
+// issueJWT signs a login session for user. client is the issuance channel
+// (auth.SessionClient*) stamped into the session for audit records.
+func (h *Handler) issueJWT(user db.User, client string) (string, error) {
 	if user.DeletedAt.Valid {
 		return "", auth.ErrAccountDeleted
 	}
-	if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
-		return "", auth.ErrTemporarilyDisabledUser
+	if user.SuspendedAt.Valid {
+		return "", auth.ErrAccountSuspended
 	}
 	// `sid` identifies this login for as long as it lasts: sliding renewal
 	// copies it forward, so it stays put while `exp` moves. The CSRF token is
@@ -237,8 +242,25 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 		"sid":   sid,
 		"exp":   time.Now().Add(auth.AuthTokenTTL()).Unix(),
 		"iat":   time.Now().Unix(),
+
+		auth.SessionClientClaim: client,
 	})
 	return token.SignedString(auth.JWTSecret())
+}
+
+// issueLoginSessions signs the two sessions a sign-in hands out: the browser
+// cookie (client "login") and the response-body token (client
+// "login_token"). They are separate sessions so that only the cookie a
+// browser received from the sign-in counts as a browser session: the body
+// token goes to Desktop or, through the login page, to a CLI.
+func (h *Handler) issueLoginSessions(user db.User) (cookie, body string, err error) {
+	if cookie, err = h.issueJWT(user, auth.SessionClientLogin); err != nil {
+		return "", "", err
+	}
+	if body, err = h.issueJWT(user, auth.SessionClientLoginToken); err != nil {
+		return "", "", err
+	}
+	return cookie, body, nil
 }
 
 // findOrCreateUser returns the existing user for an email, or creates one if
@@ -246,9 +268,6 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 // event fires on that edge, covering both the verification-code and Google
 // OAuth entry points.
 func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.User, isNew bool, err error) {
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		return db.User{}, false, auth.ErrTemporarilyDisabledUser
-	}
 	if !auth.IsEmailAccessAllowed(email) {
 		return db.User{}, false, ErrEmailNotAllowed
 	}
@@ -258,8 +277,8 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 	if err != nil && !isNew {
 		return db.User{}, false, err
 	}
-	if !isNew && auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
-		return db.User{}, false, auth.ErrTemporarilyDisabledUser
+	if !isNew && user.SuspendedAt.Valid {
+		return db.User{}, false, auth.ErrAccountSuspended
 	}
 
 	if err := h.checkSignupAllowed(ctx, email, isNew); err != nil {
@@ -285,32 +304,14 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 }
 
 // signupSourceFromRequest reads the attribution cookie the web frontend
-// sets on the first pageview (UTM + referrer bundle). The frontend writes
-// a JSON string URL-encoded into the cookie value — Go does not
-// auto-decode Cookie.Value, so we have to unescape here before the string
-// lands in PostHog. Missing cookie / decode failures collapse to the
-// empty string; that simply omits signup_source from the event rather
-// than sending percent-encoded garbage. Never fall back to r.Referer() —
-// the frontend has already sanitised attribution and a raw referer can
-// leak OAuth code/state from the callback URL.
-//
-// The cap is the server-side defence against a client that manages to set
-// an oversize cookie; it matches SIGNUP_SOURCE_MAX_LEN on the frontend.
-const signupSourceMaxLen = 512
-
+// sets on the first pageview (UTM + referrer + landing path bundle).
+// Retained for callers/tests inspecting the cookie directly.
 func signupSourceFromRequest(r *http.Request) string {
-	c, err := r.Cookie("multica_signup_source")
-	if err != nil || c == nil {
+	raw, invalid := resolveSignupSource(r, "")
+	if invalid {
 		return ""
 	}
-	decoded, err := url.QueryUnescape(c.Value)
-	if err != nil {
-		return ""
-	}
-	if len(decoded) > signupSourceMaxLen {
-		return ""
-	}
-	return decoded
+	return raw
 }
 
 func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUser bool) error {
@@ -377,10 +378,6 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "email is required")
 		return
 	}
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
-		return
-	}
 	if !auth.IsEmailAccessAllowed(email) {
 		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
 		return
@@ -408,8 +405,8 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// User already exists → always allowed to login
-		if auth.IsTemporarilyDisabledUser(uuidToString(existingUser.ID), existingUser.Email) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if existingUser.SuspendedAt.Valid {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		isNewUser := false
@@ -426,39 +423,8 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Rate limit: max 1 code per 60 seconds per email
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
-		Email: email, Purpose: auth.VerificationPurposeLogin,
-	})
-	if err == nil && time.Since(latest.CreatedAt.Time) < 60*time.Second {
-		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
-		return
-	}
-
-	code, err := generateCode()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate code")
-		return
-	}
-
-	// Invalidate prior unused codes for this email so only the newest code can
-	// be redeemed.
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
-		Email: email, Purpose: auth.VerificationPurposeLogin,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
-		return
-	}
-
-	codeHash := auth.HashVerificationCode(email, code)
-	_, err = h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
-		Email:     email,
-		CodeHash:  codeHash,
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
-		Purpose:   auth.VerificationPurposeLogin,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
+	code, ok := h.issueVerificationCode(w, r, auth.VerificationPurposeLogin, email, 10*time.Minute)
+	if !ok {
 		return
 	}
 
@@ -467,10 +433,6 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to send verification code")
 		return
 	}
-
-	// Best-effort cleanup of expired codes and stale lockout rows.
-	_ = h.Queries.DeleteExpiredVerificationCodes(r.Context())
-	_ = h.Queries.DeleteExpiredVerificationCodeLockouts(r.Context())
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
 }
@@ -487,10 +449,6 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	if email == "" || code == "" {
 		writeError(w, http.StatusBadRequest, "email and code are required")
-		return
-	}
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return
 	}
 	if !auth.IsEmailAccessAllowed(email) {
@@ -558,14 +516,12 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "email", email, "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeLogin, email)
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		var signupErr SignupError
@@ -578,13 +534,17 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r)))
+		h.recordUserSignup(r.Context(), r, user, "email", req.SignupSource)
 	}
 
-	tokenString, err := h.issueJWT(user)
+	if h.requireSecondFactorForLogin(w, r, user, firstFactorEmail) {
+		return
+	}
+
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		slog.Warn("login failed", append(logger.RequestAttrs(r), "error", err, "email", req.Email)...)
@@ -593,7 +553,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set HttpOnly auth cookie (browser clients) + CSRF cookie.
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 
@@ -645,8 +605,9 @@ type UpdateMeRequest struct {
 }
 
 type GoogleLoginRequest struct {
-	Code        string `json:"code"`
-	RedirectURI string `json:"redirect_uri"`
+	Code         string `json:"code"`
+	RedirectURI  string `json:"redirect_uri"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 type googleTokenResponse struct {
@@ -663,8 +624,8 @@ type googleUserInfo struct {
 
 func writeGoogleLoginActionableError(w http.ResponseWriter, err error) bool {
 	switch {
-	case errors.Is(err, auth.ErrTemporarilyDisabledUser):
-		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
+	case errors.Is(err, auth.ErrAccountSuspended):
+		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.AccountSuspendedError)
 	case errors.Is(err, ErrSignupProhibited):
 		writeErrorCode(w, http.StatusForbidden, googleLoginCodeSignupProhibited, ErrSignupProhibited.Error())
 	case errors.Is(err, ErrEmailNotAllowed):
@@ -815,11 +776,6 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
-		return
-	}
-
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
@@ -830,9 +786,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		evt := analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r))
-		evt.Properties["auth_method"] = "google"
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, evt)
+		h.recordUserSignup(r.Context(), r, user, "google", req.SignupSource)
 	}
 
 	// Update name and avatar from Google profile if the user was just created
@@ -861,7 +815,11 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	tokenString, err := h.issueJWT(user)
+	if h.requireSecondFactorForLogin(w, r, user, firstFactorGoogle) {
+		return
+	}
+
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
 			return
@@ -871,7 +829,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 
@@ -907,10 +865,10 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	tokenString, err := h.issueJWT(user, auth.SessionClientHandoff)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		slog.Warn("cli-token: failed to issue JWT", append(logger.RequestAttrs(r), "error", err, "user_id", userID)...)
@@ -922,6 +880,7 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	h.revokeBrowserLogin(r)
 	auth.ClearAuthCookies(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }

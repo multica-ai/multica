@@ -1,4 +1,5 @@
 import { FEATURE_LOCKED_CODE } from "@multica/core/billing";
+import { GITHUB_GRANT_PARAM } from "@multica/core/github";
 
 const APP_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
 const CONNECT_FAILED = "composio_connect_failed";
@@ -52,4 +53,26 @@ export function buildDesktopAppConnectCallbackUrl(
   }
 
   return `multica://apps/callback?${params.toString()}`;
+}
+
+/**
+ * The Settings path that confirms a GitHub connection started from Desktop, or
+ * null when the visit carries no grant. Desktop opens it through
+ * `multica://open/settings`; versions that do not know that link confirm at the
+ * same path in the browser.
+ */
+export function buildGitHubConfirmPath(
+  searchParams: Pick<URLSearchParams, "get">,
+): string | null {
+  const grant = searchParams.get(GITHUB_GRANT_PARAM);
+  const returnTo = searchParams.get("return_to") ?? "";
+  if (!grant || !isSafeReturnPath(returnTo)) return null;
+  const url = new URL(returnTo, "https://web.multica.invalid");
+  url.searchParams.set(GITHUB_GRANT_PARAM, grant);
+  return url.pathname + url.search;
+}
+
+export function buildGitHubConfirmDeepLink(confirmPath: string): string {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  return `multica://open/settings?url=${encodeURIComponent(origin + confirmPath)}`;
 }

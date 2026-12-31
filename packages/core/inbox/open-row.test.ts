@@ -113,7 +113,13 @@ describe("nextInboxRow", () => {
 });
 
 describe("held and left rows", () => {
-  beforeEach(() => useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {} }));
+  beforeEach(() =>
+    useInboxSelectionStore.setState({
+      heldRows: {},
+      leftRowKeyByWorkspace: {},
+      keptWorkingIssueKeyByWorkspace: {},
+    }),
+  );
   const store = () => useInboxSelectionStore.getState();
 
   it("holds a row per list until the user leaves it", () => {
@@ -168,5 +174,39 @@ describe("held and left rows", () => {
     store().holdRow("ws", "page", held(B, 1));
     store().dropRow("ws", "page");
     expect(Object.keys(store().heldRows)).toEqual(["ws:section"]);
+  });
+
+  it("holds a kept working issue and clears it on explicit clear, leaveRow, releaseRows, and issue deletion", async () => {
+    store().holdWorkingIssue("ws", "issue-w1");
+    store().holdWorkingIssue("other", "issue-w2");
+    expect(store().keptWorkingIssueKeyByWorkspace).toEqual({
+      ws: "issue-w1",
+      other: "issue-w2",
+    });
+
+    store().clearWorkingIssue("ws", "issue-other");
+    expect(store().keptWorkingIssueKeyByWorkspace.ws).toBe("issue-w1");
+
+    store().clearWorkingIssue("ws", "issue-w1");
+    expect(store().keptWorkingIssueKeyByWorkspace).toEqual({ other: "issue-w2" });
+
+    store().holdWorkingIssue("ws", "issue-w1");
+    store().leaveRow("ws", "issue-w1");
+    expect(store().keptWorkingIssueKeyByWorkspace.ws).toBeUndefined();
+
+    store().holdWorkingIssue("ws", "issue-w1");
+    store().releaseRows("ws", ["issue-w1"]);
+    expect(store().keptWorkingIssueKeyByWorkspace.ws).toBe("issue-w1");
+    store().releaseRows("ws", []);
+    expect(store().keptWorkingIssueKeyByWorkspace.ws).toBeUndefined();
+
+    const qc = new QueryClient();
+    store().holdWorkingIssue("ws", "issue-w1");
+    await onInboxIssueDeleted(qc, "ws", "issue-w1");
+    expect(store().keptWorkingIssueKeyByWorkspace).toEqual({ other: "issue-w2" });
+
+    store().holdWorkingIssue("ws", "issue-w3");
+    await onInboxIssuesDeleted(qc, "ws", ["issue-w3"]);
+    expect(store().keptWorkingIssueKeyByWorkspace).toEqual({ other: "issue-w2" });
   });
 });

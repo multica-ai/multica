@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -210,11 +212,8 @@ func (s *Service) DisconnectTeam(ctx context.Context, workspaceID, connectionID 
 	if row.Status == "revoked" {
 		return row, nil
 	}
-	if err := s.sdk.RevokeConnection(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return row, fmt.Errorf("composio: revoke connection: %w", err)
-	}
-	if err := s.sdk.DeleteConnectedAccount(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return row, fmt.Errorf("composio: delete connected account: %w", err)
+	if err := s.removeUpstream(ctx, row.ConnectedAccountID); err != nil {
+		return row, err
 	}
 	if err := store.SetWorkspaceComposioConnectionStatus(ctx, db.SetWorkspaceComposioConnectionStatusParams{
 		ID: row.ID, WorkspaceID: workspaceID, Status: "revoked",
@@ -225,11 +224,45 @@ func (s *Service) DisconnectTeam(ctx context.Context, workspaceID, connectionID 
 	return row, nil
 }
 
+// revokeUpstream is removeUpstream for an account Multica has already dropped,
+// where a failure has no caller to report to.
 func (s *Service) revokeUpstream(ctx context.Context, connectedAccountID string) {
-	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !isNotFound(err) {
-		return
+	if err := s.removeUpstream(ctx, connectedAccountID); err != nil {
+		slog.WarnContext(ctx, "composio: remove replaced connected account failed",
+			"connected_account_id", connectedAccountID, "error", err)
 	}
-	_ = s.sdk.DeleteConnectedAccount(ctx, connectedAccountID)
+}
+
+// removeUpstream revokes a connected account's provider grant and then
+// deletes it at Composio. Deleting does not revoke the provider's tokens, so
+// any revoke failure that may have left the grant live is returned and the
+// caller keeps the account for a retry. 404 from either call means it is
+// already gone.
+func (s *Service) removeUpstream(ctx context.Context, connectedAccountID string) error {
+	if err := s.sdk.RevokeConnection(ctx, connectedAccountID); err != nil && !nothingToRevoke(err) {
+		return fmt.Errorf("composio: revoke connection: %w", err)
+	}
+	if err := s.sdk.DeleteConnectedAccount(ctx, connectedAccountID); err != nil && !isNotFound(err) {
+		return fmt.Errorf("composio: delete connected account: %w", err)
+	}
+	return nil
+}
+
+// nothingToRevoke reports whether Composio refused a revoke because the
+// account holds no grant it can revoke: 400 for an auth scheme other than
+// OAuth2 (API key, bearer token, Basic), 409 for an account that is no longer
+// ACTIVE, 404 for one that no longer exists. Such an account must still be
+// deletable, or it stays connected with no way to remove it.
+func nothingToRevoke(err error) bool {
+	var apiErr *sdk.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.HTTPStatus {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict:
+		return true
+	}
+	return false
 }
 
 // customAuthCreator is the part of *sdk.Client that registers an auth config

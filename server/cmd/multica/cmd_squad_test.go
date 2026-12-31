@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/squadpack"
 )
 
 func newSquadMemberSetRoleTestCmd() *cobra.Command {
@@ -218,5 +222,68 @@ func TestRunSquadMemberSetRoleValidatesRequiredFlags(t *testing.T) {
 	_ = cmd.Flags().Set("member-id", "member-456")
 	if err := runSquadMemberSetRole(cmd, []string{"squad-123"}); err == nil {
 		t.Fatal("expected missing --role error")
+	}
+}
+
+func TestRunSquadExportWritesArchiveAndPrintsReviewNoticeToStderr(t *testing.T) {
+	zipBytes, err := squadpack.PackZip(squadpack.Blueprint{
+		Name:        "JSquad",
+		HandoffMode: "direct",
+		Members: []squadpack.Member{
+			{Kind: "agent", Handle: "xeon", Name: "Xeon", Leader: true, Instructions: "Lead."},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PackZip: %v", err)
+	}
+
+	squadTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/squads/11111111-1111-4111-8111-111111111111/export" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="jsquad.squad"`)
+		_, _ = w.Write(zipBytes)
+	})
+
+	cmd := newSquadTestCmd("export", map[string]string{
+		"out": "", "dir": "", "output": "json",
+	})
+	cmd.Flags().StringSlice("exclude-member", nil, "")
+	cmd.Flags().StringSlice("exclude-skill", nil, "")
+	outFile := filepath.Join(t.TempDir(), "jsquad.squad")
+	_ = cmd.Flags().Set("out", outFile)
+
+	oldStderr := os.Stderr
+	rPipe, wPipe, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = wPipe
+	stdout, runErr := captureStdout(t, func() error {
+		return runSquadExport(cmd, []string{"11111111-1111-4111-8111-111111111111"})
+	})
+	_ = wPipe.Close()
+	os.Stderr = oldStderr
+	stderrBytes := make([]byte, 4096)
+	n, _ := rPipe.Read(stderrBytes)
+	_ = rPipe.Close()
+	stderr := string(stderrBytes[:n])
+
+	if runErr != nil {
+		t.Fatalf("runSquadExport: %v", runErr)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("stdout must remain valid JSON, got %q: %v", stdout, err)
+	}
+	if payload["file"] != outFile {
+		t.Fatalf("unexpected json payload: %+v", payload)
+	}
+	if !strings.Contains(stderr, "exported as written") || !strings.Contains(stderr, "--exclude-member") {
+		t.Fatalf("expected review reminder on stderr, got: %q", stderr)
+	}
+	if _, err := os.Stat(outFile); err != nil {
+		t.Fatalf("expected archive at %s: %v", outFile, err)
 	}
 }

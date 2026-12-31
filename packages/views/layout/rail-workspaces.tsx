@@ -1,19 +1,18 @@
 "use client";
 
-import { useMemo, useState, type MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, SlidersHorizontal, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
-import type { api } from "@multica/core/api";
 import { useConfigStore } from "@multica/core/config";
 import {
   inboxUnreadSummaryEnabled,
   inboxUnreadSummaryOptions,
-  unreadWorkspaceIds,
 } from "@multica/core/inbox/queries";
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
-import type { Invitation, Workspace } from "@multica/core/types";
+import type { InboxWorkspaceUnread, Invitation, Workspace } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import {
   memberListOptions,
@@ -31,18 +30,27 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { CappedNumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Kbd, KbdGlyph } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
+import { V1_UNREAD_BADGE_CLASS } from "./rail-styles";
 
 // Stable empty defaults: an inline `= []` is a new array every render.
 const EMPTY_WORKSPACES: Workspace[] = [];
 const EMPTY_INVITATIONS: Invitation[] = [];
-const EMPTY_INBOX_SUMMARY: Awaited<ReturnType<typeof api.getInboxUnreadSummary>> = [];
 const EMPTY_SLUGS: ReadonlySet<string> = new Set();
+
+function selectUnreadCounts(summary: InboxWorkspaceUnread[]) {
+  const counts = new Map<string, number>();
+  for (const { workspace_id, count } of summary) {
+    if (count > 0) counts.set(workspace_id, count);
+  }
+  return counts;
+}
 
 function UnreadDot({ className }: { className?: string }) {
   return <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-brand", className)} />;
@@ -103,7 +111,7 @@ function PinButton({ pinned, unread, onToggle }: { pinned: boolean; unread: bool
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
       >
-        <Pin className={cn("size-4", pinned && "fill-current")} />
+        <PinToggleIcon pinned={pinned} className="size-4" />
       </button>
     </TooltipHint>
   );
@@ -126,12 +134,20 @@ function OtherWindowMarker() {
  * The workspace switcher at the top of the rail: one tile for the current
  * workspace, whatever the workspace count, so the spaces below never move.
  * Its menu lists every workspace, an entry to the invitations page while
- * any are pending, and workspace creation. The tile carries a dot while another workspace has unread inbox
- * items or an invitation waits; the current workspace's unread shows on the
- * Inbox space instead.
+ * any are pending, and workspace creation. The menu shows every workspace's
+ * unread count. Only other workspaces and invitations light the trigger.
  */
-export function RailWorkspaces() {
+export function RailWorkspaces({
+  variant = "tile",
+  className,
+  onCustomizeSidebar,
+}: {
+  variant?: "tile" | "row";
+  className?: string;
+  onCustomizeSidebar?: () => void;
+} = {}) {
   const { t } = useT("layout");
+  const locale = useLocale();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const workspaceCreationDisabled = useConfigStore((s) => s.workspaceCreationDisabled);
@@ -139,11 +155,12 @@ export function RailWorkspaces() {
   const { data: invitations = EMPTY_INVITATIONS } = useQuery(myInvitationListOptions());
   // One cross-workspace cache entry; gated on an active workspace since the
   // endpoint resolves through the workspace-member middleware.
-  const { data: unreadSummary = EMPTY_INBOX_SUMMARY } = useQuery({
+  const summary = useQuery({
     ...inboxUnreadSummaryOptions(),
     enabled: inboxUnreadSummaryEnabled(wsId),
+    select: selectUnreadCounts,
   });
-  const unreadIds = useMemo(() => unreadWorkspaceIds(unreadSummary), [unreadSummary]);
+  const unreadCounts = summary.data;
   const setPinned = useSetWorkspacePinned();
   const { openWorkspaceInNewWindow, workspacesInOtherWindows } = useNavigation();
   // Read when the menu opens: other windows switch workspaces independently.
@@ -154,12 +171,19 @@ export function RailWorkspaces() {
 
   const current = workspaces.find((ws) => ws.id === wsId) ?? workspace;
   if (!current) return null;
-  const otherUnread = workspaces.some((ws) => ws.id !== wsId && unreadIds.has(ws.id));
+  const otherUnread = workspaces.some((ws) => ws.id !== wsId && unreadCounts?.has(ws.id));
   const label = t(($) => $.rail.switch_workspace);
+  const unreadLabel = `${t(($) => $.nav.inbox)} · ${t(($) => $.panels.work.inbox_show_count)}`;
 
   return (
     <>
-      {tileMenu.menu.point && <WorkspaceTileMenu workspace={current} state={tileMenu} />}
+      {tileMenu.menu.point && (
+        <WorkspaceTileMenu
+          workspace={current}
+          state={tileMenu}
+          onCustomizeSidebar={onCustomizeSidebar}
+        />
+      )}
       <DropdownMenu
         onOpenChange={(open) => {
           if (open && workspacesInOtherWindows) {
@@ -167,30 +191,70 @@ export function RailWorkspaces() {
           }
         }}
       >
-        <TooltipHint label={current.name} side="right">
+        {variant === "row" ? (
           <DropdownMenuTrigger
             aria-label={label}
+            title={current.name}
             onContextMenu={tileMenu.openAtPointer}
-            className="relative inline-flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-lg))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <WorkspaceAvatar
-              name={current.name}
-              avatarUrl={current.avatar_url}
-              radius="lg"
-              className="h-[34px] w-[34px] border-surface-border bg-surface-raised text-body text-foreground shadow-surface"
-            />
-            {(otherUnread || invitations.length > 0) && (
-              <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+            className={cn(
+              "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-nav-item px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              className,
             )}
+          >
+            <span className="relative inline-flex shrink-0">
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="sm"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+            </span>
+            <span className="min-w-0 truncate text-body font-medium text-foreground">
+              {current.name}
+            </span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
           </DropdownMenuTrigger>
-        </TooltipHint>
-        <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64">
+        ) : (
+          <TooltipHint label={current.name} side="right">
+            <DropdownMenuTrigger
+              aria-label={label}
+              onContextMenu={tileMenu.openAtPointer}
+              className={cn(
+                "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-md))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+                className,
+              )}
+            >
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="md"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+            </DropdownMenuTrigger>
+          </TooltipHint>
+        )}
+        <DropdownMenuContent
+          side={variant === "row" ? "bottom" : "right"}
+          align="start"
+          sideOffset={variant === "row" ? 6 : 10}
+          className="w-auto min-w-[min(16rem,var(--available-width))] max-w-[min(24rem,var(--available-width))]"
+        >
           <DropdownMenuGroup className="max-h-80 overflow-y-auto">
             <DropdownMenuLabel className="text-caption text-muted-foreground">
               {t(($) => $.sidebar.workspaces_label)}
             </DropdownMenuLabel>
             {workspaces.map((ws) => {
               const isCurrent = ws.id === wsId;
+              const unread = unreadCounts?.get(ws.id) ?? 0;
+              const highlightPin = !isCurrent && unread > 0;
               // A workspace shown by another window is focused there by a
               // plain click, so it offers no new window of its own.
               const inOtherWindow = !isCurrent && inOtherWindows.has(ws.slug);
@@ -217,13 +281,26 @@ export function RailWorkspaces() {
                   <WorkspaceAvatar name={ws.name} avatarUrl={ws.avatar_url} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{ws.name}</span>
                   {isCurrent && <Check />}
+                  {unread > 0 && (
+                    <CappedNumberFlow
+                      value={unread}
+                      locales={locale}
+                      aria-label={`${unreadLabel} ${unread.toLocaleString(locale)}`}
+                      className={V1_UNREAD_BADGE_CLASS}
+                    />
+                  )}
                   <span className="relative flex size-5 shrink-0 items-center justify-center">
-                    <span className="flex transition-opacity duration-150 motion-reduce:transition-none group-hover/workspace:opacity-0 group-data-highlighted/workspace:opacity-0">
-                      {ws.pinned_at ? (
-                        <Pin className={cn("size-4 fill-current", !isCurrent && unreadIds.has(ws.id) ? "text-brand" : "text-muted-foreground")} />
-                      ) : !isCurrent && unreadIds.has(ws.id) ? <UnreadDot /> : null}
-                    </span>
-                    <PinButton pinned={!!ws.pinned_at} unread={!isCurrent && unreadIds.has(ws.id)} onToggle={() => setPinned.mutate({ workspaceId: ws.id, pinned: !ws.pinned_at })} />
+                    {ws.pinned_at && (
+                      <Pin className={cn(
+                        "size-4 fill-current transition-opacity duration-150 motion-reduce:transition-none group-hover/workspace:opacity-0 group-data-highlighted/workspace:opacity-0",
+                        highlightPin ? "text-brand" : "text-muted-foreground",
+                      )} />
+                    )}
+                    <PinButton
+                      pinned={!!ws.pinned_at}
+                      unread={highlightPin}
+                      onToggle={() => setPinned.mutate({ workspaceId: ws.id, pinned: !ws.pinned_at })}
+                    />
                   </span>
                   {inOtherWindow && <OtherWindowMarker />}
                   {openInNewWindow && <NewWindowButton onOpen={openInNewWindow} />}
@@ -231,6 +308,17 @@ export function RailWorkspaces() {
               );
             })}
           </DropdownMenuGroup>
+          {onCustomizeSidebar && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={onCustomizeSidebar}>
+                  <SlidersHorizontal />
+                  {t(($) => $.v1.customize_sidebar)}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
           {invitations.length > 0 && (
             <>
               <DropdownMenuSeparator />
@@ -243,7 +331,9 @@ export function RailWorkspaces() {
                   <span className="text-caption text-muted-foreground tabular-nums">
                     {invitations.length}
                   </span>
-                  <UnreadDot />
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <UnreadDot />
+                  </span>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </>
@@ -268,9 +358,11 @@ export function RailWorkspaces() {
 function WorkspaceTileMenu({
   workspace,
   state,
+  onCustomizeSidebar,
 }: {
   workspace: Workspace;
   state: ReturnType<typeof useRowMenu>;
+  onCustomizeSidebar?: () => void;
 }) {
   const { t } = useT("layout");
   const { push, getShareableUrl } = useNavigation();
@@ -303,7 +395,7 @@ function WorkspaceTileMenu({
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPinned.mutate({ workspaceId: workspace.id, pinned: !pinned })}>
-          {pinned ? <PinOff /> : <Pin />}
+          <PinToggleIcon pinned={pinned} className="size-4" />
           {pinned ? t(($) => $.rail.unpin_workspace) : t(($) => $.rail.pin_workspace)}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -315,6 +407,12 @@ function WorkspaceTileMenu({
           <Settings />
           {t(($) => $.rail.workspace_settings)}
         </DropdownMenuItem>
+        {onCustomizeSidebar && (
+          <DropdownMenuItem onClick={onCustomizeSidebar}>
+            <SlidersHorizontal />
+            {t(($) => $.v1.customize_sidebar)}
+          </DropdownMenuItem>
+        )}
         {isAdmin && (
           <DropdownMenuItem onClick={() => push(`${settings}?tab=members&invite=1`)}>
             <UserPlus />

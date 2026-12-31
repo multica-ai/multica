@@ -145,7 +145,7 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = 'comment edited' WHERE id = $1`, editedComment)
 	dbfx.Exec(t, `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`, liveComment)
 	laterComment := dbfx.Comment(t, second, "comment on a doomed issue", testutil.Cols{"workspace_id": wsID})
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, second)
+	dbfx.Exec(t, testutil.DeleteIssueByID, second)
 	third := dbfx.Issue(t, "Third indexed issue", testutil.Cols{"workspace_id": wsID})
 	dbfx.Exec(t, `UPDATE project SET title = 'Indexed project renamed' WHERE id = $1`, project)
 

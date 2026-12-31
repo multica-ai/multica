@@ -35,7 +35,7 @@ func TestCommentDeliveryObligationSurvivesWriterProcessExit(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 	})
 	buildCtx, stopBuild := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer stopBuild()

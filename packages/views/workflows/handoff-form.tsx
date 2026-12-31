@@ -267,7 +267,7 @@ function ScopeOption({
       aria-checked={selected}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors",
+        "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
         selected ? "bg-background shadow-surface ring-1 ring-surface-border" : "hover:bg-accent/60",
       )}
     >
@@ -543,7 +543,7 @@ function HandlerPicker({
           type="button"
           disabled={disabled}
           aria-label={placeholder}
-          className="flex h-10 w-full items-center gap-2.5 rounded-md border border-input bg-background px-2.5 text-left text-body transition-colors hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-background"
+          className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-background px-2.5 text-left text-body transition-colors hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-background"
         />
       }
       trigger={

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -342,6 +343,45 @@ func TestActivityIssueUpdated_NoChangeFlags(t *testing.T) {
 	activities := listActivitiesForIssue(t, queries, issueID)
 	if len(activities) != 0 {
 		t.Fatalf("expected 0 activities when no change flags, got %d", len(activities))
+	}
+}
+
+func TestActivityDescriptionEditsThroughSingleAndBatchUpdates(t *testing.T) {
+	queries := db.New(testPool)
+	fx := workspaceFixture(t)
+	first := fx.Issue(t, "First", testutil.Cols{"description": "Original"})
+	second := fx.Issue(t, "Second", testutil.Cols{"description": "Original"})
+	t.Cleanup(func() {
+		cleanupActivities(t, first)
+		cleanupActivities(t, second)
+	})
+
+	// Retrying the same edit should leave exactly one entry on the timeline.
+	for range 2 {
+		resp := authRequest(t, "PUT", "/api/issues/"+first, map[string]any{"description": "Revised"})
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("update: status %d", resp.StatusCode)
+		}
+	}
+	if got := activityActions(t, queries, first); len(got) != 1 || got[0] != "description_updated" {
+		t.Errorf("after retry, activities = %v, want one description edit", got)
+	}
+
+	// Both priorities change, but only the second description changes.
+	resp := authRequest(t, "POST", "/api/issues/batch-update", map[string]any{
+		"issue_ids": []string{first, second},
+		"updates":   map[string]any{"description": "Revised", "priority": "high"},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("batch update: status %d", resp.StatusCode)
+	}
+	for _, id := range []string{first, second} {
+		got := activityActions(t, queries, id)
+		if len(got) != 2 || !slices.Contains(got, "priority_changed") || !slices.Contains(got, "description_updated") {
+			t.Errorf("after batch, activities for %s = %v, want one priority change and one description edit", id, got)
+		}
 	}
 }
 
@@ -769,7 +809,7 @@ func TestActivityLeftoverDuplicatePointer(t *testing.T) {
 		return duplicateID, originalID
 	}
 	const reopenedByOldServer = `UPDATE issue SET status = 'todo' WHERE id = $1`
-	const deletedByOldServer = `DELETE FROM issue WHERE id = $1`
+	deletedByOldServer := testutil.DeleteIssueByID
 	wantActions := func(t *testing.T, issueID string, want ...string) {
 		t.Helper()
 		if got := activityActions(t, queries, issueID); strings.Join(got, ",") != strings.Join(want, ",") {

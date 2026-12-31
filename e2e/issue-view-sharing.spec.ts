@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test.use({ locale: "en-US", colorScheme: "light", viewport: { width: 1280, height: 900 } });
 
@@ -48,10 +49,7 @@ test("a member can share a project view from All views and make it private from 
     const viewUrl = `${apiBase}/api/issue-views/${view.id}`;
     expect((await page.request.get(viewUrl, { headers: headers(reader) })).status()).toBe(404);
 
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, creator.getToken());
+    await signIn(page, creator.getToken());
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/${slug}/views`);
     const row = page.getByRole("row").filter({ hasText: "Project review" });
@@ -74,10 +72,7 @@ test("a member can share a project view from All views and make it private from 
     expect(visible.status()).toBe(200);
     expect(await visible.json()).toMatchObject({ id: view.id, visibility: "workspace", scope_id: project.id });
 
-    await readerContext.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, reader.getToken());
+    await signIn(readerContext, reader.getToken());
     const readerPage = await readerContext.newPage();
     const baseUrl = new URL(page.url()).origin;
     await readerPage.goto(`${baseUrl}/${slug}/views`);
@@ -88,7 +83,6 @@ test("a member can share a project view from All views and make it private from 
     await readerPage.keyboard.press("Escape");
     await readerRow.getByText("Project review", { exact: true }).click();
     await expect(readerPage).toHaveURL(new RegExp(`/projects/${project.id}\\?view=${view.id}$`));
-    await readerPage.getByRole("tab", { name: /^Issues/ }).click();
     await expect(readerPage.getByRole("button", { name: "Project review", exact: true })).toBeVisible();
     await readerPage.screenshot({ path: testInfo.outputPath("teammate-shared-view.png") });
 

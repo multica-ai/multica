@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -35,28 +36,30 @@ const (
 	githubUserInstallationsMaxPages = 20
 )
 
-// The signed state authorizes only the workspace. A new installation binding
-// also requires GitHub to confirm the installing user's control; visibility
-// through a read-only repository collaboration is insufficient.
-func verifyGitHubInstallationOwnership(ctx context.Context, code string, installationID int64) error {
+// githubControlledInstallations returns the installations GitHub confirms the
+// authorizing user controls; visibility through a read-only repository
+// collaboration is insufficient. With an installationID it checks only that one
+// and fails when control is not proven. With 0 it returns every controlled
+// installation that is not in exclude, which may be none.
+func githubControlledInstallations(ctx context.Context, code string, installationID int64, exclude map[int64]bool) ([]githubGrantInstallation, error) {
 	clientID, clientSecret := githubAppClientID(), githubAppClientSecret()
 	if clientID == "" || clientSecret == "" {
-		return errors.New("github: user authorization credentials are not configured")
+		return nil, errors.New("github: user authorization credentials are not configured")
 	}
 	if strings.TrimSpace(code) == "" {
-		return errGitHubUserAuthorizationMissing
+		return nil, errGitHubUserAuthorizationMissing
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 15 * time.Second}
 	userToken, err := exchangeGitHubUserCode(ctx, client, clientID, clientSecret, code)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The token never leaves this function and is never stored; revoking it
 	// mirrors how installation tokens are handled elsewhere in this file.
 	defer revokeGitHubUserToken(client, clientID, clientSecret, userToken)
-	return assertUserCanManageInstallation(ctx, client, userToken, installationID)
+	return listControlledInstallations(ctx, client, userToken, installationID, exclude)
 }
 
 // githubOwnershipErrorCode maps a verification failure to the `github_error`
@@ -119,69 +122,77 @@ func exchangeGitHubUserCode(
 
 // GitHub includes collaborator installations in this list, so finding an ID
 // must be followed by account ownership or full repository administration proof.
-func assertUserCanManageInstallation(
+func listControlledInstallations(
 	ctx context.Context,
 	client *http.Client,
 	userToken string,
 	installationID int64,
-) error {
+	exclude map[int64]bool,
+) ([]githubGrantInstallation, error) {
+	var controlled []githubGrantInstallation
 	for page := 1; page <= githubUserInstallationsMaxPages; page++ {
-		endpoint := fmt.Sprintf(
-			"%s/user/installations?per_page=%d&page=%d",
-			strings.TrimRight(githubAPIBase, "/"),
-			githubUserInstallationsPageSize,
-			page,
-		)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return err
-		}
-		setGitHubAPIHeaders(req, userToken)
-		resp, err := client.Do(req)
-		if err != nil {
-			return fmt.Errorf("list user installations: %w", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
-			resp.Body.Close()
-			return fmt.Errorf("list user installations: github status %d", resp.StatusCode)
-		}
 		var body struct {
 			Installations []struct {
-				ID      int64 `json:"id"`
-				Account struct {
-					ID   int64  `json:"id"`
-					Type string `json:"type"`
-				} `json:"account"`
+				ID      int64                 `json:"id"`
+				Account githubAccountIdentity `json:"account"`
 			} `json:"installations"`
 		}
-		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, githubAPIResponseLimit)).Decode(&body)
-		resp.Body.Close()
-		if decodeErr != nil {
-			return fmt.Errorf("decode user installations: %w", decodeErr)
+		path := fmt.Sprintf("/user/installations?per_page=%d&page=%d", githubUserInstallationsPageSize, page)
+		if err := getGitHubOwnershipJSON(ctx, client, path, userToken, &body); err != nil {
+			return nil, err
 		}
 		for _, installation := range body.Installations {
-			if installation.ID == installationID {
-				switch installation.Account.Type {
-				case "User":
-					var user struct {
-						ID int64 `json:"id"`
-					}
-					if err := getGitHubOwnershipJSON(ctx, client, "/user", userToken, &user); err != nil {
-						return err
-					}
-					if user.ID > 0 && user.ID == installation.Account.ID {
-						return nil
-					}
-				case "Organization":
-					return assertUserAdministersInstallationRepositories(ctx, client, userToken, installationID)
+			if installation.ID <= 0 || exclude[installation.ID] || (installationID != 0 && installation.ID != installationID) {
+				continue
+			}
+			err := assertUserControlsInstallation(ctx, client, userToken, installation.ID, installation.Account)
+			if err != nil {
+				if installationID != 0 {
+					return nil, err
 				}
-				return errGitHubInstallationNotAuthorized
+				// One unverifiable account must not hide the others.
+				if !errors.Is(err, errGitHubInstallationNotAuthorized) {
+					slog.Warn("github: skipped an installation that could not be verified", "err", err, "installation_id", installation.ID)
+				}
+				continue
+			}
+			controlled = append(controlled, githubGrantInstallation{
+				ID: installation.ID, Login: installation.Account.Login, Type: installation.Account.Type,
+			})
+			if installationID != 0 || len(controlled) == githubInstallGrantMaxInstallations {
+				return controlled, nil
 			}
 		}
 		if len(body.Installations) < githubUserInstallationsPageSize {
 			break
 		}
+	}
+	if installationID != 0 {
+		return nil, errGitHubInstallationNotAuthorized
+	}
+	return controlled, nil
+}
+
+type githubAccountIdentity struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
+func assertUserControlsInstallation(ctx context.Context, client *http.Client, userToken string, installationID int64, account githubAccountIdentity) error {
+	switch account.Type {
+	case "User":
+		var user struct {
+			ID int64 `json:"id"`
+		}
+		if err := getGitHubOwnershipJSON(ctx, client, "/user", userToken, &user); err != nil {
+			return err
+		}
+		if user.ID > 0 && user.ID == account.ID {
+			return nil
+		}
+	case "Organization":
+		return assertUserAdministersInstallationRepositories(ctx, client, userToken, installationID)
 	}
 	return errGitHubInstallationNotAuthorized
 }

@@ -296,7 +296,7 @@ func TestQoderSquadQuickCreate(t *testing.T) {
 	runtimeID := dbfx.Runtime(t, "Qoder squad quick-create", testutil.Cols{"provider": "qoder_cloud"})
 	leaderID := dbfx.Agent(t, "Qoder squad leader", runtimeID, testutil.Cols{"runtime_config": `{"qoder_agent_id":"agent_1"}`})
 	squadID := dbfx.Squad(t, "Qoder quick-create squad", leaderID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id=$1`, leaderID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`agent_id=$1`), leaderID)
 
 	var response QuickCreateIssueResponse
 	testutil.Call(t, testHandler.QuickCreateIssue, newRequest(http.MethodPost, "/api/issues/quick-create", map[string]any{

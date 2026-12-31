@@ -25,8 +25,8 @@ type AddSquadMemberParams struct {
 	Role       string      `json:"role"`
 }
 
-// Takes FOR KEY SHARE on the squad, the lock the squad_id foreign key takes, so
-// the write stays fenced against workspace teardown once that key is gone (see
+// Takes FOR KEY SHARE on the squad, the lock the dropped squad_id foreign key
+// took, so the write is fenced against workspace teardown (see
 // LockWorkspaceSquadsForDelete). A squad deleted meanwhile writes no row
 // (pgx.ErrNoRows).
 func (q *Queries) AddSquadMember(ctx context.Context, arg AddSquadMemberParams) (SquadMember, error) {

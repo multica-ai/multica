@@ -26,7 +26,7 @@ const THEMED_CSS = [
   "packages/views/editor/styles/code.css",
 ];
 /** Fallbacks in those files that belong to the app, not to themes. */
-const INTERNAL = new Set(["content-scale", "font-scale", "code-gutter-bg", "line-digits", "font-ui", "font-cjk"]);
+const INTERNAL = new Set(["content-scale", "font-scale", "code-gutter-bg", "line-digits", "font-ui", "font-cjk", "surface-corner-shape"]);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   let entries: string[];

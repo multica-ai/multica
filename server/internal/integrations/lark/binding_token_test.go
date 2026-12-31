@@ -101,7 +101,7 @@ func TestBindingTokenMintClampsAppClockSkew(t *testing.T) {
 	service := NewBindingTokenServiceWithClock(db.New(pool), nil, func() time.Time {
 		return time.Now().Add(time.Hour)
 	})
-	token, err := service.Mint(ctx, workspaceID, installationID, OpenID("ou_clock_skew"))
+	token, err := service.Mint(ctx, workspaceID, installationID, OpenID("ou_clock_skew"), "")
 	if err != nil {
 		t.Fatalf("Mint with app clock ahead of database: %v", err)
 	}

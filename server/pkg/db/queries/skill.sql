@@ -15,6 +15,14 @@ ORDER BY name ASC;
 SELECT * FROM skill
 WHERE id = $1;
 
+-- name: ListSkillsByIDs :many
+-- Batch variant of GetSkill scoped to a workspace so squad export loads all
+-- bundled skill bodies in one round trip instead of one query per skill.
+SELECT * FROM skill
+WHERE workspace_id = $1
+  AND id = ANY(sqlc.arg('skill_ids')::uuid[])
+ORDER BY name ASC;
+
 -- name: GetSkillInWorkspace :one
 SELECT * FROM skill
 WHERE id = $1 AND workspace_id = $2;
@@ -229,6 +237,17 @@ SELECT skill_id FROM agent_skill WHERE agent_id = $1;
 
 -- name: ListAgentSkillsByWorkspace :many
 SELECT ask.agent_id, s.id, s.name, s.description, ask.enabled,
+       s.created_by, s.visibility, s.visible_to
+FROM agent_skill ask
+JOIN skill s ON s.id = ask.skill_id
+WHERE s.workspace_id = $1
+ORDER BY s.name ASC;
+
+-- name: ListAgentSkillSummariesByWorkspace :many
+-- Agent list summary rows carry only each bound skill's id/name/enabled state;
+-- the description is read from the skill itself and need not be de-TOASTed for
+-- every list request.
+SELECT ask.agent_id, s.id, s.name, ''::text AS description, ask.enabled,
        s.created_by, s.visibility, s.visible_to
 FROM agent_skill ask
 JOIN skill s ON s.id = ask.skill_id

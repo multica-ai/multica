@@ -3,12 +3,11 @@ import { useMemo } from "react";
 import { View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
-import type { IssueStatus } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
-import { StatusIcon } from "@/components/ui/status-icon";
 import { IssueRow } from "@/components/issue/issue-row";
 import { IssuesLoading } from "@/components/issue/issues-loading";
+import { StatusSectionHeader } from "@/components/issue/status-section-header";
 import { projectIssuesOptions } from "@/data/queries/projects";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { groupIssuesByStatus } from "@/lib/group-issues-by-status";
@@ -65,7 +64,7 @@ export function ProjectRelatedIssues({ projectId }: Props) {
         if (issues.length === 0) return null;
         return (
           <View key={status}>
-            <SectionHeader status={status} count={issues.length} />
+            <StatusSectionHeader status={status} count={issues.length} />
             {issues.map((issue) => (
               <IssueRow
                 key={issue.id}
@@ -76,25 +75,6 @@ export function ProjectRelatedIssues({ projectId }: Props) {
           </View>
         );
       })}
-    </View>
-  );
-}
-
-function SectionHeader({
-  status,
-  count,
-}: {
-  status: IssueStatus;
-  count: number;
-}) {
-  const catalog = useIssueStatuses();
-  return (
-    <View className="flex-row items-center gap-2 px-4 py-2 bg-background">
-      <StatusIcon status={status} category={catalog.categoryOf(status)} icon={catalog.iconOf(status)} color={catalog.colorOf(status)} size={14} />
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-        {catalog.labelOf(status)}
-      </Text>
-      <Text className="text-xs text-muted-foreground/60">{count}</Text>
     </View>
   );
 }

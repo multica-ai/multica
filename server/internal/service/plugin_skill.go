@@ -41,6 +41,7 @@ func (s *PluginService) InstallSkillResources(ctx context.Context, queries *db.Q
 		keep = append(keep, resource.Key)
 	}
 	pruned, err := queries.DeletePluginSkillsNotIn(ctx, db.DeletePluginSkillsNotInParams{
+		WorkspaceID:          installation.WorkspaceID,
 		PluginInstallationID: installation.ID,
 		KeepNames:            keep,
 	})

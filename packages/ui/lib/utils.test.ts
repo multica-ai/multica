@@ -18,4 +18,12 @@ describe("cn", () => {
   it("lets a later size replace an earlier one", () => {
     expect(cn("text-site-small", "text-site-body")).toBe("text-site-body");
   });
+
+  it("treats ring-hairline as a ring width so colour utilities coexist and later widths override it", () => {
+    expect(cn("ring-hairline ring-page-border")).toBe("ring-hairline ring-page-border");
+    expect(cn("ring-page-border ring-hairline")).toBe("ring-page-border ring-hairline");
+    expect(cn("md:ring-hairline md:ring-page-border")).toBe("md:ring-hairline md:ring-page-border");
+    expect(cn("ring-hairline", "ring-1")).toBe("ring-1");
+    expect(cn("ring-1", "ring-hairline")).toBe("ring-hairline");
+  });
 });

@@ -494,7 +494,7 @@ function PendingState({ label }: { label: string }) {
 
 function StatusRow({ icon, title, state, meta }: { icon: ReactNode; title: string; state: ReactNode; meta: string }) {
   return (
-    <div data-testid="environment-pending-row" className="flex items-start gap-2.5 rounded-md px-2 py-2">
+    <div data-testid="environment-pending-row" className="flex items-start gap-2 rounded-md px-2 py-2">
       {icon}
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 items-center gap-2">
@@ -527,7 +527,7 @@ function FailedStartRow({
   const { t } = useT("issues");
   return (
     <div data-testid="environment-failed-start" className="group/env relative rounded-md px-2 py-2" title={error || undefined}>
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-start gap-2">
         <Server className="mt-px size-3.5 shrink-0 text-destructive" />
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-2">
@@ -665,15 +665,15 @@ function EnvironmentRow({
   return (
     <div data-testid="environment-row" className="group/env relative rounded-md transition-colors hover:bg-accent/50" title={tooltip || undefined}>
       {openable ? (
-        <a href={env.url} target="_blank" rel="noreferrer noopener" className="flex items-start gap-2.5 rounded-md px-2 py-2">
+        <a href={env.url} target="_blank" rel="noreferrer noopener" className="flex items-start gap-2 rounded-md px-2 py-2">
           {body}
         </a>
       ) : focusable ? (
-        <button type="button" onClick={focus} className="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left">
+        <button type="button" onClick={focus} className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left">
           {body}
         </button>
       ) : (
-        <div className="flex items-start gap-2.5 px-2 py-2">{body}</div>
+        <div className="flex items-start gap-2 px-2 py-2">{body}</div>
       )}
       {pinned && (
         <div className="px-2 pb-2 pl-8">
