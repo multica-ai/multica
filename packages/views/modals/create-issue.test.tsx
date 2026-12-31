@@ -218,12 +218,19 @@ vi.mock("../navigation/context", () => ({
   useOptionalNavigation: () => ({ push: mockPush }),
 }));
 
+const mockWorkspaceSettings = vi.hoisted(() => ({ require_issue_project: false }));
+
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return {
     ...actual,
     issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
-    useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
+    useCurrentWorkspace: () => ({
+      id: "ws-test",
+      slug: "ws-test",
+      name: "Test Workspace",
+      settings: mockWorkspaceSettings,
+    }),
     useWorkspaceSlug: () => "ws-test",
     useWorkspacePaths: () => ({
       issueDetail: (id: string) => `/ws-test/issues/${id}`,
@@ -565,6 +572,8 @@ vi.mock("../issues/components/pickers/custom-property-picker", () => ({
   CustomPropertyValueDisplay: ({ value }: any) => <span>{String(value)}</span>,
 }));
 
+const mockProjectPickerChoice = vi.hoisted(() => ({ id: "proj-1" }));
+
 vi.mock("../projects/components/project-picker", () => ({
   ProjectPicker: ({ projectId, onUpdate, recordPicks }: any) => (
     <button
@@ -572,7 +581,7 @@ vi.mock("../projects/components/project-picker", () => ({
       data-testid="project-picker"
       data-record-picks={recordPicks}
       data-project-id={projectId ?? "none"}
-      onClick={() => onUpdate({ project_id: "proj-1" })}
+      onClick={() => onUpdate({ project_id: mockProjectPickerChoice.id })}
     >
       Project {projectId ?? "none"}
     </button>
@@ -718,6 +727,8 @@ describe("CreateIssueModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListProjects.mockReset();
+    mockWorkspaceSettings.require_issue_project = false;
+    mockProjectPickerChoice.id = "proj-1";
     mockParentIssue.value = null;
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.issueCreateFields = DEFAULT_ISSUE_CREATE_FIELDS;
@@ -1219,6 +1230,30 @@ describe("CreateIssueModal", () => {
       issueId: "issue-123",
       labelId: "bbbbbbbb-1111-2222-3333-444444444444",
     });
+  });
+
+  it("requires a project for a unified issue draft before button or shortcut submission", async () => {
+    const user = userEvent.setup();
+    mockWorkspaceSettings.require_issue_project = true;
+    mockProjectPickerChoice.id = "required-project";
+    mockCreateSettingsStore.issueCreateFields = DEFAULT_ISSUE_CREATE_FIELDS.filter((field) => field !== "project");
+    mockListProjects.mockResolvedValue({ projects: [{ id: mockProjectPickerChoice.id }] });
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+    const title = screen.getByPlaceholderText("Issue title");
+    await user.type(title, "Project required");
+    const create = screen.getByRole("button", { name: "Create issue" });
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    await user.click(create);
+    await user.click(title);
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(mockCreateIssue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("project-picker"));
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({ project_id: "required-project" })),
+    );
   });
 
   it("records the submitted project only once creation succeeds", async () => {

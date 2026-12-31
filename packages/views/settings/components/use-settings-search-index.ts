@@ -465,6 +465,12 @@ export function useSettingsSearchIndex(
         anchor: "issue-prefix",
         title: tr(($) => $.workspace.issue_prefix_label),
       },
+      {
+        tab: "workspace",
+        anchor: "require-issue-project",
+        title: tr(($) => $.workspace.require_issue_project_label),
+        description: tr(($) => $.workspace.require_issue_project_hint),
+      },
       ...(showPrivateProjects
         ? [
             {
