@@ -24,11 +24,10 @@ import (
 )
 
 var (
-	ErrChatWakeupInput           = errors.New("invalid chat wakeup")
-	ErrChatWakeupNotFound        = errors.New("chat wakeup not found")
-	ErrChatWakeupLimit           = errors.New("chat wakeup limit reached")
-	ErrChatWakeupEnded           = errors.New("chat wakeup has ended")
-	ErrChatWakeupFeatureDisabled = errors.New("project workbench is not enabled for this workspace")
+	ErrChatWakeupInput    = errors.New("invalid chat wakeup")
+	ErrChatWakeupNotFound = errors.New("chat wakeup not found")
+	ErrChatWakeupLimit    = errors.New("chat wakeup limit reached")
+	ErrChatWakeupEnded    = errors.New("chat wakeup has ended")
 )
 
 // Limits agreed for chat wakeups (MUL-9439). Every wakeup ends: waits and
@@ -845,14 +844,6 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		return nil, errChatWakeupForbidden
 	}
 	if err := s.checkProjectMainBinding(ctx, qtx, session, w.AgentID); err != nil {
-		if errors.Is(err, ErrChatWakeupFeatureDisabled) {
-			return nil, qtx.SetChatWakeupEvaluation(ctx, db.SetChatWakeupEvaluationParams{
-				ID:             w.ID,
-				ConditionState: w.ConditionState,
-				NextEvalAt:     pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
-				LastError:      w.LastError,
-			})
-		}
 		return nil, err
 	}
 	agent, err := qtx.GetAgent(ctx, w.AgentID)
@@ -978,16 +969,6 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	}
 	if !session.IsProjectMain {
 		return nil
-	}
-	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: util.UUIDToString(session.WorkspaceID),
-	})
-	var ff *featureflag.Service
-	if s.Tasks != nil {
-		ff = s.Tasks.FeatureFlags
-	}
-	if !featureflags.ProjectWorkbenchEnabled(wsCtx, ff) {
-		return ErrChatWakeupFeatureDisabled
 	}
 	if !session.ProjectID.Valid {
 		return ErrChatSessionArchived
@@ -1134,7 +1115,7 @@ func (s *ChatWakeupService) ReauthorizeForAgentSwap(
 				}
 			}
 			if endReason == "" {
-				allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, newAgent.ID, w.RequesterID)
+				allowed, err := memberMayInvokeAgent(ctx, qtx, newAgent, w.RequesterID, newAgent.WorkspaceID)
 				if err != nil {
 					return err
 				}
@@ -1211,13 +1192,12 @@ var ErrProjectChannelInactive = errors.New("project channel is inactive")
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
 
-// CheckClaim re-applies session/project/Lead ownership, workspace rollout
-// gating, invocation authorization, and private-project scope checks when a
-// daemon claims a chat task. For project main chats, every turn type (human
-// follow-ups, kickoffs, check-ins, wakeups, and chat_turn autopilots) must
-// match the active project, main chat session, current Lead Agent, and
-// workspace rollout flag before launch. Ordinary non-project Agent Chats keep
-// their standard wakeup and session checks unaffected by the workbench flag.
+// CheckClaim re-applies session/project/Lead ownership, invocation
+// authorization, and private-project scope checks when a daemon claims a chat
+// task. For project main chats, every turn type (human follow-ups, kickoffs,
+// check-ins, wakeups, and chat_turn autopilots) must match the active project,
+// main chat session, and current Lead Agent before launch. Ordinary
+// non-project Agent Chats keep their standard wakeup and session checks.
 func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQueue) error {
 	if !task.ChatSessionID.Valid {
 		return nil
@@ -1237,7 +1217,7 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 		return ErrChatWakeupClaimForbidden
 	}
 	if err := s.checkProjectMainBinding(ctx, q, session, task.AgentID); err != nil {
-		if errors.Is(err, ErrChatWakeupFeatureDisabled) || errors.Is(err, ErrChatSessionArchived) || errors.Is(err, errChatWakeupForbidden) {
+		if errors.Is(err, ErrChatSessionArchived) || errors.Is(err, errChatWakeupForbidden) {
 			return ErrChatWakeupClaimForbidden
 		}
 		return err
@@ -1260,8 +1240,7 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 		}
 		if err := s.authorizeTurn(ctx, w); err != nil {
 			if errors.Is(err, errChatWakeupForbidden) || errors.Is(err, errChatWakeupAccessLost) ||
-				errors.Is(err, ErrChatSessionArchived) || errors.Is(err, errChatSessionGone) ||
-				errors.Is(err, ErrChatWakeupFeatureDisabled) {
+				errors.Is(err, ErrChatSessionArchived) || errors.Is(err, errChatSessionGone) {
 				return ErrChatWakeupClaimForbidden
 			}
 			return err
@@ -1366,8 +1345,6 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 	}
 	if err := s.authorizeTurn(ctx, w); err != nil {
 		switch {
-		case errors.Is(err, ErrChatWakeupFeatureDisabled):
-			return db.ChatWakeup{}, ErrChatWakeupFeatureDisabled
 		case errors.Is(err, errChatWakeupForbidden):
 			return refuse("permission_revoked", err)
 		case errors.Is(err, errChatWakeupAccessLost):
@@ -1542,19 +1519,19 @@ func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UU
 			}
 			return err
 		}
-		allowed, err := s.Tasks.MemberMayInvokeAgent(ctx, w.AgentID, w.RequesterID)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return errChatWakeupForbidden
-		}
 		agent, err := qtx.GetAgent(ctx, w.AgentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errChatWakeupForbidden
 		}
 		if err != nil {
 			return err
+		}
+		allowed, err := memberMayInvokeAgent(ctx, qtx, agent, w.RequesterID, agent.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errChatWakeupForbidden
 		}
 		if session.ProjectID.Valid {
 			principals := []pgtype.UUID{w.RequesterID, agent.OwnerID}
@@ -1716,13 +1693,9 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 			hasSession = true
 		}
 	}
-	v1Enabled := featureflags.MulticaV1Enabled(wsCtx, ff)
-	projectEnabled := featureflags.ProjectWorkbenchEnabled(wsCtx, ff)
 	isProjectMain := hasSession && session.IsProjectMain
-	silentFeatureEnabled := v1Enabled
-	if isProjectMain {
-		silentFeatureEnabled = projectEnabled
-	}
+	// Always on for a project's main chat; ordinary chats follow the 1.0 rollout.
+	silentFeatureEnabled := isProjectMain || featureflags.MulticaV1Enabled(wsCtx, ff)
 	wsSettings := WorkspaceAutomationSettings{SilentOnSelfHandled: true}
 	if silentFeatureEnabled && s.Tasks != nil && s.Tasks.Queries != nil {
 		if ws, err := s.Tasks.Queries.GetWorkspace(ctx, w.WorkspaceID); err == nil {

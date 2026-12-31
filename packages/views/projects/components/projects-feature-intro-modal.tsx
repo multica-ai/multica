@@ -5,17 +5,19 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
 } from "react";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useModalStore } from "@multica/core/modals";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
-  isStandaloneNewProjectWorkspace,
+  isProjectsFeatureIntroWorkspace,
   useProjectsFeatureIntroSeen,
 } from "@multica/core/projects/feature-intro-store";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
+import type { MemberRole } from "@multica/core/types";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -26,6 +28,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import {
+  ArrowRight,
   ArrowUp,
   Circle,
   CircleCheck,
@@ -38,12 +41,51 @@ import {
   type IconComponent,
 } from "@multica/ui/icons";
 import { createQuietTypingTracker } from "../../common/quiet-moment";
+import { useDialogReturnFocus } from "../../common/use-dialog-return-focus";
 import { useT } from "../../i18n";
+import { useOptionalNavigation } from "../../navigation/context";
 
 export const PROJECTS_FEATURE_INTRO_DIALOG_ID = "projects-feature-intro";
 /** Short settle after initial paint so sibling gates (e.g. SourceBackfillModal) register first. */
 export const PROJECTS_FEATURE_INTRO_DELAY_MS = 150;
 export const PROJECTS_FEATURE_INTRO_RETRY_MS = 500;
+/**
+ * Safety fallback if Base UI's `onOpenChangeComplete(false)` never fires after
+ * the 100ms exit transition (e.g., degraded animation environments).
+ */
+export const PROJECTS_FEATURE_INTRO_HANDOFF_FALLBACK_MS = 220;
+
+export type ProjectsFeatureIntroPrimaryAction = "explore" | "create" | null;
+
+function normalizeRoutePath(value: string): string {
+  const withoutQueryOrHash = value.split(/[?#]/, 1)[0] ?? "";
+  let decoded = withoutQueryOrHash;
+  try {
+    decoded = decodeURIComponent(withoutQueryOrHash);
+  } catch {
+    // Keep raw path when malformed percent-encoding appears.
+  }
+  const trimmed = decoded.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+/**
+ * Matches only the workspace's Projects list route (ignoring query parameters,
+ * hash fragments, and trailing slashes) — never project detail pages or
+ * another workspace's Projects list.
+ */
+export function isProjectsListPath(
+  pathname: string | null | undefined,
+  projectsPath: string,
+): boolean {
+  if (!pathname || !projectsPath) return false;
+  return normalizeRoutePath(pathname) === normalizeRoutePath(projectsPath);
+}
+
+/** Mirrors existing project creation access: owners, admins, and members. */
+export function canCreateProjectRole(role: MemberRole | null): boolean {
+  return role === "owner" || role === "admin" || role === "member";
+}
 
 const PREVIEW_AGENT_NAME = "Nova";
 const PREVIEW_DONE_COUNT = 1;
@@ -74,12 +116,12 @@ interface ProjectsFeatureIntroModalProps {
 }
 
 /**
- * One-time feature introduction modal for standalone `new_project` workspaces.
+ * One-time feature introduction modal for the new Projects.
  *
  * Shows once per member (per browser/Desktop profile) when entering a
- * workspace with `new_project=true` and `multica_v1=false`. Never opens for
- * guests, when `new_project` is off, or when `multica_v1` is on (which keeps
- * the existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
+ * workspace on the classic layout. Never opens for guests, when the server
+ * predates the new Projects, or when `multica_v1` is on (which keeps the
+ * existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
  * `useModalStore` so two dialogs never stack.
  */
 export function ProjectsFeatureIntroModal({
@@ -87,9 +129,11 @@ export function ProjectsFeatureIntroModal({
 }: ProjectsFeatureIntroModalProps = {}) {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const standaloneNewProject = isStandaloneNewProjectWorkspace(workspace);
+  const wsSlug = workspace?.slug ?? "";
+  const introWorkspace = isProjectsFeatureIntroWorkspace(workspace);
   const { role, isLoading: memberLoading } = useCurrentMember(wsId);
   const { userId, seen, markSeen } = useProjectsFeatureIntroSeen();
+  const navigation = useOptionalNavigation();
 
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
   const otherSessionDialogOpen = useSessionPromptStore((s) =>
@@ -99,7 +143,7 @@ export function ProjectsFeatureIntroModal({
 
   const eligible =
     !suppressed &&
-    standaloneNewProject &&
+    introWorkspace &&
     Boolean(wsId) &&
     Boolean(userId) &&
     !memberLoading &&
@@ -109,14 +153,99 @@ export function ProjectsFeatureIntroModal({
 
   const blocked = surveyPending || otherSessionDialogOpen || modalOpen;
 
-  // Bind open state to the exact user it opened for so switching accounts
-  // immediately closes and re-evaluates without bleeding across sessions.
-  const [openForUserId, setOpenForUserId] = useState<string | null>(null);
-  const open = eligible && openForUserId === userId;
+  const projectsPath = wsSlug ? paths.workspace(wsSlug).projects() : "";
+  const onProjectsListPage = isProjectsListPath(
+    navigation?.pathname,
+    projectsPath,
+  );
+  const canCreateProject = canCreateProjectRole(role);
+  const livePrimaryAction: ProjectsFeatureIntroPrimaryAction = onProjectsListPage
+    ? canCreateProject
+      ? "create"
+      : null
+    : projectsPath && navigation
+      ? "explore"
+      : null;
+
+  // Bind open state to the exact workspace + user it opened for so switching
+  // accounts or workspaces immediately closes and re-evaluates cleanly.
+  const sessionKey = wsId && userId ? `${wsId}:${userId}` : null;
+  const [openForSessionKey, setOpenForSessionKey] = useState<string | null>(
+    null,
+  );
+  const open =
+    eligible && sessionKey !== null && openForSessionKey === sessionKey;
+
+  // Freeze the displayed action while the dialog runs its 100ms exit transition
+  // so navigating to `/projects` never swaps the CTA label mid-fade.
+  const lastOpenPrimaryActionRef =
+    useRef<ProjectsFeatureIntroPrimaryAction>(livePrimaryAction);
+  if (open) {
+    lastOpenPrimaryActionRef.current = livePrimaryAction;
+  }
+  const displayedPrimaryAction = open
+    ? livePrimaryAction
+    : lastOpenPrimaryActionRef.current;
+
+  const suppressReturnFocusRef = useRef(false);
+  const prevOpenRef = useRef(false);
+  if (open && !prevOpenRef.current) {
+    suppressReturnFocusRef.current = false;
+  }
+  prevOpenRef.current = open;
+
+  const pendingCreateWorkspaceIdRef = useRef<string | null>(null);
+  const handoffFallbackTimerRef = useRef<number | undefined>(undefined);
+  const [handoffPending, setHandoffPending] = useState(false);
+
+  const latestRef = useRef({ wsId, canCreateProject });
+  latestRef.current = { wsId, canCreateProject };
+
+  const clearPendingCreateHandoff = useCallback(() => {
+    if (handoffFallbackTimerRef.current !== undefined) {
+      window.clearTimeout(handoffFallbackTimerRef.current);
+      handoffFallbackTimerRef.current = undefined;
+    }
+    pendingCreateWorkspaceIdRef.current = null;
+    setHandoffPending(false);
+  }, []);
+
+  const flushPendingCreateHandoff = useCallback(() => {
+    const targetWsId = pendingCreateWorkspaceIdRef.current;
+    if (!targetWsId) return;
+    clearPendingCreateHandoff();
+    const latest = latestRef.current;
+    if (
+      latest.wsId !== targetWsId ||
+      !latest.canCreateProject ||
+      useModalStore.getState().modal !== null
+    ) {
+      return;
+    }
+    useModalStore.getState().open("create-project");
+  }, [clearPendingCreateHandoff]);
 
   useEffect(() => {
-    if (!eligible) {
-      setOpenForUserId(null);
+    if (
+      pendingCreateWorkspaceIdRef.current !== null &&
+      pendingCreateWorkspaceIdRef.current !== wsId
+    ) {
+      clearPendingCreateHandoff();
+    }
+  }, [wsId, clearPendingCreateHandoff]);
+
+  useEffect(() => clearPendingCreateHandoff, [clearPendingCreateHandoff]);
+
+  const finalFocus = useDialogReturnFocus(open, {
+    suppress: () =>
+      suppressReturnFocusRef.current ||
+      pendingCreateWorkspaceIdRef.current !== null ||
+      useModalStore.getState().modal !== null,
+  });
+
+  useEffect(() => {
+    if (!eligible || !sessionKey) {
+      setOpenForSessionKey(null);
       return;
     }
     if (open) return;
@@ -145,7 +274,7 @@ export function ProjectsFeatureIntroModal({
         timer = window.setTimeout(consider, waitMs);
         return;
       }
-      setOpenForUserId(userId);
+      setOpenForSessionKey(sessionKey);
     };
 
     const delay = prefersReducedMotion() ? 0 : PROJECTS_FEATURE_INTRO_DELAY_MS;
@@ -156,13 +285,13 @@ export function ProjectsFeatureIntroModal({
       window.clearTimeout(timer);
       typing.dispose();
     };
-  }, [eligible, blocked, open, userId]);
+  }, [eligible, blocked, open, sessionKey]);
 
   useEffect(() => {
     useSessionPromptStore
       .getState()
-      .setDialogOpen(PROJECTS_FEATURE_INTRO_DIALOG_ID, open);
-  }, [open]);
+      .setDialogOpen(PROJECTS_FEATURE_INTRO_DIALOG_ID, open || handoffPending);
+  }, [open, handoffPending]);
 
   useEffect(
     () => () => {
@@ -174,13 +303,76 @@ export function ProjectsFeatureIntroModal({
   );
 
   const handleDismiss = useCallback(() => {
+    clearPendingCreateHandoff();
     markSeen();
-    setOpenForUserId(null);
-  }, [markSeen]);
+    setOpenForSessionKey(null);
+  }, [clearPendingCreateHandoff, markSeen]);
+
+  const handlePrimaryAction = useCallback(() => {
+    if (!open) return;
+    if (livePrimaryAction === "create") {
+      if (
+        pendingCreateWorkspaceIdRef.current !== null ||
+        !wsId ||
+        !canCreateProject
+      ) {
+        return;
+      }
+      suppressReturnFocusRef.current = true;
+      markSeen();
+      pendingCreateWorkspaceIdRef.current = wsId;
+      setHandoffPending(true);
+      setOpenForSessionKey(null);
+      handoffFallbackTimerRef.current = window.setTimeout(
+        flushPendingCreateHandoff,
+        PROJECTS_FEATURE_INTRO_HANDOFF_FALLBACK_MS,
+      );
+      return;
+    }
+    if (livePrimaryAction === "explore") {
+      suppressReturnFocusRef.current = true;
+      markSeen();
+      setOpenForSessionKey(null);
+      if (projectsPath && navigation) {
+        navigation.push(projectsPath);
+      }
+      return;
+    }
+    handleDismiss();
+  }, [
+    canCreateProject,
+    flushPendingCreateHandoff,
+    handleDismiss,
+    livePrimaryAction,
+    markSeen,
+    navigation,
+    open,
+    projectsPath,
+    wsId,
+  ]);
+
+  const handleOpenChangeComplete = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        flushPendingCreateHandoff();
+      }
+    },
+    [flushPendingCreateHandoff],
+  );
 
   // Keep Dialog mounted across open/close transitions so Base UI runs its
   // enter and exit animations instead of cutting in/out in a single frame.
-  return <ProjectsFeatureIntroDialog open={open} onDismiss={handleDismiss} />;
+  return (
+    <ProjectsFeatureIntroDialog
+      open={open}
+      primaryAction={displayedPrimaryAction}
+      onPrimaryAction={handlePrimaryAction}
+      onDismiss={handleDismiss}
+      onOpenChangeComplete={handleOpenChangeComplete}
+      finalFocus={finalFocus}
+      holdBackdrop={handoffPending}
+    />
+  );
 }
 
 interface HighlightItem {
@@ -192,10 +384,24 @@ interface HighlightItem {
 
 export function ProjectsFeatureIntroDialog({
   open,
+  primaryAction = "explore",
+  onPrimaryAction,
   onDismiss,
+  onOpenChangeComplete,
+  finalFocus,
+  holdBackdrop = false,
 }: {
   open: boolean;
+  primaryAction?: ProjectsFeatureIntroPrimaryAction;
+  onPrimaryAction?: () => void;
   onDismiss: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+  finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"];
+  /**
+   * Keep the backdrop opaque while the card exits. The next dialog mounts with
+   * its backdrop already opaque, so fading this one would flash the page.
+   */
+  holdBackdrop?: boolean;
 }) {
   const { t } = useT("projects");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -251,12 +457,17 @@ export function ProjectsFeatureIntroDialog({
       onOpenChange={(next) => {
         if (!next) onDismiss();
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
         ref={dialogRef}
         initialFocus={dialogRef}
+        finalFocus={finalFocus}
         data-slot={PROJECTS_FEATURE_INTRO_DIALOG_ID}
         showCloseButton={false}
+        overlayClassName={
+          holdBackdrop ? "data-ending-style:opacity-100" : undefined
+        }
         className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[540px]"
       >
         {/* Pinned header: brand icon + title + update tag + close button */}
@@ -290,7 +501,7 @@ export function ProjectsFeatureIntroDialog({
           {t(($) => $.feature_intro.sr_description)}
         </DialogDescription>
 
-        {/* Scrollable body so header and confirm CTA stay reachable on short viewports */}
+        {/* Scrollable body so header and footer CTAs stay reachable on short viewports */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5">
           {/* Pure-blue flat preview canvas (01 Flat) */}
           <div
@@ -406,17 +617,47 @@ export function ProjectsFeatureIntroDialog({
           </ul>
         </div>
 
-        {/* Pinned full-width confirmation CTA */}
-        <div className="shrink-0 px-5 pt-4 pb-5">
-          <Button
-            variant="brand"
-            size="lg"
-            className="h-10 w-full text-body font-medium"
-            onClick={onDismiss}
-          >
-            {t(($) => $.feature_intro.confirm)}
-          </Button>
-        </div>
+        {/* Pinned footer: primary action + centered secondary dismiss */}
+        {primaryAction ? (
+          <div className="flex shrink-0 flex-col items-center gap-1.5 px-5 pt-4 pb-4">
+            <Button
+              variant="brand"
+              size="lg"
+              className="h-10 w-full text-body font-medium"
+              onClick={onPrimaryAction}
+            >
+              <span className="truncate">
+                {primaryAction === "create"
+                  ? t(($) => $.feature_intro.create_cta)
+                  : t(($) => $.feature_intro.explore_cta)}
+              </span>
+              <ArrowRight
+                aria-hidden="true"
+                data-icon="inline-end"
+                className="size-4 shrink-0"
+              />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 px-3 text-label font-normal text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent"
+              onClick={onDismiss}
+            >
+              {t(($) => $.feature_intro.later)}
+            </Button>
+          </div>
+        ) : (
+          <div className="shrink-0 px-5 pt-4 pb-5">
+            <Button
+              variant="brand"
+              size="lg"
+              className="h-10 w-full text-body font-medium"
+              onClick={onDismiss}
+            >
+              {t(($) => $.feature_intro.confirm)}
+            </Button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

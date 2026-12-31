@@ -256,6 +256,25 @@ func TestRecoverReserveKeepsPendingInvitationReservation(t *testing.T) {
 	}
 }
 
+func TestRecoverReserveReleasesRevokedInvitationReservation(t *testing.T) {
+	intent := workerTestIntent(ActionReserveInvitation)
+	queries := &workerTestQueries{
+		intent: intent,
+		invitation: db.WorkspaceInvitation{
+			ID: intent.InvitationID, Status: "revoked",
+		},
+	}
+	worker := newWorker(queries, &workerTestExecutor{decision: recoveredDecision("reserved")}, WorkerConfig{})
+
+	if err := worker.recoverReserve(context.Background(), intent, uuidFromPG(intent.WorkspaceID), uuidFromPG(intent.OperationToken)); err != nil {
+		t.Fatal(err)
+	}
+	transitions, deletes, expires, _, _ := queries.counts()
+	if transitions != 1 || deletes != 0 || expires != 0 {
+		t.Fatalf("transitions=%d deletes=%d expires=%d, want 1/0/0", transitions, deletes, expires)
+	}
+}
+
 func TestRecoveryCleansUnknownOrUnmanagedOperations(t *testing.T) {
 	tests := []struct {
 		name     string

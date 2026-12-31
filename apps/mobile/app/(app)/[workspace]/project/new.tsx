@@ -156,8 +156,10 @@ export default function NewProject() {
 
   const headerLeft = useCallback(() => {
     return (
-      <Pressable onPress={onCancel} className="px-1 py-1">
-        <Text className="text-base text-brand">{t("common:actions.cancel")}</Text>
+      <Pressable onPress={onCancel} className="px-1 py-1 shrink-0">
+        <Text className="text-base text-brand" numberOfLines={1}>
+          {t("common:actions.cancel")}
+        </Text>
       </Pressable>
     );
   }, [onCancel, t]);
@@ -167,9 +169,9 @@ export default function NewProject() {
       <Pressable
         onPress={onCreate}
         disabled={!canCreate}
-        className={canCreate ? "px-1 py-1" : "px-1 py-1 opacity-40"}
+        className={canCreate ? "px-1 py-1 shrink-0" : "px-1 py-1 shrink-0 opacity-40"}
       >
-        <Text className="text-base text-brand font-semibold">
+        <Text className="text-base text-brand font-semibold" numberOfLines={1}>
           {create.isPending ? t("actions.creating") : t("common:actions.create")}
         </Text>
       </Pressable>
@@ -222,27 +224,33 @@ export default function NewProject() {
           </Field>
 
           <View className="flex-row gap-2">
-            <View className="flex-1">
+            <View className="flex-1 min-w-0">
               <Field label={t("properties.status")}>
                 <Pressable
                   onPress={() => openPicker("status")}
                   className="flex-row items-center gap-2 bg-secondary/50 rounded-md px-3 py-2.5"
                 >
                   <ProjectStatusIcon status={status} size={16} />
-                  <Text className="text-sm text-foreground flex-1">
+                  <Text
+                    className="text-sm text-foreground flex-1"
+                    numberOfLines={1}
+                  >
                     {projectStatusLabel(status)}
                   </Text>
                 </Pressable>
               </Field>
             </View>
-            <View className="flex-1">
+            <View className="flex-1 min-w-0">
               <Field label={t("properties.priority")}>
                 <Pressable
                   onPress={() => openPicker("priority")}
                   className="flex-row items-center gap-2 bg-secondary/50 rounded-md px-3 py-2.5"
                 >
                   <ProjectPriorityIcon priority={priority} size={16} />
-                  <Text className="text-sm text-foreground flex-1">
+                  <Text
+                    className="text-sm text-foreground flex-1"
+                    numberOfLines={1}
+                  >
                     {projectPriorityLabel(priority)}
                   </Text>
                 </Pressable>

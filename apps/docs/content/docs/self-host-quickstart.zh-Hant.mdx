@@ -68,6 +68,8 @@ make selfhost
 <Callout type="info">
 `make selfhost` 拉取已釋出的映象，不會編譯當前 checkout 中的程式碼。需要測試本地原始碼時，使用 `make selfhost-build`。
 
+如果你的網路存取預設的 Go、npm 或 Alpine 套件來源很慢或被阻擋，可以設定 `MULTICA_BUILD_GOPROXY`、`MULTICA_BUILD_NPM_REGISTRY` 或 `MULTICA_BUILD_ALPINE_MIRROR`。首次建置時用環境變數傳入，例如 `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`。不要新建只含這些設定的 `.env`：`make` 會因此跳過必要金鑰的產生，導致啟動失敗。`.env` 已經初始化好之後，才可以把它們寫進去。預設值和這些設定不涵蓋的部分見 [SELF_HOSTING.md](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md)。
+
 已釋出的映象跟隨最新的 **release tag**，而直接 `git clone` 檢出的是 `main`，通常領先於發版。如果你要在這個 checkout 上構建任何東西（CLI，或透過 `make selfhost-build` 構建映象），先切換到與映象對應的 release tag，讓構建產物和執行中的容器保持同一版本：
 
 ```bash

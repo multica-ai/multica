@@ -510,7 +510,7 @@ export function MessageComposer({
         accessibilityLabel={pillText}
         accessibilityValue={draftPreview ? { text: draftPreview } : undefined}
         accessibilityState={{ disabled }}
-        className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
+        className="flex-row items-center gap-2 min-h-11 py-2 px-4 rounded-full bg-secondary active:opacity-80"
       >
         <Ionicons
           name={pillIcon}

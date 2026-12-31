@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -1426,6 +1427,20 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 		LegacyDaemonID: strToText(legacyID),
 	}); err != nil {
 		return fmt.Errorf("record legacy daemon_id: %w", err)
+	}
+	// The machine keeps its two-step verification under the new daemon id.
+	oldMachine, err := qtx.GetMachineForRuntime(ctx, oldRuntimeID)
+	if err != nil {
+		return fmt.Errorf("load legacy machine: %w", err)
+	}
+	newMachine, err := qtx.GetMachineForRuntime(ctx, newRuntimeID)
+	if err != nil {
+		return fmt.Errorf("load merged machine: %w", err)
+	}
+	if err := qtx.CopyMachinePolicy(ctx, db.CopyMachinePolicyParams{
+		OwnerID: callerOwnerID, OldTargetID: oldMachine.TargetID, NewTargetID: newMachine.TargetID,
+	}); err != nil {
+		return fmt.Errorf("copy machine policy: %w", err)
 	}
 	if err := service.DeleteAgentRuntime(ctx, qtx, oldRuntimeID); err != nil {
 		return fmt.Errorf("delete old runtime: %w", err)
@@ -3016,6 +3031,7 @@ func (h *Handler) finalizeClaimDelivery(
 	daemonTokens ...db.CreateDaemonTokenParams,
 ) (receipt []pgtype.UUID, deliveryFailure *claimBuildFailure, err error) {
 	var agentOwnerID pgtype.UUID
+	var releaseMarker string
 	authorize := func(qtx *db.Queries, tokenParams *db.CreateTaskTokenParams) error {
 		// Any concurrent UpsertAgentRuntime/visibility flip that would change
 		// owner_id or visibility blocks until this transaction commits, so the
@@ -3063,6 +3079,10 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
 		}
+		var verr error
+		if releaseMarker, verr = h.TaskService.RunVerificationError(ctx, qtx, *task); verr != nil {
+			return verr
+		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
@@ -3103,6 +3123,15 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, "", authzErr.Reason, authzErr.Detail), nil
 	case "error_project_access_revoked":
 		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, taskfailure.ReasonProjectAccessRevoked, authzErr.Reason, authzErr.Detail), nil
+	case service.ClaimDeliveryVerificationRequired:
+		return nil, h.holdClaimedTaskForVerification(ctx, task, releaseMarker), nil
+	case service.ClaimDeliveryVerificationUnattributed:
+		return nil, h.failClaimedTaskBeforeLaunch(
+			ctx, task,
+			"This machine asks for two-step verification before a run starts, and no person is behind this run who could verify.",
+			taskfailure.ReasonVerificationUnattributed,
+			authzErr.Reason, http.StatusForbidden, authzErr.Detail,
+		), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -3436,6 +3465,25 @@ func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.Ag
 		}
 	}
 	return &claimBuildFailure{outcome: outcome, status: http.StatusForbidden, message: claimMessage, settled: true}
+}
+
+// holdClaimedTaskForVerification parks a claimed run until the person it acts
+// for verifies. When a release arrived meanwhile, or the hold cannot be
+// written, the claim is requeued and the next one runs the gate again.
+func (h *Handler) holdClaimedTaskForVerification(ctx context.Context, task *db.AgentTaskQueue, releaseMarker string) *claimBuildFailure {
+	outcome := service.ClaimDeliveryVerificationRequired
+	held, err := h.TaskService.HoldClaimedRun(ctx, *task, releaseMarker)
+	if held {
+		return &claimBuildFailure{outcome: outcome, status: http.StatusForbidden, message: "the run waits for two-step verification", settled: true}
+	}
+	if err != nil {
+		slog.Error("task claim: hold for verification failed; requeueing claim", "task_id", uuidToString(task.ID), "error", err)
+	}
+	if _, requeueErr := h.TaskService.RequeueTaskAfterClaimFailure(ctx, *task); requeueErr != nil {
+		slog.Warn("task claim: requeue after failed hold failed; stale reclaim will recover it",
+			"task_id", uuidToString(task.ID), "error", requeueErr)
+	}
+	return &claimBuildFailure{outcome: outcome + "_requeued", status: http.StatusInternalServerError, message: "failed to hold a run that waits for verification"}
 }
 
 func chatSessionResumeFallbackNeeded(priorSessionID, priorWorkDir string) bool {
@@ -3815,6 +3863,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	var runtimeConfig json.RawMessage
 	if rc := bytes.TrimSpace(agent.RuntimeConfig); len(rc) > 0 && !bytes.Equal(rc, []byte("{}")) && !bytes.Equal(rc, []byte("null")) {
 		runtimeConfig = json.RawMessage(agent.RuntimeConfig)
+	}
+	if runtimeConfig != nil && !featureflags.MinimalRuntimeBriefEnabled(r.Context(), h.FeatureFlags) {
+		runtimeConfig = withoutRuntimeBrief(runtimeConfig)
 	}
 	agentInstructions := agent.Instructions
 	if isQuickCreateClaim {
@@ -4777,11 +4828,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		// Project main chat continuity (MUL-11612, MUL-11913):
-		//  - Fresh provider session (idle rollover, manual compact, overflow
-		//    recovery, Lead swap, or isolated check-in): prepend rolling
-		//    summary + recent verbatim messages so the turn starts clean with
-		//    zero amnesia.
+		// Project main chat continuity (MUL-11612, MUL-11913, MUL-12506):
+		//  - Fresh provider session (overflow / resume-unsafe recovery, manual
+		//    compact, Lead swap, or isolated check-in): prepend persisted
+		//    fallback summary (when present) + thick recent verbatim messages
+		//    without blocking the claim path on any assist LLM call.
 		//  - Warm resumed main session: prepend any visible briefs posted by
 		//    isolated Project check-ins since the Lead's last main turn.
 		var handoff string
@@ -8280,12 +8331,20 @@ func (h *Handler) GetTaskGCCheck(w http.ResponseWriter, r *http.Request) {
 const (
 	maxWorkspaceGCBatchSize      = 500 // per ID list
 	maxWorkspaceGCBatchBodyBytes = 3 * maxIssueGCBatchBodyBytes
+
+	// Merged pull requests reported to daemon GC. An active chat keeps its
+	// checkout for as long as it takes to prove the work was pushed, so the
+	// window also has to cover a daemon that was offline for a while.
+	mergedPRHeadsWindow = 90 * 24 * time.Hour
+	maxMergedPRHeads    = 5000
 )
 
 type batchWorkspaceGCCheckRequest struct {
 	ChatSessionIDs  []string `json:"chat_session_ids"`
 	AutopilotRunIDs []string `json:"autopilot_run_ids"`
 	TaskIDs         []string `json:"task_ids"`
+	// IncludeMergedPRHeads adds merged_pr_heads to the response.
+	IncludeMergedPRHeads bool `json:"include_merged_pr_heads"`
 }
 
 // batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
@@ -8306,6 +8365,11 @@ type batchGCCheckItem struct {
 // workspace, or not visible to the caller is reported as found=false, so the
 // endpoint is not an enumeration oracle. Each ID list is capped because
 // installed daemons call this on a timer.
+//
+// On request it also returns merged_pr_heads: the last commit of each pull
+// request recently merged in the workspace that the caller may see and rely on. The daemon matches them against
+// its own checkouts, whatever kind of run made them, to tell pushed and merged
+// work from work that exists only on that machine.
 func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "workspaceId")
 	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
@@ -8387,11 +8451,33 @@ func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"chat_sessions":  gcBatchItems(req.ChatSessionIDs, sessionIDs, sessions),
 		"autopilot_runs": gcBatchItems(req.AutopilotRunIDs, runIDs, runs),
 		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
-	})
+	}
+	if req.IncludeMergedPRHeads {
+		hidden, ok := h.daemonHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		// Invalid (no owner) matches no member-reported row.
+		callerID, _ := util.ParseUUID(authenticatedDaemonOwnerID(r))
+		heads, err := h.Queries.ListMergedPullRequestHeads(ctx, db.ListMergedPullRequestHeadsParams{
+			WorkspaceID:      workspaceUUID,
+			CallerID:         callerID,
+			HiddenProjectIds: hidden.Param(),
+			MergedSince:      pgtype.Timestamptz{Time: time.Now().Add(-mergedPRHeadsWindow), Valid: true},
+			MaxHeads:         maxMergedPRHeads,
+		})
+		if err != nil {
+			slog.Warn("list merged pull request heads failed", "workspace_id", workspaceID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to list merged pull requests")
+			return
+		}
+		resp["merged_pr_heads"] = heads
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // parseGCBatchIDs validates one ID list of a GC batch request, writing a 400

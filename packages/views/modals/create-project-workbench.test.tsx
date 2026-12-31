@@ -18,6 +18,14 @@ const mocks = vi.hoisted(() => ({
   createProject: vi.fn().mockResolvedValue({ id: "p-new" }),
   push: vi.fn(),
   replace: vi.fn(),
+  dialogOpenChange: {
+    current: undefined as
+      | ((
+          open: boolean,
+          details: { reason: string; event: MouseEvent; cancel: () => void },
+        ) => void)
+      | undefined,
+  },
 }));
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -141,7 +149,16 @@ vi.mock("../projects/components/project-due-date-picker", () => ({
 }));
 
 vi.mock("@multica/ui/components/ui/dialog", () => ({
-  Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Dialog: ({
+    children,
+    onOpenChange,
+  }: {
+    children: React.ReactNode;
+    onOpenChange: typeof mocks.dialogOpenChange.current;
+  }) => {
+    mocks.dialogOpenChange.current = onOpenChange;
+    return <div>{children}</div>;
+  },
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -423,6 +440,25 @@ beforeEach(() => {
 });
 
 describe("CreateProjectModal workbench flow", () => {
+  it("stays open when the second click of a double-click lands on the backdrop", () => {
+    const onClose = vi.fn();
+    renderModal({ onClose });
+    const press = (detail: number) => {
+      const cancel = vi.fn();
+      mocks.dialogOpenChange.current?.(false, {
+        reason: "outside-press",
+        event: new MouseEvent("click", { detail }),
+        cancel,
+      });
+      return cancel;
+    };
+
+    expect(press(2)).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(press(1)).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("exposes Workflow in the More options menu and submits the chosen workflow_id", async () => {
     const user = userEvent.setup();
     renderModal();
@@ -764,11 +800,11 @@ describe("CreateProjectModal workbench flow", () => {
     expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/p-new");
   });
 
-  it("shows the Lead Agent picker when only new_project is enabled (multica_v1 off) and hides it when both are off", async () => {
+  it("shows the Lead Agent picker on the classic layout and hides it on a server without the new Projects", async () => {
     const user = userEvent.setup();
     workspaceFlags.current = { new_project: true, multica_v1: false };
     try {
-      useProjectDraftStore.getState().setDraft({ title: "Standalone Project" });
+      useProjectDraftStore.getState().setDraft({ title: "Classic layout project" });
       const view = renderModal({ agents: [AGENT_1] });
       await user.click(screen.getByTestId("create-project-lead-agent-row"));
       await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));

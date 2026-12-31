@@ -779,7 +779,13 @@ func main() {
 	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
-	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	dataKeyPool, err := newDataKeyDBPool(context.Background(), dbURL, startupSettings.ConnectTimeout)
+	if err != nil {
+		slog.Error("unable to configure the data key database pool", "error", err)
+		os.Exit(1)
+	}
+	defer dataKeyPool.Close()
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries, db.New(dataKeyPool))
 	if err != nil {
 		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
 		os.Exit(1)
@@ -996,7 +1002,7 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register project checkins", "error", err)
 	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
@@ -1044,6 +1050,21 @@ func main() {
 		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
+	}
+	// MUL-12583: cancels runs nobody verified for a day, and drops new
+	// instructions nobody confirmed. It does not depend on the feature switch,
+	// so turning that off leaves nothing waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(func(ctx context.Context) (int, error) {
+		runs, runsErr := taskSvc.ExpireHeldRuns(ctx)
+		changes, changesErr := taskSvc.ExpireInstructionChanges(ctx)
+		return runs + changes, errors.Join(runsErr, changesErr)
+	})); err != nil {
+		slog.Error("scheduler: register held run expiry", "error", err)
+	}
+	// MUL-12648: deletes verification code rows that are no longer used. Its
+	// deletes read rows of every address, so they run here and not in a request.
+	if err := schedulerMgr.Register(scheduler.VerificationCodeCleanupJob(queries)); err != nil {
+		slog.Error("scheduler: register verification code cleanup", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

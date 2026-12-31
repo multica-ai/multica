@@ -225,6 +225,10 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, pgtype.UUID{}, machines[0]) {
+		return
+	}
+
 	profile, err := h.Queries.CreateRuntimeProfile(r.Context(), db.CreateRuntimeProfileParams{
 		WorkspaceID:    wsUUID,
 		DaemonID:       machines[0],
@@ -379,9 +383,6 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
 	}
 
-	var profile db.RuntimeProfile
-	var err error
-	var binding profileMachineBindingResult
 	if req.DaemonID != nil {
 		machine := strings.TrimSpace(*req.DaemonID)
 		if machine == "" {
@@ -389,6 +390,28 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.DaemonID = strToText(machine)
+	}
+	if h.runVerificationEnabled(r) {
+		current, err := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{
+			ID: profileUUID, WorkspaceID: wsUUID,
+		})
+		if err != nil && !isNotFound(err) {
+			h.runVerificationReadFailed(w, r, err)
+			return
+		}
+		changesRuns := (params.CommandName.Valid && params.CommandName.String != current.CommandName) ||
+			(params.FixedArgs != nil && !sameJSON(params.FixedArgs, current.FixedArgs)) ||
+			(params.Enabled.Valid && params.Enabled.Bool != current.Enabled) ||
+			(params.DaemonID.Valid && params.DaemonID != current.DaemonID)
+		if err == nil && changesRuns && !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, params.DaemonID) {
+			return
+		}
+	}
+
+	var profile db.RuntimeProfile
+	var err error
+	var binding profileMachineBindingResult
+	if req.DaemonID != nil {
 		binding, err = h.bindRuntimeProfileMachine(r.Context(), params)
 		if writeRuntimeTeardownBusy(w, err) {
 			return
@@ -560,6 +583,10 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	profileUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "profileId"), "profile id")
 	if !ok {
+		return
+	}
+
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, pgtype.Text{}) {
 		return
 	}
 

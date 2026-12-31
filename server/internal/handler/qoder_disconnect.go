@@ -234,19 +234,19 @@ func (h *Handler) checkQoderDisconnectPlan(w http.ResponseWriter, ctx context.Co
 // qoderManagesRuntime reports whether a runtime belongs to a live Qoder
 // connection, whose lifecycle is owned by connect and disconnect rather than
 // the generic runtime endpoints.
-func (h *Handler) qoderManagesRuntime(ctx context.Context, rt db.AgentRuntime) (bool, error) {
+func qoderManagesRuntime(ctx context.Context, q dbExecutor, rt db.AgentRuntime) (bool, error) {
 	if rt.Provider != "qoder_cloud" {
 		return false, nil
 	}
 	var managed bool
-	err := h.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1)`, rt.WorkspaceID).Scan(&managed)
+	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1)`, rt.WorkspaceID).Scan(&managed)
 	return managed, err
 }
 
 // refuseQoderManagedRuntime writes the refusal for generic runtime mutations
 // on a Qoder-managed runtime and reports whether it did.
-func (h *Handler) refuseQoderManagedRuntime(w http.ResponseWriter, ctx context.Context, rt db.AgentRuntime, message string) bool {
-	managed, err := h.qoderManagesRuntime(ctx, rt)
+func refuseQoderManagedRuntime(w http.ResponseWriter, ctx context.Context, q dbExecutor, rt db.AgentRuntime, message string) bool {
+	managed, err := qoderManagesRuntime(ctx, q, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime connection")
 		return true

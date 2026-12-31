@@ -156,6 +156,12 @@ const (
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
 
+	// ClientCapabilityInstructionChangesV1 is advertised (X-Client-Capabilities)
+	// by CLIs that tell an agent update that was stored for a person to confirm
+	// (202) from one that took effect. A run's update from any other CLI is
+	// refused instead: it would report the agent as updated.
+	ClientCapabilityInstructionChangesV1 = "instruction-changes-v1"
+
 	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
 	// web and desktop builds that read an agent's instructions and skill
 	// descriptions from the agent itself rather than from its row in the agent
@@ -519,11 +525,12 @@ const (
 	// tripped).
 	ChatMessageKindProjectNotice = "project_notice"
 	// ChatContextCompactedNoticeText is the canonical English body written on
-	// a project_notice row when a long chat session rolls over to a fresh
-	// underlying model session (auto idle rollover or manual organize-context).
+	// a project_notice row when the user triggers manual "Organize context" to
+	// rotate to a fresh underlying model session (and retained for historical
+	// notices from earlier auto-rollovers).
 	// Updated clients localize this canonical notice into a subtle hairline
 	// divider, while older web/desktop/mobile clients still render it cleanly
-	// as a centered project_notice without schema breakage (MUL-11913).
+	// as a centered project_notice without schema breakage (MUL-11913, MUL-12506).
 	ChatContextCompactedNoticeText = "Earlier context organized"
 	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
 	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out

@@ -40,6 +40,8 @@
   "join": {
     "no_code": "No invite code found. Please use a valid share link.",
     "invalid": "This invite link is invalid or has expired.",
+    "dead_link_title": "This invite link no longer works",
+    "dead_link_description": "Ask the person who invited you for a new one.",
     "joined_title": "Joined!",
     "redirecting": "Redirecting to your workspace...",
     "error_title": "Couldn't open invitation",

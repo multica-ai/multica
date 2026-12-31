@@ -95,6 +95,10 @@ func cachedShellResolvedAgents() map[string]string {
 //
 // A var so tests can stub discovery without installing real CLIs.
 var probeAgentCLIs = func() map[string]AgentEntry {
+	// Windows only: pick up directories installers added to PATH since the
+	// daemon started, before anything below looks at it.
+	adoptPersistedPath()
+
 	// Probe available agent CLIs. exec.LookPath is the primary path, but on
 	// macOS/Linux a GUI-launched daemon (Electron, Launchpad) does not
 	// inherit the user's interactive shell PATH — fnm/nvm/volta multishells,
@@ -367,7 +371,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["zcode"] = e
 	} else if strings.TrimSpace(os.Getenv("MULTICA_ZCODE_PATH")) == "" {
 		for _, candidate := range zcodeDesktopAppBundlePaths() {
-			if executableCandidate(candidate) {
+			if executableCandidate(candidate) && zcodeDesktopHasCLI(candidate) {
 				agents["zcode"] = AgentEntry{
 					Path: candidate, Command: "zcode",
 					Model: os.Getenv("MULTICA_ZCODE_MODEL"),
@@ -377,6 +381,17 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		}
 	}
 	return agents
+}
+
+// zcodeDesktopHasCLI reports whether a default-folder candidate can run
+// headlessly. ZCode.exe alone is the GUI: a partial install without the bundled
+// CLI must neither be started nor hide a complete one in the next folder.
+func zcodeDesktopHasCLI(candidate string) bool {
+	if filepath.Base(candidate) != "ZCode.exe" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(candidate), "resources", "glm", "zcode.cjs"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // executableCandidate reports whether a Desktop-app bundle candidate can be

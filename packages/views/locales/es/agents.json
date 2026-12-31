@@ -168,6 +168,8 @@
     "prop_thinking": "Razonamiento",
     "prop_speed": "Velocidad",
     "prop_concurrency": "Concurrencia",
+    "minimal_brief_label": "Instrucciones de ejecución mínimas",
+    "minimal_brief_desc": "En las ejecuciones de tareas, reduce las instrucciones de ejecución a una línea sobre la CLI de Multica, las instrucciones del agente y la lista de repositorios. Se omiten las pautas de flujo de trabajo de Multica.",
     "prop_owner": "Propietario",
     "prop_created": "Creado",
     "avatar_label": "Avatar",
@@ -1009,6 +1011,8 @@
       "runtime_recovery": "El daemon se reinició",
       "runtime_access_revoked": "Acceso al runtime revocado",
       "project_access_revoked": "Acceso al proyecto perdido",
+      "verification_expired": "No se verificó a tiempo",
+      "verification_unattributed": "Nadie podía verificar esta ejecución",
       "timeout": "La ejecución agotó el tiempo",
       "cleanup_unconfirmed": "No se pudo confirmar que el proceso del agente se detuvo",
       "cleanup_blocked": "Una ejecución previa puede seguir activa; reinicia a mano",
@@ -1046,6 +1050,24 @@
       "manual": "Cancelada por el usuario",
       "user_cancelled": "Cancelada por el usuario"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "Verificar e iniciar",
+    "start_one": "Iniciar {{count}} ejecución",
+    "start_other": "Iniciar {{count}} ejecuciones",
+    "expiry": "Las ejecuciones que no empiecen en 24 horas se cancelan.",
+    "chat": "Chat",
+    "doc": "Documento",
+    "autopilot": "Automatización",
+    "untitled": "Ejecución",
+    "start_failed": "No se pudieron iniciar las ejecuciones",
+    "empty": "Ya no hay ejecuciones en espera.",
+    "load_failed": "No se pudieron cargar las ejecuciones.",
+    "retry": "Reintentar",
+    "close": "Cerrar",
+    "waiting": "Esperando la verificación en dos pasos",
+    "waiting_for": "Esperando la verificación de {{name}}",
+    "verify": "Verificar"
   },
   "last_active": {
     "today": "Hoy",

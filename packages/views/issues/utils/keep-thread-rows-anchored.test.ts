@@ -79,4 +79,31 @@ describe("keepThreadRowAnchored", () => {
     expect(t.scroll()).toBe(228);
     expect(observers).toHaveLength(1);
   });
+
+  it("keeps a scroll made before the observer runs", async () => {
+    const t = thread([84, 320, 84, 84], 600);
+    t.heights[1] = 84;
+    keepThreadRowAnchored(t.container, t.rows[1]!, 320);
+    await Promise.resolve();
+    t.container.scrollTop = 450; // the reader scrolls up 150px in the next frame
+    t.container.dispatchEvent(new Event("scroll"));
+    await frame();
+    expect(t.scroll()).toBe(214); // 600 - 150 scrolled - 236 the row shrank
+  });
+
+  it("does not repeat a correction another anchor made in the same frame", async () => {
+    const t = thread([84, 320, 84, 84], 600);
+    // holdTimelinePosition's loop queued its frame before the row mounted. The
+    // scroll event for its write only arrives a frame later.
+    const held = new Promise<void>((resolve) => requestAnimationFrame(() => { t.container.scrollTop = 214; resolve(); }));
+    t.heights[1] = 84;
+    keepThreadRowAnchored(t.container, t.rows[1]!, 320);
+    await Promise.resolve();
+    t.container.scrollTop = 450;
+    t.container.dispatchEvent(new Event("scroll"));
+    await held;
+    await new Promise((resolve) => setTimeout(resolve)); // the rest of that frame's callbacks
+    await frame();
+    expect(t.scroll()).toBe(214);
+  });
 });

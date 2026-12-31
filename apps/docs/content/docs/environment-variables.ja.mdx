@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Multica はプロセス起動時に環境変数を読み込みます。変更後は、該当する API・Web・デーモンのプロセスを再起動してください。Docker Compose の `docker compose restart` は `.env` を再読み込みしません。`up -d` でコンテナを再作成して初めて反映されます。
 
+Docker Compose では、`docker-compose.selfhost.yml` の該当サービスの `environment` に記載された変数だけが `.env` からコンテナに渡されます。`RATE_LIMIT_AUTH` など、このページの一部の変数は記載されていないため、`backend` サービスに自分で追加してください。
+
 このページでは、デプロイ運用者向けの設定をグループ別にまとめています。テスト用変数や内部実行用の変数は扱いません。完全なデプロイ手順は[セルフホストクイックスタート](/self-host-quickstart)を参照してください。
 
 ## プロダクションの最小構成
@@ -62,7 +64,7 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（`JWT_SECRET` から導出） | メール認証コードの HMAC-SHA256 ダイジェスト用の専用シークレット（任意）。未設定の場合は HKDF-SHA256 で `JWT_SECRET` からドメイン分離された 32 バイト鍵を導出します |
 | `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（認証アプリは利用不可） | [2 段階認証](/two-step-verification#self-hosting)の認証アプリのシークレットを暗号化する、base64 エンコードの 32 バイトキー（`openssl rand -base64 32`）。すべてのレプリカで同じキーを使います。このキーがないと、認証アプリでは誰もログインできません |
 | `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` のホスト | パスキーを紐付けるドメイン。親ドメインを設定すると、サブドメイン間でパスキーを共有できます。変更すると、既存のパスキーはすべて使えなくなります |
-| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
+| `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイ、共通招待リンクのコードの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | `data_encryption_key` テーブルから新しい鍵をポーリングする間隔（Go duration、最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` または `plaintext`。`plaintext` でも暗号化済みの値は読み取れ、ロールバック時の書き込みモードとして使用します |
 | `MULTICA_ALLOW_PROCESS_DUMP` | `false` | `true` にすると Linux 起動時のプロセス強化（コアダンプ無効化と non-dumpable 設定）を無効にします。デバッグ専用です |
@@ -196,6 +198,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 招待者ごとの 10 分間スライディングウィンドウ内のワークスペース招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | ワークスペース内の全管理者による 24 時間スライディングウィンドウ内の招待総数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | アクセストークンごとに [Multica MCP](/multica-mcp) エンドポイントへ送信できる 1 分あたりのリクエスト数。`REDIS_URL` が必要です |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | 1 つの IP から 1 時間に登録できる MCP クライアント数。`REDIS_URL` が必要です |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人アクセストークンの 1 枠あたりの未圧縮レスポンスバイト数（`0` はサイズに関係なく `1` 回としてカウント） |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（PAT 制限が有効な場合、それ以外は `0`） | 1 人の個人アクセストークンが同一 issue で 1 時間に受け取れる大きな（`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 以上の）`GET /api/issues/{id}/comments` 応答数。`0` で無効 |
@@ -312,6 +316,9 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 正常な WebSocket での claim 安全ポーリング上限。`MULTICA_DAEMON_POLL_INTERVAL` とは独立して設定され、下方向のジッターにより既定値は実際には `2m30s`–`2m45s` となり、旧 Server または結果が不確実な claim では通常のポーリング間隔を維持します |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビートの基本間隔。HTTP のバッチ送信に切り替わった場合、サーバーは間隔を延長できますが、短縮はできません |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | デーモン 1 つあたりの同時実行上限 |
+| `MULTICA_WARM_POOL` | 有効 | 組み込みの Claude Code と Codex のプロセスを実行後も残し、同じセッションの次の実行を速く開始します。`0` で無効になります。ローカルディレクトリのワークツリーモードでは、[実行のたびに新しいプロセスを起動します](/daemon-runtimes#作業ランタイム環境) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | アイドル状態のプロセスを終了するまでの保持時間 |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | デーモンごとに保持するアイドルプロセスの上限。超えると、アイドル時間が最も長いプロセスを終了します |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code がセッション状態を報告する場合、実行は、自身が起動した ambient でないバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます。セッション状態を報告しない場合、実行は最初の結果で終わり、そのようなタスクがまだ動いていれば失敗します |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG` と同じ | 単一のツール呼び出しが静穏なままでいられる上限。モデルより長い余裕をツールに与えたい場合のみ設定し、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
@@ -335,6 +342,12 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 デーモンがエージェント作業に注入する内部コンテキストについては、[作業ランタイム環境](/daemon-runtimes#作業ランタイム環境)を参照してください。`MULTICA_REPO_CHECKOUT_MODE` もその一つです。デーモンは Linux と Windows の Codex 実行でだけ `isolated` を設定し、手動では設定できません。デーモン自身の環境にある `MULTICA_*` 変数は、`MULTICA_CA_BUNDLE` を除き実行に引き継がれません。
 
 優先順位はコマンドラインフラグ → 環境変数 → `~/.multica/config.json` → 組み込みデフォルトです。watchdog の動作は[デーモンとランタイム](/daemon-runtimes)を参照してください。
+
+Linux と macOS で Pi または omp の実行をキャンセルすると、ランタイムには自身のツールを止めるために 2 秒が与えられ、その後は強制終了されます。クリーンアップ全体の上限は 10 秒です。デーモンは、切り離されたツールも含め、観測した子孫プロセスを追跡します。識別の確認には Linux の pidfd（カーネル 5.3 以降）または対応する macOS のカーネル機能が必要です。Windows では Job Object によるクリーンアップを使います。最終確認に失敗した場合やプロセスが残っている場合、実行は `cleanup_unconfirmed` として記録されます。正常に完了した実行のバックグラウンドサービスは、[実行が起動したプロセス](/daemon-runtimes#run-processes)のルールに従って停止されます。Pi または omp が実行の終了を報告した後、プロセスには終了まで 30 秒が与えられ、超えると同じ方法でクリーンアップされます。クリーンアップを確認できない場合を除き、報告済みの結果は維持されます。
+
+クリーンアップを確認できない間、そのランタイムでの同じエージェントの自動リトライと以降の開始は止められます。残っているプロセスをデーモンが把握している場合や、デーモンが待機を終えた後に Pi がクリーンアップ結果を報告した場合、デーモンは最大 30 分間確認を続け、すべての終了を確認すると制限を解除します。失敗した実行は失敗のままです。確認中、以降の自動の実行は失敗せず、同時実行枠も使わずにキューで待ちます。手動の再実行はすぐに開始でき、正常に完了すれば制限も解除されます。終了を確認できないままの場合は、残っているバックグラウンドプロセスを確認してから手動で再実行してください。その実行が正常に完了すると制限が解除されます。
+
+子孫プロセスの検出はベストエフォートです。観測と観測の間に fork して親が変わったプロセスは見逃されることがあります。Linux の cgroup のような OS レベルの隔離ではありません。
 
 ### クリーンアップと保持 [#gc]
 

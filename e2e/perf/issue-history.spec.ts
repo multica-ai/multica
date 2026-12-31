@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import pg from "pg";
-import { createTestApi } from "../helpers";
+import { createTestApi, skipProjectsIntro } from "../helpers";
 
 test("measure issue history entry against the local API", async ({ browser }) => {
   test.skip(process.env.PERF_SCENARIO !== "issue-history", "Requires an isolated local API and production build");
@@ -66,6 +66,7 @@ test("measure issue history entry against the local API", async ({ browser }) =>
         for (let round = -1; round < repeats; round++) {
           const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
           try {
+            await skipProjectsIntro(context, api.getToken());
             await context.addInitScript((token) => {
               localStorage.setItem("multica_token", token!);
               localStorage.setItem("multica:chat:isOpen", "false");

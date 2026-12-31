@@ -52,6 +52,7 @@ func newTwoFactorUser(t *testing.T, over ...testutil.Cols) (userID, email string
 		dbfx.Cleanup(t, `DELETE FROM `+table+` WHERE user_id = $1`, userID)
 	}
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	return userID, email
 }
@@ -636,7 +637,7 @@ func TestTwoFactorSetupCanBeRestartedAndExpires(t *testing.T) {
 	startSetup := func() TOTPSetupResponse {
 		t.Helper()
 		// Let the next email code through the resend interval.
-		dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = (SELECT email FROM "user" WHERE id = $1)`, userID)
+		dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = (SELECT email FROM "user" WHERE id = $1)`, userID)
 		testutil.Call(t, testHandler.SendTwoFactorEmailCode, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/email-code", nil)).
 			Want(http.StatusOK)
 		var setup TOTPSetupResponse
@@ -756,7 +757,7 @@ func TestDisableTwoFactor(t *testing.T) {
 	wantTwoFactorError(t, disable(twoFactorMethodTOTP, currentTOTP(t, secret)), http.StatusConflict, twoFactorNotEnabledCode)
 
 	// It can be set up again, with a new secret.
-	dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = $1`, email)
+	dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = $1`, email)
 	newSecret, _ := enrollTwoFactor(t, outbox, userID)
 	if newSecret == secret {
 		t.Fatal("setting up again must issue a new secret")
@@ -781,7 +782,7 @@ func TestTwoFactorRemoveReportsWhetherItWasOn(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_totp WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("authenticator setups left after Remove = %d", n)
 	}
-	dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = $1`, email)
+	dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = $1`, email)
 	enrollTwoFactor(t, outbox, userID)
 	if wasOn, err := twofactor.Remove(ctx, testHandler.Queries, parseUUID(userID)); err != nil || !wasOn {
 		t.Fatalf("Remove on an enrolled account = %v, %v; want true", wasOn, err)

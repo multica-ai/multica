@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test("delete a failed inbox entry with confirmation, retry, and cross-session refresh", async ({ page, context }, testInfo) => {
   test.setTimeout(120000);
@@ -22,10 +23,7 @@ test("delete a failed inbox entry with confirmation, retry, and cross-session re
       [workspace.id, login.user.id],
     );
     const id = seeded.rows[0].id;
-    await context.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(context, api.getToken());
     // Compact viewport renders InboxPage's own InboxList (with right-click
     // Delete); at desktop widths the live list lives in the Work panel.
     await page.setViewportSize({ width: 640, height: 850 });
@@ -102,10 +100,7 @@ test("deleting active issue notifications restores archived history with explici
        VALUES ($1, 'member', $2, $3, 'task_failed', 'Issue with archived history') RETURNING id`,
       [workspace.id, login.user.id, issue.id],
     );
-    await context.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(context, api.getToken());
     await page.setViewportSize({ width: 640, height: 850 });
     await page.goto(`/${workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
     const row = page.locator('[data-mc="inbox-item"]').filter({ hasText: "Issue with archived history" });

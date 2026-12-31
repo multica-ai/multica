@@ -1545,9 +1545,6 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 	projectID pgtype.UUID,
 	targetChatSessionID pgtype.UUID,
 ) (pgtype.UUID, bool) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return pgtype.UUID{}, false
-	}
 	if !projectID.Valid {
 		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
 		return pgtype.UUID{}, false
@@ -1621,7 +1618,7 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		return pgtype.UUID{}, false
 	}
 	actorID := uuidToString(actor.UserID)
-	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+	if !canInvokeAgentWithQueries(r.Context(), qtx, leadAgent, "member", actorID, actorID, workspaceID) {
 		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
 		return pgtype.UUID{}, false
 	}
@@ -2235,7 +2232,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 		// Private-leader gate: the member configuring the autopilot must have
 		// access to the private leader, same as validateAssigneePair.
 		actorType, actorID := h.resolveActor(r, requestUserID(r), util.UUIDToString(workspaceID))
-		if !h.canInvokeAgent(r.Context(), leader, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), util.UUIDToString(workspaceID)) {
+		if !canInvokeAgentWithQueries(r.Context(), q, leader, actorType, actorID, invokeOriginatorWithQueries(r, q, actorType, actorID), util.UUIDToString(workspaceID)) {
 			writeError(w, http.StatusForbidden, "cannot assign autopilot to squad with private leader")
 			return false
 		}

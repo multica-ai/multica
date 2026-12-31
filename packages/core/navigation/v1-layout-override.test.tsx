@@ -87,7 +87,7 @@ describe("v1-layout-override", () => {
     expect(result.current.canToggleLayout).toBe(false);
   });
 
-  it("keeps classic layout and hides layout toggle when only new_project is enabled", () => {
+  it("keeps classic layout and hides layout toggle for the new Projects without multica_v1", () => {
     const { result } = renderHook(() => useV1LayoutOverride(NEW_PROJECT_ONLY_WORKSPACE));
 
     expect(result.current.workspaceV1).toBe(false);
@@ -95,7 +95,7 @@ describe("v1-layout-override", () => {
     expect(result.current.canToggleLayout).toBe(false);
   });
 
-  it("matches full v1 layout behavior when both new_project and multica_v1 are enabled", () => {
+  it("matches full v1 layout behavior when multica_v1 is enabled", () => {
     const { result } = renderHook(() => useV1LayoutOverride(BOTH_FLAGS_WORKSPACE));
 
     expect(result.current.workspaceV1).toBe(true);

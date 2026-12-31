@@ -31,7 +31,9 @@ For install script or manual installs, use:
 multica update
 ```
 
-`multica update` uses GitHub Releases by default. Self-hosted installations can
+`multica update` uses GitHub Releases by default. It reads the latest version and
+downloads the CLI from `github.com`, without calling the GitHub API, so it needs no
+token and is not subject to the API rate limit. Self-hosted installations can
 point the CLI at a GitHub Releases-compatible metadata mirror and an artifact
 mirror without changing the command. To let a daemon poll that source, also
 enable self-update explicitly because self-hosted auto-update is disabled by
@@ -47,7 +49,9 @@ multica update
 The metadata mirror must serve `/repos/multica-ai/multica/releases/latest` and
 `/repos/multica-ai/multica/releases/tags/<tag>`. The artifact mirror must serve
 `/<tag>/<asset-name>` and preserve the published `checksums.txt` contents.
-When these variables are unset, the GitHub defaults remain unchanged.
+When only `MULTICA_RELEASE_DOWNLOAD_BASE_URL` is set, the CLI still reads the latest
+version from `github.com`. If your network allows `api.github.com` but not
+`github.com`, also set `MULTICA_RELEASE_API_BASE_URL=https://api.github.com`.
 
 ## Quick Start
 
@@ -726,11 +730,12 @@ multica workspace get <workspace-id> --output json
 
 Passing no `<workspace-id>` resolves to the current default workspace, so `multica workspace get` doubles as "what workspace am I on?".
 
-### List Members
+### Members & Invitations
 
 ```bash
 multica workspace member list <workspace-id>
 multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
+multica workspace member invitations <workspace-id>                  # list pending invitations
 ```
 
 ### Repositories & Sparse Checkout

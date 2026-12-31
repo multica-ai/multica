@@ -1,14 +1,13 @@
 /**
  * Project detail screen.
  *
- * When workspace `new_project` or `multica_v1` is enabled and the current
- * non-guest user owns this project's private Lead Agent chat, opens directly in
- * Project Chat (Option 1) with a top segmented bar to switch between Chat and
- * Details plus a Lead Agent switcher for in-place hot-swap.
+ * When the current non-guest user owns this project's private Lead Agent chat,
+ * opens directly in Project Chat (Option 1) with a top segmented bar to switch
+ * between Chat and Details plus a Lead Agent switcher for in-place hot-swap.
  *
  * Legacy projects without a bound chat surface an "Enable project chat" row
- * inside Details; non-owners, guests, and workspaces without either project
- * workbench flag keep the classic single-column project details view.
+ * inside Details; non-owners, guests, and servers that predate the new
+ * Projects keep the classic single-column project details view.
  *
  * Per-record realtime: `useProjectRealtime(id, onDeleted=back)` subscribes
  * to `project:updated` (full replace) and `project:deleted` (pop back).
@@ -342,17 +341,18 @@ export default function ProjectDetail() {
         <View className="flex-1">
           {canChat ? (
             <View className="flex-row items-center justify-between gap-2 border-b border-border bg-background px-3 py-2">
-              <View className="flex-row items-center rounded-lg bg-secondary/70 p-0.5">
+              <View className="flex-row items-center rounded-lg bg-secondary/70 p-0.5 shrink-0">
                 <Pressable
                   onPress={() => setViewMode("chat")}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: viewMode === "chat" }}
                   className={cn(
-                    "rounded-md px-3 py-1",
+                    "rounded-md px-3 py-1 shrink-0",
                     viewMode === "chat" && "bg-background",
                   )}
                 >
                   <Text
+                    numberOfLines={1}
                     className={cn(
                       "text-xs font-medium",
                       viewMode === "chat"
@@ -368,11 +368,12 @@ export default function ProjectDetail() {
                   accessibilityRole="tab"
                   accessibilityState={{ selected: viewMode === "details" }}
                   className={cn(
-                    "rounded-md px-3 py-1",
+                    "rounded-md px-3 py-1 shrink-0",
                     viewMode === "details" && "bg-background",
                   )}
                 >
                   <Text
+                    numberOfLines={1}
                     className={cn(
                       "text-xs font-medium",
                       viewMode === "details"
@@ -391,7 +392,7 @@ export default function ProjectDetail() {
                 accessibilityRole="button"
                 accessibilityLabel={t("chat.swap_picker_title")}
                 className={cn(
-                  "flex-row items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-2.5 py-1 max-w-[55%]",
+                  "flex-row items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-2.5 py-1 flex-shrink min-w-0 max-w-[55%]",
                   (isArchived || updateProject.isPending) && "opacity-50",
                 )}
               >

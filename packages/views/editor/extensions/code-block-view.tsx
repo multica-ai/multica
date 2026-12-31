@@ -258,7 +258,7 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   };
 
   return (
-    <NodeViewWrapper className="code-block-wrapper group/code relative my-3">
+    <NodeViewWrapper className="code-block-wrapper group/code relative my-3 !block">
       <div
         contentEditable={false}
         className={cn(

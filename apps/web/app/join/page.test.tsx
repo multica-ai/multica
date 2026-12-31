@@ -234,9 +234,7 @@ describe("JoinPage", () => {
   it("shows an error when join fails for another reason", async () => {
     const user = userEvent.setup();
     authStateRef.state.user = { id: "u1", email: "a@b.com" };
-    mockJoinByShareLink.mockRejectedValue(
-      new Error("share link not found or expired"),
-    );
+    mockJoinByShareLink.mockRejectedValue(new Error("failed to join workspace"));
 
     render(<JoinPage />, { wrapper: createWrapper() });
 
@@ -244,10 +242,27 @@ describe("JoinPage", () => {
       await screen.findByRole("button", { name: "Join workspace" }),
     );
     await waitFor(() =>
-      expect(
-        screen.getByText("share link not found or expired"),
-      ).toBeInTheDocument(),
+      expect(screen.getByText("failed to join workspace")).toBeInTheDocument(),
     );
+  });
+
+  it("says to ask for a new link when the link no longer works", async () => {
+    mockGetShareLinkInfo.mockRejectedValue(
+      new ApiError("share link not found or expired", 404, "Not Found"),
+    );
+
+    render(<JoinPage />, { wrapper: createWrapper() });
+
+    await screen.findByRole("heading", { name: "This invite link no longer works" });
+    expect(screen.getByText("Ask the person who invited you for a new one.")).toBeInTheDocument();
+  });
+
+  it("does not call the link dead when the preview fails for another reason", async () => {
+    mockGetShareLinkInfo.mockRejectedValue(new Error("network error"));
+
+    render(<JoinPage />, { wrapper: createWrapper() });
+
+    await screen.findByRole("heading", { name: "Couldn't open invitation" });
   });
 
   it.each([
@@ -333,10 +348,13 @@ describe("JoinPage", () => {
     await screen.findByRole("heading", { name: "Acme is full" });
 
     // The link was revoked in the meantime.
-    mockJoinByShareLink.mockRejectedValueOnce(new Error("share link not found or expired"));
+    mockJoinByShareLink.mockRejectedValueOnce(
+      new ApiError("share link not found or expired", 404, "Not Found"),
+    );
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
-    await waitFor(() => expect(screen.getByText("share link not found or expired")).toBeInTheDocument());
+    await screen.findByRole("heading", { name: "This invite link no longer works" });
+    expect(screen.getByText("Ask the person who invited you for a new one.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Acme is full" })).not.toBeInTheDocument();
   });
 });

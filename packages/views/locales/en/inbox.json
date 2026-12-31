@@ -48,7 +48,6 @@
   "list": {
     "loading_selection": "Loading notification...",
     "empty": "No notifications",
-    "archive_tooltip": "Archive",
     "time": {
       "just_now": "just now",
       "minutes": "{{count}}m",
@@ -59,7 +58,6 @@
     "waiting_title": "Waiting",
     "snoozed_title": "Snoozed",
     "archived_empty": "No archived notifications",
-    "unarchive_tooltip": "Unarchive",
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
@@ -139,11 +137,27 @@
     "question_follow_up": "Follow up",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
+    "run_verification_required": "Two-step verification needed",
+    "run_verification_expired": "Run cancelled: not verified in time",
+    "instruction_change_requested": "Confirm new instructions",
     "app_action_result": "App action result",
     "doc_comment": "New comment on a doc",
     "doc_mentioned": "Mentioned in a doc",
     "blockers_done": "Waiting tasks ended",
     "issue_snoozed": "Snooze reminder"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} wants to change {{agent}}'s instructions.",
+    "asks_self": "{{agent}} wants to change its own instructions.",
+    "until": "The current ones stay in use until you confirm. If you don't answer within 24 hours, the change is dropped.",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "confirmed": "Confirmed. {{agent}} uses the new instructions from its next run.",
+    "rejected": "Rejected. {{agent}} keeps its current instructions.",
+    "outdated": "The instructions have changed since, so this can't be confirmed anymore. Ask {{submitter}} to submit it again.",
+    "gone": "This change no longer waits for you. It was answered, replaced by a newer one, or dropped after 24 hours.",
+    "load_failed": "Couldn't load the change.",
+    "failed": "Couldn't save your answer. Try again."
   },
   "labels": {
     "set_status_to": "Set status to",

@@ -13,13 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -274,6 +272,16 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			kept = append(kept, trigger)
 			continue
 		}
+		// On a machine that asks for two-step verification only the author's
+		// own verified session adds to a running turn; the rest waits as a run.
+		var author pgtype.UUID
+		if actorType == "member" {
+			author = comment.AuthorID
+		}
+		if !h.TaskService.MayReachTask(ctx, author, taskID) {
+			kept = append(kept, trigger)
+			continue
+		}
 		// The comment is its own request id: it binds to a turn at most once.
 		var leaderSquadID pgtype.UUID
 		if trigger.Squad != nil {
@@ -409,6 +417,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check additional-message support")
+		return
+	}
+	if !h.requireMachineGrant(w, r, task.RuntimeID) {
 		return
 	}
 
@@ -689,16 +700,6 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		!daemonRuntimeBindingAllowed(r, state.RuntimeDaemonID, state.RuntimeOwnerID) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
-	}
-	if state.ChatSessionIsProjectMain {
-		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
-			WorkspaceID: workspaceID,
-		})
-		if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
-			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
-			writeJSON(w, http.StatusOK, map[string]any{})
-			return
-		}
 	}
 	if !state.HasClaimable {
 		// Only a running task's empty queue is worth remembering. Before the

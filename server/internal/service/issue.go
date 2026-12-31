@@ -618,6 +618,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// task. Inserting both rows through qtx makes the unique-index winner
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
+		//txconn:ignore a deferred task is created without the broadcast that would use the pool
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
 		if err != nil {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)

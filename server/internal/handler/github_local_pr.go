@@ -351,7 +351,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		// stale syncs can never overwrite links written by an App webhook.
 		if autoLink {
 			idents := prClaimedIdentifiers(item.Title, item.Body, item.Branch)
-			autoLinked, autoTouched := h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
+			autoLinked, autoTouched := reconcileAutoLinks(ctx, q, ws, pr.ID, state, prAutoLinkInput{
 				idents:    idents,
 				permits:   func(string) bool { return true },
 				ambiguous: func(string) bool { return false },
