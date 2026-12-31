@@ -29,14 +29,14 @@ export function AttributeChip({
   className,
 }: Props) {
   const containerClass = cn(
-    "flex-row items-center gap-1.5 rounded-full border px-2.5 py-1",
+    "max-w-full flex-row items-center gap-1.5 rounded-full border px-2.5 py-1",
     variant === "filled"
       ? "border-border bg-secondary/60"
       : "border-dashed border-muted-foreground/30 bg-transparent",
     className,
   );
   const labelClass = cn(
-    "text-xs",
+    "text-xs shrink",
     variant === "filled"
       ? "text-foreground"
       : "text-muted-foreground/70",

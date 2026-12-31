@@ -17,6 +17,7 @@ import type { Project } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ProjectIcon } from "@/components/ui/project-icon";
 import { Markdown } from "@/lib/markdown";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 
 interface Props {
@@ -65,11 +66,18 @@ function ProgressSection({ done, total }: { done: number; total: number }) {
   const pct = Math.round((done / total) * 100);
   return (
     <View className="w-full pt-2 gap-1.5">
-      <View className="flex-row items-center justify-between">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text
+          className="text-xs uppercase tracking-wider text-muted-foreground shrink"
+          numberOfLines={1}
+        >
           {t("detail.progress")}
         </Text>
-        <Text className="text-xs text-muted-foreground">
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+          style={TABULAR_NUMS}
+        >
           {done} / {total} · {pct}%
         </Text>
       </View>

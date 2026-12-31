@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -34,7 +35,7 @@ func cleanupMika(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND system_key = $2`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND system_key = $2"),
 			testWorkspaceID, service.MikaSystemKey)
 	})
 }

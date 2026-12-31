@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -244,7 +245,7 @@ func TestQueuedUpdateThroughHandlers(t *testing.T) {
 			t.Fatalf("create runtime: %v", err)
 		}
 		id := runtimes[i]
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, id) })
 	}
 	rtA, rtB := runtimes[0], runtimes[1]
 

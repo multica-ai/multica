@@ -1,17 +1,27 @@
-import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { recentProjectIds, recordProjectUse } from "@multica/core/projects";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enProjects from "../../locales/en/projects.json";
 import enIssues from "../../locales/en/issues.json";
 import { ProjectPicker } from "./project-picker";
-import { PillButton } from "../../common/pill-button";
+import { ClearablePillButton, PillButton } from "../../common/pill-button";
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "me" } }),
+}));
 
 vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({}),
   useQuery: () => ({
     data: [
       { id: "project-1", title: "Launch Command Center", icon: null },
       { id: "project-2", title: "Mobile Web", icon: null },
+      { id: "project-3", title: "数据透明化", icon: null },
+      { id: "project-4", title: "Web", icon: null },
+      { id: "project-5", title: "Web Portal", icon: null },
     ],
   }),
 }));
@@ -52,8 +62,31 @@ function renderPicker(props: Partial<React.ComponentProps<typeof ProjectPicker>>
 }
 
 const SEARCH_PLACEHOLDER = "Search projects...";
+const rows = () => Array.from(document.querySelectorAll("button[data-picker-item]"), (row) => row.textContent);
+
+beforeEach(() => localStorage.clear());
 
 describe("ProjectPicker", () => {
+  it("pins clear, then a visit, and promotes the next pick only on reopening", async () => {
+    const user = userEvent.setup();
+    recordProjectUse("me", "workspace-1", "project-3");
+    render(<CreateDialogHarness onUpdate={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    expect(rows()).toEqual(["No project", "数据透明化", "Launch Command Center", "Mobile Web", "Web", "Web Portal"]);
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    await expectClosed();
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    expect(rows()).toEqual(["No project", "Mobile Web", "数据透明化", "Launch Command Center", "Web", "Web Portal"]);
+  });
+
+  it("does not record tentative choices when the host owns submission", async () => {
+    const user = userEvent.setup();
+    renderPicker({ recordPicks: false });
+    await user.click(screen.getByRole("button", { name: /launch command center/i }));
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    expect(recentProjectIds("me", "workspace-1")).toEqual([]);
+  });
+
   it("renders the trigger alone — the pill carries no inline clear control", () => {
     // Regression: the clear × used to be an absolutely-positioned sibling
     // overlaying the trigger, and only the picker's own default trigger
@@ -127,6 +160,8 @@ describe("ProjectPicker", () => {
       clientWidth: { configurable: true, value: 120 },
     });
 
+    // A key press marks the focus that follows as keyboard focus.
+    fireEvent.keyDown(document.body, { key: "Tab" });
     await act(async () => {
       shortRow.focus();
     });
@@ -165,5 +200,207 @@ describe("ProjectPicker", () => {
     render(withI18n(<ProjectPicker projectId="project-1" onUpdate={onUpdate} disabled open />));
     expect(screen.queryByPlaceholderText(SEARCH_PLACEHOLDER)).not.toBeInTheDocument();
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+});
+
+function CreateDialogHarness({ onUpdate }: { onUpdate: (u: object) => void }) {
+  const [fieldPickerOpen, setFieldPickerOpen] = useState<"project" | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const commit = (next: string | null) => {
+    onUpdate({ project_id: next });
+    setProjectId(next);
+  };
+  return withI18n(
+    <ProjectPicker
+      projectId={projectId}
+      onUpdate={(u) => commit((u as { project_id?: string | null }).project_id ?? null)}
+      triggerRender={
+        <ClearablePillButton
+          onClear={projectId !== null ? () => commit(null) : undefined}
+          clearLabel="Clear project"
+        />
+      }
+      align="start"
+      open={fieldPickerOpen === "project" ? true : undefined}
+      onOpenChange={(open) => setFieldPickerOpen(open ? "project" : null)}
+    />,
+  );
+}
+
+function expectClosed() {
+  return waitFor(() => {
+    expect(screen.queryByPlaceholderText(SEARCH_PLACEHOLDER)).not.toBeInTheDocument();
+  });
+}
+
+describe("ProjectPicker open state under create-dialog wiring", () => {
+  it("closes the dropdown after selecting a project", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    render(<CreateDialogHarness onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    const item = await screen.findByRole("button", { name: /mobile web/i });
+
+    await user.click(item);
+    expect(onUpdate).toHaveBeenCalledWith({ project_id: "project-2" });
+    await expectClosed();
+  });
+
+  it("can be reopened and closed again after a selection", async () => {
+    const user = userEvent.setup();
+
+    render(<CreateDialogHarness onUpdate={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.click(await screen.findByRole("button", { name: /launch command center/i }));
+    await expectClosed();
+
+    await user.click(screen.getByRole("button", { name: /launch command center/i }));
+    await user.click(await screen.findByRole("button", { name: /mobile web/i }));
+    await expectClosed();
+  });
+});
+
+describe("ProjectPicker clearable pill", () => {
+  it("offers no × until a project is selected", async () => {
+    render(<CreateDialogHarness onUpdate={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Clear project" })).not.toBeInTheDocument();
+  });
+
+  it("clears the selection in one click without opening the popover", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    render(<CreateDialogHarness onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.click(await screen.findByRole("button", { name: /mobile web/i }));
+    await expectClosed();
+
+    await user.click(screen.getByRole("button", { name: "Clear project" }));
+
+    expect(onUpdate).toHaveBeenLastCalledWith({ project_id: null });
+    expect(screen.getByRole("button", { name: /no project/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear project" })).not.toBeInTheDocument();
+    await expectClosed();
+  });
+});
+
+describe("ProjectPicker search", () => {
+  it("promotes an exact title for Enter and keeps partial matches in recent order", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    recordProjectUse("me", "workspace-1", "project-5");
+    recordProjectUse("me", "workspace-1", "project-2");
+    renderPicker({ onUpdate, projectId: null });
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "we");
+    expect(rows()).toEqual(["No project", "Mobile Web", "Web Portal", "Web"]);
+
+    await user.keyboard("b");
+    expect(rows()).toEqual(["No project", "Web", "Mobile Web", "Web Portal"]);
+    await user.keyboard("{Enter}");
+    expect(onUpdate).toHaveBeenCalledWith({ project_id: "project-4" });
+  });
+
+  it("filters the project list by title substring", async () => {
+    const user = userEvent.setup();
+
+    render(withI18n(<ProjectPicker projectId={null} onUpdate={vi.fn()} triggerRender={<PillButton />} />));
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    const search = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
+
+    await user.type(search, "mobile");
+    expect(screen.getByRole("button", { name: /mobile web/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /launch command center/i })).not.toBeInTheDocument();
+  });
+
+  it("matches Chinese project names by pinyin", async () => {
+    const user = userEvent.setup();
+
+    render(withI18n(<ProjectPicker projectId={null} onUpdate={vi.fn()} triggerRender={<PillButton />} />));
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    const search = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
+
+    await user.type(search, "shuju");
+    expect(screen.getByText("数据透明化")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mobile web/i })).not.toBeInTheDocument();
+  });
+
+  it("shows an empty state when no project matches", async () => {
+    const user = userEvent.setup();
+
+    render(withI18n(<ProjectPicker projectId={null} onUpdate={vi.fn()} triggerRender={<PillButton />} />));
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    const search = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
+
+    await user.type(search, "zzzznomatch");
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mobile web/i })).not.toBeInTheDocument();
+  });
+
+  it("commits the first match on Enter, not the empty row", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    render(<CreateDialogHarness onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "mobile");
+    await user.keyboard("{Enter}");
+
+    expect(onUpdate).toHaveBeenCalledWith({ project_id: "project-2" });
+    expect(onUpdate).not.toHaveBeenCalledWith({ project_id: null });
+  });
+
+  it("leaves Enter inert when the query matches nothing", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    render(<CreateDialogHarness onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "zzzznomatch");
+    await user.keyboard("{Enter}");
+
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("still reaches the empty row by arrow key while searching", async () => {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+
+    render(<CreateDialogHarness onUpdate={onUpdate} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "mobile");
+    await user.keyboard("{ArrowUp}{Enter}");
+
+    expect(onUpdate).toHaveBeenCalledWith({ project_id: null });
+  });
+
+  it("resets the search term after selecting a match and reopening", async () => {
+    const user = userEvent.setup();
+
+    render(<CreateDialogHarness onUpdate={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "mobile");
+    await user.click(await screen.findByRole("button", { name: /mobile web/i }));
+    await expectClosed();
+
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    const reopened = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
+    expect(reopened).toHaveValue("");
+    expect(screen.getByRole("button", { name: /launch command center/i })).toBeInTheDocument();
+    expect(screen.getByText("数据透明化")).toBeInTheDocument();
   });
 });

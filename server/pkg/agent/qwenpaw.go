@@ -6,7 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -129,8 +129,12 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
 
-	var outputMu sync.Mutex
-	var output strings.Builder
+	var output acpDeliverableTracker
+
+	// streamingCurrentTurn drops history that session/load replays. Otherwise
+	// the previous answer would be repeated in the output, and a long replay
+	// could fill msgCh and lose the only session ID report.
+	var streamingCurrentTurn atomic.Bool
 
 	promptDone := make(chan hermesPromptResult, 1)
 
@@ -139,15 +143,14 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		stdin:        stdin,
 		pending:      make(map[int]*pendingRPC),
 		pendingTools: make(map[string]*pendingToolCall),
+		acceptNotification: func(string) bool {
+			return streamingCurrentTurn.Load()
+		},
 		onMessage: func(msg Message) {
 			// hermesClient handles ACP tool names via hermesToolNameFromTitle.
 			// QwenPaw's tool names are already in the standard format, so no
 			// re-normalisation is needed.
-			if msg.Type == MessageText {
-				outputMu.Lock()
-				output.WriteString(msg.Content)
-				outputMu.Unlock()
-			}
+			output.observe(msg)
 			trySend(msgCh, msg)
 		},
 		onPromptDone: func(result hermesPromptResult) {
@@ -178,8 +181,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -300,6 +302,10 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 
 		// 4. Send the prompt and wait for PromptResponse.
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+		streamingCurrentTurn.Store(true)
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
@@ -343,11 +349,9 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		<-readerDone
 		<-stderrDone
 
-		outputMu.Lock()
-		finalOutput := output.String()
-		outputMu.Unlock()
+		finalOutput, providerErrorOutput := output.result()
 
-		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, finalOutput, providerErr)
+		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
 		// session/prompt also answers successfully for a refused or capped turn;
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("qwenpaw", finalStatus, finalError, promptStopReason)

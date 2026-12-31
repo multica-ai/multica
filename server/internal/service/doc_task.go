@@ -80,6 +80,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		return db.AgentTaskQueue{}, false, err
 	}
 
+	verification := s.MergeVerification(ctx, attr, agent.RuntimeID)
 	err = s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Agent row first, as on every enqueue path; holding it also
 		// serializes two comments racing to start the same agent's run.
@@ -88,6 +89,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		}
 		queued, err := qtx.GetQueuedDocThreadTaskForUpdate(ctx, db.GetQueuedDocThreadTaskForUpdateParams{
 			DocID: doc.ID, DocThreadID: threadID, AgentID: agent.ID,
+			Verification: verification, OriginatorUserID: attr.UserID,
 		})
 		if err == nil {
 			task, err = qtx.MergeDocCommentIntoQueuedTask(ctx, db.MergeDocCommentIntoQueuedTaskParams{
@@ -146,6 +148,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		"doc_id", util.UUIDToString(doc.ID),
 		"doc_thread_id", util.UUIDToString(threadID),
 	)
+	s.releaseOwnRun(ctx, attr, task)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, false, nil
@@ -259,7 +262,7 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 	}
 	// Redact and truncate before the doc row is locked: the output can be
 	// long, and live-editing saves wait on the same row.
-	content := truncateFallbackCommentBody(redact.Text(body), maxSynthesizedFallbackCommentRunes)
+	content := truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
 	// The agent's owner decides whether the run may still post on a doc that
 	// became private; read it before the transaction so the doc row lock is
 	// never held while waiting on a second pool connection.

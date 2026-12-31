@@ -87,6 +87,24 @@ func isManagedGitHubRemote(remoteURL string) bool {
 	return strings.EqualFold(u.Scheme, base.Scheme) && strings.EqualFold(u.Host, base.Host)
 }
 
+// checkoutConfiguredGitIdentityMode returns the workspace's configured agent
+// Git identity choice ("bot" or "host") independent of whether GitHub features
+// are currently paused. Falls back to the claim-time mode when cached settings
+// have not been loaded yet.
+func (d *Daemon) checkoutConfiguredGitIdentityMode(task activeRepoCheckoutTask) string {
+	mode := d.workspaceConfiguredGitIdentityMode(task.WorkspaceID)
+	if mode == "host" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasCachedSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasCachedSettings {
+			mode = "bot"
+		}
+	}
+	return mode
+}
+
 // checkoutGitIdentityMode is the Git identity mode a checkout for task runs
 // in, read from the workspace settings the daemon currently holds. When those
 // settings have not been loaded yet, the claim-time mode from the server wins.

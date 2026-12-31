@@ -270,8 +270,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			// descendant may ignore stdin EOF, so waiting first can deadlock every
 			// early-return path, including a rejected session resume.
 			cancel()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -432,6 +431,9 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
 			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
 		streamingCurrentTurn.Store(true)
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
 		// finished turn.

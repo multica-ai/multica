@@ -31,6 +31,11 @@ func TestNoCodeWritesLegacyLarkTables(t *testing.T) {
 			if !strings.HasSuffix(path, ".sql") && !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
+			// internal/testutil is linked only into tests. Its cleanup statements
+			// null these tables' parent columns the way the dropped keys did.
+			if strings.Contains(filepath.ToSlash(path), "internal/testutil/") {
+				return nil
+			}
 			source, err := os.ReadFile(path)
 			if err != nil {
 				return err

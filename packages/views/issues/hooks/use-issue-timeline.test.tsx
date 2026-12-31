@@ -64,6 +64,7 @@ vi.mock("@multica/core/issues/queries", () => ({
   }),
   issueKeys: {
     timeline: (id: string) => ["issues", "timeline", id],
+    commentTriggerPreview: (id: string) => ["issues", "comment-trigger-preview", id],
   },
 }));
 
@@ -84,34 +85,38 @@ const cacheUpdates = vi.hoisted(() => ({
   isFetching: 0,
   timelineCache: undefined as unknown,
   threadCaches: [] as Array<[unknown, unknown]>,
+  previewCaches: [] as Array<[unknown, unknown]>,
 }));
 
 vi.mock("@tanstack/react-query", async () => {
   const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
     "@tanstack/react-query",
   );
+  // One instance for every render, as QueryClientProvider hands out.
+  const client = {
+    invalidateQueries: vi.fn(() => {
+      cacheUpdates.invalidations += 1;
+    }),
+    setQueryData: vi.fn((_key: unknown, updater: unknown) => {
+      cacheUpdates.last = typeof updater === "function"
+        ? (updater as (old: unknown) => unknown)(queryState.data)
+        : updater;
+    }),
+    getQueryData: vi.fn(() => cacheUpdates.timelineCache),
+    getQueriesData: vi.fn(({ queryKey }: { queryKey: string[] }) =>
+      queryKey.includes("comment-trigger-preview") ? cacheUpdates.previewCaches : cacheUpdates.threadCaches),
+    cancelQueries: vi.fn(async () => {
+      cacheUpdates.cancellations += 1;
+    }),
+    isFetching: vi.fn(() => cacheUpdates.isFetching),
+  };
   return {
     ...actual,
     useQuery: (options: { queryKey: string[] }) => ({
       data: options.queryKey.includes("thread") ? queryState.threadData : queryState.data,
       isLoading: options.queryKey.includes("thread") ? false : queryState.isLoading,
     }),
-    useQueryClient: () => ({
-      invalidateQueries: vi.fn(() => {
-        cacheUpdates.invalidations += 1;
-      }),
-      setQueryData: vi.fn((_key: unknown, updater: unknown) => {
-        cacheUpdates.last = typeof updater === "function"
-          ? (updater as (old: unknown) => unknown)(queryState.data)
-          : updater;
-      }),
-      getQueryData: vi.fn(() => cacheUpdates.timelineCache),
-      getQueriesData: vi.fn(() => cacheUpdates.threadCaches),
-      cancelQueries: vi.fn(async () => {
-        cacheUpdates.cancellations += 1;
-      }),
-      isFetching: vi.fn(() => cacheUpdates.isFetching),
-    }),
+    useQueryClient: () => client,
     useMutationState: () => [],
   };
 });
@@ -120,13 +125,15 @@ vi.mock("@multica/core/realtime", () => ({
   useWSEvent: (event: string, handler: (payload: unknown) => void) => {
     wsHandlers.set(event, handler);
   },
-  useWSReconnect: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
+import { toast } from "sonner";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { getTestResources } from "../../test/i18n";
 import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
 import { registerReplyComposerFocus } from "../components/composer-focus";
 import { useIssueTimeline } from "./use-issue-timeline";
@@ -148,6 +155,7 @@ describe("useIssueTimeline", () => {
     cacheUpdates.isFetching = 0;
     cacheUpdates.timelineCache = undefined;
     cacheUpdates.threadCaches = [];
+    cacheUpdates.previewCaches = [];
     usePendingCommentsStore.getState().reset();
     useCommentDraftStore.setState({ drafts: {} });
   });
@@ -177,6 +185,26 @@ describe("useIssueTimeline", () => {
     expect(result.current.deleteComment).toBe(first.deleteComment);
     expect(result.current.toggleReaction).toBe(first.toggleReaction);
     expect(result.current.submitComment).toBe(first.submitComment);
+  });
+
+  it.each([
+    ["issue_assignee", "Comment posted, but the assigned agent wasn't triggered (No permission to use)"],
+    ["thread_parent", "Comment posted, but the agent you replied to wasn't triggered (No permission to use)"],
+  ])("warns about a refused %s after sending only when the composer had not", async (source, message) => {
+    const refusal = { target_type: "agent", target_id: "agent-1", status: "blocked", reason_code: "invocation_not_allowed", source };
+    const created = { id: "c-1", content: "hi", trigger_outcomes: [refusal] };
+    stableHandles.createMutateAsync.mockResolvedValueOnce(created).mockResolvedValueOnce(created);
+    vi.mocked(toast.warning).mockClear();
+    const { result } = renderHook(() => useIssueTimeline("issue-1", "user-1"), {
+      wrapper: ({ children }) => <I18nProvider locale="en" resources={getTestResources()}>{children}</I18nProvider>,
+    });
+
+    await act(async () => { await result.current.submitComment("hi"); });
+    expect(vi.mocked(toast.warning).mock.calls).toEqual([[message]]);
+
+    cacheUpdates.previewCaches = [[["preview"], { agents: [], blocked: [refusal] }]];
+    await act(async () => { await result.current.submitComment("hi again"); });
+    expect(toast.warning).toHaveBeenCalledTimes(1);
   });
 
   it("passes suppressed agent ids through editComment", async () => {

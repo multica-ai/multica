@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, LocateFixed, Maximize2, Minimize2, XIcon } from "@multica/ui/icons";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -48,11 +48,14 @@ export function SourceContextBadge({
   context,
   refetchIssue,
   parentIssue,
+  parentAction,
   parentProgress,
 }: {
   context: IssueSourceContext;
   refetchIssue: () => Promise<Issue | null | undefined>;
   parentIssue?: Issue | null;
+  /** Follows the parent's name and progress. */
+  parentAction?: ReactNode;
   parentProgress?: { done: number; total: number };
 }) {
   const { t } = useT("issues");
@@ -186,6 +189,7 @@ export function SourceContextBadge({
               </span>
             </span>
           )}
+          {parentIssue && parentAction}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {sourceStateLabel && (

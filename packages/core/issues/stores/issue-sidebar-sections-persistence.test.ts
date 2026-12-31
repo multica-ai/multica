@@ -7,13 +7,13 @@ import {
 } from "@multica/core/issues/stores";
 
 const STORAGE_KEY = "multica_issue_sidebar_sections";
-// An order saved while the sidebar still had Sub-issues, Details, Waiting and
-// Duplicates sections; the last two are now the Relations section.
+// An order saved while the sidebar still had Parent issue, Sub-issues, Details,
+// Waiting and Duplicates sections; the last two are now the Relations section.
 const SAVED_ORDER = [
   "properties", "quick_actions", "wakeups", "plugins", "parent", "sub_issues", "waiting", "duplicates",
   "pull_requests", "environments", "deliverables", "apps", "execution_log", "details", "metadata",
 ];
-const RETIRED = new Set(["sub_issues", "details", "waiting", "duplicates"]);
+const RETIRED = new Set(["parent", "sub_issues", "details", "waiting", "duplicates"]);
 
 async function reloadPreferences() {
   const saved = localStorage.getItem(STORAGE_KEY)!;
@@ -40,11 +40,11 @@ describe("issue sidebar persisted preferences", () => {
     const state = useIssueSidebarSectionsStore.getState();
     const order = [...selectIssueSidebarOrder(state)];
     expect(order.filter((id) => id !== "relations")).toEqual(savedOrder.filter((id) => !RETIRED.has(id)));
-    expect(order.indexOf("relations")).toBe(order.indexOf("parent") + 1);
-    expect(state.hidden).toEqual(["parent", "apps"]);
+    expect(order.indexOf("relations")).toBe(order.indexOf("plugins") + 1);
+    expect(state.hidden).toEqual(["apps"]);
     await reloadPreferences();
     expect(selectIssueSidebarOrder(useIssueSidebarSectionsStore.getState())).toEqual(order);
-    expect(useIssueSidebarSectionsStore.getState().hidden).toEqual(["parent", "apps"]);
+    expect(useIssueSidebarSectionsStore.getState().hidden).toEqual(["apps"]);
   });
 
   it("persists hiding and reordering, then restores defaults", async () => {

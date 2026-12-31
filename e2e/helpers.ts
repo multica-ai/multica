@@ -1,5 +1,5 @@
-import { expect, type Page } from "@playwright/test";
-import { TestApiClient } from "./fixtures";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { API_BASE, TestApiClient } from "./fixtures";
 
 const DEFAULT_E2E_NAME = "E2E User";
 const E2E_WORKER = process.env.TEST_PARALLEL_INDEX ?? process.env.TEST_WORKER_INDEX ?? "0";
@@ -28,6 +28,32 @@ export async function reloadAppPage(page: Page) {
 }
 
 /**
+ * Keep the one-time Projects introduction from opening over the page. Every
+ * E2E account is new to its browser, so it would open in every workspace.
+ */
+export async function skipProjectsIntro(target: Page | BrowserContext, token: string | null) {
+  const res = await fetch(`${API_BASE}/api/me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`GET /api/me failed: ${res.status}`);
+  const { id } = (await res.json()) as { id: string };
+  await target.addInitScript((userId) => {
+    localStorage.setItem(
+      "multica_projects_feature_intro_seen",
+      JSON.stringify({ state: { seenByUserId: { [userId]: true } }, version: 0 }),
+    );
+  }, id);
+}
+
+/** Open the app signed in, with the floating chat and one-time dialogs closed. */
+export async function signIn(target: Page | BrowserContext, token: string | null) {
+  if (!token) throw new Error("E2E login did not return an auth token");
+  await target.addInitScript((t) => {
+    localStorage.setItem("multica_token", t);
+    localStorage.setItem("multica:chat:isOpen", "false");
+  }, token);
+  await skipProjectsIntro(target, token);
+}
+
+/**
  * Log in as the default E2E user and ensure the workspace exists first.
  * Authenticates via API (send-code → DB read → verify-code), then injects
  * the token into localStorage so the browser session is authenticated.
@@ -43,15 +69,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
   );
   await api.markUserOnboarded();
 
-  const token = api.getToken();
-  if (!token) {
-    throw new Error("E2E login did not return an auth token");
-  }
-
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, api.getToken());
   await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
   await waitForIssuesPage(page);
   return workspace.slug;
@@ -67,17 +85,6 @@ export async function createTestApi(): Promise<TestApiClient> {
   await api.ensureWorkspace(`E2E Workspace ${E2E_WORKER}`, DEFAULT_E2E_WORKSPACE);
   await api.markUserOnboarded();
   return api;
-}
-
-export async function preferManualCreateMode(page: Page) {
-  await page.evaluate(() => {
-    localStorage.setItem(
-      "multica_create_mode",
-      JSON.stringify({ state: { lastMode: "manual" }, version: 0 }),
-    );
-  });
-  await reloadAppPage(page);
-  await waitForIssuesPage(page);
 }
 
 /** The app rail: workspace tiles, spaces, and the account menu. */

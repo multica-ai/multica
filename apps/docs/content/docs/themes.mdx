@@ -36,7 +36,7 @@ When you pick a font other than the default, or turn on Increase contrast, your 
 
 **Theme store** opens one window with the themes you installed plus official and community themes. Default isn't listed there; it is always in the dropdown. Search by name or author, and turn on **Show installed only** to hide what you don't have.
 
-Each store theme has a card with a screenshot (switch between its light and dark screenshot in the corner), its author, a description, how many times it has been downloaded, and a link to its GitHub repository. Themes you haven't installed are listed most downloaded first.
+Each store theme has a card with a screenshot (switch between its light and dark screenshot in the corner), its author, a description, how many times it has been downloaded, and a link to its GitHub repository. Store themes are sorted by download count, including those already installed.
 
 <Steps>
 <Step>
@@ -58,6 +58,8 @@ Click **Use** on an installed theme, or pick any theme from the dropdown. The th
 ### Remove
 
 Click **Remove** on an installed theme. If it was in use, Multica goes back to Default.
+
+On Desktop, a theme listed under **Themes folder** has no **Remove** button. Click **Open themes folder** and move its folder or `.zip` out of that directory.
 
 </Step>
 </Steps>
@@ -109,7 +111,9 @@ A self-hosted server lists the official registry, [multica-ai/multica-themes](ht
 
 | Variable | Effect |
 |---|---|
-| `MULTICA_THEME_REGISTRY_URL` | Points the store at another registry's `index.json`, for example a fork of the official one. |
+| `MULTICA_THEME_REGISTRY_URL` | Use an absolute HTTP or HTTPS URL for the registry’s `index.json`. Leave the variable empty to use the official registry. |
+
+If the URL is malformed, the server starts with the store disabled and logs `theme store: turned off`. With installed themes, **Manage** replaces **Theme store**. Otherwise there is no button. Correct or clear the URL and restart the server with the new configuration.
 
 See [Environment variables](/environment-variables) for the rest of the server configuration.
 

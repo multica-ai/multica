@@ -1,3 +1,4 @@
+import type { CommentTriggerOutcome } from "@multica/core/types";
 import type { useT } from "../i18n";
 
 // Shared blocked-trigger labels for preview and post-send feedback.
@@ -52,4 +53,28 @@ export function blockedShortReasonLabel(reasonCode: string, t: IssuesT): string 
     default:
       return t(($) => $.comment.trigger_blocked_short_generic);
   }
+}
+
+export type ImplicitRefusalSource = "issue_assignee" | "thread_parent";
+
+// A refusal by an agent the comment never named: the issue's assignee, or the
+// agent being replied to. Unlike a refused mention, that agent is known to
+// exist, so the copy can say outright that the author may not use it. An
+// unknown source gets the generic wording.
+export function implicitRefusalSource(outcome: CommentTriggerOutcome): ImplicitRefusalSource | null {
+  const { source } = outcome;
+  return source === "issue_assignee" || source === "thread_parent" ? source : null;
+}
+
+export function implicitRefusalLabel(source: ImplicitRefusalSource, t: IssuesT): string {
+  return source === "issue_assignee"
+    ? t(($) => $.comment.trigger_blocked_implicit_label_issue_assignee)
+    : t(($) => $.comment.trigger_blocked_implicit_label_thread_parent);
+}
+
+export function implicitRefusalToast(source: ImplicitRefusalSource, t: IssuesT): string {
+  const reason = t(($) => $.comment.trigger_blocked_short_implicit_not_allowed);
+  return source === "issue_assignee"
+    ? t(($) => $.comment.posted_implicit_refusal_issue_assignee, { reason })
+    : t(($) => $.comment.posted_implicit_refusal_thread_parent, { reason });
 }

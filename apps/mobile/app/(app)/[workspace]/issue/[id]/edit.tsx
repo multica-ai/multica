@@ -122,8 +122,10 @@ export default function EditIssue() {
 
   const headerLeft = useCallback(
     () => (
-      <Pressable onPress={onCancel} className="px-1 py-1">
-      <Text className="text-base text-brand">{t("common:actions.cancel")}</Text>
+      <Pressable onPress={onCancel} className="px-1 py-1 shrink-0">
+        <Text className="text-base text-brand" numberOfLines={1}>
+          {t("common:actions.cancel")}
+        </Text>
       </Pressable>
     ),
     [onCancel, t],
@@ -134,9 +136,9 @@ export default function EditIssue() {
       <Pressable
         onPress={onSave}
         disabled={!canSave}
-        className={canSave ? "px-1 py-1" : "px-1 py-1 opacity-40"}
+        className={canSave ? "px-1 py-1 shrink-0" : "px-1 py-1 shrink-0 opacity-40"}
       >
-        <Text className="text-base text-brand font-semibold">
+        <Text className="text-base text-brand font-semibold" numberOfLines={1}>
           {update.isPending ? t("edit.saving") : t("edit.save")}
         </Text>
       </Pressable>

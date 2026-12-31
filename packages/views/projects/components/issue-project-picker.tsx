@@ -2,6 +2,8 @@
 
 import { useState, type ComponentProps } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useAuthStore } from "@multica/core/auth";
+import { recordProjectUse } from "@multica/core/projects";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { projectMoveMayHandOff, resolveProjectWorkflow, useIssueWorkflows } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -20,11 +22,12 @@ export function IssueProjectPicker({
   issue,
   onUpdate,
   ...props
-}: ComponentProps<typeof ProjectPicker> & {
+}: Omit<ComponentProps<typeof ProjectPicker>, "recordPicks"> & {
   issue: { id: string; identifier: string; status: string; project_id: string | null };
 }) {
   const wsId = useWorkspaceId();
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
+  const userId = useAuthStore((s) => s.user?.id);
   const { workflows } = useIssueWorkflows(wsId);
   const [pending, setPending] = useState<Project | null>(null);
 
@@ -38,12 +41,13 @@ export function IssueProjectPicker({
       setPending(target);
       return;
     }
+    recordProjectUse(userId, wsId, updates.project_id);
     onUpdate(updates);
   };
 
   return (
     <>
-      <ProjectPicker {...props} onUpdate={update} />
+      <ProjectPicker {...props} recordPicks={false} onUpdate={update} />
       <WorkflowHandoffConfirmDialog
         issue={pending ? issue : null}
         toStatus=""
@@ -53,6 +57,7 @@ export function IssueProjectPicker({
           const next = pending;
           setPending(null);
           if (next) {
+            recordProjectUse(userId, wsId, next.id);
             onUpdate({
               project_id: next.id,
               enter_workflow_step: true,

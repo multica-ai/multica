@@ -456,8 +456,8 @@ exec sleep 30
 			defer cancel()
 			start := time.Now()
 			catalog, err := ListModels(ctx, "opencode", Command{Path: fake})
-			if err != nil || len(catalog.Models) != 0 {
-				t.Fatalf("timed-out discovery = %+v, %v", catalog, err)
+			if err == nil || len(catalog.Models) != 0 {
+				t.Fatalf("timed-out discovery = %+v, %v, want an error", catalog, err)
 			}
 			if elapsed := time.Since(start); elapsed > 3*time.Second {
 				t.Fatalf("discovery exceeded caller deadline: %v", elapsed)
@@ -482,8 +482,8 @@ echo 'p/m'
 	cancel()
 
 	catalog, err := ListModels(ctx, "opencode", Command{Path: fake})
-	if err != nil || len(catalog.Models) != 0 {
-		t.Fatalf("canceled discovery = %+v, %v", catalog, err)
+	if err == nil || len(catalog.Models) != 0 {
+		t.Fatalf("canceled discovery = %+v, %v, want an error", catalog, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("canceled discovery started a subprocess or marker check failed: %v", err)

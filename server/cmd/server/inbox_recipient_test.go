@@ -24,7 +24,7 @@ func TestCreateInboxItem_RecipientWorkspace(t *testing.T) {
 	agent := fx.Agent(t, "Current agent", "")
 	otherAgent := fx.Agent(t, "Other agent", "", testutil.Cols{"workspace_id": otherWorkspace})
 	deletedAgent := fx.Agent(t, "Deleted agent", "")
-	fx.Exec(t, `DELETE FROM agent WHERE id = $1`, deletedAgent)
+	fx.Exec(t, testutil.DeleteAgentByID, deletedAgent)
 	issue := fx.Issue(t, "Recipient guard")
 	fx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, issue)
 	queries := db.New(testPool)

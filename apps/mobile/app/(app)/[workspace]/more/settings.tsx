@@ -328,7 +328,7 @@ function NavRow({
       )}
     >
       {leading}
-      <View className="flex-1">
+      <View className="flex-1 min-w-0">
         <Text className="text-base font-medium text-foreground">{title}</Text>
         {subtitle ? (
           <Text className="text-sm text-muted-foreground mt-0.5">
@@ -377,11 +377,13 @@ function WorkspaceRow({
     <Pressable
       onPress={onPress}
       disabled={isActive}
-      className="flex-row items-center px-4 py-3.5 active:bg-secondary"
+      className="flex-row items-center gap-3 px-4 py-3.5 active:bg-secondary"
     >
-      <View className="flex-1">
+      <View className="flex-1 min-w-0">
         <Text className="text-base font-medium text-foreground">{name}</Text>
-        <Text className="text-xs text-muted-foreground mt-0.5">/{slug}</Text>
+        <Text className="text-xs text-muted-foreground mt-0.5" numberOfLines={1}>
+          /{slug}
+        </Text>
       </View>
       <Ionicons
         name={isActive ? "checkmark" : "chevron-forward"}

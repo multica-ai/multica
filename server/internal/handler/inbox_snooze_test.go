@@ -273,6 +273,7 @@ func subscribeInboxEvents(workspaceID string) *[]string {
 	var mu sync.Mutex
 	for _, eventType := range []string{
 		protocol.EventInboxNew, protocol.EventInboxSnoozed, protocol.EventInboxUnsnoozed, protocol.EventInboxBatchRead,
+		protocol.EventInboxRead, protocol.EventInboxUnread, protocol.EventInboxArchived, protocol.EventInboxBatchArchived,
 	} {
 		testHandler.Bus.Subscribe(eventType, func(e events.Event) {
 			if e.WorkspaceID != workspaceID {

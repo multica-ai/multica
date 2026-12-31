@@ -68,9 +68,9 @@ const THEME_SWATCH_BASE: Record<PreviewMode, SwatchTokens> = {
     foreground: "oklch(0.141 0.005 286)",
     "muted-foreground": "oklch(0.505 0.016 286)",
     brand: "oklch(0.561 0.194 256.4)",
-    warning: "oklch(0.75 0.16 85)",
-    success: "oklch(0.55 0.16 145)",
-    info: "oklch(0.55 0.18 250)",
+    warning: "oklch(0.495 0.145 72)",
+    success: "oklch(0.485 0.15 145)",
+    info: "oklch(0.485 0.18 250)",
   },
   dark: {
     "app-shell": "oklch(0.155 0.005 286)",
@@ -81,9 +81,9 @@ const THEME_SWATCH_BASE: Record<PreviewMode, SwatchTokens> = {
     foreground: "oklch(0.985 0 0)",
     "muted-foreground": "oklch(0.705 0.015 286)",
     brand: "oklch(0.65 0.16 255)",
-    warning: "oklch(0.7 0.16 85)",
-    success: "oklch(0.65 0.15 145)",
-    info: "oklch(0.65 0.18 250)",
+    warning: "oklch(0.79 0.145 78)",
+    success: "oklch(0.72 0.15 145)",
+    info: "oklch(0.74 0.16 250)",
   },
 };
 

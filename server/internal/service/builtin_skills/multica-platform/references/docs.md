@@ -51,6 +51,9 @@ person using their own or an unowned agent).
   personal docs or you are replying in their private doc or 1-on-1 chat.
 - Never quote or copy content from a `private` doc into a shared issue, team
   doc, or public channel unless the user explicitly asks you to publish it.
+- A `mention://doc/<id>` link to a private doc is labelled "Private doc" (or
+  its translation), not its title. Read it with `multica doc get <id>`; in a
+  shared thread, do not repeat its title or content in your reply.
 - When neither `--folder`/`--parent` nor `--visibility` is given, the server
   defaults new docs and folders to `private` (owned by the triggering user)
   during 1-on-1 chats and private doc discussions, and to `workspace` in
@@ -92,11 +95,11 @@ with it. Moves and folder commands do not take it.
 
 ## Review comments
 
-Reviewers leave feedback as comment threads anchored to doc text. Before
+Reviewers leave feedback as comment threads on the whole doc or anchored to doc text. Before
 revising a doc someone reviewed, run `multica doc comment list <doc-id>`.
 Resolved threads are hidden unless you pass `--include-resolved` or
-`--thread`; each root comment's `anchor_quote` is the text it was left on,
-and `--output json` has the full comment text.
+`--thread`; each root comment's `anchor_quote` is the text it was left on
+(empty for a document-level discussion), and `--output json` has the full comment text.
 
 You can reply in an existing thread:
 

@@ -2,6 +2,8 @@ import { queryOptions } from "@tanstack/react-query";
 import { api, type ApiError } from "../api";
 import type { StorageUsage } from "../types";
 
+export { formatStorageBytes } from "./storage-format";
+
 /**
  * Attachment storage limit (MUL-9489).
  *
@@ -30,6 +32,8 @@ export function storageUsageOptions(wsId: string) {
 
 /** What a refused upload reports: the workspace's bytes and its limit. */
 export interface StorageLimitReached {
+  /** Includes the whole copy when creating a sub-issue from attachments. */
+  requestedBytes?: number;
   usedBytes: number | null;
   limitBytes: number | null;
 }
@@ -45,36 +49,16 @@ export function storageLimitReachedFromError(error: unknown): StorageLimitReache
   const { status, body } = error as Partial<Pick<ApiError, "status" | "body">>;
   if (status !== 403) return null;
   if (typeof body !== "object" || body === null) return null;
-  const value = body as { code?: unknown; used_bytes?: unknown; limit_bytes?: unknown };
+  const value = body as { code?: unknown; used_bytes?: unknown; limit_bytes?: unknown; requested_bytes?: unknown };
   if (value.code !== STORAGE_LIMIT_REACHED_CODE) return null;
   const bytes = (v: unknown) =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
-  return { usedBytes: bytes(value.used_bytes), limitBytes: bytes(value.limit_bytes) };
-}
-
-const STORAGE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
-
-/**
- * Storage in decimal units, as plans are sold: 1 GB is 10^9 bytes. Whole
- * numbers drop the decimal ("1 GB"); others keep one ("23.4 GB").
- */
-export function formatStorageBytes(bytes: number, locale?: string): string {
-  let value = Math.max(0, bytes);
-  let unit = 0;
-  while (value >= 1000 && unit < STORAGE_UNITS.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  let rounded = Math.round(value * 10) / 10;
-  // 999.99 MB rounds to 1000 MB; show it as 1 GB instead.
-  if (rounded >= 1000 && unit < STORAGE_UNITS.length - 1) {
-    rounded = Math.round(rounded / 100) / 10;
-    unit++;
-  }
-  const formatted = new Intl.NumberFormat(locale, {
-    maximumFractionDigits: Number.isInteger(rounded) ? 0 : 1,
-  }).format(rounded);
-  return `${formatted} ${STORAGE_UNITS[unit]}`;
+  const requested = bytes(value.requested_bytes);
+  return {
+    usedBytes: bytes(value.used_bytes),
+    limitBytes: bytes(value.limit_bytes),
+    ...(requested !== null && Number.isSafeInteger(requested) ? { requestedBytes: requested } : {}),
+  };
 }
 
 /** The share of the limit in use, 0–100, for a progress bar. */

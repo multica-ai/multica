@@ -18,18 +18,21 @@ function TooltipHint({
   label,
   shortcut,
   side = "top",
+  delay,
   children,
 }: {
   label: ReactNode;
   /** Decorative keycaps shown after the label. */
   shortcut?: ReactNode;
   side?: ComponentProps<typeof TooltipContent>["side"];
+  /** Override the provider's hover open delay in milliseconds. */
+  delay?: ComponentProps<typeof TooltipTrigger>["delay"];
   children: ReactElement;
 }) {
   if (label == null || label === false || label === "") return children;
   return (
     <Tooltip>
-      <TooltipTrigger render={children} />
+      <TooltipTrigger delay={delay} render={children} />
       <TooltipContent side={side}>
         {label}
         {shortcut}

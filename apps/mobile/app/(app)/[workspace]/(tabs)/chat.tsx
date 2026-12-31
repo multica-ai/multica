@@ -546,6 +546,7 @@ export default function ChatTab() {
           <RuntimeRequiredBanner agentName={currentAgent.name} />
         ) : null}
         <ChatComposer
+          sessionId={activeSession?.id ?? null}
           value={draft}
           onChangeText={(next) => setDraft(draftKey, next)}
           onSend={handleSend}
