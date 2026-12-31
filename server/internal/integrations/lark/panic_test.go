@@ -77,3 +77,36 @@ func TestWSConnectorSkipsFrameThatPanics(t *testing.T) {
 		}
 	}
 }
+
+// Receipt evidence is recorded before the message is handled. A panic there
+// costs the evidence only, and the next message tries again.
+func TestWSReceiptPanicStillHandlesAndAcksMessage(t *testing.T) {
+	t.Parallel()
+	conn := newFakeWSConn()
+	msg := receiptMessage()
+	c := quietConnector(t, conn, FrameDecoderFunc(func([]byte, Installation) (InboundMessage, bool, error) {
+		return msg, true, nil
+	}), time.Hour)
+	records := 0
+	c.cfg.InboundVerifier = receiptVerifierFunc(func(context.Context, Installation, InboundMessage) error {
+		records++
+		panic("receipt")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	pushDataFrame(conn, []byte("1"), "1")
+	pushDataFrame(conn, []byte("2"), "2")
+	handled := 0
+	if err := c.Run(ctx, Installation{AppID: msg.AppID}, func(context.Context, InboundMessage) (DispatchResult, error) {
+		handled++
+		if handled == 2 {
+			cancel()
+		}
+		return DispatchResult{}, nil
+	}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if acks := len(conn.snapshot()); records != 2 || handled != 2 || acks != 2 {
+		t.Fatalf("records/handled/ACKs = %d/%d/%d, want 2 each", records, handled, acks)
+	}
+}

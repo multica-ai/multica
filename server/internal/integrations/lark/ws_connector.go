@@ -406,16 +406,8 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 		}
 
 		if !receiptRecorded && c.cfg.InboundVerifier != nil &&
-			frame.Method == FrameMethodData && frame.HeaderValue(FrameHeaderTypeKey) == FrameHeaderTypeEvent &&
-			validReceiptMessage(inst, msg) {
-			verifyCtx, cancelVerify := context.WithTimeout(ctx, 250*time.Millisecond)
-			verifyErr := c.cfg.InboundVerifier.RecordInboundReceipt(verifyCtx, inst, msg)
-			cancelVerify()
-			if verifyErr != nil {
-				log.Warn("lark ws connector: record inbound receipt failed", "err", verifyErr.Error())
-			} else {
-				receiptRecorded = true
-			}
+			frame.Method == FrameMethodData && frame.HeaderValue(FrameHeaderTypeKey) == FrameHeaderTypeEvent {
+			receiptRecorded = c.recordReceipt(ctx, inst, msg, log)
 		}
 
 		if emitErr := c.enrichAndEmit(ctx, msg, creds, emit, log); emitErr != nil {
@@ -445,6 +437,23 @@ func (c *WSLongConnConnector) decode(payload []byte, inst Installation, log *slo
 	err = errPanicked
 	msg, ok, err = c.cfg.FrameDecoder.Decode(payload, inst)
 	return msg, ok, err
+}
+
+// recordReceipt stores the evidence that this connection receives messages and
+// reports whether it did. A failure or a panic costs only the evidence: the
+// message is still handled, and the next one tries again.
+func (c *WSLongConnConnector) recordReceipt(ctx context.Context, inst Installation, msg InboundMessage, log *slog.Logger) bool {
+	defer channel.RecoverPanic(log, "lark: record inbound receipt", "message_id", msg.MessageID)
+	if !validReceiptMessage(inst, msg) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if err := c.cfg.InboundVerifier.RecordInboundReceipt(ctx, inst, msg); err != nil {
+		log.Warn("lark ws connector: record inbound receipt failed", "err", err.Error())
+		return false
+	}
+	return true
 }
 
 // enrichAndEmit adds the context the user explicitly attached (quoted reply /

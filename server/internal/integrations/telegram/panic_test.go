@@ -80,3 +80,12 @@ func TestHandOffAlbumSkipsAlbumThatPanics(t *testing.T) {
 		t.Fatalf("handOffAlbum: %v", err)
 	}
 }
+
+// Telegram's updates are decoded as one batch, so this decoder must not panic
+// out of it. A nil receiver is the simplest way to make it panic.
+func TestRichMessageDecodePanicDoesNotEscape(t *testing.T) {
+	var r *richMessage
+	if err := r.UnmarshalJSON([]byte(`{"blocks":[]}`)); err != nil {
+		t.Fatalf("err = %v, want nil so the rest of the batch decodes", err)
+	}
+}
