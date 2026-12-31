@@ -487,6 +487,58 @@ if ($unreadyResult.Probes.Count -ne 45) {
 }
 
 # ---------------------------------------------------------------------------
+# 6b. Get-LatestVersion reads the tag from the releases page redirect
+# ---------------------------------------------------------------------------
+$latestVersionCases = @(
+    @{ Label = "redirect to a release"; Response = "302 Found`r`nLocation: https://github.com/multica-ai/multica/releases/tag/v0.15.0"; Expected = "v0.15.0" }
+    @{ Label = "redirect to something else"; Response = "302 Found`r`nLocation: https://github.com/login"; Expected = $null }
+    @{ Label = "no redirect"; Response = "200 OK"; Expected = $null }
+    @{ Label = "rate limited"; Response = "403 Forbidden"; Expected = $null }
+)
+foreach ($case in $latestVersionCases) {
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $server = [powershell]::Create()
+    try {
+        # Answer one request, and return its request line.
+        $null = $server.AddScript({
+            param($Listener, $Response)
+            $client = $Listener.AcceptTcpClient()
+            try {
+                $stream = $client.GetStream()
+                $reader = New-Object System.IO.StreamReader $stream
+                $requestLine = $reader.ReadLine()
+                while ($reader.ReadLine()) { }
+                $bytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $Response`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+                $stream.Write($bytes, 0, $bytes.Length)
+                $requestLine
+            } finally {
+                $client.Close()
+            }
+        }).AddArgument($listener).AddArgument($case.Response)
+        $pending = $server.BeginInvoke()
+        $port = $listener.LocalEndpoint.Port
+        $result = & {
+            Invoke-Expression $definitions
+            Get-LatestVersion -ReleasesUrl "http://127.0.0.1:$port/releases"
+        }
+        if (-not $pending.AsyncWaitHandle.WaitOne(10000)) {
+            Fail-Test "Get-LatestVersion [$($case.Label)]: no request reached the releases page"
+        }
+        $requestLine = "$($server.EndInvoke($pending))"
+    } finally {
+        $listener.Stop()
+        $server.Dispose()
+    }
+    if ($requestLine -ne "GET /releases/latest HTTP/1.1") {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: unexpected request '$requestLine'"
+    }
+    if ($result -ne $case.Expected) {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: expected '$($case.Expected)' got '$result'"
+    }
+}
+
+# ---------------------------------------------------------------------------
 # 7. CLI install: multica.exe is only replaced by an archive that matches its
 #    own checksums.txt entry, and a failed swap keeps the installed binary.
 # ---------------------------------------------------------------------------
@@ -501,6 +553,7 @@ param(
     [string]$CaseDir,
     [string]$Checksums,
     [string]$Installed,
+    [switch]$LatestUnknown,
     [switch]$SwapFails
 )
 
@@ -517,7 +570,7 @@ if ($banner -ge 0) { $index = $banner }
 Invoke-Expression $source.Substring(0, $index)
 
 function Get-WindowsCliArch { return "amd64" }
-function Get-LatestVersion { return "v0.15.0" }
+function Get-LatestVersion { if ($LatestUnknown) { return $null }; return "v0.15.0" }
 function Add-ToUserPath { }
 function multica { return "multica $Installed (commit: 0000000)" }
 function Test-CommandExists {
@@ -577,6 +630,7 @@ $cliCases = @(
     @{ Label = "checksum mismatch"; Installed = "0.14.0"; Checksums = "mismatch"; Fails = $true; Binary = "old-binary"; Expect = @("Checksum verification failed", $unchanged) }
     @{ Label = "swap fails"; Installed = "0.14.0"; Checksums = "valid"; SwapFails = $true; Fails = $true; Binary = "old-binary"; Expect = @("simulated move failure", "The previously installed CLI was kept") }
     @{ Label = "source build of the latest release"; Installed = "v0.15.0-3-gabc1234-dirty"; Checksums = "valid"; NoDownload = $true; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.15.0)") }
+    @{ Label = "latest release unknown"; Installed = "0.14.0"; LatestUnknown = $true; Checksums = "valid"; NoDownload = $true; Binary = "old-binary"; Expect = @("Could not determine the latest Multica CLI release", "keeping the installed v0.14.0"); Reject = "up to date" }
 )
 # Only Windows locks a running .exe, so only there can this be proven.
 if ($env:OS -eq "Windows_NT") {
@@ -606,6 +660,7 @@ foreach ($case in $cliCases) {
             Set-Content -Path $target -Value "old-binary" -NoNewline
         }
     }
+    if ($case.ContainsKey("LatestUnknown")) { $runnerArgs += "-LatestUnknown" }
     if ($case.ContainsKey("SwapFails")) { $runnerArgs += "-SwapFails" }
 
     $expectedFiles = @("multica.exe")
@@ -634,6 +689,7 @@ foreach ($case in $cliCases) {
     foreach ($text in $case.Expect) {
         if ($output -notmatch [regex]::Escape($text)) { $problems += "expected the output to contain: $text" }
     }
+    if ($case.ContainsKey("Reject") -and $output -match [regex]::Escape($case.Reject)) { $problems += "expected the output not to contain: $($case.Reject)" }
     if ($problems) {
         Write-Host $output
         Fail-Test "[$($case.Label)] $($problems -join '; ')"

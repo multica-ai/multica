@@ -209,10 +209,27 @@ function Assert-ComposeSupportsSelfHost {
     }
 }
 
+# Latest release tag, or $null when it cannot be determined. Like install.sh,
+# this reads it from the releases page redirect: api.github.com allows only 60
+# anonymous requests an hour per IP. HttpWebRequest is the one client that exposes
+# a redirect the same way in Windows PowerShell 5.1 and PowerShell 7.
 function Get-LatestVersion {
+    param([string]$ReleasesUrl = "$RepoWebUrl/releases")
+
     try {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/multica-ai/multica/releases/latest" -ErrorAction Stop
-        return $release.tag_name
+        $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create("$ReleasesUrl/latest")
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 30000
+        $response = $request.GetResponse()
+        try {
+            $location = $response.Headers["Location"]
+        } finally {
+            $response.Close()
+        }
+        if ($location -match '/releases/tag/(v\d+\.\d+\.\d+)$') {
+            return $Matches[1]
+        }
+        return $null
     } catch {
         return $null
     }
@@ -506,16 +523,20 @@ function Install-Cli {
         $currentVer = Get-InstalledCliVersion
         $latestVer = Get-LatestVersion
 
-        $currentCmp = if ($currentVer) { $currentVer -replace '^v','' } else { $null }
-        $latestCmp = if ($latestVer) { $latestVer -replace '^v','' } else { $null }
+        if (-not $latestVer) {
+            # The installed CLI still works, so keep it, but do not call it up to date.
+            $installed = if ($currentVer) { $currentVer } else { "CLI" }
+            Write-Warn "Could not determine the latest Multica CLI release; keeping the installed $installed. Check your network connection and re-run the installer to upgrade."
+            return
+        }
 
-        $isUpToDate = $currentCmp -and -not $latestCmp
-        if (-not $isUpToDate) {
-            try {
-                $isUpToDate = $currentCmp -and $latestCmp -and ([System.Version]$currentCmp -ge [System.Version]$latestCmp)
-            } catch {
-                $isUpToDate = $currentCmp -and $latestCmp -and ($currentCmp -eq $latestCmp)
-            }
+        $currentCmp = if ($currentVer) { $currentVer -replace '^v','' } else { $null }
+        $latestCmp = $latestVer -replace '^v',''
+
+        try {
+            $isUpToDate = $currentCmp -and ([System.Version]$currentCmp -ge [System.Version]$latestCmp)
+        } catch {
+            $isUpToDate = $currentCmp -and ($currentCmp -eq $latestCmp)
         }
 
         if ($isUpToDate) {
