@@ -127,6 +127,12 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to archive project")
 		return
 	}
+	if err := qtx.DisableArchivedProjectMemberCheckins(r.Context(), db.DisableArchivedProjectMemberCheckinsParams{
+		ProjectID: project.ID, WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to disable project member check-ins")
+		return
+	}
 	paused, err := qtx.PauseAutopilotsByArchivedProject(r.Context(), db.PauseAutopilotsByArchivedProjectParams{
 		WorkspaceID: project.WorkspaceID,
 		ProjectID:   project.ID,

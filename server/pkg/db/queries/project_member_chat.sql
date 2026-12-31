@@ -38,6 +38,19 @@ UPDATE project_member_chat SET
 WHERE project_id = $1 AND user_id = $2
 RETURNING *;
 
+-- name: DisableArchivedProjectMemberCheckins :exec
+-- ArchiveProject handles the original chat on the project row.
+UPDATE project_member_chat SET
+    checkin_enabled = FALSE,
+    checkin_next_at = NULL,
+    checkin_paused_reason = CASE
+        WHEN checkin_enabled THEN 'project_closed'
+        ELSE checkin_paused_reason
+    END,
+    updated_at = now()
+WHERE project_id = $1 AND workspace_id = $2
+  AND (checkin_enabled OR checkin_next_at IS NOT NULL);
+
 -- name: UpdateProjectMemberChatCheckinConfig :one
 UPDATE project_member_chat SET
     checkin_enabled = $3,

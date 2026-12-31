@@ -582,3 +582,35 @@ func TestProjectMemberChat_ActivityFollowsEachOwner(t *testing.T) {
 		t.Error("the removal touched the remaining member")
 	}
 }
+
+func TestArchiveAndRestoreProjectKeepsMemberCheckinsOff(t *testing.T) {
+	p := newProjectPair(t)
+	p.join(t)
+	for _, user := range []string{testUserID, p.other} {
+		got := p.put(t, user, map[string]any{
+			"checkin_enabled": true, "checkin_interval_seconds": 1800, "checkin_instructions": "Review open issues",
+		}, http.StatusOK)
+		if !got.CheckinEnabled || got.CheckinNextAt == nil {
+			t.Fatal("expected a scheduled check-in before archiving")
+		}
+	}
+
+	if w := archiveProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("archive: %d %s", w.Code, w.Body.String())
+	}
+	if w := restoreProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
+	}
+	for _, user := range []string{testUserID, p.other} {
+		got := p.get(t, user)
+		if got.CheckinEnabled || got.CheckinNextAt != nil || strOr(got.CheckinPausedReason) != "project_closed" {
+			t.Errorf("restored check-in for %s: enabled=%v next=%v reason=%q", user, got.CheckinEnabled, got.CheckinNextAt, strOr(got.CheckinPausedReason))
+		}
+		if got.CheckinIntervalSeconds != 1800 {
+			t.Errorf("lost check-in preferences for %s", user)
+		}
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE project_id=$1 AND user_id=$2 AND checkin_instructions=$3", p.project.ID, p.other, "Review open issues"); n != 1 {
+		t.Error("lost the second member's check-in instructions")
+	}
+}
