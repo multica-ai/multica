@@ -808,6 +808,43 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["shows the full label on focus and hover when it is cut off", 240, true],
+    ["shows no tooltip when the label fits", 80, false],
+  ])("row: %s, and still opens the prompt on click", async (_name, scrollWidth, shown) => {
+    mocks.getPromptState.mockResolvedValue({
+      version: "0.14.2",
+      shouldAutoOpen: false,
+      dismissed: true,
+    });
+    const trigger = await renderHydratedDeferred("v1-row");
+    const label = trigger.querySelector<HTMLElement>('[data-slot="update-ready-label"]')!;
+    // jsdom has no layout, so give the label the box a browser would.
+    label.style.overflowX = "hidden";
+    Object.defineProperties(label, {
+      scrollWidth: { configurable: true, value: scrollWidth },
+      clientWidth: { configurable: true, value: 120 },
+    });
+    const tooltip = () => document.querySelector('[data-slot="tooltip-content"]');
+    const expectTooltip = () =>
+      shown ? expect(tooltip()).toHaveTextContent("Update ready") : expect(tooltip()).toBeNull();
+
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => trigger.focus());
+    expectTooltip();
+    act(() => trigger.blur());
+
+    fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expectTooltip();
+
+    fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+    fireEvent.click(trigger);
+    expect(screen.getByText("v0.14.2 will be applied on next launch.")).toBeInTheDocument();
+  });
+
   it("uses the Multica 1.0 dot size on the collapsed rail and keeps the classic one", async () => {
     vi.useRealTimers();
     mocks.getPromptState.mockResolvedValue({

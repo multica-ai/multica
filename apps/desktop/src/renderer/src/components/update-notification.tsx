@@ -18,6 +18,7 @@ import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   CORNER_NOTICE_WIDTH_CLASS,
@@ -34,6 +35,7 @@ import {
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { ArrowDownToLine, ArrowUpRight, RefreshCw, X } from "@multica/ui/icons";
 import {
+  UI_CLIP_UNTIL_SETTLED,
   UI_EASE_IN,
   UI_EASE_OUT,
   UI_MOTION_DURATION,
@@ -749,28 +751,33 @@ function UpdateRailEntryButton({
   const isPresent = useIsPresent();
   const label = t(($) => $.desktop.updates.banner_title);
   const isRow = variant === "v1-row";
-  // A full-width row only fades; scaling it would shift its edges.
-  const hiddenScale = isRow ? 1 : 0.9;
+  // The row takes its height gradually, so the list above it does not jump.
+  const hidden = isRow
+    ? { opacity: 0, height: 0, overflow: "hidden" }
+    : { opacity: 0, scale: prefersReducedMotion ? 1 : 0.9 };
 
   return (
     <motion.div
       data-slot="update-notification-entry"
       inert={!isPresent}
-      initial={prefersReducedMotion ? false : { opacity: 0, scale: hiddenScale }}
+      initial={prefersReducedMotion ? false : hidden}
       animate={{
         opacity: 1,
-        scale: 1,
+        ...(isRow ? { height: "auto", ...UI_CLIP_UNTIL_SETTLED } : { scale: 1 }),
         transition: {
           duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.fast,
           ease: UI_EASE_OUT,
         },
       }}
       exit={{
-        opacity: 0,
-        scale: prefersReducedMotion ? 1 : hiddenScale,
+        ...hidden,
         transition: {
-          duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.micro,
-          ease: UI_EASE_IN,
+          duration: prefersReducedMotion
+            ? 0
+            : isRow
+              ? UI_MOTION_DURATION.fast
+              : UI_MOTION_DURATION.micro,
+          ease: isRow ? UI_EASE_OUT : UI_EASE_IN,
         },
       }}
       className={cn(
@@ -780,18 +787,29 @@ function UpdateRailEntryButton({
     >
       <Popover open={open} onOpenChange={onOpenChange} modal={false}>
         {isRow ? (
-          <PopoverTrigger
-            data-slot="update-notification-trigger"
-            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left text-label text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground"
-          >
-            <span className="flex size-4 shrink-0 items-center justify-center">
-              <ArrowDownToLine aria-hidden="true" className="size-[15px] text-muted-foreground" />
-            </span>
-            <span className="min-w-0 flex-1 truncate">{label}</span>
-            <span aria-hidden="true" className={V1_UNREAD_DOT_SLOT_CLASS}>
-              <span data-slot="update-ready-dot" className="size-1.5 rounded-full bg-success" />
-            </span>
-          </PopoverTrigger>
+          // The gap below is part of the animated height.
+          <div className="pb-1.5">
+            <TruncatedTooltip
+              content={label}
+              side="right"
+              labelSelector='[data-slot="update-ready-label"]'
+            >
+              <PopoverTrigger
+                data-slot="update-notification-trigger"
+                className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left text-label text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground"
+              >
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <ArrowDownToLine aria-hidden="true" className="size-[15px] text-muted-foreground" />
+                </span>
+                <span data-slot="update-ready-label" className="min-w-0 flex-1 truncate">
+                  {label}
+                </span>
+                <span aria-hidden="true" className={V1_UNREAD_DOT_SLOT_CLASS}>
+                  <span data-slot="update-ready-dot" className="size-1.5 rounded-full bg-success" />
+                </span>
+              </PopoverTrigger>
+            </TruncatedTooltip>
+          </div>
         ) : (
           <TooltipHint label={label} side="right">
             <PopoverTrigger

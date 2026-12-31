@@ -1917,84 +1917,86 @@ function V1WorkspaceSidebarContent({
             </div>
           ) : null}
 
-          {footerSlot}
-
-          <div
-            data-slot="v1-bottom-dock"
-            className="flex items-center justify-between gap-1 -mr-0.5 pl-0.5"
-          >
-            {userId ? (
-              <div className="flex shrink-0">
-                <AccountMenu variant="dock" />
-              </div>
-            ) : (
-              <span aria-hidden="true" />
-            )}
-
+          {/* No gap here: the slot brings its own, so it can animate from zero height. */}
+          <div>
+            {footerSlot}
             <div
-              data-tour-anchor={"agents" satisfies TourAnchor}
-              className="flex items-center gap-0.5 rounded-md"
+              data-slot="v1-bottom-dock"
+              className="flex items-center justify-between gap-1 -mr-0.5 pl-0.5"
             >
-              {!guest && wsId ? (
-                // The quota button may be absent. Its siblings are
-                // positioned from that edge, so reveal the group together.
-                <div className="contents has-[[data-quota-pending]]:invisible">
-                  <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="top">
-                    <AppLink
-                      href={p.agents()}
-                      aria-label={t(($) => $.nav.agents_and_squads)}
-                      aria-current={onDirectory ? "page" : undefined}
-                      data-slot="v1-directory-entry"
-                      className={dockIconClass(onDirectory)}
-                    >
-                      <Users aria-hidden="true" className="size-[15px]" />
-                    </AppLink>
-                  </TooltipHint>
-                  <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
-                    <AppLink
-                      href={p.runtimes()}
-                      aria-label={t(($) => $.nav.runtimes)}
-                      aria-current={onRuntimes ? "page" : undefined}
-                      data-slot="v1-runtimes-entry"
-                      className={dockIconClass(onRuntimes)}
-                    >
-                      <Monitor aria-hidden="true" className="size-[15px]" />
-                      {offlineRuns ? (
-                        <span
-                          aria-hidden="true"
-                          className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
-                        />
-                      ) : null}
-                    </AppLink>
-                  </TooltipHint>
-                  <TooltipHint label={t(($) => $.nav.usage)} side="top">
-                    <AppLink
-                      href={p.usage()}
-                      aria-label={t(($) => $.nav.usage)}
-                      aria-current={onUsage ? "page" : undefined}
-                      data-slot="v1-usage-entry"
-                      className={dockIconClass(onUsage)}
-                    >
-                      <BarChart3 aria-hidden="true" className="size-[15px]" />
-                    </AppLink>
-                  </TooltipHint>
-                  <div className="flex shrink-0 empty:hidden">
-                    <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden data-quota-pending />} />
-                  </div>
+              {userId ? (
+                <div className="flex shrink-0">
+                  <AccountMenu variant="dock" />
                 </div>
-              ) : null}
+              ) : (
+                <span aria-hidden="true" />
+              )}
 
-              <TooltipHint label={t(($) => $.nav.settings)} side="top">
-                <AppLink
-                  href={p.settings()}
-                  aria-label={t(($) => $.nav.settings)}
-                  aria-current={onSettings ? "page" : undefined}
-                  data-slot="v1-settings-entry"
-                  className={dockIconClass(onSettings)}
-                >
-                  <Settings aria-hidden="true" className="size-[15px]" />
-                </AppLink>
-              </TooltipHint>
+              <div
+                data-tour-anchor={"agents" satisfies TourAnchor}
+                className="flex items-center gap-0.5 rounded-md"
+              >
+                {!guest && wsId ? (
+                  // The quota button may be absent. Its siblings are
+                  // positioned from that edge, so reveal the group together.
+                  <div className="contents has-[[data-quota-pending]]:invisible">
+                    <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="top">
+                      <AppLink
+                        href={p.agents()}
+                        aria-label={t(($) => $.nav.agents_and_squads)}
+                        aria-current={onDirectory ? "page" : undefined}
+                        data-slot="v1-directory-entry"
+                        className={dockIconClass(onDirectory)}
+                      >
+                        <Users aria-hidden="true" className="size-[15px]" />
+                      </AppLink>
+                    </TooltipHint>
+                    <TooltipHint label={t(($) => $.nav.runtimes)} side="top">
+                      <AppLink
+                        href={p.runtimes()}
+                        aria-label={t(($) => $.nav.runtimes)}
+                        aria-current={onRuntimes ? "page" : undefined}
+                        data-slot="v1-runtimes-entry"
+                        className={dockIconClass(onRuntimes)}
+                      >
+                        <Monitor aria-hidden="true" className="size-[15px]" />
+                        {offlineRuns ? (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-app-shell"
+                          />
+                        ) : null}
+                      </AppLink>
+                    </TooltipHint>
+                    <TooltipHint label={t(($) => $.nav.usage)} side="top">
+                      <AppLink
+                        href={p.usage()}
+                        aria-label={t(($) => $.nav.usage)}
+                        aria-current={onUsage ? "page" : undefined}
+                        data-slot="v1-usage-entry"
+                        className={dockIconClass(onUsage)}
+                      >
+                        <BarChart3 aria-hidden="true" className="size-[15px]" />
+                      </AppLink>
+                    </TooltipHint>
+                    <div className="flex shrink-0 empty:hidden">
+                      <RuntimeQuotaStatus wsId={wsId} variant="v1-inline" pendingSlot={<span aria-hidden data-quota-pending />} />
+                    </div>
+                  </div>
+                ) : null}
+
+                <TooltipHint label={t(($) => $.nav.settings)} side="top">
+                  <AppLink
+                    href={p.settings()}
+                    aria-label={t(($) => $.nav.settings)}
+                    aria-current={onSettings ? "page" : undefined}
+                    data-slot="v1-settings-entry"
+                    className={dockIconClass(onSettings)}
+                  >
+                    <Settings aria-hidden="true" className="size-[15px]" />
+                  </AppLink>
+                </TooltipHint>
+              </div>
             </div>
           </div>
         </div>
@@ -2723,7 +2725,8 @@ export function V1Sidebar({
   flushTop?: boolean;
   /** Hide the in-sidebar SidebarTrigger when Desktop's top bar hosts it. */
   showCollapseButton?: boolean;
-  /** Full-width platform row above the dock while the sidebar is expanded. */
+  /** Full-width platform row above the dock while the sidebar is expanded.
+   *  It brings its own bottom gap. */
   footerSlot?: ReactNode;
   /** Icon-sized counterpart for the collapsed 52px rail. */
   railFooterSlot?: ReactNode;
