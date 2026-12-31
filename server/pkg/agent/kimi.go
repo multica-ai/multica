@@ -751,24 +751,13 @@ func kimiSessionWireLogs(root, sessionID string) []string {
 // partial write, and reporting the records we could read beats reporting
 // nothing.
 func accumulateKimiWireUsage(usage map[string]TokenUsage, path string, scan kimiUsageScan) {
-	file, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-
-	scanner := newAgentStreamScanner(file)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if !bytes.Contains(line, []byte(kimiUsageRecordType)) {
-			continue
-		}
+	walkKimiWireLog(path, kimiUsageRecordType, func(line []byte) {
 		var record kimiWireUsage
 		if err := json.Unmarshal(line, &record); err != nil || record.Type != kimiUsageRecordType {
-			continue
+			return
 		}
 		if !kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
-			continue
+			return
 		}
 		model := record.Model
 		if model == "" {
@@ -780,7 +769,7 @@ func accumulateKimiWireUsage(usage map[string]TokenUsage, path string, scan kimi
 		total.CacheReadTokens += record.Usage.InputCacheRead
 		total.CacheWriteTokens += record.Usage.InputCacheCreation
 		usage[model] = total
-	}
+	})
 }
 
 // kimiWireRecordInTurn reports whether a usage record belongs to the turn that
@@ -906,13 +895,22 @@ func walkKimiMainTurnEnds(scan kimiUsageScan, visit func(kimiWireTurnEnd)) {
 	}
 }
 
-// walkKimiWireTurnEnds walks one wire log for ended turns. A malformed
-// or truncated line is skipped: the log is appended to live, so reporting
-// what is readable beats failing the scan (same policy as the usage scan).
-// A record beyond the scan bound is discarded rather than ending the walk —
-// an oversized context.append ahead of the terminal event must not hide the
-// failed outcome (review on #9057).
+// The older turn-ended type contains the newer type's name.
 func walkKimiWireTurnEnds(path string, scan kimiUsageScan, visit func(kimiWireTurnEnd)) {
+	walkKimiWireLog(path, kimiTurnEndedRecordTypeV2, func(line []byte) {
+		var record kimiWireTurnEnd
+		if json.Unmarshal(line, &record) == nil &&
+			(record.Type == kimiTurnEndedRecordType || record.Type == kimiTurnEndedRecordTypeV2) &&
+			kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
+			visit(record)
+		}
+	})
+}
+
+// walkKimiWireLog skips oversized context entries so they cannot hide later
+// usage or turn outcomes. The byte match is only a prefilter. Callers verify
+// the record type after decoding and ignore malformed or partial writes.
+func walkKimiWireLog(path, marker string, visit func([]byte)) {
 	file, err := os.Open(path)
 	if err != nil {
 		return
@@ -922,23 +920,14 @@ func walkKimiWireTurnEnds(path string, scan kimiUsageScan, visit func(kimiWireTu
 	reader := bufio.NewReaderSize(file, agentStreamInitialBufferBytes)
 	for {
 		line, err := readAgentStreamLine(reader)
-		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
-			// Any other read failure ends the walk; the records read so
-			// far are the answer (same best-effort policy as a truncated
-			// tail above).
-			break
+		if errors.Is(err, bufio.ErrTooLong) {
+			continue
 		}
-		// The older type's name contains the newer one's.
-		if line != nil && bytes.Contains(line, []byte(kimiTurnEndedRecordTypeV2)) {
-			var record kimiWireTurnEnd
-			if json.Unmarshal(line, &record) == nil &&
-				(record.Type == kimiTurnEndedRecordType || record.Type == kimiTurnEndedRecordTypeV2) &&
-				kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
-				visit(record)
-			}
+		if err != nil {
+			return // EOF or a read error. Keep the records already seen.
 		}
-		if errors.Is(err, io.EOF) {
-			break
+		if bytes.Contains(line, []byte(marker)) {
+			visit(line)
 		}
 	}
 }

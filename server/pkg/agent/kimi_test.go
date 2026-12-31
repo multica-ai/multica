@@ -1749,19 +1749,29 @@ func TestScanKimiMainTurnFailureReadsPastOversizedRecord(t *testing.T) {
 	now := time.Now()
 	oversized := `{"type":"context.append","content":"` + strings.Repeat("x", agentStreamMaxLineBytes) + `"}`
 	writeKimiWireLog(t, home, "session_big", "main",
+		kimiWireRecordLineFor("kimi-k3", now, 10, 2, 3, 4),
 		oversized,
+		kimiWireRecordLineFor("kimi-k3", now, 50, 6, 7, 8),
 		kimiWireTurnEndedLine("failed", "boom after the oversized record", now),
 	)
 
-	detail, failed := scanKimiMainTurnFailure(kimiUsageScan{
+	scan := kimiUsageScan{
 		startTime: now.Add(-time.Minute), kimiHome: home,
 		sessionID: "session_big", fallbackModel: "unknown",
-	})
+	}
+	detail, failed := scanKimiMainTurnFailure(scan)
 	if !failed {
 		t.Fatal("expected the failed terminal event past the oversized record to be reported")
 	}
 	if !strings.Contains(detail, "boom after the oversized record") {
 		t.Errorf("detail should carry the diagnostic, got %q", detail)
+	}
+	// Usage is read separately from the turn outcome. Both scans must
+	// reach the records after the large context entry.
+	usage, model := kimiScanSingle(t, scan)
+	if model != "kimi-k3" || usage.InputTokens != 60 || usage.OutputTokens != 8 ||
+		usage.CacheReadTokens != 10 || usage.CacheWriteTokens != 12 {
+		t.Errorf("expected usage from both calls, got %q: %+v", model, usage)
 	}
 }
 
