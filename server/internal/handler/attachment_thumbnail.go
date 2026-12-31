@@ -109,10 +109,9 @@ func (h *Handler) GetAttachmentThumbnail(w http.ResponseWriter, r *http.Request)
 
 // GetAttachmentOriginal — GET /api/attachments/{id}/original
 //
-// Serves the original bytes of an image that has a thumbnail, always through
-// the API. A tile shows the thumbnail, so copying the image from it reads the
-// original from script, and web script can't read the storage CDN, which
-// sends no CORS headers. /download redirects there in CDN and presign modes.
+// Serves original bytes for image tiles and for resending the caller's own
+// Builder files. Both need script-readable bytes even when /download redirects
+// to a CDN or presigned storage URL without CORS headers.
 func (h *Handler) GetAttachmentOriginal(w http.ResponseWriter, r *http.Request) {
 	att, ok := h.loadAttachmentForDownload(w, r)
 	if !ok {
@@ -124,8 +123,20 @@ func (h *Handler) GetAttachmentOriginal(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !hasThumbnail(store, att) {
-		writeError(w, http.StatusNotFound, "original not available")
-		return
+		userID := requestUserID(r)
+		if !att.ChatSessionID.Valid || !att.ChatMessageID.Valid || att.UploaderType != "member" || uuidToString(att.UploaderID) != userID {
+			writeError(w, http.StatusNotFound, "original not available")
+			return
+		}
+		session, ok := h.gatePublicChatSessionForUser(w, r, userID, uuidToString(att.WorkspaceID), uuidToString(att.ChatSessionID))
+		if !ok {
+			return
+		}
+		agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
+		if err != nil || !isAgentBuilderCarrier(agent) {
+			writeError(w, http.StatusNotFound, "original not available")
+			return
+		}
 	}
 	h.proxyAttachmentDownload(w, r, att, store.KeyFromURL(att.Url), false)
 }
