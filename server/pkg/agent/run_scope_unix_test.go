@@ -30,8 +30,8 @@ const runScopeLeftoverScript = `( sleep 60 ) </dev/null >/dev/null 2>&1 &
 printf '%s %s\n' "$$" "$!" > "$SCOPE_PID_FILE"
 `
 
-// waitRunScopeProcessesGone fails the test unless every pid is gone within the
-// deadline, killing any survivor so a regression does not leak it.
+// waitRunScopeProcessesGone fails if a process is still running at the
+// deadline and kills any survivor. An exited child keeps its PID until reaped.
 func waitRunScopeProcessesGone(t *testing.T, pids []int, within time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(within)
@@ -39,7 +39,7 @@ func waitRunScopeProcessesGone(t *testing.T, pids []int, within time.Duration) {
 	for {
 		alive = alive[:0]
 		for _, pid := range pids {
-			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+			if runs(t, pid) {
 				alive = append(alive, pid)
 			}
 		}
