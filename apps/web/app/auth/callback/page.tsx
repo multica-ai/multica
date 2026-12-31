@@ -234,7 +234,7 @@ function CallbackContent() {
       return;
     }
 
-    const redirectUri = `${window.location.origin}/auth/callback`;
+    const redirectUri = window.location.origin + withBasePath("/auth/callback");
 
     if (cliCallback) {
       // CLI login flow: exchange the Google code for a JWT, then require

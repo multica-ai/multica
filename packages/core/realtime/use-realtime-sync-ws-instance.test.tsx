@@ -1993,6 +1993,27 @@ describe("useRealtimeSync — member:removed", () => {
   });
 });
 
+describe("useRealtimeSync — leaving a lost workspace", () => {
+  it("navigates through resolveHref so the browser URL keeps the base path", async () => {
+    setApiInstance({ listWorkspaces: vi.fn().mockResolvedValue([]) } as unknown as ApiClient);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const ws = createMockWs();
+      const resolveHref = (path: string) => `/multica${path}`;
+      renderHook(() => useRealtimeSync(ws, createStores(), undefined, resolveHref), {
+        wrapper: createWrapper(qc),
+      });
+      const call = vi.mocked(ws.on).mock.calls.find(([event]) => event === "member:removed");
+      (call![1] as (p: unknown) => void)({ member_id: "m1", user_id: "u1", workspace_id: "ws-1" });
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(expect.stringMatching(/^\/multica\//)));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("deliverable inventory freshness", () => {
   it.each(["comment:created", "comment:updated", "comment:deleted"])("refreshes only the affected issue on %s", (event) => {
     const qc = new QueryClient({ defaultOptions: {queries:{retry:false,staleTime:Infinity}} });

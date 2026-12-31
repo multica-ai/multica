@@ -79,7 +79,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `MULTICA_DAEMON_SERVER_URL` | 回退到 `MULTICA_PUBLIC_URL`，再回退到 `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | API 程序寫入 `multica setup self-host` 命令的服務端地址；守護程序訪問 API 的地址與公網 webhook 地址不同時設定 |
 | `CORS_ALLOWED_ORIGINS` | 回退到 `FRONTEND_ORIGIN` | 允許的瀏覽器 origin，逗號分隔；同時用於 HTTP CORS 和 WebSocket origin 校驗。設定後會取代 `FRONTEND_ORIGIN`，需要把前端地址一起寫進去 |
 | `COOKIE_DOMAIN` | 空 | 前後端不同 host 且瀏覽器直接訪問 API 域時必須設定；單域部署保持為空 |
-| `NEXT_PUBLIC_BASE_PATH` | 空 | 將 Web 應用部署在子路徑（如 `/multica`）下時使用的 URL 路徑前綴。建置時讀取：作為 `Dockerfile.web` 的建置參數傳入，修改後需重新建置映像 |
+| `NEXT_PUBLIC_BASE_PATH` | 空 | 將 Web 應用部署在子路徑（如 `/multica`）下時使用的 URL 路徑前綴。建置時讀取：作為 `Dockerfile.web` 的建置參數傳入，修改後需重新建置映像。使用 Google 登入時，請註冊包含前綴的回呼 URL，如 `https://<host>/multica/auth/callback` |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | 自託管區域網部署可設為 `true`，在回環地址（`localhost`、`127.0.0.1`、`[::1]`）之外額外允許嚴格解析的 RFC 1918 IPv4 地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）作為瀏覽器 CLI 登入回呼主機。Web 應用執行時從 `/api/config` 讀取，修改後重啟後端即可，無需重建前端 |
 | `WEB_PUSH_PRIVATE_KEY` | 空（關閉） | 可選的未填充 base64url 編碼 P-256 EC 私鑰（僅限 API），用於在關閉頁面後透過 Web Push 推送瀏覽器通知；服務端會自動推導公鑰。同一部署的每個 API 副本使用相同金鑰，不同獨立部署請各自產生。詳見[瀏覽器通知](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications) |
 | `WEB_PUSH_CONTACT` | 空（關閉） | 與 `WEB_PUSH_PRIVATE_KEY` 配套的受監控管理員電子郵件（純信箱地址，不要加 `mailto:` 前綴）。兩項皆有效時才啟用瀏覽器推送，否則僅保留線上提醒 |

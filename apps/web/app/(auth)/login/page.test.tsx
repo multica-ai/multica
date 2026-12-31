@@ -430,6 +430,26 @@ describe("LoginPage", () => {
 
     // Google sends the person away and back; on return the sign-in page still
     // has to know the session found here was turned down.
+    it("sends Google back to the callback under the base path", async () => {
+      vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/multica");
+      try {
+        configStore.setState({ googleClientId: "google-client-1" });
+        authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };
+        render(<LoginPage />, { wrapper: createWrapper() });
+
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Use a different account" }));
+        await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+
+        const googleUrl = new URL(hrefSetter.mock.calls[0]![0] as string);
+        expect(new URL(googleUrl.searchParams.get("redirect_uri")!).pathname).toBe(
+          "/multica/auth/callback",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("keeps the passkey sign-in in the state sent through Google", async () => {
       configStore.setState({ googleClientId: "google-client-1" });
       authStateRef.state.user = { id: "u-b", email: "b@multica.ai" };

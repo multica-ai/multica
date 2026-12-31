@@ -89,6 +89,34 @@ describe("toInternalAppPath", () => {
   });
 });
 
+describe("an app served under a base path", () => {
+  const APP_URL = `${APP_ORIGIN}/multica`;
+
+  it("reads a copied link as the in-app path, without the base path", () => {
+    expect(toInternalAppPath(`${APP_URL}/acme/issues/MUL-1?tab=a#c`, APP_URL)).toBe(
+      "/acme/issues/MUL-1?tab=a#c",
+    );
+    expect(parseWorkspaceEntityLink(`${APP_URL}/acme/issues/MUL-1`, APP_URL)).toEqual({
+      kind: "issue",
+      id: "MUL-1",
+      slug: "acme",
+    });
+  });
+
+  it("treats the rest of the origin as another site", () => {
+    expect(toInternalAppPath(`${APP_ORIGIN}/acme/issues/MUL-1`, APP_URL)).toBeNull();
+    expect(parseWorkspaceEntityLink(`${APP_ORIGIN}/acme/issues/MUL-1`, APP_URL)).toBeNull();
+  });
+
+  it("keeps a relative link as an app path, even when its slug equals the base path", () => {
+    expect(parseWorkspaceEntityLink("/acme/issues/MUL-1", `${APP_ORIGIN}/acme`)).toEqual({
+      kind: "issue",
+      id: "MUL-1",
+      slug: "acme",
+    });
+  });
+});
+
 describe("openLink", () => {
   it("navigates in-app for a URL pointing back at this deployment (MUL-5208)", () => {
     openLink(`${APP_ORIGIN}/acme/issues/MUL-1`, "acme", APP_ORIGIN);

@@ -59,6 +59,7 @@ export function ChatPage() {
     pushWithReturnPath,
     backToReturnPath,
     returnEntryPath,
+    resolveHref,
     replaceReturnEntry,
   } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
@@ -193,12 +194,12 @@ export function ChatPage() {
     const onTraversal = () => {
       pendingListSelection.current = null;
       steppedToList.current =
-        window.location.pathname === chatPath &&
+        window.location.pathname === (resolveHref?.(chatPath) ?? chatPath) &&
         !new URLSearchParams(window.location.search).has("session");
     };
     window.addEventListener("popstate", onTraversal);
     return () => window.removeEventListener("popstate", onTraversal);
-  }, [chatPath]);
+  }, [chatPath, resolveHref]);
 
   const listCollapsed = useListColumnCollapsed();
   // Under Multica 1.0 the shell's toggle folds the outer sidebar, so the thread

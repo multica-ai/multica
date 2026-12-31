@@ -8,7 +8,6 @@ import {
   type NavigationAdapter,
 } from "@multica/views/navigation";
 import {
-  buildDesktopDeepLinkUrl,
   confirmDesktopInstallation,
   isDesktopOS,
   launchDesktopDeepLink,
@@ -23,6 +22,7 @@ import {
   returnEntryPath,
 } from "./in-app-history";
 import { withBasePath, withoutBasePath } from "@/lib/base-path";
+import { buildWebDesktopDeepLink } from "./desktop-handoff";
 
 /**
  * Web half of the `multica:navigate` bridge — the event shared content
@@ -153,10 +153,7 @@ function NavigationProviderInner({
     openInDesktop: (path: string) => {
       const target = parseDesktopHandoffTarget(path);
       if (!target) return;
-      const deepLink = buildDesktopDeepLinkUrl(
-        { ...target, path: withBasePath(target.path) },
-        window.location.origin,
-      );
+      const deepLink = buildWebDesktopDeepLink(target);
       if (!deepLink) return;
       const os = detectWebOS();
       if (isDesktopOS(os)) {

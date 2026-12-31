@@ -41,6 +41,16 @@ const WORKSPACE_ROUTE_SEGMENTS = new Set([
 ]);
 
 /**
+ * App path of a pathname on the app's origin; `null` when it lies outside the
+ * base path the app is served under, where another site may live.
+ */
+function withoutAppBasePath(pathname: string, app: URL): string | null {
+  const base = app.pathname.replace(/\/+$/, "");
+  if (!base) return pathname;
+  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : null;
+}
+
+/**
  * Convert an absolute URL that points at a workspace page on this deployment's
  * own app into the in-app path it addresses; `null` for anything else.
  *
@@ -70,8 +80,9 @@ export function toInternalAppPath(
   // Opaque origins (file:, data:) compare equal to each other; only real web
   // origins identify the app.
   if (target.protocol !== "http:" && target.protocol !== "https:") return null;
-  if (!workspaceSlugForPath(target.pathname)) return null;
-  return `${target.pathname}${target.search}${target.hash}`;
+  const pathname = withoutAppBasePath(target.pathname, app);
+  if (!pathname || !workspaceSlugForPath(pathname)) return null;
+  return `${pathname}${target.search}${target.hash}`;
 }
 
 /** An in-app entity page addressed by a link — the kinds that have a chip. */
@@ -166,7 +177,11 @@ function toSameOriginPath(
   // Opaque origins (`javascript:`, `data:`) stringify to "null" and can never
   // equal a real one, so they fall out here too.
   if (target.origin !== expected.origin) return null;
-  return `${target.pathname}${target.search}${target.hash}`;
+  // A relative href is already an app path; only a full URL has the base path.
+  const pathname = URL.canParse(href)
+    ? withoutAppBasePath(target.pathname, expected)
+    : target.pathname;
+  return pathname && `${pathname}${target.search}${target.hash}`;
 }
 
 /**

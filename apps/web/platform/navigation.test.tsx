@@ -266,13 +266,6 @@ describe("WebNavigationProvider getShareableUrl with basePath", () => {
     expect(adapter().getShareableUrl("/acme/issues/MUL-1")).toBe(`${origin}/multica/acme/issues/MUL-1`);
   });
 
-  it("does not double-prefix a path that already starts with basePath", () => {
-    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
-    const adapter = renderAdapter();
-
-    expect(adapter().getShareableUrl("/multica/acme/issues/MUL-1")).toBe(`${origin}/multica/acme/issues/MUL-1`);
-  });
-
   it("strips trailing slash from basePath", () => {
     process.env.NEXT_PUBLIC_BASE_PATH = "/multica/";
     const adapter = renderAdapter();
@@ -303,11 +296,11 @@ describe("WebNavigationProvider resolveHref with basePath", () => {
     expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/multica/acme/issues/MUL-1");
   });
 
-  it("does not double-prefix a path that already starts with basePath", () => {
-    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+  it("prefixes a workspace whose slug equals the base path", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/acme";
     const adapter = renderAdapter();
 
-    expect(adapter().resolveHref!("/multica/acme/issues/MUL-1")).toBe("/multica/acme/issues/MUL-1");
+    expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/acme/acme/issues/MUL-1");
   });
 
   it("strips trailing slash from basePath", () => {

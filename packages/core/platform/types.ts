@@ -35,6 +35,8 @@ export interface CoreProviderProps {
    *  Defaults to `onLogout`; pass it only when some of this shell's logout
    *  teardown is too destructive for an expiry the user did not ask for. */
   onSessionExpired?: () => void;
+  /** Browser URL path for an in-app path; web adds its base path. Default: unchanged. */
+  resolveHref?: (path: string) => string;
   /** Identifies the calling client (web/desktop + version + os) to the server. */
   identity?: ClientIdentity;
   /** Active locale, determined server-side (web) or at app boot (desktop). */
