@@ -20,6 +20,7 @@
  * starts closed (matches web's `OuterProcessFold` behaviour in
  * `packages/views/chat/components/chat-message-list.tsx`).
  */
+import { memo } from "react";
 import { View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { TaskMessagePayload } from "@multica/core/types";
@@ -83,7 +84,8 @@ function StreamingDot() {
   return <View className="h-1.5 w-1.5 rounded-full bg-primary" />;
 }
 
-function StepRow({ item }: { item: TaskMessagePayload }) {
+// A live run re-renders the list on every step; earlier rows have not changed.
+const StepRow = memo(function StepRow({ item }: { item: TaskMessagePayload }) {
   switch (item.type) {
     case "thinking":
       return <ThinkingRow item={item} />;
@@ -98,7 +100,7 @@ function StepRow({ item }: { item: TaskMessagePayload }) {
     default:
       return null;
   }
-}
+});
 
 function ThinkingRow({ item }: { item: TaskMessagePayload }) {
   const text = item.content ?? "";
