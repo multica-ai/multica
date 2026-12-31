@@ -42,6 +42,7 @@ func TestRedactBase64EncodedSecrets(t *testing.T) {
 	std := base64.StdEncoding.EncodeToString([]byte(envFile()))
 	url := base64.RawURLEncoding.EncodeToString([]byte(envFile()))
 	twice := base64.StdEncoding.EncodeToString([]byte(std))
+	markerLike := base64.StdEncoding.EncodeToString([]byte("PASSWORD=[REDACTED " + asm("hunter", "2") + "]"))
 
 	cases := map[string]struct{ input, encoded string }{
 		"one line":             {"$ cat .env | base64\n" + std + "\n$ ", std},
@@ -51,6 +52,7 @@ func TestRedactBase64EncodedSecrets(t *testing.T) {
 		"inside json":          {`{"data":"` + std + `"}`, std},
 		"encoded twice":        {twice, twice},
 		"after a secret label": {"value: " + std, std},
+		"marker-like value":    {markerLike, markerLike},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -22,7 +22,7 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.restoreAllMocks());
 
 describe("AttachmentCard — chrome row", () => {
-  it("renders chrome only and never an inline iframe", () => {
+  it("offers preview without embedding an iframe for an HTML attachment", () => {
     render(
       <AttachmentCard
         filename="report.html"
@@ -35,6 +35,7 @@ describe("AttachmentCard — chrome row", () => {
     );
     expect(screen.getByText("report.html")).toBeTruthy();
     expect(document.querySelector("iframe")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 
   it("hides the Eye button for an html URL-only source (the modal's /content proxy is ID-keyed)", () => {
@@ -53,20 +54,6 @@ describe("AttachmentCard — chrome row", () => {
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     // Download stays available — the underlying URL is still reachable.
     expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
-  });
-
-  it("shows the Eye button for an html source when an attachmentId is available", () => {
-    render(
-      <AttachmentCard
-        filename="report.html"
-        contentType="text/html"
-        attachmentId="att-1"
-        href="https://cdn.example/report.html"
-        onPreview={() => {}}
-        onDownload={() => {}}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 
   it("shows the Eye button for a URL-only pdf source (modal renders pdfs directly from URL)", () => {
@@ -139,9 +126,62 @@ describe("AttachmentCard — Eye / Download buttons", () => {
     // interpolation behavior of the mock.
     expect(screen.getByText("Uploading {{filename}}")).toBeTruthy();
   });
+
+  it("clips overflow only while uploading so idle focus rings stay visible", () => {
+    const { container, rerender } = render(
+      <AttachmentCard
+        filename="report.html"
+        contentType="text/html"
+        attachmentId="att-1"
+        href="https://cdn.example/report.html"
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    const chrome = container.querySelector<HTMLElement>(".relative");
+    expect(chrome?.className).not.toContain("overflow-hidden");
+
+    rerender(
+      <AttachmentCard
+        filename="report.html"
+        contentType="text/html"
+        attachmentId="att-1"
+        href="https://cdn.example/report.html"
+        uploading
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    expect(chrome?.className).toContain("overflow-hidden");
+  });
 });
 
 describe("AttachmentFileCard — a file in a grid of cards (MUL-7649)", () => {
+  it("clips overflow only while uploading so whole-card focus rings stay visible", () => {
+    const { container, rerender } = render(
+      <AttachmentFileCard
+        filename="spec.pdf"
+        canPreview
+        canDownload
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.className).not.toContain("overflow-hidden");
+
+    rerender(
+      <AttachmentFileCard
+        filename="spec.pdf"
+        canPreview
+        canDownload
+        uploading
+        onPreview={() => {}}
+        onDownload={() => {}}
+      />,
+    );
+    expect(card.className).toContain("overflow-hidden");
+  });
   it("shows the name, its badge and TYPE · size", () => {
     render(
       <AttachmentFileCard

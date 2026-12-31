@@ -501,7 +501,7 @@ func TestNormalizeGOOS(t *testing.T) {
 // (handler.requestHasClientCapability), so it is asserted verbatim rather than
 // through the constant.
 func TestSetHeaders_AdvertisesStableAttachmentURLs(t *testing.T) {
-	const wantCapability = "stable_attachment_urls,workspace-guests-v1"
+	const wantCapability = "stable_attachment_urls,workspace-guests-v1,instruction-changes-v1"
 
 	// Every verb goes through setHeaders, and an agent's read path is not only
 	// GET (comment add posts, attachment upload multiparts). Cover the shapes
@@ -691,5 +691,14 @@ func TestHTTPErrorKeepsLargeStructuredBody(t *testing.T) {
 	}
 	if got.Code != "workflow_status_mapping_required" || len(got.Plan.Required) != 45 {
 		t.Fatalf("code = %q, required = %d; want the full plan", got.Code, len(got.Plan.Required))
+	}
+}
+
+func TestReadDownloadLimit(t *testing.T) {
+	if data, err := readDownload(strings.NewReader("abcd"), 4); err != nil || string(data) != "abcd" {
+		t.Fatalf("at limit: data=%q err=%v", data, err)
+	}
+	if data, err := readDownload(strings.NewReader("abcde"), 4); err == nil || data != nil {
+		t.Fatalf("over limit: data=%q err=%v", data, err)
 	}
 }

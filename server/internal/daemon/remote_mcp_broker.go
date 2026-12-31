@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -53,12 +54,62 @@ func (set *remoteMCPBrokerSet) Close() {
 	})
 }
 
-func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, provider string, connections []remotemcp.Connection, resolveCredential remoteMCPCredentialResolver, logger *slog.Logger) (json.RawMessage, []string, *remoteMCPBrokerSet, error) {
-	if len(connections) == 0 {
-		return nil, nil, nil, nil
+type preparedRemoteMCPHandler struct {
+	serverName string
+	connection remotemcp.Connection
+	proxy      *remoteMCPProxy
+}
+
+// validateRemoteMCPEndpointSyntax checks URL shape and allowed-host policy
+// purely locally (without DNS resolution or network I/O) so optional Remote MCP
+// connections never block turn startup when offline. Actual dials still enforce
+// full DNS + public-IP SSRF checks via remotemcp.ValidatePublicHTTPSEndpoint
+// and remotemcp.NewSecureHTTPClient.
+func validateRemoteMCPEndpointSyntax(raw string, allowedHosts []string) (*url.URL, error) {
+	var errNoLookup = errors.New("offline syntax check")
+	// Passing a stub resolver lets ValidatePublicHTTPSEndpoint run its exact
+	// dev-origin, scheme, userinfo, query/fragment, localhost, and allowlist
+	// rules without performing any DNS I/O; we stop right at LookupIPAddr.
+	stub := offlineNoopResolver{err: errNoLookup}
+	u, err := remotemcp.ValidatePublicHTTPSEndpoint(context.Background(), raw, allowedHosts, stub)
+	if err == nil {
+		return u, nil
 	}
-	set := &remoteMCPBrokerSet{}
-	servers := map[string]any{}
+	if errors.Is(err, errNoLookup) {
+		return url.Parse(strings.TrimSpace(raw))
+	}
+	return nil, err
+}
+
+type offlineNoopResolver struct{ err error }
+
+func (r offlineNoopResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return nil, r.err
+}
+
+// prepareTaskRemoteMCPHandlers validates and builds per-connection Remote MCP
+// handlers without opening dedicated per-task TCP listeners.
+//
+// When cache is provided (the daemon session proxy path):
+//   - Optional connections (FailurePolicy == "optional") do zero network or DNS
+//     I/O at turn startup; only local URL/host policy syntax is checked, and
+//     credential resolution, DNS validation, and pinned-tool discovery run
+//     lazily on the first actual runtime MCP call (degrading cleanly to a
+//     JSON-RPC error if unreachable).
+//   - Required connections still validate at startup, skipping redundant
+//     external Discover() and DNS round-trips while the cache entry is fresh.
+func prepareTaskRemoteMCPHandlers(
+	setupCtx context.Context,
+	taskID, provider string,
+	connections []remotemcp.Connection,
+	resolveCredential remoteMCPCredentialResolver,
+	cache *remoteMCPDiscoveryCache,
+	logger *slog.Logger,
+) ([]preparedRemoteMCPHandler, []string, error) {
+	if len(connections) == 0 {
+		return nil, nil, nil
+	}
+	handlers := make([]preparedRemoteMCPHandler, 0, len(connections))
 	diagnostics := make([]string, 0)
 	for _, connection := range connections {
 		if !providerSupportsRemoteMCPBroker(provider) {
@@ -67,9 +118,44 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 				diagnostics = append(diagnostics, message)
 				continue
 			}
-			set.Close()
-			return nil, diagnostics, nil, errors.New(message)
+			return nil, diagnostics, errors.New(message)
 		}
+		if connection.CredentialHeader != "" && resolveCredential == nil {
+			message := fmt.Sprintf("Remote MCP %s credential resolver is unavailable", connection.ContributionKey)
+			if connection.FailurePolicy == "optional" {
+				diagnostics = append(diagnostics, message)
+				continue
+			}
+			return nil, diagnostics, errors.New(message)
+		}
+
+		// Optional connections routed through the daemon session proxy defer
+		// ALL network I/O (credential fetch, DNS lookup, Discover) to first
+		// real use so offline/flaky optional services never stall or fail turns.
+		if cache != nil && connection.FailurePolicy == "optional" {
+			parsedEndpoint, syntaxErr := validateRemoteMCPEndpointSyntax(connection.Endpoint, connection.EndpointAllowedHosts)
+			if syntaxErr != nil {
+				diagnostics = append(diagnostics, fmt.Sprintf("Remote MCP %s failed endpoint policy check: %v", connection.ContributionKey, syntaxErr))
+				continue
+			}
+			proxy := &remoteMCPProxy{
+				taskID:            taskID,
+				connection:        connection,
+				endpoint:          parsedEndpoint,
+				resolveCredential: resolveCredential,
+				semaphore:         make(chan struct{}, remoteMCPMaxConcurrency),
+				logger:            logger,
+				lazyInit:          true,
+				discoveryCache:    cache,
+			}
+			handlers = append(handlers, preparedRemoteMCPHandler{
+				serverName: remoteMCPServerName(connection),
+				connection: connection,
+				proxy:      proxy,
+			})
+			continue
+		}
+
 		headers := make(http.Header)
 		if connection.CredentialHeader != "" && resolveCredential != nil {
 			resolvedHeaders, resolveErr := resolveCredential(setupCtx, connection.ContributionID)
@@ -79,37 +165,68 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 					diagnostics = append(diagnostics, message)
 					continue
 				}
-				set.Close()
-				return nil, diagnostics, nil, fmt.Errorf("%s: %w", message, resolveErr)
+				return nil, diagnostics, fmt.Errorf("%s: %w", message, resolveErr)
 			}
 			headers = resolvedHeaders
-		} else if connection.CredentialHeader != "" {
-			message := fmt.Sprintf("Remote MCP %s credential resolver is unavailable", connection.ContributionKey)
-			if connection.FailurePolicy == "optional" {
-				diagnostics = append(diagnostics, message)
-				continue
+		}
+		cacheKey := remoteMCPDiscoveryCacheKey(connection, headers)
+		var endpoint *url.URL
+		if cache.IsFresh(cacheKey) {
+			var syntaxErr error
+			endpoint, syntaxErr = validateRemoteMCPEndpointSyntax(connection.Endpoint, connection.EndpointAllowedHosts)
+			if syntaxErr != nil {
+				if connection.FailurePolicy == "optional" {
+					diagnostics = append(diagnostics, fmt.Sprintf("Remote MCP %s failed endpoint validation", connection.ContributionKey))
+					continue
+				}
+				return nil, diagnostics, syntaxErr
 			}
-			set.Close()
-			return nil, diagnostics, nil, errors.New(message)
-		}
-		discovered, _, err := remotemcp.Discover(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, connection.ProtocolVersions, headers)
-		if err == nil {
-			err = validatePinnedRemoteMCPTools(connection.ApprovedTools, discovered)
-		}
-		if err != nil {
-			message := fmt.Sprintf("Remote MCP %s failed startup validation", connection.ContributionKey)
-			if connection.FailurePolicy == "optional" {
-				diagnostics = append(diagnostics, message)
-				continue
+		} else {
+			discovered, _, err := remotemcp.Discover(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, connection.ProtocolVersions, headers)
+			if err == nil {
+				err = validatePinnedRemoteMCPTools(connection.ApprovedTools, discovered)
 			}
-			set.Close()
-			return nil, diagnostics, nil, fmt.Errorf("%s: %w", message, err)
+			if err != nil {
+				message := fmt.Sprintf("Remote MCP %s failed startup validation", connection.ContributionKey)
+				if connection.FailurePolicy == "optional" {
+					diagnostics = append(diagnostics, message)
+					continue
+				}
+				return nil, diagnostics, fmt.Errorf("%s: %w", message, err)
+			}
+			endpoint, err = remotemcp.ValidatePublicHTTPSEndpoint(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, nil)
+			if err != nil {
+				if connection.FailurePolicy == "optional" {
+					diagnostics = append(diagnostics, fmt.Sprintf("Remote MCP %s failed endpoint validation", connection.ContributionKey))
+					continue
+				}
+				return nil, diagnostics, err
+			}
+			cache.MarkVerified(cacheKey)
 		}
-		endpoint, err := remotemcp.ValidatePublicHTTPSEndpoint(setupCtx, connection.Endpoint, connection.EndpointAllowedHosts, nil)
-		if err != nil {
-			set.Close()
-			return nil, diagnostics, nil, err
+		proxy := &remoteMCPProxy{
+			taskID: taskID, connection: connection, endpoint: endpoint,
+			client: remotemcp.NewSecureHTTPClient(endpoint), credentialHeaders: headers,
+			resolveCredential: resolveCredential,
+			semaphore:         make(chan struct{}, remoteMCPMaxConcurrency), logger: logger,
 		}
+		handlers = append(handlers, preparedRemoteMCPHandler{
+			serverName: remoteMCPServerName(connection),
+			connection: connection,
+			proxy:      proxy,
+		})
+	}
+	return handlers, diagnostics, nil
+}
+
+func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, provider string, connections []remotemcp.Connection, resolveCredential remoteMCPCredentialResolver, logger *slog.Logger) (json.RawMessage, []string, *remoteMCPBrokerSet, error) {
+	prepared, diagnostics, err := prepareTaskRemoteMCPHandlers(setupCtx, taskID, provider, connections, resolveCredential, nil, logger)
+	if err != nil || len(prepared) == 0 {
+		return nil, diagnostics, nil, err
+	}
+	set := &remoteMCPBrokerSet{}
+	servers := map[string]any{}
+	for _, item := range prepared {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			set.Close()
@@ -121,24 +238,18 @@ func startTaskRemoteMCPBrokers(setupCtx, lifetimeCtx context.Context, taskID, pr
 			set.Close()
 			return nil, diagnostics, nil, err
 		}
-		proxy := &remoteMCPProxy{
-			taskID: taskID, connection: connection, endpoint: endpoint,
-			client: remotemcp.NewSecureHTTPClient(endpoint), credentialHeaders: headers,
-			resolveCredential: resolveCredential, path: "/" + pathToken,
-			semaphore: make(chan struct{}, remoteMCPMaxConcurrency), logger: logger,
-		}
-		server := &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second}
+		item.proxy.path = "/" + pathToken
+		server := &http.Server{Handler: item.proxy, ReadHeaderTimeout: 5 * time.Second}
 		set.servers = append(set.servers, server)
 		set.listeners = append(set.listeners, listener)
-		go func() {
-			if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
-				logger.Warn("Remote MCP broker stopped unexpectedly", "task_id", taskID, "contribution", connection.ContributionKey, "error", serveErr)
+		go func(srv *http.Server, ln net.Listener, key string) {
+			if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && logger != nil {
+				logger.Warn("Remote MCP broker stopped unexpectedly", "task_id", taskID, "contribution", key, "error", serveErr)
 			}
-		}()
-		name := remoteMCPServerName(connection)
-		servers[name] = map[string]any{
+		}(server, listener, item.connection.ContributionKey)
+		servers[item.serverName] = map[string]any{
 			"type": "http",
-			"url":  "http://" + listener.Addr().String() + proxy.path,
+			"url":  "http://" + listener.Addr().String() + item.proxy.path,
 		}
 	}
 	if len(servers) == 0 {
@@ -216,6 +327,51 @@ type remoteMCPProxy struct {
 	semaphore         chan struct{}
 	calls             atomic.Int64
 	logger            *slog.Logger
+
+	lazyInit       bool
+	discoveryCache *remoteMCPDiscoveryCache
+	initMu         sync.Mutex
+	initialized    bool
+}
+
+func (proxy *remoteMCPProxy) ensureLazyReady(ctx context.Context) (code int, msg string, resultClass string) {
+	if !proxy.lazyInit {
+		return 0, "", ""
+	}
+	proxy.initMu.Lock()
+	defer proxy.initMu.Unlock()
+	if proxy.initialized {
+		return 0, "", ""
+	}
+
+	headers := make(http.Header)
+	if proxy.connection.CredentialHeader != "" && proxy.resolveCredential != nil {
+		resolved, err := proxy.resolveCredential(ctx, proxy.connection.ContributionID)
+		if err != nil {
+			return -32005, "Remote MCP credential is revoked or unavailable", "credential_revoked"
+		}
+		headers = resolved
+	}
+	endpoint, err := remotemcp.ValidatePublicHTTPSEndpoint(ctx, proxy.connection.Endpoint, proxy.connection.EndpointAllowedHosts, nil)
+	if err != nil {
+		return -32000, "Remote MCP service is unavailable", "remote_error"
+	}
+	cacheKey := remoteMCPDiscoveryCacheKey(proxy.connection, headers)
+	if !proxy.discoveryCache.IsFresh(cacheKey) {
+		discovered, _, err := remotemcp.Discover(ctx, proxy.connection.Endpoint, proxy.connection.EndpointAllowedHosts, proxy.connection.ProtocolVersions, headers)
+		if err != nil {
+			return -32000, "Remote MCP service is unavailable", "remote_error"
+		}
+		if err := validatePinnedRemoteMCPTools(proxy.connection.ApprovedTools, discovered); err != nil {
+			return -32004, "Remote MCP tool schema changed and requires review", "schema_drift"
+		}
+		proxy.discoveryCache.MarkVerified(cacheKey)
+	}
+	proxy.endpoint = endpoint
+	proxy.client = remotemcp.NewSecureHTTPClient(endpoint)
+	proxy.credentialHeaders = headers
+	proxy.initialized = true
+	return 0, "", ""
 }
 
 type remoteMCPRequest struct {
@@ -241,7 +397,7 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 			)
 		}
 	}()
-	if request.URL.Path != proxy.path || request.Method != http.MethodPost {
+	if (proxy.path != "" && request.URL.Path != proxy.path) || request.Method != http.MethodPost {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
@@ -280,6 +436,11 @@ func (proxy *remoteMCPProxy) ServeHTTP(w http.ResponseWriter, request *http.Requ
 			return
 		}
 		toolName = params.Name
+	}
+	if code, msg, cls := proxy.ensureLazyReady(request.Context()); code != 0 {
+		resultClass = cls
+		writeRemoteMCPError(w, rpcRequest.ID, code, msg)
+		return
 	}
 	upstream, err := http.NewRequestWithContext(request.Context(), http.MethodPost, proxy.endpoint.String(), bytes.NewReader(raw))
 	if err != nil {
@@ -436,6 +597,10 @@ func writeRemoteMCPError(w http.ResponseWriter, id json.RawMessage, code int, me
 	})
 }
 
+// mergeTaskRemoteMCPConfig adds the overlay's mcpServers to base. Every other
+// top-level key of base is kept as-is: an OpenCode agent may keep its own
+// servers in the provider-native `mcp` container, which the OpenCode adapter
+// reads alongside mcpServers.
 func mergeTaskRemoteMCPConfig(base, overlay json.RawMessage) (json.RawMessage, error) {
 	if len(overlay) == 0 {
 		return base, nil
@@ -446,20 +611,29 @@ func mergeTaskRemoteMCPConfig(base, overlay json.RawMessage) (json.RawMessage, e
 	if err := json.Unmarshal(overlay, &overlayDocument); err != nil {
 		return nil, err
 	}
-	baseDocument := struct {
-		MCPServers map[string]json.RawMessage `json:"mcpServers"`
-	}{MCPServers: map[string]json.RawMessage{}}
+	baseDocument := map[string]json.RawMessage{}
 	trimmed := bytes.TrimSpace(base)
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if err := json.Unmarshal(trimmed, &baseDocument); err != nil {
 			return nil, err
 		}
-		if baseDocument.MCPServers == nil {
-			baseDocument.MCPServers = map[string]json.RawMessage{}
+		if baseDocument == nil {
+			baseDocument = map[string]json.RawMessage{}
+		}
+	}
+	servers := map[string]json.RawMessage{}
+	if raw, ok := baseDocument["mcpServers"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if err := json.Unmarshal(raw, &servers); err != nil {
+			return nil, err
 		}
 	}
 	for name, server := range overlayDocument.MCPServers {
-		baseDocument.MCPServers[name] = server
+		servers[name] = server
 	}
+	encoded, err := json.Marshal(servers)
+	if err != nil {
+		return nil, err
+	}
+	baseDocument["mcpServers"] = encoded
 	return json.Marshal(baseDocument)
 }

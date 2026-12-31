@@ -14,7 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// gatedTelegramAPI records every Bot API call and holds the first sendMessage
+// gatedTelegramAPI records every Bot API call and holds the first sendRichMessage
 // open until the returned release func runs, so a test can act while Telegram
 // has the placeholder but its id has not come back yet.
 func gatedTelegramAPI(t *testing.T) (server *httptest.Server, calls func() ([]string, []map[string]any), sendStarted <-chan struct{}, release func()) {
@@ -35,12 +35,12 @@ func gatedTelegramAPI(t *testing.T) (server *httptest.Server, calls func() ([]st
 		bodies = append(bodies, body)
 		first := len(methods) == 1
 		mu.Unlock()
-		if method == "sendMessage" && first {
+		if method == "sendRichMessage" && first {
 			started <- struct{}{}
 			<-gate
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if method == "sendMessage" {
+		if method == "sendRichMessage" {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":42,"type":"private"},"date":0,"text":"x"}}`))
 			return
 		}
@@ -59,15 +59,16 @@ func gatedTelegramAPI(t *testing.T) (server *httptest.Server, calls func() ([]st
 
 func telegramPartialEvent(taskID, content string) events.Event {
 	return events.Event{
-		TaskID: taskID,
-		Type:   protocol.EventTaskMessage,
+		TaskID:        taskID,
+		ChatSessionID: telegramTestEvent().ChatSessionID,
+		Type:          protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{
 			TaskID: taskID, Type: "text", Content: content,
 		},
 	}
 }
 
-// A chat:done that lands while the placeholder's sendMessage is still in
+// A chat:done that lands while the placeholder's sendRichMessage is still in
 // flight must wait for that id and edit the placeholder. Reading the
 // not-yet-recorded id used to yield 0, which posted the whole reply a second
 // time while the placeholder stayed in the chat (GH #8049).
@@ -83,9 +84,21 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	partialDone := make(chan struct{})
 	go func() {
 		defer close(partialDone)
-		o.handleTaskMessage(telegramPartialEvent(taskID, "hello world"))
+		// The frame's path minus handleTaskMessage's ten-second budget: a frame
+		// that cannot reach the database in time is skipped by design, and this
+		// case needs the placeholder send to start.
+		ctx := context.Background()
+		if target, turn, ok := o.streamTarget(ctx, telegramPartialEvent(taskID, "hello world")); ok {
+			o.advanceStream(ctx, target, turn, streamFrame{text: "hello world"})
+		}
 	}()
-	<-sendStarted // Telegram has the placeholder; its id is still in the air.
+	select {
+	case <-sendStarted: // Telegram has the placeholder; its id is still in the air.
+	case <-partialDone:
+		t.Fatal("streaming frame finished without sending the placeholder")
+	case <-time.After(2 * time.Minute):
+		t.Fatal("placeholder send did not start")
+	}
 
 	done := telegramTestEvent()
 	done.Payload = protocol.ChatDonePayload{
@@ -114,7 +127,11 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	}
 
 	release()
-	<-partialDone
+	select {
+	case <-partialDone:
+	case <-time.After(2 * time.Minute):
+		t.Fatal("streaming frame did not finish after its send was released")
+	}
 
 	// The placeholder has landed. Clear the chat's edit cooldown so the final
 	// edit is not paced by wall-clock time in a test.
@@ -139,10 +156,10 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	}
 
 	methods, bodies := calls()
-	if len(methods) != 2 || methods[0] != "sendMessage" || methods[1] != "editMessageText" {
+	if len(methods) != 2 || methods[0] != "sendRichMessage" || methods[1] != "editMessageText" {
 		t.Fatalf("reply was not delivered as one placeholder plus one edit: %v", methods)
 	}
-	if bodies[1]["message_id"] != float64(99) || bodies[1]["text"] != "hello world" {
+	if bodies[1]["message_id"] != float64(99) || sentText(bodies[1]) != "hello world" {
 		t.Fatalf("final edit body = %#v", bodies[1])
 	}
 }
@@ -167,7 +184,7 @@ func TestOutboundPartialSkipsSendAfterTerminalConsumedTheStream(t *testing.T) {
 	if err := sendTerminalReplySynchronouslyForTest(ctx, o, done); err != nil {
 		t.Fatalf("terminal delivery: %v", err)
 	}
-	if methods, _ := calls(); len(methods) != 1 || methods[0] != "sendMessage" {
+	if methods, _ := calls(); len(methods) != 1 || methods[0] != "sendRichMessage" {
 		t.Fatalf("terminal delivery calls = %v", methods)
 	}
 

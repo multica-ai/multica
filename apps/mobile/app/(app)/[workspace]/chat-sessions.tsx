@@ -61,7 +61,7 @@ export default function ChatSessionsRoute() {
           {t("sessions.title")}
         </Text>
       </View>
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+      <ScrollView className="flex-1">
         {sessions.length === 0 ? (
           <View className="px-4 py-8">
             <Text className="text-sm text-muted-foreground text-center">
@@ -87,7 +87,7 @@ export default function ChatSessionsRoute() {
               >
                 <View
                   className={cn(
-                    "h-2 w-2 rounded-full",
+                    "h-2 w-2 rounded-full shrink-0",
                     session.has_unread ? "bg-primary" : "bg-transparent",
                   )}
                 />
@@ -97,7 +97,7 @@ export default function ChatSessionsRoute() {
                   size={32}
                   showPresence
                 />
-                <View className="flex-1">
+                <View className="flex-1 min-w-0">
                   <Text
                     className={cn(
                       "text-sm text-foreground",
@@ -108,13 +108,16 @@ export default function ChatSessionsRoute() {
                     {chatSessionDisplayTitle(session.title, t)}
                   </Text>
                   {archived ? (
-                    <Text className="text-xs text-muted-foreground mt-0.5">
+                    <Text
+                      className="text-xs text-muted-foreground mt-0.5"
+                      numberOfLines={1}
+                    >
                       {t("sessions.archived")}
                     </Text>
                   ) : null}
                 </View>
                 {selected ? (
-                  <Text className="text-sm text-primary font-semibold">✓</Text>
+                  <Text className="text-sm text-primary font-semibold shrink-0">✓</Text>
                 ) : null}
               </Pressable>
             );

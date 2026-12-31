@@ -168,7 +168,7 @@ describe("PullRequestList sidebar rows", () => {
     await waitForRender();
     expect(verdict()).toHaveTextContent("5/7");
     expect(verdict()).toHaveAttribute("title", "5/7 · 2 running");
-    expect(verdict().querySelector("svg")).toHaveClass("motion-safe:animate-spin");
+    expect(verdict().querySelector("[data-slot=spinner]")).toHaveClass("animate-spin");
   });
 
   it("stops the running spinner when the snapshot is stale", async () => {
@@ -185,7 +185,7 @@ describe("PullRequestList sidebar rows", () => {
     renderList();
     await waitForRender();
     expect(verdict()).toHaveTextContent("5/7");
-    expect(verdict().querySelector("svg")).not.toHaveClass("motion-safe:animate-spin");
+    expect(verdict().querySelector(".animate-spin")).toBeNull();
   });
 
   it("calls a PR ready only when the merge state is clean", async () => {
@@ -343,15 +343,6 @@ describe("PullRequestList sidebar rows", () => {
     expect(a).toHaveTextContent("widget#42");
     expect(b).toHaveTextContent("gadget#7");
     expect(screen.queryByText(/acme\//)).not.toBeInTheDocument();
-  });
-
-  it("truncates only the repo name, never the number", async () => {
-    mockPRs = [
-      makePR({ id: "a", number: 42 }),
-      makePR({ id: "b", number: 7, repo_name: "gadget" }),
-    ];
-    renderList();
-    await waitForRender();
     expect(screen.getByText("widget")).toHaveClass("truncate");
     expect(screen.getByText("#42")).toHaveClass("shrink-0");
   });
@@ -501,7 +492,7 @@ describe("PullRequestList auto-complete", () => {
     // Removing the last unmerged PR moved the issue; the toast says so and
     // offers no undo.
     await waitFor(() =>
-      expect(toastMock.success).toHaveBeenCalledWith("Removed #19. Every remaining PR is merged, so the issue moved to Done."),
+      expect(toastMock.success).toHaveBeenCalledWith("Removed #19 · moved to Done"),
     );
   });
 

@@ -6,6 +6,8 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { useExecutionLogStore } from "@multica/core/issues/stores";
+import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import type { AgentTask } from "@multica/core/types";
@@ -26,13 +28,13 @@ import { TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
   formatTokens,
   hasTokenFigure,
   summarizeTaskUsage,
-  summarizeTaskUsageAcross,
 } from "../../runtimes/utils";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
@@ -92,9 +94,10 @@ export function ExecutionLogSection({
   const { t } = useT("issues");
   const [open, setOpen] = useState(true);
   const [runsOpen, setRunsOpen] = useState(false);
-  const [includeChildren, setIncludeChildren] = useState(false);
+  const includeSubIssues = useExecutionLogStore((s) => s.includeSubIssues);
+  const setIncludeSubIssues = useExecutionLogStore((s) => s.setIncludeSubIssues);
   const scopeLabelId = useId();
-  const includeDescendants = hasChildren && includeChildren;
+  const includeDescendants = hasChildren && includeSubIssues;
   const pricings = useCustomPricingStore((s) => s.pricings);
 
   // Cache key registered in `issueKeys.tasks` (packages/core/issues/queries.ts)
@@ -116,6 +119,8 @@ export function ExecutionLogSection({
           // (waiting on a path lock), not terminal. Surfacing it here is
           // what tells the user the agent is alive and will resume.
           t.status === "waiting_local_directory" ||
+          // Waiting for a person: listed so they can start it from here.
+          isHeldRun(t) ||
           t.status === "running",
       ).toSorted(compareActiveIssueTasks),
     [tasks],
@@ -160,7 +165,7 @@ export function ExecutionLogSection({
   // Open, the active rows speak for themselves; collapsed, the header says it.
   const status = !open && activeTasks.length > 0 ? (
     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-info tabular-nums">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse" />
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-info motion-safe:animate-pulse motion-reduce:animate-none" />
       {t(($) => $.runs_timeline.count_active, { count: activeTasks.length })}
     </span>
   ) : timeline.pricedCount > 0 ? (
@@ -200,7 +205,7 @@ export function ExecutionLogSection({
                 <Checkbox
                   aria-labelledby={scopeLabelId}
                   checked={includeDescendants}
-                  onCheckedChange={setIncludeChildren}
+                  onCheckedChange={setIncludeSubIssues}
                   className="size-3 [&_svg]:size-2.5"
                 />
                 <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>
@@ -216,7 +221,7 @@ export function ExecutionLogSection({
             <button type="button" onClick={() => void refetch()} className="px-2 py-1 text-caption text-destructive underline">
               {t(($) => $.execution_log.load_failed_retry)}
             </button>
-          ) : tasks.every((task) => task.status === "deferred") ? (
+          ) : tasks.every((task) => task.status === "deferred" && !isHeldRun(task)) ? (
             <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.execution_log.empty)}</p>
           ) : latest.length > 0 && (
             <div className="space-y-0.5">
@@ -235,84 +240,6 @@ export function ExecutionLogSection({
         includeDescendants={includeDescendants}
       />
     </div>
-  );
-}
-
-// ─── Issue total ───────────────────────────────────────────────────────────
-
-// The issue's run count and whole spend, as a header affordance: "21 runs ·
-// $166". Answers "what has this issue cost" without expanding anything, and is
-// the entry point to the Runs dialog.
-//
-// The cost is left out when no run on the issue has recorded usage — an issue
-// whose runs all predate usage reporting shows its run count rather than a
-// "$0.00" that would read as "this was free".
-//
-// Narrow sections drop the run count and keep the cost. Something has to give
-// at the narrow end — the header's full form needs ~246px next to the
-// active-run chip and the sidebar's 260px minimum leaves 228px — and the count
-// is the piece whose absence costs least: the cost answers "what has this
-// issue spent", and the runs are listed right below. It is a figure that
-// yields, never a figure's digits: a clipped "$31.1…" would read as a
-// different number than the issue actually spent.
-export function IssueRunsTotal({
-  tasks,
-  alone,
-  onOpen,
-}: {
-  tasks: AgentTask[];
-  alone: boolean;
-  onOpen: () => void;
-}) {
-  const { t } = useT("issues");
-  const formatSpend = useFormatSpend();
-  // Custom rates are read imperatively inside `estimateCost`, so a saved rate
-  // change does not re-render this on its own — subscribe and make the memo
-  // depend on the snapshot, or the header total keeps quoting the old price
-  // until the task list refetches.
-  const pricings = useCustomPricingStore((s) => s.pricings);
-  const total = useMemo(
-    () => summarizeTaskUsageAcross(tasks.map((task) => task.usage)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
-    [tasks, pricings],
-  );
-  const runCount = tasks.filter((task) => task.status !== "deferred").length;
-  if (runCount === 0) return null;
-
-  // Two thresholds because the header has two shapes, and the tier should cost
-  // the reader a figure only where the row genuinely runs out: beside the
-  // active-run chip the full form needs ~246px, alone ~218px. Written as whole
-  // literal classes — Tailwind scans source text, so a composed string would
-  // generate neither. `@max-…` (rather than showing at `@min-…`) is what makes
-  // a host that renders this outside the section's `@container` degrade to the
-  // full form instead of silently losing the count forever. With no cost to
-  // keep, the count is the whole affordance and never tiers away.
-  const narrowTier = !total
-    ? ""
-    : alone
-      ? "@max-[14rem]/execution-log:hidden"
-      : "@max-[16rem]/execution-log:hidden";
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<button type="button" onClick={onOpen} />}
-        className={`flex min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-caption tabular-nums transition-colors hover:bg-accent/70 ${
-          alone ? "ml-auto" : ""
-        }`}
-      >
-        <span className={`text-muted-foreground ${narrowTier}`}>
-          {t(($) => $.execution_log.summary_runs, { count: runCount })}
-        </span>
-        {total && (
-          <>
-            <span className={`text-faint-foreground ${narrowTier}`}>·</span>
-            <span className="min-w-0 break-words text-right font-medium">{formatSpend(total)}</span>
-          </>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{t(($) => $.execution_log.usage_total_tooltip)}</TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -358,7 +285,9 @@ export function ActiveTaskRow({
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
-  const label = useStatusLabel(task.status);
+  const held = useHeldRun(task);
+  const statusLabel = useStatusLabel(task.status);
+  const label = held?.label ?? statusLabel;
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry
@@ -380,7 +309,7 @@ export function ActiveTaskRow({
   // Transcript only meaningful once messages exist — pure-queued and
   // waiting_local_directory tasks haven't streamed any agent output yet.
   const showTranscript =
-    task.status !== "queued" && task.status !== "waiting_local_directory";
+    task.status !== "queued" && task.status !== "waiting_local_directory" && !held;
 
   const handleCancel = async () => {
     if (cancelling) return;
@@ -428,7 +357,7 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      <RowStatus title={label}>
+      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
@@ -437,7 +366,7 @@ export function ActiveTaskRow({
         ) : (
           <span className={`${tone} min-w-0 truncate`}>{label}</span>
         )}
-      </RowStatus>
+      </RowStatus>}
       <RowActions>
         {showTranscript && (
           <TranscriptButton
@@ -464,7 +393,7 @@ export function ActiveTaskRow({
             className="flex items-center justify-center rounded-xs p-1 text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {cancelling ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Square className="h-3.5 w-3.5" />
             )}

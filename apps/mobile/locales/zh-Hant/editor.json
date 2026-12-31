@@ -1,4 +1,7 @@
 {
+  "attachment": {
+    "download_failed": "無法開啟附件，請檢查網路或存取權限。"
+  },
   "code": {
     "copied": "程式碼已複製",
     "copy": "複製程式碼"

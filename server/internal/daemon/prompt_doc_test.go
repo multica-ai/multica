@@ -46,4 +46,14 @@ func TestBuildPromptDocCommentNamesDiscussionAndReplyCommand(t *testing.T) {
 	if prompt := BuildPrompt(task, "claude"); !strings.Contains(prompt, "has been deleted") {
 		t.Fatalf("prompt for a deleted trigger should say so:\n%s", prompt)
 	}
+
+	task.DocThreadQuote = ""
+	task.DocCommentContent = "Expand section 3 with pricing tiers."
+	docLevelPrompt := BuildPrompt(task, "claude")
+	if !strings.Contains(docLevelPrompt, "document-level discussion") {
+		t.Fatalf("prompt for a document-level discussion should state its scope:\n%s", docLevelPrompt)
+	}
+	if strings.Contains(docLevelPrompt, "about this text in the doc") {
+		t.Fatalf("document-level prompt must not claim a text anchor:\n%s", docLevelPrompt)
+	}
 }

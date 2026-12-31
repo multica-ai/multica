@@ -14,6 +14,7 @@ import (
 type captureChatSession struct {
 	startIn  engine.StartSessionInput
 	appendIn engine.AppendInput
+	bindIn   engine.BindMediaInput
 }
 
 func (f *captureChatSession) EnsureSession(context.Context, engine.EnsureSessionInput) (pgtype.UUID, error) {
@@ -34,8 +35,30 @@ func (f *captureChatSession) AppendUserMessage(_ context.Context, in engine.Appe
 	return engine.AppendResult{}, nil
 }
 
-func (f *captureChatSession) BindMediaRefs(context.Context, engine.BindMediaInput) error {
+func (f *captureChatSession) BindMediaRefs(_ context.Context, in engine.BindMediaInput) error {
+	f.bindIn = in
 	return nil
+}
+
+// /issue's files go onto the issue it created: the binder hands the issue
+// fields through.
+func TestTelegramSessionBinder_BindMediaCarriesTheIssue(t *testing.T) {
+	session := &captureChatSession{}
+	binder := &sessionBinder{session: session}
+	p := engine.BindMediaParams{
+		IssueID:              pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+		IssueCommandText:     "/issue broken page",
+		IssueDescriptionBase: pgtype.Text{Valid: true},
+		Body:                 "[Image]\n[Image]\n/issue broken page",
+		MediaRefs:            []channel.MediaRef{{StorageKey: "first"}, {StorageKey: "second"}},
+	}
+	if _, err := binder.BindMedia(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	got := session.bindIn
+	if got.IssueID != p.IssueID || got.Body != p.Body || got.IssueCommandText != p.IssueCommandText || got.IssueDescriptionBase != p.IssueDescriptionBase || len(got.MediaRefs) != 2 {
+		t.Fatalf("bind input = %+v", got)
+	}
 }
 
 func TestTelegramSessionBinder_AppendPreservesFreshContextIntent(t *testing.T) {

@@ -22,6 +22,7 @@ export function issueViewTarget(
   wsId: string,
   view: Pick<IssueView, "id" | "scope_type" | "scope_id">,
   paths: WorkspacePaths,
+  workbenchEnabled = false,
 ): IssueViewTarget {
   const scope: IssueViewScope =
     view.scope_type === "my"
@@ -35,10 +36,13 @@ export function issueViewTarget(
       : scope.scope_type === "project"
         ? paths.projectDetail(scope.scope_id!)
         : paths.issues();
+  // A view alone can also be restored by URL sync. Explicit navigation
+  // opens tasks, while legacy projects keep their remembered tab.
+  const tab = workbenchEnabled && scope.scope_type === "project" ? "&tab=issues" : "";
   return {
     scope,
     path,
-    href: `${path}?view=${view.id}`,
+    href: `${path}?view=${view.id}${tab}`,
     containerKey: issueViewContainerKey(wsId, scope),
   };
 }

@@ -142,7 +142,7 @@ func privateAgentTestFixture(t *testing.T) (agentID, ownerID, memberID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'private-agent-owner@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'private-agent-owner@multica.test'"))
 	})
 
 	if _, err := testPool.Exec(ctx, `
@@ -161,7 +161,7 @@ func privateAgentTestFixture(t *testing.T) (agentID, ownerID, memberID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'plain-member@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'plain-member@multica.test'"))
 	})
 
 	if _, err := testPool.Exec(ctx, `
@@ -185,7 +185,7 @@ func privateAgentTestFixture(t *testing.T) (agentID, ownerID, memberID string) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE id = $1`, agentID)
+			testutil.DeleteAgentByID, agentID)
 	})
 
 	return agentID, ownerID, memberID
@@ -551,7 +551,7 @@ func TestListChatMessages_PrivateAgentForbidsAfterAccessRevoked(t *testing.T) {
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 
 	memberRow, err := testHandler.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
@@ -596,7 +596,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM "user" WHERE email = 'cross-ws-foreign@multica.test'`)
+			testutil.DeleteUsersWhere("email = 'cross-ws-foreign@multica.test'"))
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -608,7 +608,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM workspace WHERE slug = 'cross-ws-foreign'`)
+			testutil.DeleteWorkspaceBySlug, "cross-ws-foreign")
 	})
 	if _, err := testPool.Exec(ctx, `
 		INSERT INTO member (workspace_id, user_id, role)
@@ -645,7 +645,7 @@ func TestMentionAgent_RejectsCrossWorkspaceAgentUUID(t *testing.T) {
 		t.Fatalf("create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Multica's mention format is markdown-linked: [@Name](mention://agent/<uuid>).
@@ -733,7 +733,7 @@ func TestShouldEnqueueOnComment_PrivateAgentGate(t *testing.T) {
 		t.Fatalf("create issue assigned to private agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	issue, err := testHandler.Queries.GetIssue(ctx, util.MustParseUUID(issueID))
@@ -786,5 +786,95 @@ func TestShouldEnqueueOnComment_PrivateAgentGate(t *testing.T) {
 					tc.reason, tc.actorType, tc.actorID, got, tc.want)
 			}
 		})
+	}
+}
+
+// Visibility checks only need identity, ownership and permission mode. They
+// must use the slim projection instead of loading full agent rows (including
+// TOASTed instructions/mcp_config), and privileged actors must skip the
+// invocation-target lookup entirely.
+func TestAccessibleAgentIDsUsesSlimProjection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID, ownerID, memberID := privateAgentTestFixture(t)
+	h, recorder := newRecordingSearchHandler(t)
+	ctx := context.Background()
+
+	const (
+		accessRowsQuery  = "-- name: ListAgentAccessRows :many"
+		allAgentsQuery   = "-- name: ListAllAgents :many"
+		allAnyKindQuery  = "-- name: ListAllAgentsAnyKind :many"
+		anyKindAccessSQL = "-- name: ListAgentAccessRowsAnyKind :many"
+		invocationQuery  = "-- name: ListAgentInvocationTargetsByAgentIDs :many"
+	)
+
+	// Workspace owner: sees the private agent, uses the slim query, no targets.
+	recorder.reset()
+	allowed, ok := h.accessibleAgentIDs(ctx, testWorkspaceID, "member", testUserID, "owner")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(owner) failed")
+	}
+	if _, exists := allowed[agentID]; !exists {
+		t.Fatalf("owner cannot see private agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAgentsQuery); got != 0 {
+		t.Fatalf("ListAllAgents queries = %d, want 0", got)
+	}
+	if got := recorder.count(invocationQuery); got != 0 {
+		t.Fatalf("invocation target queries for owner = %d, want 0", got)
+	}
+
+	// Plain member: private agent hidden; private agents need no target lookup.
+	recorder.reset()
+	allowed, ok = h.accessibleAgentIDs(ctx, testWorkspaceID, "member", memberID, "member")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(member) failed")
+	}
+	if _, exists := allowed[agentID]; exists {
+		t.Fatalf("plain member sees private agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("member ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAgentsQuery); got != 0 {
+		t.Fatalf("member ListAllAgents queries = %d, want 0", got)
+	}
+	// The shared fixture workspace may hold public_to agents, so the target
+	// lookup is allowed here; the private agent itself must not need it.
+
+	// Agent actor: no per-agent visibility check or target lookup.
+	recorder.reset()
+	allowed, ok = h.accessibleAgentIDs(ctx, testWorkspaceID, "agent", ownerID, "member")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(agent) failed")
+	}
+	if _, exists := allowed[agentID]; !exists {
+		t.Fatalf("agent actor cannot see user agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("agent-actor ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(invocationQuery); got != 0 {
+		t.Fatalf("agent-actor invocation target queries = %d, want 0", got)
+	}
+
+	// restrictedAgentIDs also uses the slim any-kind projection.
+	recorder.reset()
+	restricted, ok := h.restrictedAgentIDs(ctx, testWorkspaceID, "member", testUserID, "owner")
+	if !ok {
+		t.Fatal("restrictedAgentIDs(owner) failed")
+	}
+	if _, exists := restricted[agentID]; exists {
+		t.Fatalf("owner restricted from user agent %s", agentID)
+	}
+	if got := recorder.count(anyKindAccessSQL); got != 1 {
+		t.Fatalf("ListAgentAccessRowsAnyKind queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAnyKindQuery); got != 0 {
+		t.Fatalf("ListAllAgentsAnyKind queries = %d, want 0", got)
 	}
 }

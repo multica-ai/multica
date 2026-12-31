@@ -29,3 +29,11 @@ func ReferenceWebLink(appURL, workspaceSlug, kind, id string) string {
 	return strings.TrimRight(appURL, "/") + "/" + url.PathEscape(workspaceSlug) +
 		"/" + route + "/" + url.PathEscape(id)
 }
+
+// ChatWebLink opens one chat in the web app, or is empty like IssueWebLink.
+func ChatWebLink(appURL, workspaceSlug, sessionID string) string {
+	if appURL == "" || workspaceSlug == "" || sessionID == "" {
+		return ""
+	}
+	return strings.TrimRight(appURL, "/") + "/" + url.PathEscape(workspaceSlug) + "/chat?session=" + url.QueryEscape(sessionID)
+}

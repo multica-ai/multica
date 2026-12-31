@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
@@ -16,7 +16,7 @@ export const INBOX_IDLE_PREFETCH_LIMIT = 3;
  * request chain. While reading an open notification (`openKey`), its next two
  * neighbours in list order (read or unread) are warmed first so auto-advancing
  * stays instant; the first few unread rows follow when idle. Any other row is
- * warmed when it is pointed at or focused.
+ * warmed when it is pointed at (`useRowHoverIntent`) or focused.
  */
 export function useInboxIssuePrefetch(
   wsId: string,
@@ -101,4 +101,54 @@ export function useInboxIssuePrefetch(
   }, [idleKey, wsId]);
 
   return prefetchRow;
+}
+
+/** How long the pointer rests on a row, with the list still, before the row counts as pointed at. */
+export const ROW_HOVER_INTENT_MS = 80;
+
+/**
+ * Runs `onIntent` for the row the pointer rests on. A list scrolling under a
+ * still pointer enters every row it carries past, and warming an issue costs
+ * several requests, so the wait starts over on each scroll of `scrollRef`:
+ * only the row left under the pointer once the list stops is run.
+ */
+export function useRowHoverIntent<T>(
+  onIntent: (row: T) => void,
+  scrollRef: RefObject<HTMLElement | null> | null,
+) {
+  const latest = useRef(onIntent);
+  useEffect(() => {
+    latest.current = onIntent;
+  });
+  const pending = useRef<{ row: T; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+  const leave = useCallback(() => {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, []);
+  const enter = useCallback(
+    (row: T) => {
+      leave();
+      const timer = setTimeout(() => {
+        pending.current = null;
+        latest.current(row);
+      }, ROW_HOVER_INTENT_MS);
+      pending.current = { row, timer };
+    },
+    [leave],
+  );
+
+  useEffect(() => {
+    const scroller = scrollRef?.current;
+    const onScroll = () => {
+      if (pending.current) enter(pending.current.row);
+    };
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller?.removeEventListener("scroll", onScroll);
+      leave();
+    };
+  }, [scrollRef, enter, leave]);
+
+  return { enter, leave };
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CoreProvider } from "@multica/core/platform";
-import { pickLocale, type SupportedLocale } from "@multica/core/i18n";
+import { HTML_LANG, pickLocale, type SupportedLocale } from "@multica/core/i18n";
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { useWorkspaceList } from "@multica/core/workspace";
@@ -19,7 +19,8 @@ import { DesktopAuthRecoveryPage } from "./pages/auth-recovery";
 import { DesktopShell } from "./components/desktop-layout";
 import { DesktopAccountSwitchDialog } from "./components/account-switch-dialog";
 import { NativeContextMenu } from "./components/native-context-menu";
-import { IssueWindow } from "./components/issue-window";
+import { isEntityWindowContext } from "../../shared/entity-window";
+import { EntityWindow } from "./components/entity-window";
 import { DesktopDevToolbar } from "./components/desktop-dev-toolbar";
 import {
   DESKTOP_EMERGENCY_COPY,
@@ -29,6 +30,7 @@ import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
 import { useTabSelectionShortcut } from "./hooks/use-tab-selection-shortcut";
+import { useWindowControlsRootMarker } from "./hooks/use-window-chrome";
 import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
@@ -41,6 +43,7 @@ import { DiagnosticRouteReporter } from "./platform/diagnostic-route-reporter";
 import { flushFreezeBreadcrumb } from "./freeze-flush";
 import { DesktopAuthSessionBridge } from "./platform/auth-session-bridge";
 import { WorkspaceWindowBridge } from "./platform/workspace-window-bridge";
+import { AppConnectDeepLinkBridge } from "./platform/app-connect-deep-link-bridge";
 import { IssueDeepLinkBridge } from "./platform/issue-deep-link-bridge";
 import {
   launchWorkspaceSlug,
@@ -52,24 +55,6 @@ import {
   tearDownOnSessionExpiry,
   type SessionTeardown,
 } from "./platform/session-teardown";
-
-// BCP-47 region tags for the <html lang> attribute, mirroring
-// apps/web/app/layout.tsx HTML_LANG. index.html ships a static lang="en";
-// we sync it to the resolved locale at boot so screen readers announce the
-// right language AND the Japanese-scoped CJK font override in globals.css
-// (`html[lang|="ja"]`) can take effect.
-const HTML_LANG: Record<SupportedLocale, string> = {
-  en: "en",
-  "zh-Hans": "zh-CN",
-  "zh-Hant": "zh-TW",
-  ko: "ko-KR",
-  ja: "ja-JP",
-  fr: "fr-FR",
-  es: "es",
-  ru: "ru",
-  "pt-BR": "pt-BR",
-};
-
 
 /**
  * Cmd/Ctrl+W: close the active tab. When the last real tab is closed
@@ -83,7 +68,7 @@ const HTML_LANG: Record<SupportedLocale, string> = {
 function useCmdWCloseTab() {
   useEffect(() => {
     return window.desktopAPI.onCloseActiveTab(() => {
-      if (window.desktopAPI.windowContext?.kind === "issue") {
+      if (isEntityWindowContext(window.desktopAPI.windowContext)) {
         window.desktopAPI.closeWindow();
         return;
       }
@@ -106,13 +91,13 @@ function useCmdWCloseTab() {
   }, []);
 }
 
-function IssueWindowContent() {
+function EntityWindowContent() {
   const user = useAuthStore((state) => state.user);
   const isLoading = useAuthStore((state) => state.isLoading);
   const authStatus = useAuthStore((state) => state.status);
   const context = window.desktopAPI.windowContext ?? { kind: "main" as const };
 
-  if (context.kind !== "issue") return null;
+  if (!isEntityWindowContext(context)) return null;
   if (authStatus === "recovering") return <DesktopAuthRecoveryPage />;
   if (isLoading) {
     return (
@@ -122,7 +107,7 @@ function IssueWindowContent() {
     );
   }
 
-  return user ? <IssueWindow context={context} /> : <DesktopLoginPage />;
+  return user ? <EntityWindow context={context} /> : <DesktopLoginPage />;
 }
 
 function waitForAuthSettled(): Promise<void> {
@@ -488,7 +473,7 @@ function BlockingRuntimeConfigError({
   const copy = DESKTOP_EMERGENCY_COPY[resolveDesktopEmergencyLocale(locale)];
   return (
     <div className="flex h-screen items-center justify-center bg-background p-8 text-foreground">
-      <div className="max-w-xl rounded-lg border bg-card p-6 shadow-sm">
+      <div className="max-w-xl rounded-lg border bg-card p-6 shadow-surface">
         <h1 className="text-title font-semibold">{copy.configTitle}</h1>
         <p className="mt-3 text-body text-muted-foreground">
           {copy.configDescriptionBefore}
@@ -547,6 +532,9 @@ export default function App() {
   // Fixed browser-style tab selection is also owned by main so it remains
   // available while focus sits inside editors, inputs, menus, or dialogs.
   useTabSelectionShortcut();
+  // Full-window overlays portal to <body>; they clear the Windows caption
+  // buttons through an inset published on <html>.
+  useWindowControlsRootMarker();
 
   // Flush a freeze/crash breadcrumb the main process parked from a previous
   // session. A true hang or process death can't report itself when it happens
@@ -569,8 +557,7 @@ export default function App() {
     () => ({ platform: "desktop", version, os }),
     [version, os],
   );
-  // Locale resolution happens once at app boot. Switching language goes
-  // through window.location.reload() to avoid hydration mismatch.
+  // Resolve the initial language before mounting the renderer.
   const localeAdapter = useMemo(
     () => createDesktopLocaleAdapter(systemLocale),
     [systemLocale],
@@ -630,6 +617,7 @@ export default function App() {
             localeAdapter={localeAdapter}
           >
             <DesktopAuthSessionBridge />
+            <AppConnectDeepLinkBridge />
             <NativeContextMenu />
             {windowContext.kind === "main" && <DiagnosticRouteReporter />}
             {windowContext.kind === "main" && <WorkspaceWindowBridge />}
@@ -639,8 +627,8 @@ export default function App() {
                 apiUrl={runtimeConfigResult.config.apiUrl}
               />
             )}
-            {windowContext.kind === "issue" ? (
-              <IssueWindowContent />
+            {isEntityWindowContext(windowContext) ? (
+              <EntityWindowContent />
             ) : (
               <AppContent />
             )}

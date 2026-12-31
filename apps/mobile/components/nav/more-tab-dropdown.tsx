@@ -22,7 +22,7 @@
  * the More cell and stripping the label. The Option B pattern here
  * leaves the real tab button entirely alone.
  *
- * Visual conventions inside the popover (apps/mobile/CLAUDE.md):
+ * Visual conventions inside the popover:
  *   - All glyphs are SF Symbols rendered via expo-image (`sf:` source),
  *     so they share the visual language of the bottom tab bar icons.
  *   - All colours route through THEME tokens (foreground /
@@ -58,6 +58,7 @@ import { useT } from "@/lib/i18n";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { resolveAttachmentUrl } from "@/lib/attachment-url";
 
 // iOS bottom tab bar default height (above safe-area). React Navigation
 // doesn't expose this as a layout constant, but the value is stable
@@ -156,7 +157,7 @@ export function MoreTabDropdownAnchor({
               onPress={() => slug && router.push(`/${slug}${item.path}`)}
               accessibilityLabel={t(item.labelKey)}
               className={cn(
-                "h-9 gap-3",
+                "min-h-9 gap-3",
                 isActive(item.path) && "bg-secondary",
               )}
             >
@@ -165,7 +166,9 @@ export function MoreTabDropdownAnchor({
                 tintColor={theme.foreground}
                 style={{ width: 18, height: 18 }}
               />
-              <Text className="text-sm text-foreground">{t(item.labelKey)}</Text>
+              <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                {t(item.labelKey)}
+              </Text>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -190,16 +193,17 @@ function UserCard({
   chevronTint: string;
 }) {
   const initial = (user?.name ?? user?.email ?? "U").charAt(0).toUpperCase();
+  const avatarUrl = resolveAttachmentUrl(user?.avatar_url);
   const { t } = useT("navigation");
   return (
     <DropdownMenuItem
       onPress={onPress}
-      className="h-12 gap-3"
+      className="min-h-12 py-1.5 gap-3"
       accessibilityLabel={t("more_menu.account_settings")}
     >
-      {user?.avatar_url ? (
+      {avatarUrl ? (
         <Image
-          source={{ uri: user.avatar_url }}
+          source={{ uri: avatarUrl }}
           className="size-8 rounded-full bg-muted"
         />
       ) : (
@@ -268,7 +272,7 @@ function WorkspaceCard({
     <DropdownMenuItem
       onPress={onPress}
       disabled={!canSwitch}
-      className="h-12 gap-3"
+      className="min-h-12 py-1.5 gap-3"
       accessibilityLabel={
         canSwitch
           ? t("settings:workspace.switch")

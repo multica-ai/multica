@@ -43,6 +43,24 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
+	// MulticaV1 gates Multica 1.0 workspace-scoped rollout capabilities (starting
+	// with the layout, inbox, automation and tour, and shared by subsequent 1.0
+	// slices) so internal dogfood workspaces can enable them on main without affecting
+	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
+	MulticaV1 = "multica_v1"
+	// TwoFactorRuns lets a machine's owner ask for two-step verification before
+	// agents run on it (MUL-12583). Off by default; FF_TWO_FACTOR_RUNS=true
+	// turns it on. Turning it off stops holding new runs; runs already held
+	// stay held until they are released, cancelled or a day old.
+	TwoFactorRuns = "two_factor_runs"
+	// MinimalRuntimeBrief lets an agent opt into the minimal runtime brief for
+	// its issue runs (MUL-12567): the "Minimal runtime brief" switch in agent
+	// settings and the `runtime_brief` key of runtime_config it saves. Off by
+	// default; FF_MINIMAL_RUNTIME_BRIEF=true turns it on. It is a GLOBAL
+	// switch. While it is off the switch is hidden and a claim leaves the key
+	// out, so every run gets the full brief whatever an agent has saved; the
+	// saved choice is kept and applies again once the flag is on.
+	MinimalRuntimeBrief = "minimal_runtime_brief"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -66,12 +84,20 @@ const (
 	// gate the Docs space on this config decision and default to false, show
 	// it too.
 	docsCompat = "docs_v1"
+	// newProjectCompat is no longer a release flag: the new Projects launched
+	// for everyone (MUL-12655) and FF_NEW_PROJECT has no effect. Keep publishing
+	// the key as enabled on every workspace: web, desktop and mobile clients
+	// from v0.18.0 on read it to tell a server with the new Projects from an
+	// older one that rejects its requests, and show the classic project page
+	// when it is missing.
+	newProjectCompat = "new_project"
 )
 
 var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
+	MinimalRuntimeBrief,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -96,6 +122,32 @@ func IssueDescriptionLiveEnabled(ctx context.Context, flags *featureflag.Service
 
 func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
+}
+
+func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, MulticaV1, false)
+}
+
+func TwoFactorRunsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, TwoFactorRuns, false)
+}
+
+func MinimalRuntimeBriefEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, MinimalRuntimeBrief, false)
+}
+
+// EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
+// workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
+// so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
+// exposing internal rollout rules on the unauthenticated /api/config endpoint.
+//
+// Keep `multica_v1` and `new_project` independent on the wire: `new_project` is
+// always on, and folding it into `multica_v1` would open the 1.0 layout.
+func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
+	return map[string]bool{
+		MulticaV1:        MulticaV1Enabled(ctx, flags),
+		newProjectCompat: true,
+	}
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

@@ -11,18 +11,20 @@
  *     `onStop()` cancels the in-flight task.
  *   - **Send during a reply**: when the server accepts follow-ups
  *     (`allowSendWhileSending`), typed content swaps Stop for Send, which
- *     asks to add the message to the running reply, plus a Queue action
- *     for the next turn. Mirrors web's ChatInput action slot.
+ *     follows the device default (add to the running reply unless changed
+ *     in Settings). Long-pressing Send offers the other mode for that one
+ *     message. Mirrors web's ChatInput action slot and context menu.
  *   - **Mention picker mode=chat**: chat is user ↔ single agent so
  *     @member / @agent / @squad / @all are noise + would notify the
  *     wrong people. Picker route honors `?mode=chat` and surfaces only
  *     Issues (useful for "reference this ticket for context").
  *   - **No reply target**: chat is a flat conversation; passes no
  *     reply chip.
- *   - **No upload context**: chat attachments are session-scoped; the
- *     server back-fills `chat_message_id` on each row when the message
- *     persists (server-side). `MessageComposer` calls `api.uploadFile`
- *     without `{ issueId, commentId }`.
+ *   - **Session-scoped upload context**: when `sessionId` is provided,
+ *     `MessageComposer` forwards `{ chatSessionId: sessionId }` to
+ *     `api.uploadFile` so project-chat drafts stay scoped to the owner's
+ *     private session from upload time; the server back-fills
+ *     `chat_message_id` when the message persists.
  *   - **Parent owns keyboard**: chat.tsx wraps in KeyboardAvoidingView +
  *     SafeAreaView, so `manageKeyboard={false}` prevents the composer
  *     from double-stacking its own keyboard handling.
@@ -34,7 +36,9 @@ import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
+import { hasActiveSkillRef } from "@multica/core/markdown";
 import { MessageComposer } from "@/components/composer/message-composer";
+import type { RunningReplyMode } from "@/lib/composer-actions";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
@@ -63,6 +67,12 @@ interface Props {
   /** The server accepts sends while `sending` (queue-capable). Older
    *  servers keep the composer stop-only during a run. */
   allowSendWhileSending?: boolean;
+  /** Server-confirmed steering capability for the active turn. */
+  canSteerWhileSending?: boolean;
+  /** User's preferred default reply mode while an agent is running. */
+  defaultReplyMode?: RunningReplyMode;
+  /** Active chat session id — forwarded as `chat_session_id` on upload. */
+  sessionId?: string | null;
   /** Hard-disable typing + send. Used when there's no usable agent in the
    *  workspace or the session is archived (legacy). */
   disabled?: boolean;
@@ -80,6 +90,9 @@ export function ChatComposer({
   sending,
   allowStop = true,
   allowSendWhileSending = false,
+  canSteerWhileSending,
+  defaultReplyMode = "steer",
+  sessionId,
   disabled = false,
   disabledReason,
 }: Props) {
@@ -115,6 +128,7 @@ export function ChatComposer({
       value={value}
       onChangeText={onChangeText}
       onSubmit={onSubmit}
+      uploadContext={sessionId ? { chatSessionId: sessionId } : undefined}
       mentionPickerPath={{
         pathname: "/[workspace]/mention-picker",
         params: { workspace: wsSlug ?? "", mode: "chat" },
@@ -137,7 +151,15 @@ export function ChatComposer({
       isSending={sending}
       renderStop={allowStop ? () => <StopButton onPress={handleStop} /> : undefined}
       allowSubmitWhileSending={allowSendWhileSending}
-      queueAction={{ accessibilityLabel: t("composer.queue") }}
+      canSteerWhileSending={canSteerWhileSending === true && !hasActiveSkillRef(value)}
+      defaultReplyMode={defaultReplyMode}
+      queueAction={{
+        queueAccessibilityLabel: t("composer.queue"),
+        steerAccessibilityLabel: t("composer.steer"),
+        queueLabel: t("composer.after_run"),
+        steerLabel: t("composer.steer"),
+        cancelLabel: t("common:actions.cancel"),
+      }}
       manageKeyboard={false}
     />
   );

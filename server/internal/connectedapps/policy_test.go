@@ -1,8 +1,18 @@
 package connectedapps
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestClassify(t *testing.T) {
@@ -159,12 +169,298 @@ func TestClassifyCallArguments(t *testing.T) {
 		{"archiving a page is a delete", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"page_id": "p", "archived": true}, ClassDelete},
 		{"moving a page to trash", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"in_trash": "true"}, ClassDelete},
 		{"trashing a file", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": 1.0}, ClassDelete},
+		{"trashing a file, number as sent", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("1")}, ClassDelete},
+		{"a zero trash flag stays a write", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("0")}, ClassWrite},
+		{"a tiny non-zero trash flag is a delete", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("1e-350")}, ClassDelete},
+		{"a fractional trash flag is a delete", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("0.5")}, ClassDelete},
+		{"a zero with an exponent stays a write", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("0e10")}, ClassWrite},
+		{"a negative zero stays a write", ClassWrite, "GOOGLEDRIVE_EDIT_FILE", map[string]any{"trashed": json.Number("-0.0")}, ClassWrite},
+		{"a tiny non-zero notify flag is a send", ClassWrite, "ASANA_UPDATE_TASK", map[string]any{"send_notifications": json.Number("1e-350")}, ClassSend},
+		{"a fractional notify flag is a send", ClassWrite, "ASANA_UPDATE_TASK", map[string]any{"notify": json.Number("-0.01")}, ClassSend},
+		{"a zero notify flag with an exponent stays a write", ClassWrite, "ASANA_UPDATE_TASK", map[string]any{"notify": json.Number("0E+5")}, ClassWrite},
+		{"a negative zero notify flag stays a write", ClassWrite, "ASANA_UPDATE_TASK", map[string]any{"notify": json.Number("-0")}, ClassWrite},
 		{"restoring a page stays a write", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"archived": false}, ClassWrite},
 		{"editing a page stays a write", ClassWrite, "NOTION_UPDATE_PAGE", map[string]any{"properties": map[string]any{"archived": true}}, ClassWrite},
 		{"trashing a draft is a delete", ClassWrite, "GMAIL_UPDATE_DRAFT", map[string]any{"trashed": true}, ClassDelete},
 	} {
 		if got := ClassifyCall(tc.class, tc.tool, tc.args); got != tc.want {
 			t.Errorf("%s: ClassifyCall = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPolicyDigestsDetectPermissionAndLarkScopeChanges(t *testing.T) {
+	t.Parallel()
+
+	// 1. Remote / gateway actionPolicyDigest must change on level, connection,
+	// action-rule, tool-classification override, or in-place re-auth changes so
+	// warm proxies refresh tools/list and ledgers emit deltas.
+	ownerA := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+	rowV1 := db.RemoteAppConnection{
+		ID:            pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+		OauthClientID: pgtype.UUID{Bytes: [16]byte{10}, Valid: true},
+		ConnectedBy:   pgtype.UUID{Bytes: [16]byte{20}, Valid: true},
+		ConnectedAt:   pgtype.Timestamptz{Time: t0, Valid: true},
+		UpdatedAt:     pgtype.Timestamptz{Time: t0, Valid: true},
+	}
+	revV1 := remoteConnectionRevision(rowV1)
+
+	dRead := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
+	dWrite := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
+	if dRead == dWrite {
+		t.Fatalf("expected actionPolicyDigest to change on read -> write, both %q", dRead)
+	}
+	dConn2 := computeActionPolicyDigest(ScopeTeam, LevelWrite, "conn-2", "", revV1, pgtype.UUID{}, nil, nil)
+	if dWrite == dConn2 {
+		t.Fatalf("expected actionPolicyDigest to change on account swap, both %q", dWrite)
+	}
+	dRuleBlocked := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", revV1, ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyBlock}}, nil)
+	dRuleAllowed := computeActionPolicyDigest(ScopePersonal, LevelWrite, "conn-1", "", revV1, ownerA, []db.AppActionRule{{ActionClass: ClassWrite, Policy: PolicyAllow}}, nil)
+	if dRuleBlocked == dRuleAllowed {
+		t.Fatalf("expected actionPolicyDigest to change when action rule policy changes, both %q", dRuleBlocked)
+	}
+
+	// Tool classification override change on a read-only remote app (e.g.
+	// reclassifying a tool from write -> read changes visible tools from 0 -> 1).
+	dNoOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, nil)
+	dWithReadOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, map[string]string{"SEARCH_SCREENS": ClassRead})
+	dWithWriteOverride := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", revV1, pgtype.UUID{}, nil, map[string]string{"SEARCH_SCREENS": ClassWrite})
+	if dNoOverride == dWithReadOverride || dWithReadOverride == dWithWriteOverride {
+		t.Fatalf("expected tool class override changes to alter PolicyDigest: none=%q read=%q write=%q", dNoOverride, dWithReadOverride, dWithWriteOverride)
+	}
+
+	// In-place re-authorization on the SAME remote_app_connection row ID
+	// advances ConnectedAt (and/or ConnectedBy) -> MUST change PolicyDigest.
+	rowReauth := rowV1
+	rowReauth.ConnectedAt = pgtype.Timestamptz{Time: t0.Add(time.Minute), Valid: true}
+	rowReauth.UpdatedAt = pgtype.Timestamptz{Time: t0.Add(time.Minute), Valid: true}
+	dReauth := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", remoteConnectionRevision(rowReauth), pgtype.UUID{}, nil, nil)
+	if dNoOverride == dReauth {
+		t.Fatalf("expected in-place remote re-authorization (same ID, new ConnectedAt) to change PolicyDigest, both %q", dNoOverride)
+	}
+
+	// Routine background OAuth token refresh only updates UpdatedAt/tokens (not
+	// ConnectedAt/ConnectedBy/OauthClientID) -> PolicyDigest MUST remain stable.
+	rowTokenRefresh := rowV1
+	rowTokenRefresh.UpdatedAt = pgtype.Timestamptz{Time: t0.Add(30 * time.Minute), Valid: true}
+	dTokenRefresh := computeActionPolicyDigest(ScopeTeam, LevelRead, "conn-1", "", remoteConnectionRevision(rowTokenRefresh), pgtype.UUID{}, nil, nil)
+	if dNoOverride != dTokenRefresh {
+		t.Fatalf("expected routine token refresh to keep PolicyDigest stable: before=%q after=%q", dNoOverride, dTokenRefresh)
+	}
+
+	// 2. Feishu / Lark policy digest must change when GrantedScopes or
+	// AuthVersion changes while the account stays connected.
+	conn1 := db.LarkAppConnection{
+		ID:            pgtype.UUID{Bytes: [16]byte{9}, Valid: true},
+		Brand:         LarkBrandFeishu,
+		AppID:         "cli_123",
+		OpenID:        "ou_abc",
+		AuthVersion:   1,
+		ConnectedAt:   pgtype.Timestamptz{Time: t0, Valid: true},
+		GrantedScopes: "im:message im:chat:readonly",
+	}
+	conn2 := conn1
+	conn2.GrantedScopes = "im:message im:chat:readonly docx:document"
+	l1 := larkPolicyDigest(ScopePersonal, LevelWrite, conn1)
+	l2 := larkPolicyDigest(ScopePersonal, LevelWrite, conn2)
+	if l1 == l2 {
+		t.Fatalf("expected larkPolicyDigest to change on incremental scope grant, both %q", l1)
+	}
+	// Scope order should be canonicalized (no spurious drift).
+	conn2Reordered := conn2
+	conn2Reordered.GrantedScopes = "docx:document im:chat:readonly im:message"
+	if l2 != larkPolicyDigest(ScopePersonal, LevelWrite, conn2Reordered) {
+		t.Fatal("expected larkPolicyDigest to be invariant to scope token ordering")
+	}
+}
+
+type stubOverlayRows struct {
+	pgx.Rows
+	rows [][]any
+	idx  int
+}
+
+func (r *stubOverlayRows) Close()     {}
+func (r *stubOverlayRows) Err() error { return nil }
+func (r *stubOverlayRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+func (r *stubOverlayRows) Scan(dest ...any) error {
+	row := r.rows[r.idx-1]
+	for i := range dest {
+		switch d := dest[i].(type) {
+		case *pgtype.UUID:
+			*d = row[i].(pgtype.UUID)
+		case *string:
+			*d = row[i].(string)
+		case *pgtype.Timestamptz:
+			*d = row[i].(pgtype.Timestamptz)
+		case *[]byte:
+			if row[i] != nil {
+				*d = row[i].([]byte)
+			}
+		default:
+			return errors.New("unsupported scan dest")
+		}
+	}
+	return nil
+}
+
+type stubOverlayRow struct {
+	row []any
+	err error
+}
+
+func (r stubOverlayRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	sr := &stubOverlayRows{rows: [][]any{r.row}, idx: 1}
+	return sr.Scan(dest...)
+}
+
+type stubOverlayDB struct {
+	agentApps      []db.AgentApp
+	remoteConns    map[string]db.RemoteAppConnection
+	classOverrides []db.AppToolClassOverride
+
+	rulesBatchCalls      atomic.Int32
+	rulesSingleCalls     atomic.Int32
+	overridesBatchCalls  atomic.Int32
+	overridesSingleCalls atomic.Int32
+}
+
+func (s *stubOverlayDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (s *stubOverlayDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	switch {
+	case strings.Contains(sql, "FROM agent_app"):
+		rows := make([][]any, 0, len(s.agentApps))
+		for _, a := range s.agentApps {
+			rows = append(rows, []any{a.ID, a.WorkspaceID, a.AgentID, a.ToolkitSlug, a.AccountScope, a.Level, a.CreatedBy, a.CreatedAt, a.UpdatedAt})
+		}
+		return &stubOverlayRows{rows: rows}, nil
+	case strings.Contains(sql, "FROM workspace_composio_connection"):
+		return &stubOverlayRows{}, nil
+	case strings.Contains(sql, "FROM app_action_rule"):
+		if strings.Contains(sql, "ANY(") {
+			s.rulesBatchCalls.Add(1)
+		} else {
+			s.rulesSingleCalls.Add(1)
+		}
+		return &stubOverlayRows{}, nil
+	case strings.Contains(sql, "FROM app_tool_class_override"):
+		if strings.Contains(sql, "ANY(") {
+			s.overridesBatchCalls.Add(1)
+		} else {
+			s.overridesSingleCalls.Add(1)
+		}
+		rows := make([][]any, 0, len(s.classOverrides))
+		for _, ov := range s.classOverrides {
+			rows = append(rows, []any{ov.WorkspaceID, ov.ToolkitSlug, ov.ToolSlug, ov.ActionClass, ov.UpdatedBy, ov.UpdatedAt})
+		}
+		return &stubOverlayRows{rows: rows}, nil
+	default:
+		return &stubOverlayRows{}, nil
+	}
+}
+
+func (s *stubOverlayDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	switch {
+	case strings.Contains(sql, "FROM workspace_app_setting"):
+		return stubOverlayRow{err: pgx.ErrNoRows}
+	case strings.Contains(sql, "FROM remote_app_connection"):
+		slug, _ := args[0].(string)
+		c, ok := s.remoteConns[slug]
+		if !ok {
+			return stubOverlayRow{err: pgx.ErrNoRows}
+		}
+		return stubOverlayRow{row: []any{
+			c.ID, c.AppSlug, c.Scope, c.OwnerID, c.ConnectedBy, c.OauthClientID,
+			c.AccessToken, c.RefreshToken, c.ExpiresAt, c.Status,
+			c.ConnectedAt, c.LastUsedAt, c.CreatedAt, c.UpdatedAt, c.WorkspaceID,
+		}}
+	default:
+		return stubOverlayRow{err: pgx.ErrNoRows}
+	}
+}
+
+func TestBuildTaskOverlayBatchesRulesAndToolClassOverrides(t *testing.T) {
+	t.Parallel()
+
+	wsID := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	agentID := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	slugs := []string{"app1", "app2", "app3", "app4", "app5"}
+	stub := &stubOverlayDB{remoteConns: make(map[string]db.RemoteAppConnection, len(slugs))}
+	remoteApps := make(map[string]RemoteApp, len(slugs))
+	for i, slug := range slugs {
+		stub.agentApps = append(stub.agentApps, db.AgentApp{
+			ID:           pgtype.UUID{Bytes: [16]byte{byte(i + 10)}, Valid: true},
+			WorkspaceID:  wsID,
+			AgentID:      agentID,
+			ToolkitSlug:  slug,
+			AccountScope: ScopeTeam,
+			Level:        LevelRead,
+		})
+		stub.remoteConns[slug] = db.RemoteAppConnection{
+			ID:          pgtype.UUID{Bytes: [16]byte{byte(i + 30)}, Valid: true},
+			WorkspaceID: wsID,
+			AppSlug:     slug,
+			Scope:       ScopeTeam,
+			OwnerID:     wsID,
+			ConnectedAt: pgtype.Timestamptz{Time: t0, Valid: true},
+		}
+		remoteApps[slug] = RemoteApp{Slug: slug, Name: strings.ToUpper(slug)}
+	}
+	svc := &Service{
+		q:          db.New(stub),
+		gatewayURL: "https://api.example.com/api/apps/mcp",
+		remote:     &remoteSupport{apps: remoteApps},
+	}
+
+	res1, err := svc.BuildTaskOverlay(context.Background(), pgtype.UUID{}, db.Agent{ID: agentID, WorkspaceID: wsID})
+	if err != nil {
+		t.Fatalf("BuildTaskOverlay #1: %v", err)
+	}
+	if stub.rulesBatchCalls.Load() != 1 || stub.rulesSingleCalls.Load() != 0 {
+		t.Fatalf("rules query counts = (batch=%d, single=%d), want (1, 0)", stub.rulesBatchCalls.Load(), stub.rulesSingleCalls.Load())
+	}
+	if stub.overridesBatchCalls.Load() != 1 || stub.overridesSingleCalls.Load() != 0 {
+		t.Fatalf("class override query counts = (batch=%d, single=%d), want (1, 0)", stub.overridesBatchCalls.Load(), stub.overridesSingleCalls.Load())
+	}
+
+	// Add a tool class override on app3: must still run 1 batch query (0 single)
+	// and alter ONLY app3's PolicyDigest.
+	stub.classOverrides = []db.AppToolClassOverride{{
+		WorkspaceID: wsID,
+		ToolkitSlug: "app3",
+		ToolSlug:    "custom_tool",
+		ActionClass: ClassRead,
+	}}
+	res2, err := svc.BuildTaskOverlay(context.Background(), pgtype.UUID{}, db.Agent{ID: agentID, WorkspaceID: wsID})
+	if err != nil {
+		t.Fatalf("BuildTaskOverlay #2: %v", err)
+	}
+	if stub.overridesBatchCalls.Load() != 2 || stub.overridesSingleCalls.Load() != 0 {
+		t.Fatalf("class override query counts after #2 = (batch=%d, single=%d), want (2, 0)", stub.overridesBatchCalls.Load(), stub.overridesSingleCalls.Load())
+	}
+	for i, slug := range slugs {
+		d1, d2 := res1.ConnectedApps[i].PolicyDigest, res2.ConnectedApps[i].PolicyDigest
+		if slug == "app3" && d1 == d2 {
+			t.Fatalf("expected app3 PolicyDigest to change after class override, both %q", d1)
+		}
+		if slug != "app3" && d1 != d2 {
+			t.Fatalf("expected %s PolicyDigest to stay unchanged, %q vs %q", slug, d1, d2)
 		}
 	}
 }

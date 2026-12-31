@@ -14,6 +14,7 @@ export MULTICA_DEV_HOME="$tmp_dir/dev"
 export MULTICA_DEV_WORKSPACES_PARENT="$tmp_dir/workspaces-parent"
 export MULTICA_DEV_DESKTOP_APP_DATA="$tmp_dir/app-data"
 export MULTICA_DEV_PROFILES_HOME="$tmp_dir/profiles"
+export MULTICA_DEV_TMPDIR="$tmp_dir/dev-tmp"
 
 fake_bin="$tmp_dir/bin"
 mkdir -p "$fake_bin"
@@ -301,6 +302,7 @@ assert_start_api() {
     stop_component() { printf 'stop %s\n' "$1" >> "$events"; }
     launch_detached() {
       printf 'launch %s\n' "$1" >> "$events"
+      printf '%s\n' "$*" > "$STATE_DIR/launch-args"
       printf '101\n' > "$(pid_file api)"
       TEST_COMMIT=bbb2222
     }
@@ -312,6 +314,10 @@ assert_start_api() {
     require_contains "$out" "$expected_output"
     [ "$(cat "$events")" = "$expected_events" ] \
       || fail "$case_name events = $(cat "$events"), want $expected_events"
+    # A non-dumpable api hides its socket from lsof and ss on Linux, so the
+    # ownership check could never pass.
+    [ ! -f "$STATE_DIR/launch-args" ] \
+      || require_contains "$STATE_DIR/launch-args" "MULTICA_ALLOW_PROCESS_DUMP=1"
     [ "$(cat "$(api_build_file)" 2>/dev/null)" = "$expected_build" ] \
       || fail "$case_name recorded api build = '$(cat "$(api_build_file)" 2>/dev/null)', want '$expected_build'"
   )
@@ -640,6 +646,23 @@ MULTICA_DEV_DESKTOP_CDP_URL=http://127.0.0.1:1 dev_env exec clean-env-903 -- sh 
 if bash -c 'source "$1"; api_started_after '\''{"status":"ok"}'\'' 1' _ "$root_dir/scripts/dev-env.sh"; then
   fail "legacy /health without started_at was accepted as current"
 fi
+
+# lsof before 4.94 skips processes whose name contains a space, such as Next's
+# "next-server (v…)", so an empty lsof answer falls back to ss on Linux.
+assert_port_listener_pid() {
+  local case_name=$1 lsof_out=$2 ss_out=$3 expected=$4
+  local bin="$tmp_dir/listener-$case_name"
+  mkdir -p "$bin"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$lsof_out" > "$bin/lsof"
+  printf '#!/usr/bin/env bash\nprintf %%s %q\n' "$ss_out" > "$bin/ss"
+  chmod +x "$bin/lsof" "$bin/ss"
+  local got
+  got="$(PATH="$bin:$PATH" bash -c 'source "$1"; port_listener_pid 13000' _ "$root_dir/scripts/dev-env.sh")"
+  [ "$got" = "$expected" ] || fail "port_listener_pid $case_name = '$got', want '$expected'"
+}
+assert_port_listener_pid lsof $'200\n' 'LISTEN 0 511 *:13000 *:* users:(("node",pid=999,fd=22))' 200
+assert_port_listener_pid ss-fallback '' 'LISTEN 0 511 *:13000 *:* users:(("next-server (v1",pid=420,fd=22))' 420
+assert_port_listener_pid free '' '' ''
 
 # Listener ownership follows the process tree, not only the launcher's process
 # group. Turbo/pnpm can create a nested process group for Next while keeping the
@@ -1014,11 +1037,18 @@ oneline_up "$oneline_checkout" GO_ENV_LOG="$oneline_env_log" > "$out" 2>&1 || st
     "GOOGLE_REDIRECT_URI=http://localhost:$FRONTEND_PORT/auth/callback"; do
     grep -Fqx "$line" "$oneline_env_log" || fail "the first up launched with $(grep "^${line%%=*}=" "$oneline_env_log"), want $line"
   done
+  # Builds run with the environment's own temp directory, which goes with it.
+  slot_tmp="$tmp_dir/dev-tmp/slot-$OFFSET"
+  grep -Fqx "TMPDIR=$slot_tmp" "$oneline_env_log" \
+    || fail "the first up built with $(grep '^TMPDIR=' "$oneline_env_log"), want TMPDIR=$slot_tmp"
+  [ -d "$slot_tmp" ] || fail "up did not create the environment's temp directory"
+  mkdir -p "$slot_tmp/go-build123/b001"
   psql_log="$tmp_dir/psql-oneline.log"
   MULTICA_DEV_HOME="$tmp_dir/dev-oneline-checkout" PSQL_LOG="$psql_log" \
     bash "$oneline_checkout/scripts/dev-env.sh" destroy "$NAME" --yes > "$out" 2>&1 \
     || { sed 's/^/  /' "$out" >&2; fail "destroying the one-line .env environment failed"; }
   grep -Fq "DROP DATABASE IF EXISTS \"$DB_NAME\"" "$psql_log" || fail "destroy did not drop the slot database"
+  [ ! -e "$slot_tmp" ] || fail "destroy left the environment's temp directory behind"
 )
 
 # An explicit TTL renewal must reuse this checkout even after its previous
@@ -1310,6 +1340,56 @@ require_contains "$out" "Cancelled."
   unset -f rm
   [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$PPID" ] || fail "release_lock removed the next holder's lock"
   command rm -rf "$LOCK_DIR"
+)
+
+# A killed Go command leaves its work directory behind. `gc` collects one only
+# when it has sat untouched for a day and no process mentions it.
+(
+  # A trailing slash must not hide a running process from the sweep.
+  export MULTICA_DEV_TMPDIR="$tmp_dir/sweep-tmp/"
+  # shellcheck disable=SC1090
+  source "$root_dir/scripts/dev-env.sh"
+  stale() {
+    command mkdir -p "$1/b001/exe"
+    : > "$1/b001/exe/server"
+    find "$1" -exec touch -t 202001010000 {} +
+  }
+  seed() {
+    command rm -rf "$DEV_TMPDIR"
+    stale "$DEV_TMPDIR/go-build-stale"
+    stale "$DEV_TMPDIR/slot-7/go-build-stale"
+    stale "$DEV_TMPDIR/go-build-running"
+    stale "$DEV_TMPDIR/slot-7/playwright-artifacts"
+    stale "$DEV_TMPDIR/tsx-501"
+    command mkdir -p "$DEV_TMPDIR/go-build-fresh/b001"
+    stale "$DEV_TMPDIR/elsewhere"
+    ln -s "$DEV_TMPDIR/elsewhere" "$DEV_TMPDIR/go-build-link"
+  }
+  ps() { printf '%s\n' "/usr/bin/true" "$tmp_dir/sweep-tmp/go-build-running/b001/exe/server --port 1"; }
+
+  seed
+  sweep_dev_tmp 1 > "$out"
+  require_contains "$out" "2 unused Go work directories under $DEV_TMPDIR would be removed"
+  [ -d "$DEV_TMPDIR/go-build-stale" ] || fail "a dry run removed a Go work directory"
+
+  sweep_dev_tmp 0 > "$out"
+  require_contains "$out" "removed 2 unused Go work directories under $DEV_TMPDIR"
+  for gone in go-build-stale slot-7/go-build-stale; do
+    [ ! -e "$DEV_TMPDIR/$gone" ] || fail "gc kept the unused Go work directory $gone"
+  done
+  [ -e "$DEV_TMPDIR/go-build-running/b001/exe/server" ] || fail "gc removed a Go work directory a process is running from"
+  [ -d "$DEV_TMPDIR/go-build-fresh" ] || fail "gc removed a Go work directory still within its idle period"
+  [ -e "$DEV_TMPDIR/elsewhere/b001/exe/server" ] || fail "gc followed a symlink out of a Go work directory name"
+  for kept in slot-7/playwright-artifacts tsx-501; do
+    [ -d "$DEV_TMPDIR/$kept" ] || fail "gc removed $kept, which is not a Go work directory"
+  done
+
+  # With no process table, nothing can be called unused.
+  seed
+  ps() { return 1; }
+  sweep_dev_tmp 0 > "$out"
+  [ ! -s "$out" ] && [ -d "$DEV_TMPDIR/go-build-stale" ] \
+    || fail "gc removed Go work directories without being able to list processes"
 )
 
 echo "✓ dev-env.sh registry behaviour verified"

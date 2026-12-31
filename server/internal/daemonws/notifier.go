@@ -29,8 +29,12 @@ func (n *RelayNotifier) NotifyTaskSupplementAvailable(runtimeID, taskID string) 
 	n.notifyTask(protocol.EventDaemonTaskSupplementAvailable, runtimeID, taskID)
 }
 
+func (n *RelayNotifier) NotifyTaskTerminal(runtimeID, taskID string) {
+	n.notifyTask(protocol.EventDaemonTaskTerminal, runtimeID, taskID)
+}
+
 func (n *RelayNotifier) notifyTask(eventType, runtimeID, taskID string) {
-	if runtimeID == "" || (eventType == protocol.EventDaemonTaskSupplementAvailable && taskID == "") {
+	if runtimeID == "" || (taskWakeupNeedsTaskID(eventType) && taskID == "") {
 		return
 	}
 	eventID := ulid.Make().String()
@@ -104,6 +108,33 @@ func (n *RelayNotifier) NotifyWorkspacesChanged(userID string) {
 	if err := n.relay.PublishWithID(realtime.ScopeDaemonRuntime, userID, "", frame, eventID); err != nil {
 		M.WakeupPublishErrors.Add(1)
 		slog.Warn("daemon websocket workspace refresh publish failed", "error", err, "user_id", userID)
+		return
+	}
+	M.WakeupPublishedTotal.Add(1)
+}
+
+// NotifyLocalPRsChanged is relayed like NotifyWorkspacesChanged, with the user
+// as the scope ID. The frame names the workspace, and the receiving hub skips
+// the user's connections that are not authorized for it.
+func (n *RelayNotifier) NotifyLocalPRsChanged(userID, workspaceID string) {
+	if userID == "" || workspaceID == "" {
+		return
+	}
+	eventID := ulid.Make().String()
+	if n.local != nil {
+		n.local.notifyLocalPRsChanged(userID, workspaceID, eventID)
+	}
+	if n.relay == nil {
+		return
+	}
+	frame, err := localPRsChangedFrame(workspaceID)
+	if err != nil {
+		M.WakeupPublishErrors.Add(1)
+		return
+	}
+	if err := n.relay.PublishWithID(realtime.ScopeDaemonRuntime, userID, "", frame, eventID); err != nil {
+		M.WakeupPublishErrors.Add(1)
+		slog.Warn("daemon websocket local PRs hint publish failed", "error", err, "user_id", userID, "workspace_id", workspaceID)
 		return
 	}
 	M.WakeupPublishedTotal.Add(1)

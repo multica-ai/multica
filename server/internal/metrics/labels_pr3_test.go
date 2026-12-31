@@ -29,6 +29,14 @@ func TestNormalizePR3LabelsCollapseUnknownValues(t *testing.T) {
 		{"signup_source_unknown", metrics.NormalizeSignupSource, "rakuten-affiliate-program", "other", "other"},
 		{"signup_source_empty", metrics.NormalizeSignupSource, "", "direct", "direct"},
 		{"signup_source_json_utm", metrics.NormalizeSignupSource, `{"utm_source":"twitter","utm_medium":"social"}`, "twitter", "other"},
+		{"signup_source_json_utm_nul", metrics.NormalizeSignupSource, "{\"utm_source\":\"google\\u0000\"}", "google", "other"},
+		{"signup_source_json_referrer_origin_github", metrics.NormalizeSignupSource, `{"referrer_origin":"https://github.com","landing_path":"/"}`, "github", "other"},
+		{"signup_source_json_referrer_origin_x", metrics.NormalizeSignupSource, `{"referrer_origin":"https://x.com"}`, "twitter", "other"},
+		{"signup_source_json_utm_beats_referrer", metrics.NormalizeSignupSource, `{"utm_source":"producthunt","referrer_origin":"https://google.com","landing_path":"/"}`, "product_hunt", "other"},
+		{"signup_source_json_landing_only_direct", metrics.NormalizeSignupSource, `{"landing_path":"/pricing"}`, "direct", "direct"},
+		{"signup_source_json_landing_invite", metrics.NormalizeSignupSource, `{"landing_path":"/invite/[id]"}`, "invite", "invite"},
+		{"signup_source_json_landing_join", metrics.NormalizeSignupSource, `{"landing_path":"/join"}`, "invite", "invite"},
+		{"signup_source_json_unknown_referrer", metrics.NormalizeSignupSource, `{"referrer_origin":"https://unknown-blog.example","landing_path":"/"}`, "other", "other"},
 		{"signup_source_url_host", metrics.NormalizeSignupSource, "https://news.ycombinator.com/item?id=42", "hacker_news", "other"},
 		{"onboarding_path_unknown", metrics.NormalizeOnboardingPath, "ab-experiment-123", "unknown", "unknown"},
 		{"autopilot_cadence_unknown", metrics.NormalizeAutopilotCadence, "every_5_min", "unknown", "unknown"},
@@ -51,6 +59,8 @@ func TestNormalizePR3LabelsCollapseUnknownValues(t *testing.T) {
 		{"daemon_ws_kind_unknown", metrics.NormalizeDaemonWSKind, "future_event", "other", "other"},
 		{"feedback_kind_unknown", metrics.NormalizeFeedbackKind, "rant", "other", "other"},
 		{"contact_sales_source_unknown", metrics.NormalizeContactSalesSource, "homepage_modal", "other", "other"},
+		{"billing_plan_scale", metrics.NormalizeBillingPlan, "scale", "scale", "other"},
+		{"billing_plan_unknown", metrics.NormalizeBillingPlan, "enterprise_custom", "other", "other"},
 	}
 
 	for _, tt := range tests {

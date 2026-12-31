@@ -10,7 +10,7 @@
 
 **Where humans and AI agents ship as one team.**
 
-**English | [简体中文](VISION.zh.md)**
+**English | [简体中文](VISION.zh.md) | [Português (Brasil)](VISION.pt-BR.md)**
 
 </div>
 

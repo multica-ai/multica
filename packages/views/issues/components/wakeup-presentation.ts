@@ -85,10 +85,10 @@ export function formatWakeupTime(
   }).format(date);
 }
 
-export function useWakeupText() {
+export function useWakeupText(workspaceId?: string) {
   const { t } = useT("issues");
   const locale = useLocale();
-  const names = useConditionNames();
+  const names = useConditionNames(workspaceId);
   // Fire times are absolute instants: show them in the viewer's timezone.
   // A wakeup's stored timezone only defines cron semantics.
   const viewTZ = useViewingTimezone();
@@ -243,6 +243,7 @@ export function useWakeupText() {
         }
         break;
       case "children_done":
+        if (c.timing === "delivered") return { key: "children_delivered" as const, values: {} };
         return c.stage ? { key: "children_stage" as const, values: { stage: c.stage } } : { key: "children_all" as const, values: {} };
       case "pull_request":
         return {

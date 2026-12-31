@@ -10,9 +10,6 @@ export const QUIET_ONLY_FOLD_MIN = 2;
 /** Trailing process block shows at most this many recent events by default. */
 export const TRAILING_PROCESS_VISIBLE_LIMIT = 4;
 
-/** Activity-only filter shows at most this many recent rows before a single top toggle. */
-export const ACTIVITY_FILTER_VISIBLE_LIMIT = 20;
-
 /** One non-discussion event on the unified process track. */
 export type ProcessEvent =
   | { kind: "activity"; entry: TimelineEntry }
@@ -99,12 +96,20 @@ export interface ProcessGroupDisplayState {
 export function resolveProcessGroupDisplay({
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
 }: {
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  /**
+   * True when this block was trailing right before the user posted a comment
+   * below it in the current viewing session: keep its expanded state and
+   * visible window instead of collapsing on send, while still exposing the
+   * summary header on 3–4 event blocks so the user can manually fold/reopen it.
+   */
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -135,10 +140,12 @@ export function resolveProcessGroupDisplay({
     };
   }
 
-  if (isTrailing) {
-    // A short trailing block (3–4 events) renders directly on the spine with no
-    // redundant header; only blocks exceeding the visible limit fold older rows.
-    if (events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
+  if (isTrailing || preserveExpanded) {
+    // A short truly-trailing block (3–4 events) renders directly on the spine
+    // with no redundant header. Once a comment lands below it (`preserveExpanded`
+    // without `isTrailing`), fall through so the block stays expanded with its
+    // summary header visible and remains manually collapsible/re-expandable.
+    if (isTrailing && events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
       return {
         collapsible: false,
         expanded: true,
@@ -159,7 +166,10 @@ export function resolveProcessGroupDisplay({
       };
     }
 
-    const hiddenOlderCount = showOlder ? 0 : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
+    const hiddenOlderCount =
+      showOlder || events.length <= TRAILING_PROCESS_VISIBLE_LIMIT
+        ? 0
+        : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
     return {
       collapsible: true,
       expanded: true,
@@ -272,52 +282,79 @@ export function summarizeProcessGroup(events: readonly ProcessEvent[]): ProcessG
 /** One row in the flattened Activity-only filter view. */
 export type ActivityStreamRow =
   | { kind: "event"; id: string; event: ProcessEvent }
-  | { kind: "quiet-stretch"; id: string; runs: CommentRun[] };
+  | { kind: "quiet-stretch"; id: string; runs: CommentRun[] }
+  | { kind: "comment"; id: string; entry: TimelineEntry };
+
+type StreamEntry =
+  | { kind: "event"; event: ProcessEvent; timestamp: string; id: string }
+  | { kind: "comment"; entry: TimelineEntry; timestamp: string; id: string };
+
+function compareStreamEntries(a: StreamEntry, b: StreamEntry): number {
+  const left = Date.parse(a.timestamp);
+  const right = Date.parse(b.timestamp);
+  if (Number.isFinite(left) && Number.isFinite(right) && left !== right) {
+    return left < right ? -1 : 1;
+  }
+  return a.timestamp.localeCompare(b.timestamp) || a.id.localeCompare(b.id);
+}
 
 /**
- * Flatten every process event into a single continuous chronological stream for
- * the Activity-only filter: comment-driven block boundaries are removed so no
- * arbitrary secondary folds appear, while 2+ consecutive quiet-only runs still
- * aggregate into one compact stretch to prevent scheduled-check spam.
+ * Flatten every process event (and optional comment entries) into a single
+ * continuous chronological timeline for the Activity filter: comment-driven
+ * block boundaries are removed so no arbitrary secondary folds appear, while
+ * 2+ consecutive quiet-only runs still aggregate into one compact stretch to
+ * prevent scheduled-check spam.
  */
-export function buildActivityOnlyStream(events: readonly ProcessEvent[]): ActivityStreamRow[] {
+export function buildActivityOnlyStream(
+  events: readonly ProcessEvent[],
+  comments: readonly TimelineEntry[] = [],
+): ActivityStreamRow[] {
+  const merged: StreamEntry[] = events.map((event) => ({
+    kind: "event",
+    event,
+    timestamp: processEventTimestamp(event),
+    id: event.kind === "activity" ? event.entry.id : event.run.task.id,
+  }));
+
+  if (comments.length > 0) {
+    for (const entry of comments) {
+      merged.push({
+        kind: "comment",
+        entry,
+        timestamp: entry.created_at,
+        id: entry.id,
+      });
+    }
+    merged.sort(compareStreamEntries);
+  }
+
   const rows: ActivityStreamRow[] = [];
-  for (let i = 0; i < events.length; ) {
-    const current = events[i]!;
-    if (current.kind === "quiet-run") {
-      const runs: CommentRun[] = [current.run];
+  for (let i = 0; i < merged.length; ) {
+    const current = merged[i]!;
+    if (current.kind === "comment") {
+      rows.push({ kind: "comment", id: current.entry.id, entry: current.entry });
+      i += 1;
+      continue;
+    }
+    if (current.event.kind === "quiet-run") {
+      const runs: CommentRun[] = [current.event.run];
       let j = i + 1;
-      while (j < events.length && events[j]!.kind === "quiet-run") {
-        runs.push((events[j]! as Extract<ProcessEvent, { kind: "quiet-run" }>).run);
+      while (j < merged.length) {
+        const next = merged[j]!;
+        if (next.kind !== "event" || next.event.kind !== "quiet-run") break;
+        runs.push(next.event.run);
         j += 1;
       }
       if (runs.length >= QUIET_ONLY_FOLD_MIN) {
         rows.push({ kind: "quiet-stretch", id: `run-fold:${runs[0]!.task.id}`, runs });
       } else {
-        rows.push({ kind: "event", id: processEventId(current), event: current });
+        rows.push({ kind: "event", id: processEventId(current.event), event: current.event });
       }
       i = j;
       continue;
     }
-    rows.push({ kind: "event", id: processEventId(current), event: current });
+    rows.push({ kind: "event", id: processEventId(current.event), event: current.event });
     i += 1;
   }
   return rows;
-}
-
-/**
- * Cap the Activity-only stream to the {@link ACTIVITY_FILTER_VISIBLE_LIMIT}
- * most recent rows by default so long-lived issues never flood the tab.
- */
-export function sliceActivityStream(
-  rows: readonly ActivityStreamRow[],
-  showOlder: boolean,
-): { hiddenOlderCount: number; visibleRows: readonly ActivityStreamRow[] } {
-  if (!showOlder && rows.length > ACTIVITY_FILTER_VISIBLE_LIMIT) {
-    return {
-      hiddenOlderCount: rows.length - ACTIVITY_FILTER_VISIBLE_LIMIT,
-      visibleRows: rows.slice(-ACTIVITY_FILTER_VISIBLE_LIMIT),
-    };
-  }
-  return { hiddenOlderCount: 0, visibleRows: rows };
 }

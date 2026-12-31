@@ -13,6 +13,7 @@ import {
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useShortcut } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import {
   MAX_VOCABULARY_WORDS,
   pickVoiceModel,
@@ -29,6 +30,7 @@ import { useVoiceModels, VoiceModelRows, voiceInputSupported } from "../../voice
 import { settingsHref } from "./settings-navigation";
 import { VoiceHistorySection } from "./voice-history";
 import {
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -46,7 +48,6 @@ export function VoiceInputTab() {
   return (
     <SettingsTab
       title={t(($) => $.page.tabs.voice_input)}
-      description={t(($) => $.voice_input.description)}
       scope="device"
     >
       <SettingsSection>
@@ -163,11 +164,11 @@ function ActivationRow() {
       label={label}
       description={t(($) => $.voice_input.activation.hints[activation])}
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<VoiceActivation>
           value={activation}
           onChange={(next) => update({ activation: next })}
-          buttonClassName="px-3 py-1 text-label"
+          buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
           options={[
             ["auto", t(($) => $.voice_input.activation.auto)],
             ["toggle", t(($) => $.voice_input.activation.toggle)],
@@ -299,7 +300,7 @@ function VocabularyRow() {
               if (draft.trim()) add();
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.key === "Enter" && !isImeComposing(event)) {
                 event.preventDefault();
                 add();
               } else if (event.key === "Backspace" && !draft && vocabulary.length > 0) {

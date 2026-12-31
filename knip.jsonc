@@ -35,14 +35,10 @@
     },
 
     "apps/desktop": {
-      // window-state.node-test.mjs is run by hand (`node --test`, see its
-      // header) rather than by a package script, so nothing imports it.
-      // bundle-cli.node-test.mjs is run the same way. test/electron-guard.ts
-      // is the `electron` alias target in vitest.config.ts, a path string
-      // knip does not follow.
+      // bundle-cli.node-test.mjs runs by hand with node --test.
+      // test/electron-guard.ts is an alias target in vitest.config.ts.
       "entry": [
         "eslint.config.mjs",
-        "src/main/*.node-test.mjs",
         "scripts/*.node-test.mjs",
         "test/electron-guard.ts"
       ],

@@ -17,12 +17,15 @@
  * codepath only runs for pre-v3 desktop builds and never overlaps with
  * the v3 frontend population, so the two title-spaces drifting is fine.
  */
-export const INSTALL_RUNTIME_ISSUE_TITLE = {
+export type InstallRuntimeIssueLang = "en" | "zh" | "ko" | "ja" | "ru";
+
+export const INSTALL_RUNTIME_ISSUE_TITLE: Record<InstallRuntimeIssueLang, string> = {
   en: "Connect a runtime to start with Mika",
   zh: "连接运行时，和 Mika 开始",
   ko: "runtime을 연결하고 Mika와 시작하기",
   ja: "runtime を接続して Mika と始める",
-} as const;
+  ru: "Подключите среду выполнения, чтобы начать работу с Mika",
+};
 
 const en = `Welcome to Multica.
 
@@ -194,4 +197,49 @@ Codex のリファレンス: https://developers.openai.com/codex/cli
 
 Mika は実際の目標を 1 つのタスクにし、適切なエージェントで実行を開始し、ワークフローに必要なときは再利用可能な specialist を提案します。`;
 
-export const INSTALL_RUNTIME_ISSUE_BODY = { en, zh, ko, ja } as const;
+const ru = `Добро пожаловать в Multica.
+
+Чтобы агенты могли выполнять работу, нужна среда выполнения. Пока вы её устанавливаете, Multica можно использовать для управления проектами и задачами.
+
+## Сначала попробуйте Multica
+
+Пока среда выполнения не подключена, вы можете:
+
+1. Создать проект для текущей работы.
+2. Создать несколько задач и попробовать менять их статус.
+3. Добавить приоритеты, метки, комментарии и подписки.
+4. Следить за назначениями и упоминаниями во «Входящих».
+
+Так вы познакомитесь с управлением задачами. После подключения среды выполнения агенты смогут работать над этими же задачами.
+
+## Установите первую среду выполнения агента
+
+Полное руководство: https://multica.ai/docs/install-agent-runtime
+
+Начать можно с Codex:
+
+1. Убедитесь, что установлен Node.js.
+2. Установите Codex:
+   npm i -g @openai/codex
+3. Запустите Codex и войдите в аккаунт:
+   codex
+4. Проверьте, что команда доступна в терминале:
+   codex --version
+5. Дождитесь, пока Multica обнаружит Codex. Работающий демон проверяет наличие новых CLI каждые несколько минут, поэтому перезапуск обычно не нужен.
+   Чтобы применить изменение сразу:
+   multica daemon restart
+   В приложении для компьютера откройте любую локальную среду выполнения и нажмите «Перезапустить». Закрыть и снова открыть приложение недостаточно: демон продолжает работать в фоне.
+6. Вернитесь в раздел «Среды выполнения» и обновите страницу. Codex должен появиться со статусом «В сети».
+7. Нажмите **Начать с Mika** в разделе «Среды выполнения». Multica создаст Mika и откроет первый чат с подсказками.
+
+Документация Codex: https://developers.openai.com/codex/cli
+
+Mika поможет превратить вашу цель в задачу, запустить её с подходящим агентом и предложит добавить специализированных агентов, когда они понадобятся.`;
+
+export const INSTALL_RUNTIME_ISSUE_BODY: Record<InstallRuntimeIssueLang, string> = {
+  en,
+  zh,
+  ko,
+  ja,
+  ru,
+};

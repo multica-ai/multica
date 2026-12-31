@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -189,13 +190,13 @@ func TestClaimTasksForRuntimes_ForcedPositiveIsNotAcknowledged(t *testing.T) {
 }
 
 // TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce: a forced scan that
-// sees a candidate it cannot claim for a reason nothing will announce (a stale
-// runtime heartbeat, a row locked by another transaction and skipped by SKIP
+// sees a candidate it cannot claim for a reason nothing will announce (an
+// offline runtime, a row locked by another transaction and skipped by SKIP
 // LOCKED) must not acknowledge the runtime. Once the condition clears, an
 // ordinary claim still short-circuits on the stale verdict and only a forced
 // claim takes the task.
 func TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce(t *testing.T) {
-	for _, condition := range []string{"stale_heartbeat", "locked_candidate"} {
+	for _, condition := range []string{"offline_runtime", "locked_candidate"} {
 		t.Run(condition, func(t *testing.T) {
 			ctx := context.Background()
 			pool := newTaskClaimRacePool(t)
@@ -212,12 +213,15 @@ func TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce(t *testing.T) {
 
 			var restore func()
 			switch condition {
-			case "stale_heartbeat":
-				if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() - interval '10 minutes' WHERE id = $1`, rid); err != nil {
+			case "offline_runtime":
+				// The candidate list does not filter on runtime status, but
+				// ClaimAgentTask does, so the forced scan sees a task it cannot
+				// claim.
+				if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, rid); err != nil {
 					t.Fatal(err)
 				}
 				restore = func() {
-					if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET last_seen_at = now() WHERE id = $1`, rid); err != nil {
+					if _, err := pool.Exec(ctx, `UPDATE agent_runtime SET status = 'online' WHERE id = $1`, rid); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -253,5 +257,72 @@ func TestClaimTasksForRuntimes_TransientIneligibilityKeepsForce(t *testing.T) {
 				t.Fatalf("forced claim after recovery: tasks=%d err=%v, want 1", len(forced), err)
 			}
 		})
+	}
+}
+
+// TestClaimTasksForRuntimes_EmptyCacheRoundTrips pins the batched empty-claim
+// cache traffic (MUL-11040): a batch claim probes every runtime's verdict and
+// version on one pipeline and re-arms every idle runtime on one more, instead
+// of paying one or more round trips per runtime. The idle poll that follows is
+// answered by the single probe.
+func TestClaimTasksForRuntimes_EmptyCacheRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	pool := newTaskClaimRacePool(t)
+	rdb, recorder := newRecordedRedisTestClient(t)
+
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+	svc.EmptyClaim = NewEmptyClaimCache(rdb)
+
+	rt1, rt2 := batchClaimFixture(t, ctx, pool)
+	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
+
+	// Drain every queued task so both runtimes are idle in the DB.
+	for i := 0; ; i++ {
+		got, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+		if err != nil {
+			t.Fatalf("drain claim: %v", err)
+		}
+		if len(got) == 0 {
+			break
+		}
+		if i == 5 {
+			t.Fatal("drain did not finish")
+		}
+	}
+	// Invalidate both verdicts so the next claim has to scan the DB.
+	svc.EmptyClaim.Bump(ctx, rt1)
+	svc.EmptyClaim.Bump(ctx, rt2)
+	recorder.reset()
+
+	got, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	if err != nil {
+		t.Fatalf("idle scan claim: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("idle scan claim returned %d tasks, want 0", len(got))
+	}
+	singles, pipelines := recorder.snapshot()
+	if len(singles) != 0 {
+		t.Fatalf("batch claim issued standalone empty-claim commands %v, want none", singles)
+	}
+	wantPipelines := [][]string{
+		{"get", "get", "get", "get"},
+		{"set", "expire", "set", "expire"},
+	}
+	if fmt.Sprint(pipelines) != fmt.Sprint(wantPipelines) {
+		t.Fatalf("batch claim empty-claim round trips = %v, want %v", pipelines, wantPipelines)
+	}
+
+	recorder.reset()
+	got, _, err = svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	if err != nil {
+		t.Fatalf("cached idle claim: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("cached idle claim returned %d tasks, want 0", len(got))
+	}
+	singles, pipelines = recorder.snapshot()
+	if len(singles) != 0 || fmt.Sprint(pipelines) != fmt.Sprint([][]string{{"get", "get", "get", "get"}}) {
+		t.Fatalf("cached idle claim round trips: singles=%v pipelines=%v, want one probe pipeline", singles, pipelines)
 	}
 }

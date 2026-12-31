@@ -363,6 +363,28 @@ func TestPatcherRoutesMarkdownReplyToCard(t *testing.T) {
 	}
 }
 
+func TestPatcherRoutesInlineCodeAfterLiteralBackticksToCard(t *testing.T) {
+	p, q, api := newTestPatcher(t)
+	taskID := uuidFromString(t, "ee444444-ee44-ee44-ee44-eeeeeeeeeeee")
+	body := "Use the `` pair literally, then run `make check` and `make test`."
+
+	p.handleEvent(events.Event{
+		Type:          protocol.EventChatDone,
+		TaskID:        uuidString(taskID),
+		ChatSessionID: uuidString(q.binding.ChatSessionID),
+		Payload:       protocol.ChatDonePayload{Content: body},
+	})
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.mdCardSent) != 1 || len(api.textSent) != 0 {
+		t.Fatalf("want one markdown card and no text sends, got %d cards and %d text sends", len(api.mdCardSent), len(api.textSent))
+	}
+	if got := api.mdCardSent[0].Markdown; got != body {
+		t.Errorf("markdown body = %q, want %q", got, body)
+	}
+}
+
 // TestPatcherRoutesPlainReplyToText is the inverse: a short prose
 // reply without any markdown syntax should stay on the cheap
 // msg_type=text path so the user sees a normal IM bubble.
@@ -894,6 +916,89 @@ func TestPatcherThreadReplyDoesNotFallBackOnAmbiguousError(t *testing.T) {
 	if !api.textSent[0].ReplyTarget.IsSet() {
 		t.Errorf("the single attempt should be the thread reply; got %+v", api.textSent[0].ReplyTarget)
 	}
+}
+
+// A card Lark refuses for its content (#4133: too many tables) must not vanish.
+// Only an explicit refusal is resent as plain text, at the same target; a lost
+// response or a token error is not, since the card may have landed or the
+// text would fail the same way.
+func TestPatcherResendsRefusedCardAsText(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantText bool
+	}{
+		{"too many tables", &APIError{Op: "send markdown card", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 11310; ErrMsg: card table number over limit; ErrorValue: table;"}, true},
+		{"refused with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230099}, true},
+		{"card too large", &APIError{Code: 230025}, true},
+		{"card too large with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230025}, true},
+		{"request timeout", &larkAPIStatusError{StatusCode: 408}, false},
+		{"unclassified bad request", &larkAPIStatusError{StatusCode: 400}, false},
+		{"rate limited with HTTP 400", &larkAPIStatusError{StatusCode: 400, Code: 230020}, false},
+		{"rate limited", &larkAPIStatusError{StatusCode: 429, Code: 230020}, false},
+		{"audit failed", &APIError{Code: 230028}, false},
+		{"still sending", &APIError{Code: 230049}, false},
+		{"server error", &larkAPIStatusError{StatusCode: 503, Code: 230099}, false},
+		{"response lost", errThreadReplyTransport, false},
+		{"token invalid", &APIError{Op: "send markdown card", Code: codeTenantTokenInvalid}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, q, api := newTestPatcher(t)
+			api.mdCardErr = tc.err
+			q.binding.LastMessageID = pgtype.Text{String: "om_trigger", Valid: true}
+			q.binding.LastThreadID = pgtype.Text{String: "omt_topic", Valid: true}
+			body := "## Report\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+			err := p.sendChatReply(context.Background(), testCreds(), q.binding, "", q.installation.WorkspaceID, protocol.ChatDonePayload{Content: body})
+
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			if len(api.mdCardSent) != 1 {
+				t.Fatalf("expected one card attempt; got %d", len(api.mdCardSent))
+			}
+			if !tc.wantText {
+				if err == nil || len(api.textSent) != 0 {
+					t.Fatalf("must not resend after %v; err=%v texts=%d", tc.err, err, len(api.textSent))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("text resend should deliver the reply: %v", err)
+			}
+			if len(api.textSent) != 1 || api.textSent[0].Text != body || api.textSent[0].ReplyTarget != api.mdCardSent[0].ReplyTarget {
+				t.Fatalf("want the same answer once as text at the card's target; got %+v", api.textSent)
+			}
+		})
+	}
+}
+
+// After a refused card, a chat-level retry for an unusable topic stays on
+// text: the card would be refused again for the same content.
+func TestPatcherRefusedCardTextFallsBackToChatLevel(t *testing.T) {
+	p, q, api := newTestPatcher(t)
+	q.binding.LastMessageID = pgtype.Text{String: "om_trigger", Valid: true}
+	q.binding.LastThreadID = pgtype.Text{String: "omt_topic", Valid: true}
+	api.mdCardErr = &APIError{Op: "send markdown card", Code: 230099}
+	client := &threadRefusingTextClient{fakeAPIClient: api}
+	p.client = client
+
+	if err := p.sendChatReply(context.Background(), testCreds(), q.binding, "", q.installation.WorkspaceID, protocol.ChatDonePayload{Content: "**bold** reply"}); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if len(api.mdCardSent) != 1 || len(api.textSent) != 2 || !api.textSent[0].ReplyTarget.IsSet() || api.textSent[1].ReplyTarget.IsSet() {
+		t.Fatalf("want card, threaded text, then chat-level text; cards=%d texts=%+v", len(api.mdCardSent), api.textSent)
+	}
+}
+
+type threadRefusingTextClient struct{ *fakeAPIClient }
+
+func (c *threadRefusingTextClient) SendTextMessage(ctx context.Context, p SendTextParams) (string, error) {
+	id, err := c.fakeAPIClient.SendTextMessage(ctx, p)
+	if p.ReplyTarget.IsSet() {
+		return "", errThreadReplyClassified
+	}
+	return id, err
 }
 
 // A cancelled run publishes neither chat-done nor task-failed, so the Patcher's

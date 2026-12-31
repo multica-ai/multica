@@ -5,6 +5,8 @@ import { mergeDocHits } from "./use-root-model";
 
 const summary = (id: string, title: string): DocSummary => ({
   id, workspaceId: "ws", folderId: "eng", title, revision: 1, versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member", createdById: "u", updatedByType: "member", updatedById: "u",
   createdAt: "2026-11-19T00:00:00Z", updatedAt: "2026-11-19T00:00:00Z",
 });

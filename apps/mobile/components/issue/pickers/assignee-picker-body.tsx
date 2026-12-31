@@ -184,7 +184,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
           ) : (
             <ActorAvatar type="squad" id={item.squad.id} size={AVATAR_SIZE} />
           )}
-          <Text className="flex-1 text-base text-foreground">
+          <Text className="flex-1 min-w-0 text-base text-foreground">
             {item.kind === "unassigned"
               ? t("picker.unassigned")
               : item.kind === "member"
@@ -198,13 +198,19 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
               pattern used throughout iOS Settings — type tag in lighter font on
               the same row. Members carry no tag (they're the default actor). */}
           {item.kind === "agent" ? (
-            <Text className="text-sm text-muted-foreground">
+            <Text
+              className="text-sm text-muted-foreground shrink-0"
+              numberOfLines={1}
+            >
               {isAgentRuntimeBound(item.agent)
                 ? t("picker.agent")
                 : t("picker.needs_runtime")}
             </Text>
           ) : item.kind === "squad" ? (
-            <Text className="text-sm text-muted-foreground">
+            <Text
+              className="text-sm text-muted-foreground shrink-0"
+              numberOfLines={1}
+            >
               {needsRuntime
                 ? t("picker.leader_needs_runtime")
                 : t("picker.squad")}

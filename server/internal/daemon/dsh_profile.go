@@ -117,14 +117,12 @@ func dshMulticaProfilePresent() bool {
 // dshMulticaProfileManifestPath is <DSH_HOME>/profiles/multica/package.json.
 // An empty result means the home directory could not be resolved.
 func dshMulticaProfileManifestPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	// DSH_HOME is DSH's own override, and the profile store lives under it
-	// either way. Same resolution local_skills.go uses to find ~/.dsh/skills.
 	dshHome := strings.TrimSpace(os.Getenv("DSH_HOME"))
 	if dshHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
 		dshHome = filepath.Join(home, ".dsh")
 	}
 	return filepath.Join(dshHome, "profiles", dshMulticaProfileName, "package.json")

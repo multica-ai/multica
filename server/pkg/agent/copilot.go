@@ -65,6 +65,9 @@ type copilotEventState struct {
 	// resumed marks a run that continued an existing Copilot session, which is
 	// what disqualifies the session.shutdown totals — see resolveUsage.
 	resumed bool
+	// resumeID is the session the run was asked to continue. A resumed session
+	// opens with session.resume, which carries no id of its own.
+	resumeID string
 }
 
 // resolveUsage picks the single best usage source this run produced, most
@@ -209,6 +212,13 @@ func handleCopilotEvent(evt copilotEvent, st *copilotEventState) []Message {
 			}
 		}
 
+	case "session.resume":
+		// The CLI accepted the id it was given. Capturing it here covers the
+		// same interruptions as session.start above; result still wins.
+		if st.resumeID != "" {
+			st.sessionID = st.resumeID
+		}
+
 	case "assistant.message_delta":
 		var delta copilotMessageDelta
 		if err := json.Unmarshal(evt.Data, &delta); err == nil && delta.DeltaContent != "" {
@@ -330,7 +340,9 @@ func handleCopilotEvent(evt copilotEvent, st *copilotEventState) []Message {
 		})
 
 	case "assistant.turn_start":
-		msgs = append(msgs, Message{Type: MessageStatus, Status: "running"})
+		// The id lets the daemon pin the session while the run is in flight, so
+		// a run cut short by a daemon shutdown resumes instead of starting over.
+		msgs = append(msgs, Message{Type: MessageStatus, Status: "running", SessionID: st.sessionID})
 
 	case "session.error":
 		var se copilotSessionError
@@ -472,6 +484,7 @@ func (b *copilotBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			seedModel = "copilot"
 		}
 		st := newCopilotEventState(seedModel, opts.ResumeSessionID != "")
+		st.resumeID = opts.ResumeSessionID
 
 		go func() {
 			<-runCtx.Done()
@@ -502,8 +515,7 @@ func (b *copilotBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			slog.Warn("copilot stdout scanner error", "err", err)
 		}
 
-		exitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		exitErr := waitOwnedProcessTree(cmd)
 		if usageFile != "" {
 			// Written on exit, so it is complete once Wait returns. A process
 			// that was killed or crashed may leave none; that run stays unreported.

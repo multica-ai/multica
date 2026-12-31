@@ -7,7 +7,9 @@ import {
 } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type {
+  Attachment,
   Comment,
+  CommentTriggerPreview,
   TimelineEntry,
   Reaction,
 } from "@multica/core/types";
@@ -40,14 +42,19 @@ import {
   unhandledCommentTriggerOutcomes,
   mentionLabelsByTarget,
 } from "@multica/core/issues/comment-trigger-outcomes";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
-import { MAX_PINNED_COMMENTS } from "@multica/core/issues/pinned-comments";
-import { errorCode } from "@multica/core/api";
+import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
+import {
+  mergeTimelineWithPendingComments,
+  selectPendingComments,
+  usePendingCommentsStore,
+} from "@multica/core/issues/stores/pending-comments-store";
 import { toast } from "sonner";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
-import { blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { blockedShortReasonLabel, implicitRefusalSource, implicitRefusalToast } from "../blocked-trigger-copy";
+import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
 
 type TLCache = TimelineEntry[];
 
@@ -129,6 +136,7 @@ function appendTimelineEntry(
 
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
@@ -142,9 +150,16 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   useEffect(() => {
     if (threadQuery.error && needsThread) toast.error(t(($) => $.detail.load_failed));
   }, [threadQuery.error, needsThread, t]);
-  const timeline = useMemo<TimelineEntry[]>(
+  const pendingComments = usePendingCommentsStore(
+    useMemo(() => selectPendingComments(issueId), [issueId]),
+  );
+  const serverTimeline = useMemo<TimelineEntry[]>(
     () => mergeCommentThread(data ?? [], threadQuery.data ?? []),
     [data, threadQuery.data],
+  );
+  const timeline = useMemo<TimelineEntry[]>(
+    () => mergeTimelineWithPendingComments(serverTimeline, pendingComments),
+    [serverTimeline, pendingComments],
   );
 
   // Stable mutation handles. TanStack v5 returns a fresh result wrapper from
@@ -159,15 +174,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
-  // Reconnect recovery: invalidate so the next render refetches the full
-  // timeline. Cheaper than diffing across a possibly-long disconnect.
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "comment:created",
@@ -175,6 +183,15 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentCreatedPayload;
         if (comment.issue_id !== issueId) return;
+        // Reconcile any matching optimistic pending bubble before appending so
+        // the server entry replaces it in place with zero duplicate flash.
+        const matchedClientId = usePendingCommentsStore.getState().matchIncomingComment(issueId, comment);
+        if (matchedClientId) {
+          const foldStore = useCommentBodyFoldStore.getState();
+          if (foldStore.expandedIds.has(matchedClientId)) {
+            foldStore.expand(comment.id, { instant: true });
+          }
+        }
         appendTimelineEntry(qc, issueId, commentToTimelineEntry(comment));
       },
       [qc, issueId],
@@ -356,6 +373,19 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       // enumeration-safety). Several refusals fall back to a count.
       if (unhandled.length === 1) {
         const outcome = unhandled[0]!;
+        // An implicit refusal repeats on every comment of someone who may only
+        // want to talk to people here, so it is told once: by the composer's
+        // chip, or by this toast when it was sent before the preview answered.
+        const source = implicitRefusalSource(outcome);
+        if (source) {
+          const previewed = qc
+            .getQueriesData<CommentTriggerPreview>({ queryKey: issueKeys.commentTriggerPreview(issueId) })
+            .some(([, preview]) =>
+              preview?.blocked?.some((b) => b.target_id === outcome.target_id && b.source === source),
+            );
+          if (!previewed) toast.warning(implicitRefusalToast(source, t));
+          return;
+        }
         const name = mentionLabelsByTarget(content ?? "").get(
           `${outcome.target_type}:${outcome.target_id}`,
         );
@@ -373,30 +403,46 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         t(($) => $.comment.posted_partial_trigger, { count: unhandled.length }),
       );
     },
-    [t],
+    [qc, issueId, t],
   );
 
-  // Returns true on success, false on failure. The composer keeps the user's
-  // text (editor locked + button spinning) until this settles and clears only
-  // on success — so a slow send no longer leaves the box full next to an
-  // already-posted comment, and a failed send keeps the draft.
   const submitComment = useCallback(
-    async (content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]): Promise<string | false> => {
+    async (
+      content: string,
+      attachmentIds?: string[],
+      suppressAgentIds?: string[],
+      steerTaskIds?: string[],
+      attachments?: Attachment[],
+    ): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
       try {
-        const comment = await createComment({ content, attachmentIds, suppressAgentIds, steerTaskIds });
+        const comment = await createComment({
+          content,
+          attachmentIds,
+          attachments,
+          suppressAgentIds,
+          steerTaskIds,
+          authorId: userId,
+        });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const submitReply = useCallback(
-    async (parentId: string, content: string, attachmentIds?: string[], suppressAgentIds?: string[], steerTaskIds?: string[]): Promise<string | false> => {
+    async (
+      parentId: string,
+      content: string,
+      attachmentIds?: string[],
+      suppressAgentIds?: string[],
+      steerTaskIds?: string[],
+      attachments?: Attachment[],
+    ): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
       try {
         const comment = await createComment({
@@ -404,17 +450,96 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           type: "comment",
           parentId,
           attachmentIds,
+          attachments,
           suppressAgentIds,
           steerTaskIds,
+          authorId: userId,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
+  );
+
+  const retryPendingComment = useCallback(
+    async (clientId: string) => {
+      if (!userId) return;
+      const pending = usePendingCommentsStore.getState().getById(issueId, clientId);
+      if (!pending || pending.status !== "failed") return;
+      try {
+        const comment = await createComment({
+          content: pending.content,
+          type: pending.type,
+          parentId: pending.parentId ?? undefined,
+          attachmentIds: pending.attachmentIds,
+          attachments: pending.attachments,
+          suppressAgentIds: pending.suppressAgentIds,
+          steerTaskIds: pending.steerTaskIds,
+          clientId,
+          idempotencyKey: pending.idempotencyKey,
+          authorId: userId,
+        });
+        warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
+      } catch (err) {
+        toast.error(
+          commentWriteErrorMessage(
+            err,
+            t,
+            pending.parentId
+              ? t(($) => $.comment.send_reply_failed)
+              : t(($) => $.comment.send_failed),
+            locale,
+          ),
+        );
+      }
+    },
+    [issueId, userId, createComment, warnUnhandledTriggers, t, locale],
+  );
+
+  const editPendingComment = useCallback(
+    (clientId: string) => {
+      const pending = usePendingCommentsStore.getState().getById(issueId, clientId);
+      if (!pending) return;
+      const draftStore = useCommentDraftStore.getState();
+      if (pending.parentId) {
+        // Resolve the thread root id so the reply draft lands in the right ReplyInput.
+        const byId = new Map(timelineRef.current.map((entry) => [entry.id, entry]));
+        let rootId = pending.parentId;
+        const seen = new Set<string>();
+        let cur = byId.get(rootId);
+        while (cur?.parent_id && byId.has(cur.parent_id) && !seen.has(cur.id)) {
+          seen.add(cur.id);
+          rootId = cur.parent_id;
+          cur = byId.get(cur.parent_id);
+        }
+        const draftKey = `reply:${issueId}:${rootId}` as const;
+        draftStore.setDraft(draftKey, pending.content);
+        if (pending.attachments.length > 0) {
+          draftStore.setAttachments(draftKey, pending.attachments);
+        }
+        replyComposerFocusFor(draftKey)?.();
+      } else {
+        const draftKey = `new:${issueId}` as const;
+        draftStore.setDraft(draftKey, pending.content);
+        if (pending.attachments.length > 0) {
+          draftStore.setAttachments(draftKey, pending.attachments);
+        }
+        composerFocusFor(issueId)?.();
+      }
+      usePendingCommentsStore.getState().remove(issueId, clientId);
+    },
+    [issueId],
+  );
+
+  const discardPendingComment = useCallback(
+    (clientId: string) => {
+      usePendingCommentsStore.getState().remove(issueId, clientId);
+    },
+    [issueId],
   );
 
   const editComment = useCallback(
@@ -469,13 +594,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         await pinCommentAsync({ commentId, pinned });
       } catch (err) {
         toast.error(
-          errorCode(err) === "pinned_comment_limit"
-            ? t(($) => $.comment.pin.limit_reached, { max: MAX_PINNED_COMMENTS })
-            : err instanceof Error && err.message
-              ? err.message
-              : pinned
-                ? t(($) => $.comment.pin.pin_failed)
-                : t(($) => $.comment.pin.unpin_failed),
+          err instanceof Error && err.message
+            ? err.message
+            : pinned
+              ? t(($) => $.comment.pin.pin_failed)
+              : t(($) => $.comment.pin.unpin_failed),
         );
       }
     },
@@ -532,6 +655,9 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   return {
     timeline,
     loading: loading || (needsThread && threadQuery.isPending),
+    error: query.error,
+    refetch: query.refetch,
+    fetching: query.isFetching,
     /**
      * When the cached timeline was last written (Query's `dataUpdatedAt`).
      * Lets a caller tell whether `timeline` already reflects a read it
@@ -540,6 +666,9 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
     dataUpdatedAt,
     submitComment,
     submitReply,
+    retryPendingComment,
+    editPendingComment,
+    discardPendingComment,
     editComment,
     deleteComment,
     toggleResolveComment,
