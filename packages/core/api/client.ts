@@ -6182,8 +6182,8 @@ export class ApiClient {
     return res.blob();
   }
 
-  // The original bytes of an image that has a thumbnail, for copying it from
-  // a tile. Proxied by the API in every storage mode, so script can read it.
+  // Original bytes for copying an image tile or resending a Builder upload.
+  // Proxied by the API in every storage mode, so script can read them.
   async getAttachmentOriginalBlob(id: string, signal?: AbortSignal): Promise<Blob> {
     const res = await this.fetchRaw(`/api/attachments/${id}/original`, { signal });
     return res.blob();
