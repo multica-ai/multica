@@ -151,6 +151,7 @@ import { StructuredTree } from "./structured-tree";
 import {
   HTML_VIEWPORTS,
   HtmlViewportFrame,
+  useHtmlViewportPreference,
   type HtmlViewport,
 } from "./html-viewport-frame";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
@@ -982,7 +983,7 @@ function PreviewPanel({
   const [wrapChoice, setWrapChoice] = useState<boolean | null>(null);
   const wrap = wrapChoice ?? wrapsByDefault(state.filename);
   const toggleWrap = () => setWrapChoice(!wrap);
-  const [htmlViewport, setHtmlViewport] = useState<HtmlViewport>("fill");
+  const [htmlViewport, setHtmlViewport] = useHtmlViewportPreference();
   const [htmlSource, setHtmlSource] = useState(false);
   // An HTML file's address: shown in the top bar, loaded by the stage. Held
   // here, per file, so it survives the source view, which unmounts the frame.

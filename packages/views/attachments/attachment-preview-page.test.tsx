@@ -14,6 +14,7 @@ import { buildScrollBridge } from "../editor/utils/iframe-scroll-bridge";
 import { withFragmentNavShim } from "../editor/utils/iframe-fragment-nav";
 import { withWidthBridge } from "../editor/utils/iframe-width-bridge";
 import { withLocationBridge } from "../editor/utils/iframe-location-bridge";
+import { HTML_PREVIEW_VIEWPORT_STORAGE_KEY } from "../editor/html-viewport-frame";
 
 const htmlText = "<html><body><h1>Report</h1></body></html>";
 
@@ -107,6 +108,7 @@ function renderPage(ui: ReactElement, adapter: NavigationAdapter = makeAdapter()
 }
 
 beforeEach(() => {
+  window.localStorage.removeItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY);
   standaloneMock.mockReturnValue(false);
   getAttachmentMock.mockReset();
   getAttachmentTextContentMock.mockReset();
@@ -229,6 +231,24 @@ describe("AttachmentPreviewPage", () => {
     fireEvent.change(input, { target: { value: "?s=next" } });
     fireEvent.submit(input.closest("form")!);
     expect(views.get(HTML_PREVIEW_ADDRESS_KEY)).toBe("?s=next");
+  });
+
+  it("uses and remembers the shared HTML viewport selection across tab switches", async () => {
+    window.localStorage.setItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY, "desktop");
+    const first = renderPage(<AttachmentPreviewPage attachmentId="att-1" />);
+    await screen.findByTitle("report.html");
+    expect(screen.getByRole("button", { name: "Desktop" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("html-viewport").style.width).toBe("1440px");
+
+    fireEvent.click(screen.getByRole("button", { name: "Phone" }));
+    expect(screen.getByTestId("html-viewport").style.width).toBe("390px");
+    first.unmount();
+
+    // Switching back to the tab remounts the page and keeps the remembered viewport.
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" />);
+    await screen.findByTitle("report.html");
+    expect(screen.getByRole("button", { name: "Phone" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("html-viewport").style.width).toBe("390px");
   });
 
   it("shows an image", async () => {
