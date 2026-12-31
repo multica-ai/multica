@@ -205,7 +205,7 @@ func TestDocCommentClaimCarriesDiscussionAndResumesDocSession(t *testing.T) {
 		t.Fatalf("claim failed: %+v", failure)
 	}
 	if resp.WorkspaceID != testWorkspaceID || resp.DocTitle != doc.Title || resp.DocThreadQuote != "Original" ||
-		resp.DocCommentContent != "And this one" || resp.DocCommentAuthorName == "" {
+		resp.DocCommentContent != "And this one" || resp.DocCommentAuthorName == "" || resp.DocCommentAuthorType != "member" {
 		t.Fatalf("claim context: %+v", resp)
 	}
 	if resp.PriorSessionID != "doc-session" || resp.PriorWorkDir != "/tmp/doc-workdir" {

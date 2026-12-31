@@ -57,7 +57,7 @@ func TestBuildRuntimePromptIssueMemberComments(t *testing.T) {
 		// last), each with its acted-on link replaced by its resolved name.
 		t.Fatalf("UserMessage=%q", invocation.UserMessage)
 	}
-	for _, want := range []string{"--parent comment-trigger", "> [ask 2]", "comment c1 (A user):\n  > [ask 1]", task.CoalescedComments[1].Content} {
+	for _, want := range []string{"--parent comment-trigger", "<user-comment>\n[ask 2]\n</user-comment>\n", "comment c1 (A user):\n<user-comment>\n[ask 1]\n</user-comment>\n", task.CoalescedComments[1].Content} {
 		if !strings.Contains(invocation.PlatformPrompt, want) {
 			t.Errorf("platform prompt missing %q: %s", want, invocation.PlatformPrompt)
 		}
@@ -89,18 +89,18 @@ func TestBuildRuntimePromptIssueClaudeEditedRequests(t *testing.T) {
 	if inv.UserMessage != "[ask 1] check tests\nincluding retries\n\n[ask 2] "+trigger {
 		t.Fatalf("unexpected member asks: %q", inv.UserMessage)
 	}
-	const quoted = "check tests\n  > including retries"
-	if prompt != inv.FallbackPrompt() || !strings.Contains(prompt, trigger) || strings.Count(prompt, quoted) != 2 || !strings.Contains(prompt, "FIRST BODY") {
+	const member, peer = "check tests\nincluding retries", "check tests\n  > including retries"
+	if prompt != inv.FallbackPrompt() || !strings.Contains(prompt, trigger) || strings.Count(prompt, member) != 1 || strings.Count(prompt, peer) != 1 || !strings.Contains(prompt, "FIRST BODY") {
 		t.Fatalf("incomplete fallback: %s", prompt)
 	}
-	// Matching peer text must survive. Only the two member quotes change, plus
+	// Matching peer text must survive. Only the two member comments change, plus
 	// one note saying where their current text went.
 	note := memberAsksInCommandNote + " " + memberAsksInCommandEditedNote + "\n\n"
 	if strings.Count(inv.PlatformPrompt, note) != 1 {
 		t.Fatalf("split block must explain the labels and their edits once: %s", inv.PlatformPrompt)
 	}
 	want := strings.Replace(inv.Prompt, trigger, "[ask 2]", 1)
-	want = strings.Replace(want, quoted, "[ask 1]", 1)
+	want = strings.Replace(want, member, "[ask 1]", 1)
 	if strings.Replace(inv.PlatformPrompt, note, "", 1) != want {
 		t.Fatalf("unexpected platform block: %s", inv.PlatformPrompt)
 	}
@@ -108,8 +108,8 @@ func TestBuildRuntimePromptIssueClaudeEditedRequests(t *testing.T) {
 	// agent thread in between makes [ask 2] the THIRD target. Each label is
 	// answered in the thread of the comment that shows it.
 	for _, want := range []string{
-		"\n> [ask 2]\n",
-		"- comment early (A user) [thread root] [EDITED at 2026-11-16T08:30:00Z, revision 2 — current version]:\n  > [ask 1]\n",
+		"\n<user-comment>\n[ask 2]\n</user-comment>\n",
+		"- comment early (A user) [thread root] [EDITED at 2026-11-16T08:30:00Z, revision 2 — current version]:\n<user-comment>\n[ask 1]\n</user-comment>\n",
 		"1. thread root → reply with `--parent early`",
 		"2. thread peer → reply with `--parent peer`",
 		"3. thread comment-trigger → reply with `--parent comment-trigger`",
@@ -157,11 +157,11 @@ func TestBuildRuntimePromptIssueClaudeEditedNote(t *testing.T) {
 		edit          func(*Task)
 		edited, label string
 	}{
-		{"single edited trigger", func(task *Task) { task.TriggerCommentEditedAt = "2026-11-16T09:00:00Z" }, "yes", "> [see command]\n"},
+		{"single edited trigger", func(task *Task) { task.TriggerCommentEditedAt = "2026-11-16T09:00:00Z" }, "yes", "<user-comment>\n[see command]\n</user-comment>\n"},
 		{"edited coalesced only", func(task *Task) {
 			task.CoalescedComments = []CoalescedCommentData{{ID: "early", ThreadID: "root", AuthorType: "member", Content: "check docs", EditedAt: "2026-11-16T08:30:00Z", Revision: 2}}
-		}, "yes", "> [ask 2]\n"},
-		{"unedited resume", func(*Task) {}, "", "> [see command]\n"},
+		}, "yes", "<user-comment>\n[ask 2]\n</user-comment>\n"},
+		{"unedited resume", func(*Task) {}, "", "<user-comment>\n[see command]\n</user-comment>\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task := issueSkillTask("[/review](slash://skill/one)只审查，不要合入")
@@ -182,7 +182,7 @@ func TestBuildRuntimePromptIssueClaudeEditedNote(t *testing.T) {
 				t.Fatalf("edit rule and its label note must travel together: %s", inv.PlatformPrompt)
 			}
 			if strings.Contains(inv.Prompt, memberAsksInCommandNote) {
-				t.Fatal("the fallback quotes the full text and must not mention labels")
+				t.Fatal("the fallback carries the full text and must not mention labels")
 			}
 		})
 	}

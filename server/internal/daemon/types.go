@@ -143,6 +143,7 @@ type Task struct {
 	TriggerCommentContent         string                 `json:"trigger_comment_content,omitempty"`          // content of the triggering comment
 	TriggerAuthorType             string                 `json:"trigger_author_type,omitempty"`              // "agent" or "member" — author kind for the triggering comment
 	TriggerAuthorName             string                 `json:"trigger_author_name,omitempty"`              // display name of the triggering comment author
+	TriggerIsQuestionAnswer       bool                   `json:"trigger_is_question_answer,omitempty"`       // the trigger is a member's answer to a question card, kept as quoted context. False on older servers
 	TriggerCommentEditedAt        string                 `json:"trigger_comment_edited_at,omitempty"`        // MUL-8218: set when the trigger comment was edited after the resumed session's run started, so the resumed history may quote an earlier version. Empty on old servers / unedited comments
 	TriggerCommentRevision        int64                  `json:"trigger_comment_revision,omitempty"`         // MUL-8218: current revision of the trigger comment; sent alongside TriggerCommentEditedAt
 	NewCommentCount               int                    `json:"new_comment_count,omitempty"`                // issue-wide comments since this agent's last run (excludes its own and the injected trigger); 0/omitted for old daemons or cold start
@@ -178,6 +179,7 @@ type Task struct {
 	DocThreadQuote                string                 `json:"doc_thread_quote,omitempty"`                 // the doc text the discussion is about
 	DocCommentContent             string                 `json:"doc_comment_content,omitempty"`              // the triggering comment; empty when it was deleted before the claim
 	DocCommentAuthorName          string                 `json:"doc_comment_author_name,omitempty"`          // who wrote the triggering comment
+	DocCommentAuthorType          string                 `json:"doc_comment_author_type,omitempty"`          // "agent" or "member"; empty on older servers
 	QuickCreatePrompt             string                 `json:"quick_create_prompt,omitempty"`              // user's natural-language input for quick-create tasks
 	QuickCreatePriority           string                 `json:"quick_create_priority,omitempty"`            // explicit priority selected in quick-create
 	QuickCreateDueDate            string                 `json:"quick_create_due_date,omitempty"`            // explicit calendar due date selected in quick-create
@@ -273,6 +275,7 @@ type CoalescedCommentData struct {
 	Revision            int64  `json:"revision,omitempty"`  // MUL-8218: current revision, sent alongside EditedAt
 	ReplyParentOverride bool   `json:"reply_parent_override,omitempty"`
 	ReplyParentID       string `json:"reply_parent_id,omitempty"`
+	IsQuestionAnswer    bool   `json:"is_question_answer,omitempty"` // see Task.TriggerIsQuestionAnswer
 }
 
 // ParentIssueData mirrors handler.ClaimParentIssue. Identifier is empty when

@@ -87,7 +87,7 @@ cat >/dev/null
 	}
 
 	brief, prompt := run("minimal-task", json.RawMessage(`{"runtime_brief":"minimal"}`))
-	wantPrompt := "A user commented on Multica issue MUL-1:\n\n> Fix the login page.\n\nRead the issue with `multica issue get issue-1 --compact --output json`.\n"
+	wantPrompt := "A user commented on Multica issue MUL-1:\n\n<user-comment>\nFix the login page.\n</user-comment>\n\nRead the issue with `multica issue get issue-1 --compact --output json`.\n"
 	if prompt != wantPrompt {
 		t.Errorf("minimal run prompt:\n got: %q\nwant: %q", prompt, wantPrompt)
 	}
