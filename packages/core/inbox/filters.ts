@@ -6,7 +6,7 @@ import {
   type DueDateFilter,
 } from "../issues/stores/filter-tree";
 import type { InboxItem, InboxItemType, IssuePriority, IssueStatus } from "../types";
-import { groupInboxRows, sortInboxNewestFirst, withCommentAnchor } from "./group";
+import { groupInboxRows, inboxRowShowing, sortInboxNewestFirst, withCommentAnchor } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 
 /**
@@ -420,6 +420,13 @@ export interface InboxFilterContext {
    * only. Set by the page once the row was opened while it matched.
    */
   readonly pinnedAgentKey?: string | null;
+  /**
+   * Which of an issue's matching notifications (newest first, never empty) its
+   * row presents. The row then points where that notification does, instead of
+   * at the issue's oldest unread comment. Order and read state stay those of
+   * the newest match.
+   */
+  readonly present?: (matches: readonly InboxItem[]) => InboxItem;
   /** Clock for the received and due-date dimensions. */
   readonly now?: Date;
 }
@@ -563,11 +570,12 @@ export function filterInboxItems(
     activeIssueIds = EMPTY_ISSUE_IDS,
     pinnedUnreadKey = null,
     pinnedAgentKey = null,
+    present,
     now = new Date(),
   }: InboxFilterContext = {},
 ): InboxItem[] {
   const tests = compile(filters, now);
-  const out: InboxItem[] = [];
+  const groupOf = new Map<InboxItem, InboxItem[]>();
   for (const group of groupInboxRows(items)) {
     // Snoozed since the list loaded; the server leaves the rest out.
     if (group[0] && isInboxItemSnoozed(group[0], now.getTime())) continue;
@@ -581,9 +589,14 @@ export function filterInboxItems(
     const matchesAgent =
       agentMatches(row, filters.agent, activeIssueIds) ||
       (pinnedAgentKey != null && key === pinnedAgentKey);
-    if (matchesUnread && matchesAgent) out.push(withCommentAnchor(row, group));
+    if (matchesUnread && matchesAgent) groupOf.set(row, group);
   }
-  return sortInboxNewestFirst(out);
+  return sortInboxNewestFirst([...groupOf.keys()]).map((row) => {
+    const group = groupOf.get(row)!;
+    return present
+      ? inboxRowShowing(row, present(group.filter((item) => passes(tests.notification, item))))
+      : withCommentAnchor(row, group);
+  });
 }
 
 export interface InboxFacetCounts {

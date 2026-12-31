@@ -75,7 +75,9 @@ func CodexShellEnvAllowlist(inherited []string, explicit map[string]string, auth
 			if !isExplicit {
 				return
 			}
-			if _, ok := authorized[upper]; !ok {
+			// GIT_CONFIG_KEY_<n> holds the name of a git setting. Dropping it
+			// while GIT_CONFIG_COUNT stays makes every git command fail.
+			if _, ok := authorized[upper]; !ok && !strings.HasPrefix(upper, "GIT_CONFIG_KEY_") {
 				return
 			}
 		}

@@ -94,11 +94,17 @@ async function api(method, path, body) {
 }
 const slug = JSON.parse(execFileSync("bash", [join(repoRoot, "scripts", "dev-env.sh"), "status", "--json"]).toString()).workspace_slug;
 
+const me = await api("GET", "/api/me");
+
 const browser = await chromium.launch();
 async function newContext() {
   // The selectors below match English labels ("Live", "Connecting").
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: "en-US" });
-  await context.addInitScript((token) => localStorage.setItem("multica_token", token), profile.token);
+  await context.addInitScript(([token, userId]) => {
+    localStorage.setItem("multica_token", token);
+    // The one-time Projects introduction would open over the page.
+    localStorage.setItem("multica_projects_feature_intro_seen", JSON.stringify({ state: { seenByUserId: { [userId]: true } }, version: 0 }));
+  }, [profile.token, me.id]);
   return context;
 }
 

@@ -48,7 +48,7 @@ func seedRankIssue(t *testing.T, title, status string) string {
 		t.Fatalf("create issue %q (%s): %v", title, status, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, id)
 	})
 
 	return title

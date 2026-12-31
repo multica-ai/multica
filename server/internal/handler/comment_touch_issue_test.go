@@ -472,9 +472,10 @@ func TestCommentMutationsFollowIssueTeardownLockOrder(t *testing.T) {
 			}
 			defer teardown.Rollback(context.Background())
 			qtx := testHandler.Queries.WithTx(teardown)
+			issue := db.Issue{ID: parseUUID(issueID), WorkspaceID: parseUUID(testWorkspaceID)}
 			if _, err := qtx.LockIssueForDelete(ctx, db.LockIssueForDeleteParams{
-				ID:          parseUUID(issueID),
-				WorkspaceID: parseUUID(testWorkspaceID),
+				ID:          issue.ID,
+				WorkspaceID: issue.WorkspaceID,
 			}); err != nil {
 				t.Fatalf("lock issue for teardown: %v", err)
 			}
@@ -487,11 +488,8 @@ func TestCommentMutationsFollowIssueTeardownLockOrder(t *testing.T) {
 
 			// This is the delete phase of deleteIssueAndCollectAttachmentURLs.
 			// If the mutation took the comment before waiting for the issue, the
-			// ON DELETE CASCADE below closes a real issue/comment deadlock cycle.
-			deleteErr := qtx.DeleteIssue(ctx, db.DeleteIssueParams{
-				ID:          parseUUID(issueID),
-				WorkspaceID: parseUUID(testWorkspaceID),
-			})
+			// comment delete below closes a real issue/comment deadlock cycle.
+			deleteErr := deleteIssueRows(ctx, qtx, issue)
 			if deleteErr == nil {
 				deleteErr = teardown.Commit(ctx)
 			} else {

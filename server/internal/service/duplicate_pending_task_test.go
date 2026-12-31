@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -57,7 +58,7 @@ func TestEnqueueTaskForMentionCoalescesDuplicatePendingTask(t *testing.T) {
 	q := db.New(pool)
 	workspaceID, userID, agentID, issueID := seedAttributionFixture(t, pool)
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	issueStruct := db.Issue{
@@ -114,7 +115,7 @@ func TestEnqueueTaskForIssueCoalescesDuplicatePendingTask(t *testing.T) {
 	q := db.New(pool)
 	workspaceID, userID, agentID, issueID := seedAttributionFixture(t, pool)
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	issueStruct := db.Issue{

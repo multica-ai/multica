@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -89,7 +90,7 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, created.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, created.ID) })
 
 	stored := readStoredAgentSecretColumns(t, created.ID)
 	if string(stored.env) != "{}" || string(stored.args) != "[]" || stored.mcp != nil {

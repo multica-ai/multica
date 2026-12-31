@@ -14,6 +14,33 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
+const traePublicEdition = "(public edition)"
+
+// traeVersionWithPublicEdition preserves the public installation marker that
+// TraeX prints separately from the version line.
+func traeVersionWithPublicEdition(version, output string) string {
+	if !strings.HasPrefix(version, "traecli ") || strings.HasSuffix(version, traePublicEdition) {
+		return version
+	}
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.TrimSpace(line) == "installation: public" {
+			return version + traePublicEdition
+		}
+	}
+	return version
+}
+
+// TraeLoadsProjectInstructions reports whether the detected version identifies
+// a public TraeX release with AGENTS.md support. The public 0.209.1 release
+// loads this file from the task's working directory.
+func TraeLoadsProjectInstructions(version string) bool {
+	if !strings.HasPrefix(version, "traecli ") || !strings.HasSuffix(version, traePublicEdition) {
+		return false
+	}
+	detected, err := parseSemver(version)
+	return err == nil && !detected.lessThan(semver{Minor: 209, Patch: 1})
+}
+
 // traecliBlockedArgs are flags hardcoded by the daemon that must not be
 // overridden by user-configured custom_args. `acp` and `serve` are the
 // protocol subcommand/action; `-y`/`--yolo` is daemon-owned so headless ACP
@@ -107,6 +134,11 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		return nil, fmt.Errorf("traecli: invalid mcp_config: %w", err)
 	}
 
+	subagentArgs, err := traecliSubagentArgs(opts.TraecliHookCommand)
+	if err != nil {
+		return nil, err
+	}
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
@@ -119,8 +151,9 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			"--disallowed-tool", "EnterPlanMode",
 			"--disallowed-tool", "ExitPlanMode",
 		},
-		filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...,
+		subagentArgs...,
 	)
+	traecliArgs = append(traecliArgs, filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...)
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, traecliArgs...)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(traecliArgs,
@@ -242,7 +275,7 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	}()
 
 	go func() {
-		wait := sync.OnceValue(cmd.Wait)
+		wait := sync.OnceValue(func() error { return waitOwnedProcessLeader(cmd) })
 		defer cancel()
 		defer msgStream.close()
 		defer close(resCh)
@@ -383,6 +416,9 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 
 		streamingCurrentTurn.Store(true)
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{

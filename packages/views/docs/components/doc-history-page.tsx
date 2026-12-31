@@ -19,11 +19,12 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { ReadonlyContent } from "../../editor";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { DocNotFound } from "./doc-not-found";
 
 export function DocHistoryPage({ docId }: { docId: string }) {
   const { t } = useT("docs");
+  const locale = useLocale();
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
@@ -108,11 +109,13 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                 )}
                 {v.docThreadId && (
                   <span className="block truncate text-caption text-muted-foreground">
-                    {t(($) => $.history.from_discussion, { quote: v.docThreadQuote ?? "" })}
+                    {v.docThreadQuote?.trim()
+                      ? t(($) => $.history.from_discussion, { quote: v.docThreadQuote })
+                      : t(($) => $.history.from_doc_discussion)}
                   </span>
                 )}
                 <span className="block text-caption text-muted-foreground">
-                  {new Date(v.updatedAt).toLocaleString()}
+                  {new Date(v.updatedAt).toLocaleString(locale)}
                 </span>
               </button>
             ))
@@ -155,7 +158,9 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                     href={`${p.docDetail(docId)}?thread=${encodeURIComponent(selectedVersion.docThreadId)}`}
                     className="-mt-4 mb-6 block truncate text-caption text-muted-foreground hover:text-foreground hover:underline"
                   >
-                    {t(($) => $.history.from_discussion, { quote: selectedVersion.docThreadQuote ?? "" })}
+                    {selectedVersion.docThreadQuote?.trim()
+                      ? t(($) => $.history.from_discussion, { quote: selectedVersion.docThreadQuote })
+                      : t(($) => $.history.from_doc_discussion)}
                   </AppLink>
                 )}
                 <ReadonlyContent content={version.data.content ?? ""} />

@@ -125,22 +125,15 @@ func TestCheckAccountAccess(t *testing.T) {
 	t.Cleanup(func() { SetAccessAllowlist(nil) })
 	ctx := context.Background()
 
-	var disabledID string
-	for id := range temporarilyDisabledUserIDs {
-		disabledID = id
-		break
-	}
-	var disabledEmail string
-	for email := range temporarilyDisabledUserEmails {
-		disabledEmail = email
-		break
-	}
+	installTestAccountStates(t, NewAccountStates(nil, func(_ context.Context, userID string) (AccountState, error) {
+		if userID == "suspended" {
+			return AccountSuspended, nil
+		}
+		return AccountLive, nil
+	}))
 
-	if err := CheckAccountAccess(ctx, disabledID, ""); !errors.Is(err, ErrTemporarilyDisabledUser) {
-		t.Fatalf("disabled user ID without allowlist must be denied, got %v", err)
-	}
-	if err := CheckAccountAccess(ctx, "other-user", disabledEmail); !errors.Is(err, ErrTemporarilyDisabledUser) {
-		t.Fatalf("disabled user email without allowlist must be denied, got %v", err)
+	if err := CheckAccountAccess(ctx, "suspended", ""); !errors.Is(err, ErrAccountSuspended) {
+		t.Fatalf("suspended user without allowlist must be denied, got %v", err)
 	}
 
 	lookupErr := errors.New("db down")
@@ -160,8 +153,8 @@ func TestCheckAccountAccess(t *testing.T) {
 	}
 	SetAccessAllowlist(a)
 
-	if err := CheckAccountAccess(ctx, disabledID, "member@devv.ai"); !errors.Is(err, ErrTemporarilyDisabledUser) {
-		t.Fatalf("disabled user must stay denied even with listed email, got %v", err)
+	if err := CheckAccountAccess(ctx, "suspended", "member@devv.ai"); !errors.Is(err, ErrAccountSuspended) {
+		t.Fatalf("suspended user must stay denied even with listed email, got %v", err)
 	}
 	if err := CheckAccountAccess(ctx, "in", ""); err != nil {
 		t.Fatalf("listed active user must pass, got %v", err)

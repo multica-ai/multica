@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isHeldRun } from "@multica/core/run-verification";
 import type { AgentTask } from "@multica/core/types";
 
 export interface IssueActivityState {
@@ -18,11 +19,14 @@ export interface IssueSurfaceActivity {
   runningIssueIds: Set<string>;
 }
 
-function isQueuedTaskStatus(status: AgentTask["status"], wakeupId?: string) {
+function isQueuedTask(task: AgentTask) {
+  const { status } = task;
   return (
     status === "queued" ||
     status === "dispatched" ||
-    status === "waiting_local_directory" || (status === "deferred" && !!wakeupId)
+    status === "waiting_local_directory" ||
+    (status === "deferred" && !!task.wakeup_id) ||
+    isHeldRun(task)
   );
 }
 
@@ -49,7 +53,7 @@ export function selectIssueTasks(
   for (const task of snapshot) {
     if (task.issue_id !== issueId) continue;
     if (task.status === "running") running.push(task);
-    else if (isQueuedTaskStatus(task.status, task.wakeup_id)) queued.push(task);
+    else if (isQueuedTask(task)) queued.push(task);
   }
   return { running, queued };
 }
@@ -61,7 +65,7 @@ export function deriveIssueSurfaceActivity(
 
   for (const task of tasks) {
     if (!task.issue_id) continue;
-    if (task.status !== "running" && !isQueuedTaskStatus(task.status, task.wakeup_id)) {
+    if (task.status !== "running" && !isQueuedTask(task)) {
       continue;
     }
 

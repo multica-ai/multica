@@ -314,6 +314,7 @@ func TestSendCodeAndVerify(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		var userID string
 		err := testPool.QueryRow(ctx, `SELECT id FROM "user" WHERE email = $1`, email).Scan(&userID)
 		if err == nil {
@@ -404,6 +405,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
@@ -1043,7 +1045,7 @@ RETURNING id
 		t.Fatalf("create private Agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, privateAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, privateAgentID)
 	})
 	req, err = http.NewRequest(http.MethodGet, testServer.URL+"/api/agents/"+privateAgentID+"/dingtalk/groups", nil)
 	if err != nil {
@@ -1171,7 +1173,7 @@ func seedArchivedFixtureIssue(t *testing.T, title string) string {
 		t.Fatalf("failed to seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }
@@ -1475,7 +1477,7 @@ func TestInboxUnreadSummaryDedupesByIssue(t *testing.T) {
 	}
 	// Deleting the issue cascades to its inbox_item rows (FK ON DELETE CASCADE).
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Older sibling stays unread; newer sibling is read (the one "opening the

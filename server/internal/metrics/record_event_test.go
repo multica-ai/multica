@@ -56,15 +56,16 @@ func TestRecordEventShipsCommercializationFunnelToBothPostHogAndPrometheus(t *te
 	m := metrics.NewBusinessMetrics()
 	before := metrics.SumAllCounters(m)
 
+	metrics.RecordEvent(spy, m, analytics.Signup("u1", "u1@example.com", `{"utm_source":"github"}`))
 	metrics.RecordEvent(spy, m, analytics.TrialStarted("u1", "ws1", "business", "new_workspace", "web", "auto_trial", 1))
 	metrics.RecordEvent(spy, m, analytics.CheckoutStarted("u1", "ws1", "subscription", "pro", "year", "", "web", "billing_tab", 3, 0, 0))
 	metrics.RecordEvent(spy, m, analytics.CheckoutCompleted("u1", "ws1", "evt_1", "subscription", "pro", "year", "", "usd", "paid", 3, 3, 0, 0, 14400))
 
-	if len(spy.names) != 3 || spy.names[0] != analytics.EventTrialStarted ||
-		spy.names[1] != analytics.EventCheckoutStarted || spy.names[2] != analytics.EventCheckoutCompleted {
-		t.Fatalf("commercialization events shipped = %v, want 3 events", spy.names)
+	if len(spy.names) != 4 || spy.names[0] != analytics.EventSignup || spy.names[1] != analytics.EventTrialStarted ||
+		spy.names[2] != analytics.EventCheckoutStarted || spy.names[3] != analytics.EventCheckoutCompleted {
+		t.Fatalf("funnel events shipped = %v, want 4 events", spy.names)
 	}
-	if got := metrics.SumAllCounters(m) - before; got != 3 {
-		t.Fatalf("prometheus counter delta = %v, want 3", got)
+	if got := metrics.SumAllCounters(m) - before; got != 4 {
+		t.Fatalf("prometheus counter delta = %v, want 4", got)
 	}
 }

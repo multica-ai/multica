@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/go-redis/redis_rate/v10"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -21,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -130,11 +134,16 @@ func sessionRequest(userID, workspaceHeader string) *http.Request {
 	return r
 }
 
-func taskRequest(userID, workspaceID, taskID string) *http.Request {
-	r := sessionRequest(userID, workspaceID)
+// taskRequest is a request Auth has already verified as a task token: a run
+// of an agent agentOwnerID owns, on a runtime runtimeOwnerID owns. An empty
+// agentOwnerID is an agent nobody owns.
+func taskRequest(runtimeOwnerID, agentOwnerID, workspaceID, taskID string) *http.Request {
+	r := sessionRequest(runtimeOwnerID, workspaceID)
 	r.Header.Set("X-Actor-Source", "task_token")
 	r.Header.Set("X-Task-ID", taskID)
-	return r
+	runtimeOwner, _ := util.ParseUUID(runtimeOwnerID)
+	agentOwner, _ := util.ParseUUID(agentOwnerID)
+	return r.WithContext(WithTaskRun(r.Context(), NewTaskRun(runtimeOwner, agentOwner, pgtype.UUID{}, pgtype.UUID{})))
 }
 
 func serveLimited(l *APIRateLimiter, r *http.Request) *httptest.ResponseRecorder {
@@ -407,7 +416,7 @@ func TestAPIRateLimitSessionsAndRunsAreSeparate(t *testing.T) {
 	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "pat")
 	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusTooManyRequests, "pat past its limit")
 	for i := 0; i < 5; i++ {
-		for _, r := range []*http.Request{sessionRequest(f.alice, f.ws1), taskRequest(f.alice, f.ws1, "task-1")} {
+		for _, r := range []*http.Request{sessionRequest(f.alice, f.ws1), taskRequest(f.alice, f.alice, f.ws1, "task-1")} {
 			rec := serveLimited(patOnly, r)
 			wantStatus(t, rec, http.StatusOK, "session or run without a limit")
 			if rec.Header().Get("X-RateLimit-Requests-Limit") != "" {
@@ -424,10 +433,92 @@ func TestAPIRateLimitSessionsAndRunsAreSeparate(t *testing.T) {
 		t.Fatalf("session refusal = %s", refused.Body.String())
 	}
 	wantStatus(t, serveLimited(all, patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "bob's pat after his session ran out")
-	// Each run counts on its own.
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusOK, "run 2")
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusTooManyRequests, "run 2 past its limit")
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-3")), http.StatusOK, "run 3")
+	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.bob, f.ws1, "task-2")), http.StatusOK, "bob's agent after his session and pat ran out")
+}
+
+// Every run of a person's agents in a workspace draws from one bucket, so
+// starting more runs adds no allowance. The person is the agent's owner,
+// whoever's runtime the run is on; an agent nobody owns counts against the
+// runtime's owner.
+func TestAPIRateLimitAgentRunsCountPerAgentOwner(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, PATPerHour: 2, TaskPerHour: 2}, nil)
+
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-1")), http.StatusOK, "alice's agents, run 1")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-2")), http.StatusOK, "alice's agents, run 2")
+	refused := serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-3"))
+	wantStatus(t, refused, http.StatusTooManyRequests, "alice's agents, a new run past the limit")
+	if !strings.Contains(refused.Body.String(), "each agent owner") {
+		t.Fatalf("agent run refusal = %s", refused.Body.String())
+	}
+
+	// A runtime lent to someone else does not move the count to its owner.
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, f.alice, f.ws1, "run-4")), http.StatusTooManyRequests, "alice's agent on bob's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, f.bob, f.ws1, "run-5")), http.StatusOK, "bob's agent on his own runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws1, "run-6")), http.StatusOK, "bob's agent on alice's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws1, "run-7")), http.StatusTooManyRequests, "bob's agents past the limit")
+
+	// Another workspace, and alice's own tokens, have buckets of their own.
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws2, "run-8")), http.StatusOK, "alice's agent in ws2")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "alice's pat in ws1")
+
+	// An agent nobody owns shares the bucket of the runtime owner's agents.
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, "", f.ws2, "run-9")), http.StatusOK, "unowned agent on bob's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws2, "run-10")), http.StatusOK, "bob's agent in ws2")
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, "", f.ws2, "run-11")), http.StatusTooManyRequests, "unowned agent past bob's limit")
+}
+
+// A real task token counts against its agent's owner: Auth reads the owner
+// along with the token, and the limiter runs after it. Two runs of alice's
+// agent draw from her bucket, though one of them is on bob's runtime.
+func TestAPIRateLimitReadsTheAgentOwnerFromTheTaskToken(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, TaskPerHour: 1}, nil)
+	handler := Auth(f.queries, nil, nil)(l.Middleware(okHandler))
+	ctx := context.Background()
+
+	// The workspace's cleanup deletes these rows with it.
+	var runtimeID, agentID string
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at)
+		VALUES ($1, NULL, 'Rate limit runtime', 'local', 'ratelimit_runtime', 'online', '', '{}'::jsonb, now())
+		RETURNING id::text`, f.ws1).Scan(&runtimeID); err != nil {
+		t.Fatalf("insert runtime: %v", err)
+	}
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, 'ratelimit-agent', '', 'local', '{}'::jsonb, $2, 'workspace', 2, $3)
+		RETURNING id::text`, f.ws1, runtimeID, f.alice).Scan(&agentID); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	runToken := func(runtimeOwnerID string) string {
+		t.Helper()
+		var taskID string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority)
+			VALUES ($1, $2, 'running', 0)
+			RETURNING id::text`, agentID, runtimeID).Scan(&taskID); err != nil {
+			t.Fatalf("insert task: %v", err)
+		}
+		token := "mat_ratelimit_" + uuid.NewString()
+		if _, err := f.pool.Exec(ctx, `
+			INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at)
+			VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')`,
+			auth.HashToken(token), taskID, agentID, f.ws1, runtimeOwnerID); err != nil {
+			t.Fatalf("insert task token: %v", err)
+		}
+		return token
+	}
+	serve := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec
+	}
+
+	wantStatus(t, serve(runToken(f.alice)), http.StatusOK, "alice's agent on her own runtime")
+	wantStatus(t, serve(runToken(f.bob)), http.StatusTooManyRequests, "another run of alice's agent, on bob's runtime")
 }
 
 // A Redis that is down, or a Cloud policy that does not arrive in time,
@@ -604,4 +695,269 @@ func TestAPIRateLimitEndpoint(t *testing.T) {
 		t.Fatalf("body = %s", refused.Body.String())
 	}
 	wantStatus(t, serve(patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "another person")
+	// Agent runs count per agent owner here too, and apart from the owner's
+	// tokens.
+	wantStatus(t, serve(taskRequest(f.alice, f.alice, f.ws1, "run-1")), http.StatusOK, "alice's agents, run 1")
+	wantStatus(t, serve(taskRequest(f.alice, f.alice, f.ws1, "run-2")), http.StatusTooManyRequests, "alice's agents, run 2")
+}
+
+func TestAPIRateLimitPATByteWeightedCost(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	cfg := APIRateLimitConfig{
+		Action:         entitlement.ActionEnforce,
+		PATPerHour:     6,
+		PATUnitBytes:   DefaultPATUnitBytes,
+		SessionPerHour: 6,
+		TaskPerHour:    6,
+	}
+	l := f.limiter(t, cfg, nil)
+
+	serveBody := func(r *http.Request, size int, withContentLength bool, status int) *httptest.ResponseRecorder {
+		payload := strings.Repeat("x", size)
+		h := l.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if withContentLength {
+				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(payload))
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// Exact 64 KiB boundary still costs 1 unit and omits multi-unit header.
+	exact := serveBody(patRequest(f.alice, "t", "", f.ws1), DefaultPATUnitBytes, true, http.StatusOK)
+	wantStatus(t, exact, http.StatusOK, "exact 64 KiB")
+	if exact.Header().Get("X-RateLimit-Requests-Remaining") != "5" || exact.Header().Get("X-RateLimit-Requests-Cost") != "" {
+		t.Fatalf("exact 64 KiB headers = %v", exact.Header())
+	}
+
+	// 190 KiB with Content-Length costs ceil(190/64) = 3 units (Remaining: 5 -> 2).
+	sized := serveBody(patRequest(f.alice, "t", "", f.ws1), 190<<10, true, http.StatusOK)
+	wantStatus(t, sized, http.StatusOK, "190 KiB sized")
+	if sized.Header().Get("X-RateLimit-Requests-Cost") != "3" || sized.Header().Get("X-RateLimit-Requests-Remaining") != "2" {
+		t.Fatalf("190 KiB headers = %v, want cost=3 remaining=2", sized.Header())
+	}
+
+	// Streaming response (no Content-Length) with 300 KiB (cost 5 = 1 + 4 extra)
+	// when only 2 units remain: GCRA debt records all 4 extra units rather than
+	// clamping at 0, soRetry-After reflects the unpaid deficit (3 units * 600s = 1800s).
+	streamed := serveBody(patRequest(f.alice, "t", "", f.ws1), 300<<10, false, http.StatusOK)
+	wantStatus(t, streamed, http.StatusOK, "300 KiB streamed on low bucket")
+	debtRefused := serveBody(patRequest(f.alice, "t", "", f.ws1), 10, true, http.StatusOK)
+	wantStatus(t, debtRefused, http.StatusTooManyRequests, "bucket in GCRA debt")
+	if wait := retryAfter(t, debtRefused); wait < 2300 {
+		t.Fatalf("Retry-After after 3-unit deficit + 1-unit probe = %ds, want >= 2300s (4 * 600s)", wait)
+	}
+
+	// Sessions and agent task tokens are never byte-weighted.
+	for i := 0; i < 6; i++ {
+		wantStatus(t, serveBody(sessionRequest(f.bob, f.ws1), 256<<10, true, http.StatusOK), http.StatusOK, "session large response")
+		wantStatus(t, serveBody(taskRequest(f.bob, f.bob, f.ws1, "run"), 256<<10, true, http.StatusOK), http.StatusOK, "task large response")
+	}
+}
+
+func TestAPIRateLimitPATConcurrentLargeResponsesAccumulateDebt(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	cfg := APIRateLimitConfig{
+		Action:       entitlement.ActionEnforce,
+		PATPerHour:   6000,
+		PATUnitBytes: DefaultPATUnitBytes,
+	}
+	l := f.limiter(t, cfg, nil)
+
+	probeReq := patRequest(f.alice, "t", "", f.ws1)
+	b, ok := l.bucket(probeReq)
+	if !ok {
+		t.Fatal("expected PAT bucket")
+	}
+	// Pre-drain 5,995 of the 6,000/hour units (0.6s per unit). Leaving 5 units
+	// (3.0s) instead of 4 avoids 23ns IEEE-754 float64 ULP rounding on 0.6*N in
+	// redis_rate's Lua script (which can floor 3.99999996 remaining units to 3
+	// or reject the 4th same-microsecond admission), while still exhausting the
+	// bucket as soon as the 4 concurrent 2 MiB responses charge their 124 extra
+	// units (leaving 123 unpaid debt units => ~74.4s Retry-After vs 39s when
+	// max_debt was wrongly clamped to 64).
+	preRes, err := l.limiter.AllowN(context.Background(), b.key, redis_rate.Limit{
+		Rate:   6000,
+		Burst:  6000,
+		Period: time.Hour,
+	}, 5995)
+	if err != nil || preRes.Allowed != 5995 {
+		t.Fatalf("pre-drain AllowN res=%v err=%v, want Allowed=5995", preRes, err)
+	}
+
+	const workers = 4
+	payload := strings.Repeat("x", 2<<20) // 2 MiB => 32 units (1 pre-charged + 31 extra)
+	var admittedWg sync.WaitGroup
+	admittedWg.Add(workers)
+	releaseWrite := make(chan struct{})
+
+	h := l.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		admittedWg.Done()
+		<-releaseWrite
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(payload))
+	}))
+
+	recs := make([]*httptest.ResponseRecorder, workers)
+	var doneWg sync.WaitGroup
+	doneWg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer doneWg.Done()
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, patRequest(f.alice, "t", "", f.ws1))
+			recs[idx] = rec
+		}(i)
+	}
+
+	admittedWg.Wait()
+	close(releaseWrite)
+	doneWg.Wait()
+
+	for i, rec := range recs {
+		wantStatus(t, rec, http.StatusOK, "concurrent 2 MiB PAT response")
+		if got := rec.Header().Get("X-RateLimit-Requests-Cost"); got != "32" {
+			t.Fatalf("worker %d X-RateLimit-Requests-Cost = %q, want 32", i, got)
+		}
+	}
+
+	// 4 * 31 = 124 extra units minus 1 remaining pre-drain unit = 123 unpaid debt
+	// units, plus 1 unit for the next request = 124 * 0.6s = 74.4s (ceil => 75s).
+	// Previously max_debt reused DefaultPATMaxExtraUnits (64), clamping Retry-After at ~39s.
+	nextRec := httptest.NewRecorder()
+	h.ServeHTTP(nextRec, patRequest(f.alice, "t", "", f.ws1))
+	wait := retryAfter(t, nextRec)
+	if wait < 70 || wait > 78 {
+		t.Fatalf("Retry-After after 4 concurrent 2 MiB responses = %ds, want ~75s (123 unpaid debt units, not clamped at 64/39s)", wait)
+	}
+}
+
+func TestAPIRateLimitHeavyCommentReads(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	issueA := uuid.NewString()
+	issueB := uuid.NewString()
+
+	cfg := APIRateLimitConfig{
+		Action:                  entitlement.ActionEnforce,
+		PATPerHour:              1000,
+		PATHeavyCommentsPerHour: 30,
+		PATHeavyCommentsBurst:   2,
+		PATHeavyCommentBytes:    1024,
+	}
+	l := f.limiter(t, cfg, nil)
+
+	var handlerCalls atomic.Int32
+	var fetchCalls atomic.Int32
+	r := chi.NewRouter()
+	r.Use(l.Middleware)
+	r.With(l.HeavyCommentRead("id")).Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
+		handlerCalls.Add(1)
+		// Simulate identifier resolution ("MUL-42" -> issueA).
+		canonical := chi.URLParam(req, "id")
+		if canonical == "MUL-42" {
+			canonical = issueA
+		}
+		if !AdmitCommentListFetch(w, req, canonical) {
+			return
+		}
+		fetchCalls.Add(1)
+
+		body := "[]"
+		if req.URL.Query().Get("size") == "large" {
+			body = strings.Repeat("c", 2048)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	})
+
+	call := func(req *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	patCommentsReq := func(user, id, query string) *http.Request {
+		path := "/api/issues/" + id + "/comments"
+		if query != "" {
+			path += "?" + query
+		}
+		req := patRequest(user, "tok", "", f.ws1)
+		req.URL, _ = req.URL.Parse(path)
+		return req
+	}
+
+	// Small responses never touch the heavy-comment bucket.
+	for i := 0; i < 10; i++ {
+		wantStatus(t, call(patCommentsReq(f.alice, issueA, "fold=true")), http.StatusOK, "small issue read")
+	}
+
+	// Burst of 2 large responses on issueA is admitted.
+	wantStatus(t, call(patCommentsReq(f.alice, issueA, "fold=true&size=large")), http.StatusOK, "heavy 1")
+	wantStatus(t, call(patCommentsReq(f.alice, issueA, "fold=true&size=large")), http.StatusOK, "heavy 2")
+
+	// 3rd unscoped read by UUID is refused at middleware entry before handler runs.
+	beforeHandler := handlerCalls.Load()
+	refusedUUID := call(patCommentsReq(f.alice, issueA, "fold=true&size=large"))
+	wantStatus(t, refusedUUID, http.StatusTooManyRequests, "heavy 3 by UUID")
+	if handlerCalls.Load() != beforeHandler {
+		t.Fatalf("handler ran on pre-refused UUID request (%d -> %d)", beforeHandler, handlerCalls.Load())
+	}
+	if !strings.Contains(refusedUUID.Body.String(), "--since") {
+		t.Fatalf("429 message missing --since guidance: %s", refusedUUID.Body.String())
+	}
+
+	// Aliasing the same issue by identifier ("MUL-42") is refused in AdmitCommentListFetch before fetch runs.
+	beforeFetch := fetchCalls.Load()
+	wantStatus(t, call(patCommentsReq(f.alice, "MUL-42", "fold=true&size=large")), http.StatusTooManyRequests, "heavy by identifier alias")
+	if fetchCalls.Load() != beforeFetch {
+		t.Fatalf("fetch ran on pre-refused identifier alias (%d -> %d)", beforeFetch, fetchCalls.Load())
+	}
+
+	// Small incremental --since, summary scans, and bounded --thread --tail still
+	// pass immediately — even when summary or bounded tail responses exceed the
+	// heavy-byte threshold across many consecutive calls (matching 429 guidance).
+	wantStatus(t, call(patCommentsReq(f.alice, issueA, "since=2026-12-25T00:00:00Z")), http.StatusOK, "small --since allowed")
+	for i := 0; i < 6; i++ {
+		wantStatus(t, call(patCommentsReq(f.alice, issueA, "roots_only=true&summary=true&size=large")), http.StatusOK, "large summary scan exempt from per-issue cap")
+		wantStatus(t, call(patCommentsReq(f.alice, issueA, "thread="+uuid.NewString()+"&tail=30&size=large")), http.StatusOK, "large bounded tail exempt from per-issue cap")
+	}
+
+	// Oversized --since window (e.g., fixed 3 days ago) is refused post-marshal without leaking the large body.
+	refusedSince := call(patCommentsReq(f.alice, issueA, "since=2026-12-20T00:00:00Z&size=large"))
+	wantStatus(t, refusedSince, http.StatusTooManyRequests, "oversized --since refused")
+	if strings.Contains(refusedSince.Body.String(), "cccc") {
+		t.Fatalf("oversized --since leaked body on 429: %d bytes", refusedSince.Body.Len())
+	}
+
+	// Another issue, another user, sessions, and agent task tokens are unaffected.
+	wantStatus(t, call(patCommentsReq(f.alice, issueB, "fold=true&size=large")), http.StatusOK, "different issue")
+	wantStatus(t, call(patCommentsReq(f.bob, issueA, "fold=true&size=large")), http.StatusOK, "different user")
+
+	sessReq := sessionRequest(f.alice, f.ws1)
+	sessReq.URL, _ = sessReq.URL.Parse("/api/issues/" + issueA + "/comments?size=large")
+	wantStatus(t, call(sessReq), http.StatusOK, "session unaffected")
+
+	tReq := taskRequest(f.alice, f.alice, f.ws1, "task-1")
+	tReq.URL, _ = tReq.URL.Parse("/api/issues/" + issueA + "/comments?size=large")
+	wantStatus(t, call(tReq), http.StatusOK, "task token unaffected")
+
+	// PATHeavyCommentsAction=observe admits requests past the heavy limit and records would_reject.
+	obsCfg := cfg
+	obsCfg.PATHeavyCommentsAction = entitlement.ActionObserve
+	obsLimiter := f.limiter(t, obsCfg, nil)
+	obsRouter := chi.NewRouter()
+	obsRouter.With(obsLimiter.HeavyCommentRead("id")).Get("/api/issues/{id}/comments", func(w http.ResponseWriter, _ *http.Request) {
+		body := strings.Repeat("c", 2048)
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	})
+	rec := httptest.NewRecorder()
+	obsRouter.ServeHTTP(rec, patCommentsReq(f.alice, issueA, "fold=true"))
+	wantStatus(t, rec, http.StatusOK, "observe admits")
 }

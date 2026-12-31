@@ -36,10 +36,13 @@ export function useWhatsNewMenuPanel() {
 export function WhatsNewMenuPanel({
   panel,
   anchor,
+  onReplayTour,
 }: {
   panel: ReturnType<typeof useWhatsNewMenuPanel>;
   /** The menu's trigger: the menu itself is gone by the time the panel opens. */
   anchor: RefObject<HTMLElement | null>;
+  /** Offers the tour of the new layout again, where that layout is on. */
+  onReplayTour?: () => void;
 }) {
   return (
     <Popover open={panel.open} onOpenChange={panel.setOpen}>
@@ -48,9 +51,14 @@ export function WhatsNewMenuPanel({
         side="right"
         align="end"
         sideOffset={8}
-        className="w-[400px] gap-0 overflow-hidden rounded-xl p-0"
+        className="w-[400px] max-w-[calc(100vw-1rem)] gap-0 overflow-hidden rounded-xl p-0"
       >
-        <WhatsNewPanel releases={panel.releases} unreadVersions={panel.unreadVersions} onClose={() => panel.setOpen(false)} />
+        <WhatsNewPanel
+          releases={panel.releases}
+          unreadVersions={panel.unreadVersions}
+          onClose={() => panel.setOpen(false)}
+          onReplayTour={onReplayTour}
+        />
       </PopoverContent>
     </Popover>
   );

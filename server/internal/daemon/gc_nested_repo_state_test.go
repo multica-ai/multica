@@ -78,7 +78,7 @@ func TestInspectCheckoutGitStateSubmodules(t *testing.T) {
 			sub := addPushedSubmodule(t, repo)
 			tc.setup(t, repo, sub)
 
-			got := inspectCheckoutGitState(context.Background(), repo)
+			got := inspectCheckoutGitState(context.Background(), repo, nil)
 			if tc.want == checkoutStateUnknown {
 				if !got.isCleanAndPushed() {
 					t.Fatalf("clean submodule checkout classified %s, want a clean pushed state", got)
@@ -120,7 +120,7 @@ func TestInspectCheckoutGitStateReportsParentRiskBeforeNested(t *testing.T) {
 			runGitForGC(t, "", "init", filepath.Join(repo, "nested"))
 			tc.edit(t, repo)
 
-			if got := inspectCheckoutGitState(context.Background(), repo); got != tc.want {
+			if got := inspectCheckoutGitState(context.Background(), repo, nil); got != tc.want {
 				t.Fatalf("state = %s, want %s", got, tc.want)
 			}
 		})
@@ -138,12 +138,12 @@ func TestInspectCheckoutGitStateSkipsIgnoredDependencyCaches(t *testing.T) {
 	// searched: one inside a dependency cache, one in an ordinary ignored dir.
 	runGitForGC(t, "", "init", filepath.Join(repo, "node_modules", "pkg"))
 
-	if got := inspectCheckoutGitState(context.Background(), repo); !got.isCleanAndPushed() {
+	if got := inspectCheckoutGitState(context.Background(), repo, nil); !got.isCleanAndPushed() {
 		t.Fatalf("repository inside node_modules made the checkout %s", got)
 	}
 
 	runGitForGC(t, "", "init", filepath.Join(repo, "vendor", "lib", "dep"))
-	if got := inspectCheckoutGitState(context.Background(), repo); got != checkoutStateUnknown {
+	if got := inspectCheckoutGitState(context.Background(), repo, nil); got != checkoutStateUnknown {
 		t.Fatalf("repository inside an ignored directory: state = %s, want unknown", got)
 	}
 }
@@ -221,7 +221,7 @@ func TestStorageClassifiesSubmoduleCheckouts(t *testing.T) {
 				writeGCFile(t, filepath.Join(sub, "README.md"), "edited\n")
 			}
 
-			state, reason, safe := classifyTaskStorageSafety(ctx, taskDir)
+			state, reason, safe := classifyTaskStorageSafety(ctx, taskDir, nil)
 			if safe == dirty {
 				t.Fatalf("classifyTaskStorageSafety = (%q, %q, %v)", state, reason, safe)
 			}
@@ -263,14 +263,14 @@ func TestEarlyGCKeepsSubmoduleOfWorkdirRepository(t *testing.T) {
 	sub := addPushedSubmodule(t, workdir)
 	writeGCFile(t, filepath.Join(workdir, "README.md"), "unfinished parent work\n")
 
-	if checkouts, _ := inspectTaskWorkdirCheckouts(context.Background(), taskDir); len(checkouts) != 0 {
+	if checkouts, _ := inspectTaskWorkdirCheckouts(context.Background(), taskDir, nil); len(checkouts) != 0 {
 		t.Fatalf("submodule of the workdir repository listed as a checkout: %+v", checkouts)
 	}
 	d.RunManualGC(context.Background(), ManualGCOptions{})
 	if _, err := os.Stat(filepath.Join(sub, "README.md")); err != nil {
 		t.Fatalf("GC removed the submodule of a dirty workdir repository: %v", err)
 	}
-	if state, _, safe := classifyTaskStorageSafety(context.Background(), taskDir); safe || state != "dirty" {
+	if state, _, safe := classifyTaskStorageSafety(context.Background(), taskDir, nil); safe || state != "dirty" {
 		t.Fatalf("classifyTaskStorageSafety = (%q, %v), want dirty and unsafe", state, safe)
 	}
 }
@@ -284,14 +284,14 @@ func TestStorageWrapperSearchSkipsOnlyUnambiguousCaches(t *testing.T) {
 	runGitForGC(t, "", "init", filepath.Join(taskDir, "workdir", "app", "node_modules", "pkg"))
 	writeGCFile(t, filepath.Join(taskDir, "workdir", "app", "index.js"), "console.log(1)\n")
 
-	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir); state != "no_repo" || !safe {
+	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir, nil); state != "no_repo" || !safe {
 		t.Fatalf("task with node_modules and no repository: (%q, %v), want no_repo and safe", state, safe)
 	}
 
 	repo := filepath.Join(taskDir, "workdir", "build", "repo")
 	pushedGCRepo(t, repo)
 	writeGCFile(t, filepath.Join(repo, "README.md"), "unfinished work\n")
-	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir); state != "dirty" || safe {
+	if state, _, safe := classifyTaskStorageSafety(ctx, taskDir, nil); state != "dirty" || safe {
 		t.Fatalf("dirty repository under workdir/build: (%q, %v), want dirty and unsafe", state, safe)
 	}
 }

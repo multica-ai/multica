@@ -1,19 +1,25 @@
 // @vitest-environment node
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   cancelInboxLists,
+  INBOX_REFRESH_DEBOUNCE_MS,
   inboxEventChangesSnoozed,
   onInboxInvalidate,
   onInboxIssueDeleted,
   onInboxIssuesDeleted,
   onInboxNew,
   onInboxIssueStatusChanged,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSummaryInvalidate,
   patchInboxIssueProjection,
+  scheduleInboxRefresh,
 } from "./ws-updaters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { inboxKeys } from "./queries";
-import type { InboxItem, SnoozedInboxIssue } from "../types";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
+import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 
 const wsId = "ws-1";
 
@@ -228,6 +234,87 @@ describe("onInboxSummaryInvalidate", () => {
   });
 });
 
+describe("scheduleInboxRefresh (MUL-12320)", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** A client with every inbox query of both workspaces mounted. */
+  function mountClient() {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const requests: string[] = [];
+    const keys = {
+      list: inboxKeys.list(wsId),
+      snoozed: inboxKeys.snoozed(wsId),
+      otherList: inboxKeys.list("ws-2"),
+      otherSnoozed: inboxKeys.snoozed("ws-2"),
+      summary: inboxKeys.unreadSummary(),
+    };
+    for (const [name, queryKey] of Object.entries(keys)) {
+      qc.setQueryData(queryKey, []);
+      new QueryObserver(qc, {
+        queryKey,
+        queryFn: async () => {
+          requests.push(name);
+          return [];
+        },
+      }).subscribe(() => {});
+    }
+    return { qc, requests };
+  }
+  const elapse = () => vi.advanceTimersByTimeAsync(INBOX_REFRESH_DEBOUNCE_MS);
+
+  it.each([
+    ["after", [true, false]],
+    ["before", [false, true]],
+  ])("keeps the snoozed list when a request without it comes %s", async (_name, order) => {
+    const { qc, requests } = mountClient();
+    for (const snoozed of order) scheduleInboxRefresh(qc, wsId, { snoozed });
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "snoozed", "summary"]);
+
+    // The next round starts over: the snoozed list is not carried into it.
+    requests.length = 0;
+    scheduleInboxRefresh(qc, wsId);
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "summary"]);
+  });
+
+  it("refreshes each workspace it was asked for, and the summary once", async () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, wsId, { snoozed: true });
+    scheduleInboxRefresh(qc, "ws-2");
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "otherList", "snoozed", "summary"]);
+  });
+
+  it("refreshes only the summary without a workspace", async () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, null);
+    await elapse();
+    expect(requests).toEqual(["summary"]);
+  });
+
+  it("keeps query clients apart", async () => {
+    const a = mountClient();
+    const b = mountClient();
+    scheduleInboxRefresh(a.qc, wsId, { snoozed: true });
+    scheduleInboxRefresh(b.qc, "ws-2");
+    await elapse();
+    expect(a.requests.sort()).toEqual(["list", "snoozed", "summary"]);
+    expect(b.requests.sort()).toEqual(["otherList", "summary"]);
+  });
+
+  it("marks what is due as stale before it refetches", () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, wsId);
+    const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
+    expect(stale(inboxKeys.list(wsId))).toBe(true);
+    expect(stale(inboxKeys.unreadSummary())).toBe(true);
+    expect(stale(inboxKeys.snoozed(wsId))).toBe(false);
+    expect(requests).toEqual([]);
+  });
+});
+
 describe("onInboxIssueStatusChanged", () => {
   it("updates issue_status only for items referencing the issue", () => {
     const qc = new QueryClient();
@@ -414,6 +501,8 @@ describe("inbox list refresh during the first load", () => {
       await signal(qc);
       // ...and only then does the pre-change response land.
       releaseFirst([makeItem("n1", "issue-a", { read: true })]);
+      // A new notification re-reads once its window closes.
+      await flushCoalescedRefresh(qc, wsId);
 
       await vi.waitFor(() =>
         expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.map((i) => i.id)).toEqual([
@@ -533,5 +622,128 @@ describe("onInboxIssuesDeleted", () => {
       unsubscribe();
       qc.clear();
     }
+  });
+});
+
+describe("onInboxQuestionClosed", () => {
+  it("keeps my dismissal read when its broadcast arrives before the inbox loads", async () => {
+    const qc = new QueryClient();
+    const key = inboxKeys.list(wsId);
+    const card = makeItem("card", "issue-a", {
+      type: "agent_question", read: false, details: { comment_id: "question" },
+    });
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissedByMe");
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question", "dismissed");
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [card] });
+    expect(qc.getQueryData(key)).toEqual([{ ...card, type: "question_follow_up", read: true }]);
+    qc.clear();
+  });
+
+  it("keeps a fresh unread count for another issue when its list snapshot arrives later", async () => {
+    const qc = new QueryClient();
+    const question = makeItem("card", "issue-a", {
+      type: "agent_question", details: { comment_id: "question" },
+    });
+    qc.setQueryData(inboxKeys.list(wsId), [question]);
+    onInboxQuestionClosed(qc, wsId, "issue-a", "question");
+    // The first post-write list already confirms the question is gone.
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: async () => [] });
+    // A different issue gets an unread notification. Summary refreshes first.
+    const summary = [{ workspace_id: wsId, count: 1 }];
+    await qc.fetchQuery({ queryKey: inboxKeys.unreadSummary(), queryFn: async () => summary });
+    await qc.fetchQuery({
+      queryKey: inboxKeys.list(wsId),
+      queryFn: async () => [makeItem("mention", "issue-b")],
+    });
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual(summary);
+    qc.clear();
+  });
+
+  it("archives only the matching agent_question row and updates the unread summary delta", () => {
+    const qc = new QueryClient();
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("q2", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: true,
+        created_at: "2024-12-31T00:00:00Z",
+        details: { comment_id: "c-q2" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-other" },
+      }),
+    ]);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), [
+      { workspace_id: wsId, count: 2 },
+    ]);
+
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(true);
+
+    const after = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))!;
+    expect(after.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(after.find((i) => i.id === "q2")?.archived).toBe(false);
+    expect(after.find((i) => i.id === "other")?.archived).toBe(false);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+    // Re-running on an already archived question is a no-op.
+    expect(onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1")).toBe(false);
+    expect(isInboxReadFresh(qc, wsId)).toBe(true);
+    expect(isAnyInboxReadFresh(qc)).toBe(true);
+    qc.clear();
+  });
+
+  it("keeps a closed question retired across subsequent stale list refetches", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const staleList = [
+      makeItem("q1", "issue-a", {
+        type: "agent_question",
+        severity: "action_required",
+        read: false,
+        details: { comment_id: "c-q1" },
+      }),
+      makeItem("other", "issue-b", {
+        type: "new_comment",
+        read: false,
+      }),
+    ];
+    const staleSummary: InboxWorkspaceUnread[] = [{ workspace_id: wsId, count: 2 }];
+    const fetchStaleList = vi.fn(async () => staleList);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), staleList);
+    qc.setQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary(), staleSummary);
+
+    onInboxQuestionClosed(qc, wsId, "issue-a", "c-q1");
+
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+
+    expect(fetchStaleList).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(true);
+    expect(qc.getQueryData<InboxWorkspaceUnread[]>(inboxKeys.unreadSummary())).toEqual([
+      { workspace_id: wsId, count: 1 },
+    ]);
+
+    // Reopening lifts the guard so a subsequent refetch brings the reminder back active.
+    onInboxQuestionReopened(qc, wsId, "issue-a", "c-q1");
+    await qc.fetchQuery({ queryKey: inboxKeys.list(wsId), queryFn: fetchStaleList, staleTime: 0 });
+    expect(fetchStaleList).toHaveBeenCalledTimes(3);
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.find((i) => i.id === "q1")?.archived).toBe(false);
+    qc.clear();
   });
 });

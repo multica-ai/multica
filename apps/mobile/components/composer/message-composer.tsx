@@ -14,7 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Keyboard, Pressable, TextInput, View } from "react-native";
+import { ActionSheetIOS, Alert, Keyboard, Pressable, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -62,9 +62,9 @@ interface Props {
   mentionPickerPath: Href;
 
   /** Attachment upload context — forwarded to `api.uploadFile`. Comment
-   *  passes `issueId`; chat omits both (uploads are session-scoped via
-   *  the message id assigned by the server post-send). */
-  uploadContext?: { issueId?: string; commentId?: string };
+   *  passes `issueId`; chat passes `chatSessionId` when bound to a session
+   *  so project-chat drafts stay scoped to the owner's private session. */
+  uploadContext?: { issueId?: string; commentId?: string; chatSessionId?: string };
 
   placeholder?: string;
   pillLabel?: string;
@@ -99,11 +99,15 @@ interface Props {
   canSteerWhileSending?: boolean;
   /** User preference for default send behavior while running. */
   defaultReplyMode?: RunningReplyMode;
-  /** Secondary submit shown beside Send while `isSending` with content.
-   *  Chat uses it for the alternate running-reply mode (queue or steer). */
+  /** Long-pressing Send while `isSending` with content offers this one
+   *  message in the other running-reply mode (queue or steer). */
   queueAction?: {
     queueAccessibilityLabel: string;
     steerAccessibilityLabel: string;
+    /** Action-sheet labels for the long-press alternative. */
+    queueLabel: string;
+    steerLabel: string;
+    cancelLabel: string;
   };
 
   /** Hard-disable. Used when chat has no usable agent. The pill shows
@@ -224,7 +228,7 @@ export function MessageComposer({
     return () => cancelAnimationFrame(frame);
   }, [expanded, triggerSeen, disabled]);
 
-  const { canSend, showStop, showQueue, primaryQueues, alternateQueues } = composerActions({
+  const { canSend, showStop, offersAlternate, primaryQueues, alternateQueues } = composerActions({
     isSending,
     allowSubmitWhileSending,
     canSteerWhileSending,
@@ -307,6 +311,26 @@ export function MessageComposer({
     clearMentions,
     onSubmit,
   ]);
+
+  // Send's long-press: this one message in the other mode. A native action
+  // sheet rather than a second button, so the composer looks the same as
+  // when idle and the default mode stays one tap away.
+  const showAlternate = useCallback(() => {
+    if (!offersAlternate || !queueAction || !canSend) return;
+    Haptics.selectionAsync().catch(() => {});
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        options: [
+          alternateQueues ? queueAction.queueLabel : queueAction.steerLabel,
+          queueAction.cancelLabel,
+        ],
+        cancelButtonIndex: 1,
+      },
+      (index) => {
+        if (index === 0) void handleSubmit(alternateQueues);
+      },
+    );
+  }, [offersAlternate, queueAction, canSend, alternateQueues, handleSubmit]);
 
   /** Streams a picked asset to /api/upload-file, updating the matching
    *  thumbnail's status as it goes. Pulled out so retry can call it
@@ -486,7 +510,7 @@ export function MessageComposer({
         accessibilityLabel={pillText}
         accessibilityValue={draftPreview ? { text: draftPreview } : undefined}
         accessibilityState={{ disabled }}
-        className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
+        className="flex-row items-center gap-2 min-h-11 py-2 px-4 rounded-full bg-secondary active:opacity-80"
       >
         <Ionicons
           name={pillIcon}
@@ -608,24 +632,6 @@ export function MessageComposer({
             className="h-8 w-8"
           />
           <View className="flex-1" />
-          {showQueue && queueAction ? (
-            <IconButton
-              name={alternateQueues ? "time-outline" : "arrow-up"}
-              iconSize={alternateQueues ? 20 : 18}
-              onPress={() => void handleSubmit(alternateQueues)}
-              disabled={!canSend}
-              // No trailing slop: Send's 12pt slop already reaches into the
-              // gap, and an overlap would let a secondary tap land on Primary.
-              hitSlop={{ top: 12, bottom: 12, left: 8, right: 0 }}
-              className="mr-4 h-8 w-8"
-              accessibilityLabel={
-                alternateQueues
-                  ? queueAction.queueAccessibilityLabel
-                  : queueAction.steerAccessibilityLabel
-              }
-              accessibilityState={{ disabled: !canSend }}
-            />
-          ) : null}
           {showStop && renderStop ? (
             renderStop()
           ) : (
@@ -635,6 +641,7 @@ export function MessageComposer({
               color={theme.primaryForeground}
               variant="default"
               onPress={() => void handleSubmit(primaryQueues)}
+              onLongPress={offersAlternate ? showAlternate : undefined}
               disabled={!canSend}
               hitSlop={12}
               className="h-8 w-8 rounded-full"
@@ -646,6 +653,19 @@ export function MessageComposer({
                     : t("composer.send")
               }
               accessibilityState={{ disabled: !canSend }}
+              accessibilityActions={
+                offersAlternate && queueAction
+                  ? [{
+                      name: "longpress",
+                      label: alternateQueues
+                        ? queueAction.queueLabel
+                        : queueAction.steerLabel,
+                    }]
+                  : undefined
+              }
+              onAccessibilityAction={(event) => {
+                if (event.nativeEvent.actionName === "longpress") showAlternate();
+              }}
             />
           )}
         </View>

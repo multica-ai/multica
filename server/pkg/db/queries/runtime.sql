@@ -43,18 +43,15 @@ FROM agent_runtime
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: LockAgentRuntime :one
--- Acquires a row-level exclusive lock on the runtime row. Used at the
--- top of the cascade-delete transaction so that:
---   1. PostgreSQL's FK validation on agent.runtime_id (FK ... ON DELETE
---      RESTRICT) needs FOR KEY SHARE on the parent runtime row, which
---      conflicts with FOR UPDATE — so any concurrent INSERT or UPDATE
---      that would point a new/moved agent at this runtime blocks until
---      our transaction finishes; and
+-- Upgrades the teardown's runtime lock after locking its existing agents and
+-- system chat sessions, so that:
+--   1. every write that names this runtime conflicts with it — agent binds
+--      lock the row first (LockAgentRuntimeForAccessChange) and task writes
+--      take FOR KEY SHARE on it (lock_task_owner_rows) — so none can land
+--      until our transaction finishes; and
 --   2. concurrent UPDATE/DELETE of the runtime row itself (e.g. another
 --      delete attempt) waits for us to commit.
--- Combined with ListUserAgentsByRuntimeForUpdate (which row-locks active and
--- archived user agents) this closes both plan drift and archived-agent restore
--- races under read-committed isolation.
+-- Re-read dependent rows after the upgrade, before checking the delete plan.
 SELECT * FROM agent_runtime
 WHERE id = $1
 FOR UPDATE;
@@ -76,22 +73,25 @@ SELECT id FROM agent WHERE runtime_id = $1 ORDER BY id FOR UPDATE NOWAIT;
 -- name: LockRuntimeRetirementSessions :exec
 -- Direct chat may hold a session before it locks its agent. Teardown deletes
 -- system-agent sessions and the runtime FK detaches other sessions.
+-- ANY(ARRAY(...)) for the reason given on LockRuntimeRetirementTasks.
 SELECT cs.id FROM chat_session cs
-WHERE cs.runtime_id = @runtime_id OR cs.agent_id IN (
+WHERE cs.runtime_id = @runtime_id OR cs.agent_id = ANY(ARRAY(
     SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
-)
+))
 ORDER BY cs.id FOR UPDATE NOWAIT;
 
 -- name: LockRuntimeRetirementTasks :one
 -- Teardown detaches the target's history and deletes its system agents.
 -- An unfinished run pinned elsewhere could cascade through its system agent
 -- without appearing in GC's runtime-or-user-agent drain count.
+-- The agents are an array on purpose: an IN (subquery) under OR cannot become
+-- an index condition, so it read all of agent_task_queue (MUL-12029).
 WITH locked_tasks AS (
     SELECT (t.runtime_id IS DISTINCT FROM @runtime_id AND t.completed_at IS NULL) AS pending_elsewhere
     FROM agent_task_queue t
-    WHERE t.runtime_id = @runtime_id OR t.agent_id IN (
+    WHERE t.runtime_id = @runtime_id OR t.agent_id = ANY(ARRAY(
         SELECT a.id FROM agent a WHERE a.runtime_id = @runtime_id AND a.kind = 'system'
-    )
+    ))
     ORDER BY t.id FOR UPDATE NOWAIT
 )
 SELECT count(*) FILTER (WHERE pending_elsewhere)
@@ -113,7 +113,7 @@ WHERE t.agent_id IN (
 -- visibility from. FOR NO KEY UPDATE still blocks every UPDATE and DELETE of
 -- the row, so a re-registration or visibility flip waits for the gate to
 -- commit. Unlike FOR UPDATE it does not block FOR KEY SHARE, which every task
--- insert takes on its runtime (lock_task_owner_rows and the foreign key) while
+-- insert takes on its runtime (lock_task_owner_rows) while
 -- already holding the agent row. The gate takes the agent row after this one,
 -- so FOR UPDATE here deadlocked a chat send racing a delivery (MUL-9501).
 SELECT * FROM agent_runtime
@@ -487,7 +487,7 @@ FOR UPDATE OF task;
 
 -- name: LockAgentRuntimeForAccessChange :one
 -- Binding and visibility writers share this lock and recheck access under it.
--- NO KEY UPDATE deliberately permits legacy FK KEY SHARE locks: a chat enqueue
+-- NO KEY UPDATE deliberately permits the KEY SHARE lock_task_owner_rows takes: a chat enqueue
 -- holding session/agent locks must not wait here while revocation locks them.
 SELECT * FROM agent_runtime WHERE id = $1 FOR NO KEY UPDATE;
 
@@ -542,9 +542,10 @@ WHERE (runtime_id = ANY(@runtime_ids::uuid[]) OR agent_id = ANY(@agent_ids::uuid
   AND completed_at IS NULL;
 
 -- name: UnbindTasksFromRuntime :execrows
--- Detaches this runtime's task history so deleting the runtime row cannot
--- cascade it away (agent_task_queue.runtime_id is ON DELETE CASCADE, and
--- task_message / task_usage / task_token cascade from the task in turn).
+-- Detaches this runtime's task history so the runtime row can be deleted
+-- while the history stays: the delete refuses while a task names the runtime
+-- (PrepareAgentRuntimeDelete). Before MUL-11577 the runtime_id foreign key
+-- would have cascaded the tasks, and their transcripts, away.
 -- Restricted to terminal rows: an active task must keep its runtime, per
 -- agent_task_queue_active_requires_runtime. The caller runs
 -- CancelAgentTasksByRuntimeOrAgent +
@@ -611,7 +612,8 @@ UPDATE chat_session SET runtime_id = NULL WHERE runtime_id = $1;
 -- System agents are invisible execution infrastructure (for example the Agent
 -- Builder carriers). Runtime teardown deletes them with everything keyed by
 -- them (deleteSystemAgents), so it locks them first, in id order, after their
--- chat sessions (LockChatSessionsBySystemRuntimeAgents).
+-- chat sessions (LockRuntimeTeardownChatSessions, or
+-- LockRuntimeRetirementSessions for retirement and GC).
 SELECT id FROM agent
 WHERE runtime_id = $1 AND kind = 'system'
 ORDER BY id
@@ -688,14 +690,13 @@ FOR UPDATE;
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- Re-points every queued/running/completed task referencing old_runtime_id.
 -- Required before deleting the old runtime row: service.DeleteAgentRuntime
--- refuses while a task names it, and the legacy ON DELETE CASCADE FK on
--- agent_task_queue would otherwise drop historical tasks.
+-- refuses while a task names it.
 --
 -- Returns the fence verdict separately from the row count on purpose. "0 rows"
 -- is ambiguous — it means either "the old runtime had no tasks" or "the fence
 -- refused" — and a caller that cannot tell them apart would go on to delete the
--- old runtime, letting that same ON DELETE CASCADE drop the very history this
--- statement exists to preserve. FenceOk = false must abort the merge.
+-- old runtime while tasks still name it, the history this statement exists to
+-- preserve. FenceOk = false must abort the merge.
 WITH fence AS MATERIALIZED (
     -- Once per statement rather than once per row: the predicate is VOLATILE, so
     -- calling it from the WHERE clause of a bulk UPDATE would re-run it for every
@@ -781,7 +782,7 @@ SELECT EXISTS (
 
 -- name: CountTasksByRuntime :one
 -- Final fail-closed assertion after UnbindTasksFromRuntime. A non-zero result
--- aborts the transaction instead of relying on the legacy ON DELETE CASCADE.
+-- aborts the transaction rather than delete a runtime that tasks still name.
 SELECT count(*) FROM agent_task_queue WHERE runtime_id = $1;
 
 -- name: ListRuntimeOwnersByDaemon :many

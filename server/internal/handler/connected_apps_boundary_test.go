@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	sdk "github.com/multica-ai/multica/server/pkg/composio"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -360,7 +361,7 @@ func TestConnectedApps_DeletingTheSourceWithdrawsPendingRequests(t *testing.T) {
 		`, testWorkspaceID, f.agentID, testUserID).Scan(&sessionID); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, sessionID) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID) })
 		req, err := f.h.Queries.CreateAppActionRequest(ctx, db.CreateAppActionRequestParams{
 			WorkspaceID: parseUUID(testWorkspaceID), Kind: "action",
 			TaskID: parseUUID(f.taskID), AgentID: parseUUID(f.agentID), ChatSessionID: parseUUID(sessionID),

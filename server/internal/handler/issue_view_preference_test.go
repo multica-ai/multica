@@ -180,6 +180,17 @@ func TestSidebarProjectsPreferenceIsItsOwnDocument(t *testing.T) {
 		page.ScopeID == nil || *page.ScopeID != testUserID {
 		t.Fatalf("projects_page must round-trip keyed by the user, got %s (scope %v)", page.Prefs, page.ScopeID)
 	}
+	// And the Multica 1.0 sidebar preferences.
+	put("v1_sidebar", map[string]any{
+		"pinnedAgentKeys": []string{"agent:a1"},
+		"addedProjectIds": []string{"p2"},
+		"projectOrder":    []string{"p2", "p1"},
+		"issuesCollapsed": true,
+	})
+	if v1, v1Doc := get("v1_sidebar", testUserID); v1Doc["issuesCollapsed"] != true ||
+		v1.ScopeID == nil || *v1.ScopeID != testUserID {
+		t.Fatalf("v1_sidebar must round-trip keyed by the user, got %s (scope %v)", v1.Prefs, v1.ScopeID)
+	}
 
 	got, doc := get("sidebar_projects", testUserID)
 	if order, _ := doc["order"].([]any); len(order) != 2 || order[0] != "p2" {
@@ -198,5 +209,54 @@ func TestSidebarProjectsPreferenceIsItsOwnDocument(t *testing.T) {
 	}
 	if got, _ := get("projects_page", otherID); string(got.Prefs) != "{}" {
 		t.Fatalf("another member must not inherit my projects page settings, got %s", got.Prefs)
+	}
+	if got, _ := get("v1_sidebar", otherID); string(got.Prefs) != "{}" {
+		t.Fatalf("another member must not inherit my v1_sidebar settings, got %s", got.Prefs)
+	}
+}
+
+func TestIssueViewPreferenceMergesOnlyChangedKeys(t *testing.T) {
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(),
+			`DELETE FROM issue_view_preference WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	put := func(prefs map[string]any, changed []string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		testHandler.PutIssueViewPreference(w, newRequest("PUT", "/api/issue-view-preferences", map[string]any{
+			"scope_type":   "v1_sidebar",
+			"prefs":        prefs,
+			"changed_keys": changed,
+		}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("put: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var got IssueViewPreferenceResponse
+		json.NewDecoder(w.Body).Decode(&got)
+		var doc map[string]any
+		json.Unmarshal(got.Prefs, &doc)
+		return doc
+	}
+
+	// The first write has nothing to merge with, so all of it is stored.
+	doc := put(map[string]any{"showDocs": false, "issuesCollapsed": false, "projectOrder": []string{"p1"}}, []string{"showDocs"})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != false || doc["projectOrder"] == nil {
+		t.Fatalf("first write must store the whole document, got %v", doc)
+	}
+	// Another tab, still on the document from before that write.
+	doc = put(map[string]any{"showDocs": true, "issuesCollapsed": true, "projectOrder": []string{"p1"}}, []string{"issuesCollapsed"})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != true {
+		t.Fatalf("expected both tabs' changes, got %v", doc)
+	}
+	// A changed key that the new document leaves out is removed.
+	doc = put(map[string]any{"showDocs": true}, []string{"projectOrder"})
+	if _, ok := doc["projectOrder"]; ok || doc["showDocs"] != false {
+		t.Fatalf("expected only projectOrder to go, got %v", doc)
+	}
+	// No changed keys: nothing moves.
+	doc = put(map[string]any{"showDocs": true}, []string{})
+	if doc["showDocs"] != false || doc["issuesCollapsed"] != true {
+		t.Fatalf("expected an unchanged document, got %v", doc)
 	}
 }

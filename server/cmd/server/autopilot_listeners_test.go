@@ -98,7 +98,7 @@ func TestAutopilotRunOnlyTaskTerminalEventsUpdateRun(t *testing.T) {
 				t.Fatalf("CreateAutopilot: %v", err)
 			}
 			t.Cleanup(func() {
-				if _, err := testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID); err != nil {
+				if _, err := testPool.Exec(context.Background(), dbfx.DeleteAutopilotByID, ap.ID); err != nil {
 					t.Logf("cleanup autopilot: %v", err)
 				}
 			})
@@ -194,7 +194,7 @@ func dispatchCreateIssueAutopilot(t *testing.T, title string) linkedIssueAutopil
 		t.Fatalf("CreateAutopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAutopilotByID, ap.ID)
 	})
 
 	run, err := autopilotSvc.DispatchAutopilot(ctx, ap, seedAutopilotScheduleTrigger(t, queries, ap), "schedule", nil)
@@ -205,9 +205,9 @@ func dispatchCreateIssueAutopilot(t *testing.T, title string) linkedIssueAutopil
 		t.Fatal("create_issue dispatch did not link an issue")
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, run.IssueID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, run.IssueID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteIssueByID, run.IssueID)
 	})
 
 	tasks, err := queries.ListTasksByIssue(ctx, run.IssueID)
@@ -456,7 +456,7 @@ func TestAutopilotCreateIssueUnrelatedMentionDoesNotSettleRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.Cleanup(t, "DELETE FROM agent_task_queue WHERE id = $1", other.ID)
+	fixture.Cleanup(t, dbfx.DeleteTaskByID, other.ID)
 	runTaskWithBudget(t, f.queries, other.ID, 1)
 	if _, err := f.taskSvc.CompleteTask(ctx, other.ID, []byte(`{"output":"Answer to the quick question"}`), "", "", "", false, "", ""); err != nil {
 		t.Fatal(err)
@@ -550,16 +550,16 @@ func TestAutopilotCreateIssueMentionEnqueuedBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.Cleanup(t, "DELETE FROM autopilot WHERE id = $1", ap.ID)
+	fixture.Cleanup(t, dbfx.DeleteAutopilotByID, ap.ID)
 	var mention db.AgentTaskQueue
 	// The issue is already committed and externally readable at issue:created.
 	// Pause dispatch here to exercise a mention arriving before its later enqueue.
 	bus.Subscribe(protocol.EventIssueCreated, func(e events.Event) {
 		var issueID pgtype.UUID
 		fixture.QueryRow(t, "SELECT id FROM issue WHERE origin_id = $1", ap.ID).Scan(&issueID)
-		fixture.Cleanup(t, "DELETE FROM issue WHERE id = $1", issueID)
+		fixture.Cleanup(t, dbfx.DeleteIssueByID, issueID)
 		fixture.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issueID)
-		fixture.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID)
+		fixture.Cleanup(t, dbfx.DeleteTasksWhere("issue_id = $1"), issueID)
 		issue, err := queries.GetIssue(ctx, issueID)
 		if err != nil {
 			t.Fatal(err)
@@ -617,7 +617,7 @@ func TestAutopilotCreateIssueDeliveryBetweenEnqueueAndLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.Cleanup(t, "DELETE FROM autopilot WHERE id = $1", ap.ID)
+	fixture.Cleanup(t, dbfx.DeleteAutopilotByID, ap.ID)
 	var f linkedIssueAutopilotFixture
 	// The task is committed and announced before EnqueueTaskForIssue returns.
 	// A status request may be handled here before linkDispatchTask runs.
@@ -634,9 +634,9 @@ func TestAutopilotCreateIssueDeliveryBetweenEnqueueAndLink(t *testing.T) {
 		if run.TaskID.Valid {
 			t.Fatal("did not exercise the pre-link window")
 		}
-		fixture.Cleanup(t, "DELETE FROM issue WHERE id = $1", task.IssueID)
+		fixture.Cleanup(t, dbfx.DeleteIssueByID, task.IssueID)
 		fixture.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", task.IssueID)
-		fixture.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", task.IssueID)
+		fixture.Cleanup(t, dbfx.DeleteTasksWhere("issue_id = $1"), task.IssueID)
 		f = linkedIssueAutopilotFixture{taskSvc: taskSvc, autopilotSvc: apSvc, queries: queries, run: &run, taskID: taskID}
 		runTaskWithBudget(t, queries, taskID, 1)
 		setLinkedIssueStatus(t, f, "in_review")
@@ -670,7 +670,7 @@ func TestAutopilotCreateIssueWebhookRecoveryLinksDispatch(t *testing.T) {
 			// creation, either before enqueue or just before recording the link.
 			fixture.Exec(t, "UPDATE autopilot_run SET task_id = NULL, source = 'webhook', webhook_delivery_id = id WHERE id = $1", f.run.ID)
 			if !taskWasEnqueued {
-				fixture.Exec(t, "DELETE FROM agent_task_queue WHERE id = $1", f.taskID)
+				fixture.Exec(t, dbfx.DeleteTaskByID, f.taskID)
 			}
 			ap, err := f.queries.GetAutopilot(ctx, f.run.AutopilotID)
 			if err != nil {
@@ -717,7 +717,7 @@ func TestAutopilotCreateIssueDeliveryWithoutDispatchTask(t *testing.T) {
 	f := dispatchCreateIssueAutopilot(t, "Create-issue delivery without dispatch task")
 	fixture := dbfx.New(testPool, testWorkspaceID, testUserID)
 	fixture.Exec(t, "UPDATE autopilot_run SET task_id = NULL WHERE id = $1", f.run.ID)
-	fixture.Exec(t, "DELETE FROM agent_task_queue WHERE id = $1", f.taskID)
+	fixture.Exec(t, dbfx.DeleteTaskByID, f.taskID)
 
 	setLinkedIssueStatus(t, f, "in_review")
 	requireRunStatus(t, f, "issue_created")
@@ -752,7 +752,7 @@ func TestAutopilotDispatchSkipsWhenRuntimeOffline(t *testing.T) {
 		t.Fatalf("create offline runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteRuntimeByID, runtimeID)
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -766,7 +766,7 @@ func TestAutopilotDispatchSkipsWhenRuntimeOffline(t *testing.T) {
 		t.Fatalf("create offline agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAgentByID, agentID)
 	})
 
 	ap, err := queries.CreateAutopilot(ctx, db.CreateAutopilotParams{
@@ -785,7 +785,7 @@ func TestAutopilotDispatchSkipsWhenRuntimeOffline(t *testing.T) {
 		t.Fatalf("CreateAutopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAutopilotByID, ap.ID)
 	})
 
 	run, err := autopilotSvc.DispatchAutopilot(ctx, ap, seedAutopilotScheduleTrigger(t, queries, ap), "schedule", nil)
@@ -841,7 +841,7 @@ func TestAutopilotCreateIssueDispatchCreatesIssueWhenRuntimeOffline(t *testing.T
 		t.Fatalf("create offline runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteRuntimeByID, runtimeID)
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -855,7 +855,7 @@ func TestAutopilotCreateIssueDispatchCreatesIssueWhenRuntimeOffline(t *testing.T
 		t.Fatalf("create offline agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAgentByID, agentID)
 	})
 
 	ap, err := queries.CreateAutopilot(ctx, db.CreateAutopilotParams{
@@ -874,7 +874,7 @@ func TestAutopilotCreateIssueDispatchCreatesIssueWhenRuntimeOffline(t *testing.T
 		t.Fatalf("CreateAutopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAutopilotByID, ap.ID)
 	})
 
 	run, err := autopilotSvc.DispatchAutopilot(ctx, ap, seedAutopilotScheduleTrigger(t, queries, ap), "schedule", nil)
@@ -894,9 +894,9 @@ func TestAutopilotCreateIssueDispatchCreatesIssueWhenRuntimeOffline(t *testing.T
 		t.Fatalf("expected no failure reason, got %q", run.FailureReason.String)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, run.IssueID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, run.IssueID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteIssueByID, run.IssueID)
 	})
 
 	tasks, err := queries.ListTasksByIssue(ctx, run.IssueID)
@@ -953,7 +953,7 @@ func TestManualTriggerDoesNotErrorOnPostAdmissionSkip(t *testing.T) {
 		t.Fatalf("create runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteRuntimeByID, runtimeID)
 	})
 
 	if err := testPool.QueryRow(ctx, `
@@ -967,7 +967,7 @@ func TestManualTriggerDoesNotErrorOnPostAdmissionSkip(t *testing.T) {
 		t.Fatalf("create agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAgentByID, agentID)
 	})
 
 	ap, err := queries.CreateAutopilot(ctx, db.CreateAutopilotParams{
@@ -986,7 +986,7 @@ func TestManualTriggerDoesNotErrorOnPostAdmissionSkip(t *testing.T) {
 		t.Fatalf("CreateAutopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(context.Background(), dbfx.DeleteAutopilotByID, ap.ID)
 	})
 
 	run, err := autopilotSvc.DispatchAutopilot(ctx, ap, seedAutopilotScheduleTrigger(t, queries, ap), "manual", nil)

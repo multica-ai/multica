@@ -5,45 +5,45 @@ import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
   en: {
-    title: "Organize issues and context inside a project",
-    chapters: ["Project overview", "Tracked issues", "Shared resources"],
-    caption: "A project tracks progress across its issues and shares its description, repositories, and workflow with every run inside it.",
+    title: "Give a Lead Agent a goal inside a project",
+    chapters: ["Confirm the plan", "Issues, shared", "Overview, shared"],
+    caption: "You talk to your Lead Agent in private on the left. The issues it creates and the project's Overview, on the right, are shared with the team.",
   },
   zh: {
-    title: "在项目中组织任务与共享上下文",
-    chapters: ["项目概览与进度", "项目内任务", "共享资源与说明"],
-    caption: "项目自动汇总名下任务进度，并把项目说明、代码仓库与工作流提供给其中的每一次智能体运行。",
+    title: "在项目里把目标交给 Lead Agent",
+    chapters: ["确认方案", "共享的任务", "共享的概览"],
+    caption: "左侧是你和 Lead Agent 的私密对话；右侧由它创建的任务和项目概览，团队都能看到。",
   },
   "zh-Hant": {
-    title: "在專案中組織任務與共享上下文",
-    chapters: ["專案概覽與進度", "專案內任務", "共享資源與說明"],
-    caption: "專案自動彙整名下任務進度，並把專案說明、倉庫與工作流提供給其中的每一次執行。",
+    title: "在專案裡把目標交給 Lead Agent",
+    chapters: ["確認方案", "共享的任務", "共享的概覽"],
+    caption: "左側是你和 Lead Agent 的私密對話；右側由它建立的任務和專案概覽，團隊都能看到。",
   },
   ja: {
-    title: "プロジェクトでタスクと共有コンテキストを管理する",
-    chapters: ["プロジェクト概要", "紐づくタスク", "共有リソース"],
-    caption: "プロジェクト全体の進捗を追いながら、説明・リポジトリ・ワークフローを全実行へ共有できます。",
+    title: "プロジェクトで Lead Agent に目標を渡す",
+    chapters: ["計画を確認", "共有されるタスク", "共有される概要"],
+    caption: "左は Lead Agent との非公開の会話です。右側の、Lead Agent が作成したタスクとプロジェクトの概要はチームで共有されます。",
   },
   ko: {
-    title: "프로젝트에서 태스크와 공유 맥락 관리하기",
-    chapters: ["프로젝트 개요", "포함된 태스크", "공유 리소스"],
-    caption: "프로젝트가 진행률을 집계하고 설명·저장소·워크플로를 하위 모든 실행에 자동으로 공유합니다.",
+    title: "프로젝트에서 Lead Agent에게 목표 맡기기",
+    chapters: ["계획 확인", "공유되는 태스크", "공유되는 개요"],
+    caption: "왼쪽은 Lead Agent와 나누는 비공개 대화입니다. 오른쪽에 Lead Agent가 만든 태스크와 프로젝트 개요는 팀과 공유됩니다.",
   },
   fr: {
-    title: "Organiser tâches et contexte dans un projet",
-    chapters: ["Vue d'ensemble", "Tâches suivies", "Ressources partagées"],
-    caption: "Un projet suit l'avancement global et partage description, dépôts et workflow avec chaque exécution.",
+    title: "Donner un objectif à un Lead Agent dans un projet",
+    chapters: ["Valider le plan", "Tâches partagées", "Aperçu partagé"],
+    caption: "À gauche, vous échangez en privé avec votre Lead Agent. À droite, les tâches qu'il crée et l'aperçu du projet sont partagés avec l'équipe.",
   },
   "pt-BR": {
-    title: "Organize tarefas e contexto dentro de um projeto",
-    chapters: ["Visão geral do projeto", "Tarefas acompanhadas", "Recursos compartilhados"],
-    caption: "Um projeto acompanha o progresso das suas tarefas e compartilha sua descrição, repositórios e fluxo de trabalho com todas as execuções dentro dele.",
+    title: "Dê um objetivo a um Lead Agent em um projeto",
+    chapters: ["Confirme o plano", "Tarefas compartilhadas", "Visão geral compartilhada"],
+    caption: "À esquerda, você conversa em particular com seu Lead Agent. À direita, as tarefas que ele cria e a visão geral do projeto são compartilhadas com a equipe.",
   },
 };
 
 export function ProjectDemo() {
   const t = useDemoCopy(copy);
-  const meta = CLIP_MANIFEST.project ?? { duration: 5.5, chapters: [] };
+  const meta = CLIP_MANIFEST.project ?? { duration: 8.5, chapters: [] };
   const chapters = t.chapters.map((label, i) => ({
     label,
     at: meta.chapters[i]?.at ?? (i * meta.duration) / t.chapters.length,

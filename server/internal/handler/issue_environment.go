@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
@@ -156,7 +157,7 @@ func validateIssueEnvironmentReport(env *IssueEnvironmentReport, now time.Time) 
 	if utf8.RuneCountInString(env.Detail) > 500 {
 		env.Detail = string([]rune(env.Detail)[:500])
 	}
-	env.Excerpt = redact.Text(strings.TrimSpace(env.Excerpt))
+	env.Excerpt = redact.Text(strings.TrimSpace(util.SanitizeTextForPostgres(env.Excerpt)))
 	if utf8.RuneCountInString(env.Excerpt) > maxIssueEnvironmentExcerpt {
 		env.Excerpt = string([]rune(env.Excerpt)[:maxIssueEnvironmentExcerpt])
 	}

@@ -63,8 +63,14 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 	issueID := dbfx.Issue(t, "comment triggered reassign", testutil.Cols{
 		"assignee_type": "agent", "assignee_id": sourceAgentID,
 	})
-	rootComment := dbfx.Comment(t, issueID, "first comment")
-	replyComment := dbfx.Comment(t, issueID, "follow up", testutil.Cols{"parent_id": rootComment})
+	mention := agentMention("Source", sourceAgentID)
+	rootComment := dbfx.Comment(t, issueID, mention+" first comment")
+	replyComment := dbfx.Comment(t, issueID, mention+" follow up", testutil.Cols{"parent_id": rootComment})
+	obligations := []db.CommentDeliveryObligation{
+		commentDeliveryRecordForTest(t, parseUUID(replyComment), parseUUID(sourceAgentID)),
+		commentDeliveryRecordForTest(t, parseUUID(rootComment), parseUUID(sourceAgentID)),
+	}
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 	sourceTaskID := dbfx.Task(t, sourceAgentID, testutil.Cols{
 		"runtime_id":            testRuntimeID,
 		"issue_id":              issueID,
@@ -76,9 +82,6 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 	var resp ReassignTaskResponse
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID)
-	})
 
 	if resp.Coalesced {
 		t.Fatalf("expected fresh replacement task, got coalesced=true")
@@ -106,6 +109,25 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 	}
 	if uuidToString(issueRow.AssigneeID) != sourceAgentID {
 		t.Fatalf("issue assignee changed to %s, want %s", uuidToString(issueRow.AssigneeID), sourceAgentID)
+	}
+
+	// The cancellation wakes retries for both the trigger and the merged input.
+	for _, obligation := range obligations {
+		if err := testHandler.drainCommentDeliveryObligation(t.Context(), obligation); err != nil {
+			t.Fatal(err)
+		}
+		id := uuidToString(obligation.CommentID)
+		if commentCoveredByAnyActiveTask(t, issueID, sourceAgentID, id) {
+			t.Errorf("retry requeued switched comment %s for the source agent", id)
+		}
+		if !commentCoveredByAnyActiveTask(t, issueID, targetAgentID, id) {
+			t.Errorf("replacement lost switched comment %s", id)
+		}
+	}
+	var pending int
+	dbfx.QueryRow(t, `SELECT count(*) FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, sourceAgentID).Scan(&pending)
+	if pending != 0 {
+		t.Fatalf("source agent still has %d pending comment deliveries after switch", pending)
 	}
 }
 
@@ -142,7 +164,7 @@ func TestReassignTaskByUser_DirectAssignUpdatesAssigneeAndStripsSquad(t *testing
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, resp.Task.ID)
 	})
 
 	if !resp.AssigneeUpdated {

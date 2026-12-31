@@ -20,6 +20,10 @@
  *    synchronous resize handling (`skipAnimationFrameInResizeObserver`) in the
  *    same frame, and applies whatever residual remains to `scrollTop` — before
  *    the frame paints, whether Virtuoso compensated, skipped or overshot.
+ *
+ * Rows mount from an IntersectionObserver, which runs after a frame's
+ * ResizeObservers, so step 2 happens in the next frame, after that frame's
+ * scrolling. The recorded position moves along with it.
  */
 
 interface PendingRow { row: HTMLElement; previousHeight: number }
@@ -65,7 +69,14 @@ function settle(container: HTMLElement, pending: PendingRow[]) {
     ? candidates.find((el) => !el.contains(lastAbove!) && !!(lastAbove!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
     : candidates.find((el) => el.getBoundingClientRect().top >= viewportTop);
   if (!anchor) return;
-  const expectedTop = anchor.getBoundingClientRect().top - shiftAbove;
+  let expectedTop = anchor.getBoundingClientRect().top - shiftAbove;
+  const { scrollTop } = container;
+  // Only on `scroll`, which a frame dispatches once, before its own corrections.
+  // Reading later (e.g. in rAF) would take holdTimelinePosition's correction for
+  // a scroll and apply the same shift twice.
+  container.addEventListener("scroll", () => {
+    expectedTop -= container.scrollTop - scrollTop;
+  }, { once: true, passive: true });
 
   const observer = new ResizeObserver(() => {
     observer.disconnect();

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { useTranslation } from "react-i18next";
+import { useContext, useEffect } from "react";
+import { I18nContext } from "react-i18next";
 import { useAuthStore } from "../auth";
 import { useLocaleAdapter } from "./adapter-context";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "./types";
@@ -20,7 +20,9 @@ import { SUPPORTED_LOCALES, type SupportedLocale } from "./types";
 export function UserLocaleSync() {
   const userLanguage = useAuthStore((s) => s.user?.language ?? null);
   const adapter = useLocaleAdapter();
-  const { i18n } = useTranslation();
+  // Only reconcile when the account changes. Subscribing to local language
+  // changes would restore the old account value while its PATCH is in flight.
+  const { i18n } = useContext(I18nContext);
 
   useEffect(() => {
     if (!userLanguage) return;
@@ -30,7 +32,7 @@ export function UserLocaleSync() {
     if (userLanguage === i18n.language) return;
     adapter.persist(userLanguage as SupportedLocale);
     if (typeof window !== "undefined") window.location.reload();
-  }, [userLanguage, i18n.language, adapter]);
+  }, [userLanguage, i18n, adapter]);
 
   return null;
 }

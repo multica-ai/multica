@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test(`sub-issue priority survives status picker focus (${reducedMotion})`, async ({ page }) => {
@@ -12,10 +12,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
         parent_issue_id: parent.id,
         priority: "high",
       });
-      await page.addInitScript((token) => {
-        localStorage.setItem("multica_token", token!);
-        localStorage.setItem("multica:chat:isOpen", "false");
-      }, api.getToken());
+      await signIn(page, api.getToken());
       await page.goto(`/${workspace.slug}/issues/${parent.identifier}`, { waitUntil: "domcontentloaded" });
 
       const row = page.locator('[class~="group/row"]').filter({ hasText: child.title });

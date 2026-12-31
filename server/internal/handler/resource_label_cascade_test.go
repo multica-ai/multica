@@ -34,7 +34,7 @@ func insertLabelRow(t *testing.T, ctx context.Context, workspaceID, resourceType
 		t.Fatalf("insert issue_label: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_label WHERE id = $1`, labelID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteLabelByID, labelID)
 	})
 	return labelID
 }

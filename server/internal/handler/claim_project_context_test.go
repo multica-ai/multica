@@ -487,8 +487,8 @@ func TestBuildClaimedTaskResponse_SourceLoadFailure_PreservesTaskAndEmitsNoConte
 
 // The other half of the split: a source row that is GONE cannot be retried into
 // existence, so it settles terminally instead of spinning in the reclaim loop.
-// Legacy FKs keep this state from arising today (agent_task_queue.issue_id ON
-// DELETE CASCADE and friends), so the branch is exercised directly rather than
+// The delete paths keep this state from arising (DeleteIssue deletes the
+// issue's tasks, and so on), so the branch is exercised directly rather than
 // through a claim.
 func TestRejectClaimSourceLoad_MissingRow_CancelsTask(t *testing.T) {
 	if testHandler == nil {

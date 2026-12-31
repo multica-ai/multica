@@ -38,6 +38,23 @@ describe("CollapsibleSlot", () => {
     });
   });
 
+  it("stops clipping once it has opened, and clips again to close", async () => {
+    const slotWith = (visible: boolean) => (
+      <CollapsibleSlot slotKey="chat-status-banner" visible={visible}>
+        <span>Banner</span>
+      </CollapsibleSlot>
+    );
+    const { container, rerender } = render(slotWith(false));
+    const slot = () => container.querySelector<HTMLElement>('[data-slot="chat-status-banner"]')!;
+
+    rerender(slotWith(true));
+    expect(slot().style.overflow).toBe("hidden");
+    await waitFor(() => expect(slot().style.overflow).toBe("visible"));
+
+    rerender(slotWith(false));
+    await waitFor(() => expect(slot().style.overflow).toBe("hidden"));
+  });
+
   it("mounts and unmounts in the same commit under reduced motion", () => {
     useAppearanceStore.getState().set({ reduceMotion: true });
 
