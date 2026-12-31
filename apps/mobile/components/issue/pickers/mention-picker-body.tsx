@@ -20,7 +20,7 @@
  * empty state inline.
  */
 import { useEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, Platform, Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { useColorScheme } from "nativewind";
@@ -237,6 +237,11 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
+      // iOS 26 places the native search field over the bottom of the formSheet.
+      // Extra padding lets the last row scroll fully above that field.
+      contentContainerStyle={
+        Platform.OS === "ios" ? { paddingBottom: 72 } : undefined
+      }
       keyExtractor={(row, idx) => {
         if (row.kind === "section") return `section:${row.label}:${idx}`;
         if (row.kind === "all") return "all";

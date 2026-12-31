@@ -215,6 +215,9 @@ export default function WorkspaceLayout() {
             ...SHEET_OPTIONS,
             headerShown: true,
             title: t("navigation:routes.mention"),
+            // Mention lists add @all plus section headers, so the shared 0.6
+            // detent leaves the last agent row under the bottom search field.
+            sheetAllowedDetents: [0.75, 0.95],
           }}
         />
         <Stack.Screen
