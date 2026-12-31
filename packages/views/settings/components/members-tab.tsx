@@ -694,7 +694,10 @@ export function MembersTab() {
     mode: "demote" | "edit";
   } | null>(null);
   const [inviteLoading, setInviteLoading] = useState(false);
-  const [provisionOpen, setProvisionOpen] = useState(false);
+  const [provisionWorkspaceId, setProvisionWorkspaceId] = useState<string | null>(null);
+  if (provisionWorkspaceId !== null && provisionWorkspaceId !== wsId) {
+    setProvisionWorkspaceId(null);
+  }
   const bulkProvisioningEnabled = useFeatureEnabled(BULK_MEMBER_PROVISIONING_FLAG);
   const [inviteSeatPurchase, setInviteSeatPurchase] =
     useState<InviteSeatPurchase | null>(null);
@@ -1542,7 +1545,7 @@ export function MembersTab() {
         canManageWorkspace ? (
           <>
             {bulkProvisioningEnabled && isOwner && (
-              <Button variant="outline" onClick={() => setProvisionOpen(true)}>
+              <Button variant="outline" onClick={() => setProvisionWorkspaceId(wsId)}>
                 {t(($) => $.members.provision.open_button)}
               </Button>
             )}
@@ -2292,9 +2295,10 @@ export function MembersTab() {
         </AlertDialogContent>
       </AlertDialog>
       <BulkMemberProvisionDialog
+        key={wsId}
         workspaceId={wsId}
-        open={provisionOpen}
-        onOpenChange={setProvisionOpen}
+        open={provisionWorkspaceId === wsId}
+        onOpenChange={(open) => setProvisionWorkspaceId(open ? wsId : null)}
         onCompleted={() => {
           void qc.invalidateQueries({ queryKey: workspaceKeys.members(wsId) });
           void qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
