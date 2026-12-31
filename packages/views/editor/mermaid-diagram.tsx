@@ -105,11 +105,6 @@ function isDarkScheme(host: HTMLElement | null): boolean {
   return /\bdark\b/.test(declared) && !/\blight\b/.test(declared);
 }
 
-/**
- * Mermaid derives every color not listed here, and assumes a light page unless
- * `darkMode` and `background` say otherwise: ER rows, composite states, kanban
- * cards and XY charts then come out white under our light dark-mode text.
- */
 function getMermaidThemeVariables(host: HTMLElement | null) {
   if (!host) {
     return {
@@ -121,19 +116,54 @@ function getMermaidThemeVariables(host: HTMLElement | null) {
     };
   }
 
-  const surface = resolveCssColor(host, "--muted", "rgb(245, 245, 245)");
-  const text = resolveCssColor(host, "--foreground", "rgb(17, 24, 39)");
   return {
-    darkMode: isDarkScheme(host),
-    background: surface,
-    primaryColor: surface,
+    primaryColor: resolveCssColor(host, "--muted", "rgb(245, 245, 245)"),
     primaryBorderColor: resolveCssColor(host, "--primary", "rgb(59, 130, 246)"),
-    primaryTextColor: text,
-    // Mermaid's dark default is black, too faint on the gray it gives branches.
-    branchLabelColor: text,
+    primaryTextColor: resolveCssColor(host, "--foreground", "rgb(17, 24, 39)"),
     lineColor: resolveCssColor(host, "--muted-foreground", "rgb(107, 114, 128)"),
     fontFamily: "inherit",
   };
+}
+
+/** Whether the chart picks its own theme or colors, as Mermaid itself reads it. */
+async function hasOwnPalette(mermaid: MermaidAPI, chart: string): Promise<boolean> {
+  // Config only comes from frontmatter or a directive; skip parsing without one.
+  if (!/^\s*---|%%\{/.test(chart)) return false;
+  const { config } = await mermaid.parse(chart);
+  return (
+    (config.theme !== undefined && config.theme !== "base") ||
+    Object.keys(config.themeVariables ?? {}).some((name) => !name.startsWith("font"))
+  );
+}
+
+/**
+ * Mermaid derives most colors, and assumes a light page unless told otherwise:
+ * ER rows, composite states, kanban cards and XY charts then come out white
+ * under our light dark-mode text.
+ *
+ * This travels with the chart instead of going through `initialize()`, which is
+ * shared by every diagram on the page: a chart with its own palette would mix
+ * these into it and lose its contrast.
+ */
+async function withDarkPalette(
+  mermaid: MermaidAPI,
+  chart: string,
+  host: HTMLElement | null,
+): Promise<string> {
+  if (!host || !isDarkScheme(host) || (await hasOwnPalette(mermaid, chart))) return chart;
+  const text = resolveCssColor(host, "--foreground", "rgb(17, 24, 39)");
+  const init = {
+    theme: "base",
+    themeVariables: {
+      darkMode: true,
+      background: resolveCssColor(host, "--muted", "rgb(245, 245, 245)"),
+      // Mermaid's dark default is black, too faint on the gray it gives branches.
+      // Set one by one: directives drop the shared `branchLabelColor`.
+      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`gitBranchLabel${i}`, text])),
+    },
+  };
+  // Appended, because frontmatter has to stay first.
+  return `${chart}\n%%{init: ${JSON.stringify(init)}}%%`;
 }
 
 function getSandboxCssVariables(host: HTMLElement | null): string {
@@ -473,7 +503,10 @@ export function MermaidDiagram({
           // pass over valid charts.
           suppressErrorRendering: true,
         });
-        const { svg: renderedSvg } = await mermaid.render(diagramId, chart);
+        const { svg: renderedSvg } = await mermaid.render(
+          diagramId,
+          await withDarkPalette(mermaid, chart, containerRef.current),
+        );
         if (cancelled) return;
 
         const measured = getMermaidLayout(renderedSvg);

@@ -19,9 +19,16 @@ vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
 
 const mermaidRenderMock = vi.hoisted(() => vi.fn());
 const mermaidInitializeMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", () => ({
-  default: { initialize: mermaidInitializeMock, render: mermaidRenderMock },
-}));
+vi.mock("mermaid", async (importActual) => {
+  const { default: actual } = await importActual<typeof import("mermaid")>();
+  return {
+    default: {
+      initialize: mermaidInitializeMock,
+      render: mermaidRenderMock,
+      parse: actual.parse,
+    },
+  };
+});
 
 const MOCK_SVG = '<svg viewBox="0 0 1000 500"><g><text>mock diagram</text></g></svg>';
 
@@ -159,59 +166,89 @@ describe("MermaidDiagram theme colors", () => {
     return (high! + 0.05) / (low! + 0.05);
   }
 
-  // Runs what the component passes to Mermaid through Mermaid's own theme code:
-  // the unreadable colors were ones Mermaid derived, not ones we passed.
-  it.each(["dark", "light"] as const)(
-    "keeps text readable on the backgrounds Mermaid derives in %s mode",
-    async (scheme) => {
-      const palette = PALETTES[scheme];
-      const context = {
-        fillStyle: "",
-        fillRect: vi.fn(),
-        getImageData: () => ({
-          // jsdom leaves var() unresolved, so the token name reaches the canvas.
-          data: context.fillStyle === "var(--muted)" ? palette.muted : palette.foreground,
-        }),
-      };
-      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-        configurable: true,
-        value: () => context,
-      });
+  function renderInScheme(scheme: "dark" | "light", charts: string[]) {
+    const palette = PALETTES[scheme];
+    const context = {
+      fillStyle: "",
+      fillRect: vi.fn(),
+      getImageData: () => ({
+        // jsdom leaves var() unresolved, so the token name reaches the canvas.
+        data: context.fillStyle === "var(--muted)" ? palette.muted : palette.foreground,
+      }),
+    };
+    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+      configurable: true,
+      value: () => context,
+    });
+    render(
+      <>
+        {/* jsdom does not inherit color-scheme from the root. */}
+        <style>{`.mermaid-diagram { color-scheme: ${scheme}; }`}</style>
+        {charts.map((chart) => (
+          <MermaidDiagram key={chart} chart={chart} />
+        ))}
+      </>,
+    );
+    return waitFor(() => {
+      expect(document.querySelectorAll(".mermaid-diagram-frame")).toHaveLength(charts.length);
+    });
+  }
 
-      render(
-        <>
-          {/* jsdom does not inherit color-scheme from the root. */}
-          <style>{`.mermaid-diagram { color-scheme: ${scheme}; }`}</style>
-          <MermaidDiagram chart={CHART} />
-        </>,
-      );
-      await findFrame();
+  function toRgb(color: string): number[] {
+    if (color === "black") return [0, 0, 0];
+    const probe = document.createElement("span");
+    probe.style.color = color;
+    const channels = probe.style.color.match(/[\d.]+/g)!.map(Number);
+    expect(channels).toHaveLength(3);
+    return channels;
+  }
 
-      const { default: mermaid } = await vi.importActual<typeof import("mermaid")>("mermaid");
-      mermaid.initialize(mermaidInitializeMock.mock.lastCall![0]);
-      const theme = mermaid.mermaidAPI.getConfig().themeVariables;
+  // Runs what the component hands to Mermaid through Mermaid's own config merge
+  // and theme code: the unreadable colors were ones Mermaid derived.
+  it.each([
+    ["dark", "no config", CHART],
+    ["light", "no config", CHART],
+    ["dark", "a config without colors", `---\nconfig:\n  theme: base\n  fontSize: 18\n---\n${CHART}`],
+    ["dark", "a font directive", `%%{init: {"fontFamily": "serif"}}%%\n${CHART}`],
+  ] as const)("keeps text readable in %s mode with %s", async (scheme, _name, chart) => {
+    await renderInScheme(scheme, [chart]);
 
-      const toRgb = (color: string): number[] => {
-        if (color === "black") return [0, 0, 0];
-        const probe = document.createElement("span");
-        probe.style.color = color;
-        const channels = probe.style.color.match(/[\d.]+/g)!.map(Number);
-        expect(channels).toHaveLength(3);
-        return channels;
-      };
-      const pairs: Record<string, [text: string, background: string]> = {
-        "er odd row": [theme.nodeTextColor, theme.rowOdd],
-        "er even row": [theme.nodeTextColor, theme.rowEven],
-        "composite state": [theme.textColor, theme.compositeBackground],
-        "xy chart": [theme.xyChart.titleColor, theme.xyChart.backgroundColor],
-        "kanban card": [theme.textColor, theme.background],
-        "git branch label": [theme.gitBranchLabel0, theme.git0],
-      };
-      for (const [name, [text, background]] of Object.entries(pairs)) {
-        expect(contrast(toRgb(text), toRgb(background)), name).toBeGreaterThanOrEqual(4.5);
-      }
-    },
-  );
+    const { default: mermaid } = await vi.importActual<typeof import("mermaid")>("mermaid");
+    mermaid.initialize(mermaidInitializeMock.mock.lastCall![0]);
+    await mermaid.parse(mermaidRenderMock.mock.lastCall![1]);
+    const theme = mermaid.mermaidAPI.getConfig().themeVariables;
+
+    const pairs: Record<string, [text: string, background: string]> = {
+      "er odd row": [theme.nodeTextColor, theme.rowOdd],
+      "er even row": [theme.nodeTextColor, theme.rowEven],
+      "composite state": [theme.textColor, theme.compositeBackground],
+      "xy chart": [theme.xyChart.titleColor, theme.xyChart.backgroundColor],
+      "kanban card": [theme.textColor, theme.background],
+      "git branch label": [theme.gitBranchLabel0, theme.git0],
+    };
+    for (const [name, [text, background]] of Object.entries(pairs)) {
+      expect(contrast(toRgb(text), toRgb(background)), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("leaves charts with their own palette alone, next to ones without", async () => {
+    const own = [
+      `%%{init: {"theme": "default"}}%%\n${CHART}`,
+      `---\nconfig:\n  theme: neutral\n---\n${CHART}`,
+      `%%{init: {"themeVariables": {"textColor": "#000"}}}%%\n${CHART}`,
+    ];
+    await renderInScheme("dark", [own[0]!, CHART, own[1]!, own[2]!]);
+
+    const sources = mermaidRenderMock.mock.calls.map(([, source]) => source as string);
+    for (const chart of own) expect(sources).toContain(chart);
+    expect(sources.filter((source) => source.includes('"darkMode":true'))).toHaveLength(1);
+    // Mermaid's config is shared by the page and renders are queued, so one
+    // chart's settings must not go through it.
+    for (const [config] of mermaidInitializeMock.mock.calls) {
+      expect(config).toEqual(mermaidInitializeMock.mock.calls[0]![0]);
+      expect(config.themeVariables).not.toHaveProperty("darkMode");
+    }
+  });
 });
 
 describe("MermaidDiagram theme changes", () => {
