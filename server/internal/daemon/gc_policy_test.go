@@ -40,7 +40,7 @@ func TestCleanTaskArtifacts_ExpandedPatternsAndGitignoreProtection(t *testing.T)
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	repoDir := filepath.Join(taskDir, "workdir", "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)

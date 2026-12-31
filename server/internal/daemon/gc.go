@@ -1516,6 +1516,18 @@ func (d *Daemon) gcTaskDirOwner(taskDir string) (*execenv.EnvRootOwner, error) {
 	return &validated, nil
 }
 
+// stillOwnsTaskDir repeats the ownership proof right before something inside
+// taskDir is removed. Measuring and inspecting take long enough for the
+// directory to be replaced after an earlier proof, so every removal under a
+// task directory calls this last, and stops working on taskDir if it fails.
+func (d *Daemon) stillOwnsTaskDir(taskDir string) bool {
+	if _, err := d.gcTaskDirOwner(taskDir); err != nil {
+		d.warnUnownedTaskDir(taskDir, err)
+		return false
+	}
+	return true
+}
+
 // cleanTaskDir removes a proven daemon-owned task directory and returns the
 // reclaimed bytes for the removal log and cycle summary. A failed or
 // refused removal reports removed=false.
@@ -1632,6 +1644,9 @@ func (d *Daemon) cleanManagedTaskArtifacts(taskDir string) (removed int, bytes i
 			continue
 		}
 		size := dirSize(target)
+		if !d.stillOwnsTaskDir(taskDir) {
+			return
+		}
 		if rmErr := os.RemoveAll(target); rmErr != nil {
 			d.logger.Warn("gc: artifact remove failed", "path", target, "error", rmErr)
 			continue
@@ -1785,6 +1800,10 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 			return context.Cause(ctx)
 		}
 		if !dryRun {
+			if !d.stillOwnsTaskDir(taskDir) {
+				complete = false
+				return filepath.SkipAll
+			}
 			if rmErr := d.removeDirAsyncOrSync(path); rmErr != nil {
 				d.logger.Warn("gc: artifact remove failed", "path", path, "error", rmErr)
 				complete = false

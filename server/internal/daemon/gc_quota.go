@@ -555,9 +555,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !match(c.State) {
 				continue
 			}
-			// As in cleanTaskDirIf, prove ownership last.
-			if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
-				d.warnUnownedTaskDir(taskDir, ownerErr)
+			if !d.stillOwnsTaskDir(taskDir) {
 				break
 			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
