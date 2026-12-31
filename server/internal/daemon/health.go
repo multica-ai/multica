@@ -306,6 +306,8 @@ type drainResponse struct {
 	RunningTaskCount int64  `json:"running_task_count"`
 	ClaimsInFlight   int    `json:"claims_in_flight"`
 	StartedPaused    bool   `json:"started_paused,omitempty"`
+	// ClaimsPausedReason reports the independent disk guard, not the drain state.
+	ClaimsPausedReason string `json:"claims_paused_reason,omitempty"`
 }
 
 type drainRequest struct {
@@ -759,7 +761,15 @@ func (d *Daemon) drainSnapshot() drainResponse {
 			status = "drained"
 		}
 	}
-	return drainResponse{Generation: generation, Status: status, ActiveTaskCount: active, RunningTaskCount: d.runningTasks.Load(), ClaimsInFlight: claims, StartedPaused: startedPaused}
+	return drainResponse{
+		Generation:         generation,
+		Status:             status,
+		ActiveTaskCount:    active,
+		RunningTaskCount:   d.runningTasks.Load(),
+		ClaimsInFlight:     claims,
+		StartedPaused:      startedPaused,
+		ClaimsPausedReason: d.claimsPausedForDisk(),
+	}
 }
 
 // startPausedWarnInterval is how often a daemon that started paused reminds

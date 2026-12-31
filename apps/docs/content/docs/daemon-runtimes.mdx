@@ -131,6 +131,8 @@ Any process on the machine can reach the loopback port, including the runs thems
 
 To keep a daemon from claiming anything while you work on the machine, for example across several restarts, set `MULTICA_DAEMON_START_PAUSED=true`. The daemon then starts as if a drain had already completed: `GET /drain` reports `"status": "drained"` with `"started_paused": true`, it logs a warning every five minutes, and it claims runs only after `POST /resume`. While it waits, the runtime still shows as online and its runs queue.
 
+Low disk space can separately pause new claims. `GET /drain` and `POST /resume` include `claims_paused_reason` while the disk lockout is active, even if the maintenance status is `running`. Resuming maintenance mode does not bypass the disk guard, and freeing space does not end maintenance mode.
+
 ## Dispatch and online status
 
 Once registered, a runtime keeps a persistent connection. When a new run enters the queue, the server notifies the matching daemon; the daemon also polls periodically so a dropped connection does not lose the notification. When a runtime is online with spare capacity, runs usually start immediately.

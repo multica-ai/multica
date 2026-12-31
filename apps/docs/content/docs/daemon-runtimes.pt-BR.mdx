@@ -131,6 +131,8 @@ Qualquer processo da máquina consegue acessar a porta de loopback, inclusive as
 
 Para impedir que um daemon capture qualquer coisa enquanto você trabalha na máquina, por exemplo ao longo de várias reinicializações, defina `MULTICA_DAEMON_START_PAUSED=true`. O daemon então inicia como se um drain já tivesse terminado: `GET /drain` informa `"status": "drained"` com `"started_paused": true`, ele registra um aviso a cada cinco minutos e só captura execuções depois de `POST /resume`. Enquanto isso, o runtime continua aparecendo como online e suas execuções ficam na fila.
 
+A falta de espaço em disco também pode suspender a captação de novas execuções de forma independente. Enquanto a proteção do disco estiver ativa, `GET /drain` e `POST /resume` incluem `claims_paused_reason`, mesmo que o estado de manutenção seja `running`. Sair do modo de manutenção não ignora a proteção do disco, e liberar espaço não encerra o modo de manutenção.
+
 ## Despacho e status online
 
 Depois de registrado, um runtime mantém uma conexão persistente. Quando uma nova execução entra na fila, o servidor notifica o daemon correspondente; o daemon também faz polling periodicamente para que uma queda de conexão não perca a notificação. Quando um runtime está online com capacidade livre, as execuções geralmente começam imediatamente.

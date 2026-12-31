@@ -131,6 +131,8 @@ curl -X POST http://127.0.0.1:19514/resume
 
 如果维护期间机器要重启好几次，不想让 daemon 在中途就开始领取，可以设置 `MULTICA_DAEMON_START_PAUSED=true`。daemon 启动后就处于停单完成的状态：`GET /drain` 返回 `"status": "drained"` 和 `"started_paused": true`，每五分钟记一条警告日志，直到 `POST /resume` 才开始领取。这期间运行时仍显示在线，派给它的运行会排队。
 
+磁盘空间不足也会独立暂停领取。磁盘保护生效时，即使维护状态为 `running`，`GET /drain` 和 `POST /resume` 也会返回 `claims_paused_reason`。退出维护模式不会绕过磁盘保护，释放磁盘空间也不会退出维护模式。
+
 ## 派发与在线状态
 
 运行时注册后保持连接。新运行入队时，服务器通知对应的守护进程；守护进程也会定期轮询，防止连接中断时漏掉通知。所以运行时在线、又有空闲容量时，运行通常立即开始。
