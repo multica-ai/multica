@@ -149,6 +149,8 @@ multica agent get <agent-id>
 multica issue runs <issue-id>
 ```
 
+Use `multica runtime list --output json` to compare `last_seen_at` with `last_claim_at`. The latter records an authorized request for work with available capacity, even when the server returns no runs, and updates at most once every 30 seconds per runtime. A `null` value means no request has been recorded. An older timestamp alone does not indicate a fault. With WebSocket connected, idle polling can wait several minutes, and full execution slots or critically low disk space pause claims. On the runtime's machine, check `multica daemon status --output json` for `claims_paused_reason` and inspect `multica daemon logs`.
+
 If the runtime list is missing an expected tool, first confirm the tool runs and is signed in under the same system account and `PATH`, then run `multica daemon restart`.
 
 </Tab>

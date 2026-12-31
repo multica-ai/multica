@@ -149,6 +149,8 @@ multica agent get <agent-id>
 multica issue runs <issue-id>
 ```
 
+`multica runtime list --output json` で `last_seen_at` と `last_claim_at` を比較できます。後者は、実行枠に空きがある状態で送信され、認可された処理要求の時刻です。サーバーが実行を返さなくても記録され、各ランタイムで最大 30 秒に 1 回更新されます。`null` は要求がまだ記録されていないことを示します。時刻が古いだけでは障害とは判断できません。WebSocket 接続中はアイドル時のポーリング間隔が数分になることがあり、実行枠が埋まった場合やディスクの空き容量が深刻に不足した場合も要求が一時停止します。ランタイムのマシンで `multica daemon status --output json` の `claims_paused_reason` と `multica daemon logs` を確認してください。
+
 ランタイム一覧に期待するツールが表示されない場合は、まず同じシステムアカウントと `PATH` でツールが実行でき、ログイン済みであることを確認してから、`multica daemon restart` を実行してください。
 
 </Tab>

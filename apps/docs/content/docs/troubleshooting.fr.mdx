@@ -149,6 +149,8 @@ multica agent get <agent-id>
 multica issue runs <issue-id>
 ```
 
+Utilisez `multica runtime list --output json` pour comparer `last_seen_at` et `last_claim_at`. Ce dernier indique une demande de travail autorisée avec de la capacité disponible, même si le serveur ne renvoie aucune exécution. Il est mis à jour au plus une fois toutes les 30 secondes par runtime. `null` signifie qu'aucune demande n'a été enregistrée. Une date ancienne ne suffit pas à signaler une panne. Avec WebSocket connecté, les demandes au repos peuvent être espacées de plusieurs minutes. Des créneaux d'exécution occupés ou un manque critique d'espace disque suspendent aussi les demandes. Sur la machine du runtime, vérifiez `claims_paused_reason` dans `multica daemon status --output json` et consultez `multica daemon logs`.
+
 Si la liste des runtimes ne contient pas un outil attendu, vérifiez d'abord que l'outil s'exécute et est connecté sous le même compte système et avec le même `PATH`, puis exécutez `multica daemon restart`.
 
 </Tab>

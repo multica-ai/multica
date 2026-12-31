@@ -149,6 +149,8 @@ multica agent get <agent-id>
 multica issue runs <issue-id>
 ```
 
+用 `multica runtime list --output json` 比較 `last_seen_at` 和 `last_claim_at`。後者記錄執行時有可用容量時發出的、通過授權檢查的領取請求，即使伺服器沒有傳回執行也會記錄，每個執行時最多每 30 秒更新一次。`null` 表示尚未記錄到請求。時間較早本身不代表故障。WebSocket 已連線時，閒置輪詢可能間隔幾分鐘，執行槽位已滿或磁碟空間嚴重不足也會暫停領取。在執行時所在機器上，查看 `multica daemon status --output json` 中的 `claims_paused_reason`，並檢查 `multica daemon logs`。
+
 如果執行時列表缺少預期工具，先在同一個系統帳號和 `PATH` 中確認工具可以執行並且已經登入，再執行 `multica daemon restart`。
 
 </Tab>

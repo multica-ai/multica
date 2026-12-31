@@ -19,6 +19,7 @@ export const AgentRuntimeSchema = z.object({
   profile_id: z.string().nullable().catch(null),
   max_concurrent_tasks: z.number().int().nullable().catch(null),
   last_seen_at: z.string().nullable().catch(null),
+  last_claim_at: z.string().nullable().catch(null),
   created_at: z.string().catch(""),
   updated_at: z.string().catch(""),
 }).loose();
@@ -38,6 +39,7 @@ export const EMPTY_RUNTIME: AgentRuntime = {
   visibility: "private",
   shared_with: [],
   last_seen_at: null,
+  last_claim_at: null,
   created_at: "",
   updated_at: "",
 };

@@ -2537,6 +2537,30 @@ func (h *Handler) repairStaleCommentPlanIfNeeded(ctx context.Context, task *db.A
 	return true, nil
 }
 
+// A daemon can still heartbeat while it has no free slots or disk space.
+// Sample authorized requests for work independently of task delivery. Most
+// polls need no extra query, and concurrent requests share the SQL guard.
+const runtimeClaimInterval = 30 * time.Second
+
+func runtimeClaimDue(rt db.AgentRuntime, now time.Time) bool {
+	return !rt.LastClaimAt.Valid || now.Sub(rt.LastClaimAt.Time) >= runtimeClaimInterval
+}
+
+func (h *Handler) recordRuntimeClaims(ctx context.Context, ids []pgtype.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	// A busy pool should not consume the claim response budget for diagnostics.
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if err := h.Queries.TouchRuntimeClaims(ctx, db.TouchRuntimeClaimsParams{
+		Ids:             ids,
+		IntervalSeconds: int32(runtimeClaimInterval / time.Second),
+	}); err != nil && ctx.Err() == nil {
+		slog.Warn("failed to record runtime claim time", "error", err)
+	}
+}
+
 // claimBatchMaxTasksCap bounds how many tasks a single machine-level batch
 // claim may return, so one request can neither build an unbounded payload nor
 // hold the DB for an unbounded number of per-agent claim transactions. The
@@ -2682,6 +2706,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// collected separately rather than reusing its map.
 	runtimeByID := make(map[string]db.AgentRuntime, len(foundByID))
 	authorized := make([]pgtype.UUID, 0, len(foundByID))
+	var due []pgtype.UUID
 	for _, id := range ids {
 		rt, ok := foundByID[uuidToString(id)]
 		if !ok {
@@ -2703,11 +2728,15 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 		runtimeByID[uuidToString(rt.ID)] = rt
 		authorized = append(authorized, rt.ID)
+		if runtimeClaimDue(rt, start) {
+			due = append(due, rt.ID)
+		}
 	}
 	if len(authorized) == 0 {
 		respondEmpty()
 		return
 	}
+	h.recordRuntimeClaims(r.Context(), due)
 
 	// Restrict the force-recheck set (#7452) to runtimes this daemon is
 	// authorized for: an unknown or malformed id is skipped (matching this
@@ -5406,8 +5435,11 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeWorkspaceID := uuidToString(runtime.WorkspaceID)
 	authMs = time.Since(start).Milliseconds()
 
+	if runtimeClaimDue(runtime, start) {
+		h.recordRuntimeClaims(r.Context(), []pgtype.UUID{runtime.ID})
+	}
 	claimStart := time.Now()
-	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), parseUUID(runtimeID))
+	task, err := h.TaskService.ClaimTaskForRuntime(r.Context(), runtime.ID)
 	claimMs = time.Since(claimStart).Milliseconds()
 	if err != nil {
 		outcome = "error_claim"

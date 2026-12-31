@@ -53,6 +53,7 @@ type AgentRuntimeResponse struct {
 	// to this runtime (GitHub #9626); null means no runtime-wide cap.
 	MaxConcurrentTasks *int32  `json:"max_concurrent_tasks"`
 	LastSeenAt         *string `json:"last_seen_at"`
+	LastClaimAt        *string `json:"last_claim_at"`
 	CreatedAt          string  `json:"created_at"`
 	UpdatedAt          string  `json:"updated_at"`
 }
@@ -85,6 +86,7 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 		ProfileID:          uuidToPtr(rt.ProfileID),
 		MaxConcurrentTasks: int4ToPtr(rt.MaxConcurrentTasks),
 		LastSeenAt:         timestampToPtr(rt.LastSeenAt),
+		LastClaimAt:        timestampToPtr(rt.LastClaimAt),
 		CreatedAt:          timestampToString(rt.CreatedAt),
 		UpdatedAt:          timestampToString(rt.UpdatedAt),
 	}
