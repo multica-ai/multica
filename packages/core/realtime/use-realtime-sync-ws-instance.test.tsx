@@ -160,17 +160,18 @@ describe("useRealtimeSync — ws instance change", () => {
     rerender({ ws: ws2 });
 
     // Should have called invalidateQueries immediately for non-coalesced keys
-    // (issueKeys.all + inbox list/archived/snoozed + agentTaskSnapshot +
+    // (issueKeys.all without its projections + Table projections + sidebar
+    // issue lists + inbox list/archived/snoozed + agentTaskSnapshot +
     // workspaceWorkingAgents + chat sessions + the rest of chatKeys.all + 5
     // per-issue prefixes + 6 per-chat prefixes + 1 workspaceKeys.list() + 1
     // cross-workspace inbox unread summary + 1 issue unread marks + 1
-    // subscribed issue ids + 1 account invitation list = 22 calls). Workspace catalog, list, and aggregate queries go
+    // subscribed issue ids + 1 account invitation list = 24 calls). Workspace catalog, list, and aggregate queries go
     // through the coalesced refresh instead.
     //
     // Awaited rather than counted synchronously: the inbox unread summary
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
-    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(22));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(24));
   });
 
   it("shows a sub-issue created while another workspace was active when its parent is opened again", async () => {
@@ -2322,6 +2323,100 @@ describe("useRealtimeSync — hidden reconnect deferral", () => {
     } finally {
       [...deferred, ...badge].forEach(({ unsubscribe }) => unsubscribe());
     }
+  });
+
+  describe("boards, issue lists, and sidebar counts", () => {
+    const spec: IssueTableQuerySpec = {
+      scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" },
+    };
+    const listKeys: QueryKey[] = [
+      issueKeys.tableRows("ws-1", spec, { kind: "none" }, null, false, null),
+      issueKeys.tableGroups("ws-1", spec, { kind: "status" }),
+      issueKeys.tableFacets("ws-1", { query: spec, facets: [{ kind: "status" }] }),
+      issueKeys.sidebar("ws-1", "view:v1", { table: spec }, 5),
+    ];
+    const otherIssueKeys: QueryKey[] = [issueKeys.detail("ws-1", "i-1"), issueKeys.children("ws-1", "i-1")];
+    const unsubscribes: (() => void)[] = [];
+    const observe = (queryKey: QueryKey) => {
+      const fn = vi.fn(async () => []);
+      qc.setQueryData(queryKey, []);
+      unsubscribes.push(new QueryObserver(qc, { queryKey, queryFn: fn }).subscribe(() => {}));
+      return fn;
+    };
+    const calls = (fns: ReturnType<typeof observe>[]) => fns.map((fn) => fn.mock.calls.length);
+    const mount = () => {
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+      return {
+        reconnect: vi.mocked(ws.onReconnect).mock.calls[0]![0],
+        revoke: vi.mocked(ws.on).mock.calls.find(([name]) => name === "project:access_revoked")![1],
+      };
+    };
+
+    afterEach(() => unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe()));
+
+    it("waits for a hidden page to be shown, then refetches each once however often it reconnected", async () => {
+      const { reconnect } = mount();
+      const lists = listKeys.map(observe);
+      const others = otherIssueKeys.map(observe);
+
+      act(() => focusManager.setFocused(false));
+      for (let i = 1; i <= 3; i += 1) {
+        act(() => { reconnect(); });
+        await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+        expect(calls(lists)).toEqual([0, 0, 0, 0]);
+        // Issue details and sub-issues are not deferred.
+        expect(calls(others)).toEqual([i, i]);
+      }
+
+      act(() => focusManager.setFocused(true));
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      expect(calls(lists)).toEqual([1, 1, 1, 1]);
+      expect(calls(others)).toEqual([3, 3]);
+    });
+
+    it("refetches at once, and only once, on a page that is shown", async () => {
+      const { reconnect } = mount();
+      const fns = [...listKeys, ...otherIssueKeys].map(observe);
+
+      act(() => { reconnect(); });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls(fns)).toEqual([1, 1, 1, 1, 1, 1]);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      expect(calls(fns)).toEqual([1, 1, 1, 1, 1, 1]);
+    });
+
+    it("refetches at once on a hidden page when the member loses access to a project", async () => {
+      const { reconnect, revoke } = mount();
+      const lists = listKeys.map(observe);
+
+      act(() => focusManager.setFocused(false));
+      act(() => { reconnect(); });
+      act(() => revoke({ project_id: "p1" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls(lists)).toEqual([1, 1, 1, 1]);
+
+      // That refetch also answers the reconnect before it.
+      act(() => focusManager.setFocused(true));
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      expect(calls(lists)).toEqual([1, 1, 1, 1]);
+    });
+
+    it("does not cancel a first load that a hidden reconnect lands on", async () => {
+      const { reconnect } = mount();
+      let answer!: (rows: string[]) => void;
+      const fn = vi.fn(() => new Promise<string[]>((resolve) => { answer = resolve; }));
+      const result = qc.fetchQuery({ queryKey: listKeys[0]!, queryFn: fn });
+
+      act(() => focusManager.setFocused(false));
+      act(() => { reconnect(); });
+      act(() => focusManager.setFocused(true));
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 2);
+      answer(["row"]);
+
+      await expect(result).resolves.toEqual(["row"]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("lets a caller awaiting a first load across a reconnect get its answer", async () => {

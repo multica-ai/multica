@@ -23,6 +23,7 @@ import { clearWorkspaceStorage } from "../platform/storage-cleanup";
 import { defaultStorage } from "../platform/storage";
 import { getCurrentWsId, getCurrentSlug } from "../platform/workspace-storage";
 import { issueKeys } from "../issues/queries";
+import { isIssueProjectionQuery } from "../issues/projection-refresh";
 import { findCachedIssue } from "../issues/undo";
 import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
@@ -839,11 +840,20 @@ function refreshNowOrOnceShown(qc: QueryClient, wsId: string | null, filters: re
  * Invalidates workspace and account caches. Used after reconnect and when a
  * new WSClient instance is detected (workspace switch) to recover events
  * missed while disconnected.
+ *
+ * A hidden page refetches its boards, issue lists, and sidebar counts once it
+ * is shown again, unless `refetchHiddenIssueLists` asks for them at once.
  */
-function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
+function invalidateWorkspaceScopedQueries(qc: QueryClient, { refetchHiddenIssueLists = false } = {}): void {
   const wsId = getCurrentWsId();
   if (wsId) {
-    qc.invalidateQueries({ queryKey: issueKeys.all(wsId) });
+    qc.invalidateQueries({
+      queryKey: issueKeys.all(wsId),
+      predicate: (query) => !isIssueProjectionQuery(query.queryKey, wsId),
+    });
+    const issueLists: QueryFilters[] = [{ queryKey: issueKeys.tableAll(wsId) }, { queryKey: issueKeys.sidebarAll(wsId) }];
+    if (refetchHiddenIssueLists) issueLists.forEach((filter) => qc.invalidateQueries(filter));
+    else refreshNowOrOnceShown(qc, wsId, issueLists);
     void refreshIssueUnread(qc, wsId);
     qc.invalidateQueries({ queryKey: subscribedIssueKeys.all(wsId) });
     // Through the inbox's own entry point, not a plain invalidate: a reconnect
@@ -1733,7 +1743,8 @@ export function useRealtimeSync(
       const wsId = getCurrentWsId();
       const projectId = (payload as { project_id?: unknown } | null)?.project_id;
       if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
-      invalidateWorkspaceScopedQueries(qc);
+      // A hidden page must not keep showing the project's rows either.
+      invalidateWorkspaceScopedQueries(qc, { refetchHiddenIssueLists: true });
     });
 
     const unsubGitHubInstallationCreated = ws.on("github_installation:created", (payload) => {
