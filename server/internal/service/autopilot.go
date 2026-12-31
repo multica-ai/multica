@@ -2521,26 +2521,21 @@ func (s *AutopilotService) getIssuePrefix(workspaceID pgtype.UUID) string {
 // admin bypass.
 func (s *AutopilotService) autopilotAdmitInvoke(ctx context.Context, ap db.Autopilot, agent db.Agent, actorUserID, triggerID pgtype.UUID) bool {
 	if actorUserID.Valid {
-		return s.canMemberInvokeAgent(ctx, agent, actorUserID, ap.WorkspaceID)
+		return CanMemberInvokeAgent(ctx, s.Queries, agent, actorUserID, ap.WorkspaceID)
 	}
+	return triggerCanInvokeAutopilotAgent(ctx, s.Queries, ap, agent, triggerID)
+}
+
+func triggerCanInvokeAutopilotAgent(ctx context.Context, q *db.Queries, ap db.Autopilot, agent db.Agent, triggerID pgtype.UUID) bool {
 	// Automation admits as the SAME human the run will act as (MUL-6951). Before
 	// that, admission used the autopilot CREATOR while the run took its identity
 	// from the trigger, so A creating an autopilot over A's private agent and B
 	// owning the trigger produced a dispatch admitted as A but running as B —
 	// rights neither of them holds alone. Resolving both from
 	// ResolveAutopilotTriggerPrincipal makes that fork unrepresentable.
-	principal := ResolveAutopilotTriggerPrincipal(ctx, s.Queries, triggerID, ap.ID, ap.WorkspaceID)
+	principal := ResolveAutopilotTriggerPrincipal(ctx, q, triggerID, ap.ID, ap.WorkspaceID)
 	if !principal.Valid {
 		return false
 	}
-	return s.canMemberInvokeAgent(ctx, agent, principal, ap.WorkspaceID)
-}
-
-// canMemberInvokeAgent checks whether a specific member may invoke the agent
-// under the invocation-permission model (MUL-3963). It mirrors
-// handler.canInvokeAgent with a member effective user — used for a manual
-// autopilot "run now" where the clicker, not the creator, is the admission
-// principal. Fail-closed on any lookup error; no admin bypass.
-func (s *AutopilotService) canMemberInvokeAgent(ctx context.Context, agent db.Agent, memberUserID pgtype.UUID, workspaceID pgtype.UUID) bool {
-	return CanMemberInvokeAgent(ctx, s.Queries, agent, memberUserID, workspaceID)
+	return CanMemberInvokeAgent(ctx, q, agent, principal, ap.WorkspaceID)
 }

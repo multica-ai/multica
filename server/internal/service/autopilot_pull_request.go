@@ -48,7 +48,7 @@ func (s *AutopilotService) dispatchPullRequestUpdate(ctx context.Context, tx pgx
 	if err := guardIssueNotInTriage(ctx, q, id, OriginDerived); err != nil {
 		return err
 	}
-	if !s.autopilotAdmitInvoke(ctx, ap, agent, pgtype.UUID{}, run.TriggerID) {
+	if !triggerCanInvokeAutopilotAgent(ctx, q, ap, agent, run.TriggerID) {
 		return &errDispatchSkipped{reason: "agent invocation denied", code: dispatch.ReasonInvocationNotAllowed}
 	}
 	var env struct {
