@@ -13,7 +13,7 @@ import (
 func TestTypingSettledBeforeAddRegistrationDB(t *testing.T) {
 	f := newTypingDBFixture(t)
 	f.Exec(t, "UPDATE chat_message SET task_id=NULL WHERE id=$1", f.messageID)
-	f.Exec(t, "DELETE FROM agent_task_queue WHERE id=$1", f.taskID)
+	f.Exec(t, dbfx.DeleteTaskByID, f.taskID)
 	api := &crossProcessReactionAPI{fakeTypingAPIClient: &fakeTypingAPIClient{}, remote: make(map[string][]MessageReaction)}
 	mgr := NewTypingIndicatorManager(api, fakeTypingCreds{secret: "test"}, f.store, newDiscardLogger())
 	notifier := &feishuTypingNotifier{mgr: mgr}

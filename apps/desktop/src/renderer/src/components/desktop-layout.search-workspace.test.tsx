@@ -96,7 +96,12 @@ function payloadFor(path: string, workspace: string): unknown {
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://fixture");
   const path = url.pathname;
-  const workspace = String(request.headers["x-workspace-slug"] ?? "");
+  // Mirror the backend workspace middleware: resolve X-Workspace-Slug first,
+  // then fall back to X-Workspace-ID for workspace-pinned reads (#13380).
+  const slugHeader = String(request.headers["x-workspace-slug"] ?? "");
+  const idHeader = String(request.headers["x-workspace-id"] ?? "");
+  const workspace =
+    slugHeader || workspaces.find((ws) => ws.id === idHeader)?.slug || "";
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
   response.setHeader("Content-Type", "application/json");

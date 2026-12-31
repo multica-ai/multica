@@ -20,7 +20,7 @@ const scope = vi.hoisted(() => ({ wsId: "ws-synthetic" }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => scope.wsId }));
 vi.mock("@multica/core/paths", async () => {
   const actual = await vi.importActual<typeof import("@multica/core/paths")>("@multica/core/paths");
-  return { ...actual, useCurrentWorkspace: () => ({ id: scope.wsId, slug: "synthetic", name: "Synthetic" }), useWorkspacePaths: () => actual.paths.workspace("synthetic") };
+  return { ...actual, useCurrentWorkspace: () => ({ id: scope.wsId, slug: "synthetic", name: "Synthetic" }), useRequiredWorkspaceSlug: () => "synthetic", useWorkspacePaths: () => actual.paths.workspace("synthetic") };
 });
 
 const uuid = "11111111-1111-4111-8111-111111111111";
@@ -186,6 +186,7 @@ describe("primary issue read failures through the production API client", () => 
     qc.setQueryData(issueKeys.detail(scope.wsId, uuid), issue);
     render(surface(uuid, host));
     const title = (await screen.findAllByText("Synthetic issue"))[0];
+    void qc.invalidateQueries({ queryKey: issueKeys.detail(scope.wsId, uuid) });
     await waitFor(() => expect(qc.getQueryState(issueKeys.detail(scope.wsId, uuid))?.status).toBe("error"));
     expect(title).toBeInTheDocument();
     expect(screen.queryByText("Could not load issue.")).not.toBeInTheDocument();

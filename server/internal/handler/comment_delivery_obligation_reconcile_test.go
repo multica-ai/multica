@@ -152,7 +152,7 @@ func TestCommentDeliveryObligationAcceptsAndReplaysEveryRoutedSource(t *testing.
 			otherInput := dbfx.Comment(t, issueID, "Another queued instruction", testutil.Cols{"parent_id": root})
 			blocker := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": otherInput, "status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA}})
 			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 			previewBody := map[string]any{"content": content, "editing_comment_id": commentID}
 			if parentID != "" {
 				previewBody["parent_id"] = parentID
@@ -228,7 +228,7 @@ func TestCommentDeliveryObligationPreservesSquadLeaderContinuation(t *testing.T)
 			}
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, leaderID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, leaderID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, leaderID)
 			})
 			dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1 AND agent_id=$2`, commentID, leaderID)
 			if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {

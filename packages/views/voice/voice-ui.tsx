@@ -323,7 +323,7 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
                     transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
                   }
             }
-            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink pl-3.5 pr-4 text-multica-paper shadow-floating"
+            className="flex h-10 items-center overflow-hidden whitespace-nowrap rounded-full bg-multica-ink px-4 text-multica-paper shadow-floating"
           >
             <motion.div
               key={isRecording ? "recording" : phase ?? "idle"}
@@ -333,7 +333,7 @@ export function VoiceHud({ voice }: { voice: ComposerVoice }) {
               initial={reduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
-              className="flex items-center gap-2.5"
+              className="flex items-center gap-2"
             >
               {isRecording ? (
                 <>

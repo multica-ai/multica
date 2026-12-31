@@ -1,0 +1,1 @@
+ALTER TABLE autopilot ADD COLUMN IF NOT EXISTS quiet_hours JSONB;

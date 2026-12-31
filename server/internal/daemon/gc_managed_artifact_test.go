@@ -437,7 +437,7 @@ func TestManagedArtifact_DirectRemovalDoesNotFollowLinks(t *testing.T) {
 		{name: "parent", linkPath: "codex-home"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			taskDir := t.TempDir()
+			taskDir := ownedTaskDir(t, d)
 			outside := t.TempDir()
 			keepFile := filepath.Join(outside, "keep")
 			writeFile(t, keepFile, 10)
@@ -474,7 +474,7 @@ func TestManagedArtifact_DirectRemovalIgnoresSameNamedUserDir(t *testing.T) {
 	t.Parallel()
 	d := newGCTestDaemon(t, http.NewServeMux())
 
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	writeFile(t, filepath.Join(taskDir, "workdir/repo/.sandbox-bin/user-owned"), 32)
 	writeFile(t, filepath.Join(taskDir, "codex-home/auth.json"), 32)
 
@@ -575,7 +575,7 @@ func TestManagedArtifact_DirectRemovalMatchesTreeWalk(t *testing.T) {
 
 	for name, setup := range fixtures {
 		t.Run(name, func(t *testing.T) {
-			walked, direct := t.TempDir(), t.TempDir()
+			walked, direct := ownedTaskDir(t, d), ownedTaskDir(t, d)
 			setup(t, walked)
 			setup(t, direct)
 
@@ -612,4 +612,23 @@ func survivingTree(t *testing.T, root string) []string {
 		return nil
 	})
 	return out
+}
+
+func TestManagedArtifact_DirectRemovalRequiresOwnership(t *testing.T) {
+	t.Parallel()
+	d := newGCTestDaemon(t, http.NewServeMux())
+	for _, owned := range []bool{true, false} {
+		taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", fmt.Sprintf("task%v", owned), nil)
+		writeFile(t, filepath.Join(taskDir, filepath.FromSlash(sandboxBinRel), "codex"), 10)
+		want := 1
+		if !owned {
+			want = 0
+			if err := os.Remove(filepath.Join(taskDir, ".task_owner")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed, _, _ := d.cleanManagedTaskArtifacts(taskDir); removed != want {
+			t.Fatalf("owned=%v: removed=%d, want %d", owned, removed, want)
+		}
+	}
 }

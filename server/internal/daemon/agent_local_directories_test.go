@@ -145,8 +145,8 @@ func TestAgentDefaultDirectoryUsesExistingPathLockAndChatExemption(t *testing.T)
 	defer srv.Close()
 	d := &Daemon{cfg: Config{DaemonID: "default-daemon", AgentLocalDirectories: map[string]string{directoryTestAgentID: directory}}, client: NewClient(srv.URL), localPathLocks: NewLocalPathLocker(), logger: slog.Default(), cancelPollInterval: time.Hour}
 	worker := Task{ID: "writer", AgentID: directoryTestAgentID, IssueID: "issue"}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(t.Context(), worker, slog.Default(), newTestTaskSlot(0))
-	if abort || release == nil {
+	release, abortPhase := d.acquireLocalDirectoryLockIfNeeded(t.Context(), worker, slog.Default(), newTestTaskSlot(0))
+	if abortPhase != "" || release == nil {
 		t.Fatal("configured issue writer did not acquire its directory lock")
 	}
 	defer release()
@@ -179,11 +179,11 @@ func TestAgentDefaultDirectoryUsesExistingPathLockAndChatExemption(t *testing.T)
 	}
 	chatCtx, chatCancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer chatCancel()
-	chatRelease, abort := d.acquireLocalDirectoryLockIfNeeded(chatCtx, Task{ID: "chat", AgentID: directoryTestAgentID, ChatSessionID: "session"}, slog.Default(), newTestTaskSlot(0))
+	chatRelease, abortPhase := d.acquireLocalDirectoryLockIfNeeded(chatCtx, Task{ID: "chat", AgentID: directoryTestAgentID, ChatSessionID: "session"}, slog.Default(), newTestTaskSlot(0))
 	if chatRelease != nil {
 		chatRelease()
 	}
-	if abort || chatRelease != nil {
+	if abortPhase != "" || chatRelease != nil {
 		t.Fatal("chat did not retain its existing path-lock exemption")
 	}
 }
@@ -208,11 +208,11 @@ func TestAgentDefaultDirectoryMissingPathFailsBeforeExecution(t *testing.T) {
 	}))
 	defer srv.Close()
 	d := &Daemon{cfg: Config{DaemonID: "default-daemon", AgentLocalDirectories: map[string]string{directoryTestAgentID: missing}}, client: NewClient(srv.URL), localPathLocks: NewLocalPathLocker(), logger: slog.Default()}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(t.Context(), Task{ID: "missing-directory-task", AgentID: directoryTestAgentID}, slog.Default(), newTestTaskSlot(0))
+	release, abortPhase := d.acquireLocalDirectoryLockIfNeeded(t.Context(), Task{ID: "missing-directory-task", AgentID: directoryTestAgentID}, slog.Default(), newTestTaskSlot(0))
 	if release != nil {
 		release()
 	}
-	if !abort {
+	if abortPhase != "failed" {
 		t.Fatal("missing configured directory silently fell back to managed execution")
 	}
 	select {
@@ -288,12 +288,12 @@ func TestAgentDefaultDirectoryMissingAfterPathLockWait(t *testing.T) {
 		logger:         slog.Default(),
 	}
 	task := Task{ID: "waiter", AgentID: directoryTestAgentID, IssueID: "issue"}
-	release, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
+	release, abortPhase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), newTestTaskSlot(0))
 	if release != nil {
 		release()
 		t.Error("waiter kept the lock for the missing directory")
 	}
-	if !abort {
+	if abortPhase != "failed" {
 		t.Fatal("waiter continued after its agent-default directory moved")
 	}
 	select {

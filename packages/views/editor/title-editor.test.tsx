@@ -31,6 +31,8 @@ vi.mock("@tiptap/react", () => ({
           blur: mockBlur,
           setContent: mockSetContent,
         },
+        state: EditorState.create({ schema }),
+        view: { updateState: vi.fn() },
         getText: () => editorState.text,
       };
     }
@@ -40,7 +42,11 @@ vi.mock("@tiptap/react", () => ({
 }));
 
 import { createShortcutChord } from "@multica/core/shortcuts";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
 import { TitleEditor, titleShortcutSubmitAllowed } from "./title-editor";
+
+const schema = new Schema({ nodes: { doc: { content: "text*" }, text: {} } });
 
 describe("TitleEditor", () => {
   beforeEach(() => {

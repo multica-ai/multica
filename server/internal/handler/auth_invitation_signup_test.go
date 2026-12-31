@@ -64,6 +64,7 @@ func TestSendCodeInvitationSignupGate(t *testing.T) {
 				changeSignupInvitation(t, id, state)
 			}
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			h := restrictSignupHandler(t)
 			want := http.StatusForbidden
 			if state == "pending" {
@@ -82,6 +83,7 @@ func TestVerifyCodeRechecksSignupInvitation(t *testing.T) {
 			id := signupInvitation(t, email)
 			dbfx.Cleanup(t, testutil.DeleteUserByEmail, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 			h := restrictSignupHandler(t)
 			testutil.Call(t, h.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})).Want(http.StatusOK)

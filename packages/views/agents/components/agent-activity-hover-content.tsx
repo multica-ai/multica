@@ -11,6 +11,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { deriveAgentPresenceDetail } from "@multica/core/agents/derive-presence";
 import type { AgentTask, Issue } from "@multica/core/types";
 import { groupExecutionTasksByActor } from "../../issues/surface/execution-actors";
+import { useHeldRun } from "../../run-verification/held-run";
 import { workloadConfig } from "../presence";
 import { useT } from "../../i18n";
 
@@ -82,7 +83,14 @@ function AgentActivityTaskRow({
   const isRunning = task.status === "running";
   // queued/dispatched both read as "queued" in the user-facing copy —
   // `dispatched` is the daemon-acked sub-state of queued and not
-  // user-meaningful here.
+  // user-meaningful here. A directory wait is meaningful (another run holds
+  // the folder), so it gets its own line, which leaves the name its width.
+  // So is waiting for somebody's two-step verification.
+  const held = useHeldRun(task);
+  const waitingLabel =
+    task.status === "waiting_local_directory"
+      ? t(($) => $.execution_log.status_waiting_local_directory)
+      : held?.label;
   const wl = isRunning ? workloadConfig.working : workloadConfig.queued;
   // queued + online → muted gray (transient race, no warning);
   // queued + offline/unstable → keep warning amber from workloadConfig.
@@ -110,17 +118,22 @@ function AgentActivityTaskRow({
         isAgent
         size="sm"
       />
-      <span className="flex-1 truncate font-medium">
-        {getActorName("agent", task.agent_id)}
-      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">
+          {getActorName("agent", task.agent_id)}
+        </div>
+        {waitingLabel && <div className={`text-micro ${labelClass}`}>{waitingLabel}</div>}
+      </div>
       {task.wakeup_id && <Bell className="size-3 shrink-0 text-muted-foreground" aria-label={t(($) => $.wakeups.triggered_by_wakeup)} />}
       <span className="flex shrink-0 items-center gap-1.5">
         <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
-        <span className={labelClass}>
-          {isRunning
-            ? t(($) => $.agent_activity.status_running)
-            : t(($) => $.agent_activity.status_queued)}
-        </span>
+        {!waitingLabel && (
+          <span className={labelClass}>
+            {isRunning
+              ? t(($) => $.agent_activity.status_running)
+              : t(($) => $.agent_activity.status_queued)}
+          </span>
+        )}
         <span className="tabular-nums text-muted-foreground">
           {formatDuration(startedFrom, now)}
         </span>
@@ -269,13 +282,13 @@ export function WorkspaceAgentActivityHoverContent({
   }
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <div className="text-caption font-medium text-muted-foreground">
         {`${t(($) => $.agent_activity.issues_count, {
           count: issues.length,
         })} · ${t(($) => $.agent_activity.tasks_count, { count: taskCount })}`}
       </div>
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2">
         {issues.map((issue) => (
           <div key={issue.id} className="flex flex-col gap-1.5">
             <div className="flex items-baseline gap-1.5 text-caption">

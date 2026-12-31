@@ -1,0 +1,61 @@
+---
+title: Verificação em duas etapas
+description: Proteja sua conta com uma chave de acesso ou um aplicativo autenticador e recupere o acesso se perdê-los.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Com a verificação em duas etapas ativada, entrar com um código por e-mail ou com o Google também pede uma segunda etapa: uma chave de acesso, um código do aplicativo autenticador ou um código de recuperação. Ela fica desativada até você ativá-la na sua conta.
+
+<Callout type="warning">
+O [aplicativo para iOS](/mobile-app) ainda não oferece a segunda etapa. Com a verificação em duas etapas ativada, você não consegue entrar por ele. Um iPhone que já está conectado continua conectado.
+</Callout>
+
+## Ativar
+
+1. Abra **Configurações → Perfil** e vá até **Verificação em duas etapas**.
+2. Clique em **Adicionar chave de acesso** ou em **Ativar** ao lado de **Aplicativo autenticador**.
+3. Digite o código enviado para o e-mail da sua conta.
+4. Siga as instruções do navegador para criar a chave de acesso ou escaneie o QR code com o aplicativo autenticador e digite o código de 6 dígitos que ele mostra.
+5. Salve os 10 códigos de recuperação. Eles são mostrados uma única vez.
+
+Adicione chaves de acesso em um navegador; o aplicativo desktop não consegue criá-las. A mesma conta pode ter várias chaves de acesso e um aplicativo autenticador.
+
+## Entrar
+
+Depois do código por e-mail ou da entrada com o Google, use sua chave de acesso ou digite um código do aplicativo autenticador. Um código de recuperação não usado também funciona.
+
+Se você tem uma chave de acesso, também pode clicar em **Entrar com uma chave de acesso** na página de login. Assim, não é preciso código por e-mail nem segunda etapa. No aplicativo desktop, esse botão continua no navegador.
+
+`multica login` entra pelo navegador, então funciona do mesmo jeito. Os tokens de acesso pessoal continuam funcionando e nunca pedem uma segunda etapa.
+
+## Alterar ou desativar
+
+Adicionar ou remover um método, regerar os códigos de recuperação e desativar a verificação em duas etapas pedem uma segunda etapa a cada vez. O Multica envia um e-mail a cada alteração.
+
+Não é possível remover seu único método. Para deixar de usá-lo, abra o menu **Mais ações** ao lado de **Verificação em duas etapas** e escolha **Desativar a verificação em duas etapas**. Isso exclui do Multica suas chaves de acesso, a configuração do aplicativo autenticador e os códigos de recuperação.
+
+## Se você perder o acesso [#lost-access]
+
+Cada código de recuperação funciona uma única vez. Quando restarem poucos, clique em **Regerar** para obter um novo conjunto; os códigos antigos deixam de funcionar.
+
+Se você perder todos os métodos e todos os códigos de recuperação, não conseguirá recuperar o acesso por conta própria. No Multica Cloud, escreva para support@multica.ai. Em uma instância auto-hospedada, fale com o administrador.
+
+## Auto-hospedagem [#self-hosting]
+
+Cada método só é oferecido quando o servidor consegue usá-lo. Se nenhum estiver disponível, **Verificação em duas etapas** não aparece nas configurações.
+
+- **Chaves de acesso** exigem que `MULTICA_APP_URL` seja um endereço HTTPS com nome de domínio; `http://localhost` também funciona. Elas ficam vinculadas a esse host. Para compartilhá-las entre subdomínios, defina `MULTICA_PASSKEY_RP_ID` como o domínio pai antes que alguém adicione uma chave de acesso: mudar esse valor depois inutiliza todas as chaves de acesso existentes.
+- **Aplicativos autenticadores** exigem `MULTICA_TWO_FACTOR_SECRET_KEY`, uma chave de 32 bytes codificada em base64 (`openssl rand -base64 32`). Use a mesma chave em todas as réplicas e guarde-a: sem ela, ninguém consegue entrar com o aplicativo autenticador. Chaves de acesso e códigos de recuperação continuam funcionando.
+
+Para desativar a verificação em duas etapas de alguém que perdeu o acesso, primeiro confirme que o pedido vem mesmo dessa pessoa e depois execute:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./reset_two_factor --email person@example.com
+```
+
+## Próximos passos
+
+- [Login e cadastro](/auth-setup) — códigos por e-mail, login com Google e quem pode se cadastrar.
+- [Autenticação e tokens](/auth-tokens) — sessões de login e tipos de token.
+- [Variáveis de ambiente](/environment-variables#secret-encryption) — a referência completa de variáveis.

@@ -207,7 +207,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     window.open(
       navigation.getShareableUrl(path),
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
   }, [issueId, issueIdentifier, navigation, paths]);
 

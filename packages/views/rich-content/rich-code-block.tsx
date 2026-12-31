@@ -118,19 +118,22 @@ export function StaticCodeBody({
   language,
   body,
   className,
+  cacheHighlight = true,
 }: {
   language: string | undefined;
   body: string;
   className?: string;
+  /** Skip writing into the shared highlight LRU while a code fence is still streaming. */
+  cacheHighlight?: boolean;
 }) {
   const html = useMemo(() => {
     const code = body.replace(/\n$/, "");
     try {
-      return highlightCodeHtml(code, language);
+      return highlightCodeHtml(code, language, { cache: cacheHighlight });
     } catch {
       return null;
     }
-  }, [body, language]);
+  }, [body, language, cacheHighlight]);
 
   if (html == null) {
     // Highlighter failure must not blank the code — render it unhighlighted.

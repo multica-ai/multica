@@ -11,7 +11,6 @@ import {
   useMarkDoneArchiveInbox,
   type MarkDoneArchiveVariables,
 } from "@multica/core/inbox/mutations";
-import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { isBuiltInIssueStatus, type IssueStatusCatalog } from "@multica/core/issue-statuses/queries";
@@ -28,6 +27,7 @@ import {
   isLatestInboxUndoAction,
   toastInboxUndo,
 } from "./inbox-undo-toast";
+import { completeInboxUndoReturn } from "./use-leave-inbox-row";
 
 /**
  * Resolves the freshest known status for an inbox item's issue, preferring the
@@ -197,11 +197,6 @@ export function resetMarkDoneCoordinatorForTests() {
   statusRevertedFallbackKeys.clear();
 }
 
-async function refreshInboxList(qc: QueryClient, wsId: string) {
-  await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
-  await qc.invalidateQueries({ queryKey: inboxKeys.list(wsId) });
-}
-
 export interface ExecuteMarkDoneUndoInput {
   qc: QueryClient;
   wsId: string;
@@ -325,16 +320,13 @@ export async function executeMarkDoneUndo(input: ExecuteMarkDoneUndoInput): Prom
 
   if (record) record.undoState = "done";
   statusRevertedFallbackKeys.delete(fallbackKey);
-  if (unarchive) {
-    await refreshInboxList(qc, wsId);
-  }
-  const store = useInboxSelectionStore.getState();
-  store.clearLastCleared(wsId, issueId);
-  store.returnRow(wsId, issueId);
-  if (returnHref && push) {
-    store.recordTransition(wsId, issueId, "prev");
-    push(returnHref);
-  }
+  await completeInboxUndoReturn(qc, wsId, {
+    key: issueId,
+    returnHref,
+    push,
+    turn: record?.undoTurn,
+    refreshList: unarchive,
+  });
   return true;
 }
 

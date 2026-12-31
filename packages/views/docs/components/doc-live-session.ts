@@ -5,6 +5,7 @@ import {
   HocuspocusProviderWebsocket,
   WebSocketStatus,
 } from "@hocuspocus/provider";
+import { onlineManager } from "@tanstack/react-query";
 import { api, errorCode } from "@multica/core/api";
 import type { DocCollabTicket } from "@multica/core/types";
 
@@ -220,6 +221,8 @@ export interface DocSessionState {
   /** The first sync with the server is done. */
   synced: boolean;
   connected: boolean;
+  /** Typed while disconnected and not on the server yet. */
+  unsent?: boolean;
   collaborators: DocCollaborator[];
   /** The server rebuilt the doc: this session is over and a new one starts
    *  from the server's copy. */
@@ -244,6 +247,8 @@ export class DocSession {
   private destroyed = false;
   private rejoins = 0;
   private rejoinTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly stopWatchingNetwork: () => void;
+  private typedSinceSync = false;
 
   constructor(
     readonly key: string,
@@ -289,7 +294,11 @@ export class DocSession {
         this.rejoins = 0;
         this.update({ synced: true, ready: true });
       },
-      onStatus: ({ status }) => this.update({ connected: status === WebSocketStatus.Connected }),
+      onStatus: ({ status }) => {
+        this.update({ connected: status === WebSocketStatus.Connected });
+        this.updateUnsent();
+      },
+      onUnsyncedChanges: () => this.updateUnsent(),
       onClose: ({ event }) => {
         if (event.reason === "document-reset") this.update({ reset: true });
         else if (event.reason === REAUTHENTICATE_REASON) {
@@ -311,14 +320,31 @@ export class DocSession {
         this.rejoin();
       },
     });
+    this.stopWatchingNetwork = onlineManager.subscribe(this.updateUnsent);
     this.provider.attach();
     this.ydoc.on("update", (_update: Uint8Array, origin: unknown) => {
-      if (origin !== this.provider) this.edited = true;
+      if (origin === this.provider) return;
+      this.edited = true;
+      this.typedSinceSync = true;
+      this.updateUnsent();
     });
     this.provider.awareness?.on("change", this.updateCollaborators);
   }
 
   getState = (): DocSessionState => this.state;
+
+  /** Something typed here is not on the server yet. The provider's own flag is
+   *  also up while it joins, when the document may still be empty. */
+  hasUnsentEdits = () => this.typedSinceSync && this.provider.hasUnsyncedChanges;
+
+  /** True from the first edit the connection is not there for until the server
+   *  has them all. An edit on its way over a working connection is not
+   *  reported: that is every keystroke. */
+  private updateUnsent = () => {
+    if (this.provider && !this.provider.hasUnsyncedChanges) this.typedSinceSync = false;
+    const offline = !this.state.connected || !onlineManager.isOnline();
+    this.update({ unsent: this.typedSinceSync && (!!this.state.unsent || offline) });
+  };
 
   /** A reset starts a fresh session. Its first ticket can already require
    *  solo editing, just like a ticket requested during reauthentication. */
@@ -441,6 +467,7 @@ export class DocSession {
     this.destroyed = true;
     if (this.keep) clearTimeout(this.keep);
     if (this.rejoinTimer) clearTimeout(this.rejoinTimer);
+    this.stopWatchingNetwork();
     this.provider.awareness?.off("change", this.updateCollaborators);
     this.provider.destroy();
     this.ydoc.destroy();

@@ -8,7 +8,9 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Les intégrations de messagerie permettent à l'équipe de poser des questions à un agent en message direct, de le @mentionner dans une conversation de groupe ou de créer des tâches depuis la fenêtre de conversation, sans ouvrir Multica.
 
-Feishu/Lark, Slack, DingTalk, WeCom, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+Feishu/Lark, Slack, DingTalk, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+
+WeCom est actuellement indisponible sur Multica Cloud. En auto-hébergement, WeCom apparaît une fois que l’administrateur l’a activé.
 
 ## Choisir une plateforme
 
@@ -80,13 +82,19 @@ Même dans une session existante, adressez chaque nouvelle question au bot. La s
 
 Pour WeChat, le scan du QR code associe le compte WeChat à l'utilisateur Multica qui a lancé la connexion. Les messages utilisent les permissions de cet utilisateur dans l'espace de travail. Scannez avec votre propre compte et ne partagez pas le QR code ; les autres comptes et les messages de groupe ne sont pas acceptés.
 
-Pour Feishu/Lark, Slack, DingTalk, WeCom et Telegram, la première fois qu'un membre écrit au bot, il reçoit un lien d'association de compte. Une fois qu'il s'est connecté à Multica, son compte sur la plateforme est associé à son appartenance à l'espace de travail actuel.
+Pour Feishu/Lark, Slack, DingTalk, WeCom et Telegram, la première fois qu'un membre écrit au bot, il reçoit un lien d'association de compte. Le lien ouvre une page qui affiche le compte de messagerie, l'espace de travail, l'agent et le compte Multica connecté. Rien n'est associé tant qu'il n'a pas cliqué sur **Associer le compte**. Avant de confirmer, vérifiez que le compte de messagerie affiché est bien le vôtre : une fois associé, ses messages sont exécutés en votre nom. Multica vous envoie un e-mail lorsqu'un compte est associé.
 
 Multica n'exécute l'agent qu'une fois l'association terminée. Chaque message revérifie l'association du compte et l'appartenance à l'espace de travail ; après avoir quitté un espace de travail, on ne peut plus l'atteindre via le bot.
 
 <Callout type="info">
 L'association de compte confirme uniquement l'identité de l'expéditeur. Les autres membres de la plateforme de messagerie ne sont pas ajoutés automatiquement à l'espace de travail Multica.
 </Callout>
+
+### Consulter et dissocier vos comptes
+
+Ouvrez **Paramètres → Profil** et allez à **Comptes de messagerie associés** pour voir tous les comptes de messagerie associés au vôtre, tous espaces de travail confondus. Cliquez sur **Dissocier** pour que les messages d'un compte ne soient plus exécutés en votre nom. Dissocier un compte Slack s'applique à tous les bots Slack de cet espace de travail.
+
+Pour associer de nouveau un compte, écrivez au bot afin d'obtenir un nouveau lien. Pour WeChat, reconnectez-vous en scannant le QR code.
 
 ## Gérer les connexions
 
@@ -107,7 +115,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
+Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler.
 
 WeCom ne peut envoyer ses réponses que par le WebSocket détenu par un processus. Ce qu'il advient d'une réponse produite sur une autre réplique dépend du mode du relais temps réel :
 

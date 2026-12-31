@@ -555,6 +555,13 @@ func FormatError(err error, debug bool) string {
 	}
 	lang := DetectLanguage()
 	base := userMessage(err, lang)
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.requestID != "" {
+		status := httpErr.StatusCode
+		if status == 401 || status == 403 || (status >= 500 && status < 600) {
+			base += fmt.Sprintf(" (HTTP %d, request_id=%s)", status, httpErr.requestID)
+		}
+	}
 	if debug || debugEnabled() {
 		return base + "\n\n" + debugDetail(err)
 	}
@@ -601,6 +608,14 @@ func userMessage(err error, lang Language) string {
 		// polling; the wait comes from Retry-After. The CLI does not retry.
 		if kind == KindRateLimited {
 			return rateLimitedMessage(httpErr, lang)
+		}
+		// The generic 403 copy names no cause, because that could confirm a
+		// resource exists. These two are about how the caller signed in, and
+		// the server's sentence says what to do instead.
+		if code := ServerErrorCode(httpErr); code == "session_required" || code == "second_factor_required" {
+			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+				return serverMsg
+			}
 		}
 		// Validation and conflict errors carry a useful server-provided
 		// message; surface it instead of the generic line. A body we cannot

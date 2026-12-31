@@ -43,7 +43,7 @@ func TestWecomScanInstallIsForWorkspaceAdmins(t *testing.T) {
 		t.Fatalf("create the member's agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	var sessionID string
 	if err := testPool.QueryRow(ctx, `

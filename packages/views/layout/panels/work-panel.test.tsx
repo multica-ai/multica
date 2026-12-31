@@ -34,7 +34,10 @@ import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { KeptRowsRelease, WorkPanel } from "./work-panel";
 
-const apiMock = vi.hoisted(() => ({ listIssueTableRows: vi.fn(), getIssue: vi.fn() }));
+const apiMock = vi.hoisted(() => ({
+  listIssueTableRows: vi.fn(), getIssue: vi.fn(),
+  listArchivedInboxPage: vi.fn(), unarchiveInbox: vi.fn(),
+}));
 const actions = vi.hoisted(() => ({
   sidebar: {
     items: [
@@ -59,6 +62,9 @@ vi.mock("@dnd-kit/core", () => ({
   DndContext: ({ children }: { children: ReactNode }) => <>{children}</>,
   PointerSensor: vi.fn(),
   closestCenter: vi.fn(),
+  pointerWithin: vi.fn(),
+  useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: vi.fn(), transform: null, transition: undefined, isDragging: false }),
+  useDroppable: () => ({ setNodeRef: vi.fn(), isOver: false }),
   useSensor: vi.fn(),
   useSensors: vi.fn(),
 }));
@@ -211,6 +217,7 @@ function renderPanel(
     return (
       <NavigationProvider value={adapter}>
         <KeptRowsRelease />
+        <div data-testid="current-url">{url}</div>
         {sheetOpen && spaceForPath(pathname!) === "work" && <WorkPanel />}
         <button type="button" onClick={() => newTab && openTab(newTab)}>
           Switch to new tab
@@ -270,6 +277,7 @@ beforeEach(() => {
     sectionTabByWorkspace: {},
     sectionTabSyncedUrlByWorkspace: {},
   });
+  apiMock.listArchivedInboxPage.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
   apiMock.listIssueTableRows.mockResolvedValue({
     rows: [ISSUE, OTHER].map((issue) => ({ issue })),
     total: 2,
@@ -832,6 +840,30 @@ describe("WorkPanel and the open issue's project", () => {
 });
 
 describe("KeptRowsRelease Inbox Zero undo", () => {
+  it.each(["stay", "leave"])("respects the current page after a pending archive restore outlives the sheet (%s)", async (route) => {
+    const archive = [ISSUE, OTHER].map((issue) => ({ ...inboxItem(issue), archived: true }));
+    apiMock.listArchivedInboxPage.mockResolvedValue({ items: archive, nextCursor: null, hasMore: false });
+    let finish!: () => void;
+    apiMock.unarchiveInbox.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ archived: false, count: 1 });
+    }));
+    renderPanel(`/acme/inbox?view=archived&issue=${ISSUE.id}`);
+    const archivedLink = await screen.findByRole("link", { name: new RegExp(`^${ISSUE.title}`) });
+    fireEvent.contextMenu(archivedLink.parentElement!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Unarchive" }));
+    await waitFor(() => expect(apiMock.unarchiveInbox).toHaveBeenCalledWith(`inbox-${ISSUE.id}`));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sheet" }));
+    const url = screen.getByTestId("current-url");
+    if (route === "leave") {
+      fireEvent.click(screen.getByRole("button", { name: "Return to issue" }));
+      expect(url.textContent).toBe(`/acme/issues/${ISSUE.id}`);
+    }
+    await act(async () => finish());
+    expect(url.textContent).toBe(route === "leave"
+      ? `/acme/issues/${ISSUE.id}`
+      : `/acme/inbox?view=archived&issue=${OTHER.id}`);
+  });
+
   const cleared = () => useInboxSelectionStore.getState().lastClearedByWorkspace["ws-1"];
   const recordCleared = () =>
     useInboxSelectionStore.getState().recordLastCleared("ws-1", {

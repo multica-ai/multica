@@ -142,9 +142,7 @@ export function useOpenAttachmentLink(
   const openById = useCallback(
     async (attachmentId: string) => {
       const request = ++pending.current;
-      // The link names this file: if it fails to load, stay on it and say so
-      // rather than showing the reader a different one.
-      if (openAt(attachmentId, { stayOnError: true })) return;
+      if (openAt(attachmentId)) return;
       let record: Attachment;
       try {
         // Fresh metadata: the record carries the content type the viewer
@@ -157,7 +155,7 @@ export function useOpenAttachmentLink(
         return;
       }
       if (request !== pending.current) return;
-      if (record.id && openAt(record.id, { stayOnError: true, linkedAttachment: record })) return;
+      if (record.id && openAt(record.id, { linkedAttachment: record })) return;
       if (record.id && tryOpen({ kind: "full", attachment: record })) return;
       await download(attachmentId);
     },

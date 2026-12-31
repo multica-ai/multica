@@ -61,7 +61,7 @@ func TestProjectDeletionPermissions(t *testing.T) {
 				id = created.ID
 				t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM project WHERE id=$1", id) })
 				if tc.creator == "missing-agent" {
-					dbfx.Exec(t, "DELETE FROM agent WHERE id=$1", agent)
+					dbfx.Exec(t, testutil.DeleteAgentByID, agent)
 				} else if tc.creator == "former-agent" {
 					dbfx.Exec(t, "UPDATE agent SET owner_id=$1 WHERE id=$2", other, agent)
 				}

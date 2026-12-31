@@ -40,11 +40,17 @@ function mockApi({
   } as unknown as ApiClient);
 }
 
+function testQueryClient() {
+  const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
+  return qc;
+}
+
 function setup(options: Parameters<typeof mockApi>[0] = {}) {
   mockApi(options);
   const onConfirm = vi.fn();
   const onToggleRead = vi.fn();
-  const qc = createQueryClient();
+  const qc = testQueryClient();
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <InboxMoreMenu issueId={ISSUE_ID} userId="me" read onToggleRead={onToggleRead} onUnsubscribe={onConfirm} />
@@ -70,9 +76,19 @@ describe("InboxMoreMenu", () => {
     expect(onToggleRead).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves just this issue on an issue that is someone else's", async () => {
+  it("leaves just this issue on an issue that is someone else's, separated from read-state toggling", async () => {
     const { onConfirm } = setup();
-    fireEvent.click(await directItem());
+    const unsubItem = await directItem();
+    const unreadItem = screen.getByRole("menuitem", { name: /^Mark as unread/ });
+    const separators = screen.getAllByRole("separator");
+    expect(
+      separators.some(
+        (sep) =>
+          Boolean(unreadItem.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(sep.compareDocumentPosition(unsubItem) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
+    fireEvent.click(unsubItem);
     expect(onConfirm).toHaveBeenCalledWith("issue");
   });
 
@@ -237,7 +253,7 @@ describe("InboxSettledMoreMenu", () => {
   function render(extra: Record<string, unknown>, children: Partial<Issue>[] = []) {
     mockApi({ children, extra });
     return renderWithI18n(
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={testQueryClient()}>
         <InboxSettledMoreMenu issueId={ISSUE_ID} />
       </QueryClientProvider>,
     );

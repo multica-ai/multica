@@ -3,8 +3,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
+  DEFAULT_THEME_ID,
   INSTALLED_THEMES_STORAGE_KEY,
   MAX_INSTALLED_THEMES,
+  findBuiltInTheme,
   useAppearanceStore,
   useInstalledThemesStore,
   useThemeFolderStatus,
@@ -15,6 +17,7 @@ import { AppearanceSync } from "./appearance-sync";
 const html = () => document.documentElement;
 const sheet = () => document.getElementById("multica-appearance");
 const themeCss = () => document.getElementById("multica-theme-css");
+const DEFAULT_CSS = findBuiltInTheme(DEFAULT_THEME_ID)!.css;
 
 const PAPER = {
   apiVersion: 1,
@@ -44,7 +47,7 @@ describe("AppearanceSync", () => {
     expect(html().hasAttribute("data-theme")).toBe(false);
     expect(html().getAttribute("style") ?? "").toBe("");
     expect(sheet()).toBeNull();
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
   });
 
   it("marks the mode on <html> for theme CSS, following the dark class", async () => {
@@ -142,7 +145,7 @@ describe("AppearanceSync", () => {
     expect(html().style.getPropertyValue("--font-content-cjk")).toBe("var(--font-cjk-serif)");
     expect(html().style.getPropertyValue("--font-scale")).toBe(String(15 / 14));
     expect(html().style.getPropertyValue("--issue-row-height")).toBe("42px");
-    expect(html().style.getPropertyValue("--nav-item-height")).toBe("2.25rem");
+    expect(html().style.getPropertyValue("--nav-item-height")).toBe("2rem");
     expect(themeCss()?.textContent).toContain("--button-primary:");
     expect(themeCss()?.textContent).toContain('[data-mc="issue-group-header"]');
     expect(sheet()?.textContent).toContain("--muted-foreground: color-mix(");
@@ -156,7 +159,7 @@ describe("AppearanceSync", () => {
     expect(html().hasAttribute("data-theme")).toBe(false);
     expect(html().style.getPropertyValue("--font-ui")).toBe("");
     expect(sheet()).toBeNull();
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
   });
 
   it("keeps the adjustments after a theme stylesheet created later", () => {
@@ -176,7 +179,7 @@ describe("AppearanceSync", () => {
 
     act(() => useThemeSafeMode.getState().enter());
     expect(html().hasAttribute("data-theme")).toBe(false);
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
     expect(useAppearanceStore.getState().theme).toBe("paper");
 
     act(() => useThemeSafeMode.getState().exit());

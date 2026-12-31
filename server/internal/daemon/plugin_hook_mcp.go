@@ -28,6 +28,7 @@ import (
 // and invocation record are the same code for all four triggers.
 
 const (
+	pluginHookMCPServerName      = "multica-plugins"
 	pluginHookMCPProtocolVersion = "2024-11-05"
 	pluginHookMCPMaxRequestBytes = 1 << 20
 	pluginHookMCPCallTimeout     = 60 * time.Second
@@ -67,13 +68,13 @@ func (set *pluginHookMCPSet) Close() {
 	})
 }
 
-// startTaskPluginHookMCP starts the tool server for one task, if it has tools.
-//
-// Returns the MCP config fragment to merge into the agent's, exactly like the
-// Remote MCP broker, so the two arrive at the agent through one path.
-func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
+// newPluginHookMCPHandler builds the JSON-RPC handler for one task's plugin
+// hook tools without opening a dedicated TCP listener. The daemon session MCP
+// proxy mounts it under a conversation-stable URL so warm-pooled sessions keep
+// their fingerprint across turns.
+func newPluginHookMCPHandler(taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (*pluginHookMCPServer, []PluginHookTool) {
 	if len(tools) == 0 || invoke == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	byName := make(map[string]PluginHookTool, len(tools))
@@ -90,6 +91,24 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 		byName[tool.Name] = tool
 		acceptedTools = append(acceptedTools, tool)
 	}
+	if len(acceptedTools) == 0 {
+		return nil, nil
+	}
+	return &pluginHookMCPServer{
+		taskID: taskID, tools: acceptedTools, byName: byName,
+		invoke: invoke, logger: logger,
+	}, acceptedTools
+}
+
+// startTaskPluginHookMCP starts the tool server for one task, if it has tools.
+//
+// Returns the MCP config fragment to merge into the agent's, exactly like the
+// Remote MCP broker, so the two arrive at the agent through one path.
+func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
+	handler, _ := newPluginHookMCPHandler(taskID, tools, invoke, logger)
+	if handler == nil {
+		return nil, nil, nil
+	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -101,10 +120,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 		return nil, nil, err
 	}
 
-	handler := &pluginHookMCPServer{
-		taskID: taskID, tools: acceptedTools, byName: byName,
-		invoke: invoke, path: "/" + pathToken, logger: logger,
-	}
+	handler.path = "/" + pathToken
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	set := &pluginHookMCPSet{server: server, listener: listener}
 
@@ -119,7 +135,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	}()
 
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		"multica-plugins": map[string]any{
+		pluginHookMCPServerName: map[string]any{
 			"type": "http",
 			"url":  "http://" + listener.Addr().String() + handler.path,
 		},
@@ -139,9 +155,10 @@ type pluginHookMCPRequest struct {
 }
 
 func (s *pluginHookMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// The path is a per-task random token, so a process that merely knows the
-	// port cannot reach the tools.
-	if r.URL.Path != s.path || r.Method != http.MethodPost {
+	// The path is a per-task random token when mounted standalone; when routed
+	// through daemonSessionMCPProxy, s.path is empty because the proxy already
+	// authenticated the session slot token and route path.
+	if (s.path != "" && r.URL.Path != s.path) || r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -161,7 +178,7 @@ func (s *pluginHookMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		writePluginHookMCPResult(w, request.ID, map[string]any{
 			"protocolVersion": pluginHookMCPProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "multica-plugins", "version": "1"},
+			"serverInfo":      map[string]any{"name": pluginHookMCPServerName, "version": "1"},
 		})
 	case "notifications/initialized":
 		// A notification has no id and takes no reply.
