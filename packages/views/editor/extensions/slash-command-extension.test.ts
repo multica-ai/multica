@@ -68,7 +68,7 @@ describe("slash command tokenizer", () => {
       class: "slash-command",
     });
     expect(attrs).not.toHaveProperty("data-slash-id");
-    expect(text).toBe("/deploy");
+    expect(text).toBe("$deploy");
   });
 
   it("handles labels with escaped brackets", () => {

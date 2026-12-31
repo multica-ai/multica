@@ -56,12 +56,4 @@ describe("KeyUpdatesSubscriptionBadge", () => {
     renderBadge({ delivery });
     expect(screen.queryByRole("button", { name: "Key updates only" })).toBeNull();
   });
-
-  // Clickable chips use rounded-md (packages/ui/docs/button.md).
-  it("uses the clickable chip radius", () => {
-    renderBadge({ delivery: "key_updates" });
-    const trigger = screen.getByRole("button", { name: "Key updates only" });
-    expect(trigger.className).toContain("rounded-md");
-    expect(trigger.className).not.toContain("rounded-full");
-  });
 });

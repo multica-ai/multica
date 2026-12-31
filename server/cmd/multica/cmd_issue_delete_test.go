@@ -351,6 +351,8 @@ func TestRunIssueDeletePromptWaitDoesNotConsumeDeleteTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("MULTICA_HTTP_TIMEOUT", "1s")
+			// Keep the budget the prompt has to outlast short.
+			t.Cleanup(cli.SetAPIContextGraceForTest(500 * time.Millisecond))
 			resolved := make(chan struct{})
 			var reads, writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

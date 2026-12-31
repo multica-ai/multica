@@ -17,6 +17,8 @@ import (
 // for every such request; a request that carries the task-token headers
 // without that context (a handler called without Auth) is resolved from its
 // task and agent rows, so it is judged the same way.
+//
+//txconn:ignore only a handler called without Auth queries here; no route does that
 func (h *Handler) taskRun(r *http.Request) (middleware.TaskRun, bool) {
 	if !isTaskTokenRequest(r) {
 		return middleware.TaskRun{}, false

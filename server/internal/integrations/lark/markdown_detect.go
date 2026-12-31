@@ -15,15 +15,15 @@ import (
 // Patterns are compiled once at package init; containsMarkdown is on
 // the chat-reply hot path.
 var markdownPatterns = []*regexp.Regexp{
-	regexp.MustCompile("(?m)^#{1,6}[ \t]"),               // headings: # H1, ###### H6
-	regexp.MustCompile("(?m)^[ \t]*[-*+][ \t]"),          // unordered list
-	regexp.MustCompile("(?m)^[ \t]*\\d+\\.[ \t]"),        // ordered list
-	regexp.MustCompile("(?m)^>[ \t]"),                    // blockquote
+	regexp.MustCompile("(?m)^#{1,6}[ \t]"),                        // headings: # H1, ###### H6
+	regexp.MustCompile("(?m)^[ \t]*[-*+][ \t]"),                   // unordered list
+	regexp.MustCompile("(?m)^[ \t]*\\d+\\.[ \t]"),                 // ordered list
+	regexp.MustCompile("(?m)^>[ \t]"),                             // blockquote
 	regexp.MustCompile("(?m)^[ \t]*(?:---|\\*\\*\\*|___)[ \t]*$"), // hr / thematic break
-	regexp.MustCompile("\\*\\*[^*\\n]+\\*\\*"),           // **bold**
-	regexp.MustCompile("__[^_\\n]+__"),                   // __bold__
-	regexp.MustCompile("(?m)^[ \t]*\\|.+\\|[ \t]*$"),     // table row (must have | on both ends)
-	regexp.MustCompile("\\[[^\\]\\n]+\\]\\([^)\\n]+\\)"), // [text](url) link / image
+	regexp.MustCompile("\\*\\*[^*\\n]+\\*\\*"),                    // **bold**
+	regexp.MustCompile("__[^_\\n]+__"),                            // __bold__
+	regexp.MustCompile("(?m)^[ \t]*\\|.+\\|[ \t]*$"),              // table row (must have | on both ends)
+	regexp.MustCompile("\\[[^\\]\\n]+\\]\\([^)\\n]+\\)"),          // [text](url) link / image
 }
 
 // containsMarkdown returns true when the body almost certainly
@@ -44,13 +44,25 @@ func containsMarkdown(s string) bool {
 	if strings.Contains(s, "```") {
 		return true
 	}
-	// Inline code: only count `…` runs that look paired and contain a
-	// non-space char. Bare backticks (e.g. quoting a single keystroke
-	// in prose) shouldn't trigger.
-	if i := strings.Index(s, "`"); i >= 0 {
-		if j := strings.Index(s[i+1:], "`"); j > 0 {
+	// Inline code uses matching backtick runs. Scan past unmatched runs
+	// rather than letting one literal backtick sequence hide later code.
+	// This is a routing heuristic, not a full Markdown parser.
+	seen := make(map[int]bool)
+	for rest := s; ; {
+		i := strings.IndexByte(rest, '`')
+		if i < 0 {
+			break
+		}
+		end := i + 1
+		for end < len(rest) && rest[end] == '`' {
+			end++
+		}
+		length := end - i
+		if seen[length] {
 			return true
 		}
+		seen[length] = true
+		rest = rest[end:]
 	}
 	for _, re := range markdownPatterns {
 		if re.MatchString(s) {

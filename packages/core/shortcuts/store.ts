@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 import {
+  FIXED_CONFLICT_SHORTCUTS,
   SHORTCUT_ACTIONS,
   SHORTCUT_ACTION_BY_ID,
   isShortcutAllowedForAction,
@@ -13,6 +14,7 @@ import {
   shortcutMatchesEvent,
   type ShortcutActionId,
   type ShortcutChord,
+  type ShortcutConflictId,
 } from "./definitions";
 
 export type ShortcutOverrides = Partial<Record<ShortcutActionId, ShortcutChord | null>>;
@@ -185,7 +187,7 @@ export function findShortcutConflict(
   actionId: ShortcutActionId,
   shortcut: ShortcutChord,
   event?: KeyboardEvent,
-): ShortcutActionId | null {
+): ShortcutConflictId | null {
   for (const action of SHORTCUT_ACTIONS) {
     if (action.id === actionId) continue;
     const existing = getShortcut(action.id);
@@ -197,6 +199,16 @@ export function findShortcutConflict(
         shortcutChordEquals(shortcutFirstStep(existing), shortcutFirstStep(shortcut)))
     ) {
       return action.id;
+    }
+  }
+  for (const fixed of FIXED_CONFLICT_SHORTCUTS) {
+    if (fixed.exemptActions?.includes(actionId)) continue;
+    if (
+      shortcutChordEquals(fixed.shortcut, shortcut) ||
+      (event !== undefined && !shortcut.then && shortcutMatchesEvent(fixed.shortcut, event)) ||
+      (!!shortcut.then && shortcutChordEquals(fixed.shortcut, shortcutFirstStep(shortcut)))
+    ) {
+      return fixed.id;
     }
   }
   return null;

@@ -43,8 +43,10 @@ func New(pool *pgxpool.Pool, workspaceID, userID string) *Fixture {
 // returns the new row's id.
 //
 // Cleanup runs in reverse creation order, so a row inserted after the row it
-// references is deleted before it and foreign keys hold without the test
-// spelling out a teardown order.
+// references is deleted before it without the test spelling out a teardown
+// order. That still matters with no foreign keys: the cleanups of agents and
+// runtimes leave a row in place while a squad or agent names it, as the
+// RESTRICT keys did.
 func (f *Fixture) Insert(t TB, table string, cols Cols) string {
 	t.Helper()
 
@@ -145,7 +147,8 @@ func (f *Fixture) User(t TB, name, email string, over ...Cols) string {
 	}, over))
 }
 
-// Workspace inserts a workspace row.
+// Workspace inserts a workspace row. Its cleanup is DeleteWorkspaceByID, so it
+// also clears the rows the workspace's dropped foreign keys used to cascade to.
 func (f *Fixture) Workspace(t TB, name, slug string, over ...Cols) string {
 	t.Helper()
 	return f.Insert(t, "workspace", merge(Cols{
@@ -301,9 +304,46 @@ func (f *Fixture) ChatSession(t TB, agentID string, over ...Cols) string {
 // ---- internals ------------------------------------------------------------
 
 func (f *Fixture) deleteOnCleanup(t TB, table, id string) {
+	sql := fmt.Sprintf("DELETE FROM %s WHERE id = $1", quoteIdent(table))
+	switch table {
+	case "workspace":
+		sql = DeleteWorkspaceByID
+	case "user":
+		// A user's rows no longer go with it (migrations 936-946).
+		sql = DeleteUserByID
+	case "chat_session":
+		// Nor do a session's messages (migrations 966-971).
+		sql = DeleteChatSessionByID
+	case "agent":
+		// Nor an agent's sessions, tasks and the rest (migrations 1000, 1019-1024).
+		sql = DeleteAgentByID
+	case "skill":
+		// Nor a skill's files (migrations 979-980).
+		sql = DeleteSkillByID
+	case "agent_task_queue":
+		// Nor a task's messages and usage (migrations 999, 1003-1007).
+		sql = DeleteTaskByID
+	case "issue":
+		// Nor an issue's tasks, comments and the rest (migrations 1001, 1008-1018).
+		sql = DeleteIssueByID
+	case "agent_runtime":
+		// Nor a runtime's tasks (migrations 1002, 1026).
+		sql = DeleteRuntimeByID
+	case "autopilot":
+		// Nor an autopilot's runs and triggers (migrations 994-996).
+		sql = DeleteAutopilotByID
+	case "squad":
+		// Nor a squad's members (migration 997).
+		sql = DeleteSquadByID
+	case "issue_label":
+		// Nor a label's issue assignments (migration 998).
+		sql = DeleteLabelByID
+	case "lark_installation":
+		// Nor an installation's bindings and dedup rows (migration 993).
+		sql = DeleteLarkInstallationByID
+	}
 	t.Cleanup(func() {
-		_, _ = f.Pool.Exec(context.Background(),
-			fmt.Sprintf("DELETE FROM %s WHERE id = $1", quoteIdent(table)), id)
+		_, _ = f.Pool.Exec(context.Background(), sql, id)
 	})
 }
 

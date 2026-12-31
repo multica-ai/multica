@@ -6,6 +6,8 @@
   "error_boundary": {
     "title": "Une erreur s'est produite lors de l'affichage de cette section.",
     "description": "Une erreur inattendue s'est produite.",
-    "try_again": "Réessayer"
+    "try_again": "Réessayer",
+    "chunk_description": "Cette partie de la page n'a pas pu être chargée. Rechargez la page et réessayez.",
+    "reload": "Recharger"
   }
 }

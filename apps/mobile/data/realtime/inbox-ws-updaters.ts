@@ -1,7 +1,6 @@
 /**
  * Mobile inbox cache patchers. Mirrors `packages/core/inbox/ws-updaters.ts`
- * (per CLAUDE.md "Mobile-owned updaters" — copy the design, don't import:
- * key factory binding + cache shape can drift independently).
+ * locally because mobile's key factory binding and cache shape can drift independently.
  *
  * Two cross-cutting events that change inbox state without firing an
  * `inbox:*` event:

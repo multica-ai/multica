@@ -212,7 +212,7 @@ func TestJoinShareLinkRefusedWhenWorkspaceIsFull(t *testing.T) {
 	userID := dbfx.User(t, "Member limit joiner", "joiner-"+uuid.NewString()+"@multica.ai")
 	useMemberLimit(t, workspaceID, entitlement.ActionEnforce, 5)
 
-	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code, userID))
+	wantMemberLimitReached(t, joinWorkspaceByLink(t, link.Code.String, userID))
 	if uses := dbfx.Count(t, `SELECT use_count FROM workspace_share_link WHERE id = $1`, link.ID); uses != 0 {
 		t.Fatalf("refused join used the link %d times", uses)
 	}
@@ -232,7 +232,7 @@ func TestJoinShareLinkTakesTheJoinersInvitationSlot(t *testing.T) {
 	pendingInvitation(t, workspaceID, "other-"+uuid.NewString()+"@multica.ai", "")
 	useMemberLimit(t, workspaceID, entitlement.ActionEnforce, 5)
 
-	joinWorkspaceByLink(t, link.Code, userID).Want(http.StatusOK)
+	joinWorkspaceByLink(t, link.Code.String, userID).Want(http.StatusOK)
 	if status, _ := invitationStatusOf(t, invitationID); status != "accepted" {
 		t.Fatalf("invitation status = %q, want accepted", status)
 	}

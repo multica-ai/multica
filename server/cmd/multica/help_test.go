@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // A group command's Long once went unrendered because subHelpTemplate printed
@@ -42,4 +43,58 @@ func TestRootHelpListsEveryCommand(t *testing.T) {
 			t.Errorf("multica --help does not list %q; set its GroupID in main.go", c.Name())
 		}
 	}
+}
+
+// Subcommand templates once hard-coded an extra "--help   Show help for
+// command" line under INHERITED FLAGS, so every page listed --help twice.
+// Cobra already adds -h/--help to each command's own FLAGS; every help page
+// must list it exactly once. Only flag lines count: examples may mention --help.
+func TestHelpListsHelpFlagOnce(t *testing.T) {
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		// Cobra adds the help flag right before rendering; mirror that here.
+		cmd.InitDefaultHelpFlag()
+		help := renderHelp(t, cmd)
+		count := 0
+		for _, line := range strings.Split(help, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			if fields[0] == "--help" || (fields[0] == "-h," && len(fields) > 1 && fields[1] == "--help") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s --help lists the --help flag %d times; want 1. Rendered:\n%s", cmd.CommandPath(), count, help)
+		}
+		for _, c := range cmd.Commands() {
+			if c.IsAvailableCommand() {
+				walk(c)
+			}
+		}
+	}
+	walk(rootCmd)
+}
+
+// pflag takes the first backquoted text in a flag's usage as its value
+// placeholder, so quoting a command there renders help like
+// "--fields issue get". Backquotes in a usage string must name a one-word
+// placeholder, as in "The revision `N` from ...".
+func TestFlagUsageBackquotesNamePlaceholder(t *testing.T) {
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+			if !strings.Contains(f.Usage, "`") {
+				return
+			}
+			if name, _ := pflag.UnquoteUsage(f); name == "" || strings.ContainsAny(name, " \t\n") {
+				t.Errorf("%s --%s: help shows %q as the value placeholder; remove the backquotes from its usage", cmd.CommandPath(), f.Name, name)
+			}
+		})
+		for _, c := range cmd.Commands() {
+			walk(c)
+		}
+	}
+	walk(rootCmd)
 }

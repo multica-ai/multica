@@ -64,6 +64,7 @@ vi.mock("@multica/core/issues/queries", () => ({
   }),
   issueKeys: {
     timeline: (id: string) => ["issues", "timeline", id],
+    commentTriggerPreview: (id: string) => ["issues", "comment-trigger-preview", id],
   },
 }));
 
@@ -84,34 +85,38 @@ const cacheUpdates = vi.hoisted(() => ({
   isFetching: 0,
   timelineCache: undefined as unknown,
   threadCaches: [] as Array<[unknown, unknown]>,
+  previewCaches: [] as Array<[unknown, unknown]>,
 }));
 
 vi.mock("@tanstack/react-query", async () => {
   const actual = await vi.importActual<typeof import("@tanstack/react-query")>(
     "@tanstack/react-query",
   );
+  // One instance for every render, as QueryClientProvider hands out.
+  const client = {
+    invalidateQueries: vi.fn(() => {
+      cacheUpdates.invalidations += 1;
+    }),
+    setQueryData: vi.fn((_key: unknown, updater: unknown) => {
+      cacheUpdates.last = typeof updater === "function"
+        ? (updater as (old: unknown) => unknown)(queryState.data)
+        : updater;
+    }),
+    getQueryData: vi.fn(() => cacheUpdates.timelineCache),
+    getQueriesData: vi.fn(({ queryKey }: { queryKey: string[] }) =>
+      queryKey.includes("comment-trigger-preview") ? cacheUpdates.previewCaches : cacheUpdates.threadCaches),
+    cancelQueries: vi.fn(async () => {
+      cacheUpdates.cancellations += 1;
+    }),
+    isFetching: vi.fn(() => cacheUpdates.isFetching),
+  };
   return {
     ...actual,
     useQuery: (options: { queryKey: string[] }) => ({
       data: options.queryKey.includes("thread") ? queryState.threadData : queryState.data,
       isLoading: options.queryKey.includes("thread") ? false : queryState.isLoading,
     }),
-    useQueryClient: () => ({
-      invalidateQueries: vi.fn(() => {
-        cacheUpdates.invalidations += 1;
-      }),
-      setQueryData: vi.fn((_key: unknown, updater: unknown) => {
-        cacheUpdates.last = typeof updater === "function"
-          ? (updater as (old: unknown) => unknown)(queryState.data)
-          : updater;
-      }),
-      getQueryData: vi.fn(() => cacheUpdates.timelineCache),
-      getQueriesData: vi.fn(() => cacheUpdates.threadCaches),
-      cancelQueries: vi.fn(async () => {
-        cacheUpdates.cancellations += 1;
-      }),
-      isFetching: vi.fn(() => cacheUpdates.isFetching),
-    }),
+    useQueryClient: () => client,
     useMutationState: () => [],
   };
 });
@@ -120,13 +125,17 @@ vi.mock("@multica/core/realtime", () => ({
   useWSEvent: (event: string, handler: (payload: unknown) => void) => {
     wsHandlers.set(event, handler);
   },
-  useWSReconnect: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
+import { toast } from "sonner";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { getTestResources } from "../../test/i18n";
+import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
+import { registerReplyComposerFocus } from "../components/composer-focus";
 import { useIssueTimeline } from "./use-issue-timeline";
 
 describe("useIssueTimeline", () => {
@@ -146,6 +155,9 @@ describe("useIssueTimeline", () => {
     cacheUpdates.isFetching = 0;
     cacheUpdates.timelineCache = undefined;
     cacheUpdates.threadCaches = [];
+    cacheUpdates.previewCaches = [];
+    usePendingCommentsStore.getState().reset();
+    useCommentDraftStore.setState({ drafts: {} });
   });
 
   // CommentCard is wrapped in React.memo (perf fix for long timelines, see
@@ -173,6 +185,26 @@ describe("useIssueTimeline", () => {
     expect(result.current.deleteComment).toBe(first.deleteComment);
     expect(result.current.toggleReaction).toBe(first.toggleReaction);
     expect(result.current.submitComment).toBe(first.submitComment);
+  });
+
+  it.each([
+    ["issue_assignee", "Comment posted, but the assigned agent wasn't triggered (No permission to use)"],
+    ["thread_parent", "Comment posted, but the agent you replied to wasn't triggered (No permission to use)"],
+  ])("warns about a refused %s after sending only when the composer had not", async (source, message) => {
+    const refusal = { target_type: "agent", target_id: "agent-1", status: "blocked", reason_code: "invocation_not_allowed", source };
+    const created = { id: "c-1", content: "hi", trigger_outcomes: [refusal] };
+    stableHandles.createMutateAsync.mockResolvedValueOnce(created).mockResolvedValueOnce(created);
+    vi.mocked(toast.warning).mockClear();
+    const { result } = renderHook(() => useIssueTimeline("issue-1", "user-1"), {
+      wrapper: ({ children }) => <I18nProvider locale="en" resources={getTestResources()}>{children}</I18nProvider>,
+    });
+
+    await act(async () => { await result.current.submitComment("hi"); });
+    expect(vi.mocked(toast.warning).mock.calls).toEqual([[message]]);
+
+    cacheUpdates.previewCaches = [[["preview"], { agents: [], blocked: [refusal] }]];
+    await act(async () => { await result.current.submitComment("hi again"); });
+    expect(toast.warning).toHaveBeenCalledTimes(1);
   });
 
   it("passes suppressed agent ids through editComment", async () => {
@@ -792,5 +824,138 @@ describe("useIssueTimeline", () => {
       existing: existingReaction,
       actorId: "user-1",
     });
+  });
+
+  it("merges pending comments, deduplicates WS comment:created, and recovers failed comments via retry/edit/discard", async () => {
+    const pending = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Optimistic note",
+      createdAt: "2026-05-06T06:00:00Z",
+    });
+
+    queryState.data = [];
+    const { result, rerender } = renderHook(() => useIssueTimeline("issue-1", "user-1"));
+    expect(result.current.timeline).toHaveLength(1);
+    expect(result.current.timeline[0]?.id).toBe(pending.clientId);
+    expect(result.current.timeline[0]?.optimistic_status).toBe("pending");
+
+    // WS comment:created matches and hides the pending bubble so zero duplicates appear
+    const handler = wsHandlers.get("comment:created")!;
+    act(() => {
+      handler({
+        comment: {
+          id: "server-comment-1",
+          issue_id: "issue-1",
+          author_type: "member",
+          author_id: "user-1",
+          content: "Optimistic note",
+          parent_id: null,
+          created_at: "2026-05-06T06:00:00Z",
+          updated_at: "2026-05-06T06:00:00Z",
+          type: "comment",
+          reactions: [],
+          attachments: [],
+        },
+      });
+    });
+    queryState.data = cacheUpdates.last;
+    rerender();
+    expect(result.current.timeline.map((e) => e.id)).toEqual(["server-comment-1"]);
+
+    // Failed comment edit restores draft and removes failed bubble
+    const failed = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed message",
+      createdAt: "2026-05-06T06:05:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failed.clientId, "Offline");
+    });
+    expect(result.current.timeline.some((e) => e.id === failed.clientId && e.optimistic_status === "failed")).toBe(true);
+
+    act(() => {
+      result.current.editPendingComment(failed.clientId);
+    });
+    expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("Failed message");
+    expect(usePendingCommentsStore.getState().getById("issue-1", failed.clientId)).toBeUndefined();
+
+    // Failed comment retry re-calls createComment with the same clientId
+    const failedForRetry = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Retry payload",
+      createdAt: "2026-05-06T06:06:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedForRetry.clientId, "500");
+    });
+    await act(async () => {
+      await result.current.retryPendingComment(failedForRetry.clientId);
+    });
+    expect(stableHandles.createMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "Retry payload",
+        clientId: failedForRetry.clientId,
+        idempotencyKey: failedForRetry.idempotencyKey,
+        authorId: "user-1",
+      }),
+    );
+
+    // Discard removes failed bubble
+    act(() => {
+      result.current.discardPendingComment(failedForRetry.clientId);
+    });
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedForRetry.clientId)).toBeUndefined();
+
+    // Failed thread reply edit restores draft to reply:<issueId>:<rootId> and focuses the thread ReplyInput
+    queryState.data = [
+      {
+        type: "comment",
+        id: "root-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Root comment",
+        parent_id: null,
+        created_at: "2026-05-06T05:00:00Z",
+        updated_at: "2026-05-06T05:00:00Z",
+        reactions: [],
+        attachments: [],
+      },
+      {
+        type: "comment",
+        id: "reply-1",
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "First reply",
+        parent_id: "root-1",
+        created_at: "2026-05-06T05:01:00Z",
+        updated_at: "2026-05-06T05:01:00Z",
+        reactions: [],
+        attachments: [],
+      },
+    ];
+    rerender();
+    const focusReplySpy = vi.fn();
+    const releaseReplyFocus = registerReplyComposerFocus("reply:issue-1:root-1", focusReplySpy);
+    const failedReply = usePendingCommentsStore.getState().enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "Failed reply text",
+      parentId: "reply-1",
+      createdAt: "2026-05-06T06:07:00Z",
+    });
+    act(() => {
+      usePendingCommentsStore.getState().markFailed("issue-1", failedReply.clientId, "Offline");
+    });
+    act(() => {
+      result.current.editPendingComment(failedReply.clientId);
+    });
+    releaseReplyFocus();
+
+    expect(useCommentDraftStore.getState().getDraft("reply:issue-1:root-1")).toBe("Failed reply text");
+    expect(focusReplySpy).toHaveBeenCalledTimes(1);
+    expect(usePendingCommentsStore.getState().getById("issue-1", failedReply.clientId)).toBeUndefined();
   });
 });

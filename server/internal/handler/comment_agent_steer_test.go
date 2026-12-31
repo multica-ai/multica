@@ -25,7 +25,7 @@ func newAgentSteerFixture(t *testing.T) agentSteerFixture {
 	t.Helper()
 	f := newSupplementFixture(t, "claude", "running", true)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	callerAgent, callerTask := runningAgentCaller(t, f, "Steer caller")
 	return agentSteerFixture{supplementFixture: f, callerAgent: callerAgent, callerTask: callerTask}
 }
@@ -302,8 +302,8 @@ func TestSquadSteerRuleFollowsTheDaemonsCLI(t *testing.T) {
 		t.Skip("database not available")
 	}
 	squad := db.Squad{Name: "Steer rule"}
-	with := buildSquadLeaderBriefing(t.Context(), testHandler.Queries, squad, false, leaderNoWorkflow, true)
-	without := buildSquadLeaderBriefing(t.Context(), testHandler.Queries, squad, false, leaderNoWorkflow, false)
+	with := leaderBriefingForTest(t, squad, false, true)
+	without := leaderBriefingForTest(t, squad, false, false)
 	if !strings.Contains(with, "--steer-active") || strings.Contains(without, "--steer") {
 		t.Fatalf("steer rule: with=%v without=%v", strings.Contains(with, "--steer-active"), strings.Contains(without, "--steer"))
 	}

@@ -106,7 +106,7 @@ func TestReportCursorMcpLoginNoticePostsOnlyWhenLoginMissing(t *testing.T) {
 	}
 	rows := rec.snapshot()
 	loginDir := filepath.Join(filepath.Dir(store), "login")
-	if len(rows) != 1 || rows[0].Type != "text" || rows[0].Seq != 1 ||
+	if len(rows) != 1 || rows[0].Type != "notice" || rows[0].Seq != 1 ||
 		!strings.Contains(rows[0].Content, "mcp login mobbin") || !strings.Contains(rows[0].Content, loginDir) ||
 		strings.Contains(rows[0].Content, taskRoot) {
 		t.Fatalf("notice should point at the agent's login workspace, not the task: %+v", rows)

@@ -38,6 +38,21 @@ func TestDimensions(t *testing.T) {
 	}
 }
 
+// The package registers the WebP decoder itself: in this test binary nothing
+// else imports it, so a missing import fails here.
+func TestDimensionsWebP(t *testing.T) {
+	const width, height = 900, 1600
+	payload := binary.LittleEndian.AppendUint32([]byte{0x2f}, (width-1)|(height-1)<<14)
+	data := append([]byte("RIFF"), 0, 0, 0, 0)
+	data = append(data, "WEBPVP8L"...)
+	data = binary.LittleEndian.AppendUint32(data, uint32(len(payload)))
+	data = append(append(data, payload...), 0)
+	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+	if size, ok := Dimensions(data); !ok || size != (Size{width, height}) {
+		t.Fatalf("Dimensions = %+v, %v", size, ok)
+	}
+}
+
 func TestDimensionsReadsHeaderWithoutPixelDecode(t *testing.T) {
 	// A valid IHDR with no pixel data is sufficient, even for huge images.
 	header := make([]byte, 13)

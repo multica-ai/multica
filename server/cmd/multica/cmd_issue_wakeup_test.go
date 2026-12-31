@@ -192,6 +192,20 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 			t.Errorf("max_fires not sent: %+v", calls[len(calls)-1].body)
 		}
 	}
+	before := len(calls)
+	for _, args := range [][]string{
+		{"create", issue, "--max-fires", "0"},
+		{"update", issue, "w1", "--max-fires", "0"},
+		{"create", issue, "--max-fires", "-1"},
+		{"create", issue, "--max-fires", "1001"},
+	} {
+		if err := run(append(args, "--instruction", "go", "--until-pr", "checks", "--mode", "continuous")...); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if len(calls) != before {
+		t.Errorf("invalid --max-fires sent %d requests", len(calls)-before)
+	}
 	for _, bad := range [][]string{
 		{"--until-status", "done", "--until-label", "l1"},
 		{"--stage", "2"},

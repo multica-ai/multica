@@ -747,6 +747,8 @@ func (s *RegistrationService) finishSuccess(ctx context.Context, sess *registrat
 		msg := err.Error()
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+			// Give the connection back: the owner is read on another one.
+			_ = tx.Rollback(ctx)
 			msg = s.liveOwnerConflictMessage(ctx, sess.workspaceID, res.ClientID)
 		}
 		s.markError(sess, RegistrationReasonInstallationConflict, msg)

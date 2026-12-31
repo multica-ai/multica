@@ -40,11 +40,12 @@ import { filterIssues, type IssueFilters } from "../utils/filter";
 import { getMoveAnchors, insertIdByPosition, IssueCardPointerSensor } from "../utils/drag-utils";
 import type { SwimlaneGrouping } from "@multica/core/issues/stores/view-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { childrenByParentsOptions, issueKeys } from "@multica/core/issues/queries";
+import { childIssuesOptions, childrenByParentsOptions, issueKeys } from "@multica/core/issues/queries";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -61,6 +62,7 @@ import { StatusHeading } from "./status-heading";
 import { InfiniteScrollSentinel } from "./infinite-scroll-sentinel";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { AppLink } from "../../navigation";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { VirtuosoSeed } from "../../common/virtuoso-seed";
@@ -663,6 +665,7 @@ function SwimLaneViewImpl({
 
   const activeFilters = useMemo(() => ({
     // Status is enforced by visible-column rendering, not by filterIssues
+    assigneeTypeFilter: activeFiltersProp?.assigneeTypeFilter,
     statusFilters: [],
     priorityFilters: activeFiltersProp?.priorityFilters ?? [],
     assigneeFilters: activeFiltersProp?.assigneeFilters ?? [],
@@ -773,11 +776,12 @@ function SwimLaneViewImpl({
 
   // Pure cache observers — enabled:false so no fetch fires, just re-renders
   // when setQueryData writes to these keys (from batch hydration, optimistic
-  // mutations, or WS events).
+  // mutations, or WS events). They share the real queryFn: TanStack refetches a
+  // query with whichever observer's options were set last, so a stub here would
+  // answer the refetch of a parent also open in a peek (MUL-12114).
   const perParentChildrenLists = useQueries({
     queries: subscribedParentIds.map((parentId) => ({
-      queryKey: issueKeys.children(wsId, parentId),
-      queryFn: async (): Promise<Issue[]> => [],
+      ...childIssuesOptions(wsId, parentId),
       enabled: false,
     })),
     combine: combineChildrenLists,
@@ -1495,11 +1499,7 @@ function SwimLaneViewImpl({
         ref={attachScroller}
         data-tab-scroll-root="swimlane"
         data-board-scroller=""
-        className={cn(
-          "flex flex-1 min-h-0 gap-4 overflow-auto p-4",
-          // Room to scroll the last status clear of an open side peek (see BoardView).
-          "group-data-[peek-open]/peek:after:w-(--issue-peek-width) group-data-[peek-open]/peek:after:shrink-0 group-data-[peek-open]/peek:after:content-['']",
-        )}
+        className="flex flex-1 min-h-0 gap-4 overflow-auto p-4"
       >
         <div className="flex shrink-0 flex-col" style={{ width: `${trackWidth}px` }}>
         {groupBranches?.isError && laneGroups.length === 0 && (
@@ -1709,7 +1709,7 @@ function DraggableSwimLane({
   }, 0);
 
   return (
-    <div ref={setNodeRef} style={style} className={`flex flex-col transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${isDragging ? "opacity-50" : ""}`}>
+    <div ref={setNodeRef} style={style} className={`flex flex-col transition-opacity duration-150 ease-ui-out motion-reduce:transition-none ${isDragging ? "opacity-50" : ""}`}>
       {/* Non-interactive container — the inner collapse button and any
           ancillary links (e.g. open-parent) are independent controls so we
           don't nest an <a> inside a <button>. The drag listeners attach
@@ -1732,7 +1732,10 @@ function DraggableSwimLane({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors hover:bg-accent/70"
         >
           <ChevronRight
-            className={`!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform ${isCollapsed ? "" : "rotate-90"}`}
+            className={cn(
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-[rotate] duration-150 ease-ui-out motion-reduce:transition-none",
+              !isCollapsed && "rotate-90",
+            )}
           />
           {lane.parentIssue && (
             <StatusIcon
@@ -1757,9 +1760,11 @@ function DraggableSwimLane({
               {lane.identifier}
             </span>
           )}
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {laneTotal}
-          </span>
+          <NumberFlow
+            value={laneTotal}
+            format={{ maximumFractionDigits: 0 }}
+            className="shrink-0 text-caption text-muted-foreground"
+          />
         </button>
         {lane.parentIssue && (
           <DeferredTooltip
@@ -1777,7 +1782,7 @@ function DraggableSwimLane({
         )}
       </div>
       {/* Cells row — each cell mirrors a BoardColumn body */}
-      {!isCollapsed && (
+      <PanelDisclosure open={!isCollapsed}>
         <div style={gridStyle}>
           {sortedStatuses.map((status) => {
             const cId = cellId(lane.key, status);
@@ -1805,7 +1810,7 @@ function DraggableSwimLane({
             );
           })}
         </div>
-      )}
+      </PanelDisclosure>
     </div>
   );
 }
@@ -1892,7 +1897,7 @@ function SwimLaneCell({
               issue={issue}
               childProgress={childProgressMap.get(issue.id)}
               project={
-                issue.project_id ? projectMap?.get(issue.project_id) : undefined
+                issue.project_id ? (projectMap ? projectMap.get(issue.project_id) : null) : undefined
               }
               disableSorting={sortBy !== "position"}
             />

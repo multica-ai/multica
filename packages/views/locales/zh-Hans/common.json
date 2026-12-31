@@ -58,84 +58,37 @@
     "hours_ago": "{{count}} 小时前",
     "days_ago": "{{count}} 天前"
   },
-  "lark_bind": {
-    "page_title": "关联飞书 / Lark 账号",
-    "redeeming": "正在关联账号...",
-    "needs_auth_description": "登录 Multica，将你的飞书 / Lark 账号关联到当前账号。",
+  "channel_bind": {
+    "page_title": "绑定聊天账号",
+    "loading": "加载中...",
+    "needs_auth_description": "请登录要绑定的 Multica 账号。",
     "sign_in": "登录",
-    "done_title": "关联成功",
-    "done_description": "下次在飞书 / Lark 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
+    "workspace_label": "工作区",
+    "agent_label": "智能体",
+    "multica_account_label": "Multica 账号",
+    "consequence": "绑定后，这个聊天账号发给机器人的消息会以你的身份运行。",
+    "confirm": "绑定账号",
+    "retry": "重试",
+    "done_title": "绑定成功",
+    "done_description": "下次向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
     "error_title": "绑定未完成",
-    "error_admin_hint": "如果反复失败，请让工作区管理员从飞书重新发送绑定链接。",
-    "error_missing_token": "链接缺少绑定 token。请让 Bot 在飞书重新发送一份。",
-    "error_expired": "绑定链接无效或已过期（有效期 15 分钟）。请让 Bot 重新发送一份。",
-    "error_already_bound": "该飞书 / Lark 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
-    "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
-    "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
-  },
-  "slack_bind": {
-    "page_title": "关联 Slack 账号",
-    "redeeming": "正在关联账号...",
-    "needs_auth_description": "登录 Multica，将你的 Slack 账号关联到当前账号。",
-    "sign_in": "登录",
-    "done_title": "关联成功",
-    "done_description": "下次在 Slack 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
-    "error_title": "关联未完成",
-    "error_admin_hint": "如果反复失败，请在 Slack 重新向机器人发消息以获取新的链接。",
-    "error_missing_token": "链接缺少 token。请在 Slack 重新向机器人发消息以获取新的链接。",
-    "error_expired": "链接无效或已过期（有效期 15 分钟）。请重新向机器人发消息获取新的链接。",
-    "error_already_bound": "该 Slack 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
-    "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
-    "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
-  },
-  "dingtalk_bind": {
-    "page_title": "关联钉钉账号",
-    "redeeming": "正在关联账号...",
-    "needs_auth_description": "登录 Multica，将你的钉钉账号关联到当前账号。",
-    "sign_in": "登录",
-    "done_title": "关联成功",
-    "done_description": "下次在钉钉向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
-    "error_title": "关联未完成",
-    "error_admin_hint": "如果反复失败，请在钉钉重新向机器人发消息以获取新的链接。",
-    "error_missing_token": "链接缺少 token。请在钉钉重新向机器人发消息以获取新的链接。",
-    "error_expired": "链接无效或已过期（有效期 15 分钟）。请重新向机器人发消息获取新的链接。",
-    "error_already_bound": "该钉钉账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
-    "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
-    "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
-  },
-  "telegram_bind": {
-    "page_title": "绑定你的 Telegram 账号",
-    "redeeming": "正在关联账号...",
-    "needs_auth_description": "登录 Multica，将你的 Telegram 账号关联到当前账号。",
-    "sign_in": "登录",
-    "done_title": "关联成功",
-    "done_description": "下次在 Telegram 向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
-    "error_title": "绑定未完成",
-    "error_admin_hint": "如果问题持续出现，请在 Telegram 中再给机器人发一条消息以获取新链接。",
-    "error_missing_token": "链接缺少 token。请在 Telegram 中再给机器人发一条消息以获取新链接。",
+    "error_missing_token": "链接缺少 token。请再给机器人发一条消息以获取新链接。",
     "error_expired": "链接无效或已过期（有效期 15 分钟）。请再给机器人发一条消息以获取新链接。",
-    "error_already_bound": "该 Telegram 账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
+    "error_already_bound": "该聊天账号已绑定到其他 Multica 账号，请先在那个账号的个人资料设置中解除绑定。",
     "error_not_member": "当前登录的 Multica 账号不是该工作区的成员。",
-    "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
+    "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。",
+    "platform": {
+      "feishu": "飞书 / Lark",
+      "slack": "Slack",
+      "dingtalk": "钉钉",
+      "telegram": "Telegram",
+      "wecom": "企业微信",
+      "weixin": "微信"
+    }
   },
   "expandable_description": {
     "expand": "展开",
     "collapse": "收起"
-  },
-  "wecom_bind": {
-    "page_title": "关联企业微信账号",
-    "redeeming": "正在关联账号...",
-    "needs_auth_description": "登录 Multica，将你的企业微信账号关联到当前账号。",
-    "sign_in": "登录",
-    "done_title": "关联成功",
-    "done_description": "下次在企业微信向机器人发送消息时，会直接送达对应的智能体。你可以关闭此页面。",
-    "error_title": "关联未完成",
-    "error_admin_hint": "如果反复失败，请在企业微信重新向机器人发消息以获取新的链接。",
-    "error_missing_token": "链接缺少 token。请在企业微信重新向机器人发消息以获取新的链接。",
-    "error_expired": "链接无效或已过期（有效期 15 分钟）。请重新向机器人发消息获取新的链接。",
-    "error_already_bound": "该企业微信账号已关联到其他 Multica 账号，请先在原账号中解除关联后再试。",
-    "error_not_member": "你登录的 Multica 账号不是当前工作区成员。",
-    "error_unknown": "出现未知错误。请稍后再试，如反复失败请联系工作区管理员。"
   },
   "not_found": {
     "title": "页面未找到",
@@ -143,6 +96,22 @@
     "back_to_multica": "返回 Multica"
   },
   "navigation": {
-    "open_in_new_tab": "在新标签页打开"
+    "open_in_new_tab": "在新标签页打开",
+    "open_in_desktop": "在桌面端打开"
+  },
+  "date_input": {
+    "placeholder": "试试 fri、下周五、12月25日...",
+    "invalid": "请输入有效日期，例如 fri、下周五或 12月25日。"
+  },
+  "desktop_handoff": {
+    "prompt_title": "在桌面端打开？",
+    "prompt_body": "打开一次后，以后会自动跳转",
+    "open_in_desktop": "在桌面端打开",
+    "dont_ask_again": "不再提示",
+    "opening_title": "正在用桌面端打开",
+    "opening_body": "没反应？再试一次，或直接在网页里看。",
+    "disable_auto_open": "不再自动打开",
+    "try_again": "再试一次",
+    "close": "关闭"
   }
 }

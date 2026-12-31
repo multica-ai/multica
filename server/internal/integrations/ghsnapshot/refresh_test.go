@@ -6,12 +6,14 @@ import (
 	"crypto/rsa"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -102,11 +104,33 @@ func TestManagerDisabledNoOps(t *testing.T) {
 	}
 	m.Enqueue(1, "o", "r", 2)
 	m.MaybeEnqueueOnView(1, "o", "r", 2, time.Time{}, false)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 2)
 	if len(m.queue) != 0 {
 		t.Fatalf("disabled manager enqueued %d items, want 0", len(m.queue))
 	}
 	// Start must be a safe no-op (no workers, no panic).
 	m.Start(context.Background())
+}
+
+type errRow struct{ err error }
+
+func (r errRow) Scan(...any) error { return r.err }
+
+type failingQueryRowDB struct{ queryCountingDB }
+
+func (*failingQueryRowDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return errRow{err: errors.New("database unavailable")}
+}
+
+// TestEnqueueIfConsumedDropsOnGateError: a failed gate lookup drops the
+// refresh instead of enqueueing it, so a database hiccup cannot release every
+// unconsumed PR onto the GitHub API. The sweeps re-arm consumed PRs later.
+func TestEnqueueIfConsumedDropsOnGateError(t *testing.T) {
+	m := NewManager(enabledClient(t), db.New(&failingQueryRowDB{}), nil, nil)
+	m.EnqueueIfConsumed(context.Background(), 1, "o", "r", 7)
+	if len(m.queue) != 0 {
+		t.Fatalf("gate error enqueued %d items, want 0", len(m.queue))
+	}
 }
 
 // TestEnqueueCoalesces proves the dedup / single-in-flight key (acceptance
@@ -135,14 +159,13 @@ func TestMaybeEnqueueOnViewRespectsTTL(t *testing.T) {
 	now := time.Unix(10000, 0)
 	m.now = func() time.Time { return now }
 
-	m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) // fresh (<60s)
-	if len(m.queue) != 0 {
+	if m.MaybeEnqueueOnView(1, "o", "r", 1, now.Add(-10*time.Second), true) || len(m.queue) != 0 { // fresh (<60s)
 		t.Fatal("fresh snapshot should not refresh on view")
 	}
-	m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
-	m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)            // never fetched
-	if len(m.queue) != 2 {
-		t.Fatalf("stale/missing snapshots enqueued %d, want 2", len(m.queue))
+	stale := m.MaybeEnqueueOnView(1, "o", "r", 2, now.Add(-5*time.Minute), true) // stale
+	missing := m.MaybeEnqueueOnView(1, "o", "r", 3, time.Time{}, false)          // never fetched
+	if !stale || !missing || len(m.queue) != 2 {
+		t.Fatalf("stale/missing snapshots enqueued %d (reported %v, %v), want 2", len(m.queue), stale, missing)
 	}
 }
 
@@ -267,23 +290,199 @@ func TestPersistentRateLimitReturnsToTTLSweep(t *testing.T) {
 	}
 }
 
+func beginChaseRefresh(m *Manager, addr address) {
+	m.mu.Lock()
+	m.active[addr], m.inFlight[addr] = true, true
+	m.mu.Unlock()
+}
+
+func finishUndecidedRefresh(m *Manager, addr address) {
+	beginChaseRefresh(m, addr)
+	m.finish(addr, true)
+}
+
 // TestScheduleChaseBounded proves the chase window terminates (acceptance
-// criterion 7): after maxChaseAttempts the address stops being rescheduled.
+// criterion 7): consecutive timed retries stop after maxChaseAttempts.
 func TestScheduleChaseBounded(t *testing.T) {
-	m := NewManager(enabledClient(t), nil, nil, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	m.ctx = ctx
-	addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1}
-	for i := 0; i < maxChaseAttempts; i++ {
-		m.scheduleChase(addr)
-		if m.attempts[addr] != i+1 {
-			t.Fatalf("attempt %d recorded as %d", i+1, m.attempts[addr])
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1}
+		finishUndecidedRefresh(m, addr)
+		retries := 0
+		for {
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if len(m.queue) == 0 {
+				break
+			}
+			if <-m.queue != addr {
+				t.Fatal("chase queued the wrong address")
+			}
+			retries++
+			// The retried fetch is still undecided.
+			m.mu.Lock()
+			m.inFlight[addr] = true
+			m.mu.Unlock()
+			m.finish(addr, true)
 		}
+		if retries != maxChaseAttempts {
+			t.Fatalf("chase ran %d timed retries, want %d", retries, maxChaseAttempts)
+		}
+		if len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+			t.Fatal("chase past the cap retained state")
+		}
+	})
+}
+
+// TestChaseBurstKeepsScheduledRetry: undecided webhook refreshes count toward
+// the cap, but reaching it must not cancel the retry already scheduled.
+func TestChaseBurstKeepsScheduledRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 1}
+		for range maxChaseAttempts + 1 {
+			finishUndecidedRefresh(m, addr)
+		}
+		m.mu.Lock()
+		attempts, scheduled := m.attempts[addr], m.chaseTimers[addr] != nil
+		m.mu.Unlock()
+		if attempts != maxChaseAttempts || !scheduled {
+			t.Fatalf("burst left attempts=%d scheduled=%v, want capped count and the first retry", attempts, scheduled)
+		}
+		time.Sleep(m.chaseBackoff[0])
+		synctest.Wait()
+		if len(m.queue) != 1 || <-m.queue != addr {
+			t.Fatal("burst canceled the scheduled retry")
+		}
+		// The retry is still undecided; the window is exhausted, so it stops.
+		m.mu.Lock()
+		m.inFlight[addr] = true
+		m.mu.Unlock()
+		m.finish(addr, true)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(m.queue)+len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+			t.Fatal("exhausted chase kept retrying or retained state")
+		}
+	})
+}
+
+func TestChaseSettlementKeepsGenericRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), db.New(&queryCountingDB{}), nil, nil)
+		m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+			return &PRSnapshot{}, nil
+		}
+		addr := address{InstallationID: 1, Number: 1}
+		finishUndecidedRefresh(m, addr)
+		m.scheduleRetry(addr, time.Hour)
+		beginChaseRefresh(m, addr)
+		chase := m.process(t.Context(), addr) // No remaining PR rows.
+		m.finish(addr, chase)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(m.attempts)+len(m.chaseTimers)+len(m.queue) != 0 {
+			t.Fatal("settled chase survived")
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(m.queue) != 1 || <-m.queue != addr {
+			t.Fatal("settlement canceled the independent retry")
+		}
+	})
+}
+
+func TestChaseKeepsFirstDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{Number: 1}
+		timeStep := m.chaseBackoff[0] / 2
+		finishUndecidedRefresh(m, addr)
+		time.Sleep(timeStep)
+		finishUndecidedRefresh(m, addr)
+		time.Sleep(timeStep)
+		synctest.Wait()
+		if len(m.queue) != 1 || <-m.queue != addr || m.attempts[addr] != 2 {
+			t.Fatal("duplicate chase postponed the first deadline or lost an attempt")
+		}
+		m.finish(addr, false)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(m.queue) != 0 || len(m.attempts) != 0 {
+			t.Fatal("duplicate timer or abandoned attempts survived")
+		}
+	})
+}
+
+func TestChaseActiveOverlap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{Number: 1}
+		finishUndecidedRefresh(m, addr)
+		beginChaseRefresh(m, addr)
+		// The old timer expires after process returns an undecided result
+		// but before the worker can finish.
+		chase := true
+		time.Sleep(m.chaseBackoff[0])
+		synctest.Wait()
+		if m.trailing[addr] || len(m.queue) != 0 || m.attempts[addr] != 1 {
+			t.Fatal("chase duplicated an active refresh or reset its backoff")
+		}
+		m.finish(addr, chase)
+		time.Sleep(m.chaseBackoff[0])
+		synctest.Wait()
+		if len(m.queue) != 0 {
+			t.Fatal("active worker restarted the backoff")
+		}
+		time.Sleep(m.chaseBackoff[1] - m.chaseBackoff[0])
+		synctest.Wait()
+		if len(m.queue) != 1 || <-m.queue != addr {
+			t.Fatal("active worker did not continue the chase")
+		}
+	})
+}
+
+func TestChaseStaleCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		addr := address{Number: 1}
+		finishUndecidedRefresh(m, addr)
+		// Simulate a replacement after Stop lost the race: leave the old callback runnable.
+		m.mu.Lock()
+		delete(m.chaseTimers, addr)
+		m.scheduleChaseLocked(addr)
+		replacement := m.chaseTimers[addr]
+		m.mu.Unlock()
+		time.Sleep(m.chaseBackoff[0])
+		synctest.Wait()
+		if m.chaseTimers[addr] != replacement || m.attempts[addr] != 2 || len(m.queue) != 0 {
+			t.Fatal("stale callback interfered with replacement")
+		}
+	})
+}
+
+func TestChaseQueueFull(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(enabledClient(t), nil, nil, nil)
+		m.queue = make(chan address)
+		finishUndecidedRefresh(m, address{Number: 1})
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+			t.Fatal("dropped chase retained state")
+		}
+	})
+}
+
+// TestRefreshResultsAreRecorded keeps the results reported here in step with
+// the label values the metrics package accepts; an unknown one is dropped.
+func TestRefreshResultsAreRecorded(t *testing.T) {
+	m := metrics.NewBusinessMetrics()
+	results := []string{RefreshChanged, RefreshUnchanged, RefreshHeadMismatch, RefreshFailed}
+	for _, r := range results {
+		m.RecordGitHubPRSnapshotRefresh(r)
 	}
-	// One more chase past the cap clears tracking and does not reschedule.
-	m.scheduleChase(addr)
-	if _, ok := m.attempts[addr]; ok {
-		t.Fatal("chase past the cap must stop and clear attempts")
+	if got := metrics.SumAllCounters(m); got != float64(len(results)) {
+		t.Fatalf("recorded %v refresh results, want %d", got, len(results))
 	}
 }

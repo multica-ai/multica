@@ -54,7 +54,7 @@ func TestOutboundRevocationStopsDeferredText(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
 	h.text("我")
 	h.o.handleTaskMessage(events.Event{
-		TaskID: h.taskID, Type: protocol.EventTaskMessage,
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 		Payload: protocol.TaskMessagePayload{Type: "text", Content: "会检查这些文件。"},
 	})
 	h.o.q.(*fakeTelegramOutboundQueries).installation.Status = "revoked"

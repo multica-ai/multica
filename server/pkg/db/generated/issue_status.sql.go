@@ -19,7 +19,7 @@ WHERE id = $1::uuid
   AND workspace_id = $2::uuid
   AND is_system = FALSE
   AND archived_at IS NULL
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type ArchiveIssueStatusEntryParams struct {
@@ -50,6 +50,8 @@ func (q *Queries) ArchiveIssueStatusEntry(ctx context.Context, arg ArchiveIssueS
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
@@ -75,7 +77,7 @@ func (q *Queries) CountIssuesUsingStatusKey(ctx context.Context, arg CountIssues
 }
 
 const createIssueStatusEntry = `-- name: CreateIssueStatusEntry :one
-INSERT INTO issue_status (workspace_id, key, name, description, category, color, icon, position)
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, icon, position, parks_agent)
 VALUES (
     $1::uuid,
     $2::text,
@@ -89,9 +91,10 @@ VALUES (
          WHERE workspace_id = $1::uuid
 		   AND category = $5::text),
         0
-    )
+    ),
+    $8::bool
 )
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type CreateIssueStatusEntryParams struct {
@@ -102,6 +105,7 @@ type CreateIssueStatusEntryParams struct {
 	Category    string      `json:"category"`
 	Color       string      `json:"color"`
 	Icon        string      `json:"icon"`
+	ParksAgent  bool        `json:"parks_agent"`
 }
 
 // Custom statuses only: is_system is never set here, so the canonical-key and
@@ -115,6 +119,7 @@ func (q *Queries) CreateIssueStatusEntry(ctx context.Context, arg CreateIssueSta
 		arg.Category,
 		arg.Color,
 		arg.Icon,
+		arg.ParksAgent,
 	)
 	var i IssueStatus
 	err := row.Scan(
@@ -131,6 +136,8 @@ func (q *Queries) CreateIssueStatusEntry(ctx context.Context, arg CreateIssueSta
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
@@ -146,7 +153,7 @@ func (q *Queries) DeleteIssueStatusEntriesForWorkspace(ctx context.Context, work
 }
 
 const getIssueStatusEntryByID = `-- name: GetIssueStatusEntryByID :one
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE id = $1::uuid
   AND workspace_id = $2::uuid
 `
@@ -173,12 +180,14 @@ func (q *Queries) GetIssueStatusEntryByID(ctx context.Context, arg GetIssueStatu
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
 
 const getIssueStatusEntryByKey = `-- name: GetIssueStatusEntryByKey :one
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND key = $2::text
 `
@@ -205,12 +214,14 @@ func (q *Queries) GetIssueStatusEntryByKey(ctx context.Context, arg GetIssueStat
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }
 
 const listActiveCustomIssueStatusEntries = `-- name: ListActiveCustomIssueStatusEntries :many
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND category = $2::text
   AND is_system = FALSE
@@ -249,6 +260,8 @@ func (q *Queries) ListActiveCustomIssueStatusEntries(ctx context.Context, arg Li
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Icon,
+			&i.ParksAgent,
+			&i.ParksAgentDisabledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -261,7 +274,7 @@ func (q *Queries) ListActiveCustomIssueStatusEntries(ctx context.Context, arg Li
 }
 
 const listIssueStatusEntries = `-- name: ListIssueStatusEntries :many
-SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon FROM issue_status
+SELECT id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at FROM issue_status
 WHERE workspace_id = $1::uuid
   AND ($2::bool OR archived_at IS NULL)
 ORDER BY
@@ -311,6 +324,8 @@ func (q *Queries) ListIssueStatusEntries(ctx context.Context, arg ListIssueStatu
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Icon,
+			&i.ParksAgent,
+			&i.ParksAgentDisabledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -430,27 +445,93 @@ func (q *Queries) ReorderIssueStatusEntries(ctx context.Context, arg ReorderIssu
 
 const seedIssueStatusEntries = `-- name: SeedIssueStatusEntries :exec
 
-INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position)
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
 VALUES
-    ($1::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0),
-    ($1::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0),
-    ($1::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0),
-    ($1::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0),
-    ($1::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0),
-    ($1::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0),
-    ($1::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0)
+    ($1::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0, TRUE),
+    ($1::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    ($1::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
+    ($1::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),
+    ($1::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0, FALSE),
+    ($1::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0, FALSE),
+    ($1::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0, FALSE)
 ON CONFLICT DO NOTHING
 `
 
 // Issue status catalog (MUL-6243). Each workspace holds the 7 built-in
 // statuses plus custom ones, all stored in four lifecycle categories.
-// Idempotent seed of the 7 built-ins. Safe to call concurrently from multiple
-// pods during a rolling deploy: the unique (workspace_id, key) index makes a
-// losing racer a no-op rather than an error. Initial positions are 0; the list's
-// built-in tiebreak preserves the seed order until an admin reorders the group.
+// Idempotent seed of the 7 built-ins for existing or self-healed workspaces
+// where backlog stays parked by default. Safe to call concurrently from
+// multiple pods during a rolling deploy: the unique (workspace_id, key) index
+// makes a losing racer a no-op rather than an error. Initial positions are 0;
+// the list's built-in tiebreak preserves the seed order until an admin reorders
+// the group.
 func (q *Queries) SeedIssueStatusEntries(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, seedIssueStatusEntries, workspaceID)
 	return err
+}
+
+const seedNewWorkspaceIssueStatusEntries = `-- name: SeedNewWorkspaceIssueStatusEntries :exec
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
+VALUES
+    ($1::uuid, 'backlog', 'Backlog', 'Unstarted. Assigning an agent or squad here starts work right away.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    ($1::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    ($1::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
+    ($1::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),
+    ($1::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0, FALSE),
+    ($1::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0, FALSE),
+    ($1::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0, FALSE)
+ON CONFLICT DO NOTHING
+`
+
+// Idempotent seed for newly created workspaces (MUL-11419): backlog starts
+// with parks_agent = FALSE so assigning an agent/squad in Backlog auto-starts
+// by default. Admins can turn parking on per status at any time.
+func (q *Queries) SeedNewWorkspaceIssueStatusEntries(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, seedNewWorkspaceIssueStatusEntries, workspaceID)
+	return err
+}
+
+const updateBuiltInStatusParksAgent = `-- name: UpdateBuiltInStatusParksAgent :one
+UPDATE issue_status SET
+    parks_agent = $1::bool,
+    updated_at = now()
+WHERE id = $2::uuid
+  AND workspace_id = $3::uuid
+  AND is_system = TRUE
+  AND key = 'backlog'
+  AND archived_at IS NULL
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
+`
+
+type UpdateBuiltInStatusParksAgentParams struct {
+	ParksAgent  bool        `json:"parks_agent"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Among built-in statuses, only backlog may toggle agent parking. Presentation
+// fields stay locked by omitting them from this statement.
+func (q *Queries) UpdateBuiltInStatusParksAgent(ctx context.Context, arg UpdateBuiltInStatusParksAgentParams) (IssueStatus, error) {
+	row := q.db.QueryRow(ctx, updateBuiltInStatusParksAgent, arg.ParksAgent, arg.ID, arg.WorkspaceID)
+	var i IssueStatus
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Key,
+		&i.Name,
+		&i.Description,
+		&i.Category,
+		&i.Color,
+		&i.IsSystem,
+		&i.Position,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
+	)
+	return i, err
 }
 
 const updateIssueStatusEntry = `-- name: UpdateIssueStatusEntry :one
@@ -460,12 +541,13 @@ UPDATE issue_status SET
     color = COALESCE($3, color),
     icon = COALESCE($4, icon),
     position = COALESCE($5, position),
+    parks_agent = COALESCE($6, parks_agent),
     updated_at = now()
-WHERE id = $6::uuid
-  AND workspace_id = $7::uuid
+WHERE id = $7::uuid
+  AND workspace_id = $8::uuid
   AND is_system = FALSE
   AND archived_at IS NULL
-RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon
+RETURNING id, workspace_id, key, name, description, category, color, is_system, position, archived_at, created_at, updated_at, icon, parks_agent, parks_agent_disabled_at
 `
 
 type UpdateIssueStatusEntryParams struct {
@@ -474,6 +556,7 @@ type UpdateIssueStatusEntryParams struct {
 	Color       pgtype.Text   `json:"color"`
 	Icon        pgtype.Text   `json:"icon"`
 	Position    pgtype.Float8 `json:"position"`
+	ParksAgent  pgtype.Bool   `json:"parks_agent"`
 	ID          pgtype.UUID   `json:"id"`
 	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 }
@@ -488,6 +571,7 @@ func (q *Queries) UpdateIssueStatusEntry(ctx context.Context, arg UpdateIssueSta
 		arg.Color,
 		arg.Icon,
 		arg.Position,
+		arg.ParksAgent,
 		arg.ID,
 		arg.WorkspaceID,
 	)
@@ -506,6 +590,8 @@ func (q *Queries) UpdateIssueStatusEntry(ctx context.Context, arg UpdateIssueSta
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Icon,
+		&i.ParksAgent,
+		&i.ParksAgentDisabledAt,
 	)
 	return i, err
 }

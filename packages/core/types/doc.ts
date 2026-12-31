@@ -1,4 +1,5 @@
 export type DocAuthorType = "member" | "agent";
+export type DocVisibility = "workspace" | "private";
 export interface DocSummary {
   id: string;
   workspaceId: string;
@@ -7,6 +8,8 @@ export interface DocSummary {
   position?: number | null;
   revision: number;
   versionCount: number;
+  visibility: DocVisibility;
+  ownerId: string | null;
   createdByType: DocAuthorType;
   createdById: string;
   updatedByType: DocAuthorType;
@@ -15,9 +18,10 @@ export interface DocSummary {
   updatedAt: string;
 }
 /**
- * A comment in a discussion on a doc's text. The discussion's first comment
- * (parentId null) carries the anchor: the quoted text and up to 64 characters
- * of context on each side, re-located by text in the rendered doc.
+ * A comment in a discussion on a doc. The discussion's first comment
+ * (parentId null) optionally carries an anchor — the quoted text and up to 64
+ * characters of context on each side, re-located by text in the rendered doc —
+ * or empty anchor fields for a document-level discussion.
  */
 export interface DocComment {
   id: string;
@@ -59,6 +63,8 @@ export interface DocFolder {
   parentId: string | null;
   title: string;
   position?: number | null;
+  visibility: DocVisibility;
+  ownerId: string | null;
   createdByType: DocAuthorType;
   createdById: string;
   createdAt: string;
@@ -81,6 +87,8 @@ export interface DocTaskRun {
   cancelledBy?: { type: string; id?: string; name?: string };
   createdAt: string;
   completedAt: string | null;
+  /** Whose two-step verification a `deferred` run waits for. */
+  needsVerificationFrom?: string;
   /** The viewer can see the agent and the run is still active. */
   canCancel: boolean;
 }
@@ -123,6 +131,7 @@ export interface CreateDocRequest {
   title: string;
   content?: string;
   folderId?: string | null;
+  visibility?: DocVisibility;
   message?: string;
 }
 export interface UpdateDocRequest {
@@ -136,9 +145,11 @@ export interface UpdateDocRequest {
 export interface CreateDocFolderRequest {
   title: string;
   parentId?: string | null;
+  visibility?: DocVisibility;
 }
 export interface ReorderDocTreeRequest {
   kind: "folder" | "doc";
   parentId: string | null;
+  visibility?: DocVisibility;
   orderedIds: string[];
 }

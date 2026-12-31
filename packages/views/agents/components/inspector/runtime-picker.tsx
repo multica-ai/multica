@@ -22,6 +22,7 @@ import {
   runtimeRowLabel,
   type RuntimeMachine,
 } from "../../../runtimes/components/runtime-machines";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { Label } from "@multica/ui/components/ui/label";
 import { CHIP_CLASS } from "./chip";
 import { useT } from "../../../i18n";
@@ -251,7 +252,7 @@ export function RuntimePicker({
           type="button"
           className={
             variant === "field"
-              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50`
+              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring`
               : CHIP_CLASS
           }
           aria-label={triggerTitle}
@@ -316,23 +317,25 @@ export function RuntimePicker({
       }
       header={
         drilled ? (
-          <button
-            type="button"
-            onClick={() => setMachineId(null)}
-            aria-label={t(($) => $.pickers.runtime_back_to_machines)}
-            className="flex w-full items-center gap-2 px-2 py-2 text-left text-body transition-colors hover:bg-muted/60"
-          >
-            <ChevronLeft className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-medium">
-              {drilled.title}
-            </span>
-            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-              {onlineCountLabel(drilled)}
-            </span>
-          </button>
+          <TruncatedTooltip content={drilled.title}>
+            <button
+              type="button"
+              onClick={() => setMachineId(null)}
+              aria-label={t(($) => $.pickers.runtime_back_to_machines)}
+              className="flex w-full items-center gap-2 px-2 py-2 text-left text-body transition-colors hover:bg-muted/60"
+            >
+              <ChevronLeft className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {drilled.title}
+              </span>
+              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+                {onlineCountLabel(drilled)}
+              </span>
+            </button>
+          </TruncatedTooltip>
         ) : hasOtherRuntimes ? (
           <div className="p-2">
-            <div className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+            <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
               <FilterButton
                 active={filter === "mine"}
                 onClick={() => setFilter("mine")}
@@ -415,66 +418,71 @@ export function RuntimePicker({
           const extraProviders =
             machine.providerNames.length - MACHINE_PROVIDER_PREVIEW;
           return (
-            <button
+            <TruncatedTooltip
               key={machine.id}
-              type="button"
-              data-picker-item
-              onClick={() => setMachineId(machine.id)}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+              content={machine.title}
+              labelSelector="[data-machine-name]"
             >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-body font-medium">
-                    {machine.title}
-                  </span>
-                  {machine.mode === "cloud" && (
-                    <span className="shrink-0 rounded-xs bg-info/10 px-1 text-micro font-medium text-info">
-                      {t(($) => $.create_dialog.runtime_cloud_badge)}
+              <button
+                type="button"
+                data-picker-item
+                onClick={() => setMachineId(machine.id)}
+                className="relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span data-machine-name className="truncate text-body font-medium">
+                      {machine.title}
                     </span>
-                  )}
+                    {machine.mode === "cloud" && (
+                      <span className="shrink-0 rounded-xs bg-info/10 px-1 text-micro font-medium text-info">
+                        {t(($) => $.create_dialog.runtime_cloud_badge)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-caption text-muted-foreground">
+                    {owner && (
+                      <span className="flex min-w-0 items-center gap-1">
+                        <ActorAvatar
+                          actorType="member"
+                          actorId={owner.user_id}
+                          size="xs"
+                        />
+                        <span className="truncate">{owner.name}</span>
+                      </span>
+                    )}
+                    {owner && machine.providerNames.length > 0 && (
+                      <span className="text-faint-foreground">·</span>
+                    )}
+                    {machine.providerNames.length > 0 && (
+                      <span className="flex shrink-0 items-center gap-1">
+                        {machine.providerNames
+                          .slice(0, MACHINE_PROVIDER_PREVIEW)
+                          .map((provider) => (
+                            <ProviderLogo
+                              key={provider}
+                              provider={provider}
+                              className="h-3 w-3"
+                            />
+                          ))}
+                        {extraProviders > 0 && (
+                          <span className="text-micro tabular-nums">
+                            +{extraProviders}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-caption text-muted-foreground">
-                  {owner && (
-                    <span className="flex min-w-0 items-center gap-1">
-                      <ActorAvatar
-                        actorType="member"
-                        actorId={owner.user_id}
-                        size="xs"
-                      />
-                      <span className="truncate">{owner.name}</span>
-                    </span>
-                  )}
-                  {owner && machine.providerNames.length > 0 && (
-                    <span className="text-faint-foreground">·</span>
-                  )}
-                  {machine.providerNames.length > 0 && (
-                    <span className="flex shrink-0 items-center gap-1">
-                      {machine.providerNames
-                        .slice(0, MACHINE_PROVIDER_PREVIEW)
-                        .map((provider) => (
-                          <ProviderLogo
-                            key={provider}
-                            provider={provider}
-                            className="h-3 w-3"
-                          />
-                        ))}
-                      {extraProviders > 0 && (
-                        <span className="text-micro tabular-nums">
-                          +{extraProviders}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-                {onlineCountLabel(machine)}
-              </span>
-              {containsSelection && (
-                <Check className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-faint-foreground" />
-            </button>
+                <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+                  {onlineCountLabel(machine)}
+                </span>
+                {containsSelection && (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                )}
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-faint-foreground" />
+              </button>
+            </TruncatedTooltip>
           );
         })
       )}
@@ -507,9 +515,9 @@ function FilterButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex-1 rounded-xs px-2 py-0.5 text-caption font-medium transition-colors ${
+      className={`flex-1 rounded-md px-2 py-0.5 text-caption font-medium transition-colors ${
         active
-          ? "bg-background text-foreground shadow-sm"
+          ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"
       }`}
     >

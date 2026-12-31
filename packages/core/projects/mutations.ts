@@ -1,6 +1,8 @@
-import { onlineManager, useMutation, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useMutationState, useQueryClient, type InfiniteData, type Mutation } from "@tanstack/react-query";
 import { api } from "../api";
+import { issueViewPrefKeys } from "../issue-views/preferences";
 import { projectKeys } from "./queries";
+import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { useWorkspaceId } from "../hooks";
@@ -8,7 +10,7 @@ import { refreshFeaturesOnLockedError } from "../billing/paid-features";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store";
 import { issueScopeKey } from "../issues/surface/scope";
-import type { Project, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
+import type { ChatMessage, ChatMessagesPage, Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
 
 export function useCreateProject() {
   const qc = useQueryClient();
@@ -17,6 +19,7 @@ export function useCreateProject() {
     mutationFn: (data: CreateProjectRequest) => api.createProject(data),
     onError: (err) => refreshFeaturesOnLockedError(qc, wsId, err),
     onSuccess: (newProject) => {
+      void qc.invalidateQueries({ queryKey: issueViewPrefKeys.scope(wsId, { scope_type: "v1_projects" }) });
       qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
         old && !old.projects.some((p) => p.id === newProject.id)
           ? { ...old, projects: [...old.projects, newProject], total: old.total + 1 }
@@ -29,32 +32,149 @@ export function useCreateProject() {
   });
 }
 
-export function useUpdateProject() {
+export function useRunProjectCheckin(id: string, sessionId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
   return useMutation({
+    mutationFn: () => api.runProjectCheckin(id),
+    // An error belongs to the run visible when this request started.
+    onMutate: () => ({ previousRunAt: qc.getQueryData<ProjectCheckinStatus>(queryKey)?.at }),
+    // A run is an explicit request for now. Never replay it on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: async (run) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData(queryKey, run);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions }),
+    // Only the owner-only check-in status carries the text, not the project.
+    onSuccess: async (_project, instructions) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export function useCompactProjectChat(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.compactProjectChat(id),
+    // Explicit user action — never replay automatically on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: (res) => {
+      const notice = res.notice_message;
+      if (!notice || !sessionId) return;
+      qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => {
+        if (!old) return old;
+        if (old.some((m) => m.id === notice.id)) return old;
+        return [...old, notice];
+      });
+      qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId), (old) => {
+        if (!old || old.pages.length === 0) return old;
+        if (old.pages.some((p) => p.messages.some((m) => m.id === notice.id))) return old;
+        const nextPages = old.pages.slice();
+        const latest = nextPages[0]!;
+        nextPages[0] = { ...latest, messages: [...latest.messages, notice] };
+        return { ...old, pages: nextPages };
+      });
+    },
+  });
+}
+
+const updateProjectKey = (wsId: string) => ["updateProject", wsId] as const;
+
+const pendingUpdates = (wsId: string, projectId: string) => ({
+  mutationKey: updateProjectKey(wsId),
+  status: "pending" as const,
+  predicate: (mutation: Mutation) =>
+    (mutation.state.variables as { id?: string } | undefined)?.id === projectId,
+});
+
+/**
+ * The project with its changes still being saved. A read that lands before the
+ * server has them, such as one an earlier save set off, cannot show old values.
+ */
+export function useProjectWithPendingUpdates(project: Project): Project {
+  const wsId = useWorkspaceId();
+  const pending = useMutationState({
+    filters: pendingUpdates(wsId, project.id),
+    select: (mutation) => mutation.state.variables as UpdateProjectRequest,
+  });
+  return pending.length > 0 ? Object.assign({}, project, ...pending) : project;
+}
+
+/** Given a project, its saves go out one at a time, in the order they were made. */
+export function useUpdateProject(projectId?: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const paint = (id: string, change: UpdateProjectRequest) => {
+    qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+      old ? { ...old, projects: old.projects.map((p) => (p.id === id ? { ...p, ...change } : p)) } : old,
+    );
+    qc.setQueryData<Project>(projectKeys.detail(wsId, id), (old) =>
+      old ? { ...old, ...change } : old,
+    );
+  };
+  return useMutation({
+    mutationKey: updateProjectKey(wsId),
+    scope: projectId ? { id: `project:${projectId}` } : undefined,
     mutationFn: ({ id, ...data }: { id: string } & UpdateProjectRequest) =>
       api.updateProject(id, data),
     onMutate: ({ id, ...data }) => {
       qc.cancelQueries({ queryKey: projectKeys.list(wsId) });
+      qc.cancelQueries({ queryKey: projectKeys.detail(wsId, id), exact: true });
       const prevList = qc.getQueryData<ListProjectsResponse>(projectKeys.list(wsId));
       const prevDetail = qc.getQueryData<Project>(projectKeys.detail(wsId, id));
-      qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
-        old ? { ...old, projects: old.projects.map((p) => (p.id === id ? { ...p, ...data } : p)) } : old,
-      );
-      qc.setQueryData<Project>(projectKeys.detail(wsId, id), (old) =>
-        old ? { ...old, ...data } : old,
-      );
+      paint(id, data);
       return { prevList, prevDetail, id };
     },
+    onSuccess: (_data, { id }) => {
+      // A read between two saves may have put an older project back. Show what
+      // was just saved, and any later change, until the next read.
+      const pending = qc.getMutationCache().findAll(pendingUpdates(wsId, id));
+      paint(id, Object.assign({}, ...pending.map((mutation) => mutation.state.variables)));
+    },
     onError: (err, _vars, ctx) => {
-      if (ctx?.prevList) qc.setQueryData(projectKeys.list(wsId), ctx.prevList);
-      if (ctx?.prevDetail) qc.setQueryData(projectKeys.detail(wsId, ctx.id), ctx.prevDetail);
+      // Undo this project's fields only, and only where it is still cached: a
+      // refused read may have dropped it while the update was in flight.
+      const prevRow = ctx?.prevList?.projects.find((p) => p.id === ctx.id);
+      if (prevRow) {
+        qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+          old && { ...old, projects: old.projects.map((p) => (p.id === prevRow.id ? prevRow : p)) },
+        );
+      }
+      if (ctx?.prevDetail) {
+        qc.setQueryData<Project>(projectKeys.detail(wsId, ctx.id), (old) => old && ctx.prevDetail);
+      }
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {
-      qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
-      qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      // A later save still under way refetches when it settles; refetching now
+      // could paint this older project over its optimistic one.
+      if (qc.isMutating(pendingUpdates(wsId, vars.id)) <= 1) {
+        qc.invalidateQueries({ queryKey: projectKeys.detail(wsId, vars.id) });
+        qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+      }
       // A project's status is a filter dimension of the issue table, so
       // changing it moves issues in and out of a filtered window. Nothing
       // in the issue payload changes, so only this invalidation can

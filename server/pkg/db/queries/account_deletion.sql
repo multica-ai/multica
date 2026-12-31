@@ -124,6 +124,23 @@ DELETE FROM personal_access_token
 WHERE user_id = $1
 RETURNING token_hash;
 
+-- name: DeleteMCPOAuthDataByUser :exec
+WITH
+    deleted_codes AS (
+        DELETE FROM mcp_oauth_auth_code
+        WHERE mcp_oauth_auth_code.user_id = $1
+    ),
+    deleted_tokens AS (
+        DELETE FROM mcp_oauth_token
+        WHERE mcp_oauth_token.user_id = $1
+    )
+DELETE FROM mcp_oauth_grant
+WHERE mcp_oauth_grant.user_id = $1;
+
+-- name: DeleteMCPCallLogsByUser :exec
+DELETE FROM mcp_call_log
+WHERE user_id = $1;
+
 -- name: DeleteTaskTokensByUser :exec
 DELETE FROM task_token
 WHERE user_id = $1;
@@ -155,17 +172,10 @@ WHERE owner_id = $1
   AND journal_encrypted = '';
 
 -- name: ListAccountDeletionChatSessions :many
--- Every chat the account started, in every workspace and state.
+-- Shared project queues belong to their project, even if the first caller leaves.
 SELECT * FROM chat_session
-WHERE creator_id = $1
+WHERE creator_id = $1 AND NOT is_project_channel
 ORDER BY created_at ASC, id ASC;
-
--- name: DeleteChatAttachmentsBySession :many
--- Files attached in a chat, returned so their stored objects can be removed
--- once the deletion commits.
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url;
 
 -- name: DeletePersonalDataByUser :exec
 -- Rows that only ever belonged to the account, in every workspace it ever
@@ -178,6 +188,9 @@ WITH pins AS (
 ),
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1
+),
+browser_subscriptions AS (
+    DELETE FROM browser_push AS b WHERE b.user_id = $1
 ),
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
@@ -197,11 +210,38 @@ pinned_agents AS (
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+user_acq AS (
+    DELETE FROM user_acquisition WHERE user_id = $1
+),
+private_doc_ids AS (
+    SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
+),
+private_doc_versions AS (
+    DELETE FROM doc_version WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_comments AS (
+    DELETE FROM doc_comment WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_collab AS (
+    DELETE FROM doc_collab_state WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_revisions AS (
+    DELETE FROM doc_revision WHERE doc_id IN (SELECT id FROM private_doc_ids)
+),
+private_doc_folders AS (
+    DELETE FROM doc_folder WHERE owner_id = $1 AND visibility = 'private'
+),
+private_docs AS (
+    DELETE FROM doc WHERE owner_id = $1 AND visibility = 'private'
 )
 UPDATE agent_task_queue SET cancelled_by_name = NULL
 WHERE cancelled_by_id = $1

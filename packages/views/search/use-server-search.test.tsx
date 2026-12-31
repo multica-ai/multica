@@ -62,3 +62,52 @@ describe("server search debounce", () => {
     expect(index.searchIssues).toHaveBeenCalledWith(expect.objectContaining({ q }));
   });
 });
+
+describe("what a search could not cover", () => {
+  const search = async (q: string) => {
+    const view = renderHook(({ q }) => useServerSearch(q, { projects: true }), { initialProps: { q } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    return view;
+  };
+
+  it("accepts partial results and reports them", async () => {
+    index.searchIssues.mockResolvedValue({ issues: [{ id: "issue-1" }], comments_incomplete: true });
+    const { result } = await search("login");
+    expect(index.searchIssues).toHaveBeenCalledWith(expect.objectContaining({ allow_partial: true }));
+    expect(result.current.results).toMatchObject({
+      issues: [{ id: "issue-1" }],
+      commentsIncomplete: true,
+      failed: false,
+    });
+  });
+
+  it("tells a failed search from one without matches, and runs it again on retry", async () => {
+    index.searchIssues.mockRejectedValueOnce(new Error("503"));
+    const { result } = await search("login");
+    expect(result.current).toMatchObject({
+      isLoading: false,
+      stale: false,
+      results: { query: "login", issues: [], projects: [], failed: true },
+    });
+
+    act(() => result.current.retry());
+    expect(result.current.isLoading).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(index.searchIssues).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ isLoading: false, results: { issues: [], failed: false } });
+  });
+
+  it("does not carry a failure over to the next query", async () => {
+    index.searchIssues.mockRejectedValueOnce(new Error("503"));
+    const { result, rerender } = await search("login");
+    rerender({ q: "logout" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(result.current.results).toMatchObject({ query: "logout", failed: false });
+  });
+});

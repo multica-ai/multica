@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // Context keys for workspace-scoped request data.
@@ -33,12 +34,15 @@ func WorkspaceIDFromContext(ctx context.Context) string {
 	return id
 }
 
-// SetMemberContext injects workspace ID and member into the context.
-// This is useful for handlers that resolve the workspace from an entity lookup
-// and want to share the member with downstream code.
+// SetMemberContext injects workspace ID, member, and workspace-scoped feature
+// flag evaluation context into ctx.
 func SetMemberContext(ctx context.Context, workspaceID string, member db.Member) context.Context {
 	ctx = context.WithValue(ctx, ctxKeyWorkspaceID, workspaceID)
 	ctx = context.WithValue(ctx, ctxKeyMember, member)
+	ctx = featureflag.WithEvalContext(ctx, featureflag.EvalContext{
+		UserID:      util.UUIDToString(member.UserID),
+		WorkspaceID: workspaceID,
+	})
 	return ctx
 }
 
@@ -222,6 +226,10 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 					writeError(w, http.StatusForbidden, "task token is bound to a different workspace")
 					return
 				}
+			}
+			if pat, ok := PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && workspaceID != pat.WorkspaceID {
+				writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+				return
 			}
 
 			userID := r.Header.Get("X-User-ID")

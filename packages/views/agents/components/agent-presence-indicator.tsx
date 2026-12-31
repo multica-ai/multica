@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import type { AgentPresenceDetail } from "@multica/core/agents";
 import { availabilityConfig, workloadConfig } from "../presence";
@@ -106,9 +107,9 @@ export function AgentPresenceIndicator({
           </span>
         )}
         {showQueueBadge && (
-          <span className="rounded-md bg-muted px-1 py-0 text-caption font-medium text-muted-foreground">
+          <Badge variant="neutral" size="sm">
             {t(($) => $.presence.queue_badge, { count: detail.queuedCount })}
-          </span>
+          </Badge>
         )}
         {/* Queued (no running) — show the queued count directly, since
             there's no running/capacity ratio to anchor on. Honestly

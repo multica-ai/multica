@@ -36,6 +36,7 @@ func TestLoginAccessAllowlist(t *testing.T) {
 	} {
 		t.Run(email, func(t *testing.T) {
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			req := testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})
 			testutil.Call(t, h.SendCode, req).Want(want)
 			if want != http.StatusOK {
@@ -47,7 +48,7 @@ func TestLoginAccessAllowlist(t *testing.T) {
 	}
 
 	const outsider = "outsider@other.example"
-	dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, outsider)
+	dbfx.Cleanup(t, testutil.DeleteUserByEmail, outsider)
 	if _, _, err := h.findOrCreateUser(context.Background(), outsider); !errors.Is(err, ErrEmailNotAllowed) {
 		t.Fatalf("expected ErrEmailNotAllowed, got %v", err)
 	}

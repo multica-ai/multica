@@ -31,7 +31,8 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
-import { Clock, Eye, EyeOff, Loader2, Plus, Trash2 } from "@multica/ui/icons";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { Clock, Loader2, Plus, Trash2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useDebouncedValue } from "../../common/use-debounced-value";
@@ -326,11 +327,7 @@ export function AgentBulkEnvDialog({
                             : t(($) => $.tab_body.env.show_value_aria)
                         }
                       >
-                        {row.visible ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
+                        <VisibilityToggleIcon visible={row.visible} className="size-3.5" />
                       </button>
                     </TooltipHint>
                   </div>
@@ -369,7 +366,7 @@ export function AgentBulkEnvDialog({
                 {t(($) => $.bulk_env.preview_heading)}
               </h3>
               {ready && preview.isFetching && (
-                <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
+                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none text-muted-foreground" aria-hidden="true" />
               )}
             </div>
             <ul className="divide-y divide-surface-border rounded-lg border border-surface-border">
@@ -393,7 +390,7 @@ export function AgentBulkEnvDialog({
                   disabled={preview.isFetching}
                   onClick={() => void preview.refetch()}
                 >
-                  {preview.isFetching && <Loader2 className="size-3.5 animate-spin" />}
+                  {preview.isFetching && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}
                   {t(($) => $.bulk_env.preview_retry)}
                 </Button>
               </div>
@@ -422,7 +419,7 @@ export function AgentBulkEnvDialog({
               disabled={!canApply}
               onClick={handleApply}
             >
-              {apply.isPending && <Loader2 className="size-3.5 animate-spin" />}
+              {apply.isPending && <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />}
               {mode === "set"
                 ? t(($) => $.bulk_env.apply_set, { count: totals.agents })
                 : t(($) => $.bulk_env.apply_unset, { count: totals.agents })}

@@ -1,6 +1,7 @@
 "use client";
 
 import { subIssueCreateDefaults } from "@multica/core/issues";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useStatusLabel } from "../utils/status-label";
 import {
   useCallback,
@@ -98,6 +99,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { buildActorNameResolver, useActorName } from "@multica/core/workspace/hooks";
 import {
   agentListOptions,
+  agentNameListOptions,
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
@@ -127,6 +129,8 @@ import {
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
+import { RelativeTime } from "../../common/relative-time";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { LabelChip } from "../../labels/label-chip";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 import { useRestoredScrollOffset, useRestoredScrollRef } from "../../platform";
@@ -142,10 +146,10 @@ import {
   useIssuePeekId,
 } from "../surface/peek-context";
 
-// A peeked table row: the same tint and leading bar as a peeked list row, on
-// the cells, because pinned cells paint an opaque background over the row.
+// A peeked table row: the same opaque brand tint as a peeked list row, on the
+// cells, because pinned cells paint an opaque background over the row.
 const PEEKED_TABLE_ROW_CLASS =
-  "[&>td]:bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] [&>td:first-child]:shadow-[inset_2px_0_0_var(--brand)]";
+  "[&>td]:bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] hover:[&>td]:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]";
 import type { IssueCreateDefaults } from "../surface/types";
 import { ProgressRing } from "./progress-ring";
 import {
@@ -331,26 +335,19 @@ function SelectAllCheckbox({
   label: string;
 }) {
   const selection = useIssueSurfaceSelection();
-  const ref = useRef<HTMLInputElement>(null);
   const selectedCount = issueIds.filter((id) => selection.selectedIds.has(id)).length;
   const checked = issueIds.length > 0 && selectedCount === issueIds.length;
-
-  useEffect(() => {
-    if (ref.current) {
-      ref.current.indeterminate = selectedCount > 0 && !checked;
-    }
-  }, [checked, selectedCount]);
+  const indeterminate = selectedCount > 0 && !checked;
 
   return (
-    <input
-      ref={ref}
-      type="checkbox"
+    <Checkbox
       aria-label={label}
       checked={checked}
-      onChange={() =>
+      indeterminate={indeterminate}
+      onCheckedChange={() =>
         checked ? selection.deselect(issueIds) : selection.select(issueIds)
       }
-      className="size-3.5 cursor-pointer accent-primary"
+      className="size-3.5 cursor-pointer"
     />
   );
 }
@@ -364,19 +361,30 @@ function IssueCheckbox({
   label: string;
   onToggle: (shiftKey: boolean) => void;
 }) {
+  const shiftRef = useRef(false);
+
   return (
-    <input
-      type="checkbox"
-      aria-label={label}
-      checked={checked}
-      onClick={(event) => {
-        event.stopPropagation();
-        onToggle(event.shiftKey);
+    <span
+      className="inline-flex"
+      onClickCapture={(event) => {
+        if (event.target instanceof HTMLElement && event.target.tagName !== "INPUT") {
+          shiftRef.current = event.shiftKey;
+        }
       }}
+      onClick={stopRowNavigation}
       onAuxClick={stopRowNavigation}
-      onChange={() => undefined}
-      className="size-3.5 cursor-pointer accent-primary"
-    />
+    >
+      <Checkbox
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={() => {
+          const shiftKey = shiftRef.current;
+          shiftRef.current = false;
+          onToggle(shiftKey);
+        }}
+        className="size-3.5 cursor-pointer"
+      />
+    </span>
   );
 }
 
@@ -428,7 +436,7 @@ function SortableColumnHeader({
     const cell = nodeRef.current?.closest("th");
     if (!cell || !isReordering) return;
     cell.style.overflow = "visible";
-    if (isDragging) cell.style.zIndex = "20";
+    if (isDragging) cell.style.zIndex = "var(--z-chrome)";
     return () => {
       cell.style.removeProperty("overflow");
       cell.style.removeProperty("z-index");
@@ -489,7 +497,7 @@ function SortableColumnHeader({
               <ArrowDown className="size-3 shrink-0" />
             ))}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
+        <DropdownMenuContent align="start" className="w-auto min-w-40">
           {sortField && (
             <>
               <DropdownMenuItem onClick={() => onSort(sortField, "asc")}>
@@ -554,7 +562,7 @@ export function TableColumnPicker({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Escape") event.stopPropagation();
+              if (isImeComposing(event) || event.key !== "Escape") event.stopPropagation();
             }}
             placeholder={t(($) => $.table.columns.search_placeholder)}
             className="h-7"
@@ -683,6 +691,8 @@ export function InlineTitle({
   createSubIssueLabel: string;
 }) {
   const [draft, setDraft] = useState(row.issue.title);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
   const editingRef = useRef(editing);
   editingRef.current = editing;
   // True between the mousedown and the click of ONE gesture when that gesture
@@ -745,7 +755,7 @@ export function InlineTitle({
             >
               <ChevronRight
                 className={cn(
-                  "size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                  "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                   !row.collapsed && "rotate-90",
                 )}
               />
@@ -761,6 +771,7 @@ export function InlineTitle({
       <IssueAgentActivityIndicator issueId={row.issue.id} />
       {editing ? (
         <Input
+          ref={inputRef}
           autoFocus
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -777,74 +788,61 @@ export function InlineTitle({
         />
       ) : (
         <>
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate text-left hover:underline"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(event);
-            }}
-          >
-            {row.issue.title}
-          </button>
-          <IssueBlockedMarker issue={row.issue} />
-          <IssueDuplicateOfMarker issue={row.issue} />
-          {/* Lifted out of the flex flow, the way SidebarMenuAction is. Laid
-            * out inline these two reserved ~40px of the title column for
-            * buttons that are invisible until hovered — and title is the
-            * column with the least room to spare. The gradient fades the text
-            * running underneath rather than letting the icons sit on top of
-            * it; the sidebar has no need for one because its labels are short,
-            * but a title runs to the cell's edge. focus-within keeps them
-            * reachable by keyboard, where hover never fires. */}
-          {/* The fade has to be whatever the cell is painted with at the
-            * moment the actions show, and a hovered row is not the resting
-            * background — pinned cells switch to the muted mix on hover, so
-            * the gradient follows. */}
-          {/* Keyed to the title cell, not the row: these act on the title,
-            * and offering them from anywhere along a row puts them under the
-            * pointer while it is somewhere else entirely. The fade still
-            * follows the row's hover colour, since that is what the cell is
-            * painted with when they appear. */}
-          <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-            {onCreateSubIssue && (
+          <div className="relative flex min-w-0 flex-1 basis-20 items-center">
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate text-left hover:underline"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpen(event);
+              }}
+            >
+              {row.issue.title}
+            </button>
+            {/* Limit the action fade to the title. Covering the trailing markers
+              * here would intercept their hover and click targets. */}
+            <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 bg-gradient-to-l from-background from-70% to-transparent pr-1 pl-8 opacity-0 transition-opacity group-hover:from-[color-mix(in_oklab,var(--muted)_50%,var(--background))] group-hover/title:pointer-events-auto group-hover/title:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+              {onCreateSubIssue && (
+                <DeferredTooltip
+                  content={createSubIssueLabel}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={createSubIssueLabel}
+                      className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCreateSubIssue();
+                      }}
+                      onAuxClick={stopRowNavigation}
+                    >
+                      <Plus className="size-3" />
+                    </button>
+                  }
+                />
+              )}
               <DeferredTooltip
-                content={createSubIssueLabel}
+                content={renameLabel}
                 trigger={
                   <button
                     type="button"
-                    aria-label={createSubIssueLabel}
+                    aria-label={renameLabel}
                     className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
-                      onCreateSubIssue();
+                      setDraft(row.issue.title);
+                      onEditingChange(true);
                     }}
                     onAuxClick={stopRowNavigation}
                   >
-                    <Plus className="size-3" />
+                    <Pencil className="size-3" />
                   </button>
                 }
               />
-            )}
-            <DeferredTooltip
-              content={renameLabel}
-              trigger={
-                <button
-                  type="button"
-                  aria-label={renameLabel}
-                  className="rounded-xs p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setDraft(row.issue.title);
-                    onEditingChange(true);
-                  }}
-                  onAuxClick={stopRowNavigation}
-                >
-                  <Pencil className="size-3" />
-                </button>
-              }
-            />
-          </span>
+            </span>
+          </div>
+          <IssueBlockedMarker issue={row.issue} />
+          <IssueDuplicateOfMarker issue={row.issue} />
         </>
       )}
     </div>
@@ -931,7 +929,7 @@ export function IssueTableGroupRow({
         >
           <ChevronRight
             className={cn(
-              "size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               !group.collapsed && "rotate-90",
             )}
           />
@@ -999,7 +997,11 @@ type TableViewMeta = {
   setEditingCellKey: (key: string | null) => void;
   /** Takes the ISSUE, not its id: the run-confirm gate reads its status
    *  category and owner to decide whether the write needs confirming first. */
-  updateIssue: (issue: Issue, updates: Partial<UpdateIssueRequest>) => void;
+  updateIssue: (
+    issue: Issue,
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   openIssue: (issue: Issue, event?: React.MouseEvent) => void;
   createSubIssue: ((issue: Issue) => void) | undefined;
   toggleTableParentCollapsed: (issueId: string) => void;
@@ -1151,7 +1153,7 @@ function IssueTableBodyCell({
   table,
 }: CellContext<IssueTableDisplayRow, unknown>) {
   const meta = getTableViewMeta(table);
-  const { t, i18n } = useT("issues");
+  const { t } = useT("issues");
   // Computed (and the unmount responder registered) before the early return so
   // the hook order is stable across issue/group rows.
   const cellKey =
@@ -1174,8 +1176,10 @@ function IssueTableBodyCell({
   const editorOpen = meta.editingCellKey === cellKey;
   const setEditorOpen = (open: boolean) =>
     meta.setEditingCellKey(open ? cellKey : null);
-  const onUpdate = (updates: Partial<UpdateIssueRequest>) =>
-    meta.updateIssue(issue, updates);
+  const onUpdate = (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => meta.updateIssue(issue, updates, options);
 
   const propertyId = propertyIdFromViewKey(key);
   if (propertyId) {
@@ -1301,13 +1305,10 @@ function IssueTableBodyCell({
     case "created_at":
     case "updated_at":
       return (
-        <span className="text-caption text-muted-foreground">
-          {new Intl.DateTimeFormat(i18n.language, {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }).format(new Date(issue[key]))}
-        </span>
+        <RelativeTime
+          value={issue[key]}
+          className="truncate text-caption text-muted-foreground"
+        />
       );
     case "child_progress": {
       const progress = meta.childProgressMap.get(issue.id);
@@ -2217,8 +2218,14 @@ export function TableView({
   // change that promotes an agent-owned issue out of the backlog category
   // starts a run, and must confirm rather than fire from one click (MUL-6463).
   const updateIssue = useCallback(
-    (issue: Issue, updates: Partial<UpdateIssueRequest>) => {
-      const intent = runConfirmIntent(issue, updates, { entryOf });
+    (
+      issue: Issue,
+      updates: Partial<UpdateIssueRequest>,
+      options?: { skipRunConfirm?: boolean },
+    ) => {
+      const intent = options?.skipRunConfirm
+        ? null
+        : runConfirmIntent(issue, updates, { entryOf });
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;
@@ -2415,8 +2422,10 @@ export function TableView({
               queryClient.fetchQuery(memberListOptions(wsId)),
               queryClient.fetchQuery(agentListOptions(wsId)),
               queryClient.fetchQuery(squadListOptions(wsId)),
-            ]).then(([members, agents, squads]) =>
-              buildActorNameResolver({ members, agents, squads }),
+              // Optional names: the export must not fail without them.
+              queryClient.fetchQuery(agentNameListOptions(wsId)).catch(() => null),
+            ]).then(([members, agents, squads, agentNames]) =>
+              buildActorNameResolver({ members, agents: [...agents, ...(agentNames ?? [])], squads }),
             )
           : Promise.resolve(getActorName),
         csvColumns.some((column) => column.key === "pull_requests")
@@ -2523,7 +2532,7 @@ export function TableView({
                 disabled={exporting !== null}
               >
                 {exporting ? (
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                 ) : (
                   <Download className="size-3.5" />
                 )}
@@ -2532,7 +2541,7 @@ export function TableView({
               </Button>
             }
           />
-          <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuContent align="end" className="w-auto min-w-52">
             <DropdownMenuItem onClick={() => void handleExport("all")}>
               <Download className="size-3.5" />
               {t(($) => $.table.export_all)}

@@ -3,12 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isQuietRun, type CommentRun } from "../components/comment-runs";
 import {
-  ACTIVITY_FILTER_VISIBLE_LIMIT,
   buildActivityOnlyStream,
   groupTimelineWithProcess,
   PROCESS_GROUP_FOLD_MIN,
   resolveProcessGroupDisplay,
-  sliceActivityStream,
   summarizeProcessGroup,
   TRAILING_PROCESS_VISIBLE_LIMIT,
   trailingProcessGroupId,
@@ -54,7 +52,7 @@ function makeActivity(
   };
 }
 
-function makeComment(id: string): TimelineEntry {
+function makeComment(id: string, overrides: Partial<TimelineEntry> = {}): TimelineEntry {
   return {
     id,
     type: "comment",
@@ -62,6 +60,7 @@ function makeComment(id: string): TimelineEntry {
     actor_id: "user-1",
     content: "Hello",
     created_at: "2026-12-02T01:00:00Z",
+    ...overrides,
   };
 }
 
@@ -241,6 +240,108 @@ describe("resolveProcessGroupDisplay", () => {
     expect(display.expanded).toBe(true);
     expect(display.visibleEvents).toHaveLength(1);
   });
+
+  it("keeps a preserved ex-trailing 3-4 event block expanded while allowing manual collapse and re-expand", () => {
+    const events = Array.from({ length: 3 }, (_, i) => actEvent(`a${i}`));
+    const preserved = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(preserved).toEqual({
+      collapsible: true,
+      expanded: true,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: events,
+    });
+
+    const collapsed = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      manuallyCollapsed: true,
+    });
+    expect(collapsed).toEqual({
+      collapsible: true,
+      expanded: false,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: [],
+    });
+
+    const reopened = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      manuallyExpanded: true,
+    });
+    expect(reopened).toEqual({
+      collapsible: true,
+      expanded: true,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: events,
+    });
+  });
+
+  it("preserves the 4-row trailing window for a preserved 5+ event block until Show more is clicked", () => {
+    const events = Array.from({ length: 7 }, (_, i) => actEvent(`a${i}`));
+    const preserved = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(preserved.expanded).toBe(true);
+    expect(preserved.showHeader).toBe(false);
+    expect(preserved.hiddenOlderCount).toBe(3);
+    expect(preserved.visibleEvents.map((e) => (e.kind === "activity" ? e.entry.id : ""))).toEqual([
+      "a3",
+      "a4",
+      "a5",
+      "a6",
+    ]);
+
+    const expandedAll = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      showOlder: true,
+    });
+    expect(expandedAll.expanded).toBe(true);
+    expect(expandedAll.showHeader).toBe(true);
+    expect(expandedAll.hiddenOlderCount).toBe(0);
+    expect(expandedAll.visibleEvents).toHaveLength(7);
+
+    const folded = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      showOlder: true,
+      manuallyCollapsed: true,
+    });
+    expect(folded.expanded).toBe(false);
+    expect(folded.showHeader).toBe(true);
+    expect(folded.visibleEvents).toHaveLength(0);
+  });
+
+  it("keeps 2+ quiet-only runs folded even when preserveExpanded is set", () => {
+    const events = [quietEvent("r1"), quietEvent("r2")];
+    const display = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(display.expanded).toBe(false);
+    expect(display.showHeader).toBe(true);
+  });
 });
 
 describe("summarizeProcessGroup", () => {
@@ -357,32 +458,26 @@ describe("buildActivityOnlyStream", () => {
       { kind: "quiet-stretch", id: "run-fold:r1" },
     ]);
   });
-});
 
-describe("sliceActivityStream", () => {
-  it("shows all rows with no cap when total rows <= ACTIVITY_FILTER_VISIBLE_LIMIT", () => {
+  it("interleaves projected comments chronologically and splits quiet-run stretches around comments", () => {
+    const c1 = makeComment("c1", { created_at: "2026-01-17T00:05:00Z" });
+    const c2 = makeComment("c2", { parent_id: "c1", created_at: "2026-01-17T00:15:00Z" });
     const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT }, (_, i) => actEvent(`a${i}`)),
-    );
-    const result = sliceActivityStream(rows, false);
-    expect(result.hiddenOlderCount).toBe(0);
-    expect(result.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-  });
-
-  it("caps long streams to the most recent ACTIVITY_FILTER_VISIBLE_LIMIT rows until showOlder is true", () => {
-    const rows = buildActivityOnlyStream(
-      Array.from({ length: ACTIVITY_FILTER_VISIBLE_LIMIT + 5 }, (_, i) => actEvent(`a${i}`)),
-    );
-    const capped = sliceActivityStream(rows, false);
-    expect(capped.hiddenOlderCount).toBe(5);
-    expect(capped.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT);
-    expect(capped.visibleRows[0]?.id).toBe("a5");
-    expect(capped.visibleRows[capped.visibleRows.length - 1]?.id).toBe(
-      `a${ACTIVITY_FILTER_VISIBLE_LIMIT + 4}`,
+      [
+        actEvent("a1", { created_at: "2026-01-17T00:00:00Z" }),
+        quietEvent("r1", { completed_at: "2026-01-17T00:10:00Z", created_at: "2026-01-17T00:10:00Z" }),
+        quietEvent("r2", { completed_at: "2026-01-17T00:20:00Z", created_at: "2026-01-17T00:20:00Z" }),
+        quietEvent("r3", { completed_at: "2026-01-17T00:25:00Z", created_at: "2026-01-17T00:25:00Z" }),
+      ],
+      [c2, c1],
     );
 
-    const expanded = sliceActivityStream(rows, true);
-    expect(expanded.hiddenOlderCount).toBe(0);
-    expect(expanded.visibleRows).toHaveLength(ACTIVITY_FILTER_VISIBLE_LIMIT + 5);
+    expect(rows.map((r) => ({ kind: r.kind, id: r.id }))).toEqual([
+      { kind: "event", id: "a1" },
+      { kind: "comment", id: "c1" },
+      { kind: "event", id: "run-fold:r1" },
+      { kind: "comment", id: "c2" },
+      { kind: "quiet-stretch", id: "run-fold:r2" },
+    ]);
   });
 });

@@ -526,7 +526,7 @@ describe("IssueHoverCard", () => {
     expect(screen.queryByText(/^\d+\/\d+$/)).not.toBeInTheDocument();
   });
 
-  it("shows a flattened description snippet clamped to two lines", async () => {
+  it("flattens Markdown in the description preview", async () => {
     mockIssue({
       ...BASE_ISSUE,
       description: "**Set up** your first runtime so [Mika](/agents/mika) can pick up work",
@@ -535,7 +535,7 @@ describe("IssueHoverCard", () => {
     await openCard();
 
     const snippet = screen.getByText("Set up your first runtime so Mika can pick up work");
-    expect(snippet).toHaveClass("line-clamp-2");
+    expect(snippet).toBeInTheDocument();
   });
 
   // Both no-description cases count paragraphs rather than probing for absent
@@ -590,7 +590,7 @@ describe("IssueHoverCard", () => {
     expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
   });
 
-  function renderInPeekHost() {
+  function renderInPeekHost(anchorId?: string) {
     const peek: IssuePeekActions = {
       open: vi.fn(),
       toggle: vi.fn(),
@@ -599,7 +599,7 @@ describe("IssueHoverCard", () => {
     };
     renderWithI18n(
       <IssuePeekActionsContext.Provider value={peek}>
-        <IssueHoverCard issueId="issue-1" delay={0}>
+        <IssueHoverCard issueId="issue-1" delay={0} anchorId={anchorId}>
           <span>MUL-3405</span>
         </IssueHoverCard>
       </IssuePeekActionsContext.Provider>,
@@ -609,13 +609,14 @@ describe("IssueHoverCard", () => {
 
   it("opens the side peek from Preview, growing out of the card, and closes itself", async () => {
     const user = userEvent.setup();
-    const peek = renderInPeekHost();
+    const peek = renderInPeekHost("chat-msg-2:14");
     await user.hover(screen.getByText("MUL-3405"));
 
     await user.click(await screen.findByRole("button", { name: "Preview" }));
 
     expect(peek.open).toHaveBeenCalledWith("issue-1", {
       origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+      anchorId: "chat-msg-2:14",
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument());
   });

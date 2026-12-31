@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -342,6 +344,9 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	held                bool
+	runtimeOffline      bool
+	runtimeErr          error
 }
 
 func (f *fakeTasks) PromoteChannelChatTasksIfMediaReady(_ context.Context, _ pgtype.UUID) error {
@@ -393,6 +398,12 @@ func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pg
 	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsVerification(context.Context, pgtype.UUID) (bool, error) {
+	return f.held, nil
+}
+func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
+	return f.runtimeOffline, f.runtimeErr
+}
 func (f *fakeTasks) wasPrepared() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -841,10 +852,11 @@ func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *t
 	}
 }
 
-func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
-	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+func TestRouter_SuspendedSender_Drops(t *testing.T) {
+	const suspended = "8a1f0c52-0000-4000-8000-000000000001"
+	testutil.SetAccountState(t, suspended, auth.AccountSuspended)
 	h := newHarness(t)
-	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, suspended)}
 
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -853,13 +865,13 @@ func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
 		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
 	}
 	if h.dedup.marks() != 1 {
-		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+		t.Fatalf("suspended sender drop must mark dedup, got %d", h.dedup.marks())
 	}
 	h.binder.mu.Lock()
 	ensures := h.binder.ensureCalls
 	h.binder.mu.Unlock()
 	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
-		t.Fatal("disabled sender must not create session, issue, or resolve media")
+		t.Fatal("suspended sender must not create session, issue, or resolve media")
 	}
 }
 
@@ -1202,6 +1214,7 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	h := newHarness(t)
 	timers := &fakeTimerFactory{}
 	h.router.batcher = newTestBatcher(timers)
+	h.tasks.runtimeOffline = true
 	h.binder.appendResult.ContextRevision = 2
 	alice := uuidFromString(t, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	bob := h.ident.id.UserID
@@ -1230,6 +1243,44 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := h.tasks.initiatorArgs(); len(got) != 2 || got[0] != alice || got[1] != bob {
 		t.Fatalf("recovered initiators = %v, want [%v %v]", got, alice, bob)
+	}
+	// Both runs wait for the offline runtime, but only this message's own run
+	// may answer it.
+	notices := func() (n int) {
+		for _, r := range h.replier.calls() {
+			if r.Outcome == OutcomeAgentWaiting {
+				n++
+			}
+		}
+		return n
+	}
+	if got := notices(); got != 1 {
+		t.Fatalf("waiting notices = %d, want 1", got)
+	}
+}
+
+// A run that waits for the sender's two-step verification answers them with
+// where to verify, and nothing else: it is not being worked on.
+func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.router.appURL = "https://app.example"
+	h.tasks.held = true
+	h.tasks.runtimeOffline = true
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	timers.fireArmed()
+	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
+		t.Fatal("the sender was not told")
+	}
+	replies := h.replier.calls()
+	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("replies = %+v, want one needs_verification", replies)
+	}
+	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
+		t.Fatalf("verify URL = %q", replies[0].VerifyURL)
 	}
 }
 
@@ -1799,6 +1850,55 @@ func TestRouter_FlushOffline_RepliesAgentOffline(t *testing.T) {
 
 }
 
+// A run queued for an offline runtime answers nothing until the runtime is
+// back, so the sender has to hear that, whichever path queued it.
+func TestRouter_QueuedRunForOfflineRuntimeSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		text       string
+		offline    bool
+		lookupErr  error
+		wantNotice int
+	}{
+		{name: "message, runtime offline", text: "hello", offline: true, wantNotice: 1},
+		{name: "message, runtime online", text: "hello"},
+		{name: "message, lookup fails", text: "hello", offline: true, lookupErr: errors.New("db down")},
+		{name: "new chat, runtime offline", text: "/new plan the launch", offline: true, wantNotice: 1},
+		{name: "new chat, runtime online", text: "/new plan the launch"},
+		{name: "new chat, lookup fails", text: "/new plan the launch", offline: true, lookupErr: errors.New("db down")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.runtimeOffline, h.tasks.runtimeErr = tt.offline, tt.lookupErr
+			msg := p2pMessage(t)
+			msg.Text = tt.text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.tasks.calls() == 1 }) {
+				t.Fatalf("task enqueue calls = %d, want 1", h.tasks.calls())
+			}
+			h.router.replyWg.Wait()
+			notices := func() (n int) {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == OutcomeAgentWaiting {
+						n++
+					}
+				}
+				return n
+			}
+			waitFor(100*time.Millisecond, func() bool { return notices() > tt.wantNotice })
+			if got := notices(); got != tt.wantNotice {
+				t.Fatalf("waiting notices = %d, want %d; replies = %+v", got, tt.wantNotice, h.replier.calls())
+			}
+			if h.typing.settledCalls() != 0 {
+				t.Fatal("the run is still queued, its typing indicator must stay")
+			}
+		})
+	}
+}
+
 func TestRouter_FlushArchived_ClearsTyping(t *testing.T) {
 	h := newHarness(t)
 	h.tasks.err = service.ErrChatTaskAgentArchived
@@ -2032,18 +2132,55 @@ func TestRouter_GroupChatKeepsInstallerAsCreatorAndSenderAsInitiator(t *testing.
 func TestRouter_ChatTaskPreparationFailureDoesNotStartSession(t *testing.T) {
 	h := newHarness(t)
 	h.media.noMedia = true
-	h.tasks.prepareErr = service.ErrChatTaskAgentNoRuntime
+	h.tasks.prepareErr = errors.New("database unavailable")
 	msg := p2pMessage(t)
 	msg.Text = "/new prepare outside transaction"
 	err := h.router.Handle(context.Background(), msg)
-	if !errors.Is(err, service.ErrChatTaskAgentNoRuntime) {
-		t.Fatalf("Handle error=%v, want no-runtime rejection", err)
+	if !errors.Is(err, h.tasks.prepareErr) {
+		t.Fatalf("Handle error=%v, want the preparation failure", err)
 	}
 	if !h.tasks.wasPrepared() || h.tasks.wasCalled() {
 		t.Fatalf("prepared=%v enqueue=%v", h.tasks.wasPrepared(), h.tasks.wasCalled())
 	}
 	if h.binder.startCalls != 0 {
 		t.Fatalf("StartSession calls=%d, want 0", h.binder.startCalls)
+	}
+}
+
+// An agent that cannot run is a state the sender is told about. Returned as an
+// error, it makes the adapter redeliver the same message over and over, and on
+// Telegram nothing behind that message is handled.
+func TestRouter_ChatStartWithUnavailableAgentKeepsTheMessageAndSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want Outcome
+	}{
+		{service.ErrChatTaskAgentNoRuntime, OutcomeAgentOffline},
+		{service.ErrChatTaskAgentArchived, OutcomeAgentArchived},
+	} {
+		t.Run(string(tt.want), func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.prepareErr, h.tasks.err = tt.err, tt.err
+			msg := p2pMessage(t)
+			msg.Text = "/new plan the launch"
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if h.binder.startCalls != 1 || !h.binder.lastStart.PersistMessage || h.binder.lastStart.Message.Text != "plan the launch" {
+				t.Fatalf("StartSession calls=%d params=%+v, want the message kept in one new Chat", h.binder.startCalls, h.binder.lastStart)
+			}
+			if !waitFor(time.Second, func() bool {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == tt.want {
+						return true
+					}
+				}
+				return false
+			}) {
+				t.Fatalf("replies = %+v, want %s", h.replier.calls(), tt.want)
+			}
+		})
 	}
 }
 

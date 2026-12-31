@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**僅適用於自部署的 Multica。** 此整合只在你自己部署 Multica 時可用，Multica 雲端不提供；自部署通常是為了讓 Multica 能訪問你內網裡的 Git 例項。服務端需要開啟 `MULTICA_VCS_INTEGRATION_ENABLED=true` 並設定 `MULTICA_VCS_SECRET_KEY`，否則 **設定 → 程式碼** 裡不會出現這一行。
+**僅適用於自部署的 Multica。** 如果**設定 → 程式碼**中沒有自託管 Git，請檢查 `MULTICA_VCS_INTEGRATION_ENABLED`。如果工作區擁有者或管理員看到的**連線**按鈕無法使用，請檢查 `MULTICA_VCS_SECRET_KEY`。
 </Callout>
 
 Multica 按工作區連線自託管的 Git 程式碼託管：Forgejo、Gitea 或 GitLab。連線後，分支名或標題中包含任務編號（例如 `MUL-123`）、或正文中在關閉關鍵字後寫出該編號（`Closes MUL-123`）的 Pull Request（GitLab 為 Merge Request）會自動關聯到對應的[任務](/issues)，出現在任務側欄的 **Pull requests** 中。任務的所有關聯 PR 都合併後，任務改為工作區選定的狀態（預設為"已完成"）。head commit 的 CI 以檢查條的形式顯示在卡片上。
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 官方自部署 `docker compose` 檔案（`docker-compose.selfhost.yml`）已經設定了這一項。
 
-再設定一個 base64 編碼的 32 位元組金鑰，供服務端加密儲存的憑據。未設定時，連線表單將不可用。
+`make selfhost` 和 `make selfhost-build` 建立 `.env` 時會產生 `MULTICA_VCS_SECRET_KEY`。請保留已有的金鑰。若缺少金鑰，請產生一個 Base64 編碼的 32 位元組金鑰並在伺服器上設定。
 
 ```sh
 openssl rand -base64 32
@@ -49,14 +49,14 @@ MULTICA_VCS_SECRET_KEY=<base64 32 位元組金鑰>
 <Step>
 在程式碼託管中建立具備倉庫讀取權限的訪問令牌：
 
-- **Forgejo / Gitea**：設定 → 應用。
+- **Forgejo / Gitea**：設定 → 應用。驗證帳號需要 `read:user` 權限，列出倉庫還需要 `read:repository` 權限。
 - **GitLab**：具備 `read_api` 權限的個人（或群組/專案）訪問令牌。
 </Step>
 <Step>
-在 Multica 中開啟 **設定 → 程式碼**，在 **自託管 Git** 一行點選 **連線**。
+以工作區擁有者或管理員身分開啟**設定 → 程式碼**，在**自託管 Git** 一列點選**連線**或**再連線一個**。
 </Step>
 <Step>
-選擇**提供方**，填寫例項地址（例如 `https://forgejo.example.com`）和訪問令牌，點選 **連線**。Multica 會先用該令牌訪問例項進行校驗，再儲存。
+選擇**提供方**，填寫 Multica 伺服器可存取的 HTTP 或 HTTPS **例項地址**，例如 `https://forgejo.example.com`。可以使用內網位址。Multica 會拒絕 `localhost`、迴路位址、連結本機位址、雲端中繼資料位址及含有憑證的 URL。另行填寫**訪問令牌**，點選**連線**。Multica 會先驗證權杖再儲存。
 </Step>
 <Step>
 複製連線後顯示的 **Webhook 地址** 與 **Webhook 金鑰**。
@@ -72,6 +72,14 @@ Webhook 金鑰只顯示一次，請在離開頁面前複製。重新連線同一
 如果點選 **連線** 後提示提供方的憑證 "is signed by a certificate authority this server does not trust"，說明例項的 HTTPS 憑證由內部 CA 簽發（或是自簽名憑證），而 Multica 服務端不信任這個 CA。需要由服務端管理員把該 CA 加入後端的信任庫：使用 Helm 時設定 `backend.extraCACerts.configMap`；使用 Docker Compose 時掛載 CA 並設定 `SSL_CERT_DIR`。具體步驟見 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)。後端還會把該 CA 下發給守護程序，使守護程序的 git 也能克隆同一例項上的倉庫。
 
 Multica 不提供跳過憑證校驗的選項，因為連線請求會攜帶你的訪問令牌。如果提示憑證與主機名不匹配，或憑證校驗失敗（例如已過期），需要修復憑證本身，信任 CA 解決不了。
+
+## 從 Gitea 或 Forgejo 批次新增倉庫
+
+工作區擁有者或管理員可開啟**設定 → 程式碼 → 程式碼倉庫 → 新增倉庫**，選擇已連線的 Gitea 或 Forgejo 執行個體。清單顯示連線權杖有權讀取的倉庫。搜尋只會篩選已載入的倉庫。點選**載入更多**即可繼續瀏覽，並保留先前的勾選。
+
+如果複製網址的通訊協定、主機或連接埠與執行個體網址不符，Multica 會略過該倉庫並顯示略過的數量。預設連接埠可以省略。請檢查執行個體網址，或選擇**新增倉庫 → 輸入 URL** 手動新增倉庫。
+
+選好倉庫後，確認一次即可新增。已封存或已加入工作區的倉庫無法再選。工作區成員可以看到所新增倉庫的網址和說明，包含私人倉庫。執行環境仍需自己的 Git 認證。如需同步提取要求，請另外註冊 Webhook。
 
 ## 註冊 Webhook
 

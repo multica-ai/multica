@@ -308,13 +308,55 @@ SELECT
     (SELECT count(*) FROM cleared_task_deliveries)::bigint AS task_deliveries,
     (SELECT count(*) FROM cleared_outbound_messages)::bigint AS outbound_messages;
 
+-- name: ClearPreviousBotMessageState :exec
+-- Bot-swap cleanup for a platform whose message ids are numbered per bot
+-- (Telegram private chats and basic groups). Connecting a different bot to an
+-- agent keeps the installation row, so every row holding one of the previous
+-- bot's message ids would be read as if the new bot had sent or received it:
+-- processed messages would make the new bot's look like duplicates, and an
+-- unfinished reply would edit or reply to a message number that means
+-- something else, or nothing, to the new bot. Run it before the upsert: it
+-- compares the stored app_id with the new one, and does nothing when the same
+-- bot is connected again.
+--
+-- An unfinished reply is settled rather than deleted, so a process still
+-- holding its lease sees the turn is over and stops; the answer stays in the
+-- Multica chat. A queued task delivery is deleted, as on the other channels'
+-- bot swap. User and chat bindings stay, because Telegram user and chat ids are
+-- the same for every bot.
+WITH previous AS (
+    SELECT installation.id
+    FROM channel_installation AS installation
+    WHERE installation.workspace_id = @workspace_id
+      AND installation.agent_id = @agent_id
+      AND installation.channel_type = @channel_type
+      AND installation.config ->> 'app_id' IS DISTINCT FROM @new_app_id::text
+),
+cleared_inbound_dedup AS (
+    DELETE FROM channel_inbound_message_dedup AS dedup
+    WHERE dedup.installation_id IN (SELECT id FROM previous)
+),
+cleared_task_deliveries AS (
+    DELETE FROM channel_task_delivery AS delivery
+    WHERE delivery.installation_id IN (SELECT id FROM previous)
+)
+UPDATE channel_reply_delivery AS reply
+SET phase = 'settled',
+    settled_reason = 'bot_swapped',
+    owner_token = NULL,
+    owner_expires_at = NULL,
+    updated_at = now()
+WHERE reply.installation_id IN (SELECT id FROM previous)
+  AND reply.phase <> 'settled';
+
 -- name: DeleteChannelInstallationsBySystemRuntimeAgents :exec
 -- Application-layer replacement for the (deliberately absent, MUL-3515 §4)
 -- workspace/agent ON DELETE CASCADE: on runtime teardown, before the system
 -- agents are hard-deleted, remove every channel installation they own — plus all
 -- of each installation's dependent rows — so no orphaned installation keeps
 -- occupying its bot's (channel_type, app_id) routing slot after its agent is gone
--- (#4810). MUST run in the same tx as, and BEFORE, DeleteSystemAgentsByRuntime.
+-- (#4810). MUST run in the same tx as, and BEFORE, the system agents are deleted
+-- (deleteRuntimeSystemAgents).
 -- Mirrors the agent hard-delete predicate (runtime_id, kind = 'system') exactly.
 --
 -- Scoped to kind = 'system' since MUL-5559: a user agent now survives its
@@ -355,9 +397,13 @@ cleared_chat_sessions AS (
     RETURNING chat_session_id
 ),
 cleared_chat_contexts AS (
+    -- One array, not two IN (subquery) arms under OR, which no index can serve.
     DELETE FROM channel_chat_context_generation
-    WHERE chat_session_id IN (SELECT chat_session_id FROM cleared_chat_sessions)
-       OR chat_session_id IN (SELECT id FROM doomed_sessions)
+    WHERE chat_session_id = ANY(ARRAY(
+        SELECT chat_session_id FROM cleared_chat_sessions
+        UNION ALL
+        SELECT id FROM doomed_sessions
+    ))
 ),
 cleared_outbound_cards AS (
     -- Reach channel_outbound_card_message (keyed by chat_session_id, no FK)
@@ -477,7 +523,8 @@ WHERE id = $1
 -- before calling. ON CONFLICT DO UPDATE is still gated on multica_user_id
 -- matching, so a second redeemer cannot steal an already-bound user id;
 -- a cross-user conflict updates zero rows and the caller maps that to
--- ErrBindingAlreadyAssigned. config carries secondary identity (union_id).
+-- ErrBindingAlreadyAssigned. config carries secondary identity (union_id) and
+-- the platform display name (display_name) when they are known.
 INSERT INTO channel_user_binding (
     workspace_id, multica_user_id, installation_id,
     channel_type, channel_user_id, config
@@ -584,6 +631,70 @@ LIMIT 1;
 -- workspace, across all installations in that workspace.
 DELETE FROM channel_user_binding
 WHERE workspace_id = $1 AND multica_user_id = $2;
+
+-- name: ListChannelUserBindingsForUser :many
+-- The chat accounts linked to one Multica user, across workspaces, for the
+-- list in their own settings.
+SELECT
+    b.id,
+    b.workspace_id,
+    b.channel_type,
+    b.channel_user_id,
+    COALESCE(b.config ->> 'display_name', '')::text AS channel_user_name,
+    b.bound_at,
+    w.name AS workspace_name,
+    COALESCE(a.name, '')::text AS agent_name
+FROM channel_user_binding b
+JOIN workspace w ON w.id = b.workspace_id
+LEFT JOIN channel_installation ci ON ci.id = b.installation_id
+LEFT JOIN agent a ON a.id = ci.agent_id
+WHERE b.multica_user_id = $1
+ORDER BY b.bound_at DESC, b.id;
+
+-- name: UnlinkChannelUserBinding :many
+-- Unlinks one of the caller's own chat accounts and returns every binding that
+-- went. No rows means the binding does not exist or is someone else's.
+--
+-- Slack bindings are shared between the bots of a workspace
+-- (FindReusableChannelUserBinding), so the caller's bindings for the same
+-- Slack account go together; one left behind would restore the link on the
+-- next message to any of those bots.
+--
+-- A direct chat is routed by (installation, chat) alone, so its current route
+-- is retired as well. Otherwise the next Multica user this chat account links
+-- to would continue the caller's private Chat. The Chat itself is kept. The
+-- creator predicate finds the caller's direct Chats without knowing each
+-- platform's chat id format; another account they linked to the same bot
+-- starts a new Chat on its next message too.
+WITH target AS (
+    SELECT * FROM channel_user_binding AS chosen
+    WHERE chosen.id = sqlc.arg('id') AND chosen.multica_user_id = sqlc.arg('multica_user_id')
+), unlinked AS (
+    DELETE FROM channel_user_binding AS b
+    USING target
+    WHERE b.multica_user_id = target.multica_user_id
+      AND (
+          b.id = target.id
+          OR (
+              target.channel_type = 'slack'
+              AND b.channel_type = target.channel_type
+              AND b.workspace_id = target.workspace_id
+              AND b.channel_user_id = target.channel_user_id
+          )
+      )
+    RETURNING b.*
+), retired_routes AS (
+    UPDATE channel_chat_session_binding AS route
+    SET retired_at = now(),
+        history_end_message_id = route.last_message_id
+    FROM unlinked, chat_session AS s
+    WHERE route.installation_id = unlinked.installation_id
+      AND route.chat_type = 'p2p'
+      AND route.retired_at IS NULL
+      AND s.id = route.chat_session_id
+      AND s.creator_id = unlinked.multica_user_id
+)
+SELECT workspace_id, installation_id, channel_type FROM unlinked;
 
 -- name: CreateChannelChatSessionBinding :one
 -- channel_chat_id is the session-isolation key (one chat_session per
@@ -989,6 +1100,25 @@ WHERE installation_id = $1
   AND claim_token = $3
   AND processed_at IS NULL;
 
+-- name: ListChannelInboundDedupMessageIDs :many
+-- Which of the given message ids already hold a dedup row: processed, or
+-- claimed within the 60 seconds before ClaimChannelInboundDedup may reclaim
+-- it. Telegram reads it before handing an album on, so a replayed album only
+-- passes on the items not handed on before; a stale claim left by a crash
+-- before its commit is not counted, so that item is handed on again.
+SELECT message_id FROM channel_inbound_message_dedup
+WHERE installation_id = @installation_id
+  AND message_id = ANY(@message_ids::text[])
+  AND (processed_at IS NOT NULL OR received_at >= now() - INTERVAL '60 seconds');
+
+-- name: RecordChannelInboundDedupProcessed :exec
+-- Records message ids as processed without a claim: the items of a Telegram
+-- album that reached the engine as part of one message. Existing rows are
+-- left as they are.
+INSERT INTO channel_inbound_message_dedup (installation_id, message_id, processed_at)
+SELECT @installation_id, unnest(@message_ids::text[]), now()
+ON CONFLICT (installation_id, message_id) DO NOTHING;
+
 -- name: PurgeChannelInboundDedup :exec
 -- Vacuum job: remove dedup rows older than the supplied cutoff (e.g. 24h).
 DELETE FROM channel_inbound_message_dedup
@@ -1061,9 +1191,9 @@ WHERE chat_session_id = $1;
 -- 15-minute token. The HASH is stored, never the raw token.
 INSERT INTO channel_binding_token (
     token_hash, workspace_id, installation_id, channel_type,
-    channel_user_id, expires_at
+    channel_user_id, channel_user_name, expires_at
 ) VALUES (
-    $1, $2, $3, $4, $5,
+    $1, $2, $3, $4, $5, sqlc.arg('channel_user_name'),
     LEAST(sqlc.arg('expires_at')::timestamptz, now() + INTERVAL '15 minutes')
 )
 RETURNING *;
@@ -1098,6 +1228,26 @@ WHERE installation_id = $1
   AND created_at >= now() - sqlc.arg('mint_interval')::interval
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: PreviewChannelBindingToken :one
+-- What a live link would bind, for the confirmation page. Read-only: the token
+-- stays redeemable. The liveness predicates match ConsumeChannelBindingToken,
+-- and channel_type keeps a link to the platform it was minted for.
+SELECT
+    t.workspace_id,
+    t.installation_id,
+    t.channel_user_id,
+    t.channel_user_name,
+    w.name AS workspace_name,
+    a.name AS agent_name
+FROM channel_binding_token t
+JOIN workspace w ON w.id = t.workspace_id
+JOIN channel_installation ci ON ci.id = t.installation_id
+JOIN agent a ON a.id = ci.agent_id
+WHERE t.token_hash = sqlc.arg('token_hash')
+  AND t.channel_type = sqlc.arg('channel_type')
+  AND t.consumed_at IS NULL
+  AND t.expires_at > now();
 
 -- name: ConsumeChannelBindingToken :one
 -- Atomic redemption: returns the row only if the hash exists, is
@@ -1271,6 +1421,39 @@ WITH RECURSIVE chain(task_id, parent_task_id, depth) AS (
 SELECT
     (SELECT root.task_id FROM chain root WHERE root.parent_task_id IS NULL LIMIT 1) AS turn_id,
     (SELECT COALESCE(MAX(step.depth), 0) FROM chain step)::int AS attempt_depth;
+
+-- name: MoveChannelChat :execrows
+-- The platform gave a conversation a new chat id (Telegram does when a group
+-- becomes a supergroup). Its sessions and unfinished replies follow it. A
+-- message id is only valid in the chat it was sent to, so an unfinished reply
+-- lets go of the placeholder it was editing and is posted as a new message.
+--
+-- The binding stays where it is when the new chat already has one. A repeated
+-- call finds nothing left under the old id and changes nothing.
+WITH source AS (
+    SELECT id FROM channel_chat_session_binding
+    WHERE installation_id = @installation_id AND channel_chat_id = @old_chat_id::text
+), deliveries AS (
+    UPDATE channel_task_delivery
+    SET channel_chat_id = @new_chat_id::text,
+        config = jsonb_set(config, '{chat_id}', to_jsonb(@new_chat_id::text))
+    WHERE binding_id IN (SELECT id FROM source) AND channel_chat_id = @old_chat_id::text
+), replies AS (
+    UPDATE channel_reply_delivery
+    SET chat_id = @new_chat_id::text,
+        send_state = CASE WHEN send_state = 'known' THEN 'none' ELSE send_state END,
+        message_id = '',
+        updated_at = now()
+    WHERE binding_id IN (SELECT id FROM source) AND chat_id = @old_chat_id::text AND phase <> 'settled'
+)
+UPDATE channel_chat_session_binding AS binding
+SET channel_chat_id = @new_chat_id::text,
+    config = jsonb_set(binding.config, '{chat_id}', to_jsonb(@new_chat_id::text))
+WHERE binding.id IN (SELECT id FROM source)
+  AND NOT EXISTS (
+      SELECT 1 FROM channel_chat_session_binding AS existing
+      WHERE existing.installation_id = @installation_id AND existing.channel_chat_id = @new_chat_id::text
+  );
 
 -- name: AcquireChannelReplyDelivery :one
 -- Take the turn's delivery lease, creating the row on first use. Returns no

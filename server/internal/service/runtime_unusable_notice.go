@@ -51,22 +51,24 @@ func (s *IssueService) noteRuntimeUnusable(ctx context.Context, issue db.Issue, 
 	if s.Bus == nil {
 		return
 	}
+	payload := map[string]any{
+		"comment": map[string]any{
+			"id":          util.UUIDToString(comment.ID),
+			"issue_id":    util.UUIDToString(comment.IssueID),
+			"author_type": comment.AuthorType,
+			"author_id":   util.UUIDToString(comment.AuthorID),
+			"content":     comment.Content,
+			"type":        comment.Type,
+			"revision":    comment.Revision,
+		},
+		"issue_title":    issue.Title,
+		"issue_revision": created.IssueRevision,
+	}
+	AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "system",
-		Payload: map[string]any{
-			"comment": map[string]any{
-				"id":          util.UUIDToString(comment.ID),
-				"issue_id":    util.UUIDToString(comment.IssueID),
-				"author_type": comment.AuthorType,
-				"author_id":   util.UUIDToString(comment.AuthorID),
-				"content":     comment.Content,
-				"type":        comment.Type,
-				"revision":    comment.Revision,
-			},
-			"issue_title":    issue.Title,
-			"issue_revision": created.IssueRevision,
-		},
+		Payload:     payload,
 	})
 }

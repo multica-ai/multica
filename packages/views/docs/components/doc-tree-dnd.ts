@@ -1,18 +1,37 @@
-import type { DocFolder, DocSummary } from "@multica/core/types";
+import type { DocFolder, DocSummary, DocVisibility } from "@multica/core/types";
 
 export type DocTreeItem =
   | { kind: "doc"; item: DocSummary }
   | { kind: "folder"; item: DocFolder };
 
 export type DocDropIntent =
-  | { kind: "into"; folderId: string | null }
-  | { kind: "before"; targetKind: "folder" | "doc"; targetId: string; parentId: string | null }
-  | { kind: "after"; targetKind: "folder" | "doc"; targetId: string; parentId: string | null };
+  | { kind: "into"; folderId: string | null; targetVisibility: DocVisibility }
+  | {
+      kind: "before";
+      targetKind: "folder" | "doc";
+      targetId: string;
+      parentId: string | null;
+      targetVisibility: DocVisibility;
+    }
+  | {
+      kind: "after";
+      targetKind: "folder" | "doc";
+      targetId: string;
+      parentId: string | null;
+      targetVisibility: DocVisibility;
+    };
 
-export const DOC_ROOT_DROP_ID = "doc-tree:root";
+export const DOC_WORKSPACE_ROOT_DROP_ID = "doc-tree:root:workspace";
+export const DOC_PRIVATE_ROOT_DROP_ID = "doc-tree:root:private";
+/** Alias kept for callers/tests targeting the workspace root drop zone. */
+export const DOC_ROOT_DROP_ID = DOC_WORKSPACE_ROOT_DROP_ID;
 
 export function docTreeItemId(item: DocTreeItem): string {
   return `${item.kind}:${item.item.id}`;
+}
+
+export function itemVisibility(item: Pick<DocSummary | DocFolder, "visibility">): DocVisibility {
+  return item.visibility === "private" ? "private" : "workspace";
 }
 
 /** Folders a folder cannot move into: itself and everything beneath it. */
@@ -39,9 +58,15 @@ export function canDropInto(
   dragged: DocTreeItem,
   destination: string | null,
   folders: readonly Pick<DocFolder, "id" | "parentId">[],
+  targetVisibility?: DocVisibility,
 ): boolean {
-  if (dragged.kind === "doc") return dragged.item.folderId !== destination;
-  if (dragged.item.parentId === destination) return false;
+  const sameScope =
+    targetVisibility === undefined ||
+    itemVisibility(dragged.item) === targetVisibility;
+  if (dragged.kind === "doc") {
+    return dragged.item.folderId !== destination || !sameScope;
+  }
+  if (dragged.item.parentId === destination && sameScope) return false;
   return destination === null || !folderAndDescendants(folders, dragged.item.id).has(destination);
 }
 
@@ -56,16 +81,19 @@ export function canPlaceInParent(
 }
 
 /**
- * Resolves a pointer hover over a tree row (or the root drop zone) into a concrete drop intent:
- * - Folder over folder: top 25% → before, bottom 25% (when collapsed) → after, middle → into.
- * - Doc over folder: into that folder (unless already directly inside it).
- * - Doc over doc: top 50% → before, bottom 50% → after (within target doc's folder).
- * - Folder over doc: moves folder into target doc's folder (e.g. dragging onto a root doc moves to root).
+ * Resolves a pointer hover over a tree row (or a scope root drop zone) into a concrete drop intent:
+ * - Cross-scope drops always resolve to `into` (folder or section root) so they go through
+ *   the explicit visibility confirmation dialog rather than silent reordering.
+ * - Same-scope folder over folder: top 25% → before, bottom 25% (when collapsed) → after, middle → into.
+ * - Same-scope doc over folder: into that folder (unless already directly inside it).
+ * - Same-scope doc over doc: top 50% → before, bottom 50% → after (within target doc's folder).
+ * - Same-scope folder over doc: moves folder into target doc's folder.
  */
 export function resolveDocDropIntent({
   dragged,
   overItem,
   overIsRoot,
+  overRootVisibility = "workspace",
   pointerRatioY,
   overFolderExpanded,
   folders,
@@ -73,52 +101,81 @@ export function resolveDocDropIntent({
   dragged: DocTreeItem;
   overItem: DocTreeItem | null;
   overIsRoot: boolean;
+  overRootVisibility?: DocVisibility;
   pointerRatioY: number;
   overFolderExpanded: boolean;
   folders: readonly Pick<DocFolder, "id" | "parentId">[];
 }): DocDropIntent | null {
   if (overIsRoot) {
-    return canDropInto(dragged, null, folders) ? { kind: "into", folderId: null } : null;
+    return canDropInto(dragged, null, folders, overRootVisibility)
+      ? { kind: "into", folderId: null, targetVisibility: overRootVisibility }
+      : null;
   }
   if (!overItem) return null;
   if (overItem.kind === dragged.kind && overItem.item.id === dragged.item.id) return null;
 
+  const draggedVis = itemVisibility(dragged.item);
+  const targetVis = itemVisibility(overItem.item);
+  const crossScope = draggedVis !== targetVis;
+
   if (overItem.kind === "folder") {
     const targetFolder = overItem.item;
+    if (crossScope) {
+      return canDropInto(dragged, targetFolder.id, folders, targetVis)
+        ? { kind: "into", folderId: targetFolder.id, targetVisibility: targetVis }
+        : null;
+    }
     if (dragged.kind === "folder") {
       const blocked = folderAndDescendants(folders, dragged.item.id);
       if (blocked.has(targetFolder.id)) return null;
       if (pointerRatioY < 0.25 && canPlaceInParent(dragged, targetFolder.parentId, folders)) {
-        return { kind: "before", targetKind: "folder", targetId: targetFolder.id, parentId: targetFolder.parentId };
+        return {
+          kind: "before",
+          targetKind: "folder",
+          targetId: targetFolder.id,
+          parentId: targetFolder.parentId,
+          targetVisibility: targetVis,
+        };
       }
       if (pointerRatioY > 0.75 && !overFolderExpanded && canPlaceInParent(dragged, targetFolder.parentId, folders)) {
-        return { kind: "after", targetKind: "folder", targetId: targetFolder.id, parentId: targetFolder.parentId };
+        return {
+          kind: "after",
+          targetKind: "folder",
+          targetId: targetFolder.id,
+          parentId: targetFolder.parentId,
+          targetVisibility: targetVis,
+        };
       }
-      if (canDropInto(dragged, targetFolder.id, folders)) {
-        return { kind: "into", folderId: targetFolder.id };
+      if (canDropInto(dragged, targetFolder.id, folders, targetVis)) {
+        return { kind: "into", folderId: targetFolder.id, targetVisibility: targetVis };
       }
-      // Already a direct child of targetFolder — allow reordering near edges only.
       return null;
     }
     // Dragging a doc over a folder row always files into that folder.
-    return canDropInto(dragged, targetFolder.id, folders)
-      ? { kind: "into", folderId: targetFolder.id }
+    return canDropInto(dragged, targetFolder.id, folders, targetVis)
+      ? { kind: "into", folderId: targetFolder.id, targetVisibility: targetVis }
       : null;
   }
 
   // overItem.kind === "doc"
   const targetDoc = overItem.item;
+  if (crossScope) {
+    return canDropInto(dragged, targetDoc.folderId, folders, targetVis)
+      ? { kind: "into", folderId: targetDoc.folderId, targetVisibility: targetVis }
+      : null;
+  }
   if (dragged.kind === "doc") {
     return {
       kind: pointerRatioY < 0.5 ? "before" : "after",
       targetKind: "doc",
       targetId: targetDoc.id,
       parentId: targetDoc.folderId,
+      targetVisibility: targetVis,
     };
   }
   // Dragging a folder onto a doc moves the folder into that doc's parent folder.
-  return canDropInto(dragged, targetDoc.folderId, folders)
-    ? { kind: "into", folderId: targetDoc.folderId }
+  return canDropInto(dragged, targetDoc.folderId, folders, targetVis)
+    ? { kind: "into", folderId: targetDoc.folderId, targetVisibility: targetVis }
     : null;
 }
 

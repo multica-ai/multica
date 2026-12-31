@@ -19,7 +19,7 @@ The agent's owner and workspace owners and admins can start a connection:
 Open **Agents** and select the agent to connect to Feishu.
 </Step>
 <Step>
-Go to **Messaging**, click **Add messaging channel**, then choose **Feishu**.
+Go to **Messaging**, click **Add**, then choose **Feishu**.
 </Step>
 <Step>
 Scan the QR code with Feishu and confirm the authorization. The QR code works only once; if it expires, generate a new one.
@@ -44,7 +44,7 @@ The first time a member messages the Bot, they receive an account binding link:
 Open the link and sign in to Multica.
 </Step>
 <Step>
-Confirm the workspace account to link.
+Check the chat account, workspace, agent, and Multica account shown, then click **Link account**.
 </Step>
 <Step>
 Return to Feishu and send the message again.
@@ -80,7 +80,11 @@ The first line becomes the title and the rest becomes the description. Sending `
 
 ## Images and files from the agent
 
-When file delivery is enabled, text and supported images attached to an agent’s reply appear together in one Feishu message. Images update that message as they finish uploading; files arrive separately in the same conversation. An image-only reply can use an image message. Supported images are limited to 10 MB; unsupported, larger, or explicitly rejected images are sent as files, up to 30 MB. This requires object storage and the application’s resource upload permission. If delivery fails or cannot be confirmed, the attachments remain available on the reply in Multica. Check the conversation before requesting a resend.
+When file delivery is enabled, the agent’s reply and supported images usually appear in one Feishu message. Images appear as they finish uploading. Files arrive separately in the same conversation.
+
+If a reply contains more than four tables, Multica displays all of them as text blocks and appends any images from those tables to the end of the card. If Feishu can’t create the card or rejects it for exceeding the size limit, Multica retries once as plain text. If that succeeds, images arrive separately.
+
+An image-only reply can use an image message. Supported images are limited to 10 MB; unsupported, larger, or explicitly rejected images are sent as files, up to 30 MB. This requires object storage and the application’s resource upload permission. If delivery fails or cannot be confirmed, the attachments remain available on the reply in Multica. Check the conversation before requesting a resend.
 
 ## Manage connections
 
@@ -106,11 +110,13 @@ Restart the API server, then connect the Bot from the agent's **Messaging** sect
 
 `MULTICA_LARK_HTTP_BASE_URL` and `MULTICA_LARK_CALLBACK_BASE_URL` exist only for special deployments such as proxies and testing; leave them unset in normal operation.
 
+If the WebSocket handshake of the Bot's long connection must go through a specific HTTP proxy, set `MULTICA_LARK_WS_PROXY_URL` to that proxy's URL. This variable applies only to the WebSocket handshake; when it is unset, the handshake follows the standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables. Fetching the long-connection endpoint, QR binding, and all other Feishu/Lark Open Platform HTTP requests always use those standard variables, so a server without direct internet access needs them set as well; see [Environment variables](/environment-variables#external-integrations).
+
 ## Troubleshooting
 
 - **No bind button**: confirm the current account is the agent's owner or a workspace owner or admin, and check that the self-hosting key is configured.
 - **QR code expired**: close the dialog and start the connection again.
-- **The Bot asks for account binding**: open the binding link and sign in with the Multica account for that workspace.
+- **The Bot asks for account binding**: open the binding link, sign in with the Multica account for that workspace, and click **Link account**.
 - **The Bot doesn't run**: check whether the agent is archived and whether the [runtime](/daemon-runtimes) it uses is online.
 - **The Bot never replies at all**: the app must push events over a long connection; Multica has no webhook endpoint. In the Feishu/Lark developer console, open **Events & Callbacks → Event Configuration** and confirm that the subscription method is the long connection rather than a request URL, that `im.message.receive_v1` is subscribed, and that the app version carrying that configuration is published (and approved, where the tenant reviews releases). An app set to a request URL still binds, shows **Waiting for first message**, and silently receives nothing.
 

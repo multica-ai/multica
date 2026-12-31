@@ -11,8 +11,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimEntitlementLimitRejectionNotice = `-- name: ClaimEntitlementLimitRejectionNotice :one
+UPDATE entitlement_limit_overage
+SET rejection_notified_limits = array_append(rejection_notified_limits, $1::bigint),
+    updated_at = now()
+WHERE workspace_id = $2
+  AND gate = $3
+  AND period_start = $4
+  AND period_end = $5
+  AND (cardinality(rejection_notified_limits) = 0
+       OR ($6::bool AND NOT ($1::bigint = ANY (rejection_notified_limits))))
+RETURNING workspace_id
+`
+
+type ClaimEntitlementLimitRejectionNoticeParams struct {
+	LimitValue  int64              `json:"limit_value"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Gate        string             `json:"gate"`
+	PeriodStart pgtype.Timestamptz `json:"period_start"`
+	PeriodEnd   pgtype.Timestamptz `json:"period_end"`
+	PerLimit    bool               `json:"per_limit"`
+}
+
+// Marks a limit as notified on the period's record and returns a row only to
+// the one caller that should send the notice: the first rejection of the
+// period, or with per_limit the first at a limit not yet notified in it. Run
+// it in the transaction that writes the Inbox items, so a failed delivery
+// leaves the limit unmarked for the next rejection. The rejection is recorded
+// first; without that record nothing is claimed.
+func (q *Queries) ClaimEntitlementLimitRejectionNotice(ctx context.Context, arg ClaimEntitlementLimitRejectionNoticeParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, claimEntitlementLimitRejectionNotice,
+		arg.LimitValue,
+		arg.WorkspaceID,
+		arg.Gate,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.PerLimit,
+	)
+	var workspace_id pgtype.UUID
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
+}
+
 const listEntitlementLimitOveragesForPeriod = `-- name: ListEntitlementLimitOveragesForPeriod :many
-SELECT workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at FROM entitlement_limit_overage
+SELECT workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at, rejection_notified_limits FROM entitlement_limit_overage
 WHERE gate = $1
   AND period_start = $2
   AND period_end = $3
@@ -49,6 +91,7 @@ func (q *Queries) ListEntitlementLimitOveragesForPeriod(ctx context.Context, arg
 			&i.LastExceededAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RejectionNotifiedLimits,
 		); err != nil {
 			return nil, err
 		}
@@ -61,7 +104,7 @@ func (q *Queries) ListEntitlementLimitOveragesForPeriod(ctx context.Context, arg
 }
 
 const listWorkspaceEntitlementLimitOverages = `-- name: ListWorkspaceEntitlementLimitOverages :many
-SELECT workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at FROM entitlement_limit_overage
+SELECT workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at, rejection_notified_limits FROM entitlement_limit_overage
 WHERE workspace_id = $1
 ORDER BY period_start DESC, gate
 `
@@ -89,6 +132,7 @@ func (q *Queries) ListWorkspaceEntitlementLimitOverages(ctx context.Context, wor
 			&i.LastExceededAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RejectionNotifiedLimits,
 		); err != nil {
 			return nil, err
 		}
@@ -117,7 +161,7 @@ SET limit_value = EXCLUDED.limit_value,
     enforced_count = entitlement_limit_overage.enforced_count + EXCLUDED.enforced_count,
     last_exceeded_at = now(),
     updated_at = now()
-RETURNING workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at
+RETURNING workspace_id, gate, period_start, period_end, limit_value, peak_usage, observed_count, enforced_count, first_exceeded_at, last_exceeded_at, created_at, updated_at, rejection_notified_limits
 `
 
 type RecordEntitlementLimitExceededParams struct {
@@ -156,6 +200,7 @@ func (q *Queries) RecordEntitlementLimitExceeded(ctx context.Context, arg Record
 		&i.LastExceededAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RejectionNotifiedLimits,
 	)
 	return i, err
 }

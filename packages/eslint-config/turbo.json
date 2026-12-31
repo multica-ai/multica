@@ -9,6 +9,7 @@
         "$TURBO_ROOT$/apps/desktop/eslint.config.mjs",
         "$TURBO_ROOT$/apps/web/eslint.config.mjs",
         "$TURBO_ROOT$/packages/core/eslint.config.mjs",
+        "$TURBO_ROOT$/packages/ui/eslint.config.mjs",
         "$TURBO_ROOT$/packages/views/eslint.config.mjs",
         "$TURBO_ROOT$/packages/views/eslint-i18n-guard.mjs"
       ]
