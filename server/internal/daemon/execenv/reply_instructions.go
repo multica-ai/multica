@@ -25,10 +25,8 @@ func BuildNewCommentsHint(issueID, triggerCommentID, triggerThreadID, newComment
 	delta := fmt.Sprintf(
 		"%d new comment(s) on this issue since your last run, across all threads — "+
 			"the server computed this delta, and reading it is the scan workflow step 2 requires. "+
-			"Read exactly those comments with "+
-			"`multica issue comment list %s --since %s --compact --output json` "+
-			"(every comment created after that anchor, in every thread — it also returns the triggering comment and your own replies, "+
-			"which the count above excludes, so expect more rows than that number).",
+			"Run `multica issue comment list %s --since %s --compact --output json`. "+
+			"Read all returned rows (up to 2,000). The triggering comment and your own replies may appear but are excluded from the count.",
 		newCommentCount, issueID, newCommentsSince,
 	)
 	// Defensive: comment triggers always carry a trigger id, but if one is
@@ -72,10 +70,10 @@ func BuildResumedCommentsHint(issueID, triggerCommentID, triggerThreadID string)
 	// command below already carries the thread anchor, and the trigger comment
 	// id reaches the agent as the reply cookbook's `--parent` value.
 	return fmt.Sprintf(
-		"You're resuming the prior session, and the triggering comment is already included above. "+
-			"No other new comments on this issue since your last run — this turn's issue-wide delta is empty, "+
+		"You're resuming the prior session. The triggering comment is already included above. "+
+			"Server check complete. No other new comments on this issue since your last run, "+
 			"which answers the scan workflow step 2 requires. "+
-			"Triggering thread in full, if resumed memory is not enough for the reply: "+
+			"For the triggering thread, if resumed memory is not enough, run "+
 			"`multica issue comment list %s --thread %s --tail 30 --compact --output json`.\n\n",
 		issueID, threadID,
 	)
@@ -148,7 +146,7 @@ func BuildColdCommentsHint(issueID, triggerCommentID, triggerThreadID string) st
 		"Triggering thread: "+
 			"`multica issue comment list %s --thread %s --tail 30 --compact --output json` "+
 			"(that thread's root + its 30 newest replies). "+
-			"The scan workflow step 2 requires is the same command with `--roots-only --summary` in place of `--thread ... --tail 30`.\n\n",
+			"The scan that workflow step 2 requires is the same command with `--roots-only --summary` in place of `--thread ... --tail 30`.\n\n",
 		issueID, threadID,
 	)
 }
@@ -195,15 +193,79 @@ func buildCommentReplyInstructionsSlim(provider, issueID, triggerCommentID strin
 	if squadLeader {
 		lead = "Unless your outcome is `no_action`, post your reply as a comment — always use the trigger comment ID below, "
 	}
-	// Cleanup is GATED on the post succeeding, never a separate statement.
-	// Agents hand the whole snippet to one shell call, and an unconditional
-	// cleanup line runs — and SUCCEEDS — after a failed post, so the call's
-	// exit status becomes the cleanup's 0. Under `--output table` a failed
-	// and a successful post both write nothing to stdout, which leaves the
-	// exit status as the only machine-checkable signal; masking it lets an
-	// agent end its turn believing an unposted result was delivered. The
-	// gate also keeps ./reply.md on disk after a failure, so the retry does
-	// not have to regenerate the body.
+	post := fmt.Sprintf("multica issue comment add %s --parent %s --content-file ./reply.md --output table", issueID, triggerCommentID)
+	if runtimeGOOS == "windows" {
+		return lead +
+			"do NOT reuse --parent values from previous turns in this session.\n\n" +
+			"Write the body file first — never pipe via `--content-stdin` (PowerShell drops non-ASCII; full rules: ## Comment Formatting above). Use the variant for the shell your command tool runs:\n\n" +
+			gatedReplyPost(post) +
+			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n\n" +
+			"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+	}
+	return lead +
+		"do NOT reuse --parent values from previous turns in this session.\n\n" +
+		"Write the body file first (## Comment Formatting, #4182).\n\n" +
+		gatedReplyPost(post) +
+		"Keep the `&&` so cleanup runs only on success.\n\n" +
+		"Do NOT write literal `\\n` escapes to simulate line breaks.\n"
+}
+
+// BuildTopLevelCommentReplyInstructions formats a top-level reply command for
+// runs triggered by an internal platform signal (such as a top-level delegated
+// failure recovery outbox row) whose result must land as a new top-level
+// comment rather than nesting under the hidden signal comment (MUL-10854).
+func BuildTopLevelCommentReplyInstructions(issueID string, squadLeader bool) string {
+	if issueID == "" {
+		return ""
+	}
+	lead := "Post your reply as a new top-level comment — do NOT pass `--parent` from previous turns in this session.\n\n"
+	if squadLeader {
+		lead = "Unless your outcome is `no_action`, post your reply as a new top-level comment — do NOT pass `--parent` from previous turns in this session.\n\n"
+	}
+	post := fmt.Sprintf("multica issue comment add %s --content-file ./reply.md --output table", issueID)
+	if runtimeGOOS == "windows" {
+		return lead +
+			"Write the body file first — never pipe via `--content-stdin` (PowerShell drops non-ASCII; full rules: ## Comment Formatting above). Use the variant for the shell your command tool runs:\n\n" +
+			gatedReplyPost(post) +
+			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n\n" +
+			"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n"
+	}
+	return lead +
+		"Write the body file first (## Comment Formatting, #4182).\n\n" +
+		gatedReplyPost(post) +
+		"Keep the `&&` so cleanup runs only on success.\n\n" +
+		"Do NOT write literal `\\n` escapes to simulate line breaks.\n"
+}
+
+// BuildWakeupReplyInstructions is the delivery step of an issue wakeup run
+// whose rule was created from a comment (#8467 / #8807): the result goes back
+// to that original thread. It used to be a hand-written bash one-liner in
+// prompt.go, which PowerShell 5.1 cannot parse (MUL-10271).
+func BuildWakeupReplyInstructions(issueID, deliveryCommentID string) string {
+	post := fmt.Sprintf("multica issue comment add %s --parent %s --content-file ./reply.md --output table", issueID, deliveryCommentID)
+	if runtimeGOOS == "windows" {
+		return "Post your result in the original delivery thread — this is not a new comment trigger. Write the body file first — never pipe via `--content-stdin` (PowerShell drops non-ASCII; full rules: ## Comment Formatting above). Use the variant for the shell your command tool runs:\n\n" +
+			gatedReplyPost(post) +
+			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n"
+	}
+	return "Post your result in the original delivery thread — this is not a new comment trigger:\n\n" + gatedReplyPost(post)
+}
+
+// gatedReplyPost renders the command block that posts ./reply.md with post.
+// Shared by issue comment replies, doc discussion replies and wakeup
+// deliveries so the shell variants cannot drift apart. Never hand-write the
+// command elsewhere; TestNoHandWrittenReplyPost enforces it.
+//
+// Cleanup is GATED on the post succeeding, never a separate statement.
+// Agents hand the whole snippet to one shell call, and an unconditional
+// cleanup line runs — and SUCCEEDS — after a failed post, so the call's
+// exit status becomes the cleanup's 0. Under `--output table` a failed
+// and a successful post both write nothing to stdout, which leaves the
+// exit status as the only machine-checkable signal; masking it lets an
+// agent end its turn believing an unposted result was delivered. The
+// gate also keeps ./reply.md on disk after a failure, so the retry does
+// not have to regenerate the body.
+func gatedReplyPost(post string) string {
 	if runtimeGOOS == "windows" {
 		// The daemon knows the host OS, not the shell behind the agent's
 		// command tool: Codex runs PowerShell on Windows, Claude Code runs
@@ -217,30 +279,28 @@ func buildCommentReplyInstructionsSlim(provider, issueID, triggerCommentID strin
 		// PowerShell 5.1 has no `&&` (it landed in PowerShell 7), so that
 		// variant checks $LASTEXITCODE — which carries the exit code of the
 		// last NATIVE command — and propagates it instead.
-		return fmt.Sprintf(
-			lead+
-				"do NOT reuse --parent values from previous turns in this session.\n\n"+
-				"Write the body file first — never pipe via `--content-stdin` (PowerShell drops non-ASCII; full rules: ## Comment Formatting above). Use the variant for the shell your command tool runs:\n\n"+
-				"PowerShell:\n\n"+
-				"    multica issue comment add %[1]s --parent %[2]s --content-file ./reply.md --output table\n"+
-				"    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"+
-				"    Remove-Item ./reply.md\n\n"+
-				"Git Bash:\n\n"+
-				"    multica issue comment add %[1]s --parent %[2]s --content-file ./reply.md --output table && rm ./reply.md\n\n"+
-				"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n\n"+
-				"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n",
-			issueID, triggerCommentID,
-		)
+		return "PowerShell:\n\n" +
+			"    " + post + "\n" +
+			"    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n" +
+			"    Remove-Item ./reply.md\n\n" +
+			"Git Bash:\n\n" +
+			"    " + post + " && rm ./reply.md\n\n"
 	}
-	return fmt.Sprintf(
-		lead+
-			"do NOT reuse --parent values from previous turns in this session.\n\n"+
-			"Write the body file first (rules: ## Comment Formatting above — MUL-2904 / #4182):\n\n"+
-			"    multica issue comment add %s --parent %s --content-file ./reply.md --output table && rm ./reply.md\n\n"+
-			"Keep the `&&`: as two separate statements a failed post is masked by the cleanup's success, and the body file is deleted.\n\n"+
-			"Do NOT write literal `\\n` escapes to simulate line breaks; the file preserves real newlines.\n",
-		issueID, triggerCommentID,
-	)
+	return "    " + post + " && rm ./reply.md\n\n"
+}
+
+// BuildDocCommentReplyInstructions is the reply step of a doc discussion
+// run's per-turn prompt (MUL-9933): how to post this turn's reply under
+// threadID. A doc run gets no `## Comment Formatting` section, so the Windows
+// variant carries the file-first encoding rule itself.
+func BuildDocCommentReplyInstructions(docID, threadID string) string {
+	post := fmt.Sprintf("multica doc comment add %s --parent %s --content-file ./reply.md --output table", docID, threadID)
+	if runtimeGOOS == "windows" {
+		return "Write the reply to a UTF-8 file in your working directory with your file-write tool — never pipe via `--content-stdin` (PowerShell drops non-ASCII). Use the variant for the shell your command tool runs:\n\n" +
+			gatedReplyPost(post) +
+			"Do NOT drop the exit-code check or the `&&`: a bare cleanup after a failed post reports success and deletes the body.\n"
+	}
+	return "Write the reply to a UTF-8 file in your working directory, then post it:\n\n" + gatedReplyPost(post)
 }
 
 // ThreadReplyTarget is one root-thread group a coalesced run must answer.
@@ -253,10 +313,11 @@ type ThreadReplyTarget struct {
 
 // BuildMultiThreadCommentReplyInstructions is the reply fan-out block for a run
 // whose coalesced comments span MORE THAN ONE root thread (MUL-4348). It
-// deliberately overrides the general "post exactly one comment per run"
-// guidance for this specific run: three unrelated questions raised in three
-// separate threads must land as three in-thread answers, not one merged blob
-// posted under a single thread (or as a stray root comment).
+// supplies the per-thread reply plan paired with the brief's multi-thread
+// output rule (`writeWorkflowIssue` / `writeOutput`, MUL-9092): three unrelated
+// questions raised in three separate threads must land as three in-thread
+// answers, not one merged blob posted under a single thread (or as a stray root
+// comment).
 //
 // The grouping is computed server-side, so same-thread follow-ups never reach
 // here — they collapse to a single target upstream and take the ordinary
@@ -266,8 +327,9 @@ type ThreadReplyTarget struct {
 // before this instruction is emitted, so a per-thread fan-out cannot split it.
 //
 // The block carries only what is multi-thread-SPECIFIC: the fan-out
-// announcement + override, the posting order, the per-thread `--parent`
-// targets, and the one mechanical delta (a DISTINCT body file per thread).
+// announcement and anti-merge constraint, the posting order, the per-thread
+// `--parent` targets, and the one mechanical delta (a DISTINCT body file per
+// thread).
 // The posting mechanism itself — body file → `--content-file` → cleanup, the
 // inline/`--content-stdin` bans, the `\n`-escape rule, and the OS-specific
 // cleanup command — lives once in the brief's `## Comment Formatting`; this
@@ -291,16 +353,16 @@ func BuildMultiThreadCommentReplyInstructions(issueID string, targets []ThreadRe
 	// Same carve-out as the single-thread cookbook (MUL-5442 #6493 review):
 	// the leader's no_action exit must not be contradicted by this later
 	// imperative, and the scope sentence must govern the ENTIRE fan-out
-	// block — every obligation below ("multiple replies are required", the
-	// posting order, the per-thread file rule) sits under the "Otherwise" —
-	// not just the first verb. Ordinary agents keep the unconditional form
-	// byte-for-byte.
+	// block — every obligation below (the per-thread reply count and
+	// anti-merge constraint, the posting order, the per-thread file rule)
+	// sits under the "Otherwise" — not just the first verb. Ordinary agents
+	// keep the unconditional form byte-for-byte.
 	lead := "This run coalesced comments from %d DISTINCT threads. Post ONE reply per thread"
 	if squadLeader {
 		lead = "This run coalesced comments from %d DISTINCT threads. **If your outcome is `no_action`, skip this ENTIRE fan-out block — post no replies at all and exit via `multica squad activity` as your leader rules direct; everything below applies only otherwise.** Otherwise, post ONE reply per thread"
 	}
 	return fmt.Sprintf(
-		lead+" — %d in total. This OVERRIDES the \"post exactly one comment per run\" rule: for THIS run multiple replies are required and correct. Do NOT merge separate threads into one comment or post twice in the same thread.\n\n"+
+		lead+" — %d in total. Do NOT merge separate threads into one comment or post twice in the same thread, except the one corrected-mention follow-up `## Output` allows.\n\n"+
 			"Reply targets, in posting order — OLDEST thread first, the newest (triggering) thread LAST. Use the exact `--parent` for each; never reuse a `--parent` from an earlier turn:\n"+
 			"%s\n"+
 			"Write and post each reply exactly as `## Comment Formatting` above directs, with ONE multi-thread delta: use a DISTINCT body file per thread (./reply-1.md, ./reply-2.md, …) so one reply's content can never leak into another's.\n",

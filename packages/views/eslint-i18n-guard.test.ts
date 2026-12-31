@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { Linter } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import {
+  NO_IMPLICIT_LOCALE,
   NO_UNTRANSLATED_ATTRIBUTES,
+  NO_UNTRANSLATED_JSX_TEXT,
   NO_UNTRANSLATED_TOAST,
 } from "./eslint-i18n-guard.mjs";
 
@@ -33,7 +35,9 @@ function lint(code: string): string[] {
           "no-restricted-syntax": [
             "error",
             NO_UNTRANSLATED_ATTRIBUTES,
+            NO_UNTRANSLATED_JSX_TEXT,
             NO_UNTRANSLATED_TOAST,
+            NO_IMPLICIT_LOCALE,
           ],
         },
       },
@@ -57,15 +61,21 @@ describe("no untranslated attribute copy", () => {
     ['direct literal', '<input placeholder="Search issues" />'],
     ['title', '<span title="Copy link" />'],
     ['aria-label', '<input aria-label="Select all sub-issues" />'],
+    ['alt', '<img alt="Workspace logo" />'],
+    ['accessibilityLabel', '<Pressable accessibilityLabel="Close sheet" />'],
+    ['ternary attribute', '<input placeholder={active ? "Search" : "Filter"} />'],
     ['expression container', '<input title={"Expression copy"} />'],
     ['template literal', '<input aria-label={`Select ${id}`} />'],
     ['interpolated template', '<input aria-label={`${label} key ${i}`} />'],
+    ['jsx text', '<div>Hardcoded label</div>'],
   ])("flags %s", (_name, code) => {
     expect(flags(code)).toBe(true);
   });
 
   it.each([
     ['translated call', '<input placeholder={t(($) => $.search)} />'],
+    ['code tag text', '<code>multica daemon start</code>'],
+    ['punctuation jsx text', '<span>/</span>'],
     ['URL literal', '<a title="https://example.com" />'],
     ['URL template', '<a title={`https://example.com/${id}`} />'],
     // Pure interpolation of already-translated values: no static English.
@@ -92,6 +102,8 @@ describe("no untranslated toast copy", () => {
     ['logical fallback', 'toast.error(msg || "Something went wrong");'],
     ['nullish fallback', 'toast.error(msg ?? "Something went wrong");'],
     ['guarded literal', 'toast.error(shouldWarn && "Check your input");'],
+    ['options description', 'toast.error(t(($) => $.title), { description: "Try again later" });'],
+    ['options action label', 'toast.success(t(($) => $.done), { action: { label: "Undo", onClick } });'],
   ])("flags %s", (_name, code) => {
     expect(flags(code)).toBe(true);
   });
@@ -102,6 +114,39 @@ describe("no untranslated toast copy", () => {
     // A comparison in the ternary test is not copy.
     ['comparison test', 'toast.error(code === "E_LIMIT" ? t(x) : t(y));'],
     ['non-toast callee', 'logger.error("Failed to save");'],
+  ])("allows %s", (_name, code) => {
+    expect(flags(code)).toBe(false);
+  });
+});
+
+describe("no formatting without the UI locale", () => {
+  it.each([
+    ["toLocaleString()", "n.toLocaleString();"],
+    ["toLocaleDateString()", "new Date(iso).toLocaleDateString();"],
+    ["toLocaleTimeString()", "new Date(iso).toLocaleTimeString();"],
+    ["optional chain", "date?.toLocaleString();"],
+    ["explicit undefined", "date.toLocaleString(undefined, { timeZone });"],
+    ["empty locale list", "date.toLocaleDateString([], { month: 'short' });"],
+    ["Intl without arguments", "new Intl.NumberFormat().format(n);"],
+    ["Intl with undefined", "new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date);"],
+    ["Intl with an empty list", "new Intl.ListFormat([]).format(names);"],
+    ["Intl without new", "Intl.DateTimeFormat().format(date);"],
+    ["Intl.RelativeTimeFormat", "new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });"],
+    ["Intl.DisplayNames", "new Intl.DisplayNames(undefined, { type: 'language' });"],
+  ])("flags %s", (_name, code) => {
+    expect(lint(code)).toEqual([NO_IMPLICIT_LOCALE.message]);
+  });
+
+  it.each([
+    ["UI locale", "date.toLocaleString(locale, { timeZone });"],
+    ["Intl with the UI locale", "new Intl.NumberFormat(locale).format(n);"],
+    ["fixed locale", "new Intl.DateTimeFormat('en-US', { timeZone });"],
+    ["locale list", "new Intl.DisplayNames([locale], { type: 'language' });"],
+    ["browser time zone", "Intl.DateTimeFormat().resolvedOptions().timeZone;"],
+    ["canonical time zone", "new Intl.DateTimeFormat(undefined, { timeZone }).resolvedOptions().timeZone;"],
+    // Neither produces text for the reader.
+    ["Intl.Collator", "new Intl.Collator(undefined, { numeric: true });"],
+    ["Intl.Segmenter", "new Intl.Segmenter(undefined, { granularity: 'grapheme' });"],
   ])("allows %s", (_name, code) => {
     expect(flags(code)).toBe(false);
   });

@@ -1,12 +1,14 @@
 "use client";
 
 import { useMemo, useState, type ReactElement } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, TriangleAlert, Users } from "@multica/ui/icons";
 import type { CommentTriggerPreviewAgent, CommentTriggerOutcome } from "@multica/core/types";
 import type { AgentRunState, RecipientAction } from "@multica/core/issues/run-steering";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { mentionLabelsByTarget } from "@multica/core/issues/comment-trigger-outcomes";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { AVATAR_SIZE_PX } from "@multica/ui/lib/avatar-size";
@@ -27,7 +29,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import { cn } from "@multica/ui/lib/utils";
 import { AgentStatusDot } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
-import { blockedReasonLabel, blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { useEditorOverlayOwner } from "../../editor/overlay-owner";
+import {
+  blockedReasonLabel,
+  blockedShortReasonLabel,
+  implicitRefusalLabel,
+  implicitRefusalSource,
+  type ImplicitRefusalSource,
+} from "../blocked-trigger-copy";
 import type { RecipientEntry } from "../hooks/use-recipient-actions";
 
 // Each recipient's chip says what Send will do to it, and its menu offers only
@@ -46,7 +55,8 @@ interface CommentTriggerChipsProps {
   recipients: RecipientEntry[];
   // Explicit @agent / @squad mentions that will NOT trigger if posted as-is
   // (MUL-4525 §2). Each renders as a named warning chip so the user sees WHICH
-  // target won't run and why, not a silent no-op after sending.
+  // target won't run and why, not a silent no-op after sending. Also the
+  // assignee or replied-to agent when the author may not invoke it.
   blocked?: CommentTriggerOutcome[];
   /** Whether the draft contains the structured @all member broadcast. */
   hasAllMembersMention?: boolean;
@@ -174,15 +184,45 @@ export function CommentTriggerChips({
         </span>
       )}
       {allowed}
-      {blocked.map((outcome) => (
-        <BlockedTriggerChip
-          key={`${outcome.target_type}:${outcome.target_id}`}
-          outcome={outcome}
-          label={blockedLabels.get(`${outcome.target_type}:${outcome.target_id}`)}
-          t={t}
-        />
-      ))}
+      {blocked.map((outcome) => {
+        const key = `${outcome.target_type}:${outcome.target_id}`;
+        const source = implicitRefusalSource(outcome);
+        return source ? (
+          <ImplicitRefusalChip key={key} agentId={outcome.target_id} source={source} t={t} />
+        ) : (
+          <BlockedTriggerChip
+            key={key}
+            label={blockedLabels.get(key)}
+            shortReason={blockedShortReasonLabel(outcome.reason_code, t)}
+            reason={blockedReasonLabel(outcome.reason_code, t)}
+            t={t}
+          />
+        );
+      })}
     </div>
+  );
+}
+
+// The draft names no one here. The agent directory lists only agents this person
+// may see, so an agent missing from it is called by its role instead.
+function ImplicitRefusalChip({
+  agentId,
+  source,
+  t,
+}: {
+  agentId: string;
+  source: ImplicitRefusalSource;
+  t: IssuesT;
+}) {
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: wsId !== "" });
+  return (
+    <BlockedTriggerChip
+      label={agents?.find((agent) => agent.id === agentId)?.name ?? implicitRefusalLabel(source, t)}
+      shortReason={t(($) => $.comment.trigger_blocked_short_implicit_not_allowed)}
+      reason={t(($) => $.comment.trigger_blocked_implicit_not_allowed)}
+      t={t}
+    />
   );
 }
 
@@ -191,15 +231,16 @@ export function CommentTriggerChips({
 // start", so a refused @mention reads as a clear, specific error rather than a
 // vague count.
 function BlockedTriggerChip({
-  outcome,
   label,
+  shortReason,
+  reason,
   t,
 }: {
-  outcome: CommentTriggerOutcome;
   label?: string;
+  shortReason: string;
+  reason: string;
   t: IssuesT;
 }) {
-  const shortReason = blockedShortReasonLabel(outcome.reason_code, t);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -226,7 +267,7 @@ function BlockedTriggerChip({
         }
       />
       <TooltipContent side="top" className="max-w-72 text-caption">
-        {blockedReasonLabel(outcome.reason_code, t)}
+        {reason}
       </TooltipContent>
     </Tooltip>
   );
@@ -245,12 +286,13 @@ function RecipientActionMenu({
   trigger: ReactElement;
   t: IssuesT;
 }) {
+  const overlayOwner = useEditorOverlayOwner();
   const presenceLine = useTriggerPresenceLine(entry.agent.id, t);
   const state = stateLabel(entry.state, t);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent side="top" align="start" className="w-80">
+      <DropdownMenuContent side="top" align="start" className="w-80" data-editor-overlay-owner={overlayOwner}>
         <div className="flex min-w-0 items-center gap-2 px-1.5 pt-1 pb-1.5 text-caption text-muted-foreground">
           <TriggerAgentAvatar agent={entry.agent} suppressed={false} />
           <span className="min-w-0 truncate font-medium text-foreground">{entry.agent.name}</span>
@@ -290,8 +332,8 @@ function SingleRecipientChip({
   t: IssuesT;
 }) {
   const label = actionLabel(entry.action, entry.state, t);
-  // The avatar carries "who"; the sentence carries only the outcome, so it
-  // stays fixed-width and never truncates on long agent names.
+  // Name, then outcome. A long name truncates; the outcome never does.
+  const quiet = entry.action !== "steer" && entry.action !== "restart" && entry.action !== "skip";
   return (
     <RecipientActionMenu
       entry={entry}
@@ -307,7 +349,11 @@ function SingleRecipientChip({
           )}
         >
           <TriggerAgentAvatar agent={entry.agent} suppressed={entry.action === "skip"} />
-          <span className="truncate">{label}</span>
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <span className={cn("truncate", quiet && "text-foreground")}>{entry.agent.name}</span>
+            <span aria-hidden className="shrink-0">·</span>
+            <span className="shrink-0">{label}</span>
+          </span>
           <ChevronDown aria-hidden className="size-3 shrink-0 text-faint-foreground" />
         </button>
       }
@@ -324,6 +370,7 @@ function MultiRecipientChip({
   onActionChange: (agentId: string, action: RecipientAction) => void;
   t: IssuesT;
 }) {
+  const overlayOwner = useEditorOverlayOwner();
   const [open, setOpen] = useState(false);
   const [tooltipHover, setTooltipHover] = useState(false);
   const activeCount = recipients.filter((r) => r.action !== "skip").length;
@@ -388,7 +435,7 @@ function MultiRecipientChip({
           {t(($) => $.comment.trigger_click_to_manage)}
         </TooltipContent>
       </Tooltip>
-      <PopoverContent align="start" className="w-80 p-2">
+      <PopoverContent align="start" className="w-80 p-2" data-editor-overlay-owner={overlayOwner}>
         <div className="px-1.5 pb-1 text-caption font-medium text-muted-foreground">
           {t(($) => $.comment.trigger_preview_title)}
         </div>

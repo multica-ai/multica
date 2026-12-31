@@ -14,7 +14,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // The fakes below are minimal `zcode app-server` implementations written as
@@ -36,9 +39,7 @@ func writeFakeZcodeScript(t *testing.T, script string) string {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "zcode")
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake zcode: %v", err)
-	}
+	writeTestExecutable(t, bin, []byte(script))
 	return bin
 }
 
@@ -461,6 +462,138 @@ func TestZcodeHardTimeout(t *testing.T) {
 	}
 }
 
+func TestZcodeAwaitTurnPreservesTerminalBeforeEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame, status, output, errText string
+		outputTokens                         int64
+	}{
+		{
+			name:   "completed",
+			frame:  `{"method":"session/event","params":{"type":"turn.completed","seq":6,"sessionId":"s","payload":{"resultType":"success","response":"done","usage":{"outputTokens":12}}}}`,
+			status: "completed", output: "done", outputTokens: 12,
+		},
+		{
+			name:   "failed",
+			frame:  `{"method":"session/event","params":{"type":"turn.failed","seq":6,"sessionId":"s","payload":{"error":{"message":"provider failed"}}}}`,
+			status: "failed", errText: "provider failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The reader can finish before the session/send caller resumes.
+			// Repeat with both channels ready to exercise either select arm.
+			for range 64 {
+				terminal := make(chan zcodeTurnOutcome, 1)
+				c := &zcodeClient{processDone: make(chan struct{})}
+				c.onEvent = func(ev zcodeSessionEvent) {
+					trySendTerminal(terminal, zcodeParseTurnOutcome(ev))
+				}
+				c.handleLine(tc.frame)
+				c.closeAllPending(io.EOF)
+				out, stopped := c.awaitTurn(t.Context(), terminal, "s", 0)
+				if stopped || !out.terminal || out.status() != tc.status || out.output != tc.output || out.errorText != tc.errText {
+					t.Fatalf("lost terminal event at EOF: outcome=%+v stopped=%v", out, stopped)
+				}
+				if usage, _ := zcodeUsageFromSummary(out.usageRaw); usage.OutputTokens != tc.outputTokens {
+					t.Fatalf("output tokens = %d, want %d", usage.OutputTokens, tc.outputTokens)
+				}
+			}
+		})
+	}
+}
+
+func TestZcodeAwaitTurnAfterCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		eof   bool
+		frame string
+	}{
+		{name: "EOF without a terminal event", eof: true},
+		{name: "EOF after cancellation with usage", eof: true, frame: `{"method":"session/event","params":{"type":"turn.completed","seq":6,"sessionId":"s","payload":{"resultType":"cancelled","usage":{"outputTokens":12}}}}`},
+		{name: "open stream waits for grace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				terminal := make(chan zcodeTurnOutcome, 1)
+				c := &zcodeClient{processDone: make(chan struct{}), pending: make(map[int]*pendingRPC)}
+				c.onEvent = func(ev zcodeSessionEvent) {
+					trySendTerminal(terminal, zcodeParseTurnOutcome(ev))
+				}
+				stdin := &fakeStdinWithHook{afterWrite: func() {
+					if tc.frame != "" {
+						c.handleLine(tc.frame)
+					}
+					if tc.eof {
+						c.closeAllPending(io.EOF)
+					} else {
+						c.handleLine(`{"id":1,"result":{}}`)
+					}
+				}}
+				c.stdin = stdin
+
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				start := time.Now()
+				out, stopped := c.awaitTurn(ctx, terminal, "s", time.Second)
+				if lines := stdin.Lines(); len(lines) != 1 || !strings.Contains(lines[0], `"method":"session/stop"`) {
+					t.Fatalf("expected exactly one stop request, got %q", lines)
+				}
+				if !stopped || out.terminal != (tc.frame != "") {
+					t.Fatalf("outcome = %+v, stopped = %v", out, stopped)
+				}
+				wantWait := time.Second
+				if tc.eof {
+					wantWait = 0
+				}
+				if elapsed := time.Since(start); elapsed != wantWait {
+					t.Errorf("waited %s after the stop request, want %s", elapsed, wantWait)
+				}
+				if tc.frame != "" {
+					usage, ok := zcodeUsageFromSummary(out.usageRaw)
+					if out.status() != "aborted" || !ok || usage.OutputTokens != 12 {
+						t.Errorf("cancelled turn lost status or usage: outcome = %+v, usage = %+v", out, usage)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestZcodeExitImmediatelyAfterSend(t *testing.T) {
+	for _, tc := range []struct {
+		name, postSend, status, output, errText string
+		outputTokens                            int64
+	}{
+		{
+			name: "completed", status: "completed", output: "answer", outputTokens: 12,
+			postSend: zcodeEventFrame(6, "turn.completed", `{"resultType":"success","response":"answer","usage":{"outputTokens":12}}`),
+		},
+		{
+			name: "failed", status: "failed", errText: "provider failed",
+			postSend: zcodeEventFrame(6, "turn.failed", `{"error":{"message":"provider failed"}}`),
+		},
+		{name: "no terminal", status: "failed", errText: "zcode process exited before the turn completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bin := writeFakeZcodeScript(t, fakeZcodeHappyScript(tc.postSend+"      exit 0\n"))
+			opts := ExecOptions{Cwd: t.TempDir(), Model: "zai/glm-5.3"}
+			session, err := newZcodeTestBackend(t, bin).Execute(t.Context(), "prompt", opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := collectZcodeSession(t, session)
+			if res.Status != tc.status || res.Output != tc.output || res.Error != tc.errText {
+				t.Fatalf("unexpected result at EOF: %+v", res)
+			}
+			if got := res.Usage[opts.Model].OutputTokens; got != tc.outputTokens {
+				t.Fatalf("output tokens at EOF = %d, want %d", got, tc.outputTokens)
+			}
+		})
+	}
+}
+
 // TestZcodeTurnFailed covers T8.
 func TestZcodeTurnFailed(t *testing.T) {
 	t.Parallel()
@@ -531,6 +664,61 @@ func TestZcodePermissionAndUnknownReverseRequests(t *testing.T) {
 	c.handleLine(`{"method":"state.updated","params":{}}`)
 	if buf.String() != "" {
 		t.Fatalf("expected no response to plain notifications, got %q", buf.String())
+	}
+}
+
+// TestZcodeRejectedCredentialRequestExplainsFailure covers ZCode account
+// sign-in (GH #11763): the run fails with ZCode's own text, which never mentions
+// credentials, so the rejected request has to explain it. The explanation needs
+// both the rejection and a failure.
+func TestZcodeRejectedCredentialRequestExplainsFailure(t *testing.T) {
+	t.Parallel()
+	const (
+		zcodeError = "Select a model before continuing (code CONFIGURATION_ERROR)"
+		explained  = zcodeError + " [multica] " + taskfailure.ZcodeAccountSignInHint
+	)
+	request := func(method string) string {
+		return `      printf '{"id":"server-8","method":"` + method + `","params":{"ciphertext":"do-not-log"}}\n'
+      IFS= read -r reply
+`
+	}
+	failed := zcodeEventFrame(6, "turn.failed", `{"error":{"message":"Select a model before continuing","code":"CONFIGURATION_ERROR"}}`)
+	completed := zcodeEventFrame(6, "turn.completed", `{"response":"ok","resultType":"success"}`)
+	sendRejected := strings.Replace(fakeZcodeHappyScript(""), `  case "$line" in`, `  case "$line" in
+    *'"method":"session/send"'*)
+`+request("interaction/requestCredentialCipher")+`      printf '{"id":%s,"error":{"code":-32603,"message":"no model"}}\n' "$id"
+      ;;`, 1)
+
+	for _, tc := range []struct {
+		name, script, method, status, wantError string
+	}{
+		{"rejected then failed", fakeZcodeHappyScript(request("interaction/requestCredentialCipher") + failed), "interaction/requestCredentialCipher", "failed", explained},
+		{"rejected then send refused", sendRejected, "interaction/requestCredentialCipher", "failed", "zcode session/send failed: rpc error -32603: no model [multica] " + taskfailure.ZcodeAccountSignInHint},
+		{"another request rejected then failed", fakeZcodeHappyScript(request("interaction/browserList") + failed), "interaction/browserList", "failed", zcodeError},
+		{"rejected then completed", fakeZcodeHappyScript(request("interaction/requestCredentialCipher") + completed), "interaction/requestCredentialCipher", "completed", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs syncBuffer
+			backend, err := New("zcode", Config{
+				ExecutablePath: writeFakeZcodeScript(t, tc.script),
+				Logger:         slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(context.Background(), "prompt", ExecOptions{Cwd: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := collectZcodeSession(t, session)
+			if res.Status != tc.status || res.Error != tc.wantError {
+				t.Fatalf("got status=%q error=%q, want status=%q error=%q", res.Status, res.Error, tc.status, tc.wantError)
+			}
+			if got := logs.String(); !strings.Contains(got, "method="+tc.method) || strings.Contains(got, "do-not-log") {
+				t.Fatalf("log must name the rejected method and omit its params:\n%s", got)
+			}
+		})
 	}
 }
 

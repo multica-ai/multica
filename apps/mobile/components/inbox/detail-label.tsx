@@ -37,6 +37,8 @@ const PRIORITY_LABEL: Record<IssuePriority, string> = {
 const TYPE_KEY: Record<InboxItemType, string> = {
   issue_assigned: "type.assigned",
   issue_subscribed: "type.subscribed",
+  issue_snoozed: "type.issue_snoozed",
+  issue_created: "type.issue_created",
   unassigned: "type.unassigned",
   assignee_changed: "type.reassigned",
   status_changed: "type.status_changed",
@@ -45,6 +47,8 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   due_date_changed: "type.due_date_changed",
   new_comment: "type.new_comment",
   mentioned: "type.mentioned",
+  doc_comment: "type.doc_comment",
+  doc_mentioned: "type.doc_mentioned",
   review_requested: "type.review_requested",
   task_completed: "type.task_completed",
   task_failed: "type.task_failed",
@@ -56,7 +60,20 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   quick_create_unconfirmed: "type.quick_create_unconfirmed",
   autopilot_paused: "type.autopilot_paused",
   autopilot_quota_exceeded: "type.autopilot_quota_exceeded",
+  app_tool_calls_quota_exceeded: "type.app_tool_calls_quota_exceeded",
+  storage_quota_exceeded: "type.storage_quota_exceeded",
   children_done: "type.children_done",
+  blockers_done: "type.blockers_done",
+  project_owner_joined: "type.project_owner_joined",
+  app_action_requested: "type.app_action_requested",
+  agent_question: "type.agent_question",
+  question_follow_up: "type.question_follow_up",
+  app_action_reminder: "type.app_action_reminder",
+  app_connect_requested: "type.app_connect_requested",
+  run_verification_required: "type.run_verification_required",
+  run_verification_expired: "type.run_verification_expired",
+  instruction_change_requested: "type.instruction_change_requested",
+  app_action_result: "type.app_action_result",
 };
 
 // due_date is a calendar day — format timezone-safely (no offset day shift).
@@ -90,8 +107,11 @@ export function InboxDetailLabel({
   if (item.type === "status_changed" && details.to) {
     const status = details.to;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_status")}
         </Text>
         <StatusIcon
@@ -100,7 +120,10 @@ export function InboxDetailLabel({
           icon={iconOf(status)} color={colorOf(status)}
           size={12}
         />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {labelOf(status)}
         </Text>
       </View>
@@ -110,12 +133,18 @@ export function InboxDetailLabel({
   if (item.type === "priority_changed" && details.to) {
     const priority = details.to as IssuePriority;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_priority")}
         </Text>
         <PriorityIcon priority={priority} size={12} />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {t(PRIORITY_LABEL[priority])}
         </Text>
       </View>
@@ -151,6 +180,8 @@ export function InboxDetailLabel({
         return details.identifier
           ? t("type.created_with_agent", { identifier: details.identifier })
           : t(TYPE_KEY[item.type]);
+      // Unlike the web row, mobile keeps the reason here: it has no detail
+      // page for this type, so the row is the only place to see why it failed.
       case "quick_create_failed": {
         const detail = singleLine(details.error) || singleLine(item.body);
         return detail ? t("type.failed_with_detail", { detail }) : t(TYPE_KEY[item.type]);
@@ -164,6 +195,19 @@ export function InboxDetailLabel({
       }
       case "autopilot_quota_exceeded":
         return t("type.run_limit_blocked");
+      case "app_tool_calls_quota_exceeded":
+        return t("type.app_tool_calls_limit_blocked");
+      case "storage_quota_exceeded":
+        return t("type.storage_limit_blocked");
+      case "instruction_change_requested":
+        return getName("agent", details.agent_id ?? "");
+      case "children_done": {
+        if (details.timing !== "delivered") return t(TYPE_KEY[item.type]);
+        const undelivered = Number(details.undelivered) || 0;
+        return undelivered > 0
+          ? t("type.children_stopped", { undelivered })
+          : t("type.children_delivered");
+      }
       default:
         return t(TYPE_KEY[item.type]) ?? item.type;
     }

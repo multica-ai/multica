@@ -18,11 +18,20 @@ REPO_URL="https://github.com/multica-ai/multica.git"
 REPO_WEB_URL="https://github.com/multica-ai/multica"  # without .git, for GitHub web APIs
 INSTALL_DIR="${MULTICA_INSTALL_DIR:-$HOME/.multica/server}"
 BREW_PACKAGE="multica-ai/tap/multica"
+UPDATE_PERMISSION_DOCS="https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
 
 # Host ports Compose reported after `up -d`; set by setup_server and reused by
 # the summary so the health check and the printed URLs cannot diverge.
 SELFHOST_BACKEND_PORT=""
 SELFHOST_FRONTEND_PORT=""
+
+# Result of setup_server's health check; the summary reports backend readiness
+# from it instead of assuming the stack answered.
+SELFHOST_BACKEND_READY=false
+
+# Set when the CLI went to a directory the calling shell does not have on PATH.
+# This script cannot change its parent shell, so the summary prints the step.
+PATH_STEP_DIR=""
 
 # Colors (disabled when not a terminal)
 if [ -t 1 ] || [ -t 2 ]; then
@@ -85,6 +94,111 @@ compose_published_port() {
   esac
 
   printf "%s" "$published"
+}
+
+# Host port the compose file is configured to publish for a container port,
+# resolved by Compose itself (`docker compose config`) so it follows the same
+# environment-over-.env precedence as `up`. Only used by the occupied-port
+# preflight below; returns non-zero when Compose cannot resolve it, in which
+# case the preflight is skipped and `up` behaves as before. Must be called from
+# the installation directory.
+compose_configured_port() {
+  local container_port=$1 configured
+
+  configured="$(docker compose -f docker-compose.selfhost.yml config --format json 2>/dev/null |
+    awk -v target="$container_port" '
+      /"target":/ { t = $0; gsub(/[^0-9]/, "", t); next }
+      /"published":/ {
+        p = $0; gsub(/[^0-9]/, "", p)
+        if (t == target && p != "") { print p; exit }
+      }
+    ' || true)"
+
+  case "$configured" in
+    "" | *[!0-9]*) return 1 ;;
+  esac
+
+  printf "%s" "$configured"
+}
+
+# True when something already accepts connections on 127.0.0.1:<port>, the
+# address the self-host stack publishes on. Uses bash's /dev/tcp so no extra
+# tool (lsof / ss / netstat) is needed; where that is unavailable the port is
+# simply treated as free.
+host_port_in_use() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# Fail early, with a fix the user can act on, when this machine's Docker Compose
+# cannot run the self-host stack. Without this, a missing Compose v2 plugin or a
+# Compose release too old for the file's top-level `name:` only surfaces once
+# `pull` / `up` runs, as a bare "(root) Additional property name is not allowed"
+# (#1401). `config --quiet` validates the file and .env the same way `up` would,
+# without contacting the Docker daemon. Must be called from the installation
+# directory.
+check_compose_supports_selfhost() {
+  local version output
+
+  if ! version="$(docker compose version 2>/dev/null)"; then
+    fail "Docker Compose v2 is required, but 'docker compose' is not available.
+  The legacy standalone 'docker-compose' (v1) is not supported.
+  Install or update Docker Desktop, or on Linux the docker-compose-plugin package:
+    https://docs.docker.com/compose/install/
+  Then re-run the installer."
+  fi
+
+  if output="$(docker compose -f docker-compose.selfhost.yml config --quiet 2>&1)"; then
+    return
+  fi
+
+  case "$output" in
+    *"Additional property"*)
+      fail "Your Docker Compose is too old for Multica's docker-compose.selfhost.yml.
+  Found: ${version}
+  Compose said: ${output}
+  Update Docker Desktop, or on Linux the docker-compose-plugin package, to the latest release:
+    https://docs.docker.com/compose/install/
+  Then re-run the installer."
+      ;;
+    *)
+      fail "Docker Compose could not load $INSTALL_DIR/docker-compose.selfhost.yml:
+  ${output}
+  Fix the problem above (for example a malformed line in $INSTALL_DIR/.env) and re-run the installer."
+      ;;
+  esac
+}
+
+# Fail before pulling and starting anything when a host port the stack needs is
+# already taken, instead of letting Docker abort halfway through `up -d` with
+# "port is already allocated" (#883). A port this installation's own running
+# stack already publishes is not a conflict: re-running the installer to
+# upgrade recreates those containers in place.
+check_selfhost_ports() {
+  local service container_port setting port
+  for service in backend frontend; do
+    case "$service" in
+      backend)
+        container_port=8080
+        setting="PORT=<free port> in $INSTALL_DIR/.env (or BACKEND_PORT / API_PORT / SERVER_PORT if you already set one of those)"
+        ;;
+      frontend)
+        container_port=3000
+        setting="FRONTEND_PORT=<free port> in $INSTALL_DIR/.env"
+        ;;
+    esac
+
+    port="$(compose_configured_port "$container_port")" || continue
+    if [ "$(compose_published_port "$service" "$container_port" || true)" = "$port" ]; then
+      continue
+    fi
+
+    if host_port_in_use "$port"; then
+      fail "Port $port is already in use on this machine, so the Multica $service cannot be published on it.
+  Stop whatever is listening there (see: lsof -nP -iTCP:$port -sTCP:LISTEN),
+  or pick another port: set $setting
+  and re-run the installer."
+    fi
+  done
 }
 
 detect_os() {
@@ -166,25 +280,48 @@ install_cli_binary() {
   fi
 
   tar -xzf "$tmp_dir/multica.tar.gz" -C "$tmp_dir" multica
+  chmod +x "$tmp_dir/multica"
 
-  # Try /usr/local/bin first, fall back to ~/.local/bin. Tests and scripted
-  # installs can override the first choice with MULTICA_BIN_DIR.
-  local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}"
+  # `multica update` and the daemon's auto-update replace the binary in its own
+  # directory, as the user running them. So a new install only goes to the
+  # system directory when this user can write there, and never needs sudo
+  # (#8110, #11417). An upgrade stays where the CLI already is, so the machine
+  # does not end up with two copies.
+  local bin_dir existing
+  if [ -n "${MULTICA_BIN_DIR:-}" ]; then
+    bin_dir="$MULTICA_BIN_DIR"
+  elif existing="$(command -v multica)"; then
+    bin_dir="$(dirname "$existing")"
+  elif [ -w /usr/local/bin ]; then
+    bin_dir="/usr/local/bin"
+  else
+    bin_dir="$HOME/.local/bin"
+  fi
+
+  mkdir -p "$bin_dir" 2>/dev/null || true
   if [ -w "$bin_dir" ]; then
     mv "$tmp_dir/multica" "$bin_dir/multica"
   elif command_exists sudo; then
-    sudo mv "$tmp_dir/multica" "$bin_dir/multica"
+    info "$bin_dir is not writable by your user; installing with sudo..."
+    if ! sudo mv "$tmp_dir/multica" "$bin_dir/multica"; then
+      rm -rf "$tmp_dir"
+      fail "Could not write to $bin_dir. To install for your user only, run the installer with MULTICA_BIN_DIR=\"\$HOME/.local/bin\" set."
+    fi
+    warn "Automatic updates cannot replace the CLI in $bin_dir, because your user cannot write there. To fix this, see $UPDATE_PERMISSION_DOCS"
   else
     bin_dir="$HOME/.local/bin"
     mkdir -p "$bin_dir"
     mv "$tmp_dir/multica" "$bin_dir/multica"
-    chmod +x "$bin_dir/multica"
-    # Add to PATH if not already there
-    if ! echo "$PATH" | tr ':' '\n' | grep -q "^$bin_dir$"; then
+  fi
+
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *)
       export PATH="$bin_dir:$PATH"
       add_to_path "$bin_dir"
-    fi
-  fi
+      PATH_STEP_DIR="$bin_dir"
+      ;;
+  esac
 
   rm -rf "$tmp_dir"
   ok "Multica CLI installed to $bin_dir/multica"
@@ -194,10 +331,22 @@ add_to_path() {
   local dir="$1"
   local line="export PATH=\"$dir:\$PATH\""
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    # A new macOS account has no .zshrc yet, so create the login shell's file.
+    if [ "${rc##*/}" = ".${SHELL##*/}rc" ]; then
+      touch "$rc" 2>/dev/null || true
+    fi
     if [ -f "$rc" ] && ! grep -qF "$dir" "$rc"; then
-      printf '\n# Added by Multica installer\n%s\n' "$line" >> "$rc"
+      # A read-only file must not fail the install; the summary prints the step.
+      { printf '\n# Added by Multica installer\n%s\n' "$line" >> "$rc"; } 2>/dev/null || true
     fi
   done
+}
+
+# First "Next" step when the calling shell cannot find multica yet.
+print_path_step() {
+  if [ -n "$PATH_STEP_DIR" ]; then
+    printf "     ${CYAN}export PATH=\"%s:\$PATH\"${RESET}   # This terminal cannot find multica yet\n" "$PATH_STEP_DIR"
+  fi
 }
 
 get_latest_version() {
@@ -223,22 +372,30 @@ get_selfhost_ref() {
 
 checkout_server_ref() {
   local ref="$1"
+  local expected="" head=""
 
+  # Fetch and checkout are best-effort: a missing remote or a shallow clone
+  # should not abort here. The comparison below is what decides success.
   if [ "$ref" = "main" ]; then
     git fetch origin main --depth 1 2>/dev/null || true
     git checkout --force main 2>/dev/null || true
     git reset --hard origin/main 2>/dev/null || true
-    return
+    expected=$(git rev-parse --verify --quiet 'origin/main^{commit}' 2>/dev/null || true)
+  else
+    git fetch origin --tags --force 2>/dev/null || true
+    if git rev-parse --verify --quiet "refs/tags/$ref" >/dev/null; then
+      git checkout --force "$ref" 2>/dev/null || git checkout --force "tags/$ref" 2>/dev/null || true
+    else
+      git fetch origin "$ref" --depth 1 2>/dev/null || true
+      git checkout --force "$ref" 2>/dev/null || true
+    fi
+    expected=$(git rev-parse --verify --quiet "${ref}^{commit}" 2>/dev/null || true)
   fi
 
-  git fetch origin --tags --force 2>/dev/null || true
-  if git rev-parse --verify --quiet "refs/tags/$ref" >/dev/null; then
-    git checkout --force "$ref" 2>/dev/null || git checkout --force "tags/$ref" 2>/dev/null || true
-    return
+  head=$(git rev-parse --verify --quiet HEAD 2>/dev/null || true)
+  if [ -z "$expected" ] || [ "$expected" != "$head" ]; then
+    return 1
   fi
-
-  git fetch origin "$ref" --depth 1 2>/dev/null || true
-  git checkout --force "$ref" 2>/dev/null || true
 }
 
 pull_official_selfhost_images() {
@@ -274,11 +431,19 @@ install_cli() {
     local latest_ver
     latest_ver=$(get_latest_version)
 
+    if [ -z "$latest_ver" ]; then
+      # An empty lookup (offline, 500, no redirect) used to fall into the
+      # "versions are equal" branch below and print "up to date". The installed
+      # CLI still works, so keep it — but say what actually happened.
+      warn "Could not determine the latest Multica CLI release; keeping the installed $current_ver. Check your network connection and re-run the installer to upgrade."
+      return 0
+    fi
+
     # Normalize: strip leading 'v' for comparison
     local current_cmp="${current_ver#v}"
     local latest_cmp="${latest_ver#v}"
 
-    if [ -z "$latest_ver" ] || [ "$current_cmp" = "$latest_cmp" ]; then
+    if [ "$current_cmp" = "$latest_cmp" ]; then
       ok "Multica CLI is up to date ($current_ver)"
       return 0
     fi
@@ -357,7 +522,9 @@ setup_server() {
     cd "$INSTALL_DIR"
   fi
 
-  checkout_server_ref "$server_ref"
+  if ! checkout_server_ref "$server_ref"; then
+    fail "Could not check out $server_ref at $INSTALL_DIR. Check your network connection and re-run the installer."
+  fi
 
   ok "Repository ready at $INSTALL_DIR ($server_ref)"
 
@@ -382,6 +549,9 @@ setup_server() {
     ok "Using existing .env"
   fi
 
+  check_compose_supports_selfhost
+  check_selfhost_ports
+
   # Start Docker Compose
   info "Pulling official Multica images..."
   pull_official_selfhost_images
@@ -401,19 +571,19 @@ setup_server() {
 
   # Wait for health check
   info "Waiting for backend to be ready..."
-  local ready=false
+  SELFHOST_BACKEND_READY=false
   for i in $(seq 1 45); do
     if curl -sf "http://localhost:${SELFHOST_BACKEND_PORT}/health" >/dev/null 2>&1; then
-      ready=true
+      SELFHOST_BACKEND_READY=true
       break
     fi
     sleep 2
   done
 
-  if [ "$ready" = true ]; then
+  if [ "$SELFHOST_BACKEND_READY" = true ]; then
     ok "Multica server is running"
   else
-    warn "Server is still starting. You can check logs with:"
+    warn "Backend readiness was not confirmed. Check logs with:"
     echo "  cd $INSTALL_DIR && docker compose -f docker-compose.selfhost.yml logs"
     echo ""
   fi
@@ -438,6 +608,7 @@ run_default() {
   printf "\n"
   printf "  ${BOLD}Next: configure your environment${RESET}\n"
   printf "\n"
+  print_path_step
   printf "     ${CYAN}multica setup${RESET}                # Connect to Multica Cloud (multica.ai)\n"
   printf "     ${CYAN}multica setup self-host${RESET}       # Connect to a self-hosted server\n"
   printf "\n"
@@ -462,9 +633,17 @@ run_with_server() {
   install_cli
 
   printf "\n"
-  printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
-  printf "${BOLD}${GREEN}  ✓ Multica server is running and CLI is ready!${RESET}\n"
-  printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+  if [ "$SELFHOST_BACKEND_READY" = true ]; then
+    printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+    printf "${BOLD}${GREEN}  ✓ Multica server is running and CLI is ready!${RESET}\n"
+    printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+  else
+    printf "${BOLD}${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+    printf "${BOLD}${YELLOW}  ⚠ Multica CLI is ready, but the backend did not pass its health check.${RESET}\n"
+    printf "${BOLD}${YELLOW}    Check the logs before connecting:${RESET}\n"
+    printf "${BOLD}${YELLOW}    cd %s && docker compose -f docker-compose.selfhost.yml logs${RESET}\n" "$INSTALL_DIR"
+    printf "${BOLD}${YELLOW}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
+  fi
   printf "\n"
   printf "  ${BOLD}Frontend:${RESET}  http://localhost:%s\n" "$SELFHOST_FRONTEND_PORT"
   printf "  ${BOLD}Backend:${RESET}   http://localhost:%s\n" "$SELFHOST_BACKEND_PORT"
@@ -472,6 +651,7 @@ run_with_server() {
   printf "\n"
   printf "  ${BOLD}Next: configure your CLI to connect${RESET}\n"
   printf "\n"
+  print_path_step
   printf "     ${CYAN}multica setup self-host${RESET}   # Configure + authenticate + start daemon\n"
   printf "\n"
   printf "  ${BOLD}Login:${RESET} configure ${CYAN}RESEND_API_KEY${RESET} in .env for email codes,\n"
@@ -530,8 +710,9 @@ main() {
         echo "  MULTICA_INSTALL_DIR   Self-host server install directory"
         echo "                        (default: \$HOME/.multica/server)"
         echo "  MULTICA_BIN_DIR       Target directory for the CLI binary when"
-        echo "                        installing from GitHub Releases"
-        echo "                        (default: /usr/local/bin, then \$HOME/.local/bin)"
+        echo "                        installing from GitHub Releases (default: where"
+        echo "                        multica is already installed, else /usr/local/bin"
+        echo "                        if you can write to it, else \$HOME/.local/bin)"
         echo "  MULTICA_SELFHOST_REF  Git ref to check out for self-host assets"
         echo "                        (default: latest release tag, falling back to main)"
         echo ""

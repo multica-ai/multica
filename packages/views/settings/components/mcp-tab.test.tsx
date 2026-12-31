@@ -8,6 +8,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enSettings from "../../locales/en/settings.json";
 import enAgents from "../../locales/en/agents.json";
+import enLayout from "../../locales/en/layout.json";
 
 const mockCreate = vi.hoisted(() => vi.fn());
 const mockUpdate = vi.hoisted(() => vi.fn());
@@ -27,6 +28,7 @@ const data = vi.hoisted(() => ({
   servers: [] as Array<Record<string, unknown>>,
   isLoading: false,
   role: "owner" as "owner" | "admin" | "member",
+  pluginsEnabled: false,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -45,12 +47,35 @@ vi.mock("@multica/core/workspace/mutations", () => ({
   useDeleteWorkspaceMcpServer: () => ({ mutateAsync: mockDelete, isPending: false }),
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "workspace-1", name: "Acme", slug: "acme" }),
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useCurrentWorkspace: () => ({ id: "workspace-1", name: "Acme", slug: "acme" }),
+  };
+});
 
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: data.role, isLoading: false }),
+}));
+
+vi.mock("@multica/core/config", async () => {
+  const actual = await vi.importActual<typeof import("@multica/core/config")>(
+    "@multica/core/config",
+  );
+  return {
+    ...actual,
+    useFeatureEnabled: () => data.pluginsEnabled,
+  };
+});
+
+vi.mock("../../navigation", () => ({
+  useOptionalNavigation: () => null,
+  AppLink: ({ href, children, className }: { href: string; children: ReactNode; className?: string }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -58,7 +83,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { McpTab } from "./mcp-tab";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, settings: enSettings, agents: enAgents },
+  en: { common: enCommon, settings: enSettings, agents: enAgents, layout: enLayout },
 };
 
 function Wrapper({ children }: { children: ReactNode }) {
@@ -74,6 +99,7 @@ describe("McpTab", () => {
     vi.clearAllMocks();
     data.role = "owner";
     data.isLoading = false;
+    data.pluginsEnabled = false;
     data.servers = [
       server({ id: "srv-1", name: "linear", transport: "http" }),
       server({ id: "srv-2", name: "local-tool", transport: "stdio" }),
@@ -81,6 +107,16 @@ describe("McpTab", () => {
     mockCreate.mockResolvedValue({});
     mockUpdate.mockResolvedValue({});
     mockDelete.mockResolvedValue({});
+  });
+
+  it("renders row skeletons instead of a spinner while loading", () => {
+    data.isLoading = true;
+    render(<McpTab />, { wrapper: Wrapper });
+
+    const skeleton = screen.getByRole("status", { name: enSettings.mcp.servers_title });
+    expect(skeleton).toHaveAttribute("aria-busy", "true");
+    expect(skeleton.querySelectorAll("li")).toHaveLength(2);
+    expect(skeleton.querySelector(".animate-spin")).toBeNull();
   });
 
   it("shows each transport as visible text beside its labeled icon", async () => {
@@ -276,7 +312,7 @@ describe("McpTab", () => {
       );
       const submit = screen.getByRole("button", { name: "Add" });
 
-      expect(dialog).toHaveClass("flex", "max-h-[88vh]", "flex-col");
+      expect(dialog).toHaveClass("flex", "max-h-[88%]", "flex-col");
       expect(scrollArea).toHaveClass("overflow-y-auto");
       expect(scrollArea).not.toContainElement(footer);
       expect(footer).toHaveClass("shrink-0", "border-t", "bg-muted/30");
@@ -557,5 +593,14 @@ describe("McpTab", () => {
     render(<McpTab />, { wrapper: Wrapper });
 
     expect(screen.getByText("No shared MCP servers")).toBeInTheDocument();
+  });
+
+  it("keeps the current-page pill single-line inside ToolSourcesOverview", () => {
+    data.servers = [];
+    data.pluginsEnabled = true;
+    render(<McpTab />, { wrapper: Wrapper });
+
+    const pill = screen.getByText("This page");
+    expect(pill).toHaveClass("shrink-0", "whitespace-nowrap");
   });
 });

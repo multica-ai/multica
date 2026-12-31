@@ -260,6 +260,14 @@ func TestMembershipQueuedRemovalKeepsRegistrationSnapshot(t *testing.T) {
 }
 
 func TestMembershipRemovalClosesResourceOnlySubscriber(t *testing.T) {
+	for _, via := range []string{"hub", "redis", "dual-write"} {
+		t.Run(via, func(t *testing.T) {
+			testResourceOnlyRemoval(t, via)
+		})
+	}
+}
+
+func testResourceOnlyRemoval(t *testing.T, via string) {
 	hub := NewHub()
 	mc := &changingMembership{}
 	conn := membershipConn(t, membershipServer(t, hub, mc), testUserID, testWorkspaceID)
@@ -275,8 +283,21 @@ func TestMembershipRemovalClosesResourceOnlySubscriber(t *testing.T) {
 		t.Fatal("workspace subscription was not removed")
 	}
 	mc.revoked.Store(true)
-	hub.BroadcastToWorkspace(testWorkspaceID, removalFrame(testWorkspaceID, testUserID))
+	frame := removalFrame(testWorkspaceID, testUserID)
+	switch via {
+	case "hub":
+		hub.BroadcastToWorkspace(testWorkspaceID, frame)
+	case "redis":
+		deliverEnvelope(hub, nil, nil, envelope{Scope: ScopeWorkspace, ScopeID: testWorkspaceID, EventID: "remove", PayloadJSON: string(frame)})
+	case "dual-write":
+		relay := &recordingManagedRelay{}
+		newDualWriteBroadcaster(hub, relay).BroadcastToWorkspace(testWorkspaceID, frame)
+		if len(relay.calls) != 1 || relay.calls[0].frame != string(frame) {
+			t.Fatal("expected the original removal frame to reach the relay")
+		}
+	}
 	wantMembershipClosed(t, conn)
+	waitFor(t, "membership removal to finish", func() bool { return hub.memberRemovalPending.Load() == 0 })
 	if hub.HasLocalSubscribers(ScopeTask, "resource") {
 		t.Fatal("revocation skipped the resource-only connection")
 	}

@@ -60,7 +60,7 @@ func TestIssueViewTableQueryCarriesFiltersVariantAndOrdering(t *testing.T) {
 	spec, err := issueViewTableQuery(issueViewForQueryTest(t, "workspace", "agents", "",
 		map[string]any{"statusFilters": []string{"todo"}, "labelFilters": []string{"l1"}, "priorityFilters": []string{"bogus"}},
 		map[string]any{"sortBy": "due_date", "sortDirection": "desc", "showSubIssues": false},
-	), issueViewTestToday, issueViewTestActiveProperties)
+	), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestIssueViewTableQueryCarriesFiltersVariantAndOrdering(t *testing.T) {
 func TestIssueViewTableQueryKeepsEveryViewCondition(t *testing.T) {
 	filters := func(query map[string]any) issueTableFiltersRequest {
 		t.Helper()
-		spec, err := issueViewTableQuery(issueViewForQueryTest(t, "workspace", "", "", query, map[string]any{}), issueViewTestToday, issueViewTestActiveProperties)
+		spec, err := issueViewTableQuery(issueViewForQueryTest(t, "workspace", "", "", query, map[string]any{}), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +104,14 @@ func TestIssueViewTableQueryKeepsEveryViewCondition(t *testing.T) {
 			"p2": []any{},
 		}}, `{"properties": {"p1": ["opt", {"op": "gte", "value": "3"}]}, "include_sub_issues": true}`},
 		{"agent running", map[string]any{"agentRunningFilter": true},
+			`{"working_only": true, "include_sub_issues": true}`},
+		{"agent idle off", map[string]any{"agentIdleFilter": false},
+			`{"include_sub_issues": true}`},
+		{"agent idle", map[string]any{"agentIdleFilter": true, "agentRunningFilter": false},
+			`{"idle_only": true, "include_sub_issues": true}`},
+		{"agent running with idle off", map[string]any{"agentRunningFilter": true, "agentIdleFilter": false},
+			`{"working_only": true, "include_sub_issues": true}`},
+		{"agent running takes precedence over idle", map[string]any{"agentRunningFilter": true, "agentIdleFilter": true},
 			`{"working_only": true, "include_sub_issues": true}`},
 		{"advanced tree", map[string]any{"advancedFilter": map[string]any{
 			"type": "group", "id": "root", "match": "any",
@@ -140,9 +148,58 @@ func TestIssueViewTableQueryKeepsEveryViewCondition(t *testing.T) {
 	}
 }
 
+func TestIssueViewTableQueryResolvesDateConditionsInTheViewersZone(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	date := func(loc *time.Location, condition any) *issueTableDateFilterRequest {
+		t.Helper()
+		view := issueViewForQueryTest(t, "workspace", "", "", map[string]any{"dateFilter": condition}, map[string]any{})
+		spec, err := issueViewTableQuery(view, issueViewTestToday, loc, issueViewTestActiveProperties)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec.Filters.Date
+	}
+	cases := []struct {
+		name      string
+		loc       *time.Location
+		condition any
+		want      string
+	}{
+		{"today", shanghai, map[string]any{"field": "created_at", "preset": "today"},
+			`{"field": "created_at", "start": "2026-03-11T00:00:00+08:00", "end": "2026-03-12T00:00:00+08:00"}`},
+		{"last 3 days", time.UTC, map[string]any{"field": "updated_at", "preset": "last_3_days"},
+			`{"field": "updated_at", "start": "2026-03-09T00:00:00Z", "end": "2026-03-12T00:00:00Z"}`},
+		// Clocks change on 2026-03-08 in New York: each end keeps its own offset.
+		{"last 7 days across a clock change", newYork, map[string]any{"field": "created_at", "preset": "last_7_days"},
+			`{"field": "created_at", "start": "2026-03-05T00:00:00-05:00", "end": "2026-03-12T00:00:00-04:00"}`},
+		{"a custom range keeps its days", shanghai, map[string]any{"field": "created_at", "from": "2026-01-02", "to": "2026-01-01"},
+			`{"field": "created_at", "start": "2026-01-01T00:00:00+08:00", "end": "2026-01-03T00:00:00+08:00"}`},
+	}
+	for _, tc := range cases {
+		assertIssueViewJSON(t, tc.name, date(tc.loc, tc.condition), tc.want)
+	}
+	for name, condition := range map[string]any{
+		"unknown field":  map[string]any{"field": "due_date", "preset": "today"},
+		"unknown preset": map[string]any{"field": "created_at", "preset": "this_month"},
+		"malformed day":  map[string]any{"field": "created_at", "from": "2026-02-30", "to": "2026-03-01"},
+		"not an object":  "today",
+	} {
+		if got := date(time.UTC, condition); got != nil {
+			t.Fatalf("%s: date = %+v, want none", name, got)
+		}
+	}
+}
+
 func TestIssueViewTableQueryScopesLikeTheViewPage(t *testing.T) {
 	scope := func(scopeType, variant, scopeID string) (issueTableScope, error) {
-		spec, err := issueViewTableQuery(issueViewForQueryTest(t, scopeType, variant, scopeID, map[string]any{}, map[string]any{}), issueViewTestToday, issueViewTestActiveProperties)
+		spec, err := issueViewTableQuery(issueViewForQueryTest(t, scopeType, variant, scopeID, map[string]any{}, map[string]any{}), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 		return spec.Scope, err
 	}
 	projectID := "11111111-1111-1111-1111-111111111111"
@@ -171,14 +228,14 @@ func TestIssueViewTableQueryScopesLikeTheViewPage(t *testing.T) {
 func TestIssueViewTableQueryDropsTheDimensionTheScopeFixes(t *testing.T) {
 	project, err := issueViewTableQuery(issueViewForQueryTest(t, "project", "", "11111111-1111-1111-1111-111111111111",
 		map[string]any{"projectFilters": []string{"p2"}, "includeNoProject": true, "negatedFilters": []string{"project"}}, map[string]any{},
-	), issueViewTestToday, issueViewTestActiveProperties)
+	), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertIssueViewJSON(t, "project view", project.Filters, `{"include_sub_issues": true}`)
 	mine, err := issueViewTableQuery(issueViewForQueryTest(t, "my", "assigned", "",
 		map[string]any{"relationFilters": []string{"created"}, "negatedFilters": []string{"relation"}}, map[string]any{},
-	), issueViewTestToday, issueViewTestActiveProperties)
+	), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +248,14 @@ func TestIssueViewTableQueryDropsTheDimensionTheScopeFixes(t *testing.T) {
 		}}}
 	}
 	project, err = issueViewTableQuery(issueViewForQueryTest(t, "project", "", "11111111-1111-1111-1111-111111111111",
-		advanced("project"), map[string]any{}), issueViewTestToday, issueViewTestActiveProperties)
+		advanced("project"), map[string]any{}), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertIssueViewJSON(t, "project view tree", project.Filters,
 		`{"advanced": {"match": "all", "children": [{"field": "label_ids", "values": ["l1"]}]}, "include_sub_issues": true}`)
 	mine, err = issueViewTableQuery(issueViewForQueryTest(t, "my", "assigned", "",
-		advanced("relation"), map[string]any{}), issueViewTestToday, issueViewTestActiveProperties)
+		advanced("relation"), map[string]any{}), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +277,7 @@ func TestIssueViewTableQueryDropsInactiveProperties(t *testing.T) {
 	if got := issueViewReferencedPropertyIDs(view); len(got) != 2 {
 		t.Fatalf("referenced properties = %v, want p1 and gone", got)
 	}
-	spec, err := issueViewTableQuery(view, issueViewTestToday, issueViewTestActiveProperties)
+	spec, err := issueViewTableQuery(view, issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +291,7 @@ func TestIssueViewTableQueryDropsInactiveProperties(t *testing.T) {
 
 func TestIssueViewTableQuerySort(t *testing.T) {
 	sort := func(display map[string]any) issueTableSortRequest {
-		spec, err := issueViewTableQuery(issueViewForQueryTest(t, "workspace", "", "", map[string]any{}, display), issueViewTestToday, issueViewTestActiveProperties)
+		spec, err := issueViewTableQuery(issueViewForQueryTest(t, "workspace", "", "", map[string]any{}, display), issueViewTestToday, time.UTC, issueViewTestActiveProperties)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,6 +384,8 @@ func TestListIssueViewIssues(t *testing.T) {
 	}
 
 	listIssueViewIssuesForTest(t, testUserID, urgent, "today=03/11/2026").Want(http.StatusBadRequest)
+	listIssueViewIssuesForTest(t, testUserID, urgent, "tz=Mars/Olympus").Want(http.StatusBadRequest)
+	listIssueViewIssuesForTest(t, testUserID, urgent, "tz=Local").Want(http.StatusBadRequest)
 	listIssueViewIssuesForTest(t, testUserID, urgent, "limit=0").Want(http.StatusBadRequest)
 	listIssueViewIssuesForTest(t, testUserID, urgent, "limit=101").Want(http.StatusBadRequest)
 }
@@ -388,4 +447,101 @@ func TestListIssueViewIssuesHidesOtherMembersPrivateViews(t *testing.T) {
 	other := createSecondWorkspaceMember(t)
 	listIssueViewIssuesForTest(t, other, view.ID, "").Want(http.StatusNotFound)
 	listIssueViewIssuesForTest(t, testUserID, view.ID, "limit=1").Want(http.StatusOK)
+}
+
+func TestListIssueViewIssuesActivityFilters(t *testing.T) {
+	project := dbfx.Project(t, "saved view activity")
+	agent := dbfx.Agent(t, "saved view activity", testRuntimeID)
+	for _, row := range []struct{ title, status string }{
+		{"a untouched", ""},
+		{"b completed", "completed"},
+		{"c running", "running"},
+		{"d queued", "queued"},
+	} {
+		issue := dbfx.Issue(t, row.title, testutil.Cols{"project_id": project, "priority": "urgent"})
+		if row.status != "" {
+			dbfx.Task(t, agent, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": issue, "status": row.status})
+		}
+	}
+	dbfx.Issue(t, "outside priority", testutil.Cols{"project_id": project, "priority": "low"})
+	otherProject := dbfx.Project(t, "outside saved view activity")
+	dbfx.Issue(t, "outside project", testutil.Cols{"project_id": otherProject, "priority": "urgent"})
+
+	all := []string{"a untouched", "b completed", "c running", "d queued"}
+	for _, scope := range []string{"workspace", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				query map[string]any
+				want  []string
+			}{
+				{"omitted", map[string]any{}, all},
+				{"off", map[string]any{"agentIdleFilter": false, "agentRunningFilter": false}, all},
+				{"idle", map[string]any{"agentIdleFilter": true, "agentRunningFilter": false}, []string{"a untouched", "b completed"}},
+				{"running", map[string]any{"agentIdleFilter": false, "agentRunningFilter": true}, []string{"c running"}},
+				{"running takes precedence", map[string]any{"agentIdleFilter": true, "agentRunningFilter": true}, []string{"c running"}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					query := map[string]any{"priorityFilters": []string{"urgent"}, "projectFilters": []string{project}}
+					for key, value := range tc.query {
+						query[key] = value
+					}
+					input := map[string]any{
+						"name": t.Name(), "scope_type": scope, "query": query,
+						"display": map[string]any{"sortBy": "title", "sortDirection": "asc"},
+					}
+					if scope == "project" {
+						input["scope_id"] = project
+					}
+					view, code, body := createIssueViewForTest(t, input)
+					if code != http.StatusCreated {
+						t.Fatalf("create view: %d %s", code, body)
+					}
+					var response issueViewIssuesResponse
+					listIssueViewIssuesForTest(t, testUserID, view.ID, "").Want(http.StatusOK).JSON(&response)
+					if got := issueViewIssueTitles(response); !reflect.DeepEqual(got, tc.want) {
+						t.Fatalf("saved view issues = %v, want %v", got, tc.want)
+					}
+					if response.Total == nil || *response.Total != int64(len(tc.want)) || response.HasMore {
+						t.Fatalf("page metadata: total=%v has_more=%v, want %d issues", response.Total, response.HasMore, len(tc.want))
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestListIssueViewIssuesCreatedToday(t *testing.T) {
+	suffix := time.Now().UnixNano()
+	project := dbfx.Project(t, fmt.Sprintf("view created today %d", suffix))
+	// 2026-03-11 01:00 in Shanghai, still 2026-03-10 in UTC.
+	dbfx.Issue(t, "early in Shanghai", testutil.Cols{"project_id": project, "created_at": "2026-03-10T17:00:00Z"})
+	dbfx.Issue(t, "the day before", testutil.Cols{"project_id": project, "created_at": "2026-03-10T03:00:00Z"})
+
+	view, code, body := createIssueViewForTest(t, map[string]any{
+		"name":       fmt.Sprintf("created today %d", suffix),
+		"scope_type": "project",
+		"scope_id":   project,
+		"query":      map[string]any{"dateFilter": map[string]any{"field": "created_at", "preset": "today"}},
+		"display":    map[string]any{"sortBy": "title", "sortDirection": "asc"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create view: %d %s", code, body)
+	}
+	for _, tc := range []struct {
+		params string
+		want   []string
+	}{
+		{"today=2026-03-11&tz=Asia/Shanghai", []string{"early in Shanghai"}},
+		{"today=2026-03-11&tz=%2B08:00", []string{"early in Shanghai"}},
+		{"today=2026-03-10&tz=Asia/Shanghai", []string{"the day before"}},
+		{"today=2026-03-10", []string{"early in Shanghai", "the day before"}},
+		{"today=2026-03-11", []string{}},
+	} {
+		var response issueViewIssuesResponse
+		listIssueViewIssuesForTest(t, testUserID, view.ID, tc.params).Want(http.StatusOK).JSON(&response)
+		if got := issueViewIssueTitles(response); !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s: issues = %v, want %v", tc.params, got, tc.want)
+		}
+	}
 }

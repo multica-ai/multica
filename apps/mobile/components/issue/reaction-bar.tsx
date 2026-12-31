@@ -1,8 +1,7 @@
 /**
  * Reaction chip bar. Mobile RN port of
  * `packages/ui/components/common/reaction-bar.tsx`. Same `groupReactions`
- * algorithm so counts and "reacted by me" detection match web exactly —
- * counts-must-agree parity rule from apps/mobile/CLAUDE.md.
+ * algorithm so counts and "reacted by me" detection match web exactly.
  *
  * Empty state: when there are zero reactions the bar renders nothing.
  * Adding a new reaction is intentionally NOT exposed here — that entry
@@ -12,6 +11,7 @@
  */
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/ui/text";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { cn } from "@/lib/utils";
 
 interface ReactionItem {
@@ -79,8 +79,10 @@ export function ReactionBar({
         >
           <Text className="text-xs">{g.emoji}</Text>
           <Text
+            numberOfLines={1}
+            style={TABULAR_NUMS}
             className={cn(
-              "text-xs tabular-nums",
+              "text-xs",
               g.reacted ? "text-brand" : "text-muted-foreground",
             )}
           >

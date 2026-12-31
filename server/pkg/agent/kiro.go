@@ -310,13 +310,15 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var sessionID string
 		// Set when the ACP runtime refuses the session we asked to
 		// resume. Only that is curable by starting a fresh session, so
@@ -345,7 +347,8 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		// advertise. See the matching comment in hermes.go for why
 		// unconditionally sending http/sse to a stdio-only ACP runtime
 		// tanks the whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "kiro", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "kiro", b.cfg)
 
 		cwd := opts.Cwd
 		if cwd == "" {
@@ -465,12 +468,18 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		}
 
 		promptBlocks := []map[string]any{
-			{"type": "text", "text": userText},
+			{"type": "text", "text": userText + mcpDropNotice},
 		}
 		// Kiro's published docs use `content`, while Kiro CLI 2.1.1 still
 		// requires the standard ACP `prompt` field. Send both so either wire
 		// shape can drive the turn.
 		// TODO: drop one field once Kiro lands on a single canonical payload.
+		// Session pin for the daemon (PinTaskSession keys off
+		// MessageStatus+SessionID), so a daemon shutdown mid-turn can resume this
+		// session instead of starting the task over. Sent only once setup has
+		// succeeded and the prompt is about to go out, as in hermes.go: a pinned id
+		// cannot be taken back if set_model then fails (GH #8116).
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		streamingCurrentTurn.Store(true)
 		// promptCtx lets a live runtime panic abort the in-flight prompt.
 		// Without it a Kiro that panicked in its agent loop but kept the ACP
@@ -567,6 +576,7 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		} else {
 			select {
 			case pr := <-promptDone:
+				promptStopReason = pr.stopReason
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "kiro cancelled the prompt"
@@ -633,6 +643,9 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		// deliverable, so a give-up turn that lands before a tool call
 		// stays visible.
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("kiro", finalStatus, finalError, promptStopReason)
 
 		u := c.accumulatedUsage()
 

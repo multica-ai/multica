@@ -34,7 +34,7 @@ var principalSeq atomic.Int64
 //
 // It deliberately does NOT reuse this package's seedAttributionFixture: that
 // helper raw-inserts its user / workspace / member / runtime / agent with matching
-// hand-written cleanups, which is the pattern CLAUDE.md prohibits for new tests,
+// hand-written cleanups rather than dbfx fixtures,
 // and it builds an agent and issue these tests do not use.
 type principalFixture struct {
 	*testutil.Fixture

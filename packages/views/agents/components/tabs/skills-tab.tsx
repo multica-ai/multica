@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Server,
@@ -64,7 +65,13 @@ export function SkillsTab({
   const { t } = useT("agents");
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
-  const { data: workspaceSkills = [] } = useQuery(skillListOptions(wsId));
+  const { data: workspaceSkills = [], isPending: workspaceSkillsPending } =
+    useQuery(skillListOptions(wsId));
+  // The agent's own skill entries carry id and name; a description is the
+  // skill's, so it comes from the workspace skills.
+  const skillDescriptions = new Map(
+    workspaceSkills.map((skill) => [skill.id, skill.description]),
+  );
   const canReadRuntime =
     runtime != null && isRuntimeUsableForUser(runtime, currentUserId ?? null);
   const runtimeId =
@@ -79,6 +86,18 @@ export function SkillsTab({
   const [selected, setSelected] = useState<SelectedSkill>(null);
   const selectedWorkspaceId = selected?.kind === "workspace" ? selected.id : "";
   const detailQuery = useQuery(skillDetailOptions(wsId, selectedWorkspaceId));
+  // A refetch that loses access keeps the previous data in the cache, so the
+  // old body is hidden at once. The dialog closes only when the latest request
+  // settles as 403/404: a cached denial from an earlier visit must not close a
+  // dialog whose fresh request may succeed. Other errors (a throttled
+  // background refresh) keep the body already shown.
+  const detailDenied =
+    detailQuery.error instanceof ApiError &&
+    (detailQuery.error.status === 403 || detailQuery.error.status === 404);
+  const detailGone = detailDenied && !detailQuery.isFetching;
+  useEffect(() => {
+    if (detailGone) setSelected(null);
+  }, [detailGone]);
 
   const refreshAgent = async () => {
     await qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
@@ -176,30 +195,50 @@ export function SkillsTab({
             {agent.skills.map((skill) => {
               const enabled = skill.enabled !== false;
               const busy = busyId === skill.id;
+              // Blank rather than "No description" while it is not known yet.
+              const description =
+                skillDescriptions.get(skill.id) ||
+                (workspaceSkillsPending
+                  ? "\u00a0"
+                  : t(($) => $.tab_body.skills.no_description));
               return (
                 <li key={skill.id} className="flex items-center gap-3 p-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelected({ kind: "workspace", id: skill.id })}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span
-                      className={cn(
-                        "flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
-                        !enabled && "text-faint-foreground",
-                      )}
+                  {skill.restricted ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-3" data-testid="restricted-skill-row">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <Lock className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-body font-medium text-muted-foreground">{skill.name}</span>
+                        <span className="block truncate text-caption text-muted-foreground">
+                          {t(($) => $.tab_body.skills.restricted_hint)}
+                        </span>
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSelected({ kind: "workspace", id: skill.id })}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <SkillIcon className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className={cn("block text-body font-medium", !enabled && "text-muted-foreground")}>
-                        {skill.name}
+                      <span
+                        className={cn(
+                          "flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
+                          !enabled && "text-faint-foreground",
+                        )}
+                      >
+                        <SkillIcon className="h-4 w-4" />
                       </span>
-                      <span className="block truncate text-caption text-muted-foreground">
-                        {skill.description || t(($) => $.tab_body.skills.no_description)}
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("block text-body font-medium", !enabled && "text-muted-foreground")}>
+                          {skill.name}
+                        </span>
+                        <span className="block truncate text-caption text-muted-foreground">
+                          {description}
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+                  )}
                   {canEdit && (
                     <>
                       {busy ? (
@@ -352,8 +391,11 @@ export function SkillsTab({
       <SkillDetailDialog
         selected={selected}
         onOpenChange={(open) => !open && setSelected(null)}
-        workspaceSkill={detailQuery.data}
-        loading={selected?.kind === "workspace" && detailQuery.isLoading}
+        workspaceSkill={detailDenied ? undefined : detailQuery.data}
+        loading={
+          selected?.kind === "workspace" &&
+          (detailQuery.isLoading || (detailDenied && detailQuery.isFetching))
+        }
       />
     </div>
   );
@@ -435,7 +477,7 @@ function SkillDetailDialog({
 
   return (
     <Dialog open={selected !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[80%] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <div className="flex items-center gap-2 pr-8">
             <DialogTitle>{title}</DialogTitle>

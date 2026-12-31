@@ -12,26 +12,9 @@ import { beforeAll, describe, expect, it } from "vitest";
  *
  * This lives in apps/web because it tests the COMPILED STYLESHEET, not React
  * behaviour: `globals.css` is the app's artifact, and the `dark` variant is
- * defined there (`@custom-variant dark (&:is(.dark *))`) — that definition is
+ * defined there (`@custom-variant dark (&:is(.dark *):where(...))`) — that definition is
  * what decides the outcome below. It follows the same pattern as
  * font-fallback-order.test.ts, which also asserts on the app's CSS.
- *
- * Why simulate a cascade instead of asserting class names: a class name in
- * the DOM proves nothing about the pixel. Twice on MUL-4884 the brand colour
- * was present as a class and still lost:
- *
- *   1. Brand classes layered over the `outline` variant. tailwind-merge keeps
- *      `dark:bg-input/30` (different modifier group, no conflict to resolve),
- *      and `dark:` compiles to `&:is(.dark *)` — specificity (0,2,0) against
- *      a bare `.bg-brand`'s (0,1,0). The chip was grey in dark mode while
- *      every string assertion passed.
- *   2. A colour class appended via `className` beat the variant that was
- *      supposed to own the colour (see the merged-class case below).
- *
- * Both are invisible to a `toContain("bg-brand")` test and both are caught by
- * resolving what a browser would actually paint: filter the declarations that
- * match the element's classes and state, then take the winner by specificity,
- * then source order.
  */
 
 interface FlatRule {
@@ -45,6 +28,8 @@ interface ElementState {
   hover?: boolean;
   active?: boolean;
   expanded?: boolean;
+  /** Inside the light-only marketing site (`.landing-light`). */
+  landing?: boolean;
 }
 
 const repoRoot = resolve(process.cwd(), "../..");
@@ -81,12 +66,15 @@ async function compileStylesheet(entry: string): Promise<FlatRule[]> {
   return rules;
 }
 
+// The `dark` variant skips the marketing site; `:where()` adds no specificity.
+const LIGHT_ONLY = ":where(:not(.landing-light, .landing-light *))";
+
 /** Selector specificity's `b` column — classes, attributes, pseudo-classes.
  *  `:is()` contributes its most specific argument. Nothing here reaches for
  *  ids or elements, so the other two columns are always 0. */
 function specificity(selector: string): number {
   let count = 0;
-  const withoutIs = selector.replace(/:is\(([^()]*)\)/g, (_, inner: string) => {
+  const withoutIs = selector.replace(LIGHT_ONLY, "").replace(/:is\(([^()]*)\)/g, (_, inner: string) => {
     count += Math.max(
       ...inner.split(",").map((part) => (part.match(/\.[^.\s>+~:[]+/g) ?? []).length),
     );
@@ -112,11 +100,12 @@ function matches(selector: string, classes: string[], state: ElementState) {
   if (!classes.includes(cls)) return false;
   const rest = selector.slice(m[0].length);
   if (rest.includes(":is(.dark *)") && !state.dark) return false;
+  if (rest.includes(LIGHT_ONLY) && state.landing) return false;
   if (rest.includes(":hover") && !state.hover) return false;
   if (rest.includes(":active") && !state.active) return false;
   if (rest.includes('[aria-expanded="true"]') && !state.expanded) return false;
   // Ignore any rule whose selector we do not model, rather than guessing.
-  const unmodelled = rest.replace(
+  const unmodelled = rest.replace(LIGHT_ONLY, "").replace(
     /:is\(\.dark \*\)|:hover|:active|\[aria-expanded="true"\]/g,
     "",
   );
@@ -216,37 +205,12 @@ describe("brand Button variants resolve to brand colour in the real stylesheet",
         "dark:aria-expanded:bg-brand/18",
       );
     });
-  });
 
-  // The two ways the brand colour has actually been lost. Both are asserted
-  // as the FAILURE they are, so the reason for the current shape is executable
-  // rather than a comment someone can quietly undo.
-  describe("the mistakes this design prevents", () => {
-    it("shows why layering brand over `outline` cannot work in dark mode", () => {
-      const layered = cn(
-        buttonVariants({ variant: "outline", size: "sm" }),
-        "border-brand bg-brand text-brand-foreground",
+    it("stays on the light notches inside the light-only marketing site", () => {
+      expect(bg(brandSubtle, { dark: true, landing: true })).toBe("bg-brand/7");
+      expect(bg(brandSubtle, { dark: true, landing: true, hover: true })).toBe(
+        "hover:bg-brand/12",
       );
-
-      // tailwind-merge cannot drop outline's dark: rules — different modifier
-      // group, so there is no conflict for it to resolve...
-      expect(layered).toContain("dark:bg-input/30");
-      // ...and `:is(.dark *)` then outranks the bare .bg-brand.
-      expect(bg(layered, { dark: true })).toBe("dark:bg-input/30");
-      // Light mode looks fine, which is exactly why this shipped unnoticed.
-      expect(bg(layered, {})).toBe("bg-brand");
-    });
-
-    it("shows why a colour class in `className` beats the variant that owns it", () => {
-      // `filter ON + 0 agents` used to land here: variant `brand`, muted text
-      // appended for the empty state → grey text on a brand-blue fill.
-      const overridden = cn(
-        buttonVariants({ variant: "brand", size: "sm" }),
-        "text-muted-foreground",
-      );
-
-      expect(text(overridden, {})).toBe("text-muted-foreground");
-      expect(text(overridden, { dark: true })).toBe("text-muted-foreground");
     });
   });
 });

@@ -1,7 +1,17 @@
 // Import only dependency-free modules: this file runs inside the search index
 // worker, and the issues/search barrels pull in React and the API client.
 import { BUILT_IN_STATUS_CATEGORY, normalizeIssueStatusCategory } from "../issues/config/status";
+import {
+  buildPinyinEntry,
+  isPinyinQuery,
+  matchesPinyinEntry,
+  type PinyinEntry,
+} from "../search/pinyin";
 import type {
+  Issue,
+  IssueStatus,
+  IssueStatusCategory,
+  ProjectStatus,
   SearchIndexComment,
   SearchIndexIssue,
   SearchIndexProject,
@@ -23,14 +33,59 @@ import type {
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_SEARCH_LIMIT = 50;
 
+export type SearchScope = "full" | "title";
+
 export interface IssueSearchParams {
   q: string;
   limit?: number;
   offset?: number;
   include_closed?: boolean;
+  /** Projects only: archived projects are left out unless asked for. */
+  include_archived?: boolean;
+  /**
+   * `"full"` (default) mirrors server full-text search across title,
+   * description, and comments. `"title"` restricts matching to identifier/title
+   * (plus cached pinyin) for inline `@` / `#` and picker surfaces — skipping
+   * the workspace-wide comment scan and description text.
+   */
+  scope?: SearchScope;
+  /** Issues only: the workspace's current prefix, see `withIssuePrefix`. */
+  issue_prefix?: string;
 }
 
 export type ProjectSearchParams = IssueSearchParams;
+
+/** Minimal issue projection served directly from worker RAM without IndexedDB reads. */
+export interface SearchIssueLite {
+  id: string;
+  identifier: string;
+  number: number;
+  title: string;
+  status: IssueStatus;
+  status_category?: IssueStatusCategory;
+  project_id?: string | null;
+  parent_issue_id?: string | null;
+  duplicate_of?: Issue["duplicate_of"];
+  match_source?: SearchIssueResult["match_source"];
+}
+
+/** Minimal project projection served directly from worker RAM without IndexedDB reads. */
+export interface SearchProjectLite {
+  id: string;
+  title: string;
+  icon: string | null;
+  status: ProjectStatus;
+  archived_at: string | null;
+  match_source?: SearchProjectResult["match_source"];
+}
+
+export interface SearchIssuesLiteResponse {
+  issues: SearchIssueLite[];
+}
+
+export interface SearchProjectsLiteResponse {
+  projects: SearchProjectLite[];
+}
 
 export interface IssueHit {
   id: string;
@@ -46,12 +101,20 @@ export interface ProjectHit {
 
 interface IssueEntry {
   id: string;
+  identifier: string;
+  identifierLower: string;
   number: number;
-  status: string;
+  status: IssueStatus;
+  statusCategory: IssueStatusCategory | null;
   terminal: boolean;
+  projectId: string | null;
+  parentIssueId: string | null;
+  duplicateOf: Issue["duplicate_of"];
+  rawTitle: string;
   title: string;
+  pinyin: PinyinEntry | null;
   description: string;
-  updatedAt: number;
+  activityAt: number;
   bytes: number;
 }
 
@@ -65,11 +128,37 @@ interface CommentEntry {
 
 interface ProjectEntry {
   id: string;
-  status: string;
+  status: ProjectStatus;
+  archived: boolean;
+  archivedAt: string | null;
+  icon: string | null;
+  rawTitle: string;
   title: string;
+  pinyin: PinyinEntry | null;
   description: string;
   updatedAt: number;
   bytes: number;
+}
+
+/**
+ * Renames an issue, and the issues it refers to, to the workspace's current
+ * prefix. A stored identifier keeps the prefix it was downloaded with: changing
+ * the prefix writes no issue, so catch-up never sends those records again.
+ */
+export function withIssuePrefix<
+  T extends Pick<Issue, "duplicate_of" | "blocked_by"> & { identifier: string },
+>(issue: T, prefix: string | undefined): T {
+  // Workspaces from before prefixes existed store none, and the server derives
+  // one; their stored identifiers already carry it.
+  if (!prefix) return issue;
+  const rename = <R extends { identifier: string }>(ref: R): R => ({
+    ...ref,
+    identifier: ref.identifier.replace(/^.*(?=-\d+$)/, prefix),
+  });
+  const renamed = rename(issue);
+  if (issue.duplicate_of) renamed.duplicate_of = rename(issue.duplicate_of);
+  if (issue.blocked_by) renamed.blocked_by = issue.blocked_by.map(rename);
+  return renamed;
 }
 
 /** UTF-8 length without encoding, the measure the server's text_bytes uses. */
@@ -119,25 +208,25 @@ export function timestampMicros(value: string): number {
   return seconds * 1000 + Number(fraction);
 }
 
-const STATUS_RANK: Record<string, number> = {
-  in_progress: 0,
-  in_review: 1,
-  todo: 2,
-  blocked: 3,
-  backlog: 4,
-  done: 5,
-  cancelled: 6,
-};
+const RECENCY_HALF_LIFE_SECONDS = 14 * 86_400;
 
-function isTerminal(issue: Pick<SearchIndexIssue, "status" | "status_category">): boolean {
-  // Unknown legacy keys stay searchable, matching the server, which only
-  // excludes keys it resolves to a terminal category.
-  const category =
+function resolveStatusCategory(
+  issue: Pick<SearchIndexIssue, "status" | "status_category">,
+): IssueStatusCategory | null {
+  // Unknown legacy keys return null so they stay searchable (not excluded as
+  // terminal), matching the server.
+  return (
     (issue.status_category ? normalizeIssueStatusCategory(issue.status_category) : null) ??
     (Object.hasOwn(BUILT_IN_STATUS_CATEGORY, issue.status)
       ? BUILT_IN_STATUS_CATEGORY[issue.status as keyof typeof BUILT_IN_STATUS_CATEGORY]
-      : null);
-  return category === "done" || category === "closed";
+      : null)
+  );
+}
+
+function statusBonusForCategory(category: IssueStatusCategory | null): number {
+  if (category === "started") return 4;
+  if (category === "unstarted") return 2;
+  return 0;
 }
 
 /** Server parseQueryNumber: "MUL-123", "V2-12", or a bare "123". */
@@ -178,17 +267,32 @@ export class SearchIndexEngine {
 
   upsertIssue(issue: SearchIndexIssue): void {
     const description = issue.description ?? "";
+    const statusCategory = resolveStatusCategory(issue);
+    const identifier = issue.identifier ?? "";
+    const prev = this.issues.get(issue.id);
+    const pinyin =
+      prev && prev.rawTitle === issue.title
+        ? prev.pinyin
+        : buildPinyinEntry(issue.title);
     const entry: IssueEntry = {
       id: issue.id,
+      identifier,
+      identifierLower: identifier.toLowerCase(),
       number: issue.number,
-      status: issue.status,
-      terminal: isTerminal(issue),
+      status: issue.status as IssueStatus,
+      statusCategory,
+      terminal: statusCategory === "done" || statusCategory === "closed",
+      projectId: issue.project_id ?? null,
+      parentIssueId: issue.parent_issue_id ?? null,
+      duplicateOf: issue.duplicate_of ?? null,
+      rawTitle: issue.title,
       title: issue.title.toLowerCase(),
+      pinyin,
       description: description.toLowerCase(),
-      updatedAt: timestampMicros(issue.search_updated_at || issue.updated_at),
+      activityAt: timestampMicros(issue.last_activity_at || issue.search_updated_at || issue.updated_at),
       bytes: utf8Length(issue.title) + utf8Length(description),
     };
-    this.bytes += entry.bytes - (this.issues.get(issue.id)?.bytes ?? 0);
+    this.bytes += entry.bytes - (prev?.bytes ?? 0);
     this.issues.set(issue.id, entry);
   }
 
@@ -206,15 +310,25 @@ export class SearchIndexEngine {
 
   upsertProject(project: SearchIndexProject): void {
     const description = project.description ?? "";
+    const prev = this.projects.get(project.id);
+    const pinyin =
+      prev && prev.rawTitle === project.title
+        ? prev.pinyin
+        : buildPinyinEntry(project.title);
     const entry: ProjectEntry = {
       id: project.id,
-      status: project.status,
+      status: project.status as ProjectStatus,
+      archived: !!project.archived_at,
+      archivedAt: project.archived_at ?? null,
+      icon: project.icon ?? null,
+      rawTitle: project.title,
       title: project.title.toLowerCase(),
+      pinyin,
       description: description.toLowerCase(),
       updatedAt: timestampMicros(project.search_updated_at || project.updated_at),
       bytes: utf8Length(project.title) + utf8Length(description),
     };
-    this.bytes += entry.bytes - (this.projects.get(project.id)?.bytes ?? 0);
+    this.bytes += entry.bytes - (prev?.bytes ?? 0);
     this.projects.set(project.id, entry);
   }
 
@@ -244,13 +358,21 @@ export class SearchIndexEngine {
     this.projects.delete(id);
   }
 
-  searchIssues(params: IssueSearchParams): IssueHit[] {
+  searchIssues(params: IssueSearchParams, nowMs = Date.now()): IssueHit[] {
+    if (params.scope === "title") {
+      return this.searchIssueTitles(params, nowMs).map((entry) => ({
+        id: entry.id,
+        matchSource: "title" as const,
+        snippetCommentId: null,
+      }));
+    }
     const phrase = params.q.toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
     const number = parseQueryNumber(params.q);
     const escapedPhrase = escapeLike(phrase);
+    const nowMicros = nowMs * 1000;
 
     // One pass over the comments, keeping per-issue flags and the latest
     // comment that can supply a snippet.
@@ -349,23 +471,29 @@ export class SearchIndexEngine {
       }
       if (!eligible) continue;
 
-      let relevance = 9;
-      if (numberExact) relevance = 0;
-      else if (titleExact) relevance = 1;
-      else if (titleStartsWith) relevance = 2;
-      else if (titlePhrase) relevance = 3;
-      else if (titleAllTerms) relevance = 4;
-      else if (descriptionPhrase) relevance = 5;
-      else if (descriptionAllTerms) relevance = 6;
-      else if (commentPhrase) relevance = 7;
-      else if (multi && comments?.allTerms) relevance = 8;
+      const directRank = numberExact ? 0 : titleExact ? 1 : 2;
+      let matchScore = 14;
+      if (titleStartsWith) matchScore = 60;
+      else if (titlePhrase) matchScore = 55;
+      else if (titleAllTerms) matchScore = 48;
+      else if (descriptionPhrase) matchScore = 32;
+      else if (descriptionAllTerms) matchScore = 28;
+      else if (commentPhrase) matchScore = 22;
+      else if (multi && comments?.allTerms) matchScore = 18;
+
+      const ageSeconds = Math.max(0, (nowMicros - issue.activityAt) / 1_000_000);
+      const recencyScore = 30 / (1 + ageSeconds / RECENCY_HALF_LIFE_SECONDS);
+      const statusBonus = statusBonusForCategory(issue.statusCategory);
 
       const candidate: IssueCandidate = {
         id: issue.id,
-        cancelledRank: issue.status === "cancelled" && !(titleExact || numberExact) ? 1 : 0,
-        relevance,
-        statusRank: STATUS_RANK[issue.status] ?? 7,
-        updatedAt: issue.updatedAt,
+        cancelledRank:
+          (issue.status === "cancelled" || issue.statusCategory === "closed") && !(titleExact || numberExact)
+            ? 1
+            : 0,
+        directRank,
+        searchScore: matchScore + recencyScore + statusBonus,
+        activityAt: issue.activityAt,
         matchSource: titleMatched ? "title" : descriptionPhrase || descriptionAllTerms ? "description" : "comment",
         snippetCommentId: comments?.snippet?.id ?? null,
       };
@@ -378,15 +506,162 @@ export class SearchIndexEngine {
       .map((c) => ({ id: c.id, matchSource: c.matchSource, snippetCommentId: c.snippetCommentId }));
   }
 
+  /**
+   * Fast RAM-only title/identifier issue search for inline `@` / `#` pickers.
+   * Skips all comments, descriptions, and IndexedDB lookups while adding cached
+   * pinyin and partial-identifier matching (`MUL-116` -> `MUL-11685`).
+   */
+  searchIssuesLite(params: IssueSearchParams, nowMs = Date.now()): SearchIssueLite[] {
+    return this.searchIssueTitles(params, nowMs).map((issue) =>
+      withIssuePrefix<SearchIssueLite>(
+        {
+          id: issue.id,
+          identifier: issue.identifier,
+          number: issue.number,
+          title: issue.rawTitle,
+          status: issue.status,
+          ...(issue.statusCategory ? { status_category: issue.statusCategory } : {}),
+          project_id: issue.projectId,
+          parent_issue_id: issue.parentIssueId,
+          duplicate_of: issue.duplicateOf,
+          match_source: "title",
+        },
+        params.issue_prefix,
+      ),
+    );
+  }
+
+  private searchIssueTitles(params: IssueSearchParams, nowMs: number): IssueEntry[] {
+    const phrase = params.q.trim().toLowerCase();
+    if (phrase === "") return [];
+    const terms = splitSearchTerms(phrase);
+    const multi = terms.length > 1;
+    const number = parseQueryNumber(phrase);
+    const escapedPhrase = escapeLike(phrase);
+    const nowMicros = nowMs * 1000;
+    const { offset, limit } = page(params);
+    const top = new TopK<TitleIssueCandidate>(offset + limit, compareIssueCandidates);
+    const canMatchPinyin = isPinyinQuery(phrase);
+    const prefix = params.issue_prefix?.toLowerCase();
+
+    for (const issue of this.issues.values()) {
+      if (!params.include_closed && issue.terminal) continue;
+      const numberExact = number !== null && issue.number === number;
+      const identifier = prefix ? `${prefix}-${issue.number}` : issue.identifierLower;
+      const identifierContains = identifier !== "" && identifier.includes(phrase);
+      const title = issue.title;
+      const titlePhrase = title.includes(phrase);
+      let titleAllTerms = false;
+      if (multi && !titlePhrase) {
+        titleAllTerms = true;
+        for (let i = 0; i < terms.length; i++) {
+          if (!title.includes(terms[i]!)) {
+            titleAllTerms = false;
+            break;
+          }
+        }
+      }
+      const pinyinHit =
+        canMatchPinyin &&
+        issue.pinyin !== null &&
+        !numberExact &&
+        !identifierContains &&
+        !titlePhrase &&
+        !titleAllTerms &&
+        matchesPinyinEntry(issue.pinyin, phrase);
+
+      if (
+        !numberExact &&
+        !identifierContains &&
+        !titlePhrase &&
+        !titleAllTerms &&
+        !pinyinHit
+      ) {
+        continue;
+      }
+
+      const identifierExact = identifierContains && identifier === phrase;
+      const identifierStartsWith =
+        identifierContains && !identifierExact && identifier.startsWith(phrase);
+      const titleExact = titlePhrase && title === escapedPhrase;
+      const titleStartsWith = titlePhrase && title.startsWith(phrase);
+
+      const directRank = numberExact || identifierExact ? 0 : titleExact ? 1 : 2;
+      let matchScore = 14;
+      if (identifierStartsWith) matchScore = 64;
+      else if (titleStartsWith) matchScore = 60;
+      else if (identifierContains) matchScore = 58;
+      else if (titlePhrase) matchScore = 55;
+      else if (titleAllTerms) matchScore = 48;
+      else if (pinyinHit) matchScore = 38;
+
+      const ageSeconds = Math.max(0, (nowMicros - issue.activityAt) / 1_000_000);
+      const recencyScore = 30 / (1 + ageSeconds / RECENCY_HALF_LIFE_SECONDS);
+      const statusBonus = statusBonusForCategory(issue.statusCategory);
+
+      const isDirect = titleExact || numberExact || identifierExact;
+      // Tier active matches ahead of completed (`done`) and cancelled issues
+      // BEFORE TopK truncation so recent completed work never crowds out older
+      // active tasks, while direct hits stay exempt at tier 0.
+      const lifecycleRank = isDirect
+        ? 0
+        : issue.status === "cancelled" || issue.statusCategory === "closed"
+          ? 2
+          : issue.statusCategory === "done"
+            ? 1
+            : 0;
+
+      top.offer({
+        id: issue.id,
+        entry: issue,
+        matchSource: "title",
+        snippetCommentId: null,
+        cancelledRank: lifecycleRank,
+        directRank,
+        searchScore: matchScore + recencyScore + statusBonus,
+        activityAt: issue.activityAt,
+      });
+    }
+
+    return top
+      .sorted()
+      .slice(offset)
+      .map((c) => c.entry);
+  }
+
+  /** Fast RAM-only title project search for inline `@` pickers (skips descriptions and IndexedDB). */
+  searchProjectsLite(params: ProjectSearchParams): SearchProjectLite[] {
+    return this.rankProjectEntries({ ...params, scope: "title" }).map(({ project, matchSource }) => ({
+      id: project.id,
+      title: project.rawTitle,
+      icon: project.icon,
+      status: project.status,
+      archived_at: project.archivedAt,
+      match_source: matchSource,
+    }));
+  }
+
   searchProjects(params: ProjectSearchParams): ProjectHit[] {
-    const phrase = params.q.toLowerCase();
+    return this.rankProjectEntries(params).map(({ project, matchSource }) => ({
+      id: project.id,
+      matchSource,
+    }));
+  }
+
+  private rankProjectEntries(
+    params: ProjectSearchParams,
+  ): Array<{ project: ProjectEntry; matchSource: SearchProjectResult["match_source"] }> {
+    const titleOnly = params.scope === "title";
+    const phrase = (titleOnly ? params.q.trim() : params.q).toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
     const escapedPhrase = escapeLike(phrase);
+    const canMatchPinyin = titleOnly && isPinyinQuery(phrase);
 
     interface Candidate {
-      hit: ProjectHit;
+      project: ProjectEntry;
+      matchSource: SearchProjectResult["match_source"];
       cancelledRank: number;
       relevance: number;
       updatedAt: number;
@@ -394,14 +669,23 @@ export class SearchIndexEngine {
     const candidates: Candidate[] = [];
     for (const project of this.projects.values()) {
       if (!params.include_closed && (project.status === "completed" || project.status === "cancelled")) continue;
+      if (!params.include_archived && project.archived) continue;
       const { title, description } = project;
       const titlePhrase = title.includes(phrase);
-      const titleAllTerms = multi && terms.every((term) => title.includes(term));
-      const descriptionPhrase = description.includes(phrase);
+      const titleAllTerms = multi && !titlePhrase && terms.every((term) => title.includes(term));
+      const pinyinHit =
+        canMatchPinyin &&
+        project.pinyin !== null &&
+        !titlePhrase &&
+        !titleAllTerms &&
+        matchesPinyinEntry(project.pinyin, phrase);
+      const descriptionPhrase = !titleOnly && description.includes(phrase);
       const eligible =
         titlePhrase ||
+        titleAllTerms ||
+        pinyinHit ||
         descriptionPhrase ||
-        (multi && terms.every((term) => title.includes(term) || description.includes(term)));
+        (!titleOnly && multi && terms.every((term) => title.includes(term) || description.includes(term)));
       if (!eligible) continue;
 
       const titleExact = title === escapedPhrase;
@@ -410,11 +694,33 @@ export class SearchIndexEngine {
       else if (title.startsWith(phrase)) relevance = 1;
       else if (titlePhrase) relevance = 2;
       else if (titleAllTerms) relevance = 3;
+      else if (pinyinHit) relevance = 4;
       else if (descriptionPhrase) relevance = 4;
 
+      // In title-only lite search, stratify active > completed > cancelled > archived
+      // BEFORE applying the result limit so recent completed projects cannot crowd out
+      // active projects (exact titles stay exempt at tier 0). Full-text Cmd+K search
+      // keeps exact server parity (archived below cancelled, completed with live).
+      const cancelledRank = titleExact
+        ? 0
+        : titleOnly
+          ? project.archived
+            ? 3
+            : project.status === "cancelled"
+              ? 2
+              : project.status === "completed"
+                ? 1
+                : 0
+          : project.archived
+            ? 2
+            : project.status === "cancelled"
+              ? 1
+              : 0;
+
       candidates.push({
-        hit: { id: project.id, matchSource: titlePhrase || titleAllTerms ? "title" : "description" },
-        cancelledRank: project.status === "cancelled" && !titleExact ? 1 : 0,
+        project,
+        matchSource: titlePhrase || titleAllTerms || pinyinHit ? "title" : "description",
+        cancelledRank,
         relevance,
         updatedAt: project.updatedAt,
       });
@@ -426,26 +732,33 @@ export class SearchIndexEngine {
         a.cancelledRank - b.cancelledRank ||
         a.relevance - b.relevance ||
         b.updatedAt - a.updatedAt ||
-        (a.hit.id < b.hit.id ? -1 : a.hit.id > b.hit.id ? 1 : 0),
+        (a.project.id < b.project.id ? -1 : a.project.id > b.project.id ? 1 : 0),
     );
     const { offset, limit } = page(params);
-    return candidates.slice(offset, offset + limit).map((c) => c.hit);
+    return candidates.slice(offset, offset + limit).map((c) => ({
+      project: c.project,
+      matchSource: c.matchSource,
+    }));
   }
+}
+
+interface TitleIssueCandidate extends IssueCandidate {
+  entry: IssueEntry;
 }
 
 interface IssueCandidate extends IssueHit {
   cancelledRank: number;
-  relevance: number;
-  statusRank: number;
-  updatedAt: number;
+  directRank: number;
+  searchScore: number;
+  activityAt: number;
 }
 
 function compareIssueCandidates(a: IssueCandidate, b: IssueCandidate): number {
   return (
     a.cancelledRank - b.cancelledRank ||
-    a.relevance - b.relevance ||
-    a.statusRank - b.statusRank ||
-    b.updatedAt - a.updatedAt ||
+    a.directRank - b.directRank ||
+    b.searchScore - a.searchScore ||
+    b.activityAt - a.activityAt ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }

@@ -58,6 +58,10 @@ export function ModelPicker({
     runtimeModelsOptions(runtimeOnline ? runtimeId : null),
   );
   const supported = modelsQuery.data?.supported ?? true;
+  const discoveryError =
+    modelsQuery.error instanceof Error
+      ? modelsQuery.error.message.trim() || null
+      : null;
   // Memoise the model list so every downstream useMemo gets a stable
   // reference; `?? []` would mint a fresh array on every render and
   // invalidate filters needlessly.
@@ -170,7 +174,7 @@ export function ModelPicker({
           type="button"
           className={
             variant === "field"
-              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50`
+              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring`
               : CHIP_CLASS
           }
           aria-label={triggerTitle}
@@ -253,11 +257,30 @@ export function ModelPicker({
           </PickerItem>
         ))}
 
-      {!modelsQuery.isLoading && filtered.length === 0 && !canCreate && (
-        <p className="px-3 py-3 text-center text-caption text-muted-foreground">
-          {t(($) => $.pickers.model_empty)}
-        </p>
+      {!modelsQuery.isLoading && modelsQuery.isError && (
+        <div role="alert" className="px-3 py-3 text-caption text-muted-foreground">
+          <p className="font-medium text-foreground">
+            {t(($) => $.pickers.model_discovery_failed_title)}
+          </p>
+          {discoveryError && (
+            <p className="mt-1 whitespace-pre-wrap break-words select-text">
+              {discoveryError}
+            </p>
+          )}
+          <p className="mt-1.5">
+            {t(($) => $.pickers.model_discovery_failed_hint)}
+          </p>
+        </div>
       )}
+
+      {!modelsQuery.isLoading &&
+        !modelsQuery.isError &&
+        filtered.length === 0 &&
+        !canCreate && (
+          <p className="px-3 py-3 text-center text-caption text-muted-foreground">
+            {t(($) => $.pickers.model_empty)}
+          </p>
+        )}
 
       {!modelsQuery.isLoading && (
         <UnavailableModelsNote

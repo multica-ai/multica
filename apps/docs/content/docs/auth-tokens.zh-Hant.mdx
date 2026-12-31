@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## 瀏覽器登入會話
 
-透過信箱驗證碼或 Google 登入後，Multica 會把 JWT 儲存到名為 `multica_auth` 的 HttpOnly cookie 中。瀏覽器自動攜帶它，JavaScript 無法直接讀取。
+透過信箱驗證碼、Google 或[通行密鑰](/two-step-verification)登入後，Multica 會把 JWT 儲存到名為 `multica_auth` 的 HttpOnly cookie 中。瀏覽器自動攜帶它，JavaScript 無法直接讀取。
 
 會話預設有效 30 天，但這不是從登入起算的倒計時：持續使用的會話會在到期前自動續期，所以不需要每隔一段時間重新登入一次。續期只在剩餘有效期過半之後才發生，因此閒置的會話可能在最後一次使用後不到 30 天就失效。自託管管理員可以透過 `AUTH_TOKEN_TTL` 調整有效期，見[登入與註冊](/auth-setup#登入有效期)。退出登入會清除當前瀏覽器的認證與 CSRF cookie。
 
@@ -19,7 +19,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 個人訪問令牌（PAT）以 `mul_` 開頭，代表你的帳號。它可以訪問你有權訪問的全部工作區和 API，需要像密碼一樣保管。
 
-在 **設定 → API Token** 中建立令牌時，需要填寫名稱，並選擇 30 天、90 天、1 年或永不過期，預設選中 90 天。完整令牌只顯示一次；關閉視窗後，Multica 只保留：
+在 **設定 → 開發者存取 → API Token** 中建立令牌時，需要填寫名稱，並選擇 30 天、90 天、1 年或永不過期，預設選中 90 天。完整令牌只顯示一次；收合後，Multica 只保留：
 
 - 令牌的雜湊值；
 - 用於辨認它的開頭幾位；
@@ -27,13 +27,15 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 完整值無法找回，丟失時吊銷舊令牌並建立新的。
 
+僅限 [Multica MCP](/multica-mcp) 使用的靜態 `mul_` 令牌（權限限定為 `mcp:read` 或 `mcp:read` + `mcp:write`，並繫結單一工作區）在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 中產生與撤銷，不會顯示在 **設定 → 開發者存取 → API Token** 中，且無法呼叫一般 REST、守護程序或 WebSocket 介面。
+
 <Callout type="warning">
 不要把 PAT 寫入倉庫、任務、評論、截圖或日誌，也不要直接放進會被儲存的 shell 命令中。
 </Callout>
 
 ## CLI 與 PAT
 
-執行 `multica login` 時，CLI 會透過瀏覽器完成登入，再建立一個有效期為 90 天的 PAT，儲存到當前 profile 的配置檔案：
+執行 `multica login` 時，CLI 會開啟瀏覽器進入明確的授權確認步驟，再跳轉回本機回環回呼地址（預設僅接受 `localhost`、`127.0.0.1` 或 `[::1]`；僅當自託管服務端設定了 `ALLOW_PRIVATE_CLI_CALLBACK=true` 時才允許 RFC 1918 區域網 IPv4 地址），隨後建立一個有效期為 90 天的 PAT 並儲存到當前 profile 的配置檔案：
 
 ```text
 ~/.multica/config.json
@@ -42,7 +44,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 守護程序使用同一個 PAT 連線 Multica。帶過期時間的 `mul_` PAT 在剩餘有效期不足 7 天時自動續期，延長到當時起 90 天後。續期失敗不會改變令牌本身；令牌已經過期或被吊銷時，需要重新執行 `multica login`。
 
-無瀏覽器環境可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
+如果瀏覽器無法存取這個回呼地址（例如 SSH 工作階段、容器或雲端主機），執行 `multica login --remote`。CLI 會印出一個 URL；在任意裝置的瀏覽器中授權後，把頁面顯示的一次性登入碼貼回終端，CLI 會建立同樣有效期 90 天的 PAT。登入碼綁定了這次 CLI 執行產生的 PKCE challenge（[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)），只有印出該 URL 的 CLI 才能兌換；它只能使用一次，5 分鐘後失效。登入成功後這個 URL 即作廢，再次授權只會提示連結已使用，不會再產生新的登入碼。只授權你自己發起的登入請求。
+
+也可以先在 Web 中建立 PAT，再讓 CLI 安全地提示輸入：
 
 ```bash
 multica login --token
@@ -69,33 +73,67 @@ curl https://api.multica.ai/api/issues \
 
 指令碼中的令牌取自 secret manager 或受保護的環境變數，不要硬編碼。自託管例項把網域替換為自己的公開 API 地址。
 
+## 限流 [#rate-limits]
+
+API 請求按呼叫方限流，演算法是漏桶：每個桶裝得下一小時的額度，並在一小時內勻速回填，所以把請求平均攤開的客戶端不會被拒絕。下面幾類呼叫方分開計數：
+
+- **個人訪問令牌**：每人在每個工作區一個桶，這個人的所有令牌共用。工作區取令牌綁定的工作區，或 `X-Workspace-ID` header、`workspace_id` 查詢參數指定的工作區。不帶工作區的請求，每人另有一個共用的桶；用 slug 指定工作區、或指定了兩個不同 ID 的請求，也計入這個桶。
+- **登入會話**（網頁、桌面端、行動端）：和令牌分開計，腳本用完自己的額度，不會把你鎖在應用程式之外。
+- **AI 代理執行**：每位 AI 代理所有者在每個工作區一個桶，這個人名下所有 AI 代理的每次執行共用，和他的令牌分開計。沒有所有者的 AI 代理，計到它所在執行時的所有者名下。
+- **認證失敗**：按 IP 位址計。
+
+在 Multica Cloud 上，個人訪問令牌的額度取決於工作區的方案。自架實例預設不限流，除非管理員設定了額度，見[環境變數](/environment-variables)。
+
+每個被計數的回應都帶有這些 header：
+
+| Header | 含義 |
+|---|---|
+| `X-RateLimit-Requests-Limit` | 每小時允許的請求數 |
+| `X-RateLimit-Requests-Remaining` | 現在還能發出的請求數 |
+| `X-RateLimit-Requests-Reset` | 桶重新裝滿的時間，UTC 毫秒時間戳 |
+| `X-RateLimit-Requests-Cost` | 大回應個人訪問令牌請求消耗的額度單位（大於 `1` 時回傳） |
+
+對個人訪問令牌而言，不超過 64 KiB 的回應計為 `1` 次請求，更大的回應按每 64 KiB（未壓縮）折算 `1` 個額度單位；對同一 issue 反覆拉取大體積評論列表還受單獨的單 issue 小時限額約束，請改用 `--since <RFC3339>` 或 `--roots-only --summary` 增量/摘要讀取。
+
+超出額度的請求會收到 HTTP `429`，帶有以秒為單位的 `Retry-After` header，內文類似：
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+等到 `Retry-After` 之後再發下一個請求；CLI 會顯示需要等待的時間，不會自動重試。不要輪詢等待變化：用 `multica issue wakeup` 在 issue 變化時繼續工作，或監聽 `/ws` 事件串流。
+
 ## 退出登入與吊銷
 
 `multica auth logout` 只刪除當前 CLI profile 中儲存的 PAT；Web 退出登入只刪除當前瀏覽器的 cookie。它們不會弔銷伺服器上的個人訪問令牌。
 
-如果令牌可能洩露，到 **設定 → API Token** 中立即吊銷。吊銷後，這個 PAT 無法再次使用，已經儲存它的其他電腦和指令碼也會失去訪問權限。
+如果令牌可能洩露，到 **設定 → 開發者存取 → API Token** 中立即吊銷。吊銷後，這個 PAT 無法再次使用，已經儲存它的其他電腦和指令碼也會失去訪問權限。
+
+## Multica MCP OAuth 2.1 令牌
+
+透過 [Multica MCP](/multica-mcp) OAuth 2.1 連接的外部 MCP 用戶端會取得有效期 1 小時的 `moa_` 存取權杖與有效期 30 天的輪換式 `mor_` 重新整理權杖（重播已輪換或已撤銷的重新整理權杖會立即撤銷整組授權）。`moa_` 權杖僅可用於 MCP 端點，一般 REST 與守護程序介面會拒絕它；隨時可在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 中斷連線以立即撤銷授權與所有權杖。
 
 ## AI 代理執行的臨時令牌
 
 守護程序領取執行後，伺服器會為這次執行建立一個以 `mat_` 開頭的臨時令牌。它繫結當前使用者、工作區、AI 代理和執行，最長有效 24 小時，並在執行結束時清理。
 
-守護程序把這個臨時令牌注入 AI 程式設計工具，不會把使用者 PAT 交給 AI 代理。所以 AI 代理發出的請求會記錄為 AI 代理行為，也不能借此呼叫只允許使用者或 owner 執行的敏感操作。
+守護程序把這個臨時令牌注入 AI 程式設計工具，不會把使用者 PAT 交給 AI 代理，因此 AI 代理發出的請求會記錄為 AI 代理行為。`mat_` 執行的權限取執行時所有者、AI 代理所有者、觸發成員與責任成員中的最低工作區角色；沒有人類發起人的執行（如系統觸發的執行，或未記錄建立者的自動化觸發器）最高限定為 `member` 角色。工作區設定、共享 MCP 服務庫、自定義執行時配置、VCS 整合、帳號/成員/邀請介面以及 AI 代理權限和金鑰欄位等敏感操作均拒絕機器憑據（`mat_`、`mdt_` 及 MCP 憑據），必須使用人類憑據呼叫。
 
 這類令牌由伺服器自動建立，使用者不需要儲存或管理。
 
 ## 其他機器憑據
 
-服務端還識別兩種內部或託管場景中的憑據：
+服務端還識別一種內部場景中的憑據：
 
 | 字首 | 用途 | 誰管理 |
 | --- | --- | --- |
-| `mcn_` | Multica Cloud Node 連線 | Multica Cloud Fleet |
 | `mdt_` | 工作區範圍的守護程序認證協議 | 服務端內部流程 |
 
-普通 Cloud、自託管和 Desktop 安裝都不需要手動建立它們。使用者側的 CLI 與守護程序始終使用 `mul_` PAT；不要自行構造其他字首的令牌。
+普通 Cloud、自託管和 Desktop 安裝都不需要手動建立它。使用者側的 CLI 與守護程序始終使用 `mul_` PAT；不要自行構造其他字首的令牌。
 
 ## 接下來
 
+- [Multica MCP](/multica-mcp) — 透過 OAuth 2.1 或工作區限定靜態金鑰連接外部 MCP 用戶端。
 - [使用 CLI](/cli) — `login`、`auth status` 和 profile 配置。
 - [守護程序與執行時](/daemon-runtimes) — PAT 續期發生的位置。
 - [登入與註冊](/auth-setup) — 會話有效期與註冊限制的服務端配置。

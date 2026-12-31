@@ -3,24 +3,26 @@
 import { useEffect, useRef } from "react";
 import {
   registerSystemNotificationClickHandler,
-  type SystemNotificationPayload,
+  systemNotificationPath,
+  startBrowserPush,
 } from "@multica/core/platform";
-import { paths } from "@multica/core/paths";
+import { useAuthStore } from "@multica/core/auth";
 import { useNavigation } from "@multica/views/navigation";
 
 /**
- * Routes browser notification clicks to the source workspace's inbox, focused
- * on the clicked item. The web counterpart of the desktop `DesktopInboxBridge`:
- * desktop receives the click via Electron IPC, web wires it through the
- * Notification API's `onclick` (registered here into the core singleton).
+ * Routes browser notification clicks to the source workspace's inbox or chat.
+ * The web counterpart of the desktop `DesktopInboxBridge`:
+ * desktop receives the click via Electron IPC, web listens to the service
+ * worker and the Notification API's fallback `onclick`.
  *
  * The route uses the `slug` the notification was emitted with — the SOURCE
- * workspace — not the active one, so a click always opens the right inbox even
+ * workspace — not the active one, so a click always opens the right target even
  * after the user switches workspaces (#3766). An empty slug (unresolved
- * source) is ignored. Marking the row read is handled by InboxPage's
- * selected-item effect, which covers the `?issue=` URL-param path.
+ * source) is ignored. The destination handles its own mark-read behavior.
  */
 export function WebNotificationBridge() {
+  const user = useAuthStore((s) => s.user?.id);
+  useEffect(() => user ? startBrowserPush(user) : undefined, [user]);
   const { push } = useNavigation();
   // The adapter identity changes with the current route; the ref keeps the
   // registered click handler stable while always calling the latest push.
@@ -30,11 +32,29 @@ export function WebNotificationBridge() {
   }, [push]);
 
   useEffect(() => {
+    if (!user || !navigator.serviceWorker) return;
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type === "notification-ready") {
+        event.ports[0]?.postMessage(true);
+        return;
+      }
+      if (event.data?.type !== "notification-open") return;
+      const { path } = event.data;
+      if (typeof path === "string" && path.startsWith("/") && !path.startsWith("//") &&
+          new URL(path, window.location.origin).origin === window.location.origin) {
+        pushRef.current(path);
+      }
+    }
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, [user]);
+
+  useEffect(() => {
     registerSystemNotificationClickHandler(
-      ({ slug, issueKey }: SystemNotificationPayload) => {
-        if (!slug) return;
-        const inboxPath = `${paths.workspace(slug).inbox()}?issue=${encodeURIComponent(issueKey)}`;
-        pushRef.current(inboxPath);
+      (payload) => {
+        const path = systemNotificationPath(payload);
+        if (path) pushRef.current(path);
       },
     );
     return () => registerSystemNotificationClickHandler(null);

@@ -1,8 +1,12 @@
 "use client";
 
-import { cloneElement, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, useEffect, useId, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import {
   Activity,
+  BotOff,
   BellRing,
   Bot,
   CalendarClock,
@@ -15,6 +19,7 @@ import {
   Columns3,
   Eye,
   Filter,
+  Flag,
   FolderKanban,
   FolderMinus,
   List,
@@ -27,6 +32,7 @@ import {
   User,
   UserMinus,
   UserPen,
+  Users,
   Waves,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -52,7 +58,7 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@multica/ui/components/ui/popover";
-import { Calendar } from "@multica/ui/components/ui/calendar";
+import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
 import { Switch } from "@multica/ui/components/ui/switch";
 import {
   Select,
@@ -66,8 +72,10 @@ import { Toggle } from "@multica/ui/components/ui/toggle";
 import {
   PRIORITY_DISPLAY_ORDER,
 } from "@multica/core/issues/config";
-import { StatusIcon, PriorityIcon } from ".";
+import { StatusIcon } from "./status-icon";
+import { PriorityIcon } from "./priority-icon";
 import {
+  DATE_PRESET_LABEL_KEY,
   FilterOperator,
   RELATION_LABEL_KEY,
   useFilterChips,
@@ -93,9 +101,9 @@ import { useProjectStatusLabels } from "../../projects/components/labels";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { PropertyIcon } from "../../common/property-icon";
 import { sortDirectionLabelKey } from "../utils/sort-direction";
+import { SORT_LABEL_KEY } from "../utils/sort-label";
 import { LabelChip } from "../../labels/label-chip";
 import {
-  SORT_OPTIONS,
   GROUPING_OPTIONS,
   SWIMLANE_GROUPINGS,
   CARD_PROPERTY_OPTIONS,
@@ -105,14 +113,17 @@ import {
   type ActorFilterValue,
   type IssueDateField,
   type IssueDateFilter,
+  type IssueDatePreset,
   type IssueRelationFilter,
   type NegatableFilterDimension,
   type SortField,
   type IssueGrouping,
+  type ListGrouping,
   type SwimlaneGrouping,
   type TableGrouping,
   type ViewMode,
 } from "@multica/core/issues/stores/view-store";
+import { sameIssueDateFilter } from "@multica/core/issues/stores/date-filter";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import {
   advancedFilterSignature,
@@ -123,7 +134,8 @@ import {
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
 import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
-import { addDaysDateOnly, dateOnlyToLocalDate, formatDateOnly, toDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
+import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
 import { useStatusOptions } from "../utils/status-options";
@@ -150,8 +162,11 @@ type LocalDateRange = {
 
 // Helpers
 
+const ASSIGNEE_TYPE_OPTIONS: WorkspaceIssueActorKind[] = ["all", "members", "agents"];
+
 function getActiveFilterCount(
   state: {
+    assigneeTypeFilter?: WorkspaceIssueActorKind;
     statusFilters: string[];
     priorityFilters: string[];
     assigneeFilters: ActorFilterValue[];
@@ -168,6 +183,7 @@ function getActiveFilterCount(
     advancedFilter?: AdvancedFilterGroup | null;
     dateFilter?: IssueDateFilter | null;
     agentRunningFilter?: boolean;
+    agentIdleFilter?: boolean;
     unreadFilter?: boolean;
   },
   // Inside a saved view only the user's additions on top of the view's own
@@ -181,6 +197,13 @@ function getActiveFilterCount(
     baseline && baseline.negated.has(dimension) === negated.has(dimension) ? fixed : undefined;
   const delta = (values: string[], fixed?: Set<string>) =>
     fixed ? values.filter((v) => !fixed.has(v)).length : values.length;
+  if (
+    state.assigneeTypeFilter &&
+    state.assigneeTypeFilter !== "all" &&
+    state.assigneeTypeFilter !== (baseline?.assigneeType ?? "all")
+  ) {
+    count++;
+  }
   if (delta(state.statusFilters, fixedFor("status", baseline?.status)) > 0) count++;
   if (delta(state.priorityFilters, fixedFor("priority", baseline?.priority)) > 0) count++;
   const assigneeFixed = fixedFor("assignee", baseline?.assignee);
@@ -214,8 +237,9 @@ function getActiveFilterCount(
       : selected.length;
     if (deltaCount > 0) count++;
   }
-  if (state.dateFilter) count++;
+  if (state.dateFilter && !sameIssueDateFilter(state.dateFilter, baseline?.date ?? null)) count++;
   if (state.agentRunningFilter && !baseline?.agentRunning) count++;
+  if (state.agentIdleFilter && !baseline?.agentIdle) count++;
   if (state.unreadFilter && !baseline?.unread) count++;
   return count;
 }
@@ -343,7 +367,7 @@ function useIssueCounts(
 
 // Actor sub-menu content (shared between Assignee and Creator)
 
-function ActorSubContent({
+export function ActorSubContent({
   counts,
   selected,
   onToggle,
@@ -376,18 +400,31 @@ function ActorSubContent({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filteredMembers = members.filter((m) =>
-    m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+  const filteredMembers = useMemo(
+    () => members.filter((m) =>
+      m.name.toLowerCase().includes(query) || matchesPinyin(m.name, query),
+    ),
+    [members, query],
   );
-  const filteredAgents = agents.filter((a) =>
-    !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+  const filteredAgents = useMemo(
+    () => agents.filter((a) =>
+      !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
+    ),
+    [agents, query],
   );
-  const filteredSquads = squads.filter((s) =>
-    !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+  const filteredSquads = useMemo(
+    () => squads.filter((s) =>
+      !s.archived_at && (s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query)),
+    ),
+    [query, squads],
+  );
+  const selectedKeys = useMemo(
+    () => new Set(selected.map((actor) => `${actor.type}:${actor.id}`)),
+    [selected],
   );
 
   const isSelected = (type: "member" | "agent" | "squad", id: string) =>
-    selected.some((f) => f.type === type && f.id === id);
+    selectedKeys.has(`${type}:${id}`);
 
   return (
     <>
@@ -396,6 +433,7 @@ function ActorSubContent({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={stopMenuSearchKeys}
           placeholder={t(($) => $.filters.placeholder)}
           className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none"
           autoFocus
@@ -528,7 +566,7 @@ function ActorSubContent({
 
 // Project sub-menu content
 
-function ProjectSubContent({
+export function ProjectSubContent({
   counts,
   selected,
   onToggle,
@@ -565,6 +603,7 @@ function ProjectSubContent({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={stopMenuSearchKeys}
           placeholder={t(($) => $.filters.placeholder)}
           className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none"
           autoFocus
@@ -667,7 +706,7 @@ function ProjectStatusSubContent({
 
 // Label sub-menu content
 
-function LabelSubContent({
+export function LabelSubContent({
   counts,
   selected,
   onToggle,
@@ -694,6 +733,7 @@ function LabelSubContent({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={stopMenuSearchKeys}
           placeholder={t(($) => $.filters.placeholder)}
           className="w-full bg-transparent text-body placeholder:text-muted-foreground outline-none"
           autoFocus
@@ -749,7 +789,7 @@ function DateSubContent({
   // itself stays open (menu-wide rule: filter edits never close the menu).
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [range, setRange] = useState<LocalDateRange | undefined>(() => {
-    if (!value) return undefined;
+    if (!value || "preset" in value) return undefined;
     const from = dateOnlyToLocalDate(value.from);
     if (!from) return undefined;
     return { from, to: dateOnlyToLocalDate(value.to) };
@@ -760,12 +800,9 @@ function DateSubContent({
     if (value) onChange({ ...value, field: next });
   };
 
-  const applyPreset = (days: 1 | 3 | 7) => {
-    onChange({
-      field,
-      from: addDaysDateOnly(1 - days),
-      to: todayDateOnly(),
-    });
+  const applyPreset = (preset: IssueDatePreset) => {
+    setRange(undefined);
+    onChange({ field, preset });
   };
 
   const applyCustom = () => {
@@ -799,13 +836,13 @@ function DateSubContent({
       {/* Presets set a filter value, same semantics as toggling a status
           checkbox — keep the menu open so multi-dimension refinement
           continues. Only Reset (terminal) closes. */}
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(1)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("today")}>
         {t(($) => $.filters.date_today)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(3)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_3_days")}>
         {t(($) => $.filters.date_last_3_days)}
       </DropdownMenuItem>
-      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset(7)}>
+      <DropdownMenuItem closeOnClick={false} onClick={() => applyPreset("last_7_days")}>
         {t(($) => $.filters.date_last_7_days)}
       </DropdownMenuItem>
 
@@ -823,7 +860,8 @@ function DateSubContent({
             }
           />
           <PopoverContent align="start" side="right" className="w-auto gap-0 p-0">
-            <Calendar
+            <LazyCalendar
+              autoFocus
               mode="range"
               selected={range}
               onSelect={(next) => setRange(next)}
@@ -907,20 +945,24 @@ function ModifiedDot() {
 }
 
 const OPERATOR_SEGMENT_CLASS =
-  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
+  "h-6 flex-1 justify-center rounded-md px-3 py-0 text-caption text-muted-foreground focus:bg-background/60 data-checked:bg-background data-checked:font-medium data-checked:text-foreground data-checked:shadow-surface [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden";
 
 /** "Is" / "is not" for one dimension, heading its submenu. Radio items keep
  *  it in the menu's keyboard order; the selection below is left as it is. */
-function FilterOperatorSwitch({ dimension }: { dimension: NegatableFilterDimension }) {
+export function FilterOperatorToggle({
+  negated,
+  onNegatedChange,
+}: {
+  negated: boolean;
+  onNegatedChange: (negated: boolean) => void;
+}) {
   const { t } = useT("issues");
-  const negated = useViewStore((s) => s.negatedFilters.includes(dimension));
-  const setFilterNegated = useViewStore((s) => s.setFilterNegated);
   return (
     <>
       <DropdownMenuRadioGroup
         aria-label={t(($) => $.filters.operator_label)}
         value={negated ? "is_not" : "is"}
-        onValueChange={(value) => setFilterNegated(dimension, value === "is_not")}
+        onValueChange={(value) => onNegatedChange(value === "is_not")}
         className="m-1 flex gap-0.5 rounded-lg bg-muted p-0.5"
       >
         <DropdownMenuRadioItem value="is" closeOnClick={false} className={OPERATOR_SEGMENT_CLASS}>
@@ -935,11 +977,23 @@ function FilterOperatorSwitch({ dimension }: { dimension: NegatableFilterDimensi
   );
 }
 
+function FilterOperatorSwitch({ dimension }: { dimension: NegatableFilterDimension }) {
+  const negated = useViewStore((s) => s.negatedFilters.includes(dimension));
+  const setFilterNegated = useViewStore((s) => s.setFilterNegated);
+  return (
+    <FilterOperatorToggle
+      negated={negated}
+      onNegatedChange={(next) => setFilterNegated(dimension, next)}
+    />
+  );
+}
+
 const RELATION_ICONS: Record<IssueRelationFilter, typeof User> = {
   assigned: CircleUser,
   created: UserPen,
   my_agents: Bot,
   subscribed: BellRing,
+  blocked: Flag,
 };
 
 /** Read-only sentence form of the active filters, shown on hover so a closed
@@ -1000,6 +1054,7 @@ export function IssueFilterMenu({
   viewBaseline,
   leadingSections,
   align = "end",
+  showAssigneeType = false,
   showRelation = true,
   hiddenFields,
   modifiedKeys,
@@ -1010,6 +1065,9 @@ export function IssueFilterMenu({
   /** Rendered above the filter dimensions, e.g. the surface's scope axis. */
   leadingSections?: React.ReactNode;
   tooltip?: string;
+  /** Offer "assignee type" (members / agents). Shown on workspace and project
+   *  surfaces; hidden on "my" and actor-scoped surfaces. */
+  showAssigneeType?: boolean;
   /** Offer "relation to me". A surface already scoped to me hides it. */
   showRelation?: boolean;
   /** Fields the scope already fixes, left out of search and advanced mode. */
@@ -1025,8 +1083,8 @@ export function IssueFilterMenu({
   onTableFacetChange?: (facet: IssueTableFacetSpec | null) => void;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
-  /** Opens the simple menu from the host, e.g. right after a view is named.
-   *  Pair it with `onOpenChange`. */
+  /** Opens the menu, or the advanced panel in advanced mode, from the host,
+   *  e.g. right after a view is named. Pair it with `onOpenChange`. */
   open?: boolean;
   /** Mirrors the menu's open state. */
   onOpenChange?: (open: boolean) => void;
@@ -1041,6 +1099,7 @@ export function IssueFilterMenu({
   const { t } = useT("issues");
   const triggerRef = useRef<HTMLElement>(null);
   const [frozenAnchor, setFrozenAnchor] = useState<{ getBoundingClientRect: () => DOMRect } | null>(null);
+  const assigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
   const statusFilters = useViewStore((s) => s.statusFilters);
   const priorityFilters = useViewStore((s) => s.priorityFilters);
   const assigneeFilters = useViewStore((s) => s.assigneeFilters);
@@ -1056,15 +1115,25 @@ export function IssueFilterMenu({
   const negatedFilters = useViewStore((s) => s.negatedFilters);
   const propertyFilters = useViewStore((s) => s.propertyFilters);
   const agentRunningFilter = useViewStore((s) => s.agentRunningFilter);
+  const agentIdleFilter = useViewStore((s) => s.agentIdleFilter);
   const unreadFilter = useViewStore((s) => s.unreadFilter);
   const viewStoreApi = useViewStoreApi();
   const act = viewStoreApi.getState();
   const advancedMode = advancedFilter !== null;
   const [panelOpen, setPanelOpen] = useState(false);
   // Leaving advanced mode from inside the panel unmounts it with no close
-  // event; the next entry must start closed until asked.
+  // event; the next entry must start closed until asked, and a host that
+  // holds `open` must hear it closed or the simple menu pops open instead.
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const wasAdvancedRef = useRef(advancedMode);
+  const menuOpen = open !== undefined && wasAdvancedRef.current && !advancedMode ? false : open;
   useEffect(() => {
-    if (!advancedMode) setPanelOpen(false);
+    if (!advancedMode) {
+      setPanelOpen(false);
+      if (wasAdvancedRef.current) onOpenChangeRef.current?.(false);
+    }
+    wasAdvancedRef.current = advancedMode;
   }, [advancedMode]);
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
@@ -1095,6 +1164,7 @@ export function IssueFilterMenu({
   const hasActiveFilters =
     getActiveFilterCount(
       {
+        assigneeTypeFilter: showAssigneeType ? assigneeTypeFilter : "all",
         statusFilters,
         priorityFilters,
         propertyFilters: effectivePropertyFilters,
@@ -1111,13 +1181,19 @@ export function IssueFilterMenu({
         advancedFilter,
         dateFilter: showDateFilter ? dateFilter : null,
         agentRunningFilter,
+        agentIdleFilter,
         unreadFilter,
       },
       viewBaseline,
     ) > 0;
   const fixedTitle = viewBaseline ? t(($) => $.filters.in_view) : undefined;
+  const relationsFixed = (viewBaseline?.relation.size ?? 0) > 0;
   const { chips: allChips } = useFilterChips(showDateFilter ? dateFilter : null, onDateFilterChange, viewBaseline);
-  const chips = showRelation ? allChips : allChips.filter((chip) => chip.key !== "relation");
+  const chips = allChips.filter(
+    (chip) =>
+      (showRelation || chip.key !== "relation") &&
+      (showAssigneeType || chip.key !== "assigneeType"),
+  );
   const chipByKey = new Map(chips.map((chip) => [chip.key, chip]));
   const triggerValue = (key: string) => (
     <FilterTriggerValue chip={chipByKey.get(key)} modified={modifiedKeys?.has(key)} />
@@ -1128,14 +1204,16 @@ export function IssueFilterMenu({
   const [openProp, setOpenProp] = useState(open);
   if (open !== openProp) {
     setOpenProp(open);
-    if (open && activeAtOpen === null) setActiveAtOpen(new Set(chipByKey.keys()));
+    if (open && !advancedMode && activeAtOpen === null) setActiveAtOpen(new Set(chipByKey.keys()));
   }
   const activeKeys = activeAtOpen ?? new Set(chipByKey.keys());
   const dateFilterLabel = showDateFilter && dateFilter
     ? `${t(($) => $.filters[DATE_FIELD_LABEL_KEY[dateFilter.field]])}: ${
-        dateFilter.from === dateFilter.to
-          ? shortDateLabel(dateFilter.from)
-          : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
+        "preset" in dateFilter
+          ? t(($) => $.filters[DATE_PRESET_LABEL_KEY[dateFilter.preset]])
+          : dateFilter.from === dateFilter.to
+            ? shortDateLabel(dateFilter.from)
+            : `${shortDateLabel(dateFilter.from)} - ${shortDateLabel(dateFilter.to)}`
       }`
     : null;
 
@@ -1145,10 +1223,12 @@ export function IssueFilterMenu({
   const inPass = (key: string, pass: "active" | "rest") =>
     activeKeys.has(key) === (pass === "active");
   const sectionLabel = (key: string) =>
-    key === "date"
+    key === "assigneeType"
+      ? `${t(($) => $.save_view.scope_label_workspace)} ${t(($) => $.save_view.variant_all)} ${t(($) => $.save_view.variant_members)} ${t(($) => $.save_view.variant_agents)}`
+      : key === "date"
       ? t(($) => $.filters.section_date)
       : key === "agentRunning"
-        ? `${t(($) => $.filters.section_agent_status)} ${t(($) => $.filters.agent_status_running)}`
+        ? `${t(($) => $.filters.section_agent_status)} ${t(($) => $.filters.agent_status_running)} ${t(($) => $.filters.agent_status_idle)}`
         : key === "unread"
           ? `${t(($) => $.filters.section_read_state)} ${t(($) => $.filters.read_state_unread)}`
         : key.startsWith("property:")
@@ -1159,6 +1239,35 @@ export function IssueFilterMenu({
       pass === "search" ? matchesFilterQuery(sectionLabel(key), query) : inPass(key, pass);
     return (
           <>
+            {/* Assignee type */}
+            {showAssigneeType && show("assigneeType") && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Users className="size-3.5" />
+                <span className="flex-1">{t(($) => $.save_view.scope_label_workspace)}</span>
+                {triggerValue("assigneeType")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-auto min-w-44">
+                <DropdownMenuRadioGroup
+                  value={assigneeTypeFilter}
+                  onValueChange={(next) => act.setAssigneeTypeFilter(next as WorkspaceIssueActorKind)}
+                >
+                  {ASSIGNEE_TYPE_OPTIONS.map((value) => (
+                    <DropdownMenuRadioItem
+                      key={value}
+                      value={value}
+                      closeOnClick={false}
+                      disabled={viewBaseline !== undefined && viewBaseline.assigneeType !== "all"}
+                      title={viewBaseline !== undefined && viewBaseline.assigneeType !== "all" ? fixedTitle : undefined}
+                    >
+                      {t(($) => $.save_view[value === "all" ? "variant_all" : value === "members" ? "variant_members" : "variant_agents"])}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            )}
+
             {/* Status */}
             {show("status") && (
             <DropdownMenuSub
@@ -1224,14 +1333,25 @@ export function IssueFilterMenu({
               <DropdownMenuSubContent className="w-auto min-w-44">
                 <DropdownMenuCheckboxItem
                   checked={agentRunningFilter}
-                  disabled={viewBaseline?.agentRunning === true}
-                  title={viewBaseline?.agentRunning === true ? fixedTitle : undefined}
+                  disabled={viewBaseline?.agentRunning === true || viewBaseline?.agentIdle === true}
+                  title={viewBaseline?.agentRunning || viewBaseline?.agentIdle ? fixedTitle : undefined}
                   onCheckedChange={() => act.toggleAgentRunningFilter()}
                   className={FILTER_ITEM_CLASS}
                 >
                   <HoverCheck checked={agentRunningFilter} />
                   <Activity className="size-3.5 text-muted-foreground" />
                   {t(($) => $.filters.agent_status_running)}
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem
+                  checked={agentIdleFilter}
+                  disabled={viewBaseline?.agentRunning === true || viewBaseline?.agentIdle === true}
+                  title={viewBaseline?.agentRunning || viewBaseline?.agentIdle ? fixedTitle : undefined}
+                  onCheckedChange={() => act.toggleAgentIdleFilter()}
+                  className={FILTER_ITEM_CLASS}
+                >
+                  <HoverCheck checked={agentIdleFilter} />
+                  <BotOff className="size-3.5 text-muted-foreground" />
+                  {t(($) => $.filters.agent_status_idle)}
                 </DropdownMenuCheckboxItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
@@ -1315,6 +1435,7 @@ export function IssueFilterMenu({
                       {dateFilterLabel}
                     </span>
                   )}
+                  {modifiedKeys?.has("date") && <ModifiedDot />}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-56">
                   <DateSubContent
@@ -1391,10 +1512,12 @@ export function IssueFilterMenu({
                 {triggerValue("relation")}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="w-auto min-w-52">
-                <FilterOperatorSwitch dimension="relation" />
+                {/* A view defined by relations owns the whole dimension:
+                    another value would widen it, not narrow it. */}
+                {!relationsFixed && <FilterOperatorSwitch dimension="relation" />}
                 {ISSUE_RELATION_FILTERS.map((relation) => {
                   const checked = relationFilters.includes(relation);
-                  const fixed = viewBaseline?.relation.has(relation) === true;
+                  const fixed = relationsFixed;
                   const Icon = RELATION_ICONS[relation];
                   return (
                     <DropdownMenuCheckboxItem
@@ -1585,9 +1708,11 @@ export function IssueFilterMenu({
     if (!viewBaseline) return false;
     if (value === "none" && field === "assignee") return viewBaseline.includeNoAssignee;
     if (value === "none" && field === "project") return viewBaseline.includeNoProject;
+    if (field === "relation" && relationsFixed) return true;
     return viewBaseline[field].has(value);
   };
   const sectionKeys = [
+    ...(showAssigneeType ? ["assigneeType"] : []),
     ...searchFields.filter((field) => field !== "relation" || showRelation),
     "agentRunning",
     "unread",
@@ -1711,10 +1836,10 @@ export function IssueFilterMenu({
   if (advancedMode) {
     return (
       <Popover
-        open={panelOpen}
-        onOpenChange={(open) => {
-          setPanelOpen(open);
-          onOpenChange?.(open);
+        open={panelOpen || open === true}
+        onOpenChange={(next) => {
+          setPanelOpen(next);
+          onOpenChange?.(next);
         }}
       >
         {withTooltip ? (
@@ -1738,7 +1863,7 @@ export function IssueFilterMenu({
 
   return (
     <DropdownMenu
-      open={open}
+      open={menuOpen}
       onOpenChange={(next) => {
         if (freezeAnchor) {
           if (next && triggerRef.current) {
@@ -1805,14 +1930,24 @@ export function IssueDisplayControls({
   onTableFacetChange,
   viewBaseline,
   hideFilter = false,
+  hideCardProperties = false,
   iconOnly = false,
+  iconClassName,
+  displayTrigger,
+  onLayoutSelect,
 }: {
+  displayTrigger?: React.ReactElement;
+  onLayoutSelect?: (mode: ViewMode) => void;
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
   /** The host renders its own filter trigger (the view header's chip row). */
   hideFilter?: boolean;
+  /** Hide card-property toggles on compact surfaces whose rows fix their slots. */
+  hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
+  /** Styles the icon-only trigger's glyph without changing the button's hit area. */
+  iconClassName?: string;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
   /** Open saved view: menu marks the view's values checked-and-disabled;
@@ -1849,11 +1984,13 @@ export function IssueDisplayControls({
   const advancedFilter = useViewStore((s) => s.advancedFilter);
   const negatedFilters = useViewStore((s) => s.negatedFilters);
   const agentRunningFilter = useViewStore((s) => s.agentRunningFilter);
+  const agentIdleFilter = useViewStore((s) => s.agentIdleFilter);
   const unreadFilter = useViewStore((s) => s.unreadFilter);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const grouping = useViewStore((s) => s.grouping);
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const swimlaneGrouping = useViewStore((s) => s.swimlaneGrouping);
   const cardProperties = useViewStore((s) => s.cardProperties);
   const tableGrouping = useViewStore((s) => s.tableGrouping ?? "none");
@@ -1931,22 +2068,13 @@ export function IssueDisplayControls({
       advancedFilter,
       dateFilter: showDateFilter ? dateFilter : null,
       agentRunningFilter,
+      agentIdleFilter,
       unreadFilter,
     },
     viewBaseline,
   );
   const hasActiveFilters = activeFilterCount > 0;
 
-  const SORT_LABEL_KEY: Record<typeof SORT_OPTIONS[number]["value"], "sort_manual" | "sort_status" | "sort_priority" | "sort_start_date" | "sort_due_date" | "sort_created" | "sort_updated" | "sort_title"> = {
-    position: "sort_manual",
-    status: "sort_status",
-    priority: "sort_priority",
-    start_date: "sort_start_date",
-    due_date: "sort_due_date",
-    created_at: "sort_created",
-    updated_at: "sort_updated",
-    title: "sort_title",
-  };
   const GROUPING_LABEL_KEY: Record<typeof GROUPING_OPTIONS[number]["value"], "group_status" | "group_assignee" | "group_project"> = {
     status: "group_status",
     assignee: "group_assignee",
@@ -1957,7 +2085,7 @@ export function IssueDisplayControls({
     project: "group_project",
     assignee: "group_assignee",
   };
-  const CARD_PROPERTY_LABEL_KEY: Record<typeof CARD_PROPERTY_OPTIONS[number]["key"], "card_priority" | "card_description" | "card_assignee" | "card_start_date" | "card_due_date" | "card_project" | "card_labels" | "card_child_progress"> = {
+  const CARD_PROPERTY_LABEL_KEY: Record<typeof CARD_PROPERTY_OPTIONS[number]["key"], "card_priority" | "card_description" | "card_assignee" | "card_start_date" | "card_due_date" | "card_project" | "card_labels" | "card_child_progress" | "card_pull_requests"> = {
     priority: "card_priority",
     description: "card_description",
     assignee: "card_assignee",
@@ -1966,9 +2094,12 @@ export function IssueDisplayControls({
     project: "card_project",
     labels: "card_labels",
     childProgress: "card_child_progress",
+    pullRequests: "card_pull_requests",
   };
-  const availableCardPropertyOptions = cardPropertyOptionsForView(viewMode);
-  const availableSortOptions = sortOptionsForView(viewMode, grouping);
+  const availableCardPropertyOptions = hideCardProperties
+    ? []
+    : cardPropertyOptionsForView(viewMode);
+  const availableSortOptions = sortOptionsForView(viewMode, grouping, listGrouping);
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const groupingPropertyId = propertyIdFromViewKey(grouping);
   const tableGroupingPropertyId = propertyIdFromViewKey(tableGrouping);
@@ -1984,6 +2115,10 @@ export function IssueDisplayControls({
   const groupingLabel = groupingPropertyId
     ? propertyById.get(groupingPropertyId)?.name ?? t(($) => $.display.group_status)
     : t(($) => $.display[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]]);
+  const listGroupingLabel =
+    listGrouping === "none"
+      ? t(($) => $.table.group_none)
+      : t(($) => $.display.group_status);
   const swimlaneGroupingLabel = t(($) => $.display[SWIMLANE_GROUPING_LABEL_KEY[swimlaneGrouping]]);
   const effectiveTableGrouping =
     tableGroupingPropertyId && !propertyById.has(tableGroupingPropertyId)
@@ -1999,6 +2134,9 @@ export function IssueDisplayControls({
         : effectiveTableGrouping === "project"
           ? t(($) => $.table.columns.project)
           : t(($) => $.table.group_none);
+  const viewToggleIndicatorId = useId();
+  const prefersReducedMotion = useReducedMotion();
+  const viewToggleTransition = prefersReducedMotion ? { duration: 0 } : UI_INDICATOR_SPRING;
   // A Gantt layout persisted on a surface without Gantt renders as List.
   const layout: ViewMode = viewMode === "gantt" && !allowGantt ? "list" : viewMode;
   const layouts = LAYOUTS.filter(({ mode }) => mode !== "gantt" || allowGantt);
@@ -2050,14 +2188,14 @@ export function IssueDisplayControls({
               render={
                 <TooltipTrigger
                   render={
-                    iconOnly ? (
+                    displayTrigger ?? (iconOnly ? (
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="text-muted-foreground"
                         aria-label={t(($) => $.display.button)}
                       >
-                        <LayoutIcon />
+                        <LayoutIcon className={iconClassName} />
                       </Button>
                     ) : (
                       <Button
@@ -2070,7 +2208,7 @@ export function IssueDisplayControls({
                         <span className={controlLabelClass}>{t(($) => $.display.button)}</span>
                         <ChevronDown className={cn("size-3 text-muted-foreground", controlLabelClass)} />
                       </Button>
-                    )
+                    ))
                   }
                 />
               }
@@ -2088,18 +2226,33 @@ export function IssueDisplayControls({
                   layouts.length === 5 ? "grid-cols-5" : "grid-cols-4",
                 )}
               >
-                {layouts.map(({ mode, Icon }) => (
-                  <Toggle
-                    key={mode}
-                    pressed={layout === mode}
-                    onPressedChange={() => act.setViewMode(mode)}
-                    title={t(($) => $.view[mode])}
-                    className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-background"
-                  >
-                    <Icon className="size-4" />
-                    <span className="max-w-full truncate">{t(($) => $.view[mode])}</span>
-                  </Toggle>
-                ))}
+                {layouts.map(({ mode, Icon }) => {
+                  const active = layout === mode;
+                  return (
+                    <Toggle
+                      key={mode}
+                      pressed={active}
+                      onPressedChange={() => {
+                        act.setViewMode(mode);
+                        onLayoutSelect?.(mode);
+                      }}
+                      title={t(($) => $.view[mode])}
+                      className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={viewToggleIndicatorId}
+                          transition={viewToggleTransition}
+                          aria-hidden="true"
+                          data-slot="view-toggle-indicator"
+                          className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
+                        />
+                      )}
+                      <Icon className="relative z-10 size-4" />
+                      <span className="relative z-10 max-w-full truncate">{t(($) => $.view[mode])}</span>
+                    </Toggle>
+                  );
+                })}
               </div>
             )}
             <div className="space-y-3">
@@ -2140,6 +2293,33 @@ export function IssueDisplayControls({
                         </SelectItem>
                       ))}
                     </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {viewMode === "list" && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.grouping_section)}
+                  </span>
+                  <Select
+                    items={[
+                      { value: "status", label: t(($) => $.display.group_status) },
+                      { value: "none", label: t(($) => $.table.group_none) },
+                    ]}
+                    value={listGrouping}
+                    onValueChange={(v) => {
+                      if (v) act.setListGrouping(v as ListGrouping);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-36" aria-label={t(($) => $.display.grouping_section)}>
+                      <SelectValue>{listGroupingLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectGroup>
+                        <SelectItem value="status">{t(($) => $.display.group_status)}</SelectItem>
+                        <SelectItem value="none">{t(($) => $.table.group_none)}</SelectItem>
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -2281,7 +2461,9 @@ export function IssueDisplayControls({
               {showColumnToggles && (
                 <div>
                   <span className="text-caption font-medium text-muted-foreground">
-                    {t(($) => $.display.columns_section)}
+                    {viewMode === "list" && listGrouping === "none"
+                      ? t(($) => $.display.group_status)
+                      : t(($) => $.display.columns_section)}
                   </span>
                   {/* Same chip grammar as Card properties: pressed = column shown.
                       A status filter picks the columns itself and overrides
@@ -2309,7 +2491,9 @@ export function IssueDisplayControls({
                   </div>
                   {statusFilters.length > 0 && (
                     <p className="mt-1.5 text-caption text-faint-foreground">
-                      {t(($) => $.display.columns_locked_by_filter)}
+                      {viewMode === "list" && listGrouping === "none"
+                        ? t(($) => $.display.statuses_locked_by_filter)
+                        : t(($) => $.display.columns_locked_by_filter)}
                     </p>
                   )}
                 </div>

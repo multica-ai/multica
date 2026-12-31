@@ -155,6 +155,45 @@ func TestRealtimeMetricsHandler_NoToken_LoopbackOnly(t *testing.T) {
 		}
 	})
 
+	for _, tc := range proxyHeaders {
+		tc := tc
+		t.Run("proxied "+tc.name+" with blank leading header via loopback returns 404", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/health/realtime", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			req.Header.Add(tc.header, "   ")
+			req.Header.Add(tc.header, tc.value)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected 404 for proxied loopback request with blank leading %s header, got %d", tc.header, rec.Code)
+			}
+		})
+	}
+
+	t.Run("proxied loopback ipv6 with blank leading header returns 404", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/health/realtime", nil)
+		req.RemoteAddr = "[::1]:9999"
+		req.Header.Add("X-Forwarded-For", "")
+		req.Header.Add("X-Forwarded-For", "203.0.113.10")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for proxied ::1 request with blank leading X-Forwarded-For header, got %d", rec.Code)
+		}
+	})
+
+	t.Run("multiple blank forwarding headers still allow loopback", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/health/realtime", nil)
+		req.RemoteAddr = "127.0.0.1:9999"
+		req.Header.Add("X-Forwarded-For", "")
+		req.Header.Add("X-Forwarded-For", "   ")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 when all forwarding headers are blank, got %d", rec.Code)
+		}
+	})
+
 	t.Run("empty forwarding header still allows loopback", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health/realtime", nil)
 		req.RemoteAddr = "127.0.0.1:9999"

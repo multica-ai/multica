@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -33,7 +34,7 @@ func TestSubtreeUnsubscribe_LosesToConcurrentRevoke(t *testing.T) {
 	ctx := context.Background()
 
 	email := "subtree-revoke-race@multica.test"
-	testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	var userID string
 	if err := testPool.QueryRow(ctx,
 		`INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`,
@@ -42,7 +43,7 @@ func TestSubtreeUnsubscribe_LosesToConcurrentRevoke(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(context.Background(), testutil.DeleteUserByEmail, email)
 	})
 
 	if _, err := testPool.Exec(ctx,

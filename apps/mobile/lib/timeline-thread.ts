@@ -14,11 +14,10 @@
  *
  *   - **Orphan rescue (web #1857):** a reply whose parent is NOT in the
  *     loaded timeline gets promoted to top-level instead of disappearing.
- *     Without this the entire reply subtree would silently vanish and break
- *     the "Counts must agree" parity rule from apps/mobile/CLAUDE.md.
+ *     Without this the entire reply subtree would silently vanish and break web/mobile count parity.
  *   - **Reply-to-reply still belongs to the same bundle.** A nested chain
  *     (A → B → C) gets flattened into A's row with `replies: [B, C]`. Mobile
- *     is a flat list (CLAUDE.md), so we don't preserve depth — just keep
+ *     is a flat list, so we don't preserve depth — just keep
  *     them all inside the same bubble in chronological order.
  *
  * Total comment+activity count emitted is identical to the input (just
@@ -61,10 +60,6 @@ export function buildTimelineRows(
   }
 
   function collectDescendants(parentId: string): TimelineEntry[] {
-    // BFS — children are inserted in chronological order during the scan
-    // above, so the bundle preserves "first reply first" without extra
-    // sorting. Reply-to-reply gets appended after all top-level replies of
-    // the same parent.
     const out: TimelineEntry[] = [];
     const queue: string[] = [parentId];
     while (queue.length > 0) {
@@ -76,6 +71,14 @@ export function buildTimelineRows(
         queue.push(child.id);
       }
     }
+    // Sort chronologically by (created_at, id) so nested reply-to-reply
+    // chains preserve exact conversation order matching Web (e.g. a later
+    // final summary replying to the root stays AFTER an earlier nested member
+    // report replying to the dispatch).
+    out.sort((a, b) => {
+      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
     return out;
   }
 

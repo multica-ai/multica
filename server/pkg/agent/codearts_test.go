@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -125,6 +126,49 @@ func TestCodeArtsStreamErrorsUseCodeArtsLabel(t *testing.T) {
 	}
 }
 
+func TestCodeArtsProcessEventsReportsSessionIDMidRun(t *testing.T) {
+	t.Parallel()
+	backend := &codeartsBackend{cfg: Config{Logger: slog.Default()}}
+
+	t.Run("step_start reports session ID while stream is open", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		ch := make(chan Message, 8)
+		done := make(chan codeArtsEventResult, 1)
+		go func() { done <- backend.processEvents(pr, ch) }()
+
+		if _, err := io.WriteString(pw, `{"type":"step_start","timestamp":1,"sessionID":"ses_live","part":{"type":"step-start"}}`+"\n"); err != nil {
+			t.Fatalf("write step_start: %v", err)
+		}
+		select {
+		case msg := <-ch:
+			if msg.Type != MessageStatus || msg.Status != "running" || msg.SessionID != "ses_live" {
+				t.Fatalf("status message = %+v, want MessageStatus(running, ses_live)", msg)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for mid-run MessageStatus")
+		}
+		_ = pw.Close()
+		if res := <-done; res.sessionID != "ses_live" {
+			t.Fatalf("result sessionID = %q, want ses_live", res.sessionID)
+		}
+	})
+
+	t.Run("error event does not emit status with session ID", func(t *testing.T) {
+		ch := make(chan Message, 8)
+		res := backend.processEvents(strings.NewReader(`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"AuthError","data":{"message":"invalid key"}}}`+"\n"), ch)
+		close(ch)
+		if res.status != "failed" {
+			t.Fatalf("status = %q, want failed", res.status)
+		}
+		for msg := range ch {
+			if msg.Type == MessageStatus && msg.SessionID != "" {
+				t.Fatalf("error event unexpectedly emitted MessageStatus with SessionID %q", msg.SessionID)
+			}
+		}
+	})
+}
+
 func TestCodeArtsEnvironmentMatchesLauncherAndAllowsOverrides(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -191,6 +235,29 @@ func TestDiscoverCodeArtsModels(t *testing.T) {
 	}
 	if got, want := strings.Split(string(argvRaw), "\n"), []string{"wrapper", "models", "--verbose"}; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("model discovery argv = %#v, want %#v", got, want)
+	}
+}
+
+func TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(codeartsModelHelperEnv, "1")
+	t.Setenv(codeartsModelHelperHangVerbose, "1")
+	argvPath := filepath.Join(t.TempDir(), "model-argv.txt")
+	t.Setenv(codeartsModelHelperArgvFile, argvPath)
+
+	models, err := discoverCodeArtsModelsWithin(t.Context(), Command{Path: self}, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ID != "huaweicloud-maas/deepseek-v3.2" {
+		t.Fatalf("plain listing after verbose timeout: got %+v", models)
+	}
+	argv, err := os.ReadFile(argvPath)
+	if err != nil || string(argv) != "models" {
+		t.Fatalf("last probe = %q, err = %v, want plain models", argv, err)
 	}
 }
 

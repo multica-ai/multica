@@ -121,9 +121,9 @@ func RuntimeBlockedNeedsNotice(code dispatch.ReasonCode) bool {
 // This is the single source of truth shared by:
 //   - service.shouldSkipDispatch (autopilot admission gate)
 //   - service.dispatchRunOnly    (squad-leader runtime check, MUL-2429)
-//   - handler.isSquadLeaderReady (issue-assign / comment-trigger path)
-//   - the direct-agent trigger paths, which consult it for the BLOCKED verdict
-//     only: an offline machine still queues, because that wait ends by itself.
+//   - the direct-agent and squad trigger paths, which consult it for the
+//     BLOCKED verdict only: an offline machine still queues, because that wait
+//     ends by itself.
 //
 // Keeping these aligned matters because the paths can otherwise drift — e.g.
 // one starts allowing "starting" runtimes while another doesn't, and the bug
@@ -307,6 +307,7 @@ func runtimeProfileMissingNotice(name string) string {
 		"%s could not start: the DeepSeek Harness CLI is installed on that machine, but its `multica` runtime profile is missing or needs migration, so this trigger was not queued.\n\n"+
 			"Build a compatible `@multica-ai/dsh-runtime` bundle from [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime#local-development), following its README's DSH version requirements. For a missing profile, install the built directory or tarball with `dsh plugin --profile multica add`, or set `MULTICA_DSH_PROFILE_BUNDLE` for the daemon to install it.\n\n"+
 			"For an existing bridge configuration, back up the profile and install the compatible bundle manually. In `dsh.profile.bundles`, replace `dsh-profile-multica` with `@multica-ai/dsh-runtime`; if both are listed, remove `dsh-profile-multica`. If the first-party runtime is only in `dependencies`, add it to `dsh.profile.bundles`. `MULTICA_DSH_PROFILE_BUNDLE` will not migrate an existing bridge configuration.\n\n"+
+			"If the profile probe names incompatible DSH core packages after an application upgrade, back up the profile manifest and review its profile-local core dependency overrides. Use core packages compatible with the installed application while retaining required independent plugins. Check the daemon's profile diagnostic for the package versions and manifest location, then rerun `dsh --profile multica --probe`.\n\n"+
 			"The runtime registers on its own within a couple of minutes after that; trigger the agent again then.",
 		name,
 	)

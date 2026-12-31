@@ -1,10 +1,33 @@
 import globals from "globals";
 import reactConfig from "@multica/eslint-config/react";
-import { ICON_LIBRARY_IMPORT_PATTERNS } from "@multica/eslint-config/base";
+import { ICON_LIBRARY_IMPORT_PATTERNS, REDUCED_MOTION_IMPORT } from "@multica/eslint-config/base";
+import { NO_ROUND_CONTROLS } from "@multica/eslint-config/control-shape";
+import { NO_RAW_CHECKBOX } from "@multica/eslint-config/raw-checkbox";
+import { NO_SYSTEM_ONLY_REDUCED_MOTION } from "@multica/eslint-config/reduced-motion";
+import {
+  NO_IMPLICIT_LOCALE,
+  NO_UNTRANSLATED_ATTRIBUTES,
+  NO_UNTRANSLATED_JSX_TEXT,
+  NO_UNTRANSLATED_TOAST,
+} from "../../packages/views/eslint-i18n-guard.mjs";
 
 export default [
   ...reactConfig,
   { ignores: ["out/", "dist/"] },
+  // electron-vite bundles the renderer into out/renderer, so its libraries
+  // are devDependencies: electron-builder copies only `dependencies` into
+  // app.asar, and those are what the main process requires at runtime.
+  // Renderer imports from devDependencies are expected; undeclared imports
+  // are still errors.
+  {
+    files: ["src/renderer/**/*.{ts,tsx}"],
+    rules: {
+      "import-x/no-extraneous-dependencies": [
+        "error",
+        { devDependencies: true, peerDependencies: true },
+      ],
+    },
+  },
   {
     files: ["scripts/**/*.{mjs,js,cjs}"],
     languageOptions: {
@@ -63,6 +86,7 @@ export default [
               message:
                 "Direct navigation from application code breaks the Coordinator protocol (MUL-4741). Use the navigation adapter from src/platform instead.",
             },
+            REDUCED_MOTION_IMPORT,
           ],
           patterns: ICON_LIBRARY_IMPORT_PATTERNS,
         },
@@ -75,6 +99,30 @@ export default [
           message:
             "Direct router.navigate from application code breaks the Coordinator protocol (MUL-4741). Route it through the navigation adapter in src/platform.",
         },
+        NO_UNTRANSLATED_ATTRIBUTES,
+        NO_UNTRANSLATED_JSX_TEXT,
+        NO_UNTRANSLATED_TOAST,
+        NO_IMPLICIT_LOCALE,
+        NO_ROUND_CONTROLS,
+        NO_RAW_CHECKBOX,
+        NO_SYSTEM_ONLY_REDUCED_MOTION,
+      ],
+    },
+  },
+  {
+    files: ["src/renderer/src/components/desktop-dev-toolbar.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.object.name='router'][callee.property.name='navigate']",
+          message:
+            "Direct router.navigate from application code breaks the Coordinator protocol (MUL-4741). Route it through the navigation adapter in src/platform.",
+        },
+        NO_ROUND_CONTROLS,
+        NO_RAW_CHECKBOX,
+        NO_SYSTEM_ONLY_REDUCED_MOTION,
       ],
     },
   },

@@ -1,6 +1,7 @@
 #!/usr/bin/env pwsh
 # Port-contract tests for scripts/install.ps1 — the PowerShell counterpart of the
 # `--with-server` cases in scripts/install.test.sh.
+# Section 7 covers the CLI install itself.
 #
 # The installer used to derive the backend/frontend host port from .env with its
 # own copy of the alias chain. Docker Compose gives the calling process
@@ -195,18 +196,59 @@ function Get-StubFrontendPort {
 }
 
 # Stand in for the external commands the installer shells out to.
+$script:StubStackUp = $false
 function docker {
     $global:LASTEXITCODE = 0
     $args_ = @($args)
     if ($args_.Count -ge 1 -and $args_[0] -eq "info") { return }
     if ($args_.Count -ge 1 -and $args_[0] -eq "compose") {
+        if ($env:MULTICA_TEST_NO_COMPOSE) {
+            $global:LASTEXITCODE = 1
+            return
+        }
+        if ($args_ -contains "up") {
+            $script:StubStackUp = $true
+            return
+        }
+        if ($args_ -contains "config" -and $args_ -contains "--quiet") {
+            # The installer's validation step. An old Compose rejects the
+            # file's top-level `name:` here (#1401).
+            if ($env:MULTICA_TEST_COMPOSE_REJECTS_NAME) {
+                $global:LASTEXITCODE = 1
+                return "(root) Additional property name is not allowed"
+            }
+            return
+        }
+        if ($args_ -contains "config") {
+            # Opt-in, so the port matrix never probes real host ports.
+            if (-not $env:MULTICA_TEST_COMPOSE_CONFIG) {
+                $global:LASTEXITCODE = 1
+                return
+            }
+            $config = @{
+                services = @{
+                    backend  = @{ ports = @(@{ mode = "ingress"; host_ip = "127.0.0.1"; target = 8080; published = "$(Get-StubBackendPort)"; protocol = "tcp" }) }
+                    frontend = @{ ports = @(@{ mode = "ingress"; host_ip = "127.0.0.1"; target = 3000; published = "$(Get-StubFrontendPort)"; protocol = "tcp" }) }
+                }
+            }
+            return (($config | ConvertTo-Json -Depth 6) -split "`n")
+        }
         if ($args_ -contains "port") {
+            # Nothing is published until `up`, unless the case models this
+            # installation's own stack already running (an upgrade re-run).
+            if (-not $script:StubStackUp -and -not $env:MULTICA_TEST_STACK_RUNNING) {
+                $global:LASTEXITCODE = 1
+                return
+            }
             if ($args_ -contains "backend") { return "127.0.0.1:$(Get-StubBackendPort)" }
             if ($args_ -contains "frontend") { return "127.0.0.1:$(Get-StubFrontendPort)" }
             $global:LASTEXITCODE = 1
             return
         }
-        if ($args_ -contains "version") { return "2.30.0" }
+        if ($args_ -contains "version") {
+            if ($env:MULTICA_TEST_COMPOSE_REJECTS_NAME) { return "Docker Compose version v2.2.3" }
+            return "2.30.0"
+        }
     }
     return
 }
@@ -221,8 +263,14 @@ function Invoke-WebRequest {
         [int]$TimeoutSec
     )
     Add-Content -Path $ProbeLog -Value $Uri
+    if ($env:MULTICA_TEST_HEALTH_UNAVAILABLE -and $Uri -like "*/health") {
+        throw "connection refused"
+    }
     return [pscustomobject]@{ StatusCode = 200 }
 }
+
+# The health-check retry loop must not actually wait in tests.
+function Start-Sleep { }
 
 # The CLI install itself is out of scope for the port contract.
 function Install-Cli { }
@@ -231,7 +279,11 @@ function Test-Docker { }
 Start-LocalInstall
 '@ | Set-Content -Path $runnerScript -Encoding UTF8
 
-foreach ($case in $cases) {
+# Runs install.ps1 for one case in a child process and returns its exit code,
+# rendered output and probe log. Ambient environment comes from $case.Env only.
+function Invoke-InstallerCase {
+    param([hashtable]$Case)
+
     $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-ps1-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path (Join-Path $workDir ".git") -Force | Out-Null
 
@@ -244,9 +296,9 @@ foreach ($case in $cases) {
         "JWT_SECRET=change-me-in-production"
         "POSTGRES_PASSWORD=multica"
     )
-    if ($case.Mutation) {
-        foreach ($key in $case.Mutation.Keys) {
-            $value = $case.Mutation[$key]
+    if ($Case.Mutation) {
+        foreach ($key in $Case.Mutation.Keys) {
+            $value = $Case.Mutation[$key]
             $envLines = $envLines | ForEach-Object {
                 if ($_ -match "^#?\s*$key=") { "$key=$value" } else { $_ }
             }
@@ -262,12 +314,12 @@ foreach ($case in $cases) {
     # Control the ambient environment explicitly so a CI runner's own PORT
     # cannot leak into the matrix. Absent must mean absent: an empty string is a
     # different input, and the chain treats it as "set but no value".
-    $portVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT")
+    $caseVars = @("PORT", "BACKEND_PORT", "API_PORT", "SERVER_PORT", "FRONTEND_PORT", "MULTICA_TEST_COMPOSE_CONFIG", "MULTICA_TEST_STACK_RUNNING", "MULTICA_TEST_COMPOSE_REJECTS_NAME", "MULTICA_TEST_NO_COMPOSE", "MULTICA_TEST_HEALTH_UNAVAILABLE")
     $previous = @{}
-    foreach ($key in $portVars) {
+    foreach ($key in $caseVars) {
         $previous[$key] = [System.Environment]::GetEnvironmentVariable($key)
-        if ($case.Env.ContainsKey($key)) {
-            Set-Item -Path "Env:$key" -Value $case.Env[$key]
+        if ($Case.Env.ContainsKey($key)) {
+            Set-Item -Path "Env:$key" -Value $Case.Env[$key]
         } else {
             Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
         }
@@ -277,7 +329,7 @@ foreach ($case in $cases) {
         $output = & $PowerShellPath -NoProfile -File $runnerScript -InstallerPath $InstallerPath -WorkDir $workDir -ProbeLog $probeLog 2>&1
         $exitCode = $LASTEXITCODE
     } finally {
-        foreach ($key in $portVars) {
+        foreach ($key in $caseVars) {
             if ($null -eq $previous[$key]) {
                 Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
             } else {
@@ -286,27 +338,380 @@ foreach ($case in $cases) {
         }
     }
 
-    $rendered = ($output | Out-String)
-    if ($exitCode -ne 0) {
+    $probes = @(Get-Content $probeLog)
+    Remove-Item $workDir -Recurse -Force -ErrorAction SilentlyContinue
+    return @{ ExitCode = $exitCode; Output = ($output | Out-String); Probes = $probes }
+}
+
+function Assert-PublishedPorts {
+    param([hashtable]$Case, [hashtable]$Result)
+
+    $rendered = $Result.Output
+    if ($Result.ExitCode -ne 0) {
         Write-Host $rendered
-        Fail-Test "[$($case.Label)] install.ps1 exited $exitCode"
+        Fail-Test "[$($Case.Label)] install.ps1 exited $($Result.ExitCode)"
     }
 
-    $probed = (Get-Content $probeLog | Select-Object -First 1)
+    $probed = ($Result.Probes | Select-Object -First 1)
     $probedPort = if ($probed -match "localhost:(\d+)/health") { $Matches[1] } else { $null }
     $printedBackend = if ($rendered -match "Backend:\s+http://localhost:(\d+)") { $Matches[1] } else { $null }
     $printedFrontend = if ($rendered -match "Frontend:\s+http://localhost:(\d+)") { $Matches[1] } else { $null }
 
-    if ($probedPort -ne $case.Backend -or $printedBackend -ne $case.Backend -or $printedFrontend -ne $case.Frontend) {
+    if ($probedPort -ne $Case.Backend -or $printedBackend -ne $Case.Backend -or $printedFrontend -ne $Case.Frontend) {
         Write-Host $rendered
-        Write-Host "  compose published:   backend=$($case.Backend) frontend=$($case.Frontend)"
+        Write-Host "  compose published:   backend=$($Case.Backend) frontend=$($Case.Frontend)"
         Write-Host "  health check probed: $probedPort"
         Write-Host "  printed:             backend=$printedBackend frontend=$printedFrontend"
-        Fail-Test "[$($case.Label)] installer ports disagree with the port Compose published"
+        Fail-Test "[$($Case.Label)] installer ports disagree with the port Compose published"
     }
-
-    Remove-Item $workDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+foreach ($case in $cases) {
+    Assert-PublishedPorts -Case $case -Result (Invoke-InstallerCase -Case $case)
+}
+
+# ---------------------------------------------------------------------------
+# 4. A host port that is already taken stops the installer before anything is
+#    pulled or started, with a fix the user can act on (#883). The port comes
+#    from Compose's own resolution, so an ambient override is what gets checked.
+# ---------------------------------------------------------------------------
+$listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+$listener.Start()
+try {
+    $held = "$($listener.LocalEndpoint.Port)"
+
+    $occupiedCases = @(
+        @{ Label = "env-file PORT"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1" }; Mutation = @{ PORT = $held }; Setting = "PORT=<free port>" }
+        @{ Label = "ambient PORT beats .env"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1"; PORT = $held }; Mutation = $null; Setting = "PORT=<free port>" }
+        @{ Label = "env-file BACKEND_PORT"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1" }; Mutation = @{ BACKEND_PORT = $held }; Setting = "PORT=<free port>" }
+        @{ Label = "env-file FRONTEND_PORT"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1" }; Mutation = @{ FRONTEND_PORT = $held }; Setting = "FRONTEND_PORT=<free port>" }
+    )
+    foreach ($case in $occupiedCases) {
+        $result = Invoke-InstallerCase -Case $case
+        if ($result.ExitCode -eq 0) {
+            Write-Host $result.Output
+            Fail-Test "[$($case.Label)] installer must not continue when port $held is already in use"
+        }
+        if ($result.Output -notmatch [regex]::Escape("Port $held is already in use") -or
+            $result.Output -notmatch [regex]::Escape($case.Setting)) {
+            Write-Host $result.Output
+            Fail-Test "[$($case.Label)] expected an actionable occupied-port error naming $held and $($case.Setting)"
+        }
+        if ($result.Probes.Count -gt 0 -or $result.Output -match "Starting Multica services") {
+            Write-Host $result.Output
+            Fail-Test "[$($case.Label)] installer started the stack despite the occupied port"
+        }
+    }
+
+    # Re-running over this installation's own running stack: the port is busy
+    # only because Compose already publishes it for us, which is not a conflict.
+    $ownStack = @{ Label = "own running stack"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1"; MULTICA_TEST_STACK_RUNNING = "1" }; Mutation = @{ PORT = $held }; Backend = $held; Frontend = "3000" }
+    Assert-PublishedPorts -Case $ownStack -Result (Invoke-InstallerCase -Case $ownStack)
+} finally {
+    $listener.Stop()
+}
+
+# A free port goes straight through the preflight.
+$probe = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+$probe.Start()
+$free = "$($probe.LocalEndpoint.Port)"
+$probe.Stop()
+$freeCase = @{ Label = "free port"; Env = @{ MULTICA_TEST_COMPOSE_CONFIG = "1" }; Mutation = @{ PORT = $free }; Backend = $free; Frontend = "3000" }
+Assert-PublishedPorts -Case $freeCase -Result (Invoke-InstallerCase -Case $freeCase)
+
+# ---------------------------------------------------------------------------
+# 5. A Compose release too old for the file's top-level `name:` (or no Compose
+#    v2 plugin at all) stops the installer before anything is pulled or
+#    started, with an error that says what to upgrade (#1401).
+# ---------------------------------------------------------------------------
+$composeCases = @(
+    @{ Label = "old compose"; Env = @{ MULTICA_TEST_COMPOSE_REJECTS_NAME = "1" }; Mutation = $null; Expect = @("Your Docker Compose is too old", "Found: Docker Compose version v2.2.3", "Additional property name is not allowed") }
+    @{ Label = "no compose v2"; Env = @{ MULTICA_TEST_NO_COMPOSE = "1" }; Mutation = $null; Expect = @("Docker Compose v2 is required") }
+)
+foreach ($case in $composeCases) {
+    $result = Invoke-InstallerCase -Case $case
+    if ($result.ExitCode -eq 0) {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] installer must not continue with an unusable Docker Compose"
+    }
+    foreach ($text in $case.Expect) {
+        if ($result.Output -notmatch [regex]::Escape($text)) {
+            Write-Host $result.Output
+            Fail-Test "[$($case.Label)] expected the error to contain: $text"
+        }
+    }
+    if ($result.Probes.Count -gt 0 -or $result.Output -match "Pulling official Multica images") {
+        Write-Host $result.Output
+        Fail-Test "[$($case.Label)] installer pulled or started the stack despite an unusable Docker Compose"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 6. The summary reports backend readiness from the health check: a backend
+#    that never answered must not be announced as running, while slow starts
+#    stay non-fatal and keep the log command and URLs.
+# ---------------------------------------------------------------------------
+$readyCase = @{ Label = "backend ready"; Env = @{}; Mutation = $null; Backend = "8080"; Frontend = "3000" }
+$readyResult = Invoke-InstallerCase -Case $readyCase
+Assert-PublishedPorts -Case $readyCase -Result $readyResult
+foreach ($text in @("[OK] Multica server is running", "[OK] Multica server is running and CLI is ready!")) {
+    if ($readyResult.Output -notmatch [regex]::Escape($text)) {
+        Write-Host $readyResult.Output
+        Fail-Test "[$($readyCase.Label)] expected the output to contain: $text"
+    }
+}
+if ($readyResult.Output -match "did not pass its health check" -or $readyResult.Output -match "readiness was not confirmed") {
+    Write-Host $readyResult.Output
+    Fail-Test "[$($readyCase.Label)] installer reported an unready backend after the health check passed"
+}
+
+$unreadyCase = @{ Label = "health timeout"; Env = @{ MULTICA_TEST_HEALTH_UNAVAILABLE = "1" }; Mutation = $null; Backend = "8080"; Frontend = "3000" }
+$unreadyResult = Invoke-InstallerCase -Case $unreadyCase
+Assert-PublishedPorts -Case $unreadyCase -Result $unreadyResult
+if ($unreadyResult.Output -match "Multica server is running") {
+    Write-Host $unreadyResult.Output
+    Fail-Test "[$($unreadyCase.Label)] installer claimed the backend was running after all health probes failed"
+}
+foreach ($text in @(
+        "Backend readiness was not confirmed",
+        "[!] Multica CLI is ready, but the backend did not pass its health check.",
+        "Check the logs before connecting:",
+        "docker compose -f docker-compose.selfhost.yml logs")) {
+    if ($unreadyResult.Output -notmatch [regex]::Escape($text)) {
+        Write-Host $unreadyResult.Output
+        Fail-Test "[$($unreadyCase.Label)] expected the output to contain: $text"
+    }
+}
+if ($unreadyResult.Probes.Count -ne 45) {
+    Fail-Test "[$($unreadyCase.Label)] expected 45 health probes, got $($unreadyResult.Probes.Count)"
+}
+
+# ---------------------------------------------------------------------------
+# 6b. Get-LatestVersion reads the tag from the releases page redirect
+# ---------------------------------------------------------------------------
+# {0} is the local server's own address. Each response answers one request.
+$tagPage = "{0}/multica-ai/multica/releases/tag"
+$latestVersionCases = @(
+    @{ Label = "redirect to a release"; Responses = @("302 Found|$tagPage/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "relative redirect"; Responses = @("302 Found|/multica-ai/multica/releases/tag/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "renamed repository"; Responses = @("301 Moved Permanently|{0}/new/name/releases/latest", "302 Found|{0}/new/name/releases/tag/v0.15.0"); Expected = "v0.15.0" }
+    @{ Label = "redirect loop"; Responses = @("302 Found|{0}/multica-ai/multica/releases/latest") * 10; Expected = $null }
+    @{ Label = "tag only in a login query"; Responses = @("302 Found|{0}/login?return_to=/multica-ai/multica/releases/tag/v0.15.0", "200 OK"); Expected = $null }
+    @{ Label = "tag on another site"; Responses = @("302 Found|https://other.example/multica-ai/multica/releases/tag/v0.15.0"); Expected = $null }
+    @{ Label = "space inside the tag"; Responses = @("302 Found|$tagPage/v%200.15.0", "200 OK"); Expected = $null }
+    @{ Label = "uppercase tag"; Responses = @("302 Found|$tagPage/V0.15.0", "200 OK"); Expected = $null }
+    @{ Label = "no redirect"; Responses = @("200 OK|$tagPage/v0.15.0"); Expected = $null }
+    @{ Label = "rate limited"; Responses = @("403 Forbidden|$tagPage/v0.15.0"); Expected = $null }
+)
+foreach ($case in $latestVersionCases) {
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $address = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+    $responses = @($case.Responses | ForEach-Object {
+        $status, $location = $_.Replace("{0}", $address) -split "\|", 2
+        if ($location) { "$status`r`nLocation: $location" } else { $status }
+    })
+    $server = [powershell]::Create()
+    try {
+        # Return the request line of every request answered.
+        $null = $server.AddScript({
+            param($Listener, $Responses)
+            foreach ($response in $Responses) {
+                $client = $Listener.AcceptTcpClient()
+                try {
+                    $stream = $client.GetStream()
+                    $reader = New-Object System.IO.StreamReader $stream
+                    $reader.ReadLine()
+                    while ($reader.ReadLine()) { }
+                    $bytes = [System.Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $response`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+                    $stream.Write($bytes, 0, $bytes.Length)
+                } finally {
+                    $client.Close()
+                }
+            }
+        }).AddArgument($listener).AddArgument($responses)
+        $pending = $server.BeginInvoke()
+        $result = & {
+            Invoke-Expression $definitions
+            Get-LatestVersion -ReleasesUrl "$address/multica-ai/multica/releases"
+        }
+        if (-not $pending.AsyncWaitHandle.WaitOne(10000)) {
+            Fail-Test "Get-LatestVersion [$($case.Label)]: expected $($responses.Count) request(s) to the releases page"
+        }
+        $requests = @($server.EndInvoke($pending))
+    } finally {
+        $listener.Stop()
+        $server.Dispose()
+    }
+    if ($requests[0] -ne "GET /multica-ai/multica/releases/latest HTTP/1.1") {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: unexpected request '$($requests[0])'"
+    }
+    if ($result -cne $case.Expected) {
+        Fail-Test "Get-LatestVersion [$($case.Label)]: expected '$($case.Expected)' got '$result'"
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 7. CLI install: multica.exe is only replaced by an archive that matches its
+#    own checksums.txt entry, and a failed swap keeps the installed binary.
+# ---------------------------------------------------------------------------
+$cliRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-ps1-cli-" + [guid]::NewGuid().ToString("N"))
+$fixtureDir = Join-Path $cliRoot "fixtures"
+New-Item -ItemType Directory -Path $fixtureDir -Force | Out-Null
+$cliRunnerScript = Join-Path $cliRoot "cli-case.ps1"
+@'
+param(
+    [string]$InstallerPath,
+    [string]$FixtureDir,
+    [string]$CaseDir,
+    [string]$Checksums,
+    [string]$Installed,
+    [switch]$LatestUnknown,
+    [switch]$SwapFails
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$env:USERPROFILE = $CaseDir
+$env:TMP = $env:TEMP = $env:TMPDIR = Join-Path $CaseDir "temp"
+
+$source = Get-Content -Raw -Path $InstallerPath
+$index = $source.IndexOf("# Entry point")
+$banner = $source.LastIndexOf("# ---", $index)
+if ($banner -ge 0) { $index = $banner }
+Invoke-Expression $source.Substring(0, $index)
+
+function Get-WindowsCliArch { return "amd64" }
+function Get-LatestVersion { if ($LatestUnknown) { return $null }; return "v0.15.0" }
+function Add-ToUserPath { }
+function multica { return "multica $Installed (commit: 0000000)" }
+function Test-CommandExists {
+    param([string]$Name)
+    return Test-Path -LiteralPath (Join-Path $CaseDir ".multica\bin\multica.exe")
+}
+
+# Serve the release assets from the fixture directory and record each request.
+function Invoke-WebRequest {
+    [CmdletBinding()]
+    param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
+    Add-Content -Path (Join-Path $CaseDir "requests.log") -Value $Uri
+    if ($Uri -notlike "*/checksums.txt") {
+        Copy-Item -LiteralPath (Join-Path $FixtureDir "multica.zip") -Destination $OutFile
+        return
+    }
+    $manifest = Join-Path $FixtureDir "$Checksums.txt"
+    if (-not (Test-Path -LiteralPath $manifest)) { throw "404 Not Found" }
+    return [pscustomobject]@{ Content = [System.IO.File]::ReadAllBytes($manifest) }
+}
+
+if ($SwapFails) {
+    function Move-Item {
+        [CmdletBinding()]
+        param([string]$LiteralPath, [string]$Destination)
+        if ($LiteralPath -like "*.new") { throw "simulated move failure" }
+        Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination
+    }
+}
+
+Start-DefaultInstall
+'@ | Set-Content -Path $cliRunnerScript -Encoding UTF8
+
+$newBinary = Join-Path $fixtureDir "multica.exe"
+Set-Content -Path $newBinary -Value "new-binary" -NoNewline
+Compress-Archive -Path $newBinary -DestinationPath (Join-Path $fixtureDir "multica.zip")
+$zipHash = (Get-FileHash -Path (Join-Path $fixtureDir "multica.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
+$otherHash = "0" * 64
+$asset = "multica-cli-0.15.0-windows-amd64.zip"
+$manifests = @{
+    "valid" = "$otherHash  multica-cli-0.15.0-windows-arm64.zip`n$zipHash  $asset`n"
+    "binary-marker" = "$zipHash *$asset`n"
+    "mismatch" = "$otherHash  $asset`n"
+    # The right hash, but never under exactly the downloaded file's name.
+    "no-entry" = (@("$asset.sbom.json", "multica_windows_amd64.zip", $asset.ToUpperInvariant(), "**$asset") | ForEach-Object { "$zipHash  $_" }) -join "`n"
+}
+foreach ($name in $manifests.Keys) {
+    [System.IO.File]::WriteAllText((Join-Path $fixtureDir "$name.txt"), $manifests[$name])
+}
+
+$unchanged = "The CLI was not installed or changed."
+$cliCases = @(
+    @{ Label = "upgrade"; Installed = "0.14.0"; Checksums = "valid"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI upgraded") }
+    @{ Label = "fresh install, binary-mode checksum line"; Checksums = "binary-marker"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI installed to") }
+    @{ Label = "checksums.txt unavailable"; Installed = "0.14.0"; Checksums = "unavailable"; Fails = $true; Binary = "old-binary"; Expect = @("Could not download checksums.txt", $unchanged) }
+    @{ Label = "no entry for the archive"; Installed = "0.14.0"; Checksums = "no-entry"; Fails = $true; Binary = "old-binary"; Expect = @("no entry for $asset", $unchanged) }
+    @{ Label = "checksum mismatch"; Installed = "0.14.0"; Checksums = "mismatch"; Fails = $true; Binary = "old-binary"; Expect = @("Checksum verification failed", $unchanged) }
+    @{ Label = "swap fails"; Installed = "0.14.0"; Checksums = "valid"; SwapFails = $true; Fails = $true; Binary = "old-binary"; Expect = @("simulated move failure", "The previously installed CLI was kept") }
+    @{ Label = "source build of the latest release"; Installed = "v0.15.0-3-gabc1234-dirty"; Checksums = "valid"; NoDownload = $true; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.15.0)") }
+    @{ Label = "latest release unknown"; Installed = "0.14.0"; LatestUnknown = $true; Checksums = "valid"; NoDownload = $true; Binary = "old-binary"; Expect = @("Could not determine the latest Multica CLI release", "keeping the installed v0.14.0"); Reject = "up to date" }
+)
+# Only Windows locks a running .exe, so only there can this be proven.
+if ($env:OS -eq "Windows_NT") {
+    $cliCases += @{ Label = "upgrade while the old CLI is running"; Installed = "0.14.0"; Running = $true; Checksums = "valid"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI upgraded") }
+}
+
+foreach ($case in $cliCases) {
+    $caseDir = Join-Path $cliRoot ([guid]::NewGuid().ToString("N"))
+    $binDir = Join-Path $caseDir ".multica\bin"
+    $target = Join-Path $binDir "multica.exe"
+    New-Item -ItemType Directory -Path (Join-Path $caseDir "temp") -Force | Out-Null
+
+    $runnerArgs = @("-InstallerPath", $InstallerPath, "-FixtureDir", $fixtureDir, "-CaseDir", $caseDir, "-Checksums", $case.Checksums)
+    $running = $null
+    if ($case.ContainsKey("Installed")) {
+        $runnerArgs += @("-Installed", $case.Installed)
+        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        if ($case.ContainsKey("Running")) {
+            # cmd.exe under the CLI's name; it stays up until its stdin closes.
+            Copy-Item -LiteralPath $env:ComSpec -Destination $target
+            $startInfo = New-Object System.Diagnostics.ProcessStartInfo $target, "/d /q /k"
+            $startInfo.UseShellExecute = $false
+            $startInfo.RedirectStandardInput = $true
+            $startInfo.RedirectStandardOutput = $true
+            $running = [System.Diagnostics.Process]::Start($startInfo)
+        } else {
+            Set-Content -Path $target -Value "old-binary" -NoNewline
+        }
+    }
+    if ($case.ContainsKey("LatestUnknown")) { $runnerArgs += "-LatestUnknown" }
+    if ($case.ContainsKey("SwapFails")) { $runnerArgs += "-SwapFails" }
+
+    $expectedFiles = @("multica.exe")
+    try {
+        $output = & $PowerShellPath -NoProfile -File $cliRunnerScript @runnerArgs 2>&1 | Out-String
+        $exitCode = $LASTEXITCODE
+        if ($running) {
+            if ($running.HasExited) { Fail-Test "[$($case.Label)] the old CLI stopped before the install finished" }
+            $expectedFiles += "multica.exe.old"
+        }
+    } finally {
+        if ($running) {
+            if (-not $running.HasExited) { $running.Kill() }
+            $running.WaitForExit()
+        }
+    }
+
+    $problems = @()
+    if (($exitCode -ne 0) -ne $case.ContainsKey("Fails")) { $problems += "unexpected exit code $exitCode" }
+    $binary = Get-Content -Raw -LiteralPath $target
+    if ($binary -ne $case.Binary) { $problems += "expected multica.exe to be '$($case.Binary)'" }
+    $files = @(Get-ChildItem -LiteralPath $binDir | ForEach-Object { $_.Name } | Sort-Object)
+    if (($files -join ",") -ne ($expectedFiles -join ",")) { $problems += "unexpected files in the bin directory: $($files -join ', ')" }
+    if (Get-ChildItem -LiteralPath (Join-Path $caseDir "temp") -Filter "multica-install*") { $problems += "temp files left behind" }
+    if ((Test-Path (Join-Path $caseDir "requests.log")) -eq $case.ContainsKey("NoDownload")) { $problems += "unexpected download behavior" }
+    foreach ($text in $case.Expect) {
+        if ($output -notmatch [regex]::Escape($text)) { $problems += "expected the output to contain: $text" }
+    }
+    if ($case.ContainsKey("Reject") -and $output -match [regex]::Escape($case.Reject)) { $problems += "expected the output not to contain: $($case.Reject)" }
+    if ($problems) {
+        Write-Host $output
+        Fail-Test "[$($case.Label)] $($problems -join '; ')"
+    }
+}
+
+Remove-Item $cliRoot -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $runnerScript -Force -ErrorAction SilentlyContinue
 Write-Host "install.ps1 tests passed" -ForegroundColor Green
+# The expected-failure cases leave the last child's exit code in $LASTEXITCODE,
+# which `powershell -command` would report as the script's own result.
+exit 0

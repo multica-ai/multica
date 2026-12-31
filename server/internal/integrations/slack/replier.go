@@ -25,7 +25,8 @@ import (
 // Outcomes handled:
 //   - NeedsBinding: the sender is unbound. Mint a single-use binding token and
 //     reply with a "link your account" prompt pointing at the in-product redeem
-//     page. After they bind, their next message reaches the agent.
+//     page. After they bind, their next message reaches the agent. Outside a
+//     1:1 DM the prompt is ephemeral (only the sender sees it).
 //   - AgentOffline / AgentArchived: a status notice so the user is not left
 //     wondering why nothing happened.
 //   - Ingested with an /issue created: a confirmation of the new issue.
@@ -36,12 +37,18 @@ const (
 	freshPendingText  = "✅ Fresh start ready. Your next chat message will run without previous context."
 	chatStartedText   = "✅ Started a new Multica chat. Your next message will enter it."
 	issueUsageText    = "Please include an issue title. Use:\n\n`/issue <title>`\n`[description]` (optional)"
+	// bindingPromptUnavailableText replaces the binding prompt in a channel
+	// when Slack refuses the private (ephemeral) delivery. It carries no link:
+	// a binding link redeems for whoever opens it first, so it must never be
+	// posted where other people can see it. A DM to the bot is private and
+	// gets the normal prompt.
+	bindingPromptUnavailableText = "👋 To start chatting with me, send me a direct message first to link your Slack account to Multica."
 )
 
 // bindingMinter is the binding-token surface the replier needs.
 // *BindingTokenService satisfies it.
 type bindingMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, slackUserID string) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, slackUserID, displayName string) (BindingToken, error)
 }
 
 type controlAckLedger interface {
@@ -53,6 +60,7 @@ type OutboundReplier struct {
 	binding     bindingMinter
 	decrypt     Decrypter
 	newSender   func(creds credentials) replySender
+	userInfo    func(ctx context.Context, creds credentials, userID string) (*slack.User, error)
 	appURL      string
 	bindingPath string
 	logger      *slog.Logger
@@ -105,6 +113,9 @@ func NewOutboundReplier(cfg OutboundReplierConfig) *OutboundReplier {
 	r.newSender = func(c credentials) replySender {
 		return newSlackSender(c, slack.New(c.BotToken), logger)
 	}
+	r.userInfo = func(ctx context.Context, c credentials, userID string) (*slack.User, error) {
+		return slack.New(c.BotToken).GetUserInfoContext(ctx, userID)
+	}
 	return r
 }
 
@@ -122,6 +133,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "slack replier: offline notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeNeedsVerification:
+		if err := r.postResult(ctx, inst, msg, res, engine.VerificationNoticeEnglish(res)); err != nil {
+			r.logger.WarnContext(ctx, "slack replier: verification notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
 	case engine.OutcomeAgentArchived:
 		if err := r.postResult(ctx, inst, msg, res, agentArchivedText); err != nil {
 			r.logger.WarnContext(ctx, "slack replier: archived notice failed",
@@ -135,6 +151,12 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 	case engine.OutcomeChatStarted:
 		if err := r.postResult(ctx, inst, msg, res, chatStartedText); err != nil {
 			r.logger.WarnContext(ctx, "slack replier: new-chat confirmation failed", "installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeHelp:
+		helpText := strings.ReplaceAll(engine.HelpTextEnglish, "`/", "`@Multica /")
+		if err := r.postResult(ctx, inst, msg, res, helpText); err != nil {
+			r.logger.WarnContext(ctx, "slack replier: help reply failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeIssueUsage:
 		if err := r.postResult(ctx, inst, msg, res, issueUsageText); err != nil {
@@ -209,7 +231,7 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	if r.appURL == "" {
 		return errors.New("app url not configured")
 	}
-	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender)
+	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender, r.displayName(ctx, inst, sender))
 	if err != nil {
 		return fmt.Errorf("mint binding token: %w", err)
 	}
@@ -219,7 +241,53 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	// not mangled into italics.
 	text := "👋 To start chatting with me, link your Slack account to Multica: <" +
 		bindURL + "|link your account>\n(This link expires in 15 minutes.)"
-	return r.postResult(ctx, inst, msg, res, text)
+	if msg.Source.ChatType == channel.ChatTypeP2P {
+		// A 1:1 DM is already private to the sender.
+		return r.postResult(ctx, inst, msg, res, text)
+	}
+	// In a channel or multi-person DM the link must reach only the sender: the
+	// token binds the sender's Slack id to whichever Multica user confirms it
+	// first, so a link visible to others lets them claim the sender's identity.
+	row, ok := inst.Platform.(db.ChannelInstallation)
+	if !ok {
+		return errors.New("installation platform row unavailable")
+	}
+	creds, err := decodeCredentials(row.Config, r.decrypt)
+	if err != nil {
+		return fmt.Errorf("decode credentials: %w", err)
+	}
+	ephemeralErr := r.newSender(creds).SendEphemeral(ctx, channel.OutboundMessage{
+		ChatID: msg.Source.ChatID, Text: text, ThreadID: msg.Source.ThreadID,
+	}, sender)
+	if ephemeralErr == nil {
+		return nil
+	}
+	// Never fall back to posting the link publicly; point the sender at a DM.
+	if err := r.postResult(ctx, inst, msg, res, bindingPromptUnavailableText); err != nil {
+		return fmt.Errorf("private binding prompt failed (%v) and DM notice failed: %w", ephemeralErr, err)
+	}
+	return fmt.Errorf("private binding prompt failed, posted DM notice instead: %w", ephemeralErr)
+}
+
+// displayName looks up what Slack calls the sender, for the confirmation page.
+// Best-effort: empty when the app lacks users:read or Slack does not answer in
+// time.
+func (r *OutboundReplier) displayName(ctx context.Context, inst engine.ResolvedInstallation, sender string) string {
+	row, ok := inst.Platform.(db.ChannelInstallation)
+	if !ok || r.userInfo == nil {
+		return ""
+	}
+	creds, err := decodeCredentials(row.Config, r.decrypt)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, engine.DisplayNameTimeout)
+	defer cancel()
+	user, err := r.userInfo(ctx, creds, sender)
+	if err != nil || user == nil {
+		return ""
+	}
+	return slackDisplayName(*user)
 }
 
 func issueCreatedText(res engine.Result) string {

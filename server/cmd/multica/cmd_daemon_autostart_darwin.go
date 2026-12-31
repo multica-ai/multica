@@ -18,8 +18,40 @@ func platformAutostartSupported() bool { return true }
 // is only ever rewritten when it carries our marker.
 func platformAutostartRefreshAllowed(string) bool { return true }
 
-// platformDaemonUnderOwnSystemdUnit is always false outside Linux.
-func platformDaemonUnderOwnSystemdUnit(string) bool { return false }
+// launchctl runs `launchctl <args>`. A variable so tests never act on the
+// developer's real launchd domain.
+var launchctl = func(args ...string) error {
+	return exec.Command("launchctl", args...).Run()
+}
+
+// launchdServiceTarget is the profile's job in this user's GUI domain.
+func launchdServiceTarget(profile string) string {
+	return "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchAgentLabel(profile)
+}
+
+// platformDaemonUnderOwnSupervisor reports whether THIS process was started
+// by a loaded Multica LaunchAgent that restarts it on a non-zero exit — only
+// such plists carry launchAgentJobEnv. The foreground daemon's binary-update
+// handoff then exits with daemonHandoffExitStatus and launchd starts the new
+// binary from the registered stable path, instead of this process spawning
+// a successor from a binary Homebrew may already have deleted. A job still
+// loaded from an older plist lacks the variable and keeps the spawn handoff.
+//
+// No launchctl query here: the check runs at handoff time, when spawning
+// anything from a deleted binary is exactly what can fail.
+func platformDaemonUnderOwnSupervisor(profile string) bool {
+	return os.Getenv(launchAgentJobEnv) == launchAgentLabel(profile)
+}
+
+// platformPreventSupervisorRestart boots the profile's job out of launchd
+// before a forced stop kills the daemon: KeepAlive restarts a job killed by
+// a signal, which would undo `daemon stop --force`. bootout returns at once,
+// sends SIGTERM and stops supervising; the plist stays on disk, so the next
+// login starts the daemon again. A job that is not loaded makes bootout
+// fail, which is fine to ignore.
+func platformPreventSupervisorRestart(profile string) {
+	_ = launchctl("bootout", launchdServiceTarget(profile))
+}
 
 // launchAgentsDir is where launchd loads per-user login agents from. Files
 // dropped here are picked up at the next login without an explicit
@@ -73,7 +105,7 @@ func platformWriteAutostart(profile string, spec autostartSpec) (autostartState,
 	// Best-effort `launchctl enable`: it clears a per-label disable someone
 	// may have set with `launchctl disable` and does not start anything.
 	// Failure is not an error — the plist alone still loads at next login.
-	_ = exec.Command("launchctl", "enable", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
+	_ = launchctl("enable", launchdServiceTarget(profile))
 
 	return autostartState{
 		Present:   true, // a plist in LaunchAgents runs at login; presence is enablement

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -9,7 +10,36 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+const traePublicEdition = "(public edition)"
+
+// traeVersionWithPublicEdition preserves the public installation marker that
+// TraeX prints separately from the version line.
+func traeVersionWithPublicEdition(version, output string) string {
+	if !strings.HasPrefix(version, "traecli ") || strings.HasSuffix(version, traePublicEdition) {
+		return version
+	}
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.TrimSpace(line) == "installation: public" {
+			return version + traePublicEdition
+		}
+	}
+	return version
+}
+
+// TraeLoadsProjectInstructions reports whether the detected version identifies
+// a public TraeX release with AGENTS.md support. The public 0.209.1 release
+// loads this file from the task's working directory.
+func TraeLoadsProjectInstructions(version string) bool {
+	if !strings.HasPrefix(version, "traecli ") || !strings.HasSuffix(version, traePublicEdition) {
+		return false
+	}
+	detected, err := parseSemver(version)
+	return err == nil && !detected.lessThan(semver{Minor: 209, Patch: 1})
+}
 
 // traecliBlockedArgs are flags hardcoded by the daemon that must not be
 // overridden by user-configured custom_args. `acp` and `serve` are the
@@ -104,13 +134,26 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		return nil, fmt.Errorf("traecli: invalid mcp_config: %w", err)
 	}
 
+	subagentArgs, err := traecliSubagentArgs(opts.TraecliHookCommand)
+	if err != nil {
+		return nil, err
+	}
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
 	traecliArgs := append(
-		[]string{"acp", "serve", "--yolo"},
-		filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...,
+		[]string{
+			"acp", "serve", "--yolo",
+			// Native Plan can finish an ACP prompt before implementation and
+			// automatically start another turn. Headless tasks use ordinary
+			// text planning within the original request instead.
+			"--disallowed-tool", "EnterPlanMode",
+			"--disallowed-tool", "ExitPlanMode",
+		},
+		subagentArgs...,
 	)
+	traecliArgs = append(traecliArgs, filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...)
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, traecliArgs...)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(traecliArgs,
@@ -204,6 +247,8 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		},
 	}
 
+	var history traePromptHistory
+	var readerErr error
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -213,24 +258,39 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			if line == "" {
 				continue
 			}
-			c.handleLine(line)
+			var frame map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(line), &frame); err != nil {
+				if streamingCurrentTurn.Load() {
+					history.uncertain = true
+				}
+				continue
+			}
+			if streamingCurrentTurn.Load() {
+				history.observe(c.sessionID, frame)
+			}
+			c.handleEnvelope(frame)
 		}
+		readerErr = scanner.Err()
 		c.closeAllPending(fmt.Errorf("traecli process exited"))
 	}()
 
 	go func() {
+		wait := sync.OnceValue(func() error { return waitOwnedProcessLeader(cmd) })
 		defer cancel()
 		defer msgStream.close()
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
+			_ = wait()
 			releaseProcessGroup(cmd)
 		}()
 
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var sessionID string
 		// Set when the ACP runtime refuses the session we asked to
 		// resume. Only that is curable by starting a fresh session, so
@@ -256,7 +316,8 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		// Drop MCP entries whose remote transport the runtime didn't advertise
 		// (traecli advertises mcpCapabilities {http, sse}). See hermes.go for
 		// why sending an unsupported transport tanks the whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "traecli", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "traecli", b.cfg)
 
 		cwd := opts.Cwd
 		if cwd == "" {
@@ -355,10 +416,13 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 
 		streamingCurrentTurn.Store(true)
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": userText},
+				{"type": "text", "text": userText + mcpDropNotice},
 			},
 		})
 		if err != nil {
@@ -383,6 +447,7 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		} else {
 			select {
 			case pr := <-promptDone:
+				promptStopReason = pr.stopReason
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "traecli cancelled the prompt"
@@ -397,7 +462,10 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		b.cfg.Logger.Info("traecli finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		stdin.Close()
-		cancel()
+		checkHistory := taskfailure.IsTraePromptStreamDisconnect(finalError)
+		if !checkHistory {
+			cancel()
+		}
 
 		// traecli ACP may keep the process — and the stdout/stderr pipes — open
 		// briefly after session/prompt returns. The prompt response is already
@@ -406,15 +474,26 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		// cancellation tears the process down). Draining stderr is what makes
 		// the provider-error promotion below see a terminal marker.
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), traecliReaderDrainGrace)
+		stopDrain := context.AfterFunc(drainCtx, cancel)
+		var noToolCallsStarted bool
 		select {
 		case <-readerDone:
+			// Closing stdin lets Trae flush late notifications. A forced stop or
+			// incomplete stdout cannot certify the absence of a tool call.
+			noToolCallsStarted = checkHistory && runCtx.Err() == nil && readerErr == nil && history.sawTurn && !history.uncertain
 		case <-drainCtx.Done():
 		}
 		select {
 		case <-stderrDone:
+			if noToolCallsStarted {
+				noToolCallsStarted = wait() == nil && runCtx.Err() == nil && drainCtx.Err() == nil
+			}
 		case <-drainCtx.Done():
+			noToolCallsStarted = false
 		}
+		stopDrain()
 		drainCancel()
+		cancel()
 		// Flip the gate before the defer closes msgStream; a late reader that
 		// already passed the gate is serialized by traecliMessageStream so the
 		// late send is dropped instead of panicking.
@@ -427,6 +506,9 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		// Mirrors hermes/kimi/kiro/qoder, and reads the full text stream so a
 		// give-up turn that lands before a tool call stays visible.
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("traecli", finalStatus, finalError, promptStopReason)
 
 		u := c.accumulatedUsage()
 
@@ -440,15 +522,69 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		}
 
 		resCh <- Result{
-			Status:         finalStatus,
-			Output:         finalOutput,
-			Error:          finalError,
-			DurationMs:     duration.Milliseconds(),
-			SessionID:      sessionID,
-			ResumeRejected: resumeRejected,
-			Usage:          usageMap,
+			Status:             finalStatus,
+			NoToolCallsStarted: noToolCallsStarted,
+			Output:             finalOutput,
+			Error:              finalError,
+			DurationMs:         duration.Milliseconds(),
+			SessionID:          sessionID,
+			ResumeRejected:     resumeRejected,
+			Usage:              usageMap,
 		}
 	}()
 
 	return &Session{Messages: msgStream.ch, Result: resCh}, nil
+}
+
+// The ACP reader owns this state. Observe frames before the lossy display stream,
+// from session/prompt through EOF, so an orphan update or a late tool start counts.
+type traePromptHistory struct {
+	sawTurn   bool
+	uncertain bool
+}
+
+func (h *traePromptHistory) observe(sessionID string, frame map[string]json.RawMessage) {
+	if h.uncertain {
+		return
+	}
+	if frame["id"] != nil {
+		// Agent requests (permission, terminal or filesystem access) can start
+		// work even if no matching tool notification reaches the client.
+		if frame["method"] != nil || (frame["result"] == nil && frame["error"] == nil) {
+			h.uncertain = true
+		}
+		return
+	}
+	var method string
+	_ = json.Unmarshal(frame["method"], &method)
+	var params struct {
+		SessionID string          `json:"sessionId"`
+		Update    json.RawMessage `json:"update"`
+	}
+	if method != "session/update" && method != "session/notification" {
+		h.uncertain = true
+		return
+	}
+	if json.Unmarshal(frame["params"], &params) != nil || params.SessionID != sessionID {
+		h.uncertain = true
+		return
+	}
+	kind, _ := normalizeACPUpdate(params.Update)
+	switch kind {
+	case "agent_message_chunk", "agent_thought_chunk", "usage_update", "turn_end":
+		h.sawTurn = true
+	case "":
+		// These session-level updates carry no evidence about turn execution.
+		var meta struct {
+			Kind string `json:"sessionUpdate"`
+		}
+		_ = json.Unmarshal(params.Update, &meta)
+		if meta.Kind == "available_commands_update" || meta.Kind == "session_info_update" {
+			return
+		}
+		h.uncertain = true
+	default:
+		// Includes tool_call and tool_call_update, even without a start.
+		h.uncertain = true
+	}
 }

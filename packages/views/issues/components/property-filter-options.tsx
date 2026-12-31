@@ -26,6 +26,7 @@ import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
 import { useT } from "../../i18n";
 import type { ActorFilterValue } from "@multica/core/issues/stores/view-store";
 import { NO_PROPERTY_VALUE } from "../utils/filter";
+import { paletteColor } from "@multica/core/appearance";
 
 /**
  * Names one property filter value the way chips and advanced conditions show
@@ -328,8 +329,14 @@ export function PropertyFilterOptions({
               // be hijacked). Escape/Tab are left for the menu to close/move
               // focus; Enter commits and still needs stopPropagation so it does
               // not bubble up and activate the highlighted "No value" item.
+              // Keys the IME owns stay in the input too: Escape would close
+              // the menu mid-composition.
+              if (isImeComposing(event)) {
+                event.stopPropagation();
+                return;
+              }
               if (event.key === "Escape" || event.key === "Tab") return;
-              if (event.key === "Enter" && !isImeComposing(event)) commitValue(draft);
+              if (event.key === "Enter") commitValue(draft);
               event.stopPropagation();
             }}
             disabled={locked}
@@ -385,7 +392,7 @@ export function PropertyFilterOptions({
             {option.color && (
               <span
                 className="size-2.5 shrink-0 rounded-full"
-                style={{ backgroundColor: option.color }}
+                style={{ backgroundColor: paletteColor(option.color) }}
               />
             )}
             <span className="truncate">{option.name}</span>

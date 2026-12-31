@@ -1,5 +1,5 @@
 import type { IconComponent } from "@multica/ui/icons";
-import { WORKSPACE_PAGES } from "@multica/core/paths";
+import { WORKSPACE_PAGES } from "@multica/core/paths/route-icons";
 import { ROUTE_ICON_COMPONENTS } from "../../layout/route-icon-components";
 
 /**
@@ -7,9 +7,7 @@ import { ROUTE_ICON_COMPONENTS } from "../../layout/route-icon-components";
  * header, empty states, detail identity, agent skill rows, skill pickers.
  *
  * Derived from the skills route icon rather than re-declared, so the sidebar,
- * the desktop tab bar, and every in-page surface can never drift apart again
- * — they previously showed four different icons (BookOpenText, BookOpen,
- * FileText, Sparkles) for the same thing.
+ * the desktop tab bar, and in-page surfaces use the same icon.
  *
  * This is for the skill *entity*. A file inside a skill is not a skill; those
  * keep the file-type icons in `file-tree.tsx`.

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbstartup"
+	"github.com/multica-ai/multica/server/internal/querycancel"
 )
 
 const (
@@ -102,12 +103,36 @@ func newReplicaDBPool(ctx context.Context, dbURL string, connectTimeout time.Dur
 	return newSizedDBPool(ctx, dbURL, connectTimeout, replicaPoolSizing)
 }
 
+// newDataKeyDBPool builds the pool that only reads the data key table.
+//
+// Opening a value sealed with a key this process has not loaded yet reads the
+// key table, and the caller may be inside a transaction. On the request pool
+// that read needs a second connection, so enough such transactions at once hold
+// every connection while all of them wait for the read. Key reloads are
+// serialised, so one connection is enough; it is opened on demand and closed
+// again soon after, because reloads are rare.
+func newDataKeyDBPool(ctx context.Context, dbURL string, connectTimeout time.Duration) (*pgxpool.Pool, error) {
+	cfg, err := dbstartup.ParsePoolConfig(dbURL, connectTimeout)
+	if err != nil {
+		return nil, err
+	}
+	// Fixed: pool_* URL parameters size the request pool, not this one.
+	cfg.MaxConns = 1
+	cfg.MinConns = 0
+	cfg.MinIdleConns = 0
+	cfg.MaxConnIdleTime = time.Minute
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
 func newSizedDBPool(ctx context.Context, dbURL string, connectTimeout time.Duration, sizing dbPoolSizing) (*pgxpool.Pool, error) {
 	cfg, err := dbstartup.ParsePoolConfig(dbURL, connectTimeout)
 	if err != nil {
 		return nil, err
 	}
 	applyPoolSizing(cfg, dbURL, sizing)
+	// Lets the request logger and HTTP metrics record a request as 499 when
+	// its query failed because the client disconnected.
+	cfg.ConnConfig.Tracer = querycancel.Tracer{}
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 

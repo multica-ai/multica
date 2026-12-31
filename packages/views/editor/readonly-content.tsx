@@ -27,17 +27,20 @@ interface ReadonlyContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  attachmentsLoading?: boolean;
 }
 
 export const ReadonlyContent = memo(function ReadonlyContent({
   content,
   className,
   attachments,
+  attachmentsLoading,
 }: ReadonlyContentProps) {
   return (
     <RichContent
       content={content}
       attachments={attachments}
+      attachmentsLoading={attachmentsLoading}
       density="document"
       phase="settled"
       className={className}

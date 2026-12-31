@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Copy, FolderGit2, GitBranch, MoreHorizontal, RefreshCw, Unplug } from "@multica/ui/icons";
+import { FolderGit2, GitBranch, MoreHorizontal, RefreshCw, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
@@ -46,17 +47,12 @@ import { api } from "@multica/core/api";
 import type { ConnectVCSResponse, VCSProvider } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { SettingsRow } from "./settings-layout";
-import { HostMark, HostStatus } from "./code-host";
+import { HostMark, HostStatus, VCS_PROVIDER_LABELS } from "./code-host";
 
 const PROVIDERS: VCSProvider[] = ["forgejo", "gitea", "gitlab"];
-const PROVIDER_LABELS: Record<VCSProvider, string> = {
-  forgejo: "Forgejo",
-  gitea: "Gitea",
-  gitlab: "GitLab",
-};
 const PROVIDER_OPTIONS = PROVIDERS.map((p) => ({
   value: p,
-  label: PROVIDER_LABELS[p],
+  label: VCS_PROVIDER_LABELS[p],
 }));
 
 /**
@@ -173,7 +169,7 @@ export function VCSConnectionRows() {
               </HostMark>
               <span className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="break-all">
-                  {`${PROVIDER_LABELS[c.provider] ?? c.provider} · ${c.instance_url}`}
+                  {`${VCS_PROVIDER_LABELS[c.provider] ?? c.provider} · ${c.instance_url}`}
                 </span>
                 <HostStatus tone="success" label={t(($) => $.integrations.status_connected)} />
               </span>
@@ -283,7 +279,7 @@ export function VCSConnectionRows() {
                 <SelectContent>
                   {PROVIDERS.map((p) => (
                     <SelectItem key={p} value={p}>
-                      {PROVIDER_LABELS[p]}
+                      {VCS_PROVIDER_LABELS[p]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -436,6 +432,22 @@ function CopyField({
   copyLabel: string;
   mono?: boolean;
 }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleClick = () => {
+    onCopy(value);
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 2000);
+  };
+
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-caption">
@@ -452,10 +464,10 @@ function CopyField({
           variant="outline"
           size="icon-sm"
           className="shrink-0"
-          onClick={() => onCopy(value)}
+          onClick={handleClick}
           label={`${copyLabel}: ${label}`}
         >
-          <Copy />
+          <CopyCheckIcon copied={copied} />
         </IconButton>
       </div>
     </div>

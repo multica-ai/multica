@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,6 +95,10 @@ func cachedShellResolvedAgents() map[string]string {
 //
 // A var so tests can stub discovery without installing real CLIs.
 var probeAgentCLIs = func() map[string]AgentEntry {
+	// Windows only: pick up directories installers added to PATH since the
+	// daemon started, before anything below looks at it.
+	adoptPersistedPath()
+
 	// Probe available agent CLIs. exec.LookPath is the primary path, but on
 	// macOS/Linux a GUI-launched daemon (Electron, Launchpad) does not
 	// inherit the user's interactive shell PATH — fnm/nvm/volta multishells,
@@ -139,8 +146,9 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}, true
 		}
 		if defaultCmd == "codex" && cmd == defaultCmd {
-			// Codex Desktop bundles its CLI inside the macOS app instead of
-			// installing it onto PATH.
+			// Codex Desktop bundles its CLI inside the macOS app, or on
+			// Windows inside the MSIX package / per-user runtime directory,
+			// instead of installing it onto PATH (#11467).
 			for _, p := range codexDesktopAppBundlePaths() {
 				if executableCandidate(p) {
 					return AgentEntry{
@@ -152,10 +160,10 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}
 		}
 		if defaultCmd == "dsh" && cmd == defaultCmd {
-			// DeepSeek Harness Desktop bundles its CLI inside the macOS app
-			// instead of installing `dsh` onto PATH, and the login-shell
-			// fallback above cannot rescue it: no rc file knows that path.
-			// The candidate is a Node script rather than a native binary, so
+			// The DSH desktop apps bundle their CLI instead of installing
+			// `dsh` onto PATH, and the login-shell fallback above cannot
+			// rescue it: no rc file knows that path.
+			// The candidate is a script rather than a native binary, so
 			// it only counts while it is executable — an entry discovered
 			// without the executable bit would be advertised as a healthy
 			// runtime and then fail on every spawn.
@@ -312,6 +320,12 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_QWEN_PATH", "qwen", "MULTICA_QWEN_MODEL"); ok {
 		agents["qwen"] = e
 	}
+	if e, ok := probe("MULTICA_AMP_PATH", "amp", "MULTICA_AMP_MODEL"); ok {
+		agents["amp"] = e
+	}
+	if e, ok := probe("MULTICA_DROID_PATH", "droid", "MULTICA_DROID_MODEL"); ok {
+		agents["droid"] = e
+	}
 	// QwenPaw (`qwenpaw`) is the QwenPaw CLI agent, driven over ACP via
 	// `qwenpaw acp`. It takes no model env var: the backend never calls
 	// session/set_model (it would rewrite QwenPaw's shared agent config), so
@@ -327,7 +341,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["dim"] = e
 	}
 	// MiniMax Code (`mcode`) exposes an ACP v1 server through `mcode acp`.
-	// Model selection is owned by the MCode runtime, so there is no model env.
+	// The agent's model is applied per session, so there is no model env.
 	if e, ok := probe("MULTICA_MCODE_PATH", "mcode", ""); ok {
 		agents["mcode"] = e
 	}
@@ -340,11 +354,24 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	if e, ok := probe("MULTICA_ZEROCLAW_PATH", "zeroclaw", ""); ok {
 		agents["zeroclaw"] = e
 	}
+	// museapp (muse.ai) is not a CLI: there is no binary to discover. The
+	// daemon advertises a museapp runtime exactly when
+	// MULTICA_MUSEAPP_ENDPOINT points at a Muse receptionist; reachability and
+	// protocol version are verified against the receptionist itself in
+	// probeBuiltinRuntime (there is no --version to run).
+	// MULTICA_MUSEAPP_MODEL is informational only — the backend's wire
+	// protocol has no model parameter, see ModelSelectionSupported.
+	if strings.TrimSpace(os.Getenv("MULTICA_MUSEAPP_ENDPOINT")) != "" {
+		agents["museapp"] = AgentEntry{
+			Command: "museapp",
+			Model:   strings.TrimSpace(os.Getenv("MULTICA_MUSEAPP_MODEL")),
+		}
+	}
 	if e, ok := probe("MULTICA_ZCODE_PATH", "zcode", "MULTICA_ZCODE_MODEL"); ok {
 		agents["zcode"] = e
 	} else if strings.TrimSpace(os.Getenv("MULTICA_ZCODE_PATH")) == "" {
 		for _, candidate := range zcodeDesktopAppBundlePaths() {
-			if executableCandidate(candidate) {
+			if executableCandidate(candidate) && zcodeDesktopHasCLI(candidate) {
 				agents["zcode"] = AgentEntry{
 					Path: candidate, Command: "zcode",
 					Model: os.Getenv("MULTICA_ZCODE_MODEL"),
@@ -356,13 +383,24 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	return agents
 }
 
+// zcodeDesktopHasCLI reports whether a default-folder candidate can run
+// headlessly. ZCode.exe alone is the GUI: a partial install without the bundled
+// CLI must neither be started nor hide a complete one in the next folder.
+func zcodeDesktopHasCLI(candidate string) bool {
+	if filepath.Base(candidate) != "ZCode.exe" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(candidate), "resources", "glm", "zcode.cjs"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // executableCandidate reports whether a Desktop-app bundle candidate can be
 // spawned directly. Bundle candidates reached through probe() never went
 // through exec.LookPath, which is what normally enforces this.
 //
 // "Executable" is not the same fact on both platforms, and the difference is
-// not cosmetic. On Unix it is the executable bit — the macOS candidate is a
-// Node script that runs through its shebang, and one that lost its bit would be
+// not cosmetic. On Unix it is the executable bit — a macOS candidate is a
+// script that runs through its shebang, and one that lost its bit would be
 // advertised as a healthy runtime and then fail on every spawn.
 //
 // Windows has no such bit: Go synthesizes a regular file's mode from the
@@ -405,7 +443,7 @@ type dshProbeVerdict int
 const (
 	// dshProbeOK: the profile answered with the protocol version this backend drives.
 	dshProbeOK dshProbeVerdict = iota
-	// A configured bridge must be migrated manually, never provisioned over.
+	// An existing profile needs manual repair, never provisioning over it.
 	dshProbeNeedsMigration
 	// dshProbeMissingProfile: the manifest does not name the Multica runtime.
 	// A file that merely exists is not enough — a refused install leaves one.
@@ -419,6 +457,12 @@ const (
 	// could not be executed, or printed something unparseable. Transient.
 	dshProbeUnavailable
 )
+
+type dshProbeResult struct {
+	verdict       dshProbeVerdict
+	detail        string
+	repairSummary string
+}
 
 // dshProbeTimeout bounds one `--probe`.
 //
@@ -457,20 +501,20 @@ func parseDshProbeFrame(output string) (dshProbeFrame, bool) {
 // Scoped to the caller's context as well as its own timeout: `--probe` boots a
 // whole DSH process, and a round abandoned by a shutting-down daemon should not
 // go on holding one for the rest of the timeout — once per retry, per provider.
-func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbeVerdict {
+func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbeResult {
 	// A cancelled round says nothing about the profile, and it must be decided
 	// before the manifest: a shutdown is not evidence the profile is missing.
 	if ctx.Err() != nil {
-		return dshProbeUnavailable
+		return dshProbeResult{verdict: dshProbeUnavailable}
 	}
 	if dshMulticaProfileNeedsMigration() {
-		return dshProbeNeedsMigration
+		return dshProbeResult{verdict: dshProbeNeedsMigration}
 	}
 	// A manifest that does not name the runtime is missing. Decide that before
 	// starting dsh: on current DSH, --probe against the skeleton a refused
 	// install leaves hangs until this timeout, and the file is already the answer.
 	if !dshMulticaProfilePresent() {
-		return dshProbeMissingProfile
+		return dshProbeResult{verdict: dshProbeMissingProfile}
 	}
 
 	parent := ctx
@@ -482,7 +526,12 @@ func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbe
 	// grandchildren holding the stdout pipe open — which is both a leaked
 	// process and, as this probe's own tests showed, a wait that outlives the
 	// timeout it was supposed to be bounded by.
-	output, _ := processtree.Output(ctx, cmd, time.Second)
+	// Keep protocol stdout separate from diagnostics: stderr must never turn
+	// a failed startup into an affirmative probe response. Run uses the same
+	// ownership/lifetime as Output, while retaining stderr on timeout too.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	runErr := processtree.Run(ctx, cmd, time.Second)
 
 	// The frame decides, not the exit status. A profile that printed a valid
 	// answer has answered, whatever the process did on its way out — and the
@@ -492,18 +541,18 @@ func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbe
 	// agent.DshProtocolVersion, not a local copy: this decides whether the
 	// daemon may drive the profile, and the code that drives it is the only
 	// honest source for that number.
-	if frame, ok := parseDshProbeFrame(string(output)); ok {
+	if frame, ok := parseDshProbeFrame(stdout.String()); ok {
 		if frame.Version == 1 && frame.Runtime == "dsh" && frame.ProtocolVersion == agent.DshProtocolVersion {
-			return dshProbeOK
+			return dshProbeResult{verdict: dshProbeOK}
 		}
-		return dshProbeIncompatible
+		return dshProbeResult{verdict: dshProbeIncompatible}
 	}
 
 	// No usable answer. A cancelled ROUND is the one case that says nothing
 	// about the profile: the daemon is shutting down, or this round was
 	// abandoned, and the probe never got to finish on its own terms.
 	if parent.Err() != nil {
-		return dshProbeUnavailable
+		return dshProbeResult{verdict: dshProbeUnavailable, detail: dshProbeDiagnostic(runErr, stdout.Bytes(), stderr.Bytes())}
 	}
 
 	// Otherwise the manifest decides, and how the probe failed does not.
@@ -519,10 +568,28 @@ func probeDshMulticaProfile(ctx context.Context, executablePath string) dshProbe
 	//
 	// The manifest is the same file DSH's own loadProfile consults before it
 	// refuses to boot, so a confirmed-absent one is evidence, not a guess —
-	// while a manifest that IS present keeps every failure transient, which is
-	// what protects a working install from being overwritten during an upgrade.
+	// A present manifest must never authorize installation. Unknown failures
+	// stay transient; a completed core-compatibility refusal below is manual
+	// repair and uses the existing confirmation lifecycle before demotion.
 	if !dshMulticaProfilePresent() {
-		return dshProbeMissingProfile
+		return dshProbeResult{verdict: dshProbeMissingProfile}
 	}
-	return dshProbeUnavailable
+	detail := dshProbeDiagnostic(runErr, stdout.Bytes(), stderr.Bytes())
+	var exitErr *exec.ExitError
+	completed := runErr == nil || (errors.As(runErr, &exitErr) && exitErr.ProcessState.Exited())
+	if ctx.Err() == nil && completed {
+		if summary := dshCompatibilitySummary(stderr.String(), dshBridgeCompatibilityRefusal); summary != "" {
+			repairSummary := fmt.Sprintf(
+				"%s; back up and inspect %q, update the Multica bridge to a build compatible with the installed DSH, and rerun dsh --profile multica --probe.",
+				summary, dshMulticaProfileManifestPath())
+			return dshProbeResult{verdict: dshProbeNeedsMigration, repairSummary: repairSummary, detail: repairSummary + " " + detail}
+		}
+		if summary := dshCompatibilitySummary(stderr.String(), dshCoreCompatibilityRefusal); summary != "" {
+			repairSummary := fmt.Sprintf(
+				"%s; back up and inspect %q to align profile-local DSH core dependencies with the application packages, retain required independent plugins, and rerun dsh --profile multica --probe.",
+				summary, dshMulticaProfileManifestPath())
+			return dshProbeResult{verdict: dshProbeNeedsMigration, repairSummary: repairSummary, detail: repairSummary + " " + detail}
+		}
+	}
+	return dshProbeResult{verdict: dshProbeUnavailable, detail: detail}
 }

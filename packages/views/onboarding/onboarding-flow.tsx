@@ -19,7 +19,11 @@ import {
   type QuestionnaireAnswers,
 } from "@multica/core/onboarding";
 import { useWorkspaceList } from "@multica/core/workspace";
-import type { AgentRuntime, Workspace } from "@multica/core/types";
+import type {
+  AgentRuntime,
+  CreateIssueRequest,
+  Workspace,
+} from "@multica/core/types";
 import { StepWelcome } from "./steps/step-welcome";
 import { StepShell } from "./components/step-shell";
 import { StepAboutYou } from "./steps/step-about-you";
@@ -29,11 +33,11 @@ import { StepPlatformFork } from "./steps/step-platform-fork";
 import { OnboardingLogoutButton } from "./components/onboarding-logout-button";
 import {
   getMikaOnboarding,
-  INSTALL_RUNTIME_ISSUE_BODY,
-  INSTALL_RUNTIME_ISSUE_TITLE,
+  getInstallRuntimeIssue,
   pickContentLang,
 } from "./templates";
 import { useT } from "../i18n";
+import { issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
 
 const EMPTY_QUESTIONNAIRE: QuestionnaireAnswers = {
   source: [],
@@ -88,6 +92,42 @@ function mergeQuestionnaire(
     role_skipped: false,
     use_case_skipped: false,
   };
+}
+
+/**
+ * Create the member's install-runtime guide, or return the one an earlier
+ * attempt left behind (a reload, or a create whose response was lost).
+ *
+ * The guide's title is fixed per language and the server's duplicate guard
+ * ignores the assignee, so its 409 can also name another member's guide. That
+ * one is not theirs to open; they get their own (#11233).
+ */
+async function createOrReopenGuide(
+  guide: CreateIssueRequest,
+  workspaceSlug: string,
+): Promise<{ id: string; identifier: string }> {
+  try {
+    return await api.createIssue(guide, workspaceSlug);
+  } catch (err) {
+    const duplicate =
+      err instanceof ApiError && err.status === 409
+        ? parseWithFallback<DuplicateIssueErrorBody | null>(
+            err.body,
+            DuplicateIssueErrorBodySchema,
+            null,
+            { endpoint: "POST /api/issues (active_duplicate_issue)" },
+          )
+        : null;
+    if (!duplicate) throw err;
+    const { issue } = duplicate;
+    if (
+      issue.assignee_type === guide.assignee_type &&
+      issue.assignee_id === guide.assignee_id
+    ) {
+      return issue;
+    }
+    return api.createIssue({ ...guide, allow_duplicate: true }, workspaceSlug);
+  }
 }
 
 /**
@@ -169,7 +209,7 @@ export function OnboardingFlow({
   const bootstrapMika = useBootstrapMika(workspace?.id ?? "");
   // Keyed by workspace so retrying Skip after completeOnboarding failed reuses
   // the guide issue instead of creating a second one.
-  const guideIssueRef = useRef<{ workspaceId: string; issueId: string } | null>(
+  const guideIssueRef = useRef<{ workspaceId: string; issueRef: IssueRouteRef } | null>(
     null,
   );
 
@@ -300,17 +340,15 @@ export function OnboardingFlow({
         }
         return;
       }
-      let issueId =
+      let issueRef =
         guideIssueRef.current?.workspaceId === workspace.id
-          ? guideIssueRef.current.issueId
+          ? guideIssueRef.current.issueRef
           : null;
-      if (!issueId) {
-        const contentLang = pickContentLang(i18n.language);
+      if (!issueRef) {
         try {
-          const issue = await api.createIssue(
+          const issue = await createOrReopenGuide(
             {
-              title: INSTALL_RUNTIME_ISSUE_TITLE[contentLang],
-              description: INSTALL_RUNTIME_ISSUE_BODY[contentLang],
+              ...getInstallRuntimeIssue(i18n.language),
               status: "in_progress",
               priority: "high",
               assignee_type: "member",
@@ -318,27 +356,12 @@ export function OnboardingFlow({
             },
             workspace.slug,
           );
-          issueId = issue.id;
-        } catch (err) {
-          // A reload, or a create whose response was lost, leaves the guide
-          // from an earlier attempt in place; the duplicate guard then
-          // answers with that issue, which is the one to open.
-          const duplicate =
-            err instanceof ApiError && err.status === 409
-              ? parseWithFallback<DuplicateIssueErrorBody | null>(
-                  err.body,
-                  DuplicateIssueErrorBodySchema,
-                  null,
-                  { endpoint: "POST /api/issues (active_duplicate_issue)" },
-                )
-              : null;
-          if (!duplicate) {
-            toast.error(t(($) => $.errors.guide_failed));
-            return;
-          }
-          issueId = duplicate.issue.id;
+          issueRef = issueRouteRef(issue);
+        } catch {
+          toast.error(t(($) => $.errors.guide_failed));
+          return;
         }
-        guideIssueRef.current = { workspaceId: workspace.id, issueId };
+        guideIssueRef.current = { workspaceId: workspace.id, issueRef };
       }
       try {
         await completeOnboarding("runtime_skipped", workspace.id);
@@ -348,7 +371,7 @@ export function OnboardingFlow({
         );
         return;
       }
-      onComplete(workspace, { kind: "issue", issueId });
+      onComplete(workspace, { kind: "issue", issueRef });
     },
     [answers, bootstrapMika, i18n.language, workspace, onComplete, t, user.id],
   );
@@ -479,7 +502,7 @@ export function OnboardingFlow({
 export type OnboardingMode = "first_run" | "new_workspace";
 
 export type OnboardingDestination =
-  | { kind: "issue"; issueId: string }
+  | { kind: "issue"; issueRef: IssueRouteRef }
   | {
       kind: "chat";
       sessionId: string;

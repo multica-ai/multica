@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issueproperty"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -142,22 +144,6 @@ func propertyToResponse(p db.IssueProperty, usageCount int64) PropertyResponse {
 		resp.ArchivedAt = &s
 	}
 	return resp
-}
-
-func propertyListRowToResponse(row db.ListIssuePropertiesRow) PropertyResponse {
-	return propertyToResponse(db.IssueProperty{
-		ID:          row.ID,
-		WorkspaceID: row.WorkspaceID,
-		Name:        row.Name,
-		Type:        row.Type,
-		Description: row.Description,
-		Icon:        row.Icon,
-		Config:      row.Config,
-		Position:    row.Position,
-		ArchivedAt:  row.ArchivedAt,
-		CreatedAt:   row.CreatedAt,
-		UpdatedAt:   row.UpdatedAt,
-	}, row.UsageCount)
 }
 
 type CreatePropertyRequest struct {
@@ -291,14 +277,6 @@ func propertyOptionIDs(cfg PropertyConfig) map[string]int {
 	return ids
 }
 
-func selectOptionsHint(cfg PropertyConfig) string {
-	parts := make([]string, len(cfg.Options))
-	for i, opt := range cfg.Options {
-		parts[i] = fmt.Sprintf("%s (%s)", opt.ID, opt.Name)
-	}
-	return strings.Join(parts, ", ")
-}
-
 // Actor values (MUL-6286)
 
 // Compatibility aliases keep the focused handler tests on the same helper
@@ -306,7 +284,6 @@ func selectOptionsHint(cfg PropertyConfig) string {
 type actorRef = issueproperty.ActorRef
 
 func propertyTypeIsActor(t string) bool { return issueproperty.IsActor(t) }
-func actorKindsHint() string            { return issueproperty.ActorKindsHint() }
 func parseActorRef(s string) (actorRef, error) {
 	return issueproperty.ParseActorRef(s)
 }
@@ -321,8 +298,7 @@ func actorRefsInValue(propType string, stored []byte) ([]actorRef, error) {
 // workspace. No visibility gate is needed while members are the only kind:
 // workspace membership is already visible to every member. Adding a kind that
 // is not (an agent) means adding that gate back — see actorPropertyKinds.
-func (h *Handler) resolveActorRefs(r *http.Request, workspaceID string, refs []actorRef) (int, string) {
-	ctx := r.Context()
+func resolveActorRefs(ctx context.Context, q *db.Queries, workspaceID string, refs []actorRef) (int, string) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return http.StatusBadRequest, "invalid workspace_id"
@@ -332,7 +308,7 @@ func (h *Handler) resolveActorRefs(r *http.Request, workspaceID string, refs []a
 		if err != nil {
 			return http.StatusBadRequest, fmt.Sprintf("actor id in %q must be a UUID", ref)
 		}
-		if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      refUUID,
 			WorkspaceID: wsUUID,
 		}); err != nil {
@@ -417,7 +393,7 @@ func (h *Handler) ListProperties(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	includeArchived := r.URL.Query().Get("include_archived") == "true"
-	rows, err := h.Queries.ListIssueProperties(r.Context(), db.ListIssuePropertiesParams{
+	listed, err := h.Queries.ListIssueProperties(r.Context(), db.ListIssuePropertiesParams{
 		WorkspaceID:     wsUUID,
 		IncludeArchived: includeArchived,
 	})
@@ -426,11 +402,111 @@ func (h *Handler) ListProperties(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list properties")
 		return
 	}
-	resp := make([]PropertyResponse, len(rows))
-	for i, row := range rows {
-		resp[i] = propertyListRowToResponse(row)
+	// usage_count costs a pass over the workspace's property-carrying issues,
+	// so callers that only need the catalog (issue surfaces, CLI name
+	// resolution, realtime refetches) send include_usage=false and get 0.
+	// Anything else keeps the counts, which is what older clients expect.
+	var usage map[string]int64
+	if r.URL.Query().Get("include_usage") != "false" {
+		// Issues in private projects the caller cannot see are not counted
+		// (MUL-8472), as in label usage counts.
+		hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		if usage, err = h.countPropertyUsage(r.Context(), wsUUID, hidden, listed); err != nil {
+			slog.Warn("count property usage failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to list properties")
+			return
+		}
+	}
+	resp := make([]PropertyResponse, len(listed))
+	for i, p := range listed {
+		resp[i] = propertyToResponse(p, usage[uuidToString(p.ID)])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"properties": resp, "total": len(resp)})
+}
+
+// propertyUsageKeysPerScan caps how many definitions one usage scan counts:
+// each becomes an output column, and PostgreSQL allows at most 1664.
+const propertyUsageKeysPerScan = 1000
+
+// countPropertyUsage returns, keyed by property id, how many of the
+// workspace's issues outside hidden projects carry a value for each of the
+// given definitions.
+func (h *Handler) countPropertyUsage(ctx context.Context, workspaceID pgtype.UUID, hidden projectaccess.Hidden, props []db.IssueProperty) (map[string]int64, error) {
+	usage := make(map[string]int64, len(props))
+	for start := 0; start < len(props); start += propertyUsageKeysPerScan {
+		chunk := props[start:min(start+propertyUsageKeysPerScan, len(props))]
+		query, args := propertyUsageQuery(workspaceID, hidden, chunk)
+		counts := make([]int64, len(chunk))
+		dest := make([]any, len(chunk))
+		for i := range counts {
+			dest[i] = &counts[i]
+		}
+		if err := h.DB.QueryRow(ctx, query, args...).Scan(dest...); err != nil {
+			return nil, err
+		}
+		for i, p := range chunk {
+			usage[uuidToString(p.ID)] = counts[i]
+		}
+	}
+	return usage, nil
+}
+
+// propertyUsageQuery counts, in one pass over the workspace's issues, how
+// many carry each definition's key: one COUNT(*) FILTER column per
+// definition, in order.
+//
+// The shape is deliberate:
+//   - Not a per-definition `properties ? id` subquery: idx_issue_properties_gin
+//     is jsonb_path_ops, which cannot serve `?`, so each definition re-read
+//     every issue in the workspace.
+//   - No row per (issue, key), as jsonb_object_keys or an unnest join would
+//     produce: when most issues carry the counted keys, building and grouping
+//     those rows costs more than the per-definition scans did.
+//   - The scan filters on workspace_id (and, for a caller with hidden
+//     projects, project_id) inside an OFFSET 0 subquery, and every JSON
+//     check runs above it. A JSON condition in the same scan
+//     can be checked before workspace_id (PostgreSQL appends the equality it
+//     derives for workspace_id after the other filters). A sequential scan
+//     then reads every other workspace's bags too, which costs most when
+//     other workspaces store large ones.
+//   - `properties || '{}'` detoasts each bag once for all the `?` checks.
+//     Bags past the TOAST threshold would otherwise be fetched and
+//     decompressed again for every `?`. A single definition skips it: its
+//     one `?` reads the bag once already.
+func propertyUsageQuery(workspaceID pgtype.UUID, hidden projectaccess.Hidden, props []db.IssueProperty) (string, []any) {
+	args := make([]any, 0, len(props)+2)
+	args = append(args, workspaceID)
+	scope := "i.workspace_id = $1::uuid"
+	if ids := hidden.Param(); ids != nil {
+		args = append(args, ids)
+		scope += " AND " + hiddenProjectPredicate("i.project_id", fmt.Sprintf("$%d", len(args)))
+	}
+	if len(props) == 1 {
+		args = append(args, uuidToString(props[0].ID))
+		return fmt.Sprintf(`SELECT COUNT(*) FILTER (WHERE s.properties ? $%d::text)
+FROM (
+	SELECT i.properties
+	FROM issue i
+	WHERE %s
+	OFFSET 0
+) s`, len(args), scope), args
+	}
+	columns := make([]string, len(props))
+	for i, p := range props {
+		args = append(args, uuidToString(p.ID))
+		columns[i] = fmt.Sprintf("COUNT(*) FILTER (WHERE s.properties ? $%d::text)", len(args))
+	}
+	return fmt.Sprintf(`SELECT %s
+FROM (
+	SELECT i.properties || '{}'::jsonb AS properties
+	FROM issue i
+	WHERE %s
+	OFFSET 0
+) s
+WHERE s.properties <> '{}'::jsonb`, strings.Join(columns, ", "), scope), args
 }
 
 func (h *Handler) GetProperty(w http.ResponseWriter, r *http.Request) {
@@ -689,6 +765,8 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 	// state that a concurrent config edit's usage census will see (TOCTOU,
 	// clean-room review F1).
 	var updated db.Issue
+	var writtenDef db.IssueProperty
+	var writtenValue []byte
 	var httpStatus int
 	var httpMsg string
 	fail := func(status int, msg string) error {
@@ -718,7 +796,7 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fail(http.StatusBadRequest, err.Error())
 			}
-			if status, msg := h.resolveActorRefs(r, uuidToString(issue.WorkspaceID), refs); status != 0 {
+			if status, msg := resolveActorRefs(r.Context(), q, uuidToString(issue.WorkspaceID), refs); status != 0 {
 				return fail(status, msg)
 			}
 		}
@@ -734,6 +812,8 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 			}
 			return err
 		}
+		writtenDef = def
+		writtenValue = value
 		return nil
 	})
 	if err != nil {
@@ -754,6 +834,10 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 		"properties":     properties,
 		"issue_revision": updated.Revision,
 	})
+	if updated.Revision != issue.Revision {
+		h.recordIssueActivity(r.Context(), updated.WorkspaceID, updated.ID, actorType, actorID, "property_changed",
+			propertyActivityDetails(writtenDef, "set", writtenValue))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"properties": properties, "issue_revision": updated.Revision})
 }
 
@@ -777,7 +861,8 @@ func (h *Handler) DeleteIssueProperty(w http.ResponseWriter, r *http.Request) {
 	// Deleting a value is allowed even for archived definitions — cleanup
 	// must never be blocked. Unknown property ids only need to belong to the
 	// workspace; `properties - key` is a no-op when the key is absent.
-	if _, err := h.Queries.GetIssueProperty(r.Context(), db.GetIssuePropertyParams{ID: propertyID, WorkspaceID: issue.WorkspaceID}); err != nil {
+	def, err := h.Queries.GetIssueProperty(r.Context(), db.GetIssuePropertyParams{ID: propertyID, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "property not found")
 			return
@@ -808,6 +893,10 @@ func (h *Handler) DeleteIssueProperty(w http.ResponseWriter, r *http.Request) {
 		"properties":     properties,
 		"issue_revision": updated.Revision,
 	})
+	if updated.Revision != issue.Revision {
+		h.recordIssueActivity(r.Context(), updated.WorkspaceID, updated.ID, actorType, actorID, "property_changed",
+			propertyActivityDetails(def, "cleared", nil))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"properties": properties, "issue_revision": updated.Revision})
 }
 
@@ -871,17 +960,15 @@ type propertyFilterOperator struct {
 
 // propertyOperatorPattern is the compiled operator alternative: the JSON
 // object {"__op__": "<op>", "def": "<definitionId>", "value": "<value>"} that
-// both propertiesFilterPredicate and the static ListOpenIssues unroll
-// recognize. For `contains` the value is stored already ILIKE-escaped so both
-// consumers can concatenate it into the pattern directly.
+// propertiesFilterPredicate recognizes. For `contains` the value is stored
+// already ILIKE-escaped so it can be concatenated into the pattern directly.
 type propertyOperatorPattern struct {
 	Op    string `json:"__op__"`
 	Def   string `json:"def"`
 	Value string `json:"value"`
 	// Prefilter repeats Value for the `contains` needles worth pre-screening
-	// against LOWER(properties::text) (see prefilterableContainsNeedle). It is
-	// absent — never empty — for the rest, so the static unroll can test for
-	// the key.
+	// against LOWER(properties::text) (see prefilterableContainsNeedle), and is
+	// omitted for the rest.
 	Prefilter string `json:"prefilter,omitempty"`
 }
 
@@ -953,9 +1040,7 @@ func validatePropertyFilterOperator(definitionID string, op propertyFilterOperat
 		}
 		// Canonicalize to plain decimal before storing: ParseFloat accepts forms
 		// Postgres ::numeric rejects ("0x1p4" hex-float, "1_000" underscores on
-		// older PG), and the static open_only unroll casts this exact string
-		// inside SQL — an uncanonicalized value would 500 that path while the
-		// dynamic path (which binds the parsed float) succeeds.
+		// older PG), so an uncanonicalized value would fail the SQL cast.
 		pattern.Value = strconv.FormatFloat(num, 'f', -1, 64)
 	case "before", "after":
 		if _, err := time.Parse("2006-01-02", op.Value); err != nil {
@@ -979,7 +1064,7 @@ func validatePropertyFilterOperator(definitionID string, op propertyFilterOperat
 //
 // The special value noPropertyValue ("__none__") means "unset": it emits the
 // marker object {"__none__": "<definitionId>"} that parseNoPropertyValuePattern
-// and the static ListOpenIssues unroll both recognize as a key-absence check.
+// recognizes as a key-absence check.
 //
 // Returns (nil, true) when the parameter is empty.
 func parsePropertiesFilterParam(w http.ResponseWriter, raw string) ([][]json.RawMessage, bool) {

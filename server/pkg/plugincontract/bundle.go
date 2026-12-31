@@ -292,6 +292,21 @@ func (v *surfaceModuleSyntaxVisitor) Enter(node js.INode) js.IVisitor {
 		if node.Op == js.AwaitToken && v.functionDepth == 0 {
 			v.moduleOnly = true
 		}
+	case *js.ForOfStmt:
+		if node.Await && v.functionDepth == 0 {
+			v.moduleOnly = true
+		}
+	case *js.MethodDecl:
+		js.Walk(v, &node.Name.PropertyName)
+		v.functionDepth++
+		js.Walk(v, &node.Params)
+		js.Walk(v, &node.Body)
+		v.functionDepth--
+		return nil
+	case *js.Field:
+		js.Walk(v, &node.Name.PropertyName)
+		js.Walk(v, node.Init)
+		return nil
 	case *js.FuncDecl, *js.ArrowFunc:
 		v.functionDepth++
 	}
@@ -325,6 +340,7 @@ func validateSkillFile(entry string, content []byte) error {
 // another consented to.
 func zipEntryPaths(reader *zip.Reader) ([]string, error) {
 	paths := make([]string, 0, len(reader.File))
+	seen := make(map[string]bool, len(reader.File))
 	for _, file := range reader.File {
 		name := file.Name
 		if strings.HasSuffix(name, "/") {
@@ -339,9 +355,13 @@ func zipEntryPaths(reader *zip.Reader) ([]string, error) {
 		if strings.ContainsRune(name, '\\') {
 			return nil, fmt.Errorf("plugin package entry %q must use forward slashes", name)
 		}
-		if path.IsAbs(name) || name != path.Clean(name) || strings.HasPrefix(name, "../") {
+		if path.IsAbs(name) || name != path.Clean(name) || name == "." || name == ".." || strings.HasPrefix(name, "../") {
 			return nil, fmt.Errorf("plugin package entry %q must be a plain relative path", name)
 		}
+		if seen[name] {
+			return nil, fmt.Errorf("plugin package contains duplicate entry %q", name)
+		}
+		seen[name] = true
 		paths = append(paths, name)
 	}
 	return paths, nil
@@ -356,9 +376,6 @@ func zipEntryPaths(reader *zip.Reader) ([]string, error) {
 func manifestPrefix(paths []string) (string, error) {
 	candidates := map[string]bool{}
 	for _, name := range paths {
-		if name == ManifestFilename {
-			return "", nil
-		}
 		if dir, file := path.Split(name); file == ManifestFilename {
 			candidates[dir] = true
 		}

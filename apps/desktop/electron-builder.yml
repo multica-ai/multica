@@ -22,6 +22,11 @@ files:
   # because the first arch writes into dist/ mid-run before the second is
   # packaged.
   - "!dist/**"
+  # Dev/test-only files. The renderer's libraries are devDependencies
+  # (electron-vite bundles them into out/), so app.asar carries out/,
+  # resources/ and only the main process's runtime dependencies.
+  - "!{test,scripts}/**"
+  - "!{vitest.config.ts,eslint.config.mjs,.env.*}"
 # Ship the license and attribution notices inside the packaged app, so the
 # NOTICE obligations travel with the installer rather than only the git repo.
 extraResources:
@@ -29,6 +34,8 @@ extraResources:
     to: LICENSE
   - from: ../../NOTICE
     to: NOTICE
+  - from: ../../packages/ee/LICENSE
+    to: packages/ee/LICENSE
 protocols:
   - name: Multica
     schemes:
@@ -39,10 +46,14 @@ asarUnpack:
 # latest-x64-mac.yml so installed macOS 12 clients skip updates they cannot
 # launch. See scripts/mac-update-floor.cjs for why this can't be plain config.
 beforePack: ./scripts/mac-update-floor.cjs
+afterSign: ./scripts/verify-mac-release.mjs
 mac:
   # Electron 44 requires macOS 13 Ventura; declare it on every mac bundle.
   minimumSystemVersion: "13.0.0"
   entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    # Shown in the macOS prompt the first time voice input opens the mic.
+    NSMicrophoneUsageDescription: Multica uses the microphone for voice input when you dictate into chat or comments.
   target:
     - dmg
     - zip
@@ -58,6 +69,14 @@ mac:
   notarize: true
 dmg:
   artifactName: multica-desktop-${version}-mac-${arch}.${ext}
+  # The 548 × 310 background sets the window size. Keep both icons
+  # centered on the pixel art and let electron-builder pair the @2x PNG.
+  background: build/dmg-background.png
+  iconSize: 96
+  iconTextSize: 13
+  contents:
+    - { type: file, x: 132, y: 112 }
+    - { type: link, path: /Applications, x: 416, y: 112 }
 linux:
   # Override the Linux executable name to avoid leaking the scoped npm
   # package name (`@multica/desktop`) into the installed binary, the

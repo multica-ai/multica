@@ -15,6 +15,7 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
+  Comment,
   CreateIssueRequest,
   Issue,
   IssueReaction,
@@ -38,11 +39,14 @@ import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 import {
-  commentContentFromTimeline,
-  shouldAcceptServerRevision,
-} from "@/data/revision";
+  createIdempotencyKey,
+  isSameComment,
+  type CommentRequest,
+} from "@/lib/comment-idempotency";
+import { shouldAcceptServerRevision } from "@/data/revision";
 import {
   advanceCommentRevision,
+  appendTimelineEntry,
   invalidateIssueOwnerProjections,
   onIssueAuxiliaryRevision,
   reconcileIssueFullSnapshotRevision,
@@ -77,7 +81,31 @@ export type CreateCommentVars = {
    *  too. Mirrors web's `CommentInput.handleSubmit` `activeIds` derivation
    *  (`packages/views/issues/components/comment-input.tsx:76-78`). */
   attachmentIds?: string[];
+  /** One per comment; every attempt to send it reuses the key. Never the
+   *  `optimistic-*` id, which is a timestamp and changes on each attempt. */
+  idempotencyKey: string;
 };
+
+/** idempotencyKey → the send of it that has not settled. */
+const commentSendsInFlight = new Map<string, Promise<Comment>>();
+
+/**
+ * Sends a comment, or joins the send of the same key that has not settled, so
+ * one comment never has two sends racing. Registered here rather than in the
+ * mutationFn, which does not run until onMutate is done and, offline, until
+ * the network is back.
+ */
+export function sendComment(
+  { mutateAsync }: Pick<ReturnType<typeof useCreateComment>, "mutateAsync">,
+  vars: CreateCommentVars,
+): Promise<Comment> {
+  const key = vars.idempotencyKey;
+  const inFlight = commentSendsInFlight.get(key);
+  if (inFlight) return inFlight;
+  const send = mutateAsync(vars).finally(() => commentSendsInFlight.delete(key));
+  commentSendsInFlight.set(key, send);
+  return send;
+}
 
 export function useCreateComment(issueId: string) {
   const qc = useQueryClient();
@@ -85,13 +113,13 @@ export function useCreateComment(issueId: string) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
 
   return useMutation({
-    mutationFn: ({ content, parentId, attachmentIds }: CreateCommentVars) =>
-      api.createComment(issueId, content, { parentId, attachmentIds }),
+    mutationFn: ({ content, parentId, attachmentIds, idempotencyKey }: CreateCommentVars) =>
+      api.createComment(issueId, content, { parentId, attachmentIds, idempotencyKey }),
     onMutate: async ({ content, parentId }) => {
       const key = issueKeys.timeline(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<TimelineEntry[]>(key);
-      if (!userId) return { prev, key, optimisticId: null };
+      if (!userId) return { prev, key, optimistic: null };
 
       const optimisticId = `optimistic-${Date.now()}`;
       const optimistic: TimelineEntry = {
@@ -113,7 +141,7 @@ export function useCreateComment(issueId: string) {
         old ? [...old, optimistic] : [optimistic],
       );
 
-      return { prev, key, optimisticId };
+      return { prev, key, optimistic };
     },
     onError: (err, vars, ctx) => {
       // Deliberately do NOT roll back here — the optimistic entry stays in
@@ -123,11 +151,19 @@ export function useCreateComment(issueId: string) {
       // payload needed to re-fire the same submission. Note: this is the
       // only mutation in the issues file that intentionally avoids
       // rollback — every other path treats error as "undo the optimism".
-      if (ctx?.optimisticId) {
-        useFailedCommentsStore.getState().markFailed(ctx.optimisticId, {
+      if (ctx?.optimistic) {
+        const optimistic = ctx.optimistic;
+        // A `comment:created` broadcast with the same author, reply target
+        // and content can arrive before the POST fails and replace this row
+        // (`appendCreatedComment`). Put the row back so the failed send
+        // still has Retry / Discard; the broadcast comment stays as well.
+        // Re-insert in timeline order: comments may have arrived meanwhile.
+        if (wsId) appendTimelineEntry(qc, wsId, issueId, optimistic);
+        useFailedCommentsStore.getState().markFailed(optimistic.id, {
           content: vars.content,
           parentId: vars.parentId,
           attachmentIds: vars.attachmentIds,
+          idempotencyKey: vars.idempotencyKey,
           error: err instanceof Error ? err.message : "Send failed",
         });
       }
@@ -136,15 +172,63 @@ export function useCreateComment(issueId: string) {
     // to keep its optimistic entry so the inline retry UI has something to
     // render against. The success refetch replaces the synthetic id with
     // the server-issued one (same ASC bottom position).
-    onSuccess: (comment) => {
+    onSuccess: (comment, _vars, ctx) => {
       if (wsId) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
+      }
+      // Swap the optimistic row for the saved comment now, so it does not
+      // linger next to it when comment:created already arrived or the refetch
+      // below fails. A replayed key returns the same comment for every send of
+      // it, so drop the row instead when that comment is already shown.
+      const optimisticId = ctx?.optimistic?.id;
+      if (optimisticId && comment.id) {
+        qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(wsId, issueId), (old) => {
+          if (!old) return old;
+          if (old.some((e) => e.type === "comment" && e.id === comment.id)) {
+            return old.filter((e) => e.id !== optimisticId);
+          }
+          return old.map((e) =>
+            e.id === optimisticId ? commentToTimelineEntry(comment) : e,
+          );
+        });
       }
       qc.invalidateQueries({
         queryKey: issueKeys.timeline(wsId, issueId),
       });
     },
   });
+}
+
+/**
+ * Prepares a comment sent from the composer. `restored` is the send whose
+ * text the composer put back after it failed; any other send passes `null`.
+ *
+ * Sending that restored text unchanged is the same comment, so it keeps the
+ * key: while that key's send has not settled (a Retry tapped on the failed
+ * row) `sendComment` joins it instead of sending again; while it has a failed
+ * row, the resend replaces the row instead of stacking another. Once
+ * neither holds (the row was retried or discarded) the key is spent, and any
+ * other text was never that comment — both get a new key.
+ */
+export function prepareComposerComment(
+  qc: ReturnType<typeof useQueryClient>,
+  wsId: string | null,
+  issueId: string,
+  restored: CreateCommentVars | null,
+  request: CommentRequest,
+): CreateCommentVars {
+  if (restored && isSameComment(restored, request)) {
+    const key = restored.idempotencyKey;
+    if (commentSendsInFlight.has(key)) return restored;
+    const failedRows = Object.entries(useFailedCommentsStore.getState().failed).filter(
+      ([, failed]) => failed.idempotencyKey === key,
+    );
+    if (wsId && failedRows.length > 0) {
+      for (const [failedId] of failedRows) discardFailedComment(qc, wsId, issueId, failedId);
+      return restored;
+    }
+  }
+  return { ...request, idempotencyKey: createIdempotencyKey() };
 }
 
 /**
@@ -239,76 +323,6 @@ export function useToggleCommentReaction(issueId: string) {
           issueId,
           vars.commentId,
           reaction.comment_revision,
-        );
-      }
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(wsId, issueId) });
-    },
-  });
-}
-
-/**
- * Edit an existing comment. Replaces `content` (and optionally
- * `attachment_ids`) on the server and patches the matching TimelineEntry
- * in the timeline cache. Mirrors web `useEditComment` semantics.
- *
- * Server returns the full updated Comment; we map it into the timeline's
- * TimelineEntry shape (`type: "comment"`, the rest of Comment fields flat).
- */
-export function useEditComment(issueId: string) {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-
-  return useMutation({
-    mutationFn: ({
-      commentId,
-      content,
-      attachmentIds,
-    }: {
-      commentId: string;
-      content: string;
-      attachmentIds?: string[];
-    }) => {
-      const timeline = qc.getQueryData<TimelineEntry[]>(
-        issueKeys.timeline(wsId, issueId),
-      );
-      return api.updateComment(
-        commentId,
-        content,
-        attachmentIds,
-        commentContentFromTimeline(timeline, commentId),
-      );
-    },
-    onMutate: async ({ commentId, content }) => {
-      const key = issueKeys.timeline(wsId, issueId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<TimelineEntry[]>(key);
-      qc.setQueryData<TimelineEntry[]>(key, (old) =>
-        old?.map((entry) =>
-          entry.type === "comment" && entry.id === commentId
-            ? {
-                ...entry,
-                content,
-                updated_at: new Date().toISOString(),
-              }
-            : entry,
-        ),
-      );
-      return { prev, key };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev !== undefined && ctx.key) {
-        qc.setQueryData(ctx.key, ctx.prev);
-      }
-    },
-    onSuccess: (comment) => {
-      if (wsId) {
-        replaceCommentTimelineEntry(
-          qc,
-          wsId,
-          issueId,
-          commentToTimelineEntry(comment),
         );
       }
     },
@@ -435,9 +449,8 @@ export function useResolveComment(issueId: string) {
  * Toggle a reaction on the issue itself. Cache target is the issue detail
  * query — Issue.reactions is an optional array on the Issue object.
  *
- * Mobile reads issue reactions directly off the detail cache (no separate
- * query like web's issueReactionsOptions). Single source of truth, less
- * code, fewer requests.
+ * Mobile reads issue reactions directly off the detail cache, as web does.
+ * Single source of truth, less code, fewer requests.
  */
 export function useToggleIssueReaction(issueId: string) {
   const qc = useQueryClient();
@@ -547,6 +560,8 @@ export function useUpdateIssue(issueId: string) {
           description_base: _descriptionBase,
           title_base: _titleBase,
           expected_revision: _expectedRevision,
+          blocked_by: _blockedBy,
+          remove_blocked_by: _removeBlockedBy,
           ...optimisticPatch
         } = patch;
         qc.setQueryData<Issue>(key, {

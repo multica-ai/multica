@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, RuntimeDevice } from "../types";
+import type { AgentDetail, RuntimeDevice } from "../types";
 import {
   applyDraftModelChange,
   applyDraftRuntimeChange,
   buildCreateAgentRequest,
   buildDuplicateDraft,
+  restrictedSkillsLeftOut,
   buildInvocationTargets,
   deriveDuplicateAccess,
   isDraftDescriptionWithinLimit,
   type AgentDraft,
 } from "./draft";
+import {
+  agentDescriptionLength,
+  isAgentDescriptionWithinLimit,
+} from "./constants";
 
 const draft = (): AgentDraft => ({
   qoderAgentId: "",
@@ -44,7 +49,7 @@ const OTHER_RUNTIME: RuntimeDevice = {
   name: "Spare laptop",
 } as RuntimeDevice;
 
-const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
+const sourceAgent = (overrides: Partial<AgentDetail> = {}): AgentDetail =>
   ({
     id: "agent-1",
     workspace_id: "ws-1",
@@ -71,7 +76,7 @@ const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
     archived_at: null,
     archived_by: null,
     ...overrides,
-  }) as Agent;
+  }) as AgentDetail;
 
 describe("duplicate access", () => {
   it("preserves scoped member and team grants when duplicating an agent", () => {
@@ -100,6 +105,32 @@ describe("duplicate access", () => {
         permission_mode: "public_to",
         invocation_targets: [{ target_type: "workspace", target_id: null }],
       }).permissionScope,
+    ).toBe("workspace");
+  });
+
+  it("starts the copy as Only me when the plan cannot add a member list", () => {
+    const source = sourceAgent({
+      permission_mode: "public_to",
+      invocation_targets: [
+        { target_type: "member", target_id: "member-1" },
+        { target_type: "team", target_id: "team-1" },
+      ],
+    });
+    const duplicate = buildDuplicateDraft(source, {
+      runtimes: [CODEX_RUNTIME],
+      currentUserId: "user-1",
+      fallbackRuntimeId: "runtime-1",
+      nameSuffix: " copy",
+      canAddInvocationMembers: false,
+    });
+    expect(duplicate).toMatchObject({ permissionScope: "private", memberIds: new Set(), teamIds: new Set() });
+    expect(buildInvocationTargets(duplicate)).toEqual([]);
+    // Workspace-wide access is free, so it is copied either way.
+    expect(
+      deriveDuplicateAccess(
+        { permission_mode: "public_to", invocation_targets: [{ target_type: "workspace", target_id: null }] },
+        false,
+      ).permissionScope,
     ).toBe("workspace");
   });
 });
@@ -269,6 +300,26 @@ describe("agent draft execution overrides", () => {
     expect([...duplicate.skillIds]).toEqual(["skill-1"]);
   });
 
+  it("leaves restricted skills out of a duplicate and counts them", () => {
+    const source = {
+      ...sourceAgent(),
+      skills: [
+        { id: "skill-1", name: "review", description: "" },
+        { id: "skill-2", name: "pricing", description: "", restricted: true },
+      ],
+    };
+    const duplicate = buildDuplicateDraft(source, {
+      runtimes: [CODEX_RUNTIME],
+      currentUserId: "user-1",
+      fallbackRuntimeId: "runtime-1",
+      nameSuffix: " copy",
+    });
+
+    expect([...duplicate.skillIds]).toEqual(["skill-1"]);
+    expect(restrictedSkillsLeftOut(source)).toBe(1);
+    expect(restrictedSkillsLeftOut(sourceAgent())).toBe(0);
+  });
+
   it("drops the execution config when the duplicate falls back to another runtime", () => {
     // Source runtime is gone from the list (deleted, or private to someone
     // else), so the draft lands on the fallback. Keeping the source model here
@@ -313,6 +364,19 @@ describe("agent draft execution overrides", () => {
     // Runes, not UTF-16 units: 255 CJK characters are exactly at the limit.
     expect(isDraftDescriptionWithinLimit("汉".repeat(255))).toBe(true);
     expect(isDraftDescriptionWithinLimit("汉".repeat(256))).toBe(false);
+    // An emoji is 2 UTF-16 units but 1 code point.
+    expect(isDraftDescriptionWithinLimit("😀".repeat(128))).toBe(true);
+    expect(isDraftDescriptionWithinLimit("😀".repeat(255))).toBe(true);
+    expect(isDraftDescriptionWithinLimit("😀".repeat(256))).toBe(false);
+  });
+
+  it("counts description length in code points, like the server", () => {
+    expect(agentDescriptionLength("😀".repeat(128))).toBe(128);
+    expect("😀".repeat(128).length).toBe(256);
+    expect(isAgentDescriptionWithinLimit("😀".repeat(128))).toBe(true);
+    expect(isAgentDescriptionWithinLimit("😀".repeat(256))).toBe(false);
+    // A ZWJ family is several code points, as utf8.RuneCountInString sees it.
+    expect(agentDescriptionLength("👨‍👩‍👧")).toBe(5);
   });
 });
 

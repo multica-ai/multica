@@ -67,6 +67,38 @@ func TestDroppedReplyText(t *testing.T) {
 	}
 }
 
+type fakeBindingMinter struct{ userID, displayName string }
+
+func (f *fakeBindingMinter) Mint(_ context.Context, _, _ pgtype.UUID, userID, displayName string) (BindingToken, error) {
+	f.userID, f.displayName = userID, displayName
+	return BindingToken{Raw: "tok"}, nil
+}
+
+func TestReplierBindingLinkCarriesTheSendersNickname(t *testing.T) {
+	var callback botCallbackData
+	if err := json.Unmarshal([]byte(`{"msgId":"m1","senderStaffId":"staff","senderNick":" Alice ","conversationId":"chat","conversationType":"1","msgtype":"text","text":{"content":"hi"}}`), &callback); err != nil {
+		t.Fatal(err)
+	}
+	msg, ok := inboundFromCallback(&callback, "app")
+	if !ok {
+		t.Fatal("callback was dropped")
+	}
+	config, err := json.Marshal(installConfig{AppID: "app", RobotCode: "robot", AppSecretEncrypted: base64.StdEncoding.EncodeToString([]byte("secret"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDingtalkSendServer(t)
+	minter := &fakeBindingMinter{}
+	r := NewOutboundReplier(OutboundReplierConfig{
+		Binding: minter, Client: NewClient(nil, d.srv.URL), AppURL: "https://multica.example",
+	})
+	r.Reply(context.Background(), engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: config}}, msg,
+		engine.Result{Outcome: engine.OutcomeNeedsBinding, Sender: "staff"})
+	if minter.userID != "staff" || minter.displayName != "Alice" || len(d.sendBodies) != 1 {
+		t.Fatalf("minted for %q named %q and sent %d prompts", minter.userID, minter.displayName, len(d.sendBodies))
+	}
+}
+
 func TestReplierCommandConfirmationsKeepSuccessMarker(t *testing.T) {
 	config, err := json.Marshal(installConfig{AppID: "app", RobotCode: "robot", AppSecretEncrypted: base64.StdEncoding.EncodeToString([]byte("secret"))})
 	if err != nil {
@@ -79,6 +111,7 @@ func TestReplierCommandConfirmationsKeepSuccessMarker(t *testing.T) {
 		success    bool
 		plainReply bool
 	}{
+		{name: "help", result: engine.Result{Outcome: engine.OutcomeHelp}, text: engine.HelpTextEnglish},
 		{name: "clear", result: engine.Result{Outcome: engine.OutcomeFreshPending}, text: "Fresh start ready. Your next chat message will run without previous context.", success: true},
 		{name: "new", result: engine.Result{Outcome: engine.OutcomeChatStarted}, text: "Started a new Multica chat. Your next message will enter it.", success: true},
 		{name: "issue", result: engine.Result{Outcome: engine.OutcomeIngested, IssueID: pgtype.UUID{Valid: true}, IssueWorkspaceSlug: "team-b", IssueIdentifier: "MUL-42", IssueTitle: "✅ Keep this title"}, text: "Created [MUL-42](https://multica.example/team-b/issues/00000000-0000-0000-0000-000000000000) — ✅ Keep this title", success: true},

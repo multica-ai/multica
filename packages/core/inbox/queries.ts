@@ -1,9 +1,13 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { ArchivedInboxPage } from "../types/inbox";
-import { EMPTY_INBOX_FILTERS, type ArchivedInboxFilters } from "./filter-store";
+import { EMPTY_INBOX_FILTERS, archivedInboxQuery, type ArchivedInboxFilters } from "./filters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
+import { groupInboxItemsByIssue } from "./group";
+import { isInboxItemSnoozed } from "./snooze";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import type { InboxItem, InboxWorkspaceUnread } from "../types";
+import { isAwaitingCoalescedRefresh } from "../realtime/coalesced-refresh";
+import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 import { focusManager } from "@tanstack/react-query";
 
 export const inboxKeys = {
@@ -13,6 +17,7 @@ export const inboxKeys = {
   pages: (wsId: string) => [...inboxKeys.archived(wsId), "pages"] as const,
   lookup: (wsId: string) => [...inboxKeys.archived(wsId), "lookup"] as const,
   facets: (wsId: string) => [...inboxKeys.all(wsId), "archived-facets"] as const,
+  snoozed: (wsId: string) => [...inboxKeys.all(wsId), "snoozed"] as const,
   // Account-level (not workspace-scoped): a single shared cache entry that
   // holds unread counts for every workspace the user belongs to.
   unreadSummary: () => ["inbox", "unread-summary"] as const,
@@ -21,27 +26,91 @@ export const inboxKeys = {
 export function inboxListOptions(wsId: string) {
   return queryOptions({
     queryKey: inboxKeys.list(wsId),
-    queryFn: () => api.listInbox(),
+    queryFn: ({ signal, client }) =>
+      isInboxReadFresh(client, wsId)
+        ? api.listInbox(signal, { fresh: true })
+        : api.listInbox(signal),
   });
+}
+
+// Mirrors `inbox.ActiveLimit` (server/internal/inbox/trim.go): the most rows
+// the active list returns. A list this long may leave older ones out.
+const ACTIVE_INBOX_LIMIT = 2000;
+
+/**
+ * The cached list's active rows, or undefined whenever it cannot prove that a
+ * row is not there: not loaded, refetching, invalidated, waiting to be
+ * refreshed for a new notification, or possibly cut off.
+ */
+function knownActiveInboxRows(qc: QueryClient, wsId: string): InboxItem[] | undefined {
+  const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
+  if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return undefined;
+  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return undefined;
+  if (state.data.length >= ACTIVE_INBOX_LIMIT) return undefined;
+  return state.data.filter((row) => !row.archived);
 }
 
 /**
- * @deprecated Legacy array endpoint, capped at 200 groups. New archive
- * consumers must use archivedInboxPagesOptions for the complete archive.
- * Retained for compatibility with legacy cache consumers.
+ * Whether the cached active list proves that reading this row would change
+ * nothing: the row and every other active row on its issue are already read
+ * (the set `useMarkInboxRead` reads). False whenever the list cannot tell,
+ * including when it does not hold the row, as with an archived or snoozed one.
  */
-export function archivedInboxListOptions(wsId: string) {
+export function isInboxRowKnownRead(qc: QueryClient, wsId: string, itemId: string): boolean {
+  const active = knownActiveInboxRows(qc, wsId);
+  const target = active?.find((row) => row.id === itemId);
+  if (!active || !target) return false;
+  const group = target.issue_id ? active.filter((row) => row.issue_id === target.issue_id) : [target];
+  return group.every((row) => row.read);
+}
+
+/**
+ * The same for a whole issue (the set `useMarkIssueInboxRead` reads). An issue
+ * with no active row has nothing to read, unless it may be snoozed: the active
+ * list leaves its rows out, and they can be back before the caches know.
+ */
+export function isIssueInboxKnownRead(qc: QueryClient, wsId: string, issueId: string): boolean {
+  const active = knownActiveInboxRows(qc, wsId);
+  if (!active || snoozedListMayHold(qc, wsId, issueId)) return false;
+  return active.every((row) => row.issue_id !== issueId || row.read);
+}
+
+/**
+ * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, but
+ * reads and most new notifications leave it alone; see
+ * `inboxQueriesExceptSnoozed` in ws-updaters.
+ */
+export function snoozedInboxOptions(wsId: string) {
   return queryOptions({
-    queryKey: inboxKeys.archived(wsId),
-    queryFn: () => api.listArchivedInbox(),
+    queryKey: inboxKeys.snoozed(wsId),
+    queryFn: ({ signal }) => api.listSnoozedInbox(signal),
   });
 }
 
-// Lists the archived dimensions explicitly, so an `idleOnly` carried in from
-// the active inbox never changes the key or refetches the archive.
-function normalizedInboxFilters(filters: ArchivedInboxFilters): ArchivedInboxFilters {
-  return { statuses: [...filters.statuses].sort(), priorities: [...filters.priorities].sort(),
-    actors: [...filters.actors].sort(), unreadOnly: filters.unreadOnly };
+// Whether the snoozed list may hold the issue, or any issue when `issueId` is
+// missing. A list that is not loaded yet may hold anything.
+export function snoozedListMayHold(qc: QueryClient, wsId: string, issueId: string | null) {
+  const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+  if (snoozed === undefined) return true;
+  if (!issueId) return snoozed.length > 0;
+  return snoozed.some((entry) => entry.issue_id === issueId);
+}
+
+/** The snoozed entry for one issue, or undefined when it is not snoozed. */
+export function findSnoozedInboxIssue(
+  snoozed: readonly SnoozedInboxIssue[] | undefined,
+  issueId: string | null | undefined,
+  now = Date.now(),
+): SnoozedInboxIssue | undefined {
+  if (!issueId) return undefined;
+  return snoozed?.find((entry) => entry.issue_id === issueId && new Date(entry.snoozed_until).getTime() > now);
+}
+
+// Keyed by the request parameters themselves: an `agent` selection carried in
+// from the active inbox never changes the key, and the relative windows
+// (received, due date) re-key when the day turns.
+function normalizedInboxFilters(filters: ArchivedInboxFilters): Record<string, string> {
+  return archivedInboxQuery(filters);
 }
 
 // A filter change re-keys the archive. Keep the previous result while the new
@@ -56,7 +125,13 @@ export function archivedInboxPagesOptions(wsId: string, filters: ArchivedInboxFi
   return infiniteQueryOptions({
     queryKey: [...inboxKeys.pages(wsId), normalizedInboxFilters(filters)],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api.listArchivedInboxPage(filters, { cursor: pageParam, signal }),
+    queryFn: ({ pageParam, signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { cursor: pageParam, signal, fresh: true }
+          : { cursor: pageParam, signal },
+      ),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     placeholderData: (previousData, previousQuery) =>
       isSameWorkspace(previousQuery?.queryKey, wsId) ? keepPreviousData(previousData) : undefined,
@@ -65,11 +140,25 @@ export function archivedInboxPagesOptions(wsId: string, filters: ArchivedInboxFi
 }
 
 export function archivedInboxLookupOptions(wsId: string, groupId: string, filters: ArchivedInboxFilters = EMPTY_INBOX_FILTERS) {
+  const prefix = inboxKeys.lookup(wsId);
   return queryOptions({
-    queryKey: [...inboxKeys.lookup(wsId), groupId, normalizedInboxFilters(filters)],
-    queryFn: ({ signal }) => api.listArchivedInboxPage(filters, { groupId, signal }),
+    queryKey: [...prefix, groupId, normalizedInboxFilters(filters)],
+    queryFn: ({ signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { groupId, signal, fresh: true }
+          : { groupId, signal },
+      ),
     enabled: !!groupId,
     retry: false,
+    // A filter change re-asks for the same group. Its last answer stays up
+    // meanwhile, so the open row is judged by the new filters at once instead
+    // of the selection hanging on the request.
+    placeholderData: (previousData, previousQuery) =>
+      isSameWorkspace(previousQuery?.queryKey, wsId) && previousQuery?.queryKey[prefix.length] === groupId
+        ? previousData
+        : undefined,
   });
 }
 
@@ -113,7 +202,10 @@ export function patchArchivedInboxCaches(qc: QueryClient, wsId: string, patch: (
 export function inboxUnreadSummaryOptions() {
   return queryOptions({
     queryKey: inboxKeys.unreadSummary(),
-    queryFn: () => api.getInboxUnreadSummary(),
+    queryFn: ({ signal, client }) =>
+      isAnyInboxReadFresh(client)
+        ? api.getInboxUnreadSummary(signal, { fresh: true })
+        : api.getInboxUnreadSummary(signal),
     enabled: () => focusManager.isFocused(),
     refetchOnWindowFocus: true,
   });
@@ -183,10 +275,9 @@ export function unreadCountForWorkspace(
  * its own; deriving it from `listInbox()` instead downloaded the entire
  * unbounded inbox on every app start just to render a number (MUL-6967).
  *
- * `GET /api/inbox/unread-count` is deliberately not the source: it counts raw
- * notification rows, while the inbox renders one row per issue. The summary
- * endpoint applies the same newest-per-issue rule `deduplicateInboxItems`
- * applies client-side, so this number matches the list the user sees.
+ * The summary endpoint applies the same newest-per-issue rule
+ * `deduplicateInboxItems` applies client-side, so this number matches the
+ * list the user sees.
  */
 export function useInboxUnreadCount(
   wsId: string | null | undefined,
@@ -207,7 +298,10 @@ export function useInboxUnreadCount(
  * (to avoid new array references on every cache update).
  */
 export function deduplicateInboxItems(items: InboxItem[]): InboxItem[] {
-  return groupInboxItemsByIssue(items.filter((i) => !i.archived));
+  // The server leaves snoozed issues out; this drops the ones snoozed since the
+  // list loaded, optimistically or by a row that joined a snooze.
+  const now = Date.now();
+  return groupInboxItemsByIssue(items.filter((i) => !i.archived && !isInboxItemSnoozed(i, now)));
 }
 
 /**
@@ -218,41 +312,4 @@ export function deduplicateInboxItems(items: InboxItem[]): InboxItem[] {
  */
 export function deduplicateArchivedInboxItems(items: InboxItem[]): InboxItem[] {
   return groupInboxItemsByIssue(items.filter((i) => i.archived));
-}
-
-function groupInboxItemsByIssue(items: InboxItem[]): InboxItem[] {
-  const groups = new Map<string, InboxItem[]>();
-  for (const item of items) {
-    const key = item.issue_id ?? item.id;
-    const group = groups.get(key) ?? [];
-    group.push(item);
-    groups.set(key, group);
-  }
-  const merged: InboxItem[] = [];
-  for (const group of groups.values()) {
-    group.sort(
-      (a, b) =>
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-    );
-    const newest = group[0];
-    if (!newest) continue;
-
-    const commentId =
-      newest.details?.comment_id ??
-      group.find((item) => item.details?.comment_id)?.details?.comment_id;
-
-    if (commentId && newest.details?.comment_id !== commentId) {
-      merged.push({
-        ...newest,
-        details: { ...(newest.details ?? {}), comment_id: commentId },
-      });
-      continue;
-    }
-
-    merged.push(newest);
-  }
-  return merged.sort(
-    (a, b) =>
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-  );
 }

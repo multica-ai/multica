@@ -17,6 +17,7 @@ func TestContainsMarkdown(t *testing.T) {
 		"sure, on it",
 		"Hello, world. How are you?", // bare comma + period, no markdown
 		"the build is green",
+		"literal `` and ` without a matching close",
 		"我已经创建了 issue MUL-42", // Chinese + dashed identifier (no `- ` line)
 	}
 	for _, s := range plain {
@@ -35,6 +36,9 @@ func TestContainsMarkdown(t *testing.T) {
 		"> quoted line",
 		"see [docs](https://example.com)",
 		"run `make check` first",
+		"use the `` pair literally, then run `make check` and `make test`",
+		"keep padding in `  ` as before",
+		"show ``a`b`` in the reply",
 		"```go\nfunc foo() {}\n```",
 		"| col1 | col2 |\n|------|------|\n| a    | b    |",
 		"---",

@@ -747,6 +747,8 @@ func (s *RegistrationService) finishSuccess(ctx context.Context, sess *registrat
 		msg := err.Error()
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+			// Give the connection back: the owner is read on another one.
+			_ = tx.Rollback(ctx)
 			msg = s.liveOwnerConflictMessage(ctx, sess.workspaceID, res.ClientID)
 		}
 		s.markError(sess, RegistrationReasonInstallationConflict, msg)
@@ -803,10 +805,6 @@ func (s *RegistrationService) liveOwnerConflictMessage(ctx context.Context, requ
 	default:
 		return "This Feishu app is already connected to another agent in this workspace. Disconnect it there first, then connect it here."
 	}
-}
-
-func (s *RegistrationService) gcDeadline() time.Time {
-	return s.cfg.Now().Add(s.cfg.SessionTTL)
 }
 
 // ErrRegistrationSessionNotFound is what the service returns for

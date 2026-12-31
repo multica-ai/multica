@@ -11,9 +11,12 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
-import type { Agent } from "@multica/core/types";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
+import type { Agent, AgentDetail } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { RESOURCES } from "../../locales";
+import { getTestResources } from "../../test/i18n";
+import enBilling from "../../locales/en/billing.json";
 import {
   NavigationProvider,
   type NavigationAdapter,
@@ -39,7 +42,9 @@ vi.mock("./agent-properties-panel", () => ({
       <span>model:{agent.model}</span>
       <button
         type="button"
-        onClick={() => void onUpdate(agent.id, { model: "new-model" })}
+        // The page rethrows a failed update for the caller; the real panel
+        // handles it, so the stub swallows it.
+        onClick={() => void onUpdate(agent.id, { model: "new-model" }).catch(() => {})}
       >
         update model
       </button>
@@ -53,14 +58,52 @@ vi.mock("./agent-properties-panel", () => ({
   ),
 }));
 vi.mock("./tabs/activity-tab", () => ({
-  AgentWorkSections: ({ onViewAll }: { onViewAll: () => void }) => (
+  AgentWorkSections: ({ onViewAll, children }: React.PropsWithChildren<{ onViewAll: () => void }>) => (
+    <>
     <button type="button" onClick={onViewAll}>
       view all work
     </button>
+    {children}
+    </>
   ),
 }));
+// Reports what the page handed it, so a test can tell the agent's own record
+// apart from a list row and from "not loaded yet".
 vi.mock("./agent-instructions-section", () => ({
-  AgentInstructionsSection: () => <div>instructions-section</div>,
+  AgentInstructionsSection: ({
+    agent,
+    loadFailed,
+    onRetry,
+  }: {
+    agent: { instructions: string } | null;
+    loadFailed?: boolean;
+    onRetry?: () => void;
+  }) => (
+    <div>
+      <span>instructions-section</span>
+      <span data-testid="instructions-state">
+        {agent
+          ? `loaded:${agent.instructions}`
+          : loadFailed
+            ? "failed"
+            : "loading"}
+      </span>
+      <button type="button" onClick={onRetry}>
+        retry instructions
+      </button>
+    </div>
+  ),
+}));
+vi.mock("./agent-channels-section", () => ({
+  AgentChannelLinks: () => <div>channel-links</div>,
+  AgentChannelsSection: () => <div id="messaging-channels">channels-section</div>,
+}));
+vi.mock("./agent-apps-section", () => ({
+  AgentAppsSection: ({ onManage }: { onManage: () => void }) => (
+    <button type="button" onClick={onManage}>
+      manage apps
+    </button>
+  ),
 }));
 vi.mock("./agent-skills-section", () => ({
   AgentSkillsSection: ({ onManage }: { onManage: () => void }) => (
@@ -81,7 +124,6 @@ vi.mock("./agent-advanced-settings", () => ({
       "skills",
       "mcp_config",
       "composio_mcp",
-      "integrations",
     ].includes(value),
   AgentAdvancedSettings: ({
     section,
@@ -223,9 +265,11 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/api", () => {
   class ApiError extends Error {
     status: number;
-    constructor(message: string, status: number) {
+    body: unknown;
+    constructor(message: string, status: number, _statusText?: string, body?: unknown) {
       super(message);
       this.status = status;
+      this.body = body;
     }
   }
   return {
@@ -248,7 +292,7 @@ vi.mock("sonner", () => ({
 
 import { AgentDetailPage } from "./agent-detail-page";
 
-const baseAgent: Agent = {
+const baseAgent: AgentDetail = {
   id: "agent-1",
   workspace_id: "ws-1",
   runtime_id: "runtime-1",
@@ -289,7 +333,7 @@ function renderPage(search = "") {
     getShareableUrl: (path) => `https://app.test${path}`,
   };
   const view = render(
-    <I18nProvider locale="en" resources={RESOURCES}>
+    <I18nProvider locale="en" resources={getTestResources("en")}>
       <NavigationProvider value={navigation}>
         <QueryClientProvider client={queryClient}>
           <AgentDetailPage agentId="agent-1" />
@@ -313,22 +357,65 @@ beforeEach(() => {
   presenceRef.current = new Map();
   runtimesRef.current = [];
   agentsRef.current = [baseAgent];
-  mockGetAgent.mockRejectedValue(new ApiError("not found", 404, "Not Found"));
+  mockGetAgent.mockResolvedValue(baseAgent);
   mockUpdateAgent.mockResolvedValue({ ...baseAgent, model: "new-model" });
   mockArchiveAgent.mockResolvedValue(undefined);
   mockCancelAgentTasks.mockResolvedValue({ cancelled: 2 });
   mockCopyText.mockResolvedValue(true);
+  configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: false });
 });
 
-describe("AgentDetailPage direct-detail fallback", () => {
-  it("does not fetch detail when the workspace list already has the agent", async () => {
+describe("AgentDetailPage instructions", () => {
+  // What the agent list sends: no instructions at all.
+  const { instructions: _omitted, ...listRow } = baseAgent;
+
+  it("takes the instructions from the agent's own record, never from its list row", async () => {
+    // An older server still puts a prompt in the list; it is not the source.
+    agentsRef.current = [{ ...listRow, instructions: "stale list copy" } as Agent];
+    mockGetAgent.mockResolvedValue({ ...baseAgent, instructions: "Be terse." });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("instructions-state")).toHaveTextContent("loaded:Be terse."),
+    );
+    expect(mockGetAgent).toHaveBeenCalledWith("agent-1");
+  });
+
+  it("draws the page from the list row while the agent's record is loading, without an empty prompt", async () => {
+    agentsRef.current = [listRow];
+    mockGetAgent.mockImplementation(() => new Promise(() => {}));
+
     renderPage();
 
     expect(
       await screen.findByRole("button", { name: "Assign work" }),
     ).toBeInTheDocument();
-    expect(mockGetAgent).not.toHaveBeenCalled();
+    // Not `loaded:` with nothing after it: that would be an editable empty prompt.
+    expect(screen.getByTestId("instructions-state")).toHaveTextContent(/^loading$/);
   });
+
+  it("reports a failed load of the agent's record and retries it", async () => {
+    agentsRef.current = [listRow];
+    mockGetAgent.mockRejectedValueOnce(new Error("Network request failed"));
+    mockGetAgent.mockResolvedValue({ ...baseAgent, instructions: "Be terse." });
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("instructions-state")).toHaveTextContent(/^failed$/),
+    );
+    // The rest of the page is still the list row's.
+    expect(screen.getByRole("button", { name: "Assign work" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "retry instructions" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("instructions-state")).toHaveTextContent("loaded:Be terse."),
+    );
+  });
+});
+
+describe("AgentDetailPage direct-detail fallback", () => {
 
   it("keeps the loading skeleton while the detail request is pending", async () => {
     agentsRef.current = [];
@@ -359,6 +446,7 @@ describe("AgentDetailPage direct-detail fallback", () => {
 
   it("shows not found only after the detail endpoint returns 404", async () => {
     agentsRef.current = [];
+    mockGetAgent.mockRejectedValue(new ApiError("not found", 404, "Not Found"));
 
     renderPage();
 
@@ -478,6 +566,23 @@ describe("AgentDetailPage direct-detail fallback", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("rolls back and explains a feature_locked refusal, refetching the plan", async () => {
+    mockUpdateAgent.mockRejectedValue(
+      new ApiError("locked", 403, "Forbidden", { code: "feature_locked", feature: "agent_invocation_members" }),
+    );
+    const { queryClient } = renderPage();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    await screen.findByRole("button", { name: "Assign work" });
+
+    fireEvent.click(screen.getByRole("button", { name: "update model" }));
+
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(enBilling.paid_feature.locked_error),
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workspace-features", "ws-1"] });
+    expect(await screen.findByText("model:")).toBeInTheDocument();
+  });
+
   it("optimistically updates a detail-only cache entry", async () => {
     agentsRef.current = [];
     mockGetAgent.mockResolvedValue(baseAgent);
@@ -537,11 +642,37 @@ describe("AgentDetailPage layout", () => {
     expect(screen.getByText("instructions-section")).toBeInTheDocument();
   });
 
-  it("assigns work through the quick-create modal", async () => {
+  it("shows Apps between Instructions and Skills only while Connected Apps is on", async () => {
+    const { unmount } = renderPage();
+    await screen.findByRole("button", { name: "manage skills" });
+    expect(screen.queryByRole("button", { name: "manage apps" })).not.toBeInTheDocument();
+    unmount();
+
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    renderPage();
+    const apps = await screen.findByRole("button", { name: "manage apps" });
+    const instructions = screen.getByText("instructions-section");
+    const skills = screen.getByRole("button", { name: "manage skills" });
+    expect(instructions.compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(apps.compareDocumentPosition(skills) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("hides Apps on a Qoder Cloud Agents runtime", async () => {
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    runtimesRef.current = [{ id: "runtime-1", provider: "qoder_cloud" }];
+    renderPage();
+    await screen.findByRole("button", { name: "Assign work" });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "manage apps" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("assigns work through the unified create-issue modal", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Assign work" }));
-    expect(mockModalOpen).toHaveBeenCalledWith("quick-create-issue", {
-      agent_id: "agent-1",
+    expect(mockModalOpen).toHaveBeenCalledWith("create-issue", {
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 
@@ -605,6 +736,16 @@ describe("AgentDetailPage deep links", () => {
     expect(replace).toHaveBeenLastCalledWith("/acme/agents/agent-1");
   });
 
+  it("opens the Apps settings from the Apps section", async () => {
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    const { replace } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "manage apps" }));
+    expect(screen.getByTestId("advanced-settings")).toHaveTextContent(
+      "advanced:composio_mcp",
+    );
+    expect(replace).toHaveBeenLastCalledWith("/acme/agents/agent-1?view=composio_mcp");
+  });
+
   it("opens Access settings from the properties panel", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "edit access" }));
@@ -633,7 +774,7 @@ describe("AgentDetailPage deep links", () => {
 describe("AgentDetailPage DM button", () => {
   it("navigates to the chat deep link when the user can chat with the agent", async () => {
     const { push } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "DM" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^New chat with / }));
     expect(push).toHaveBeenCalledWith("/acme/chat?agent=agent-1");
     expect(mockToastError).not.toHaveBeenCalled();
   });
@@ -647,7 +788,7 @@ describe("AgentDetailPage DM button", () => {
     ];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     const { push } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "DM" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^New chat with / }));
     expect(mockToastError).toHaveBeenCalledWith(
       "You don't have access to chat with this agent.",
     );
@@ -662,7 +803,7 @@ describe("AgentDetailPage DM button", () => {
     const { push } = renderPage();
     // The control is an anchor now, so "disabled" is expressed the only way a
     // link can express it: aria-disabled plus removal from the tab order.
-    const dm = await screen.findByRole("button", { name: "DM" });
+    const dm = await screen.findByRole("button", { name: /^New chat with / });
     expect(dm).toHaveAttribute("aria-disabled", "true");
     expect(dm).toHaveAttribute("tabindex", "-1");
     fireEvent.click(dm);
@@ -677,7 +818,7 @@ describe("AgentDetailPage DM button", () => {
     renderPage();
     // The archived banner is the signal the page has settled past loading.
     await screen.findByText(/This agent is archived/);
-    expect(screen.queryByRole("button", { name: "DM" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^New chat with / })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Assign work" }),
     ).not.toBeInTheDocument();
@@ -702,7 +843,7 @@ describe("AgentDetailPage DM button", () => {
       "advanced:general",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "DM" }));
+    fireEvent.click(screen.getByRole("button", { name: /^New chat with / }));
     expect(mockToastError).toHaveBeenCalledWith(
       "Bind a runtime before running this agent.",
     );
@@ -713,10 +854,24 @@ describe("AgentDetailPage DM button", () => {
 });
 
 describe("AgentDetailPage more actions", () => {
-  it("keeps Settings and copy actions but no Archive for a system agent", async () => {
+  it("offers Archive for Mika and says the Mika prompt stops", async () => {
+    agentsRef.current = [{ ...baseAgent, system_key: "mika" }];
+    membersRef.current = [{ user_id: "user-1", role: "admin" }];
+    renderPage();
+
+    await screen.findByRole("button", { name: "Assign work" });
+    fireEvent.click(
+      within(openMoreActions()).getByRole("menuitem", { name: "Archive agent" }),
+    );
+    expect(
+      await screen.findByText(/"Start with Mika" prompt won't appear again/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Settings and copy actions but no Archive for other system agents", async () => {
     // An admin passes `canEditAgent`, so only the system key keeps Archive
     // out of the menu.
-    agentsRef.current = [{ ...baseAgent, system_key: "mika" }];
+    agentsRef.current = [{ ...baseAgent, system_key: "agent_builder:abc" }];
     membersRef.current = [{ user_id: "user-1", role: "admin" }];
     renderPage();
 
@@ -729,7 +884,7 @@ describe("AgentDetailPage more actions", () => {
       within(menu).getByRole("menuitem", { name: "Copy link" }),
     ).toBeInTheDocument();
     expect(
-      within(menu).queryByRole("menuitem", { name: "Archive Agent" }),
+      within(menu).queryByRole("menuitem", { name: "Archive agent" }),
     ).not.toBeInTheDocument();
   });
 
@@ -739,7 +894,7 @@ describe("AgentDetailPage more actions", () => {
 
     await screen.findByRole("button", { name: "Assign work" });
     fireEvent.click(
-      within(openMoreActions()).getByRole("menuitem", { name: "Archive Agent" }),
+      within(openMoreActions()).getByRole("menuitem", { name: "Archive agent" }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
 

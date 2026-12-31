@@ -1,6 +1,6 @@
 import {
-  AlertCircle,
   Archive,
+  Circle,
   CircleDot,
   CircleSlash,
   Clock,
@@ -103,9 +103,6 @@ export const workloadConfig: Record<Workload, WorkloadVisual> = {
   },
   idle: {
     textClass: "text-muted-foreground",
-    icon: AlertCircle,
+    icon: Circle,
   },
 };
-
-// Order used in any future workload chip group; actionable signals first.
-export const workloadOrder: Workload[] = ["working", "queued", "idle"];

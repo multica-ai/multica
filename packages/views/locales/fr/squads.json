@@ -12,7 +12,12 @@
     },
     "no_matches": "Aucun squad correspondant",
     "row_menu": "Actions du squad",
-    "archive_action": "Archiver"
+    "archive_action": "Archiver",
+    "create_blank": "Créer un squad vide",
+    "create_blank_desc": "Partir de zéro avec des agents de cet espace de travail",
+    "import_action": "Importer un squad",
+    "import_action_desc": "Depuis un paquet .squad, un dossier ou une URL GitHub",
+    "export_action": "Exporter le squad"
   },
   "member_type": {
     "agent": "Agent",
@@ -27,13 +32,7 @@
     "success": "Squad archivé"
   },
   "name_editor": {
-    "title": "Renommer le squad",
-    "placeholder": "Nom du squad",
-    "required": "Le nom est obligatoire",
-    "cancel": "Annuler",
-    "save": "Enregistrer",
-    "saved": "Enregistré",
-    "save_failed": "Échec de l'enregistrement"
+    "placeholder": "Nom du squad"
   },
   "add_member_dialog": {
     "title": "Ajouter un membre",
@@ -53,12 +52,9 @@
     "empty": "Ajouter un rôle…",
     "placeholder": "Rôle (par exemple : Relecteur)"
   },
-  "description_dialog": {
-    "title": "Modifier la description",
-    "placeholder_empty": "Ajouter une description",
-    "cancel": "Annuler",
-    "responsibility_placeholder": "De quoi ce squad est-il responsable ?",
-    "save": "Enregistrer"
+  "description_editor": {
+    "empty": "Ajouter une description",
+    "placeholder": "De quoi ce squad est-il responsable ?"
   },
   "members_tab": {
     "section_title": "Membres",
@@ -102,6 +98,21 @@
     "visibility": "Visibilité",
     "visibility_workspace": "Espace de travail"
   },
+  "handoff": {
+    "section_title": "Collaboration",
+    "mode_leader_title": "Le chef attribue",
+    "mode_leader_description": "Chaque étape revient au chef, {{leader}}, qui choisit la suivante. C’est le comportement par défaut des squads existants.",
+    "mode_direct_title": "Les membres se passent la main",
+    "mode_direct_description": "Le chef attribue la première étape et gère les exceptions. Chaque membre choisit l’étape suivante ; passer en revue ou consulter une personne ne réveille plus le chef.",
+    "guard_rounds": "Allers-retours : {{limit}} tours max.",
+    "guard_daily": "{{limit}} passations max. par tâche et par jour",
+    "guard_failed": "Exécution échouée → retour au chef",
+    "guard_no_next": "Pas d’étape suivante → retour au chef",
+    "saved": "Mode de collaboration mis à jour",
+    "brief_title": "Ce que reçoivent les membres",
+    "brief_hint": "Ajouté à chaque exécution sur une tâche assignée à ce squad",
+    "brief_empty": "Aucun agent membre pour l’instant"
+  },
   "toasts": {
     "member_added": "Membre ajouté",
     "member_add_failed": "Échec de l'ajout du membre",
@@ -112,11 +123,12 @@
     "leader_updated": "Responsable mis à jour",
     "leader_update_failed": "Échec de la mise à jour du responsable",
     "archive_failed": "Échec de l'archivage du squad",
-    "instructions_saved": "Instructions enregistrées"
+    "instructions_saved": "Instructions enregistrées",
+    "update_failed": "Échec de l'enregistrement"
   },
   "profile_card": {
     "unavailable": "Squad indisponible",
-    "detail_link": "Détail →",
+    "detail_link": "Voir les détails →",
     "archived": "Archivé",
     "member_count_one": "{{count}} membre",
     "member_count_other": "{{count}} membres",
@@ -125,7 +137,7 @@
     "more_members_other": "+{{count}} de plus"
   },
   "instructions_tab": {
-    "description": "Le chef lit ces instructions chaque fois qu’il travaille sur une tâche assignée à ce squad.",
+    "description": "Le chef et chaque agent membre lisent ces instructions chaque fois qu’ils travaillent sur une tâche assignée à ce squad.",
     "unsaved_changes": "Modifications non enregistrées",
     "save_button": "Enregistrer",
     "placeholder": "Par exemple : commencez toujours par écrire un test qui échoue. Privilégiez des commits petits et atomiques."
@@ -134,7 +146,6 @@
     "mine": "Mes squads",
     "all": "Tous les squads"
   },
-  "toolbar": {},
   "intro": {
     "title": "Réunissez vos agents en squad pour qu'ils travaillent en équipe",
     "description": "Assignez une tâche au squad. Son agent chef la lit, confie chaque étape au membre dont le rôle correspond et suit le travail jusqu'à l'objectif. Vous n'avez qu'un seul interlocuteur.",
@@ -164,5 +175,70 @@
       "role_testing": "Tests",
       "role_product": "Produit"
     }
+  },
+  "export_dialog": {
+    "title": "Exporter {{name}}",
+    "description": "Exporte un paquet SQUAD.md portable avec les membres sélectionnés et les skills liés.",
+    "members_label": "Membres",
+    "selected_count": "{{selected}} / {{total}}",
+    "human_slot_default": "Relecteur humain",
+    "human_slot_badge": "Poste humain",
+    "human_slot_hint": "Exporté comme rôle",
+    "inaccessible_badge": "Restreint",
+    "skills_label": "Skills liés",
+    "skill_origin_link": "URL source",
+    "skill_origin_bundled": "Inclus",
+    "review_notice": "Les variables d'environnement, configurations MCP, runtimes et e-mails des membres sont exclus automatiquement. Les prompts, fichiers de skill et URL source sont exportés tels quels : vérifiez-les ou décochez tout membre ou skill contenant des informations sensibles avant de partager.",
+    "copy_to_workspace": "Copier vers un espace",
+    "copy_menu_hint": "Choisir l’espace cible",
+    "copy_same_workspace": "Dupliquer dans {{workspace}}",
+    "other_window_fallback": "Cet espace de travail est ouvert dans une autre fenêtre. Le paquet .squad a été téléchargé pour que vous puissiez l’y importer.",
+    "cancel": "Annuler",
+    "download": "Télécharger .squad",
+    "exporting": "Exportation...",
+    "load_failed": "Impossible de charger l’aperçu d’exportation.",
+    "toast_downloaded": "Squad exporté",
+    "toast_failed": "Échec de l’exportation du squad"
+  },
+  "import_dialog": {
+    "title": "Importer un squad",
+    "description": "Confiez un paquet .squad, un dossier ou une URL GitHub à un agent pour reconstruire et adapter le squad dans cet espace de travail.",
+    "source_label": "Source du squad",
+    "tab_local": "Paquet local",
+    "tab_github": "URL GitHub",
+    "choose_archive": "Choisir .squad / .zip",
+    "choose_folder": "Choisir un dossier",
+    "packing_folder": "Empaquetage du dossier...",
+    "drop_hint": "Déposez un fichier .squad / .zip ou un dossier de squad ici",
+    "replace_file": "Remplacer",
+    "from_workspace": "depuis {{workspace}}",
+    "file_count_one": "{{count}} fichier",
+    "file_count_other": "{{count}} fichiers",
+    "github_hint": "Collez l’URL d’un dépôt ou sous-dossier public GitHub contenant SQUAD.md.",
+    "agent_label": "Assigner à un agent",
+    "agent_hint": "Lit le paquet et crée les agents, les skills et le squad",
+    "select_agent": "Sélectionner un agent",
+    "agent_online": "En ligne",
+    "no_agents": "Aucun agent doté d’un runtime actif dans cet espace de travail. Connectez d’abord un runtime et ajoutez un agent.",
+    "no_online_agents": "Aucun agent n’est en ligne actuellement. Connectez d’abord un runtime pour lancer l’importation.",
+    "connect_runtime_cta": "Ouvrir les runtimes",
+    "customization_label": "Personnalisation",
+    "customization_hint": "Facultatif",
+    "customization_placeholder": "Ex. : Adapter à notre dépôt Go + Next.js, lier les agents à mon runtime Claude local et ignorer le rôle BDD",
+    "footer_hint": "Crée une tâche assignée à l’agent",
+    "cancel": "Annuler",
+    "submit": "Lancer l’import",
+    "submitting": "Démarrage...",
+    "issue_title_prefix": "Importer le squad",
+    "toast_created": "Tâche d’importation créée",
+    "toast_failed": "Impossible de lancer l’importation du squad",
+    "error_missing_squad_md": "Le dossier sélectionné ne contient pas de fichier SQUAD.md.",
+    "error_empty": "Le fichier ou dossier sélectionné est vide.",
+    "error_too_large": "Le paquet du squad dépasse la limite de 50 Mo.",
+    "error_too_many_files": "Le dossier sélectionné contient trop de fichiers (max 500).",
+    "error_invalid_extension": "Veuillez choisir un paquet .squad ou .zip.",
+    "error_unreadable": "Impossible de lire les fichiers sélectionnés.",
+    "error_invalid_github_url": "Saisissez une URL de dépôt GitHub valide (ex. : https://github.com/owner/repo).",
+    "error_github_url_credentials": "Supprimez les identifiants, jetons, paramètres de requête ou fragments de l’URL GitHub avant d’importer."
   }
 }

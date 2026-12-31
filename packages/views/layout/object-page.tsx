@@ -7,12 +7,14 @@ import {
   useState,
   type ComponentProps,
   type ReactNode,
-  type Ref,
 } from "react";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
-import { ChevronRight, PanelRight, type IconComponent } from "@multica/ui/icons";
+import { useDefaultLayout } from "react-resizable-panels";
+import { useReducedMotion } from "@multica/core/appearance";
+import { ChevronRight, type IconComponent } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -23,6 +25,7 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useT } from "../i18n";
+import { useRestoredScrollRef } from "../platform/scroll-restoration";
 import {
   AnimatedRightSidebar,
   getAnimatedRightSidebarInitialOpen,
@@ -31,11 +34,19 @@ import {
   useRightSidebarShortcut,
 } from "./animated-right-sidebar";
 import { BreadcrumbHeader, type BreadcrumbSegment } from "./breadcrumb-header";
+import { PanelDisclosure } from "./panel-nav";
 
 /** The reading column of an object page; the header above it stays full width. */
-export const OBJECT_PAGE_BODY = "mx-auto w-full max-w-[760px] px-6 py-8";
+export const OBJECT_PAGE_BODY =
+  "mx-auto w-full max-w-[var(--object-page-max-width,760px)] px-[var(--reading-gutter-compact,var(--space-lg,1.5rem))] py-[var(--detail-page-padding-y,var(--space-xl,2rem))] space-y-[var(--detail-section-gap,2rem)]";
+
+const OBJECT_PAGE_SCROLL_KEY = "object";
+
+/** What an object page shows, as themes see it on `data-type`. */
+export type ObjectPageType = "project" | "agent" | "squad" | "runtime" | "member" | "autopilot" | "skill" | "app";
 
 interface ObjectPageProps {
+  type: ObjectPageType;
   /** The lists this object was opened from, each one a link back. */
   segments: BreadcrumbSegment[];
   /** The object's own crumb. */
@@ -55,7 +66,7 @@ interface ObjectPageProps {
    */
   children: ReactNode;
   /** The body scroll owner, for sections that virtualize their rows. */
-  scrollRef?: Ref<HTMLDivElement>;
+  scrollRef?: (el: HTMLDivElement | null) => void;
 }
 
 /**
@@ -64,20 +75,20 @@ interface ObjectPageProps {
  * right panel the header toggles — the layout the issue page already uses.
  * There are no tabs: what a tab would hold is a section of the body.
  */
-export function ObjectPage({ segments, leaf, actions, panel, layoutId, children, scrollRef }: ObjectPageProps) {
+export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, children, scrollRef }: ObjectPageProps) {
   const { t } = useT("layout");
   const isMobile = useIsMobile();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: layoutId });
-  const panelRef = usePanelRef();
   const shortcutTargetRef = useRef<HTMLDivElement | null>(null);
   // Desktop and mobile keep separate state: a mobile sheet that shared the
   // desktop's open default would mount open over the page.
   const {
     open: desktopOpen,
-    visualOpen,
-    motionEnabled,
-    beginToggle,
-    handleResize,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
+    handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(getAnimatedRightSidebarInitialOpen(true, defaultLayout));
   const [mobileOpen, setMobileOpen] = useState(false);
   const open = isMobile ? mobileOpen : desktopOpen;
@@ -91,17 +102,21 @@ export function ObjectPage({ segments, leaf, actions, panel, layoutId, children,
       setMobileOpen((value) => !value);
       return;
     }
-    const sidebar = panelRef.current;
-    if (!sidebar) return;
-    const nextOpen = sidebar.isCollapsed();
-    beginToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) sidebar.expand();
-      else sidebar.collapse();
-    });
-  }, [beginToggle, isMobile, panelRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, isMobile]);
 
   useRightSidebarShortcut(shortcutTargetRef, toggle);
+
+  // The body is the page's one vertical scroller: the platform restores its
+  // offset when the page mounts again (e.g. switching back to its tab).
+  const restoreScrollRef = useRestoredScrollRef(OBJECT_PAGE_SCROLL_KEY);
+  const attachBody = useCallback(
+    (el: HTMLDivElement | null) => {
+      scrollRef?.(el);
+      restoreScrollRef(el);
+    },
+    [scrollRef, restoreScrollRef],
+  );
 
   const header = (
     <BreadcrumbHeader
@@ -116,11 +131,13 @@ export function ObjectPage({ segments, leaf, actions, panel, layoutId, children,
                 label={t(($) => $.object_page.toggle_panel)}
                 shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
                 tooltipSide="bottom"
-                variant={open ? "secondary" : "ghost"}
-                className={open ? undefined : "text-muted-foreground"}
+                variant="ghost"
+                aria-expanded={open}
+                data-sidebar-open={open ? "true" : "false"}
+                className={open ? "text-foreground" : "text-muted-foreground"}
                 onClick={toggle}
               >
-                <PanelRight />
+                <SidebarToggleIcon side="right" open={open} />
               </IconButton>
             ) : null}
           </>
@@ -129,11 +146,19 @@ export function ObjectPage({ segments, leaf, actions, panel, layoutId, children,
     />
   );
 
-  const body = <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>;
+  const body = (
+    <div
+      ref={attachBody}
+      data-tab-scroll-root={OBJECT_PAGE_SCROLL_KEY}
+      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+    >
+      {children}
+    </div>
+  );
 
   if (!panel) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div data-mc="object-page" data-type={type} className="flex min-h-0 flex-1 flex-col">
         {header}
         {body}
       </div>
@@ -141,7 +166,7 @@ export function ObjectPage({ segments, leaf, actions, panel, layoutId, children,
   }
 
   return (
-    <div ref={shortcutTargetRef} className="flex min-h-0 flex-1 flex-col">
+    <div ref={shortcutTargetRef} data-mc="object-page" data-type={type} className="flex min-h-0 flex-1 flex-col">
       {header}
       <ResizablePanelGroup
         orientation="horizontal"
@@ -157,16 +182,15 @@ export function ObjectPage({ segments, leaf, actions, panel, layoutId, children,
           <ResizablePanel
             id="sidebar"
             {...rightSidebarPanelMotionProps}
-            data-right-sidebar-motion={motionEnabled ? "enabled" : undefined}
-            defaultSize={desktopOpen ? 300 : 0}
+            defaultSize={sidebarDefaultOpen ? 300 : 0}
             minSize={260}
             maxSize={420}
             collapsible
             groupResizeBehavior="preserve-pixel-size"
-            panelRef={panelRef}
-            onResize={handleResize}
+            panelRef={sidebarRef}
+            onResize={handleDesktopSidebarResize}
           >
-            <AnimatedRightSidebar open={visualOpen} motionEnabled={motionEnabled}>
+            <AnimatedRightSidebar open={desktopOpen} contentRef={sidebarContentRef}>
               {panel}
             </AnimatedRightSidebar>
           </ResizablePanel>
@@ -240,23 +264,89 @@ export function ObjectSection({
   action,
   children,
   className,
+  collapsible = false,
+  defaultOpen = true,
 }: {
   title: ReactNode;
   count?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** The title folds the section away, like a panel section; the action hides with it. */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
 }) {
+  const [stateOpen, setOpen] = useState(defaultOpen);
+  const open = !collapsible || stateOpen;
+  // Clip only while closed or mid-transition so focus rings on interactive
+  // descendants (inputs, editors, buttons) stay whole at rest (motion.md).
+  const [settledOpen, setSettledOpen] = useState(open);
+  const reduceMotion = useReducedMotion();
+  const isSettledOpen = open && (reduceMotion || settledOpen);
+
+  const toggleOpen = () => {
+    const next = !stateOpen;
+    if (!next) setSettledOpen(false);
+    setOpen(next);
+  };
   return (
-    <section className={cn("space-y-2", className)}>
+    <section className={cn(!collapsible && "space-y-2", className)}>
       <div className="flex h-7 items-center gap-2">
-        <h2 className="text-body font-medium">{title}</h2>
+        <h2 className="text-body font-medium">
+          {collapsible ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              className={cn(
+                "-ml-1.5 flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent/70",
+                !open && "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={toggleOpen}
+            >
+              {title}
+              <ChevronRight
+                aria-hidden="true"
+                className={cn(
+                  "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  open && "rotate-90",
+                )}
+              />
+            </button>
+          ) : (
+            title
+          )}
+        </h2>
         {count !== undefined && count !== null ? (
           <span className="text-caption tabular-nums text-muted-foreground">{count}</span>
         ) : null}
-        {action ? <div className="ml-auto flex items-center gap-1">{action}</div> : null}
+        {open && action ? <div className="ml-auto flex items-center gap-1">{action}</div> : null}
       </div>
-      {children}
+      {/* Folded content stays mounted, so an editor's unsaved draft survives. */}
+      {collapsible ? (
+        <div
+          aria-hidden={!open}
+          inert={!open}
+          style={{ visibility: open ? "visible" : "hidden" }}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && open) {
+              setSettledOpen(true);
+            }
+          }}
+          className={cn(
+            "grid grid-cols-1 transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
+            open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0",
+          )}
+        >
+          {/* Lock inline sizing (`grid-cols-1` + `min-w-0`) so dropping
+              `overflow-hidden` at rest never lets intrinsic child widths
+              expand the grid track past the reading column (MUL-11739). */}
+          <div className={cn("min-h-0 min-w-0", !isSettledOpen && "overflow-hidden")}>
+            <div className="pt-2">{children}</div>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
     </section>
   );
 }
@@ -310,8 +400,10 @@ export function ObjectSectionEmpty({
 }) {
   return (
     <div
+      data-mc="empty-state"
+      data-variant="section"
       className={cn(
-        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input py-2.5 pr-2.5 pl-3.5 text-muted-foreground",
+        "flex min-h-13 items-center gap-3 rounded-lg border border-dashed border-input px-3 py-2 text-muted-foreground",
         className,
       )}
     >
@@ -328,44 +420,60 @@ export function ObjectSectionEmpty({
 /** A titled group in the properties panel, collapsible like the issue page's. */
 export function ObjectPanelSection({
   title,
+  action,
   children,
   defaultOpen = true,
 }: {
   title: ReactNode;
+  /** A quiet action at the right of the title (View all), shown while open. */
+  action?: ReactNode;
   children: ReactNode;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        className={cn(
-          "mb-2 flex w-full items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors hover:bg-accent/70",
-          !open && "text-muted-foreground hover:text-foreground",
-        )}
-        onClick={() => setOpen(!open)}
-      >
-        {title}
-        <ChevronRight
+      <div className="mb-2 flex items-center gap-1">
+        <button
+          type="button"
+          aria-expanded={open}
           className={cn(
-            "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform",
-            open && "rotate-90",
+            "flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-1 text-caption font-medium transition-colors hover:bg-accent/70",
+            !open && "text-muted-foreground hover:text-foreground",
           )}
-        />
-      </button>
-      {open ? <div className="space-y-0.5 pl-2">{children}</div> : null}
+          onClick={() => setOpen(!open)}
+        >
+          {title}
+          <ChevronRight
+            className={cn(
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              open && "rotate-90",
+            )}
+          />
+        </button>
+        {open && action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+      </div>
+      <PanelDisclosure open={open}>
+        <div className="space-y-0.5 pl-2">{children}</div>
+      </PanelDisclosure>
     </div>
   );
 }
 
-/** One label and value in the properties panel; the value may be a picker. */
+/**
+ * One label and value in the properties panel; the value may be a picker.
+ *
+ * Top-aligned like `PropRow`: the label is one 32px line and the value centres
+ * within at least that height, so a value that wraps (several label chips)
+ * keeps the label beside its first line.
+ */
 export function ObjectProperty({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="-mx-2 flex min-h-8 items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent/50">
-      <span className="w-20 shrink-0 truncate text-caption text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-caption">{children}</div>
+    <div className="-mx-2 flex min-h-8 items-start gap-2 rounded-md px-2 transition-colors hover:bg-accent/50">
+      <TruncatedTooltip content={label} focusable>
+        <span className="w-20 shrink-0 truncate text-caption leading-8 text-muted-foreground">{label}</span>
+      </TruncatedTooltip>
+      <div className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 truncate text-caption">{children}</div>
     </div>
   );
 }

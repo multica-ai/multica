@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -40,7 +41,7 @@ type OutcomeReplierQueries interface {
 // BindingTokenService. Keeping this as an interface lets tests pin the Lark
 // binding URL without constructing a database-backed token service.
 type BindingTokenMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID, displayName string) (BindingToken, error)
 }
 
 // noopReplier is the safe default when Lark is wired without an
@@ -53,7 +54,7 @@ type noopReplier struct {
 
 func (n *noopReplier) Reply(ctx context.Context, inst Installation, msg InboundMessage, res DispatchResult) {
 	switch res.Outcome {
-	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, OutcomeIssueUsage:
+	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, Outcome(engine.OutcomeHelp), Outcome(engine.OutcomeNeedsVerification), OutcomeIssueUsage:
 		n.log.Warn("lark outcome replier: outbound reply skipped (replier not wired)",
 			"outcome", string(res.Outcome),
 			"installation_id", uuidString(inst.ID),
@@ -172,6 +173,14 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 				"err", err.Error(),
 			)
 		}
+	case Outcome(engine.OutcomeNeedsVerification):
+		if err := r.sendChatNotice(ctx, inst, msg, engine.VerificationNoticeChinese(engine.Result{VerifyURL: res.VerifyURL})); err != nil {
+			r.log.Warn("lark outcome replier: verification notice failed",
+				"installation_id", uuidString(inst.ID),
+				"chat_id", string(msg.ChatID),
+				"err", err.Error(),
+			)
+		}
 	case OutcomeAgentArchived:
 		if err := r.sendChatNotice(ctx, inst, msg, agentArchivedCopy); err != nil {
 			r.log.Warn("lark outcome replier: archived notice failed",
@@ -191,6 +200,14 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 	case OutcomeChatStarted:
 		if err := r.sendChatNotice(ctx, inst, msg, chatStartedCopy); err != nil {
 			r.log.Warn("lark outcome replier: new-chat confirmation failed", "installation_id", uuidString(inst.ID), "chat_id", string(msg.ChatID), "err", err.Error())
+		}
+	case Outcome(engine.OutcomeHelp):
+		if err := r.sendChatNotice(ctx, inst, msg, engine.HelpTextChinese); err != nil {
+			r.log.Warn("lark outcome replier: help reply failed",
+				"installation_id", uuidString(inst.ID),
+				"chat_id", string(msg.ChatID),
+				"err", err.Error(),
+			)
 		}
 	case OutcomeIssueUsage:
 		copy := issueUsageCopy
@@ -231,15 +248,15 @@ func (r *LarkOutcomeReplier) sendBindingPrompt(ctx context.Context, inst Install
 	if r.appURL == "" {
 		return errors.New("app_url not configured")
 	}
-	token, err := r.bindingSvc.Mint(ctx, inst.WorkspaceID, inst.ID, res.SenderOpenID)
-	if err != nil {
-		return fmt.Errorf("mint binding token: %w", err)
-	}
-	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
 	creds, err := r.installationCredentials(inst)
 	if err != nil {
 		return err
 	}
+	token, err := r.bindingSvc.Mint(ctx, inst.WorkspaceID, inst.ID, res.SenderOpenID, r.displayName(ctx, creds, res.SenderOpenID))
+	if err != nil {
+		return fmt.Errorf("mint binding token: %w", err)
+	}
+	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
 	if err := r.client.SendBindingPromptCard(ctx, BindingPromptParams{
 		InstallationID: creds,
 		OpenID:         res.SenderOpenID,
@@ -253,7 +270,31 @@ func (r *LarkOutcomeReplier) sendBindingPrompt(ctx context.Context, inst Install
 		}
 		return err
 	}
+	// The binding card lands in the member's private chat with the bot, so
+	// a group trigger would otherwise get no visible reply at all and the
+	// bot looks unresponsive. Point the member at their private chat
+	// without stating their binding status in front of the group; the
+	// bind link itself stays private.
+	if msg.ChatType == ChatTypeGroup {
+		if ackErr := r.sendChatNotice(ctx, inst, msg, bindingPromptSentCopy); ackErr != nil {
+			return fmt.Errorf("binding prompt sent but group notice failed: %w", ackErr)
+		}
+	}
 	return nil
+}
+
+// displayName looks up the sender's name for the confirmation page. Message
+// events carry only the open_id, and an app without the contact scope cannot
+// resolve it, so a failure leaves the page showing the ID alone.
+func (r *LarkOutcomeReplier) displayName(ctx context.Context, creds InstallationCredentials, openID OpenID) string {
+	ctx, cancel := context.WithTimeout(ctx, engine.DisplayNameTimeout)
+	defer cancel()
+	names, err := r.client.BatchGetUsers(ctx, creds, []string{string(openID)})
+	if err != nil {
+		r.log.DebugContext(ctx, "lark binding prompt: sender name lookup failed", "error", err)
+		return ""
+	}
+	return names[string(openID)]
 }
 
 func isBindingPromptUnavailable(err error) bool {
@@ -442,5 +483,6 @@ const (
 	chatStartedCopy              = "✅ 已新建 Multica 对话。你的下一条消息会进入该对话。"
 	issueUsageCopy               = "请填写任务标题，格式如下：\n\n`/issue <标题>`\n`[描述]`（可选）"
 	issueUsageWithMediaCopy      = "请添加标题，并与图片或视频一起重新发送（*图片或视频可以位于命令之前或之后*）：\n\n`/issue <标题>`\n`[描述]`（可选）"
+	bindingPromptSentCopy        = "请查看你与机器人的私聊，并按提示操作。\n完成后回到群里重新 @ 我。"
 	bindingPromptUnavailableCopy = "你还未绑定 Multica 账户，绑定卡片未能发送到你的私聊。\n请先打开机器人对话并发送一条消息，再回到群里重试；仍失败请联系管理员检查应用可用范围。"
 )

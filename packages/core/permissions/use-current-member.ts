@@ -19,14 +19,42 @@ export function useCurrentMember(wsId: string): {
   role: MemberRole | null;
   member: MemberWithUser | null;
   isLoading: boolean;
+  /** True only when the initial member read failed with no cached list. */
+  isError: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 } {
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const { data: members, isLoading } = useQuery(memberListOptions(wsId));
+  const {
+    data: members,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery(memberListOptions(wsId));
   const member = members?.find((m) => m.user_id === userId) ?? null;
   return {
     userId,
     role: member?.role ?? null,
     member,
     isLoading,
+    isError: isError && members === undefined,
+    isFetching,
+    refetch,
   };
+}
+
+/**
+ * Whether the current user is a guest of the workspace (MUL-9420). A guest
+ * reaches only its shared projects, so the shell hides everything else and
+ * skips the queries the server would refuse. False while the member list
+ * loads.
+ */
+export function useIsGuest(wsId: string | null | undefined): boolean {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const { data: members } = useQuery({
+    ...memberListOptions(wsId ?? ""),
+    enabled: !!wsId && !!userId,
+  });
+  return !!members?.some((m) => m.user_id === userId && m.role === "guest");
 }

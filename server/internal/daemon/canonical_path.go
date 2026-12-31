@@ -2,10 +2,7 @@
 
 package daemon
 
-import (
-	"path/filepath"
-	"strings"
-)
+import "path/filepath"
 
 func canonicalPath(path string) (string, error) {
 	return filepath.EvalSymlinks(path)
@@ -13,10 +10,10 @@ func canonicalPath(path string) (string, error) {
 
 // discoveredExecutablePath canonicalizes ordinary executable symlinks but
 // preserves entrypoints backed by a known name-dispatching shim. Volta's
-// volta-shim and Vite Plus's vp select the managed package from the invoked
-// name; spawning the final target directly turns `claude --version` into
-// `volta-shim --version` or `vp --version`, so the daemon reads the manager's
-// version instead of the agent's and drops the runtime (#6183, #6702).
+// volta-shim, Vite Plus's vp, and mise select the managed command from the
+// invoked name. Spawning the final target directly probes the manager's
+// version instead of the agent's; `mise app-server` also treats app-server
+// as a mise task instead of starting Codex (#6183, #6702, #10451).
 //
 // The entrypoint's parent is still canonicalized. This keeps paths stable when
 // their containing directory is a symlink or an ephemeral version-manager
@@ -36,18 +33,6 @@ func discoveredExecutablePath(path string) string {
 		return abs
 	}
 	return filepath.Join(realDir, filepath.Base(abs))
-}
-
-func isNameDispatchingAgentShim(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
-	// "vp" is intentionally admitted despite being a short, generic token:
-	// it is Vite Plus's shared dispatcher and, like Volta, selects the managed
-	// package from argv[0]. Keep this exact-match list limited to dispatchers
-	// confirmed to require the invoked entrypoint name. Do not strip executable
-	// extensions: these managers use wrappers or trampolines rather than
-	// name-dispatching symlinks, and that is a Windows shape this file never
-	// compiles for.
-	return base == "volta-shim" || base == "vp"
 }
 
 var executablePathForLaunch = executablePathForLaunchDefault

@@ -8,6 +8,7 @@ import { Pressable, View } from "react-native";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
+import { chatSessionDisplayTitle } from "@/lib/chat-session-title";
 import { useT } from "@/lib/i18n";
 
 interface Props {
@@ -23,13 +24,13 @@ export function ChatTitleButton({
 }: Props) {
   const { t } = useT("chat");
   const agentName = currentAgent?.name ?? t("title.fallback");
-  const subtitle = currentSession?.title || t("sessions.new_chat");
+  const subtitle = chatSessionDisplayTitle(currentSession?.title, t);
 
   return (
     <Pressable
       onPress={onPress}
       hitSlop={4}
-      className="flex-row items-center gap-2 px-2 py-1 rounded-lg active:bg-secondary"
+      className="flex-row items-center gap-2 px-2 py-1 rounded-lg active:bg-secondary min-w-0 max-w-full"
       accessibilityRole="button"
       accessibilityLabel={t("a11y.sessions_agent_picker")}
     >
@@ -39,15 +40,15 @@ export function ChatTitleButton({
         size={24}
         showPresence
       />
-      <View>
-        <View className="flex-row items-center gap-1">
+      <View className="flex-1 min-w-0">
+        <View className="flex-row items-center gap-1 min-w-0">
           <Text
-            className="text-base font-semibold text-foreground"
+            className="text-base font-semibold text-foreground shrink"
             numberOfLines={1}
           >
             {agentName}
           </Text>
-          <Text className="text-xs text-muted-foreground">▼</Text>
+          <Text className="text-xs text-muted-foreground shrink-0">▼</Text>
         </View>
         <Text
           className="text-xs text-muted-foreground"

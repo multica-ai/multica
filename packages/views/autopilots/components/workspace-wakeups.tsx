@@ -5,7 +5,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AlarmClock, Bell, Clock3, AlertCircle, ListChecks, TriangleAlert } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import {
   workspaceWakeupsInfiniteOptions,
   useDisableWorkspaceWakeups,
@@ -69,22 +69,25 @@ import {
 } from "../../issues/components/wakeup-presentation";
 import { wakeupCountsOptions } from "./wakeups-tab";
 import { WakeupsIntro } from "./wakeups-intro";
+import { SystemWakeupDefaults } from "./system-wakeup-defaults";
 
-const SCOPES = ["active", "paused", "disabled", "ended", "all"] as const;
+export const WAKEUP_SCOPES = ["active", "paused", "disabled", "ended", "all"] as const;
 
-type WakeupFilters = Omit<WorkspaceWakeupFilters, "offset">;
+export type WakeupFilters = Omit<WorkspaceWakeupFilters, "offset">;
 
 // Per-row controls (prompt editing, the last run's transcript) stay out of the
 // way until the pointer or focus is on the row.
 const rowIntent =
   "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100";
 
-const rowId = (row: WorkspaceWakeup) => (row.source === "system" ? `system-${row.id}` : row.id);
+export const wakeupRowId = (row: WorkspaceWakeup) => (row.source === "system" ? `system-${row.id}` : row.id);
 
-function useSystemTitle() {
+export function useSystemTitle() {
   const { t } = useT("issues");
   return (row: WorkspaceWakeup) =>
-    row.system_stage != null
+    row.condition?.type === "children_done" && row.condition.timing === "delivered"
+      ? t(($) => $.wakeups.system.title_delivered)
+      : row.system_stage != null
       ? t(($) => $.wakeups.system.title_stage, { stage: row.system_stage })
       : t(($) => $.wakeups.system.title_all);
 }
@@ -169,7 +172,7 @@ function EndsCell({ row }: { row: WorkspaceWakeup }) {
     <span
       className={cn("flex min-w-0 items-center gap-1.5", row.paused_reason && "text-warning")}
       title={
-        row.next_fire_at && row.enabled
+        row.kind !== "event" && row.next_fire_at && row.enabled
           ? `${new Date(row.next_fire_at).toLocaleString(locale, { timeZone: viewTZ })} · ${viewTZ}`
           : undefined
       }
@@ -213,7 +216,7 @@ function RunsCell({ row }: { row: WorkspaceWakeup }) {
 }
 
 /** The sub-issue system rule's per-issue switch. */
-function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) {
+export function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const update = useUpdateIssueSystemWakeup(wsId, row.issue_id);
@@ -224,7 +227,9 @@ function SystemWakeupControl({ row, busy }: { row: WorkspaceWakeup; busy: boolea
       disabled={busy || update.isPending}
       aria-label={`${row.issue_identifier} · ${t(($) => $.wakeups.system.toggle)}`}
       onCheckedChange={(enabled) =>
-        update.mutate({ rule: "child_done", enabled }, { onError: () => toast.error(t(($) => $.wakeups.system.save_error)) })
+        void update.mutateAsync({ rule: "child_done", enabled }).catch(() =>
+          toast.error(t(($) => $.wakeups.system.save_error)),
+        )
       }
     />
   );
@@ -264,9 +269,9 @@ function WakeupControls({ row, busy }: { row: WorkspaceWakeup; busy: boolean }) 
         closed={row.issue_closed}
         pending={busy || !row.can_manage || disable.isPending || enable.isPending}
         onDisable={() =>
-          disable.mutate(row.id, {
-            onError: (err) => toast.error(text.error(err, ti(($) => $.wakeups.disable_error))),
-          })
+          void disable.mutateAsync(row.id).catch((err) =>
+            toast.error(text.error(err, ti(($) => $.wakeups.disable_error))),
+          )
         }
         onEnable={async (input = {}) => {
           await enable.mutateAsync({ id: row.id, revision: row.revision ?? 0, ...input });
@@ -331,7 +336,7 @@ export function WorkspaceWakeupCreate({ open, onOpenChange }: { open: boolean; o
 }
 
 /** One filter dimension of the header's filter menu; the first item is "any". */
-function FilterSub<T extends string>({
+export function FilterSub<T extends string>({
   label,
   value,
   items,
@@ -403,7 +408,7 @@ export function WorkspaceWakeups() {
     const seen = new Set<string>();
     return (query.data?.pages ?? []).flatMap((p) =>
       p.items.filter((row) => {
-        const id = rowId(row);
+        const id = wakeupRowId(row);
         if (seen.has(id)) return false;
         seen.add(id);
         return true;
@@ -516,11 +521,13 @@ export function WorkspaceWakeups() {
   } else {
     body = (
       <CollectionList
+        // Shares the autopilots route with that page's own list.
+        scrollKey="wakeups"
         label={t(($) => $.wakeups.scopes[filters.scope])}
         columns={columns}
         rows={rows}
-        getRowId={rowId}
-        getRowHref={(row) => paths.issueDetail(row.issue_id)}
+        getRowId={wakeupRowId}
+        getRowHref={(row) => paths.issueDetail(issueRouteRef({ id: row.issue_id, identifier: row.issue_identifier }))}
         getRowTitle={(row) => `${row.issue_identifier} ${row.issue_title}`}
         selection={{
           selectedIds: selected,
@@ -546,7 +553,7 @@ export function WorkspaceWakeups() {
         menu={
           <CollectionScopeItems
             value={filters.scope}
-            options={SCOPES.map((scope) => ({
+            options={WAKEUP_SCOPES.map((scope) => ({
               value: scope,
               label: t(($) => $.wakeups.scopes[scope]),
               count: page?.counts[scope],
@@ -580,6 +587,12 @@ export function WorkspaceWakeups() {
           <CollectionCreateButton label={t(($) => $.wakeups.create)} onClick={() => setCreateOpen(true)} />
         }
       />
+      <SystemWakeupDefaults
+        onShowCustomized={() => {
+          // Issues that turned the rule off sit under "Turned off", so widen the scope.
+          if (!batch.isPending) change({ scope: "all", kind: "all", source: "system", agent_id: "" });
+        }}
+      />
       {pausedCount > 0 && latestPaused && filters.scope !== "paused" && (
         <div
           role="status"
@@ -587,12 +600,18 @@ export function WorkspaceWakeups() {
         >
           <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
           <span className="min-w-0 flex-1">
-            {t(($) => $.wakeups.banner, {
-              count: pausedCount,
-              issue: latestPaused.issue_identifier,
-              condition: text.trigger(latestPaused),
-              reason: text.pausedReason(latestPaused) ?? "",
-            })}
+            {pausedCount === 1
+              ? t(($) => $.wakeups.banner_single, {
+                  issue: latestPaused.issue_identifier,
+                  condition: text.trigger(latestPaused),
+                  reason: text.pausedReason(latestPaused) ?? "",
+                })
+              : t(($) => $.wakeups.banner, {
+                  count: pausedCount,
+                  issue: latestPaused.issue_identifier,
+                  condition: text.trigger(latestPaused),
+                  reason: text.pausedReason(latestPaused) ?? "",
+                })}
           </span>
           <Button size="sm" variant="outline" onClick={() => change({ scope: "paused" })}>
             {t(($) => $.wakeups.banner_view)}

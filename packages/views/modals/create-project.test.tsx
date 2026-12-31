@@ -10,6 +10,14 @@ const apiRepoUrl = "https://github.com/multica-ai/api";
 const apiRepoDescription = "API and daemon runtime";
 const webRepoUrl = "https://github.com/multica-ai/web";
 
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(
+    (selector: (state: { user: { id: string } }) => unknown) =>
+      selector({ user: { id: "user-1" } }),
+    { getState: () => ({ user: { id: "user-1" } }) },
+  ),
+}));
+
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: [] }),
   // The modal now reads the runtime list to gate worktree mode, and
@@ -18,31 +26,54 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 const createProjectMock = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "p1" }));
+const setProjectDraftMock = vi.hoisted(() => vi.fn());
+const contentEditorRenders = vi.hoisted(() => ({ count: 0 }));
+
+// The access picker needs the signed-in creator when deriving draft members.
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: "user-1" } }),
+}));
 
 vi.mock("@multica/core/projects/mutations", () => ({
   useCreateProject: () => ({ mutateAsync: createProjectMock }),
 }));
 
-vi.mock("@multica/core/projects", () => ({
-  useProjectDraftStore: (selector: (state: unknown) => unknown) =>
-    selector({
-      draft: {
-        title: "",
-        description: "",
-        status: "planned",
-        priority: "medium",
-        leadType: undefined,
-        leadId: undefined,
-        icon: undefined,
-      },
-      setDraft: vi.fn(),
-      clearDraft: vi.fn(),
-    }),
-}));
+vi.mock("@multica/core/projects", () => {
+  const state = {
+    draft: {
+      title: "",
+      description: "",
+      status: "planned",
+      priority: "medium",
+      leadType: undefined,
+      leadId: undefined,
+      icon: undefined,
+    },
+    setDraft: setProjectDraftMock,
+    clearDraft: vi.fn(),
+  };
+  return {
+    useProjectDraftStore: Object.assign(
+      (selector: (s: typeof state) => unknown) => selector(state),
+      { getState: () => state },
+    ),
+  };
+});
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "workspace-1",
 }));
+
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "user-1" } };
+  return {
+    useAuthStore: Object.assign(
+      (selector: (s: typeof state) => unknown) => selector(state),
+      { getState: () => state },
+    ),
+  };
+});
 
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({
@@ -81,6 +112,7 @@ vi.mock("../editor", () => {
     { getMarkdown: () => string },
     { placeholder?: string }
   >(({ placeholder }, ref) => {
+    contentEditorRenders.count += 1;
     const inner = React.useRef<HTMLTextAreaElement>(null);
     React.useImperativeHandle(ref, () => ({
       getMarkdown: () => inner.current?.value ?? "",
@@ -267,6 +299,18 @@ describe("CreateProjectModal", () => {
   // A project that tracks one delivery line has to be able to say so while it
   // is being created — otherwise its very first tasks start from the default
   // branch and the setting is something to discover afterwards.
+  it("names nobody as project lead by default in the classic dialog", async () => {
+    createProjectMock.mockClear();
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText(/project title/i), "Unled");
+    await user.click(screen.getByRole("button", { name: /^create project$/i }));
+
+    const payload = createProjectMock.mock.calls[0]?.[0];
+    expect(payload.lead_type).toBeUndefined();
+    expect(payload.lead_id).toBeUndefined();
+  });
+
   it("attaches a repository with the checkout ref typed beside it", async () => {
     createProjectMock.mockClear();
     const user = userEvent.setup();
@@ -343,6 +387,24 @@ describe("CreateProjectModal", () => {
     expect(create.disabled).toBe(true);
     await user.click(create);
     expect(createProjectMock).not.toHaveBeenCalled();
+  });
+
+  // MUL-10485: every title input event (IME composition updates included)
+  // used to re-render the whole form, which made typing lag on slower
+  // machines. Only the empty/non-empty flip may re-render it.
+  it("does not re-render the form on each title keystroke", async () => {
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    const title = screen.getByPlaceholderText(/project title/i);
+
+    await user.type(title, "G");
+    const afterFirstKey = contentEditorRenders.count;
+    await user.type(title, "ame Client");
+
+    expect(contentEditorRenders.count).toBe(afterFirstKey);
+    expect(setProjectDraftMock).toHaveBeenLastCalledWith({ title: "Game Client" });
+    const create = screen.getByRole("button", { name: /^create project$/i }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
   });
 
   // The same gate has to hold for the keyboard path — TitleEditor's onSubmit

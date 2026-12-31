@@ -18,6 +18,10 @@ import {
   openWorkspaceInNewWindow,
   otherWindowWorkspaces,
 } from "./workspace-windows";
+import {
+  parseDocWindowPath,
+  parseIssueWindowPath,
+} from "../../../shared/entity-window";
 
 function requireRuntimeAppUrl(scope: string): string {
   const runtimeConfig = window.desktopAPI.runtimeConfig;
@@ -62,7 +66,7 @@ function tryRouteToOverlay(path: string): boolean {
       return true;
     }
     if (id) {
-      overlay.open({ type: "invite", invitationId: id });
+      overlay.open({ type: "invitations", invitationId: id });
       return true;
     }
   }
@@ -130,6 +134,25 @@ export function routeContentLinkPath(
   // Empty seed title — the tab bar derives the real title from the URL and
   // cache; a raw path would flash before that resolves.
   store.openTab(path, "", { activate: disposition === "foreground-tab" });
+}
+
+/**
+ * A desktop deep link (an issue or a chat session) explicitly targets its URL,
+ * including a new comment or the chat session to select.
+ */
+export function routeIssueDeepLinkPath(path: string): void {
+  const store = useTabStore.getState();
+  const slug = workspaceSlugForPath(path);
+  if (!slug) return;
+  if (slug !== store.activeWorkspaceSlug) {
+    if (handOffToWorkspaceWindow(slug, path, { navigate: true })) return;
+    store.switchWorkspace(slug, path);
+  } else {
+    store.openTab(path, "", { activate: true });
+  }
+  // Ordinary opens restore a reused tab's view. A deep link must also apply
+  // this address after deduplication, through the session's history flow.
+  useTabStore.getState().navigateActiveSession(path);
 }
 
 /**
@@ -227,7 +250,7 @@ export function DesktopNavigationProvider({
       openInNewTab: (
         path: string,
         title?: string,
-        opts?: { activate?: boolean },
+        opts?: { activate?: boolean; allowDuplicate?: boolean },
       ) => {
         // Cross-workspace "open in new tab" switches workspace and opens
         // the path there (focus follows the user), REGARDLESS of
@@ -247,9 +270,26 @@ export function DesktopNavigationProvider({
           }
           return;
         }
+        if (opts?.allowDuplicate) {
+          const tabId = store.addTab(path, title ?? "");
+          if (tabId && opts.activate) store.setActiveTab(tabId);
+          return;
+        }
         store.openTab(path, title ?? "", { activate: opts?.activate });
       },
       openWorkspaceInNewWindow,
+      openIssueInNewWindow: (path: string, title: string) => {
+        if (!parseIssueWindowPath(path)) return;
+        if (typeof window.desktopAPI.openEntityWindow === "function") {
+          void window.desktopAPI.openEntityWindow({ path, title });
+          return;
+        }
+        void window.desktopAPI.openIssueWindow({ path, title });
+      },
+      openDocInNewWindow: (path: string, title: string) => {
+        if (!parseDocWindowPath(path)) return;
+        void window.desktopAPI.openEntityWindow?.({ path, title });
+      },
       workspacesInOtherWindows: () => [...otherWindowWorkspaces()],
       getShareableUrl: (path: string) => `${appUrl}${path}`,
     }),

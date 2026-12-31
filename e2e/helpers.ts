@@ -1,5 +1,5 @@
-import { expect, type Page } from "@playwright/test";
-import { TestApiClient } from "./fixtures";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { API_BASE, TestApiClient } from "./fixtures";
 
 const DEFAULT_E2E_NAME = "E2E User";
 const E2E_WORKER = process.env.TEST_PARALLEL_INDEX ?? process.env.TEST_WORKER_INDEX ?? "0";
@@ -24,7 +24,33 @@ export async function waitForPageText(page: Page, text: string, timeout = 30000)
 
 export async function reloadAppPage(page: Page) {
   await page.reload({ waitUntil: "domcontentloaded" });
-  await waitForPageText(page, "Issues");
+  await waitForIssuesPage(page);
+}
+
+/**
+ * Keep the one-time Projects introduction from opening over the page. Every
+ * E2E account is new to its browser, so it would open in every workspace.
+ */
+export async function skipProjectsIntro(target: Page | BrowserContext, token: string | null) {
+  const res = await fetch(`${API_BASE}/api/me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`GET /api/me failed: ${res.status}`);
+  const { id } = (await res.json()) as { id: string };
+  await target.addInitScript((userId) => {
+    localStorage.setItem(
+      "multica_projects_feature_intro_seen",
+      JSON.stringify({ state: { seenByUserId: { [userId]: true } }, version: 0 }),
+    );
+  }, id);
+}
+
+/** Open the app signed in, with the floating chat and one-time dialogs closed. */
+export async function signIn(target: Page | BrowserContext, token: string | null) {
+  if (!token) throw new Error("E2E login did not return an auth token");
+  await target.addInitScript((t) => {
+    localStorage.setItem("multica_token", t);
+    localStorage.setItem("multica:chat:isOpen", "false");
+  }, token);
+  await skipProjectsIntro(target, token);
 }
 
 /**
@@ -43,15 +69,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
   );
   await api.markUserOnboarded();
 
-  const token = api.getToken();
-  if (!token) {
-    throw new Error("E2E login did not return an auth token");
-  }
-
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, api.getToken());
   await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
   await waitForIssuesPage(page);
   return workspace.slug;
@@ -69,30 +87,20 @@ export async function createTestApi(): Promise<TestApiClient> {
   return api;
 }
 
-export async function preferManualCreateMode(page: Page) {
-  await page.evaluate(() => {
-    localStorage.setItem(
-      "multica_create_mode",
-      JSON.stringify({ state: { lastMode: "manual" }, version: 0 }),
-    );
-  });
-  await reloadAppPage(page);
-  await waitForIssuesPage(page);
-}
-
 /** The app rail: workspace tiles, spaces, and the account menu. */
 export function appRail(page: Page) {
   return page.getByRole("navigation", { name: "App navigation" });
 }
 
-/** The current workspace's tile in the rail; its accessible name is the workspace name. */
+/** The workspace switcher button at the top of the rail. */
 export function currentWorkspaceTile(page: Page) {
-  return appRail(page)
-    .getByRole("link", { name: /E2E Workspace|Renamed WS/ })
-    .and(page.locator('[aria-current="page"]'));
+  return appRail(page).getByRole("button", { name: "Switch workspace" });
 }
 
 export async function openAccountMenu(page: Page) {
+  // In `next dev`, the Next.js dev indicator sits in the bottom-left corner
+  // directly over the rail's Account button and intercepts pointer clicks.
+  await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
   const accountButton = appRail(page).getByRole("button", { name: "Account" });
   await expect(accountButton).toBeVisible({ timeout: 15000 });
   await accountButton.click();

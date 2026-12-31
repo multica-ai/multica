@@ -6,6 +6,7 @@
   "breadcrumb_aria": "Menu actuel",
   "groups": {
     "pages": "Pages",
+    "views": "Vues",
     "commands": "Commandes",
     "members": "Membres",
     "agents": "Agents",
@@ -15,6 +16,8 @@
     "autopilots": "Automatisations",
     "chats": "Discussions",
     "skills": "Skills",
+    "docs": "Documents",
+    "settings": "Paramètres",
     "cancelled": "Annulés",
     "recent": "Récents",
     "workspaces": "Espaces de travail",
@@ -34,16 +37,20 @@
   },
   "commands": {
     "current_theme_aria": "Thème actuel",
+    "current_mode_aria": "Mode actuel",
     "new_issue": "Nouvelle tâche",
     "new_project": "Nouveau projet",
     "new_autopilot": "Nouvelle automatisation",
     "chat_with_agent": "Discuter avec un agent",
     "change_theme": "Changer de thème...",
+    "cycle_page_width": "Changer la largeur de page",
     "send_feedback": "Envoyer un retour",
     "copy_issue_link": "Copier le lien de la tâche",
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
     "fold_all_comments": "Replier tous les commentaires",
-    "unfold_all_comments": "Déplier tous les commentaires"
+    "unfold_all_comments": "Déplier tous les commentaires",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition"
   },
   "issue": {
     "change_status": "Changer le statut...",
@@ -73,7 +80,7 @@
     "copy_link": "Copier le lien du projet"
   },
   "agent": {
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "assign_issue": "Assigner une tâche à {{name}}...",
     "new_issue": "Nouvelle tâche pour {{name}}",
     "pin_in_chat": "Épingler dans la discussion",
@@ -89,7 +96,8 @@
     "archive": "Archiver",
     "mark_unread": "Marquer comme non lu",
     "mark_all_read": "Tout marquer comme lu dans la boîte de réception",
-    "archive_all_read": "Archiver tous les éléments lus"
+    "archive_all_read": "Archiver tous les éléments lus",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "chat": {
     "link_project": "Associer à un projet...",
@@ -106,7 +114,6 @@
     "project": "Projet",
     "parent": "Tâche parente",
     "quick_actions": "Actions rapides",
-    "theme": "Thème",
     "project_status": "Statut du projet",
     "no_project": "Aucun projet",
     "current": "Actuel"
@@ -114,7 +121,8 @@
   "theme": {
     "light": "Clair",
     "dark": "Sombre",
-    "system": "Système"
+    "system": "Système",
+    "browse_store": "Parcourir la boutique de thèmes..."
   },
   "toast": {
     "link_copied": "Lien copié",
@@ -125,9 +133,14 @@
     "unsubscribed": "Désabonné",
     "label_added": "Libellé {{name}} ajouté",
     "label_removed": "Libellé {{name}} retiré",
-    "label_failed": "Impossible d'ajouter le libellé {{name}} à toutes les tâches",
     "update_failed": "Échec de la mise à jour",
     "assigned": "{{identifier}} assignée à {{name}}"
+  },
+  "search_status": {
+    "comments_incomplete": "Tous les commentaires n'ont pas pu être parcourus : il peut manquer des tâches.",
+    "no_title_matches": "Aucun résultat dans les titres ni les descriptions. Tous les commentaires n'ont pas pu être parcourus.",
+    "failed": "La recherche n'a pas abouti.",
+    "retry": "Réessayer"
   },
   "empty": {
     "no_results": "Aucun résultat.",
@@ -136,18 +149,12 @@
     "type_to_find_people": "Tapez pour trouver des membres et des agents"
   },
   "delegate": {
-    "heading": "Confier à un agent",
-    "create_and_assign": "Créer une tâche et l'assigner à {{name}}",
-    "squad": "Squad",
-    "context_aria": "Contexte joint",
-    "parent": "Sous {{identifier}}",
-    "pick_crumb": "Choisir",
-    "pick_another": "Confier à un autre agent ou squad...",
-    "detected": "Instruction"
+    "row": "Confier à un agent : « {{prompt}} »",
+    "hint": "Créer avec un agent"
   },
   "best": {
     "assign": "Assigner {{subject}} à {{name}}",
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "new_issue_in": "Nouvelle tâche dans {{name}}"
   },
   "types": {
@@ -156,14 +163,15 @@
     "agent": "Agent",
     "autopilot": "Automatisation",
     "squad": "Squad",
-    "member": "Membre"
+    "member": "Membre",
+    "doc": "Document",
+    "chat": "Discussion",
+    "view": "Vue"
   },
   "footer": {
     "navigate": "Naviguer",
     "select": "Valider",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
-    "delegate": "Créer et confier à {{name}}",
-    "search_instead": "Rechercher comme mots-clés",
     "back": "Retour",
     "prefix_commands": "Commandes",
     "prefix_issues": "Tâches",
@@ -171,5 +179,6 @@
   },
   "trigger": {
     "label": "Rechercher..."
-  }
+  },
+  "untitled_doc": "Sans titre"
 }

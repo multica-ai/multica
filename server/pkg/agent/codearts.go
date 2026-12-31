@@ -240,9 +240,8 @@ func (b *codeartsBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		scanResult := b.processEvents(stdout, msgCh)
 
 		// Wait for process exit, then release the cancellation handler.
-		exitErr := cmd.Wait()
+		exitErr := waitOwnedProcessTree(cmd)
 		close(procDone)
-		releaseProcessGroup(cmd)
 		duration := time.Since(startTime)
 
 		// Wait closes the process pipes, so a prompt write still blocked when
@@ -334,7 +333,7 @@ type codeArtsEventResult struct {
 // processEvents reads JSON lines from r, dispatches events to ch, and returns
 // the accumulated result. This is the core scanner loop, extracted for testability.
 func (b *codeartsBackend) processEvents(r io.Reader, ch chan<- Message) codeArtsEventResult {
-	var output strings.Builder
+	var output acpDeliverableTracker
 	var unparsedOutput strings.Builder
 	var sessionID string
 	var usage TokenUsage
@@ -416,6 +415,7 @@ func (b *codeartsBackend) processEvents(r io.Reader, ch chan<- Message) codeArts
 			}
 		case "tool_use":
 			b.handleToolUseEvent(event, ch)
+			output.observe(Message{Type: MessageToolUse})
 			stepProducedOutput = true
 			if event.Part.Metadata == nil || !event.Part.Metadata.ProviderExecuted {
 				stepHasContinuationTool = true
@@ -427,7 +427,7 @@ func (b *codeartsBackend) processEvents(r io.Reader, ch chan<- Message) codeArts
 			stepHasContinuationTool = false
 			awaitingContinuation = false
 			stepProducedOutput = false
-			trySend(ch, Message{Type: MessageStatus, Status: "running"})
+			trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		case "step_finish":
 			openStep = false
 			sawStepFinish = true
@@ -494,10 +494,11 @@ func (b *codeartsBackend) processEvents(r io.Reader, ch chan<- Message) codeArts
 		}
 	}
 
+	finalOutput, _ := output.result()
 	return codeArtsEventResult{
 		status:            finalStatus,
 		errMsg:            finalError,
-		output:            output.String(),
+		output:            finalOutput,
 		sessionID:         sessionID,
 		usage:             usage,
 		noTerminalSignal:  noTerminalSignal,
@@ -534,11 +535,12 @@ func codeArtsStepReportedUsage(part *codeartsEventPart) bool {
 	return t.Cache != nil && (t.Cache.Read > 0 || t.Cache.Write > 0)
 }
 
-func (b *codeartsBackend) handleTextEvent(event codeartsEvent, ch chan<- Message, output *strings.Builder) {
+func (b *codeartsBackend) handleTextEvent(event codeartsEvent, ch chan<- Message, output *acpDeliverableTracker) {
 	text := event.Part.Text
 	if text != "" {
-		output.WriteString(text)
-		trySend(ch, Message{Type: MessageText, Content: text})
+		msg := Message{Type: MessageText, Content: text}
+		output.observe(msg)
+		trySend(ch, msg)
 	}
 }
 
@@ -763,6 +765,10 @@ func buildCodeArtsMCPConfigContent(raw json.RawMessage) (string, error) {
 // discoverCodeArtsModels uses the model catalog command exposed by CodeArts.
 // CodeArts does not expose OpenCode variants, so variant metadata is removed.
 func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	return discoverCodeArtsModelsWithin(ctx, runtimeCmd, 15*time.Second)
+}
+
+func discoverCodeArtsModelsWithin(ctx context.Context, runtimeCmd Command, attemptTimeout time.Duration) ([]Model, error) {
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = "codearts"
 	}
@@ -777,9 +783,10 @@ func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, e
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+	// A stalled verbose listing must leave the plain listing its own budget.
 	run := func(args ...string) []Model {
+		runCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+		defer cancel()
 		cmd := runtimeCmd.exec(runCtx, args...)
 		hideAgentWindow(cmd)
 		cmd.Env = buildCodeArtsEnv(nil)
@@ -798,7 +805,9 @@ func discoverCodeArtsModels(ctx context.Context, runtimeCmd Command) ([]Model, e
 	return models, nil
 }
 
-var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))`)
+// The OSC body excludes ESC so a sequence ended by ST (ESC \) stops at its own
+// terminator instead of running on to the last one in the string.
+var ansiControlSequenceRe = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 
 func sanitizeCLIOutput(raw string) string {
 	raw = ansiControlSequenceRe.ReplaceAllString(raw, "")

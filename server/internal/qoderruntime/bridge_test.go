@@ -89,6 +89,7 @@ type harness struct {
 	messages                []map[string]any
 	prompt                  string
 	sessionAgent            string
+	sessionMetadata         map[string]string
 	issue                   map[string]any
 	issueStatus             int
 	issueBody               string
@@ -239,13 +240,15 @@ func setup(t *testing.T) *harness {
 		case r.URL.Path == "/sessions" && r.Method == "POST":
 			h.creates++
 			var input struct {
-				Agent     string           `json:"agent"`
-				Resources []map[string]any `json:"resources"`
+				Agent     string            `json:"agent"`
+				Metadata  map[string]string `json:"metadata"`
+				Resources []map[string]any  `json:"resources"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				t.Fatal(err)
 			}
 			h.sessionAgent = input.Agent
+			h.sessionMetadata = input.Metadata
 			h.sessionResources = input.Resources
 			io.WriteString(w, `{"id":"sess_1","status":"idle"}`)
 		case r.URL.Path == "/sessions/sess_1/events" && r.Method == "POST":
@@ -369,6 +372,12 @@ func TestIssueRun(t *testing.T) {
 	}
 	if h.creates != 1 || h.sends != 1 || len(h.messages) != 1 || h.b.state.first() != nil {
 		t.Fatal("incorrect lifecycle")
+	}
+	if h.sessionMetadata["source"] != "multica" {
+		t.Fatalf("session metadata source = %q, want multica", h.sessionMetadata["source"])
+	}
+	if h.sessionMetadata["multica_issue_id"] != "issue-1" || h.sessionMetadata["multica_workspace_id"] == "" {
+		t.Fatalf("session metadata ownership = %#v", h.sessionMetadata)
 	}
 	data, err := os.ReadFile(h.b.path)
 	if err != nil {
@@ -1065,6 +1074,40 @@ func TestMissingAgentBindingFailsBeforeSession(t *testing.T) {
 		if h.creates != 0 || h.status != "failed" {
 			t.Fatal("unbound task created a QCA session")
 		}
+	}
+}
+
+// A run a person starts carries the Connected Apps gateway in mcp_config even
+// when the agent has no apps (GH #12956). Only the agent's own servers count
+// as an override.
+func TestAppsGatewayOverlayIsNotAnOverride(t *testing.T) {
+	gateway := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"https://example.test/apps"}}}`)
+	for _, tc := range []struct {
+		name        string
+		merged      bool
+		withoutApps string
+		rejected    bool
+	}{
+		{name: "gateway only", merged: true},
+		{name: "empty own config", merged: true, withoutApps: `{}`},
+		{name: "own servers", merged: true, withoutApps: `{"mcpServers":{"docs":{"command":"docs-mcp"}}}`, rejected: true},
+		{name: "not merged", rejected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := setup(t)
+			h.task.Agent.McpConfig = gateway
+			h.task.Agent.AppsOverlayMerged = tc.merged
+			if tc.withoutApps != "" {
+				h.task.Agent.McpConfigWithoutApps = json.RawMessage(tc.withoutApps)
+			}
+			if err := h.b.step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			rejected := strings.Contains(fmt.Sprint(h.failure["error"]), "execution overrides")
+			if rejected != tc.rejected || rejected == (h.creates == 1) {
+				t.Fatalf("rejected = %v, creates = %d, failure = %v", rejected, h.creates, h.failure)
+			}
+		})
 	}
 }
 

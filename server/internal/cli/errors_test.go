@@ -92,7 +92,7 @@ func TestHTTPErrorKind(t *testing.T) {
 func TestFormatErrorAllKinds(t *testing.T) {
 	withLang(t, "") // default English
 	allKinds := []ErrorKind{
-		KindNetworkTimeout, KindNetworkDNS, KindNetworkRefused, KindNetworkTLS, KindNetworkOffline, KindNetworkTLSHandshakeTimeout,
+		KindNetworkTimeout, KindNetworkDNS, KindNetworkRefused, KindNetworkTLS, KindNetworkOffline, KindNetworkTLSHandshakeTimeout, KindNetworkIncompleteResponse,
 		KindAuthRequired, KindTaskTokenRejected, KindForbidden, KindNotFound, KindConflict,
 		KindValidation, KindTooLarge, KindRateLimited, KindServerError, KindUnknown,
 	}
@@ -171,6 +171,26 @@ func TestFormatErrorConflictUsesServerMessage(t *testing.T) {
 	}
 	if strings.Contains(got, "/api/issues/abc/comments") {
 		t.Errorf("user message leaked the request path: %q", got)
+	}
+}
+
+// A machine that asks for two-step verification says where to do it instead.
+// Every other 403 keeps the copy that names no cause.
+func TestFormatErrorTwoStepVerificationUsesServerMessage(t *testing.T) {
+	withLang(t, "en_US.UTF-8")
+	forbidden := func(code string) string {
+		return FormatError(fmt.Errorf("update agent: %w", &HTTPError{
+			Method: "PUT", Path: "/api/agents/x", StatusCode: 403,
+			Body: `{"error":"Do this in the web app.","code":"` + code + `"}`,
+		}), false)
+	}
+	for _, code := range []string{"session_required", "second_factor_required"} {
+		if got := forbidden(code); got != "Do this in the web app." {
+			t.Errorf("%s = %q, want the server's sentence", code, got)
+		}
+	}
+	if got := forbidden("something_else"); got != kindMessages[KindForbidden][0] {
+		t.Errorf("another refusal = %q, want the generic copy", got)
 	}
 }
 
@@ -425,6 +445,11 @@ func TestHTTPTimeout(t *testing.T) {
 		{"invalid falls back", "garbage", "30s"},
 		{"zero falls back", "0", "30s"},
 		{"negative falls back", "-5", "30s"},
+		// 1e10 seconds does not fit in a time.Duration and used to wrap negative.
+		{"overflowing seconds fall back", "10000000000", "30s"},
+		// The largest whole number of seconds a time.Duration can hold, and one past it.
+		{"max seconds accepted", "9223372036", "2562047h47m16s"},
+		{"one past max seconds falls back", "9223372037", "30s"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -454,6 +479,7 @@ func TestErrorKindString(t *testing.T) {
 		KindNetworkTLS:                 "network_tls",
 		KindNetworkOffline:             "network_offline",
 		KindNetworkTLSHandshakeTimeout: "network_tls_handshake_timeout",
+		KindNetworkIncompleteResponse:  "network_incomplete_response",
 		KindAuthRequired:               "auth_required",
 		KindTaskTokenRejected:          "task_token_rejected",
 		KindForbidden:                  "forbidden",
@@ -691,7 +717,8 @@ func TestServerErrorCode(t *testing.T) {
 // Windows user whose network dropped the two-packet ClientHello saw only
 // "Request timed out ... raise the limit with MULTICA_HTTP_TIMEOUT", which
 // cannot help: the handshake has its own fixed budget. The copy has to name
-// the one knob that does (GODEBUG=tlsmlkem=0), in both languages.
+// the one knob that does (GODEBUG=tlsmlkem=0), in both languages, and the
+// config key that keeps it for a daemon started at login (GH #11239).
 func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 	raw := errors.New("Post \"https://api.multica.ai/api/tokens\": net/http: TLS handshake timeout")
 	err := wrapTransport(nil, raw)
@@ -706,7 +733,7 @@ func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 
 	withLang(t, "en_US.UTF-8")
 	en := FormatError(err, false)
-	for _, sub := range []string{"TLS handshake", "GODEBUG=tlsmlkem=0"} {
+	for _, sub := range []string{"TLS handshake", "GODEBUG=tlsmlkem=0", "config set disable_tls_mlkem true"} {
 		if !strings.Contains(en, sub) {
 			t.Errorf("EN %q missing %q", en, sub)
 		}
@@ -717,7 +744,7 @@ func TestFormatErrorTLSHandshakeTimeoutHint(t *testing.T) {
 
 	withLang(t, "zh_CN.UTF-8")
 	zh := FormatError(err, false)
-	for _, sub := range []string{"握手", "GODEBUG=tlsmlkem=0"} {
+	for _, sub := range []string{"握手", "GODEBUG=tlsmlkem=0", "config set disable_tls_mlkem true"} {
 		if !strings.Contains(zh, sub) {
 			t.Errorf("ZH %q missing %q", zh, sub)
 		}

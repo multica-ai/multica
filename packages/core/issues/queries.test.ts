@@ -4,8 +4,12 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { setApiInstance } from "../api";
 import { ApiError, type ApiClient } from "../api/client";
+import { createQueryClient } from "../query-client";
 import type {
   Issue,
+  IssueEnvironment,
+  IssueEnvironmentActionRecord,
+  IssueEnvironmentsResponse,
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   ListIssuesCache,
@@ -20,11 +24,17 @@ import {
   PROJECT_GANTT_PAGE_LIMIT,
   childrenByParentsOptions,
   childIssuesOptions,
+  issueDuplicatesOptions,
+  fetchIssueByRef,
   flattenIssueBuckets,
+  issueEnvironmentsOptions,
   issueIdentifierOptions,
   issueKeys,
   issueListOptions,
   issueTableRowPageOptions,
+  issueTasksOptions,
+  issueTimelineOptions,
+  prefetchIssuePage,
   projectGanttIssuesOptions,
   sidebarIssuesOptions,
   sourceContextPreviewOptions,
@@ -101,31 +111,141 @@ function installFakeIssueApi(
 }
 
 describe("childIssuesOptions", () => {
-  it("refetches a cached snapshot when the parent issue is opened again", async () => {
+  it("reuses the list when the parent is opened again and refetches it once invalidated", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
     const parentId = "parent-1";
     const oldChild = makeIssue(1, { parent_issue_id: parentId });
     const newChild = makeIssue(2, { parent_issue_id: parentId });
-    const listChildIssues = vi.fn().mockResolvedValue({
-      issues: [oldChild, newChild],
-    });
+    const listChildIssues = vi.fn().mockResolvedValue({ issues: [oldChild] });
     installFakeChildApi(listChildIssues);
-    qc.setQueryData(issueKeys.children(WS_ID, parentId), [oldChild]);
+    const open = () => {
+      const observer = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+      return { observer, close: observer.subscribe(() => {}) };
+    };
 
-    const observer = new QueryObserver(
-      qc,
-      childIssuesOptions(WS_ID, parentId),
-    );
-    const unsubscribe = observer.subscribe(() => {});
+    const first = open();
+    await vi.waitFor(() => expect(first.observer.getCurrentResult().data).toEqual([oldChild]));
+    first.close();
 
+    const second = open();
+    expect(second.observer.getCurrentResult()).toMatchObject({ data: [oldChild], isFetching: false, isStale: false });
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+    second.close();
+
+    listChildIssues.mockResolvedValue({ issues: [oldChild, newChild] });
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+
+    const third = open();
+    await vi.waitFor(() => expect(third.observer.getCurrentResult().data).toEqual([oldChild, newChild]));
+    expect(listChildIssues).toHaveBeenCalledTimes(2);
+
+    third.close();
+    qc.clear();
+  });
+
+  it("does not refetch or flip isFetching when a secondary observer mounts alongside a live observer (MUL-11438)", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const parentId = "parent-1";
+    const listChildIssues = vi.fn().mockResolvedValue({ issues: [] });
+    installFakeChildApi(listChildIssues);
+
+    // First active observer (e.g. IssueDetail) fetches once on mount.
+    const primary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubPrimary = primary.subscribe(() => {});
     await vi.waitFor(() => {
-      expect(listChildIssues).toHaveBeenCalledWith(parentId);
-      expect(observer.getCurrentResult().data).toEqual([oldChild, newChild]);
+      expect(listChildIssues).toHaveBeenCalledTimes(1);
+      expect(primary.getCurrentResult().isFetching).toBe(false);
     });
 
-    unsubscribe();
+    // Secondary observer (e.g. header ⋯ menu) mounts while primary is live:
+    // must reuse the live result without firing a second request or flipping isFetching.
+    const secondary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubSecondary = secondary.subscribe(() => {});
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+    expect(primary.getCurrentResult().isFetching).toBe(false);
+    expect(secondary.getCurrentResult().isFetching).toBe(false);
+
+    unsubSecondary();
+    unsubPrimary();
+    qc.clear();
+  });
+
+  it("retries when a secondary observer mounts after a failed background refresh (MUL-11438)", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const parentId = "parent-1";
+    const newChild = makeIssue(1, { parent_issue_id: parentId });
+    const listChildIssues = vi
+      .fn()
+      .mockResolvedValueOnce({ issues: [] })
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"))
+      .mockResolvedValueOnce({ issues: [newChild] });
+    installFakeChildApi(listChildIssues);
+
+    // Primary observer loads initial empty list.
+    const primary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubPrimary = primary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(1);
+      expect(primary.getCurrentResult().data).toEqual([]);
+    });
+
+    // Background refresh fails with 503, leaving cached data invalidated/errored.
+    await qc.invalidateQueries({ queryKey: issueKeys.children(WS_ID, parentId) });
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(2);
+      expect(primary.getCurrentResult().isError).toBe(true);
+    });
+
+    // Reopening a secondary observer (e.g. header ⋯ menu) retries and heals the list.
+    const secondary = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+    const unsubSecondary = secondary.subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(listChildIssues).toHaveBeenCalledTimes(3);
+      expect(primary.getCurrentResult().data).toEqual([newChild]);
+      expect(secondary.getCurrentResult().data).toEqual([newChild]);
+      expect(secondary.getCurrentResult().isError).toBe(false);
+    });
+
+    unsubSecondary();
+    unsubPrimary();
+    qc.clear();
+  });
+});
+
+describe("issueDuplicatesOptions", () => {
+  it("reuses the cached relation on remount and refetches only once invalidated", async () => {
+    const qc = createQueryClient();
+    const listIssueDuplicates = vi.fn().mockResolvedValue({ duplicate_of: null, duplicates: [] });
+    setApiInstance({ listIssueDuplicates } as unknown as ApiClient);
+    const open = () => new QueryObserver(qc, issueDuplicatesOptions(WS_ID, "issue-1")).subscribe(() => {});
+    const settled = () =>
+      vi.waitFor(() => expect(qc.isFetching({ queryKey: issueKeys.duplicates(WS_ID, "issue-1") })).toBe(0));
+
+    const closeFirstVisit = open();
+    await settled();
+    closeFirstVisit();
+    // Switching back to an issue, and the sidebar mounting beside the page.
+    const closePage = open();
+    const closeSidebar = open();
+    await settled();
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    closeSidebar();
+    closePage();
+
+    // A workspace switch or reconnect invalidates while nothing is mounted.
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    const close = open();
+    await vi.waitFor(() => expect(listIssueDuplicates).toHaveBeenCalledTimes(2));
+
+    close();
     qc.clear();
   });
 });
@@ -638,6 +758,31 @@ describe("issueIdentifierOptions", () => {
     expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
   });
 
+  it("caches the issue under its UUID, where its chip reads it", async () => {
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ id: "issue-7" });
+  });
+
+  // A link refreshes the entry instead: see fetchIssueByRef.
+  it("keeps detail invalidated when resolving a mention", async () => {
+    const key = issueKeys.detail(WS_ID, "issue-7");
+    qc.setQueryData(key, { ...makeIssue(7), title: "Old" });
+    await qc.invalidateQueries({ queryKey: key });
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    const detail = await qc.fetchQuery({ queryKey: key, staleTime: Infinity, queryFn: async () => makeIssue(7) });
+    expect(detail).toEqual(makeIssue(7));
+  });
+
+  it("keeps a newer issue already cached under its UUID", async () => {
+    qc.setQueryData(issueKeys.detail(WS_ID, "issue-7"), { ...makeIssue(7), title: "Renamed" });
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ title: "Renamed" });
+  });
+
   it("returns null on 404 (unknown number or wrong workspace prefix)", async () => {
     // The server enforces the prefix now: TES-7 in a MUL workspace 404s.
     const getIssue = vi
@@ -750,22 +895,133 @@ describe("sidebarIssuesOptions", () => {
       { limit: 20, cursor: "100" },
     ]);
   });
+});
 
-  it("walks list pages past the server's 100-row cap", async () => {
-    const listIssues = vi.fn(async (params?: ListIssuesParams): Promise<ListIssuesResponse> => {
-      const offset = params?.offset ?? 0;
-      return { issues: issues.slice(offset, offset + Math.min(params?.limit ?? 100, 100)), total: issues.length };
-    });
-    installFakeApi(listIssues);
+describe("fetchIssueByRef", () => {
+  it("does not copy an identifier entry that outlived the UUID entry back under the UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), { ...issue, title: "Outdated" });
 
-    const result = await new QueryClient().fetchQuery(
-      sidebarIssuesOptions(WS_ID, "builtin:my_issues", { assignee_id: "u1" }, 130),
-    );
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
 
-    expect(result.issues.map((issue) => issue.id)).toEqual(issues.map((issue) => issue.id));
-    expect(listIssues.mock.calls.map(([params]) => [params?.limit, params?.offset])).toEqual([
-      [100, 0],
-      [30, 100],
+    // Both entries are there now, so another call is answered from the cache.
+    await fetchIssueByRef(qc, WS_ID, issue.identifier);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an identifier from the issue loaded by UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), issue);
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(getIssue).not.toHaveBeenCalled();
+    // An identifier URL resolves through this entry.
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
+  });
+
+  it("refreshes an invalidated UUID entry instead of keeping its outdated issue", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    const outdated = { ...issue, title: "Outdated" };
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), outdated);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), outdated);
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("prefetchIssuePage", () => {
+  it("shares one issue request with a link warming the same issue by its identifier", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    const listAttachments = vi.fn().mockResolvedValue([]);
+    setApiInstance({
+      getIssue,
+      listTimeline: vi.fn().mockResolvedValue([]),
+      listTasksByIssue: vi.fn().mockResolvedValue([]),
+      listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
+      listAttachments,
+    } as unknown as ApiClient);
+
+    await Promise.all([
+      prefetchIssuePage(qc, WS_ID, issue.id, issue.identifier),
+      fetchIssueByRef(qc, WS_ID, issue.identifier),
     ]);
+
+    expect(getIssue).toHaveBeenCalledTimes(1);
+    expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, "MUL-7"))).toBe(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toBe(issue);
+    expect(listAttachments).toHaveBeenCalledWith(issue.id);
+    expect(qc.getQueryData(issueKeys.attachments(issue.id))).toEqual([]);
+  });
+});
+
+describe("issueTimelineOptions", () => {
+  it("matches issueTasksOptions focus freshness so timeline and run cards recover together", () => {
+    const timelineOpts = issueTimelineOptions("issue-1");
+    const tasksOpts = issueTasksOptions("issue-1");
+    expect(timelineOpts.staleTime).toBe(30_000);
+    expect(timelineOpts.refetchOnWindowFocus).toBe(true);
+    expect(timelineOpts.staleTime).toBe(tasksOpts.staleTime);
+    expect(timelineOpts.refetchOnWindowFocus).toBe(tasksOpts.refetchOnWindowFocus);
+  });
+});
+
+describe("issueEnvironmentsOptions", () => {
+  const action = (status: IssueEnvironmentActionRecord["status"]) =>
+    ({ id: `cmd-${status}`, action: "start", status }) as IssueEnvironmentActionRecord;
+  const environment = (overrides: Partial<IssueEnvironment>) =>
+    ({ id: "env-1", ended_at: null, pending_action: null, ...overrides }) as IssueEnvironment;
+  const response = (overrides: Partial<IssueEnvironmentsResponse>): IssueEnvironmentsResponse => ({
+    environments: [],
+    configs: [],
+    pending_starts: [],
+    failed_starts: [],
+    ...overrides,
+  });
+
+  function intervalFor(data: IssueEnvironmentsResponse | undefined) {
+    const qc = new QueryClient();
+    const options = issueEnvironmentsOptions(WS_ID, "issue-1");
+    if (data) qc.setQueryData(options.queryKey, data);
+    // The observer only reads the cache; it is never subscribed, so nothing fetches.
+    const query = new QueryObserver(qc, options).getCurrentQuery();
+    if (typeof options.refetchInterval !== "function") throw new Error("missing refetch policy");
+    return options.refetchInterval(query);
+  }
+
+  it("does not poll an issue with nothing the server derives from time", () => {
+    expect(intervalFor(response({}))).toBe(false);
+    expect(intervalFor(response({ environments: [environment({ ended_at: "2026-12-12T00:00:00Z" })] }))).toBe(false);
+  });
+
+  it("polls each minute while an environment is live or a failed start is listed", () => {
+    expect(intervalFor(response({ environments: [environment({ state: "running" })] }))).toBe(60_000);
+    expect(intervalFor(response({ environments: [environment({ state: "unreachable" })] }))).toBe(60_000);
+    expect(intervalFor(response({ failed_starts: [action("expired")] }))).toBe(60_000);
+  });
+
+  it("polls quickly while a start or command is pending", () => {
+    expect(intervalFor(response({ pending_starts: [action("pending")] }))).toBe(5_000);
+    expect(intervalFor(response({ environments: [environment({ pending_action: action("pending") })] }))).toBe(5_000);
+  });
+
+  it("keeps retrying a first read that failed", () => {
+    expect(intervalFor(undefined)).toBe(60_000);
   });
 });

@@ -111,7 +111,7 @@ export function QoderDetailPage() {
 
   if (connection.isPending || runtimesLoading) {
     return (
-      <ObjectPage layoutId={LAYOUT_ID} segments={segments} leaf={leaf}>
+      <ObjectPage type="runtime" layoutId={LAYOUT_ID} segments={segments} leaf={leaf}>
         <QoderBodySkeleton />
       </ObjectPage>
     );
@@ -119,7 +119,7 @@ export function QoderDetailPage() {
   const data = connection.data;
   if (connection.isError || data?.available !== true) {
     return (
-      <ObjectPage layoutId={LAYOUT_ID} segments={segments} leaf={leaf}>
+      <ObjectPage type="runtime" layoutId={LAYOUT_ID} segments={segments} leaf={leaf}>
         <CollectionPageState
           icon={AlertCircle}
           tone="destructive"
@@ -167,6 +167,7 @@ export function QoderDetailPage() {
 
   return (
     <ObjectPage
+      type="runtime"
       layoutId={LAYOUT_ID}
       segments={segments}
       leaf={leaf}
@@ -188,7 +189,7 @@ export function QoderDetailPage() {
         ) : undefined
       }
     >
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className={OBJECT_PAGE_BODY}>
         <div className="space-y-3">
           <ObjectIdentity
             media={
@@ -559,7 +560,7 @@ export function DisconnectQoderDialog({
 
 function QoderBodySkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-xl" />
         <div className="flex-1 space-y-2">

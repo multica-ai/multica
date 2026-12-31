@@ -18,7 +18,8 @@ import (
 func TestCommentReplyReceipt(t *testing.T) {
 	const issueID = "11111111-1111-4111-8111-111111111111"
 	const parentID = "22222222-2222-4222-8222-222222222222"
-	body := strings.Repeat("PASS regression\n", 4096) + "验收通过；integration verification pending."
+	// Large, but within the comment limit.
+	body := strings.Repeat("PASS regression\n", 4000) + "验收通过；integration verification pending."
 	for _, mode := range []string{"suggested", "json"} {
 		for _, status := range []int{http.StatusCreated, http.StatusForbidden} {
 			name := mode + "/" + http.StatusText(status)

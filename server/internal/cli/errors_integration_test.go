@@ -31,14 +31,14 @@ func TestDownloadFileInterruptedBodyIsClassified(t *testing.T) {
 		t.Fatalf("lost partial body or underlying error: data=%q err=%v", data, err)
 	}
 	var netErr *NetworkError
-	if !errors.As(err, &netErr) || netErr.Op != "GET /download" {
+	if !errors.As(err, &netErr) || netErr.Kind != KindNetworkIncompleteResponse || netErr.Op != "GET /download" {
 		t.Fatalf("expected download NetworkError, got %T: %v", err, err)
 	}
 	if got := ExitCodeFor(err); got != ExitNetwork {
 		t.Errorf("ExitCodeFor = %d, want %d", got, ExitNetwork)
 	}
-	if msg := FormatError(err, false); !strings.Contains(msg, "network connection") {
-		t.Errorf("FormatError = %q, want network guidance", msg)
+	if msg := FormatError(err, false); !strings.Contains(msg, "response ended before it was complete") {
+		t.Errorf("FormatError = %q, want incomplete response guidance", msg)
 	}
 	if requests.Load() != 1 {
 		t.Errorf("download sent %d requests, want one", requests.Load())
@@ -182,8 +182,8 @@ func TestUploadResponseErrorsAreClassified(t *testing.T) {
 					if !errors.Is(err, io.ErrUnexpectedEOF) {
 						t.Errorf("lost underlying unexpected EOF: %v", err)
 					}
-					if msg := FormatError(err, false); !strings.Contains(msg, "network connection") {
-						t.Errorf("FormatError = %q, want network guidance", msg)
+					if msg := FormatError(err, false); !strings.Contains(msg, "response ended before it was complete") {
+						t.Errorf("FormatError = %q, want incomplete response guidance", msg)
 					}
 				} else if tc.status >= 400 {
 					var httpErr *HTTPError
@@ -309,6 +309,10 @@ func TestHelperStatusErrorsAreClassified(t *testing.T) {
 				if strings.Contains(msg, "/api/") || strings.Contains(msg, "returned") {
 					t.Errorf("FormatError leaked raw detail: %q", msg)
 				}
+				wantID := sc.status == 401 || sc.status == 403 || sc.status == 500
+				if strings.Contains(msg, "request_id=") != wantID {
+					t.Errorf("FormatError = %q, want request ID: %t", msg, wantID)
+				}
 			})
 		}
 
@@ -422,4 +426,36 @@ func TestAPITimeoutRespectsEnv(t *testing.T) {
 			t.Errorf("AtLeastAPITimeout(10s) with env=90s = %v, want %v", got, want)
 		}
 	})
+}
+
+// A 429 shows the limit the server names and how long to wait, and the CLI
+// sends the request once: it never retries a rate limit on its own.
+func TestRateLimitedShowsServerMessageAndWait(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Retry-After", "42")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "Rate limit exceeded: personal access tokens are limited to 2500 requests per hour",
+			"code":  "RATELIMITED",
+		})
+	}))
+	defer srv.Close()
+
+	client := NewAPIClient(srv.URL, "ws-1", "mul_test")
+	err := client.GetJSON(context.Background(), "/api/issues", &struct{}{})
+	if requests.Load() != 1 {
+		t.Fatalf("sent %d requests, want one", requests.Load())
+	}
+
+	withLang(t, "en_US.UTF-8")
+	if got := FormatError(err, false); got != "Rate limit exceeded: personal access tokens are limited to 2500 requests per hour (you can retry in 42 seconds)" {
+		t.Errorf("FormatError = %q", got)
+	}
+	withLang(t, "zh_CN.UTF-8")
+	if got := FormatError(err, false); !strings.Contains(got, "2500 requests per hour") || !strings.Contains(got, "42 秒后可重试") {
+		t.Errorf("FormatError zh = %q", got)
+	}
 }

@@ -28,7 +28,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useWSSubscriptions } from "@/lib/use-ws-subscriptions";
 import {
   dropInboxItemsByIssue,
-  patchInboxIssueStatus,
+  patchInboxIssueProjection,
   refreshInboxList,
   refreshInboxUnreadSummary,
 } from "./inbox-ws-updaters";
@@ -60,16 +60,18 @@ export function useInboxRealtime() {
         // unarchive there restores the item to THIS list — without refetching,
         // mobile keeps showing the pre-restore list.
         ws.on("inbox:unarchived", invalidate),
+        ws.on("inbox:deleted", invalidate),
         ws.on("inbox:batch-read", invalidate),
         ws.on("inbox:batch-archived", invalidate),
 
         // Cross-cutting: issue events that need to patch inbox state.
         ws.on("issue:updated", (payload) => {
-          patchInboxIssueStatus(
+          patchInboxIssueProjection(
             qc,
             wsId,
             payload.issue.id,
             payload.issue.status,
+            payload.issue.title,
           );
         }),
         ws.on("issue:deleted", (payload) => {

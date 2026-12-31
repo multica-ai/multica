@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,7 +46,7 @@ const (
 // ModelListRequest represents a pending or completed model list request.
 // Supported is false when the provider ignores per-agent model
 // selection entirely — agent.ModelSelectionSupported is the single
-// source of truth, and it names qwenpaw and mcode. Hermes is NOT in
+// source of truth, and it names qwenpaw, zeroclaw and museapp. Hermes is NOT in
 // that set: it honours opts.Model through the ACP `session/set_model`
 // RPC, so do not "align" this list by adding it (MUL-6606 — an earlier
 // version of this comment said hermes, which would have cost Hermes its
@@ -73,8 +74,8 @@ type ModelListRequest struct {
 	// Status is already "completed" and Models is already populated, so a client
 	// that ignores this field behaves exactly as before. CachedAt carries the
 	// snapshot's capture time for clients that want to surface freshness.
-	// Neither field is ever persisted in the request store; they only exist on
-	// the synthetic cache-hit response.
+	// They are set on the synthetic cache-hit response, and on a live request
+	// whose fallback report was answered with the cached catalog instead.
 	Cached   bool       `json:"cached,omitempty"`
 	CachedAt *time.Time `json:"cached_at,omitempty"`
 }
@@ -176,7 +177,9 @@ type ModelListStore interface {
 	// PopPending handles "queue empty after probe" by returning nil.
 	HasPending(ctx context.Context, runtimeID string) (bool, error)
 	PopPending(ctx context.Context, runtimeID string) (*ModelListRequest, error)
-	Complete(ctx context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool) error
+	// Complete records a completed request. A non-nil cachedAt marks the result
+	// as served from the catalog cache captured at that time.
+	Complete(ctx context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool, cachedAt *time.Time) error
 	Fail(ctx context.Context, id string, errMsg string) error
 }
 
@@ -294,7 +297,7 @@ func (s *InMemoryModelListStore) PopPending(_ context.Context, runtimeID string)
 	return oldest, nil
 }
 
-func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool) error {
+func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models []ModelEntry, unavailable []UnavailableModelEntry, supported bool, cachedAt *time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -303,6 +306,8 @@ func (s *InMemoryModelListStore) Complete(_ context.Context, id string, models [
 		req.Models = models
 		req.UnavailableModels = unavailable
 		req.Supported = supported
+		req.Cached = cachedAt != nil
+		req.CachedAt = cachedAt
 		req.UpdatedAt = time.Now()
 	}
 	return nil
@@ -353,7 +358,7 @@ func (h *Handler) InitiateListModels(w http.ResponseWriter, r *http.Request) {
 	resolvedRuntimeID := uuidToString(rt.ID)
 
 	if r.URL.Query().Get("force") != "true" {
-		if cached := h.cachedModelCatalog(r.Context(), resolvedRuntimeID); cached != nil {
+		if cached, _ := h.currentModelCatalog(r.Context(), resolvedRuntimeID, rt.Provider); cached != nil {
 			age := cached.Age(time.Now())
 			if age >= modelCatalogRevalidateAfter {
 				h.revalidateModelCatalog(r.Context(), resolvedRuntimeID)
@@ -386,6 +391,36 @@ func (h *Handler) InitiateListModels(w http.ResponseWriter, r *http.Request) {
 	}
 	h.requestDaemonPendingWork(resolvedRuntimeID, protocol.PendingWorkKindModelList)
 	writeJSON(w, http.StatusOK, req)
+}
+
+func (h *Handler) currentModelCatalog(ctx context.Context, runtimeID, provider string) (*ModelCatalogSnapshot, bool) {
+	complete := h.cachedModelCatalog(ctx, runtimeID)
+	if provider == "hermes" {
+		partial := h.cachedModelCatalog(ctx, partialEffortCatalogKey(runtimeID))
+		if partial != nil && (complete == nil || partial.StoredAt.After(complete.StoredAt)) {
+			if complete != nil {
+				partial.Models = fillMissingModelThinking(partial.Models, complete.Models)
+			}
+			return partial, true
+		}
+	}
+	return complete, false
+}
+
+// fillMissingModelThinking preserves the live model list and fills in effort
+// metadata that a partial discovery could not confirm again.
+func fillMissingModelThinking(models, complete []ModelEntry) []ModelEntry {
+	thinkingByID := make(map[string]*ModelThinking, len(complete))
+	for _, model := range complete {
+		thinkingByID[model.ID] = model.Thinking
+	}
+	merged := slices.Clone(models)
+	for i := range merged {
+		if merged[i].Thinking == nil {
+			merged[i].Thinking = thinkingByID[merged[i].ID]
+		}
+	}
+	return merged
 }
 
 // cachedModelCatalog returns a usable cached catalog, or nil when the cache is
@@ -481,7 +516,8 @@ func (h *Handler) GetModelListRequest(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
 
-	if _, ok := h.requireDaemonRuntimeAccess(w, r, runtimeID); !ok {
+	rt, ok := h.requireDaemonRuntimeAccess(w, r, runtimeID)
+	if !ok {
 		return
 	}
 
@@ -518,7 +554,8 @@ func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) 
 		// stand-in the provider substituted after discovery failed, not the
 		// runtime's real catalog. Older daemons omit it; absent means "this
 		// daemon cannot tell us", which stays the pre-MUL-5549 behaviour.
-		Fallback bool `json:"fallback"`
+		Fallback                  bool `json:"fallback"`
+		EffortDiscoveryIncomplete bool `json:"effort_discovery_incomplete"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -532,7 +569,27 @@ func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) 
 		if body.Supported != nil {
 			supported = *body.Supported
 		}
-		if err := h.ModelListStore.Complete(r.Context(), requestID, body.Models, body.UnavailableModels, supported); err != nil {
+		partialEffort := body.Fallback && body.EffortDiscoveryIncomplete && supported && len(body.Models) > 0
+		models, unavailable := body.Models, body.UnavailableModels
+		var cachedAt *time.Time
+		if partialEffort && rt.Provider == "hermes" {
+			if complete := h.cachedModelCatalog(r.Context(), runtimeID); complete != nil {
+				models = fillMissingModelThinking(models, complete.Models)
+			}
+		} else if body.Fallback && !partialEffort {
+			// An incomplete discovery is not a catalog: answering the refresh
+			// with it would replace the picker's complete list (and its
+			// reasoning levels) with whatever the degraded probe saw. Serve the
+			// last known good catalog instead, labelled as cached so clients
+			// keep revalidating it. With nothing cached, this report's models
+			// are still the best the picker can offer.
+			if cached, _ := h.currentModelCatalog(r.Context(), runtimeID, rt.Provider); cached != nil {
+				models, unavailable, supported = cached.Models, cached.UnavailableModels, cached.Supported
+				storedAt := cached.StoredAt
+				cachedAt = &storedAt
+			}
+		}
+		if err := h.ModelListStore.Complete(r.Context(), requestID, models, unavailable, supported, cachedAt); err != nil {
 			// Surface the store failure as 5xx so the daemon can retry instead
 			// of swallowing the report (leaves the request stuck in running
 			// until the server-side timeout, which is exactly the "looks OK
@@ -557,6 +614,17 @@ func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) 
 		// store nor grounds to discard a real catalog we already hold. Treat it
 		// like a failure and leave the cache untouched (MUL-5549).
 		if h.ModelCatalogCache != nil {
+			if partialEffort {
+				// Store only this report's evidence so a refresh cannot extend
+				// the lifetime of effort metadata from the complete snapshot.
+				if err := h.ModelCatalogCache.Put(r.Context(), partialEffortCatalogKey(runtimeID), body.Models, body.UnavailableModels, true); err != nil {
+					slog.Warn("partial effort catalog cache write failed", "error", err, "runtime_id", runtimeID)
+				}
+			} else if !body.Fallback {
+				if err := h.ModelCatalogCache.Invalidate(r.Context(), partialEffortCatalogKey(runtimeID)); err != nil {
+					slog.Warn("partial effort catalog cache invalidate failed", "error", err, "runtime_id", runtimeID)
+				}
+			}
 			switch modelCatalogCacheDecision(body.Models, supported, body.Fallback) {
 			case modelCatalogCacheStore:
 				if err := h.ModelCatalogCache.Put(r.Context(), runtimeID, body.Models, body.UnavailableModels, supported); err != nil {

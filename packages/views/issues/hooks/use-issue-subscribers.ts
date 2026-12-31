@@ -12,29 +12,14 @@ import {
   useToggleIssueSubscriber,
   useUnsubscribeFromIssueSubtree,
 } from "@multica/core/issues/mutations";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 // Imported from the defining module, not the "@multica/core/api" barrel: the
 // barrel drags the client singleton and ws-client into the module graph of
 // every consumer of this hook, which measurably slowed test startup and tipped
 // an unrelated timing-sensitive suite over its waitFor budget.
-import { ApiError } from "@multica/core/api/client";
+import { isMissingRouteError } from "@multica/core/api/errors";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
-
-/**
- * True only for the deploy-skew 404: a backend that predates
- * /unsubscribe/subtree, where chi answers an unknown ROUTE with plain text.
- *
- * Not every 404 means that. The same endpoint on a current backend returns a
- * structured JSON 404 when the issue is deleted or not visible, and telling
- * that user to "wait for the next update" is wrong advice. ApiError.body is the
- * discriminator: parseErrorBody leaves it undefined when the response was not
- * JSON, and populated when the server sent a real error document
- * (MUL-5483 review round 8).
- */
-function isMissingRouteError(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 404 && err.body === undefined;
-}
 
 export function useIssueSubscribers(issueId: string, userId?: string) {
   const qc = useQueryClient();
@@ -46,14 +31,8 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
   const toggleMutation = useToggleIssueSubscriber(issueId);
   const subtreeMutation = useUnsubscribeFromIssueSubtree(issueId);
 
-  // Reconnect recovery
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.subscribers(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "subscriber:added",
@@ -70,14 +49,19 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
             );
             // The server re-broadcasts for an existing subscriber only when the
             // reason changed — a delegate who got assigned, mentioned, or
-            // commented is upgraded out of the reduced tier. Patch it rather
-            // than bailing, or the "Watching via agent" badge keeps claiming a
-            // delegation that no longer applies (MUL-5483).
+            // commented is upgraded out of the reduced tier. Patch the reason
+            // and drop the delivery tier it no longer describes, so no badge
+            // claims a tier until the refetch the global handler starts brings
+            // the server's (MUL-5483, MUL-9360).
             if (existing) {
               if (existing.reason === p.reason) return old;
               return old.map((s) =>
                 s.user_id === p.user_id && s.user_type === p.user_type
-                  ? { ...s, reason: p.reason as IssueSubscriber["reason"] }
+                  ? {
+                      ...s,
+                      reason: p.reason as IssueSubscriber["reason"],
+                      delivery: undefined,
+                    }
                   : s,
               );
             }
@@ -136,6 +120,9 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
   // your behalf" explanation — a subscription nobody remembers opting into
   // reads as the product being creepy unless it says why (MUL-5483).
   const subscriptionReason = ownSubscription?.reason;
+  // How much of this issue actually reaches the viewer, as the server decides
+  // it. The tier badges read only this (MUL-9360).
+  const subscriptionDelivery = ownSubscription?.delivery;
 
   // Serializes direct toggles. Disabling the button covers the ordinary case,
   // but React Query flushes `isPending` in a microtask, so two clicks in the
@@ -180,6 +167,25 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
     if (userId) toggleSubscriber(userId, "member", isSubscribed);
   }, [userId, isSubscribed, toggleSubscriber]);
 
+  // An explicit subscribe while already subscribed: the server rewrites the
+  // reason to manual, which delivers every event on someone else's issue.
+  const followAllActivity = useCallback(() => {
+    if (!userId || toggleInFlight.current) return;
+    toggleInFlight.current = true;
+    toggleMutation.mutate(
+      { userId, userType: "member", subscribed: false },
+      {
+        onSuccess: () =>
+          toast.success(t(($) => $.detail.key_updates_follow_all_done)),
+        onError: () =>
+          toast.error(t(($) => $.detail.subscription_update_failed)),
+        onSettled: () => {
+          toggleInFlight.current = false;
+        },
+      },
+    );
+  }, [userId, toggleMutation, t]);
+
   // Subscription state is server-owned and the row simply does not change on
   // failure, so nothing on screen moves. Without an explicit message the user
   // reads a failed unsubscribe as a no-op button and tries again forever.
@@ -210,6 +216,7 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
     subscriptionKnown,
     isSubscribed,
     subscriptionReason,
+    subscriptionDelivery,
     // Serializing the UI on these is what keeps the whole-list optimistic
     // snapshot in useToggleIssueSubscriber safe: concurrent toggles would each
     // snapshot the other's in-flight patch and roll back to the wrong list.
@@ -217,6 +224,7 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
     subtreePending: subtreeMutation.isPending,
     toggleSubscribe,
     toggleSubscriber,
+    followAllActivity,
     unsubscribeFromSubtree,
   };
 }

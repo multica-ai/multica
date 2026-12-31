@@ -22,6 +22,10 @@ $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else
 $script:SelfHostBackendPort  = $null
 $script:SelfHostFrontendPort = $null
 
+# Result of Install-Server's health check; the summary reports backend
+# readiness from it instead of assuming the stack answered.
+$script:SelfHostBackendReady = $false
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -84,10 +88,162 @@ function Get-ComposePublishedPort {
     return $published
 }
 
-function Get-LatestVersion {
+# Host port the compose file is configured to publish for a service, resolved by
+# Compose itself (`docker compose config`) so it follows the same
+# environment-over-.env precedence as `up`. Only used by the occupied-port
+# preflight below; $null when Compose cannot resolve it, in which case the
+# preflight is skipped and `up` behaves as before. Must be called from the
+# installation directory.
+function Get-ComposeConfiguredPort {
+    param(
+        [Parameter(Mandatory = $true)][string]$Service,
+        [Parameter(Mandatory = $true)][int]$ContainerPort
+    )
+
     try {
-        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/multica-ai/multica/releases/latest" -ErrorAction Stop
-        return $release.tag_name
+        $output = docker compose -f docker-compose.selfhost.yml config --format json 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $output) {
+            return $null
+        }
+        $config = ($output -join "`n") | ConvertFrom-Json
+        foreach ($mapping in @($config.services.$Service.ports)) {
+            $published = "$($mapping.published)"
+            if ([int]$mapping.target -eq $ContainerPort -and $published -match '^[0-9]+$') {
+                return $published
+            }
+        }
+    } catch {
+        return $null
+    }
+    return $null
+}
+
+# True when something already accepts connections on 127.0.0.1:<port>, the
+# address the self-host stack publishes on.
+function Test-HostPortInUse {
+    param([Parameter(Mandatory = $true)][int]$Port)
+
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $attempt = $client.BeginConnect("127.0.0.1", $Port, $null, $null)
+        if (-not $attempt.AsyncWaitHandle.WaitOne(1000)) {
+            return $false
+        }
+        $client.EndConnect($attempt)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
+# Fail before pulling and starting anything when a host port the stack needs is
+# already taken, instead of letting Docker abort halfway through `up -d` with
+# "port is already allocated" (#883). A port this installation's own running
+# stack already publishes is not a conflict: re-running the installer to
+# upgrade recreates those containers in place.
+function Assert-SelfHostPortsAvailable {
+    $checks = @(
+        @{ Service = "backend"; ContainerPort = 8080; Setting = "PORT=<free port> in $InstallDir\.env (or BACKEND_PORT / API_PORT / SERVER_PORT if you already set one of those)" }
+        @{ Service = "frontend"; ContainerPort = 3000; Setting = "FRONTEND_PORT=<free port> in $InstallDir\.env" }
+    )
+
+    foreach ($check in $checks) {
+        $port = Get-ComposeConfiguredPort -Service $check.Service -ContainerPort $check.ContainerPort
+        if (-not $port) {
+            continue
+        }
+        if ((Get-ComposePublishedPort -Service $check.Service -ContainerPort $check.ContainerPort) -eq $port) {
+            continue
+        }
+        if (Test-HostPortInUse -Port ([int]$port)) {
+            Write-Fail "Port $port is already in use on this machine, so the Multica $($check.Service) cannot be published on it.`n  Stop whatever is listening there (see: netstat -ano | findstr :$port),`n  or pick another port: set $($check.Setting)`n  and re-run the installer."
+        }
+    }
+}
+
+# Fail early, with a fix the user can act on, when this machine's Docker Compose
+# cannot run the self-host stack. Without this, a missing Compose v2 plugin or a
+# Compose release too old for the file's top-level `name:` only surfaces once
+# `pull` / `up` runs, as a bare "(root) Additional property name is not allowed"
+# (#1401). `config --quiet` validates the file and .env the same way `up` would,
+# without contacting the Docker daemon. Must be called from the installation
+# directory.
+function Assert-ComposeSupportsSelfHost {
+    $previousPreference = $ErrorActionPreference
+    # Native stderr must be captured, not turned into a terminating error.
+    $ErrorActionPreference = "Continue"
+    try {
+        $version = $null
+        try {
+            $version = docker compose version 2>$null
+        } catch {
+            $version = $null
+        }
+        if ($LASTEXITCODE -ne 0 -or -not $version) {
+            Write-Fail "Docker Compose v2 is required, but 'docker compose' is not available.`n  The legacy standalone 'docker-compose' (v1) is not supported.`n  Install or update Docker Desktop:`n    https://docs.docker.com/desktop/install/windows-install/`n  Then re-run the installer."
+        }
+        $version = (@($version) | Where-Object { $_ } | Select-Object -First 1)
+
+        $failed = $false
+        $output = @()
+        try {
+            $output = @(docker compose -f docker-compose.selfhost.yml config --quiet 2>&1 | ForEach-Object { "$_" })
+            $failed = ($LASTEXITCODE -ne 0)
+        } catch {
+            $output = @("$_")
+            $failed = $true
+        }
+        if (-not $failed) {
+            return
+        }
+
+        $message = ($output | Where-Object { $_ }) -join "`n  "
+        if ($message -match "Additional property") {
+            Write-Fail "Your Docker Compose is too old for Multica's docker-compose.selfhost.yml.`n  Found: $version`n  Compose said: $message`n  Update Docker Desktop to the latest release:`n    https://docs.docker.com/desktop/install/windows-install/`n  Then re-run the installer."
+        }
+        Write-Fail "Docker Compose could not load $InstallDir\docker-compose.selfhost.yml:`n  $message`n  Fix the problem above (for example a malformed line in $InstallDir\.env) and re-run the installer."
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
+# Latest release tag, or $null when it cannot be determined. Like install.sh,
+# this reads it from the releases page redirect: api.github.com allows only 60
+# anonymous requests an hour per IP. HttpWebRequest is the one client that exposes
+# a redirect the same way in Windows PowerShell 5.1 and PowerShell 7. The target
+# must be a release page on the same site; other redirects there are followed, as
+# after a repository rename.
+function Get-LatestVersion {
+    param([string]$ReleasesUrl = "$RepoWebUrl/releases")
+
+    try {
+        $origin = [System.Uri]"$ReleasesUrl/latest"
+        $uri = $origin
+        for ($hop = 0; $hop -lt 10; $hop++) {
+            $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($uri)
+            $request.AllowAutoRedirect = $false
+            $request.Timeout = 10000
+            $response = $request.GetResponse()
+            try {
+                $status = [int]$response.StatusCode
+                $location = $response.Headers["Location"]
+            } finally {
+                $response.Close()
+            }
+            if (@(301, 302, 303, 307, 308) -notcontains $status -or -not $location) {
+                return $null
+            }
+            $uri = New-Object System.Uri -ArgumentList $uri, $location
+            if ($uri.Scheme -ne $origin.Scheme -or $uri.Authority -ne $origin.Authority) {
+                return $null
+            }
+            if ($uri.AbsolutePath -cmatch '^/[^/]+/[^/]+/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)\z') {
+                return $Matches[1]
+            }
+        }
+        return $null
     } catch {
         return $null
     }
@@ -229,6 +385,61 @@ function Get-InstalledCliVersion {
     return $null
 }
 
+# SHA256 recorded for FileName in a checksums.txt body ("<sha256>  <file>" per
+# line), in lower case; $null when no line names exactly that file.
+function Get-ChecksumEntry {
+    param([string]$Content, [string]$FileName)
+
+    foreach ($line in ($Content -split "`r?`n")) {
+        # sha256sum marks binary mode with a single "*" before the name.
+        if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -ceq $FileName) {
+            return $Matches[1].ToLowerInvariant()
+        }
+    }
+    return $null
+}
+
+# Swap a verified multica.exe into BinDir the way `multica update` does (see
+# server/internal/cli/update_windows.go): Windows refuses to overwrite a running
+# .exe but allows renaming it, so the old binary is moved aside and put back if
+# the new one cannot take its place. While the old binary is still running,
+# multica.exe.old cannot be deleted; the CLI removes it on a later start.
+function Install-CliExecutable {
+    param([string]$Source, [string]$BinDir)
+
+    $target = Join-Path $BinDir "multica.exe"
+    $staged = "$target.new"
+    $old = "$target.old"
+    $movedAside = $false
+
+    try {
+        # %TEMP% may be on another volume, so copy first and only rename below.
+        Copy-Item -LiteralPath $Source -Destination $staged -Force
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $target -Destination $old
+            $movedAside = $true
+        }
+        Move-Item -LiteralPath $staged -Destination $target
+    } catch {
+        $message = "Could not install the CLI to ${target}: $_"
+        if ($movedAside) {
+            try {
+                Move-Item -LiteralPath $old -Destination $target
+            } catch {
+                Write-Fail "$message`n  The previous CLI could not be put back. Rename $old to multica.exe to restore it."
+            }
+        }
+        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $target) {
+            $message += "`n  The previously installed CLI was kept. Stop any running multica process (for example: multica daemon stop) and re-run the installer."
+        }
+        Write-Fail $message
+    }
+
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+}
+
 # ---------------------------------------------------------------------------
 # CLI Installation
 # ---------------------------------------------------------------------------
@@ -247,71 +458,60 @@ function Install-CliBinary {
     }
 
     $version = $latest.TrimStart('v')
-    $url = "https://github.com/multica-ai/multica/releases/download/$latest/multica-cli-$version-windows-$arch.zip"
-    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "multica-install"
+    $releaseAsset = "multica-cli-$version-windows-$arch.zip"
+    $releaseUrl = "https://github.com/multica-ai/multica/releases/download/$latest"
+    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
 
-    if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
+    # One directory per run, so concurrent installs cannot swap each other's
+    # archive between verification and extraction.
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-install-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
-    Write-Info "Downloading $url ..."
     try {
-        Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmpDir "multica.zip") -UseBasicParsing
-    } catch {
-        Remove-Item $tmpDir -Recurse -Force
-        Write-Fail "Failed to download CLI binary: $_"
-    }
-
-    # Verify SHA256 checksum
-    $checksumUrl = "https://github.com/multica-ai/multica/releases/download/$latest/checksums.txt"
-    try {
-        $checksums = Invoke-WebRequest -Uri $checksumUrl -UseBasicParsing -ErrorAction Stop
-        $checksumContent = if ($checksums.Content -is [byte[]]) {
-            [System.Text.Encoding]::UTF8.GetString($checksums.Content)
-        } else {
-            [string]$checksums.Content
-        }
         $zipFile = Join-Path $tmpDir "multica.zip"
-        $actualHash = (Get-FileHash -Path $zipFile -Algorithm SHA256).Hash.ToLower()
-        $releaseAsset = "multica-cli-$version-windows-$arch.zip"
-        $legacyAsset = "multica_windows_$arch.zip"
-        $expectedLine = ($checksumContent -split "`r?`n") |
-            Where-Object {
-                $_ -match [regex]::Escape($releaseAsset) -or
-                $_ -match [regex]::Escape($legacyAsset)
-            } |
-            Select-Object -First 1
-        if ($expectedLine) {
-            $expectedHash = ($expectedLine -split "\s+")[0].ToLower()
-            if ($actualHash -ne $expectedHash) {
-                Remove-Item $tmpDir -Recurse -Force
-                Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash"
-            }
-            Write-Ok "Checksum verified"
-        } else {
-            Write-Warn "Could not find checksum entry for $releaseAsset - skipping verification."
+        Write-Info "Downloading $releaseUrl/$releaseAsset ..."
+        try {
+            Invoke-WebRequest -Uri "$releaseUrl/$releaseAsset" -OutFile $zipFile -UseBasicParsing
+        } catch {
+            Write-Fail "Failed to download CLI binary: $_"
         }
-    } catch {
-        Write-Warn "Could not download checksums.txt - skipping verification."
-    }
 
-    Expand-Archive -Path (Join-Path $tmpDir "multica.zip") -DestinationPath $tmpDir -Force
+        # Nothing is extracted or installed unless the archive matches its entry
+        # in the release's checksums.txt. In self-host mode the server is already
+        # running by now, so these errors only speak for the CLI.
+        try {
+            $checksums = Invoke-WebRequest -Uri "$releaseUrl/checksums.txt" -UseBasicParsing -ErrorAction Stop
+            $checksumContent = if ($checksums.Content -is [byte[]]) {
+                [System.Text.Encoding]::UTF8.GetString($checksums.Content)
+            } else {
+                [string]$checksums.Content
+            }
+        } catch {
+            Write-Fail "Could not download checksums.txt, so the CLI download cannot be verified: $_`n  The CLI was not installed or changed. Re-run the installer to try again."
+        }
+        $expectedHash = Get-ChecksumEntry -Content $checksumContent -FileName $releaseAsset
+        if (-not $expectedHash) {
+            Write-Fail "checksums.txt has no entry for $releaseAsset, so the CLI download cannot be verified.`n  The CLI was not installed or changed."
+        }
+        $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash`n  The CLI was not installed or changed."
+        }
+        Write-Ok "Checksum verified"
 
-    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
-    if (-not (Test-Path $binDir)) {
-        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-    }
+        Expand-Archive -LiteralPath $zipFile -DestinationPath $tmpDir -Force
+        $exeSrc = Get-ChildItem -LiteralPath $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $exeSrc) {
+            Write-Fail "multica.exe not found in downloaded archive."
+        }
 
-    $exeSrc = Join-Path $tmpDir "multica.exe"
-    if (-not (Test-Path $exeSrc)) {
-        $exeSrc = Get-ChildItem -Path $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+        if (-not (Test-Path -LiteralPath $binDir)) {
+            New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        }
+        Install-CliExecutable -Source $exeSrc -BinDir $binDir
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if (-not $exeSrc -or -not (Test-Path $exeSrc)) {
-        Remove-Item $tmpDir -Recurse -Force
-        Write-Fail "multica.exe not found in downloaded archive."
-    }
-
-    Copy-Item $exeSrc (Join-Path $binDir "multica.exe") -Force
-    Remove-Item $tmpDir -Recurse -Force
 
     Add-ToUserPath $binDir
     Write-Ok "Multica CLI installed to $binDir\multica.exe"
@@ -337,16 +537,20 @@ function Install-Cli {
         $currentVer = Get-InstalledCliVersion
         $latestVer = Get-LatestVersion
 
-        $currentCmp = if ($currentVer) { $currentVer -replace '^v','' } else { $null }
-        $latestCmp = if ($latestVer) { $latestVer -replace '^v','' } else { $null }
+        if (-not $latestVer) {
+            # The installed CLI still works, so keep it, but do not call it up to date.
+            $installed = if ($currentVer) { $currentVer } else { "CLI" }
+            Write-Warn "Could not determine the latest Multica CLI release; keeping the installed $installed. Check your network connection and re-run the installer to upgrade."
+            return
+        }
 
-        $isUpToDate = $currentCmp -and -not $latestCmp
-        if (-not $isUpToDate) {
-            try {
-                $isUpToDate = $currentCmp -and $latestCmp -and ([System.Version]$currentCmp -ge [System.Version]$latestCmp)
-            } catch {
-                $isUpToDate = $currentCmp -and $latestCmp -and ($currentCmp -eq $latestCmp)
-            }
+        $currentCmp = if ($currentVer) { $currentVer -replace '^v','' } else { $null }
+        $latestCmp = $latestVer -replace '^v',''
+
+        try {
+            $isUpToDate = $currentCmp -and ([System.Version]$currentCmp -ge [System.Version]$latestCmp)
+        } catch {
+            $isUpToDate = $currentCmp -and ($currentCmp -eq $latestCmp)
         }
 
         if ($isUpToDate) {
@@ -439,6 +643,9 @@ function Install-Server {
         Write-Ok "Using existing .env"
     }
 
+    Assert-ComposeSupportsSelfHost
+    Assert-SelfHostPortsAvailable
+
     Write-Info "Pulling official Multica images..."
     Pull-OfficialSelfHostImages
     Write-Info "Starting Multica services (this may take a few minutes on first run)..."
@@ -456,21 +663,21 @@ function Install-Server {
     }
 
     Write-Info "Waiting for backend to be ready..."
-    $ready = $false
+    $script:SelfHostBackendReady = $false
     for ($i = 1; $i -le 45; $i++) {
         try {
             $null = Invoke-WebRequest -Uri "http://localhost:$($script:SelfHostBackendPort)/health" -UseBasicParsing -TimeoutSec 2
-            $ready = $true
+            $script:SelfHostBackendReady = $true
             break
         } catch {
             Start-Sleep -Seconds 2
         }
     }
 
-    if ($ready) {
+    if ($script:SelfHostBackendReady) {
         Write-Ok "Multica server is running"
     } else {
-        Write-Warn "Server is still starting. Check logs with:"
+        Write-Warn "Backend readiness was not confirmed. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
     }
 
@@ -517,9 +724,17 @@ function Start-LocalInstall {
     Install-Cli
 
     Write-Host ""
-    Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
-    Write-Host "  ============================================" -ForegroundColor Green
+    if ($script:SelfHostBackendReady) {
+        Write-Host "  ============================================" -ForegroundColor Green
+        Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
+        Write-Host "  ============================================" -ForegroundColor Green
+    } else {
+        Write-Host "  ============================================" -ForegroundColor Yellow
+        Write-Host "  [!] Multica CLI is ready, but the backend did not pass its health check." -ForegroundColor Yellow
+        Write-Host "      Check the logs before connecting:" -ForegroundColor Yellow
+        Write-Host "      cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs" -ForegroundColor Yellow
+        Write-Host "  ============================================" -ForegroundColor Yellow
+    }
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
     Write-Host "  Backend:   http://localhost:$($script:SelfHostBackendPort)"

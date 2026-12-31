@@ -9,8 +9,18 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+
+	// Registered here so WebP support does not depend on another package
+	// happening to import the decoder into the same binary.
+	_ "golang.org/x/image/webp"
 )
 
+// HeaderBytes is how much of a file's start is enough for Dimensions when the
+// whole file is not in memory. JPEG metadata can precede the size by hundreds
+// of kilobytes; a longer prologue leaves the size unknown.
+const HeaderBytes = 512 << 10
+
+// Size is a displayed pixel size. The zero value means unknown.
 type Size struct {
 	Width  int32
 	Height int32
@@ -24,13 +34,15 @@ func Dimensions(data []byte) (Size, bool) {
 		return Size{}, false
 	}
 	width, height := int32(cfg.Width), int32(cfg.Height)
-	if format == "jpeg" && jpegOrientation(data) >= 5 {
+	if format == "jpeg" && JPEGOrientation(data) >= 5 {
 		width, height = height, width
 	}
 	return Size{Width: width, Height: height}, true
 }
 
-func jpegOrientation(data []byte) int {
+// JPEGOrientation returns the EXIF orientation (1-8) of a JPEG, or 1 when the
+// data is not a JPEG or carries no valid orientation tag.
+func JPEGOrientation(data []byte) int {
 	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
 		return 1
 	}

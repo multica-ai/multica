@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TestHandleTask_DoesNotCallStartTaskItself is the regression guard for
@@ -72,7 +73,7 @@ func TestHandleTask_DoesNotCallStartTaskItself(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !runnerCalled.Load() {
 		t.Fatal("fake runner was never invoked — handleTask aborted before runner.run, can't assert ordering")
@@ -286,9 +287,10 @@ func TestTaskTempBaseDir(t *testing.T) {
 		if configured {
 			t.Fatal("taskTempBaseDir() marked Windows override as configured")
 		}
-		if got != socketSafeTempBaseDir() {
-			t.Fatalf("taskTempBaseDir() = %q, want platform default %q", got, socketSafeTempBaseDir())
+		if want := util.CanonicalTempDir(); got != want {
+			t.Fatalf("taskTempBaseDir() = %q, want canonical platform default %q", got, want)
 		}
+		t.Run("short-name host temp yields long-name task dir", testTaskTempDirUsesLongNameForShortNameHostTemp)
 		return
 	}
 
@@ -863,7 +865,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !completeCalled.Load() {
 		t.Fatal("/complete was never hit — handleTask did not reach reportTaskResult")

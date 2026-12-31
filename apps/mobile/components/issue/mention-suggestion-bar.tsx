@@ -26,7 +26,7 @@ import { useMemo } from "react";
 import { FlatList, Pressable, View } from "react-native";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { Agent, Issue, MemberWithUser, Squad } from "@multica/core/types";
-import { canAssignAgentToIssue } from "@multica/core/permissions";
+import { canAssignAgentToIssue } from "@multica/core/permissions/rules";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { StatusIcon } from "@/components/ui/status-icon";
@@ -51,6 +51,8 @@ import {
 import type { MentionMarker } from "@/lib/mention-serialize";
 import { cn } from "@/lib/utils";
 import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
+import { isGuestRole } from "@/lib/member-role";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 type Mode = "comment" | "chat";
 
@@ -161,7 +163,11 @@ export function MentionSuggestionBar({
     }
 
     // Comment mode.
-    const showAll = !q || "all".startsWith(q);
+    const myRole =
+      members.find((m) => m.user_id === userId)?.role ?? null;
+    // A guest (MUL-9420) mentions people only — see comment-mention-candidates.
+    const guest = isGuestRole(myRole);
+    const showAll = !guest && (!q || "all".startsWith(q));
     const matchedMembers = [...members]
       .filter((m) => !q || m.name.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -169,8 +175,6 @@ export function MentionSuggestionBar({
     // mirrors web (packages/views/editor/extensions/mention-suggestion.tsx:418-424).
     // A private agent shown in the suggestion list would create a mention the
     // assignee can never act on; web hides them, mobile must too.
-    const myRole =
-      members.find((m) => m.user_id === userId)?.role ?? null;
     const runnableAgentIds = new Set(
       agents
         .filter(
@@ -182,6 +186,7 @@ export function MentionSuggestionBar({
     const matchedAgents = [...agents]
       .filter(
         (a) =>
+          !guest &&
           !a.archived_at &&
           isAgentRuntimeBound(a) &&
           (!q || a.name.toLowerCase().includes(q)) &&
@@ -193,6 +198,7 @@ export function MentionSuggestionBar({
     const matchedSquads = [...squads]
       .filter(
         (s) =>
+          !guest &&
           !s.archived_at &&
           runnableAgentIds.has(s.leader_id) &&
           (!q || s.name.toLowerCase().includes(q)),
@@ -265,7 +271,7 @@ export function MentionSuggestionBar({
             return (
               <View className="px-3 py-3">
                 <Text className="text-xs text-muted-foreground">
-                  No matches.
+                  {t("picker.no_matches")}
                 </Text>
               </View>
             );
@@ -281,7 +287,10 @@ export function MentionSuggestionBar({
                 <View className="size-7 rounded-full bg-brand/15 items-center justify-center">
                   <Text className="text-xs font-medium text-brand">@</Text>
                 </View>
-                <Text className="flex-1 text-sm text-foreground">
+                <Text
+                  className="flex-1 min-w-0 text-sm text-foreground"
+                  numberOfLines={1}
+                >
                   {t("suggestions.everyone")}
                 </Text>
                 <Badge label={t("suggestions.all")} />
@@ -305,7 +314,10 @@ export function MentionSuggestionBar({
                   id={item.member.user_id}
                   size={28}
                 />
-                <Text className="flex-1 text-sm text-foreground">
+                <Text
+                  className="flex-1 min-w-0 text-sm text-foreground"
+                  numberOfLines={1}
+                >
                   {item.member.name}
                 </Text>
                 <Badge label={t("suggestions.member")} />
@@ -330,7 +342,10 @@ export function MentionSuggestionBar({
                 )}
               >
                 <ActorAvatar type="agent" id={item.agent.id} size={28} showPresence />
-                <Text className="flex-1 text-sm text-foreground">
+                <Text
+                  className="flex-1 min-w-0 text-sm text-foreground"
+                  numberOfLines={1}
+                >
                   {item.agent.name}
                 </Text>
                 <Badge
@@ -355,7 +370,10 @@ export function MentionSuggestionBar({
                 className="flex-row items-center gap-3 px-3 py-2 active:bg-secondary"
               >
                 <ActorAvatar type="squad" id={item.squad.id} size={28} />
-                <Text className="flex-1 text-sm text-foreground">
+                <Text
+                  className="flex-1 min-w-0 text-sm text-foreground"
+                  numberOfLines={1}
+                >
                   {item.squad.name}
                 </Text>
                 <Badge label={t("picker.squad")} tone="outline" />
@@ -390,11 +408,15 @@ export function MentionSuggestionBar({
                   size={16}
                 />
               </View>
-              <Text className="text-sm font-medium text-foreground">
+              <Text
+                className="text-sm font-medium text-foreground shrink-0"
+                numberOfLines={1}
+                style={TABULAR_NUMS}
+              >
                 {item.issue.identifier}
               </Text>
               <Text
-                className="flex-1 text-sm text-muted-foreground"
+                className="flex-1 min-w-0 text-sm text-muted-foreground"
                 numberOfLines={1}
               >
                 {item.issue.title}
@@ -417,7 +439,7 @@ function Badge({
   return (
     <View
       className={cn(
-        "px-1.5 py-0.5 rounded-xs",
+        "px-1.5 py-0.5 rounded-xs shrink-0",
         tone === "brand"
           ? "bg-brand/10"
           : tone === "outline"
@@ -426,6 +448,7 @@ function Badge({
       )}
     >
       <Text
+        numberOfLines={1}
         className={cn(
           "text-[10px] uppercase tracking-wide",
           tone === "brand" ? "text-brand" : "text-muted-foreground",
