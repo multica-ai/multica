@@ -109,6 +109,12 @@ export interface UpdateIssueRequest {
   duplicate_of_issue_id?: string;
 }
 
+/** A batch shares one patch across issues with independent revisions. */
+export type BatchIssueUpdates = Omit<
+  UpdateIssueRequest,
+  "expected_revision" | "title_base" | "description_base_revision"
+>;
+
 /** Label changes for a batch update; add and remove leave other labels alone, clear removes every label not being added. */
 export interface BatchIssueLabelOps {
   add?: string[];

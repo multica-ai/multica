@@ -58,6 +58,7 @@ import type {
   MoveIssueRequest,
   UpdateIssueRequest,
   BatchIssueLabelOps,
+  BatchIssueUpdates,
   BatchIssuePropertyOps,
   BatchUpdateIssuesResponse,
   IssueDuplicates,
@@ -2916,7 +2917,7 @@ export class ApiClient {
 
   async batchUpdateIssues(
     issueIds: string[],
-    updates: UpdateIssueRequest,
+    updates: BatchIssueUpdates,
     ops: { labels?: BatchIssueLabelOps; properties?: BatchIssuePropertyOps } = {},
   ): Promise<BatchUpdateIssuesResponse> {
     const raw = await this.fetch<unknown>("/api/issues/batch-update", {

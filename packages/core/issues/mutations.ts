@@ -68,6 +68,7 @@ import type {
   MoveIssueRequest,
   UpdateIssueRequest,
   BatchIssueLabelOps,
+  BatchIssueUpdates,
   BatchIssuePropertyOps,
 } from "../types";
 import type { AgentQuestionAnnotation, AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
@@ -780,7 +781,7 @@ export function useBatchUpdateIssues() {
       properties,
     }: {
       ids: string[];
-      updates: UpdateIssueRequest;
+      updates: BatchIssueUpdates;
       labels?: BatchIssueLabelOps;
       properties?: BatchIssuePropertyOps;
     }) =>
@@ -799,10 +800,12 @@ export function useBatchUpdateIssues() {
         description: _description,
         description_base: _descriptionBase,
         description_base_revision: _descriptionBaseRevision,
+        expected_revision: _expectedRevision,
+        title_base: _titleBase,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         ...patch
-      } = updates;
+      }: UpdateIssueRequest = updates;
       await qc.cancelQueries({ queryKey: issueKeys.list(wsId) });
       await qc.cancelQueries({ queryKey: issueKeys.myAll(wsId) });
       await qc.cancelQueries({ queryKey: issueKeys.flatAll(wsId) });

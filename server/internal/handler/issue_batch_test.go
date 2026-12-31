@@ -348,3 +348,31 @@ func TestBatchChildDoneClosesLowerStageOnly(t *testing.T) {
 		t.Fatalf("runs = %+v, want the next stage named", runs)
 	}
 }
+
+func TestBatchUpdateRejectsSingleIssuePreconditions(t *testing.T) {
+	a, b := dbfx.Issue(t, "First issue"), dbfx.Issue(t, "Second issue")
+	for _, tc := range []struct {
+		field string
+		value any
+	}{
+		{"expected_revision", int64(1)},
+		{"title_base", "First issue"},
+		{"description_base_revision", int64(1)},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			for _, dryRun := range []bool{true, false} {
+				code, _, raw := batchUpdate(t, map[string]any{
+					"issue_ids": []string{a, b},
+					"dry_run":   dryRun,
+					"updates":   map[string]any{"title": "Changed", "description": "Changed", tc.field: tc.value},
+				})
+				if code != http.StatusBadRequest || !strings.Contains(raw, tc.field) {
+					t.Errorf("dry_run=%t: expected 400 naming %s, got %d: %s", dryRun, tc.field, code, raw)
+				}
+			}
+		})
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM issue WHERE id IN ($1, $2) AND (title='Changed' OR description='Changed')", a, b); n != 0 {
+		t.Fatalf("changed %d issues despite rejected preconditions", n)
+	}
+}

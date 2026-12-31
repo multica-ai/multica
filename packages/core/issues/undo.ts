@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Issue, UpdateIssueRequest } from "../types";
+import type { BatchIssueUpdates, Issue, UpdateIssueRequest } from "../types";
 import {
   applyIssueChange,
   bucketedListEntries,
@@ -212,7 +212,7 @@ export async function revertSingleIssue(
 export async function revertBatchIssues(
   qc: QueryClient,
   wsId: string,
-  groups: ReadonlyArray<{ ids: string[]; updates: UpdateIssueRequest }>,
+  groups: ReadonlyArray<{ ids: string[]; updates: BatchIssueUpdates }>,
 ): Promise<void> {
   if (groups.length === 0) return;
   const allIds = groups.flatMap((group) => group.ids);

@@ -5546,6 +5546,12 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "duplicate_of_issue_id is not supported in batch updates")
 		return
 	}
+	// A shared update cannot carry a separate baseline for each issue.
+	// Reject it before the first write, including when previewing the batch.
+	if req.Updates.ExpectedRevision != nil || req.Updates.TitleBase != nil || req.Updates.DescriptionBaseRevision != nil {
+		writeError(w, http.StatusBadRequest, "expected_revision, title_base and description_base_revision require single-issue updates")
+		return
+	}
 
 	// Short-circuit when no mutation field is present in `updates`. Without
 	// this, the loop below runs N no-op UPDATEs (every if-guard skips, every
