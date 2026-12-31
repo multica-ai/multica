@@ -1,15 +1,16 @@
 /**
  * Chronological FlashList chat with initial bottom positioning and MVCP.
  * Follow new messages only while the user is near the bottom; preserve reading
- * position through asynchronous Markdown and image resizing.
+ * position through asynchronous Markdown and image resizing, and offer a jump
+ * button back to the end.
  *
  * Render all normalized message roles and failure styling. Attachments not used
  * inline appear as standalone cards. Long-press actions highlight the target
  * without adding a border that would shift the layout.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { FlashList } from "@shopify/flash-list";
+import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -28,6 +29,7 @@ import { Text } from "@/components/ui/text";
 import { Markdown } from "@/lib/markdown";
 import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
 import { failureReasonKey } from "@/lib/failure-reason-label";
+import { CHAT_FOLLOW_THRESHOLD, latestReplyId } from "@/lib/chat-jump";
 import type { QueuedChatMessage } from "@/lib/chat-queued-messages";
 import { formatElapsedMs, formatMessageTime } from "@/lib/format-elapsed";
 import {
@@ -39,6 +41,7 @@ import { useChatSelectStore } from "@/data/chat-select-store";
 import { useChatMessageLongPress } from "./message-long-press";
 import { ChatEmptyState } from "./chat-empty-state";
 import { ChatTimeline } from "./chat-timeline";
+import { JumpToLatestButton, useJumpToLatest } from "./jump-to-latest";
 // Reuse the comment thread's standalone attachment list — same design web
 // reuses in chat (AttachmentList). Renders any bound attachment not already
 // referenced inline in the message content, with same-file dedup.
@@ -132,6 +135,13 @@ export function ChatMessageList({
     [messages],
   );
 
+  const listRef = useRef<FlashListRef<ChatMessage>>(null);
+  const listKey = messages[0]?.id ?? "empty";
+  const jump = useJumpToLatest(
+    listKey,
+    useMemo(() => latestReplyId(messages), [messages]),
+  );
+
   // Show the live trace + status line until the persisted assistant
   // message lands. Once chat:done writes the assistant row, AssistantRow's
   // own timeline (read from the same cache entry) owns the render — no
@@ -181,6 +191,7 @@ export function ChatMessageList({
     // also dismiss, matching iOS Notes / iMessage behaviour. Scroll
     // gestures are unaffected (Pressable only intercepts non-drag taps).
     <ImageSequenceProvider blocks={imageBlocks}>
+    <View className="flex-1">
     <Pressable
       onPress={
         selectingId
@@ -196,7 +207,8 @@ export function ChatMessageList({
         scroll position). Cheap because sessions are switched, not
         re-rendered every keystroke. */}
     <FlashList
-      key={messages[0]?.id ?? "empty"}
+      key={listKey}
+      ref={listRef}
       data={messages}
       keyExtractor={(m) => m.id}
       renderItem={({ item }) => (
@@ -237,10 +249,11 @@ export function ChatMessageList({
       }}
       // Chat behavior: initial render at the bottom; when new messages
       // arrive AND the user is within 20% of the bottom, auto-scroll.
-      // Reading history (further than 20% up) is preserved. This single
-      // prop replaces the entire FlatList-era guard ref dance.
+      // Reading history (further than 20% up) is preserved, and the jump
+      // button takes over from there. This single prop replaces the entire
+      // FlatList-era guard ref dance.
       maintainVisibleContentPosition={{
-        autoscrollToBottomThreshold: 0.2,
+        autoscrollToBottomThreshold: CHAT_FOLLOW_THRESHOLD,
         startRenderingFromBottom: true,
       }}
       // Any user-initiated scroll exits message text-selection mode —
@@ -255,8 +268,17 @@ export function ChatMessageList({
       // (long-press action sheet etc.) firing normally.
       keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
+      {...jump.listProps}
     />
     </Pressable>
+    {jump.visible ? (
+      <JumpToLatestButton
+        hasNewReply={jump.hasNewReply}
+        isReplying={showLiveSection}
+        onPress={() => listRef.current?.scrollToEnd({ animated: true })}
+      />
+    ) : null}
+    </View>
     </ImageSequenceProvider>
   );
 }
