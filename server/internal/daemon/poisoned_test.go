@@ -100,6 +100,24 @@ on long outputs.`,
 			wantOK: false,
 		},
 		{
+			// A short answer after a long tool run is the whole output, so the
+			// length cap alone cannot tell it from a notice (GH #14304).
+			name:   "short answer quoting the iteration marker is not poisoned",
+			output: "Fixed the “I reached the iteration limit” warning. Tests pass.",
+			wantOK: false,
+		},
+		{
+			name:   "short answer quoting the fallback marker is not poisoned",
+			output: `Removed "Put your final update inside the content string" from the prompt.`,
+			wantOK: false,
+		},
+		{
+			name:       "notice surrounded by whitespace",
+			output:     "\n  I reached the iteration limit and couldn't generate a summary.\n",
+			wantOK:     true,
+			wantReason: FailureReasonIterationLimit,
+		},
+		{
 			// GH #6402: the provider's context-exhaustion notice arriving as
 			// the run's successful answer. Same poisoning shape as the markers
 			// above — a session already over the limit cannot compact its way
