@@ -17,6 +17,9 @@ export const JUMP_SHOW_DELAY_MS = 150;
 /** How long the end must hold still before a jump counts as finished. */
 export const JUMP_SETTLE_MS = 200;
 
+/** How long a jump may stand still short of the end before it is dropped. */
+export const JUMP_STALL_MS = 500;
+
 export interface ChatScrollMetrics {
   offset: number;
   contentHeight: number;
@@ -40,6 +43,12 @@ export function shouldShowJump(
     (visible ? Math.min(JUMP_HIDE_THRESHOLD_PX, showDistance) : showDistance)
   );
 }
+
+/**
+ * Issues the scrolls that take the list to the end. It may span several steps
+ * and must check `isActive` before each one it issues after waiting.
+ */
+export type ScrollToEnd = (isActive: () => boolean) => Promise<void> | void;
 
 export interface JumpState {
   visible: boolean;
@@ -66,11 +75,13 @@ export function createJumpTracker(onChange: (state: JumpState) => void) {
   let away = false;
   let lastReplyId: string | null | undefined;
   let jump: {
-    scrollToEnd: () => Promise<void> | void;
+    scrollToEnd: ScrollToEnd;
     scrolling: boolean;
+    /** Closest offset to the end so far. */
+    furthest: number;
   } | null = null;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let endTimer: ReturnType<typeof setTimeout> | undefined;
 
   const setState = (next: JumpState) => {
     if (
@@ -106,38 +117,53 @@ export function createJumpTracker(onChange: (state: JumpState) => void) {
 
   const cancelJump = () => {
     jump = null;
-    clearTimeout(settleTimer);
-    settleTimer = undefined;
+    clearTimeout(endTimer);
   };
 
-  const finishWhenSettled = () => {
-    if (!jump || jump.scrolling || away || settleTimer) return;
-    settleTimer = setTimeout(cancelJump, JUMP_SETTLE_MS);
+  // Restarted only by progress toward the end, so a jump that anything else
+  // interrupts runs out instead of acting on content that arrives later.
+  const endOnceStill = () => {
+    clearTimeout(endTimer);
+    endTimer = setTimeout(cancelJump, away ? JUMP_STALL_MS : JUMP_SETTLE_MS);
   };
 
-  /** `scrollToEnd` may resolve once the list has issued its final scroll. */
-  const jumpToEnd = (scrollToEnd: () => Promise<void> | void) => {
+  const jumpToEnd = (scrollToEnd: ScrollToEnd) => {
     cancelJump();
-    const current = { scrollToEnd, scrolling: true };
+    const current = { scrollToEnd, scrolling: true, furthest: metrics.offset };
     jump = current;
-    void Promise.resolve(scrollToEnd()).then(() => {
+    void Promise.resolve(scrollToEnd(() => jump === current)).then(() => {
       current.scrolling = false;
-      if (jump === current) finishWhenSettled();
+      if (jump === current) endOnceStill();
     });
   };
 
   return {
     measure(patch: Partial<ChatScrollMetrics>) {
-      const previousHeight = metrics.contentHeight;
+      const previous = metrics;
       metrics = { ...metrics, ...patch };
       setAway(shouldShowJump(metrics, state.visible));
+      if (!jump) return;
+      // iOS reports a status bar tap only once the scroll it starts is over, so
+      // going back has to end the jump by itself. The list also shifts a little
+      // on its own as rows are measured, and moves up when content collapses.
+      jump.furthest = Math.min(
+        Math.max(jump.furthest, metrics.offset),
+        metrics.contentHeight - metrics.viewportHeight,
+      );
+      if (
+        jump.furthest - metrics.offset >
+        metrics.viewportHeight * CHAT_FOLLOW_THRESHOLD
+      ) {
+        cancelJump();
+        return;
+      }
+      // While `scrolling`, the list has yet to issue the scroll that lands.
+      if (jump.scrolling) return;
+      if (metrics.offset > previous.offset) endOnceStill();
       // The list follows its rows but not its footer, where live steps and
       // queued messages grow, so an animated scroll can end short of them.
-      // While `scrolling`, the list has yet to issue the scroll that lands.
-      if (jump && !jump.scrolling && metrics.contentHeight > previousHeight) {
+      if (metrics.contentHeight > previous.contentHeight) {
         jumpToEnd(jump.scrollToEnd);
-      } else {
-        finishWhenSettled();
       }
     },
     setLatestReply(replyId: string | null) {

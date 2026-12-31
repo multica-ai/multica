@@ -5,9 +5,11 @@ import {
   JUMP_HIDDEN,
   JUMP_SETTLE_MS,
   JUMP_SHOW_DELAY_MS,
+  JUMP_STALL_MS,
   latestReplyId,
   shouldShowJump,
   type JumpState,
+  type ScrollToEnd,
 } from "./chat-jump";
 
 const VIEWPORT = 600;
@@ -74,7 +76,7 @@ describe("shouldShowJump", () => {
 
 describe("createJumpTracker", () => {
   let state: JumpState;
-  let scrollToEnd: ReturnType<typeof vi.fn<() => Promise<void> | void>>;
+  let scrollToEnd: ReturnType<typeof vi.fn<ScrollToEnd>>;
   let tracker: ReturnType<typeof createJumpTracker>;
   let contentHeight: number;
 
@@ -82,7 +84,7 @@ describe("createJumpTracker", () => {
     vi.useFakeTimers();
     contentHeight = at(0).contentHeight;
     state = JUMP_HIDDEN;
-    scrollToEnd = vi.fn<() => Promise<void> | void>();
+    scrollToEnd = vi.fn<ScrollToEnd>();
     tracker = createJumpTracker((next) => {
       state = next;
     });
@@ -197,6 +199,77 @@ describe("createJumpTracker", () => {
 
       finish();
       await vi.advanceTimersByTimeAsync(0);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up while the list is still on its way back to the top", async () => {
+      await tapFrom(3000);
+      tracker.measure(at(2500));
+      // iOS reports a status bar tap only once the list has reached the top.
+      tracker.measure(at(2700));
+      grow(40);
+      await vi.advanceTimersByTimeAsync(0);
+      tracker.measure({ offset: 0 });
+      grow(40);
+      await vi.advanceTimersByTimeAsync(60_000);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not land a jump the reader has already scrolled back from", async () => {
+      let finish = () => {};
+      let isActive = () => true;
+      scrollToEnd.mockImplementationOnce((active) => {
+        isActive = active;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      });
+      await tapFrom(3000);
+      tracker.measure(at(2500));
+      expect(isActive()).toBe(true);
+      tracker.measure(at(2700));
+      expect(isActive()).toBe(false);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps going when finished steps collapse on the way", async () => {
+      await tapFrom(3000);
+      tracker.measure(at(500));
+      contentHeight -= 1000;
+      tracker.measure({ contentHeight });
+      tracker.measure({ offset: contentHeight - VIEWPORT });
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up once the list has stalled short of the end", async () => {
+      await tapFrom(3000);
+      tracker.measure(at(2500));
+      await vi.advanceTimersByTimeAsync(JUMP_STALL_MS);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps going while the list is still moving, however long it takes", async () => {
+      await tapFrom(3000);
+      for (let distance = 2500; distance >= 500; distance -= 500) {
+        tracker.measure(at(distance));
+        await vi.advanceTimersByTimeAsync(JUMP_STALL_MS - 1);
+      }
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    });
+
+    it("survives a small correction backward on the way", async () => {
+      await tapFrom(3000);
+      tracker.measure(at(2500));
+      tracker.measure(at(2510));
+      tracker.measure(at(2000));
       grow(40);
       expect(scrollToEnd).toHaveBeenCalledTimes(2);
     });

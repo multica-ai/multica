@@ -8,7 +8,7 @@
  * inline appear as standalone cards. Long-press actions highlight the target
  * without adding a border that would shift the layout.
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,7 +29,11 @@ import { Text } from "@/components/ui/text";
 import { Markdown } from "@/lib/markdown";
 import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
 import { failureReasonKey } from "@/lib/failure-reason-label";
-import { CHAT_FOLLOW_THRESHOLD, latestReplyId } from "@/lib/chat-jump";
+import {
+  CHAT_FOLLOW_THRESHOLD,
+  latestReplyId,
+  type ScrollToEnd,
+} from "@/lib/chat-jump";
 import type { QueuedChatMessage } from "@/lib/chat-queued-messages";
 import { formatElapsedMs, formatMessageTime } from "@/lib/format-elapsed";
 import {
@@ -141,6 +145,26 @@ export function ChatMessageList({
     listKey,
     useMemo(() => latestReplyId(messages), [messages]),
   );
+
+  // FlashList's own `scrollToEnd` in two steps, because its second one cannot
+  // be called off once the reader has gone elsewhere.
+  const scrollToEnd = useCallback<ScrollToEnd>(async (isActive) => {
+    const list = listRef.current;
+    const lastIndex = (list?.props.data?.length ?? 0) - 1;
+    const lastRow = list?.getLayout(lastIndex);
+    // Only from above: a long footer can leave the last row behind already.
+    if (
+      list &&
+      lastRow &&
+      lastRow.y >
+        list.getAbsoluteLastScrollOffset() + list.getWindowSize().height
+    ) {
+      await list.scrollToIndex({ index: lastIndex, animated: true });
+    }
+    if (isActive()) {
+      listRef.current?.getNativeScrollRef()?.scrollToEnd({ animated: true });
+    }
+  }, []);
 
   // Show the live trace + status line until the persisted assistant
   // message lands. Once chat:done writes the assistant row, AssistantRow's
@@ -264,6 +288,7 @@ export function ChatMessageList({
         useChatSelectStore.getState().clear();
         jump.cancelJump();
       }}
+      onScrollToTop={jump.cancelJump}
       onMomentumScrollBegin={() => useChatSelectStore.getState().clear()}
       // iMessage-style keyboard dismissal: dragging the list pulls the
       // keyboard down with the finger (iOS); tapping empty space between
@@ -278,11 +303,7 @@ export function ChatMessageList({
       <JumpToLatestButton
         hasNewReply={jump.hasNewReply}
         isReplying={showLiveSection}
-        onPress={() =>
-          // Typed as void, but FlashList returns a promise: reaching an
-          // unrendered end takes it several steps.
-          jump.jumpToEnd(() => listRef.current?.scrollToEnd({ animated: true }))
-        }
+        onPress={() => jump.jumpToEnd(scrollToEnd)}
       />
     ) : null}
     </View>
