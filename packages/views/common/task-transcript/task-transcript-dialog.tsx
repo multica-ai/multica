@@ -25,7 +25,7 @@ export function TaskTranscriptDialog({
 }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
-  const { data, isPending, isError, refetch } = useTaskMessages(task, isLive);
+  const { data, isPending, isError, refetch } = useTaskMessages(task, isLive, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return (
     <AgentTranscriptDialog
