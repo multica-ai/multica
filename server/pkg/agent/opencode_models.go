@@ -169,7 +169,7 @@ func startOpenCodeModelServer(ctx context.Context, runtimeCmd Command) (string, 
 		_ = stdin.Close()
 		exited := make(chan struct{})
 		go func() {
-			_ = cmd.Wait()
+			_ = waitOwnedProcessTree(cmd)
 			close(exited)
 		}()
 		timer := time.NewTimer(time.Second)
@@ -180,8 +180,6 @@ func startOpenCodeModelServer(ctx context.Context, runtimeCmd Command) (string, 
 			signalProcessGroup(cmd, syscall.SIGKILL)
 			<-exited
 		}
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		releaseProcessGroup(cmd)
 	}
 	stopClosing := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	defer stopClosing()

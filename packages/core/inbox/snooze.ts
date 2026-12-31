@@ -1,4 +1,8 @@
 import type { InboxItem } from "../types";
+import {
+  parseNaturalDateTime,
+  type NaturalDateTimeResult,
+} from "../time/natural";
 
 export type InboxSnoozePreset =
   | "hours_1"
@@ -69,36 +73,28 @@ export function inboxSnoozePickedTime(day: Date, time: string, now: Date): Date 
   return validTime(until, now);
 }
 
-/** Accept whole durations or a local clock time. Never guess from a partial match. */
-export function parseInboxSnoozeTime(input: string, now: Date): Date | null {
-  const text = input.trim().toLowerCase().normalize("NFKC");
-  const duration =
-    /^(?:in\s+)?(\d+)\s*(m|min(?:ute)?s?|h|hrs?|hours?|d|days?|w|weeks?|分钟|分鐘|小时|小時|天|周|週)(?:后|後)?$/.exec(text);
-  if (duration) {
-    const amount = Number(duration[1]);
-    const unit = duration[2]!;
-    if (/^(m|分)/.test(unit)) return validTime(new Date(now.getTime() + amount * MINUTE_MS), now);
-    if (/^(h|小)/.test(unit)) return validTime(new Date(now.getTime() + amount * HOUR_MS), now);
-    // Days and weeks keep the local clock time across daylight saving.
-    const until = new Date(now);
-    until.setDate(now.getDate() + amount * (/^(w|周|週)/.test(unit) ? 7 : 1));
-    return validTime(until, now);
-  }
+/**
+ * Parse a natural-language snooze expression into one or more future local
+ * instants within the server's 1-year limit, plus a typed error reason.
+ */
+export function parseInboxSnoozeCandidates(
+  input: string,
+  now: Date,
+  locale?: string,
+): NaturalDateTimeResult {
+  return parseNaturalDateTime(input, now, {
+    locale,
+    maxDays: INBOX_SNOOZE_MAX_DAYS,
+  });
+}
 
-  const clock = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(text);
-  if (!clock || (!clock[2] && !clock[3])) return null;
-  let hour = Number(clock[1]);
-  const minute = clock[2] ?? "00";
-  if (clock[3]) {
-    if (hour < 1 || hour > 12) return null;
-    hour = (hour % 12) + (clock[3] === "pm" ? 12 : 0);
-  }
-  // A bare clock time means its next occurrence, today or tomorrow.
-  const day = new Date(now);
-  if (hour * 60 + Number(minute) <= now.getHours() * 60 + now.getMinutes()) {
-    day.setDate(day.getDate() + 1);
-  }
-  return inboxSnoozePickedTime(day, `${String(hour).padStart(2, "0")}:${minute}`, now);
+/** Accept natural dates/times or durations within a year. Never guess from a partial match. */
+export function parseInboxSnoozeTime(
+  input: string,
+  now: Date,
+  locale?: string,
+): Date | null {
+  return parseInboxSnoozeCandidates(input, now, locale).candidates[0]?.date ?? null;
 }
 
 function snoozeTime(item: Pick<InboxItem, "snoozed_until">): number | null {

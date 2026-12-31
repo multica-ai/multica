@@ -47,7 +47,7 @@
     "clsx": "catalog:",
     "cmdk": "catalog:",
     "emoji-mart": "^5.6.0",
-    "input-otp": "^1.4.2",
+    "input-otp": "^1.5.0",
     "linkify-it": "^5.0.0",
     "katex": "catalog:",
     "mdast-util-from-markdown": "catalog:",
@@ -86,7 +86,7 @@
     "@types/react-dom": "catalog:",
     "@typescript/native": "catalog:",
     "@vitejs/plugin-react": "catalog:",
-    "esbuild": "^0.25.12",
+    "esbuild": "^0.28.0",
     "jsdom": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

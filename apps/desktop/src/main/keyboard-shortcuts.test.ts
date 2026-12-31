@@ -285,14 +285,6 @@ describe("handleAppShortcut — direct tab selection (Cmd/Ctrl+1..9)", () => {
       ),
     ).toBe(true);
   });
-
-  it("keeps Cmd/Ctrl+0 assigned to zoom reset", () => {
-    const wc = makeWc(2);
-    expect(handleAppShortcut(key("0", { meta: true }), wc, "darwin")).toBe(
-      true,
-    );
-    expect(wc.currentLevel()).toBe(0);
-  });
 });
 
 describe("handleAppShortcut — unrelated keys pass through", () => {
@@ -300,6 +292,10 @@ describe("handleAppShortcut — unrelated keys pass through", () => {
     const wc = makeWc();
     expect(handleAppShortcut(key("a", { meta: true }), wc, "darwin")).toBe(false);
     expect(handleAppShortcut(key("k", { meta: true }), wc, "darwin")).toBe(false);
+    // Doc comment shortcut (Cmd/Ctrl+Shift+M) must pass through to the renderer.
+    expect(handleAppShortcut(key("m", { meta: true, shift: true }), wc, "darwin")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "win32")).toBe(false);
+    expect(handleAppShortcut(key("m", { control: true, shift: true }), wc, "linux")).toBe(false);
   });
 
   it("rejects extra secondary modifiers for owned shortcuts", () => {

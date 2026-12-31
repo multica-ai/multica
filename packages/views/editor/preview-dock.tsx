@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ChevronDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@multica/ui/components/ui/dropdown-menu";
@@ -12,13 +12,24 @@ import { useT } from "../i18n";
 export function usePreviewDock(hasDetails: boolean, {
   observeHost = false,
   compact = false,
+  covered = false,
+  measureHostRef,
+  onBeforeStart,
   renderBack,
 }: {
   observeHost?: boolean;
   compact?: boolean;
+  /** Another right-side panel (e.g. an enclosing IssuePeekHost) currently owns the slot. */
+  covered?: boolean;
+  /** Optional outer host whose width determines dock eligibility when the local host is narrowed. */
+  measureHostRef?: RefObject<HTMLElement | null>;
+  /** Invoked synchronously before opening a docked file preview so a peer panel can yield. */
+  onBeforeStart?: () => void;
   renderBack?: (onBack: () => void) => ReactNode;
 } = {}) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const onBeforeStartRef = useRef(onBeforeStart);
+  onBeforeStartRef.current = onBeforeStart;
   const [filename, setFilename] = useState<string | null>(null);
   const [peekInFront, setPeekInFront] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -28,20 +39,22 @@ export function usePreviewDock(hasDetails: boolean, {
   const narrow = compact || belowMinimum;
   const [width, setWidth] = useState<number>(DOCKED_PEEK_WIDTH.default);
   const active = filename !== null;
-  const details = active && hasDetails && peekInFront;
+  const details = active && (covered || (hasDetails && peekInFront));
 
   // A narrow launch stays a plain modal. A docked file keeps its DOM when
   // covered by a peek or when the window shrinks.
   const start = useCallback((name: string) => {
     const host = hostRef.current;
-    if (compact || !host || host.clientWidth < MIN_DOCK_WIDTH) return null;
+    const measureHost = measureHostRef?.current ?? host;
+    if (compact || !host || !measureHost || measureHost.clientWidth < MIN_DOCK_WIDTH) return null;
+    onBeforeStartRef.current?.();
     setNarrow(false);
     setFilename(name);
     setPeekInFront(false);
     setCollapsed(false);
     setExpanded(false);
     return host;
-  }, [compact]);
+  }, [compact, measureHostRef]);
   const close = useCallback(() => {
     setFilename(null);
     setPeekInFront(false);
@@ -61,7 +74,7 @@ export function usePreviewDock(hasDetails: boolean, {
 
   const observing = active || observeHost;
   useLayoutEffect(() => {
-    const host = hostRef.current;
+    const host = measureHostRef?.current ?? hostRef.current;
     if (!host || !observing) return;
     const measure = () => {
       // An inactive desktop tab has no box. Leave its last layout alone.
@@ -73,7 +86,7 @@ export function usePreviewDock(hasDetails: boolean, {
     const observer = new ResizeObserver(measure);
     observer.observe(host);
     return () => observer.disconnect();
-  }, [observing]);
+  }, [observing, measureHostRef]);
 
   const fullscreen = active && !details && !collapsed && (expanded || narrow);
   return {

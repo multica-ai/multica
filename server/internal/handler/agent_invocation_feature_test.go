@@ -35,7 +35,7 @@ func createAgentWithAccessAs(t *testing.T, userID, runtimeID, name, mode string,
 	t.Cleanup(func() {
 		ctx := context.Background()
 		testPool.Exec(ctx, `DELETE FROM agent_invocation_target WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1 AND name = $2)`, testWorkspaceID, name)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 	return testutil.Call(t, testHandler.CreateAgent, newRequestAs(userID, http.MethodPost, "/api/agents?workspace_id="+testWorkspaceID, body))
 }
@@ -279,7 +279,7 @@ func TestAgentInvocationMembersAddsClassification(t *testing.T) {
 	}{
 		{"create private", permissionModePrivate, nil, resolvedPermission{mode: permissionModePrivate}, false},
 		{"create workspace", permissionModePrivate, nil, resolvedPermission{mode: permissionModePublicTo, targets: []targetSpec{workspace}}, false},
-		{"create members", permissionModePrivate, nil, members(a), true},
+		{"create with members or change private to members", permissionModePrivate, nil, members(a), true},
 		{"create team", permissionModePrivate, nil, resolvedPermission{mode: permissionModePublicTo, targets: []targetSpec{{targetType: invocationTargetTeam, targetID: team}}}, true},
 		{"workspace plus members is workspace", permissionModePrivate, nil, resolvedPermission{mode: permissionModePublicTo, targets: []targetSpec{memberA, workspace}}, false},
 		{"same list", permissionModePublicTo, rows(memberA, memberB), members(b, a), false},
@@ -288,7 +288,6 @@ func TestAgentInvocationMembersAddsClassification(t *testing.T) {
 		{"swap", permissionModePublicTo, rows(memberA), members(b), true},
 		{"workspace to members", permissionModePublicTo, rows(workspace), members(a), true},
 		{"workspace and member to the same member", permissionModePublicTo, rows(workspace, memberA), members(a), true},
-		{"private to members", permissionModePrivate, nil, members(a), true},
 		{"members to private", permissionModePublicTo, rows(memberA), resolvedPermission{mode: permissionModePrivate}, false},
 		{"members to workspace", permissionModePublicTo, rows(memberA), resolvedPermission{mode: permissionModePublicTo, targets: []targetSpec{workspace}}, false},
 	} {

@@ -108,7 +108,7 @@ describe("AccordionPanel", () => {
     expect(screen.queryByTestId("panel")).toBeNull();
   });
 
-  it("skips height transition classes when animated is false (virtualized lists)", () => {
+  it("skips height transition classes when animated is false (reduced motion)", () => {
     render(
       <Accordion defaultValue={["a"]}>
         <AccordionItem value="a">
@@ -121,5 +121,24 @@ describe("AccordionPanel", () => {
     const panel = screen.getByTestId("panel");
     expect(panel.className).not.toContain("overflow-hidden");
     expect(panel.className).not.toContain("transition-[height,opacity]");
+  });
+
+  it("caps transitioning height when maxTransitionHeight is provided while releasing to auto at rest", () => {
+    render(
+      <Accordion defaultValue={["a"]}>
+        <AccordionItem value="a">
+          <AccordionPanel maxTransitionHeight="720px" data-testid="panel">
+            Virtual rows
+          </AccordionPanel>
+        </AccordionItem>
+      </Accordion>,
+    );
+    const panel = screen.getByTestId("panel");
+    expect(panel.style.getPropertyValue("--accordion-panel-max-height")).toBe("720px");
+    expect(panel.className).toContain("transition-[height,opacity]");
+    expect(panel.className).toContain(
+      "h-[min(var(--accordion-panel-height),var(--accordion-panel-max-height))]",
+    );
+    expect(panel.className).toContain("data-settled:h-auto");
   });
 });

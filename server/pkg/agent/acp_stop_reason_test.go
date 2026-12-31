@@ -66,4 +66,10 @@ func TestACPStopReasonFailureClassifiesAsGenericAgentFailure(t *testing.T) {
 			t.Errorf("Classify(%q) = %q, want %q", msg, got, taskfailure.ReasonAgentUnknown)
 		}
 	}
+	// OpenCode refuses only when the provider's content filter blocked the
+	// response, so its refusal has a known cause (GH #13909).
+	msg := acpStopReasonFailure("opencode", "refusal")
+	if got := taskfailure.Classify(msg); got != taskfailure.ReasonAgentProviderContentFilter {
+		t.Errorf("Classify(%q) = %q, want %q", msg, got, taskfailure.ReasonAgentProviderContentFilter)
+	}
 }

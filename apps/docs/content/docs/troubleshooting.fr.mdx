@@ -139,6 +139,8 @@ Ouvrez le **Journal d'exécution** de la tâche et vérifiez le statut actuel de
 3. L'agent dispose-t-il encore d'une marge de parallélisme ?
 4. Le daemon dispose-t-il encore d'une capacité d'exécution globale ?
 
+La barre d'état inférieure vous avertit uniquement des exécutions en attente sur vos propres machines hors ligne. Si le runtime appartient à un collègue, demandez-lui de remettre sa machine en ligne.
+
 Par défaut, un agent traite au plus 6 exécutions simultanément ; un même daemon en traite au plus 20. Une fois la limite atteinte, les nouvelles exécutions restent dans la file d'attente jusqu'à ce qu'une exécution active se termine. Les exécutions restent également en file d'attente tant que le runtime est hors ligne ; elles n'échouent qu'une fois que ce runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion et que l'exécution elle-même a attendu aussi longtemps. Ainsi, une longue file d'attente derrière un runtime occupé n'expire jamais du seul fait de l'attente, et assigner du travail à une machine déjà hors ligne laisse toujours un délai de grâce complet pour la remettre en service.
 
 ```bash
@@ -184,6 +186,24 @@ Pour un seul agent, ajoutez les variables de proxy requises par son outil dans [
 Ces réglages s’appliquent uniquement au processus de l’outil de cet agent, pas au daemon. Si le daemon a besoin du proxy pour joindre le serveur Multica ou pour récupérer la liste à jour des modèles (il la récupère avec son propre environnement), configurez son environnement de lancement séparément. Pour un daemon lancé à l’ouverture de session, voir [Démarrage à l’ouverture de session](/daemon-runtimes#autostart).
 
 </Accordion>
+<Accordion title="La mise à jour du CLI échoue avec permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+Si `multica update`, **Mettre à jour** sur la page **Runtimes** ou la mise à jour automatique du daemon échoue avec `create temp file: open /usr/local/bin/multica-update-…: permission denied`, votre utilisateur ne peut pas écrire dans le répertoire où se trouve le CLI. Une mise à jour remplace le CLI dans son propre répertoire, avec les droits de l'utilisateur qui l'exécute. Les versions précédentes du script d'installation utilisaient `sudo` pour placer le CLI dans `/usr/local/bin`.
+
+**Si vous êtes seul à utiliser ce CLI**, déplacez-le dans votre répertoire personnel. Attendez la fin des tâches en cours, puis exécutez :
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Ajoutez la ligne `export` à `~/.bashrc` ou `~/.zshrc` pour que les nouveaux terminaux trouvent le CLI. Le redémarrage met aussi à jour le chemin utilisé par le [démarrage à l'ouverture de session](/daemon-runtimes#autostart). Si vous utilisez des profils nommés, exécutez `multica daemon restart --profile <name>` pour chacun d'eux.
+
+**Si plusieurs comptes partagent ce CLI**, laissez-le en place et demandez à un administrateur de relancer le [script d'installation](/cli). Le script met le CLI à jour au même endroit avec `sudo`. Pour arrêter les mises à jour automatiques qui échouent, chaque compte peut exécuter `multica config set disable_auto_update true`, puis `multica daemon restart`.
+
+</Accordion>
 <Accordion title="Les exécutions se bloquent sur macOS après une mise à jour du CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Après la mise à jour du CLI `multica` installé avec Homebrew, par `brew upgrade`, `multica update`, **Mettre à jour** sur la page **Runtimes** ou la mise à jour automatique du daemon, une exécution qui lit `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive ou un autre dossier protégé peut cesser de progresser : le processus de l'agent n'utilise plus de CPU, et l'exécution ne se termine ni n'échoue.
@@ -197,6 +217,21 @@ Pour rétablir l'accès :
 3. Redémarrez le daemon de la même façon que vous l'avez lancé : `multica daemon restart`, ou `launchctl kickstart -k gui/$(id -u)/<label>` pour un LaunchAgent.
 
 Répétez ces étapes après chaque mise à jour du CLI. La mise à jour automatique n'est activée par défaut que pour les daemons connectés à Multica Cloud ; démarrez le daemon avec `--no-auto-update` pour que les mises à jour n'aient lieu que lorsque vous les lancez. Le CLI intégré à [Multica Desktop](/desktop-app) est signé avec un Developer ID, ses autorisations survivent donc aux mises à jour.
+
+</Accordion>
+<Accordion title="Hermes ne trouve pas de connexion pour un profil nommé" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+Si un agent utilise un profil Hermes nommé, ses exécutions peuvent échouer avec `No Codex credentials stored` alors que `hermes -p <name>` fonctionne dans votre terminal. Si l’agent définit son propre modèle, l’erreur peut aussi être `model_resolution_failed`.
+
+Lorsque vous lancez Hermes directement, un profil nommé peut utiliser les connexions enregistrées dans le profil par défaut. Multica donne à chaque exécution son propre répertoire Hermes, qui utilise les connexions du profil nommé, mais pas celles enregistrées uniquement dans le profil par défaut. Cela ne concerne pas que Codex : les autres fournisseurs auxquels vous ne vous êtes connecté que dans le profil par défaut sont aussi touchés. Les clés d’API placées dans le fichier `.env` du profil nommé continuent de fonctionner.
+
+Connectez-vous une fois avec le profil nommé, puis démarrez une nouvelle exécution :
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Remplacez `<name>` et `openai-codex` par votre profil et votre fournisseur. Conservez `-p <name>` : la commande affichée par Hermes ne le contient pas et, exécutée telle quelle, elle ne connecte pas le profil nommé.
 
 </Accordion>
 <Accordion title="Hermes réinstalle ses dépendances après l’utilisation de la CLI" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
@@ -239,6 +274,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 Pour un exemple complet de proxy inverse, consultez le [démarrage rapide de l'auto-hébergement](/self-host-quickstart#remote-access).
 
 </Accordion>
+<Accordion title="Multica ne s'affiche pas dans la page d'un autre site" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+Si un portail intègre Multica dans un `<iframe>` et que le navigateur indique que la connexion est refusée, c'est le comportement attendu : les pages de Multica envoient `X-Frame-Options: SAMEORIGIN`, donc seules les pages de même origine peuvent les intégrer. Ouvrez plutôt Multica directement dans son propre onglet.
+
+Pour les instances auto-hébergées, consultez [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
+
+</Accordion>
 <Accordion title="Les e-mails de code de vérification et d'invitation ne sont pas reçus" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 Consultez d'abord le journal de démarrage du backend. Il indique si le serveur utilise `SMTP relay`, `Resend API` ou `DEV mode` :
@@ -248,7 +290,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode** : aucun e-mail n'est envoyé ; les codes de vérification et les liens d'invitation sont uniquement écrits dans le journal du backend.
+- **DEV mode** : aucun e-mail n'est envoyé ; les codes de vérification et les liens d'invitation sont écrits dans le journal du backend. Les propriétaires et administrateurs peuvent aussi copier le [lien d’invitation](/members-roles) dans Paramètres → Membres.
 - **Resend** : vérifiez que la clé d'API est valide et que le domaine de l'adresse de l'expéditeur est vérifié.
 - **SMTP** : vérifiez l'hôte, le port, les identifiants et l'adresse de l'expéditeur, et utilisez le journal d'erreurs pour déterminer si l'échec est survenu à l'étape de la connexion, de TLS, de l'authentification ou de la remise.
 
@@ -273,26 +315,36 @@ Avec Docker Compose, le volume `backend_uploads` par défaut stocke les pièces 
 </Accordion>
 <Accordion title="La consommation affiche zéro" id="usage-shows-zero" value="usage-shows-zero">
 
-La page **Statistiques** (onglet **Consommation**) lit des agrégats horaires, et non la consommation brute de chaque exécution. Vérifiez d'abord les données brutes et la table d'agrégats :
+Le tableau de bord lit les agrégats horaires. Vérifiez la présence des données brutes et agrégées, puis examinez le journal du planificateur et la file d'attente.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-Si `task_usage` contient des lignes, que la table d'agrégats est vide et que les enregistrements du planificateur montrent des échecs, vérifiez d'abord que toutes les migrations ont été appliquées ; si la migration 103 a refusé la mise à niveau, consultez [La migration 103 bloque une mise à niveau](#migration-103-blocks-an-upgrade). Vous pouvez aussi lancer une agrégation manuellement pour distinguer les problèmes SQL des problèmes de planification :
+Chaque transaction recalcule au plus six tranches horaires. Même après un `SUCCESS`, des tranches peuvent rester en attente. Si `pending_before_watermark` est vrai, comparez les exécutions suivantes. Le repère temporel indique jusqu'où les données ont été lues et `drain_batches` compte les lots traités après le premier.
+
+En cas d'échec, examinez les erreurs et vérifiez que les migrations sont terminées. Voir [La migration 103 bloque une mise à niveau](#migration-103-blocks-an-upgrade). Pour tester le SQL directement, cet appel facultatif **écrit** au plus un lot.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-Si les chiffres semblent corrects après un lancement manuel, la fonction d'agrégation fonctionne et le problème vient de la planification intégrée du backend ; le SQL manuel ne produit qu'une seule agrégation et ne rétablit pas la planification. Les agrégats horaires sont calculés par le planificateur intégré du backend : vous n'avez pas besoin de configurer pg_cron vous-même.
+Un autre processus peut détenir le verrou, auquel cas la fonction renvoie aussi 0. Un seul appel ne suffit ni à diagnostiquer le planificateur ni à résorber un retard important. Le backend lance le traitement toutes les cinq minutes sans `pg_cron`.
 
 </Accordion>
 <Accordion title="La migration 103 bloque une mise à niveau" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

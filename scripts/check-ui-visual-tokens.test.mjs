@@ -35,6 +35,21 @@ test("rejects raw Tailwind palette colors, raw shadows, var shadows, cubic-bezie
   );
 });
 
+test("rejects undefined role-named type scale steps", () => {
+  assert.deepEqual(
+    findings(`
+      const el = (
+        <h3 className="text-title-md text-body-sm text-caption-lg text-display-chip-pressed-foreground" />
+      );
+    `),
+    [
+      "unknown-text-scale:text-title-md",
+      "unknown-text-scale:text-body-sm",
+      "unknown-text-scale:text-caption-lg",
+    ],
+  );
+});
+
 test("accepts semantic tokens, role-named typography scale, custom inset shadows, and standard utilities", () => {
   assert.deepEqual(
     findings(`

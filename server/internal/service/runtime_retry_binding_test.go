@@ -56,7 +56,7 @@ func TestRetryPreservesChildAcrossRuntimeBindingChanges(t *testing.T) {
 				"max_attempts":   2,
 				"failure_reason": "timeout",
 			})
-			fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1`, parentID)
+			fx.Cleanup(t, testutil.DeleteTasksWhere(`parent_task_id = $1`), parentID)
 
 			// Both private runtimes belong to this agent's owner, so the rebind
 			// is legal. Unbinding is the other state the enqueue guard rejected.

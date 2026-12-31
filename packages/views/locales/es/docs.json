@@ -13,7 +13,9 @@
     "history": "Historial",
     "more": "Más",
     "copy_link": "Copiar enlace",
-    "open_folder": "Abrir carpeta"
+    "open_folder": "Abrir carpeta",
+    "open_in_new_tab": "Abrir en una pestaña nueva",
+    "open_in_new_window": "Abrir en una ventana nueva"
   },
   "errors": {
     "move": "No se pudo mover el elemento",
@@ -85,11 +87,12 @@
     "current": "Actual",
     "restore": "Restaurar esta versión",
     "loading": "Cargando...",
-    "from_discussion": "Desde el comentario: {{quote}}"
+    "from_discussion": "Desde el comentario: {{quote}}",
+    "from_doc_discussion": "Desde un comentario del documento"
   },
   "not_found": {
     "title": "Documento no encontrado",
-    "description": "Puede haberse eliminado."
+    "description": "Puede haberse eliminado o es posible que no tengas acceso."
   },
   "edited": "Editado {{time}}",
   "view_history": "Ver historial",
@@ -105,6 +108,9 @@
     "quote_changed": "Texto cambiado",
     "reply_placeholder": "Responde o menciona con @…",
     "new_placeholder": "Añade un comentario o menciona con @ a alguien...",
+    "doc_placeholder": "Comenta este documento o menciona con @ a alguien...",
+    "clear_quote": "Quitar cita",
+    "doc_comment_label": "Comentario del documento",
     "submit": "Comentar",
     "reply": "Responder",
     "cancel": "Cancelar",
@@ -114,7 +120,7 @@
     "resolved_by": "Resuelto por {{name}}",
     "replies_one": "{{count}} respuesta",
     "replies_other": "{{count}} respuestas",
-    "empty_open": "No hay comentarios abiertos. Selecciona texto y elige Comentar para empezar uno.",
+    "empty_open": "Aún no hay comentarios abiertos. Comenta este documento abajo o selecciona texto para comentar un fragmento.",
     "empty_resolved": "No hay comentarios resueltos.",
     "errors": {
       "save": "No se pudo publicar el comentario",
@@ -148,7 +154,7 @@
       },
       "agents": {
         "title": "@ un agente para seguir escribiendo",
-        "description": "Comenta un fragmento y menciona a un agente. Responde en la discusión y puede editar el documento."
+        "description": "Comenta el documento o un fragmento y menciona a un agente. Responde en la discusión y puede editar el documento."
       },
       "history": {
         "title": "Cada cambio se puede restaurar",

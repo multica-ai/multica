@@ -9,6 +9,7 @@ export function DesktopChooseRuntimePage() {
   const context = useDesktopRuntimeContext();
   return (
     <ChooseRuntimePage
+      identityLoading={context.identityLoading}
       localDaemonId={context.localDaemonId}
       localMachineName={context.localMachineName}
       hasLocalMachine

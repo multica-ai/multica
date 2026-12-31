@@ -111,7 +111,7 @@ function CodeBlockView(props: NodeViewProps) {
 
 /**
  * ```html and ```mermaid in the editor: the same dynamic block the read-only
- * renderers draw (MUL-9760) — title bar, content height, collapse past 480px —
+ * renderers draw (MUL-9760) — title bar, content height, disclosure —
  * with ProseMirror's editable `<pre>` as its source view and a title that
  * renames in place.
  */
@@ -258,7 +258,7 @@ function PlainCodeBlockView({ node, editor, updateAttributes }: NodeViewProps) {
   };
 
   return (
-    <NodeViewWrapper className="code-block-wrapper group/code relative my-3">
+    <NodeViewWrapper className="code-block-wrapper group/code relative my-3 !block">
       <div
         contentEditable={false}
         className={cn(

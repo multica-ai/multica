@@ -155,7 +155,12 @@ func (h *Handler) recordManualTrialStarted(ctx context.Context, r *http.Request,
 		humanMembers = h.workspaceHumanMemberCount(ctx, workspaceID)
 	}
 	seenTrialStarts.mark(workspaceID)
-	triggerSource := normalizeBillingTriggerSource(r.Header.Get("X-Billing-Trigger-Source"), "billing_tab")
+	// Clients name the surface in the query; the header is the older spelling.
+	rawSource := r.URL.Query().Get("trigger_source")
+	if strings.TrimSpace(rawSource) == "" {
+		rawSource = r.Header.Get("X-Billing-Trigger-Source")
+	}
+	triggerSource := normalizeBillingTriggerSource(rawSource, "billing_tab")
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.TrialStarted(
 		userID,
 		workspaceID,

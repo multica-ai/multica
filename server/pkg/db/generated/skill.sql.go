@@ -14,7 +14,8 @@ import (
 const addAgentSkill = `-- name: AddAgentSkill :exec
 INSERT INTO agent_skill (agent_id, skill_id)
 SELECT $1, $2
-WHERE EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
+WHERE EXISTS (SELECT 1 FROM agent WHERE agent.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
 ON CONFLICT DO NOTHING
 `
 
@@ -23,10 +24,10 @@ type AddAgentSkillParams struct {
 	SkillID pgtype.UUID `json:"skill_id"`
 }
 
-// skill_id has no foreign key to lean on (MUL-11572): the statement takes the
-// FOR KEY SHARE lock on the skill that the key used to take, and adds nothing
-// once the skill is gone; the outcome is the one an add committed just before
-// the delete would have had.
+// Neither agent_id nor skill_id has a foreign key to lean on (MUL-11572,
+// MUL-11575): the statement takes the FOR KEY SHARE locks on the agent and the
+// skill that the keys used to take, and adds nothing once either is gone; the
+// outcome is the one an add committed just before the delete would have had.
 func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) error {
 	_, err := q.db.Exec(ctx, addAgentSkill, arg.AgentID, arg.SkillID)
 	return err
@@ -484,6 +485,58 @@ func (q *Queries) ListAgentSkillSummaries(ctx context.Context, agentID pgtype.UU
 	return items, nil
 }
 
+const listAgentSkillSummariesByWorkspace = `-- name: ListAgentSkillSummariesByWorkspace :many
+SELECT ask.agent_id, s.id, s.name, ''::text AS description, ask.enabled,
+       s.created_by, s.visibility, s.visible_to
+FROM agent_skill ask
+JOIN skill s ON s.id = ask.skill_id
+WHERE s.workspace_id = $1
+ORDER BY s.name ASC
+`
+
+type ListAgentSkillSummariesByWorkspaceRow struct {
+	AgentID     pgtype.UUID   `json:"agent_id"`
+	ID          pgtype.UUID   `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Enabled     bool          `json:"enabled"`
+	CreatedBy   pgtype.UUID   `json:"created_by"`
+	Visibility  string        `json:"visibility"`
+	VisibleTo   []pgtype.UUID `json:"visible_to"`
+}
+
+// Agent list summary rows carry only each bound skill's id/name/enabled state;
+// the description is read from the skill itself and need not be de-TOASTed for
+// every list request.
+func (q *Queries) ListAgentSkillSummariesByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentSkillSummariesByWorkspaceRow, error) {
+	rows, err := q.db.Query(ctx, listAgentSkillSummariesByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSkillSummariesByWorkspaceRow{}
+	for rows.Next() {
+		var i ListAgentSkillSummariesByWorkspaceRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Enabled,
+			&i.CreatedBy,
+			&i.Visibility,
+			&i.VisibleTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentSkills = `-- name: ListAgentSkills :many
 
 SELECT s.id, s.workspace_id, s.name, s.description, s.content, s.config, s.created_by, s.created_at, s.updated_at, s.plugin_installation_id, s.revision, s.visibility, s.visible_to FROM skill s
@@ -900,6 +953,54 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 			&i.RestoredFromVersion,
 			&i.CreatedBy,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSkillsByIDs = `-- name: ListSkillsByIDs :many
+SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to FROM skill
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+ORDER BY name ASC
+`
+
+type ListSkillsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+}
+
+// Batch variant of GetSkill scoped to a workspace so squad export loads all
+// bundled skill bodies in one round trip instead of one query per skill.
+func (q *Queries) ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]Skill, error) {
+	rows, err := q.db.Query(ctx, listSkillsByIDs, arg.WorkspaceID, arg.SkillIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Skill{}
+	for rows.Next() {
+		var i Skill
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.Content,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PluginInstallationID,
+			&i.Revision,
+			&i.Visibility,
+			&i.VisibleTo,
 		); err != nil {
 			return nil, err
 		}

@@ -48,7 +48,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
-import { useT, useTimeAgo } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useStatusLabel } from "../utils/status-label";
 import { StatusIcon } from "./status-icon";
 import { PULL_REQUEST_STATE_ICON } from "./pull-request-chips";
@@ -344,7 +344,7 @@ function AutoCompleteLine({
   return (
     <p
       data-testid="pr-auto-complete-line"
-      className="flex items-start gap-2.5 px-2 py-2 text-caption text-muted-foreground [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0"
+      className="flex items-start gap-2 px-2 py-2 text-caption text-muted-foreground [&>svg]:mt-px [&>svg]:size-3.5 [&>svg]:shrink-0"
     >
       {icon}
       <span className="min-w-0">{body}</span>
@@ -400,6 +400,7 @@ function PullRequestRow({
   mergeTarget?: string;
 }) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const timeAgo = useTimeAgo();
   const cfg = PULL_REQUEST_STATE_ICON[pr.state] ?? { icon: GitPullRequest, className: "" };
   const StateIcon = cfg.icon;
@@ -442,7 +443,7 @@ function PullRequestRow({
               href={pr.html_url}
               target="_blank"
               rel="noreferrer noopener"
-              className="flex items-start gap-2.5 rounded-md px-2 py-2"
+              className="flex items-start gap-2 rounded-md px-2 py-2"
             />
           }
         >
@@ -502,7 +503,7 @@ function PullRequestRow({
           </span>
           {showStats ? (
             <span className="text-muted-foreground tabular-nums">
-              +{(pr.additions ?? 0).toLocaleString()} −{(pr.deletions ?? 0).toLocaleString()} ·{" "}
+              +{(pr.additions ?? 0).toLocaleString(locale)} −{(pr.deletions ?? 0).toLocaleString(locale)} ·{" "}
               {t(($) => $.detail.pull_request_card_files_count, { count: pr.changed_files ?? 0 })}
             </span>
           ) : null}

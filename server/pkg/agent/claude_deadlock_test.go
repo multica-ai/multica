@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 		runFakeOpenclawPromptFile()
 		os.Exit(0)
 	}
+	if mode := os.Getenv(opencodeSteeringHelperEnv); mode != "" {
+		runFakeOpencodeSteeringHelper(mode)
+		os.Exit(0)
+	}
 	if testutil.RunPiCleanupFixture() {
 		os.Exit(0)
 	}
@@ -35,6 +39,16 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(opencodeStdinHelperEnv) == "1" {
 		runFakeOpencodeStdinHelper()
+		os.Exit(0)
+	}
+	// The Antigravity stand-in records each invocation to the file its flag
+	// names (antigravity_env_test.go).
+	if record := os.Getenv(antigravityHelperEnv); record != "" {
+		runFakeAntigravity(record)
+		os.Exit(0)
+	}
+	if mode := os.Getenv(antigravityStdinHelperEnv); mode != "" {
+		runFakeAntigravityStdin(mode)
 		os.Exit(0)
 	}
 	// Cursor lifecycle fixtures re-execute this binary with the CLI's real argv.

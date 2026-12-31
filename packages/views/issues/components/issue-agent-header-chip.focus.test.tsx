@@ -64,10 +64,9 @@ async function openActiveWorkPopover() {
   return { user, trigger: await screen.findByRole("button", { name: "View transcript" }) };
 }
 
-// The log opens over the still-open popover, so the first Esc dismisses the
-// popover and the second closes the log.
+// One Esc closes the full-log dialog while keeping the underlying popover open,
+// so focus can return to the trigger inside the popover.
 async function closeLog(user: ReturnType<typeof userEvent.setup>) {
-  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByText("Full transcript")).not.toBeInTheDocument());
 }

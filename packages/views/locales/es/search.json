@@ -18,6 +18,7 @@
     "chats": "Chats",
     "skills": "Skills",
     "docs": "Documentos",
+    "settings": "Configuración",
     "new": "Nuevo",
     "best_match": "Mejor coincidencia",
     "actions": "Acciones"
@@ -35,7 +36,9 @@
     "chat_with_agent": "Conversar con un agente",
     "change_theme": "Cambiar tema...",
     "cycle_page_width": "Cambiar ancho de página",
-    "send_feedback": "Enviar comentarios"
+    "send_feedback": "Enviar comentarios",
+    "switch_to_classic_layout": "Cambiar al diseño clásico",
+    "switch_to_new_layout": "Cambiar al nuevo diseño"
   },
   "toast": {
     "link_copied": "Enlace copiado",
@@ -48,6 +51,12 @@
     "label_removed": "Etiqueta {{name}} quitada",
     "update_failed": "La actualización falló",
     "assigned": "{{identifier}} asignada a {{name}}"
+  },
+  "search_status": {
+    "comments_incomplete": "No se han podido buscar todos los comentarios, así que pueden faltar tareas.",
+    "no_title_matches": "No hay coincidencias en títulos ni descripciones. No se han podido buscar todos los comentarios.",
+    "failed": "La búsqueda no se ha completado.",
+    "retry": "Reintentar"
   },
   "empty": {
     "no_results": "No se encontraron resultados.",
@@ -98,7 +107,7 @@
     "copy_link": "Copiar enlace del proyecto"
   },
   "agent": {
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "assign_issue": "Asignar una tarea a {{name}}...",
     "new_issue": "Nueva tarea para {{name}}",
     "pin_in_chat": "Fijar en el chat",
@@ -139,7 +148,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Oscuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar tienda de temas..."
   },
   "delegate": {
     "row": "Encargar a un agente: «{{prompt}}»",
@@ -147,7 +157,7 @@
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "new_issue_in": "Nueva tarea en {{name}}"
   },
   "types": {

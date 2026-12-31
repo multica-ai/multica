@@ -302,6 +302,8 @@ const lockIssueBlockerGraph = `-- name: LockIssueBlockerGraph :exec
 SELECT pg_advisory_xact_lock(hashtextextended('issue-blockers:' || $1::uuid::text,0))
 `
 
+// Serializes changes to blockers, parents and stages in a workspace. Triggers
+// take the same lock, so take it before any issue row lock.
 func (q *Queries) LockIssueBlockerGraph(ctx context.Context, workspaceID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, lockIssueBlockerGraph, workspaceID)
 	return err

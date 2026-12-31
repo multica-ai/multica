@@ -3,6 +3,7 @@ import { hashKey, type QueryClient, type QueryFilters, type QueryKey } from "@ta
 import { issueKeys } from "./queries";
 import { labelKeys } from "../labels/queries";
 import { projectKeys } from "../projects/queries";
+import { refreshProjectActivity } from "../projects/activity-refresh";
 import {
   applyIssueChange,
   bucketedListEntries,
@@ -22,7 +23,11 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
-import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
+import {
+  refreshIssueTableQueries,
+  refreshIssueTreeQueries,
+  refreshSidebarIssueQueries,
+} from "./projection-refresh";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { markChildListOutdated } from "./outdated-child-lists";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
@@ -475,7 +480,7 @@ function findIssueInFlatCaches(
 /**
  * An issue created in or deleted from a project changes what the project
  * pages read from the server: the issue and done counters of the list and of
- * the detail, the progress breakdown and the activity feed. The project's
+ * the detail, and the activity feed. The project's
  * members, subscription and resources and the owner's private overview do not
  * depend on its issues and are left alone.
  *
@@ -486,19 +491,44 @@ function findIssueInFlatCaches(
  * project's detail is refreshed; a deletion does not, so it refreshes every
  * project's detail.
  */
-const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "progress", "activity"]);
+const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "activity"]);
 
-export function refreshProjectIssueProjections(qc: QueryClient, wsId: string, projectId?: string) {
+export function refreshProjectIssueProjections(
+  qc: QueryClient,
+  wsId: string,
+  projectId?: string | readonly string[],
+) {
+  const projectIds =
+    projectId === undefined
+      ? undefined
+      : new Set(typeof projectId === "string" ? [projectId] : projectId);
   markForCoalescedRefresh(qc, wsId, [
     { queryKey: projectKeys.list(wsId) },
-    {
-      queryKey: projectKeys.all(wsId),
-      predicate: ({ queryKey }) =>
-        queryKey[2] === "detail" &&
-        (projectId === undefined || queryKey[3] === projectId) &&
-        PROJECT_DETAIL_ISSUE_QUERIES.has(queryKey[4]),
-    },
+    projectDetailFilter(wsId, projectIds, PROJECT_DETAIL_ISSUE_QUERIES),
   ]);
+}
+
+/** The listed detail queries (`undefined` is the detail itself) of the given
+ *  projects, or of every project when `projectIds` is undefined. */
+function projectDetailFilter(
+  wsId: string,
+  projectIds: ReadonlySet<string> | undefined,
+  queries: ReadonlySet<unknown>,
+): QueryFilters {
+  return {
+    queryKey: projectKeys.all(wsId),
+    predicate: ({ queryKey }) =>
+      queryKey[2] === "detail" &&
+      (projectIds === undefined || projectIds.has(queryKey[3] as string)) &&
+      queries.has(queryKey[4]),
+  };
+}
+
+function sameIssueField(field: keyof Issue, a: unknown, b: unknown): boolean {
+  if (field === "duplicate_of") {
+    return ((a as Issue["duplicate_of"])?.id ?? null) === ((b as Issue["duplicate_of"])?.id ?? null);
+  }
+  return (a ?? null) === (b ?? null);
 }
 
 export function onIssueCreated(
@@ -542,6 +572,47 @@ export function onIssueCreated(
   // issues in a row refetched each of them once per issue.
   markForCoalescedRefresh(qc, wsId, marks);
   refreshSidebarIssueQueries(qc, wsId);
+  refreshIssueTreeQueries(qc, wsId, [issue.parent_issue_id]);
+}
+
+/**
+ * Refresh the project projections one `issue:updated` can move: counters and
+ * every issue-derived detail query on a status or project change, the
+ * activity feed on a change it records (including reassignment), and otherwise
+ * only the list's last activity. A project
+ * id of `undefined` is unknown; `null` is no project. When the affected
+ * projects cannot be named (no cached copy, or a move whose source the cache
+ * no longer holds), every project's queries are refreshed.
+ */
+function refreshProjectsForIssueUpdate(
+  qc: QueryClient,
+  wsId: string,
+  changed: { status: boolean; project: boolean; assignee: boolean; feed: boolean },
+  ids: { oldProjectId: string | null | undefined; newProjectId: string | null | undefined },
+) {
+  const { oldProjectId, newProjectId } = ids;
+  const candidates = changed.project
+    ? [oldProjectId, newProjectId]
+    : [newProjectId !== undefined ? newProjectId : oldProjectId];
+  const unknown =
+    candidates.includes(undefined) || (changed.project && oldProjectId === newProjectId);
+  const projectIds = unknown
+    ? undefined
+    : new Set(candidates.filter((id): id is string => typeof id === "string" && id.length > 0));
+  // The issue is in no project and did not leave one.
+  if (projectIds?.size === 0) return;
+
+  if (changed.status || changed.project) {
+    refreshProjectIssueProjections(qc, wsId, projectIds && [...projectIds]);
+    return;
+  }
+  if (changed.feed || changed.assignee) {
+    markForCoalescedRefresh(qc, wsId, [
+      projectDetailFilter(wsId, projectIds, new Set<unknown>(["activity"])),
+    ]);
+  }
+  // Any other edit only moves the project's last_activity_at.
+  refreshProjectActivity(qc, wsId);
 }
 
 export function onIssueUpdated(
@@ -557,6 +628,14 @@ export function onIssueUpdated(
     assigneeChanged?: boolean;
     statusChanged?: boolean;
     projectChanged?: boolean;
+    parentChanged?: boolean;
+    prevParentIssueId?: string | null;
+    // Fields the project activity feed records.
+    titleChanged?: boolean;
+    priorityChanged?: boolean;
+    startDateChanged?: boolean;
+    dueDateChanged?: boolean;
+    duplicateMarkChanged?: boolean;
   } = {},
 ) {
   // Look up the OLD parent + cached entity before mutating cache state, so we
@@ -579,12 +658,17 @@ export function onIssueUpdated(
   ) {
     return;
   }
+  // The server's previous parent is authoritative, including an explicit null
+  // (the issue had no parent): the cache may already hold an optimistic new one.
   const oldParentId =
-    detailData?.parent_issue_id ?? cachedIssue?.parent_issue_id ?? null;
+    meta.prevParentIssueId !== undefined
+      ? meta.prevParentIssueId
+      : (detailData?.parent_issue_id ?? cachedIssue?.parent_issue_id ?? null);
   // The NEW parent comes from the WS payload when parent_issue_id changed
   const newParentId = issue.parent_issue_id ?? null;
   const parentChanged =
-    issue.parent_issue_id !== undefined && newParentId !== oldParentId;
+    meta.parentChanged ??
+    (issue.parent_issue_id !== undefined && newParentId !== oldParentId);
 
   // Prefer the server's flags (authoritative, set on the wire). Fall back to
   // diffing the payload against the cached copy only when a flag is absent
@@ -612,6 +696,39 @@ export function onIssueUpdated(
         issue.status !== cachedIssue.status),
   };
 
+  // Server-owned aggregates (project counters, progress and activity feed,
+  // child progress) need their own change test. A server flag describes only
+  // the write it stamps; when the cache is behind this event (or its revision
+  // is unknown), events for writes in between may have been skipped, or will
+  // be dropped as stale once this one lands, so the cache diff counts too.
+  // Without a cached copy, a field the payload carries may have changed.
+  const cacheBehind =
+    cachedIssue !== undefined &&
+    (issue.revision === undefined ||
+      cachedIssue.revision === undefined ||
+      cachedIssue.revision < issue.revision);
+  const aggregateFieldChanged = (field: keyof Issue, flag?: boolean): boolean => {
+    if (issue[field] === undefined) return flag ?? false;
+    if (cachedIssue === undefined) return flag ?? true;
+    const differs = !sameIssueField(field, issue[field], cachedIssue[field]);
+    return flag === undefined ? differs : flag || (cacheBehind && differs);
+  };
+  const aggregateChanged = {
+    status: aggregateFieldChanged("status", meta.statusChanged),
+    project: aggregateFieldChanged("project_id", meta.projectChanged),
+    assignee:
+      aggregateFieldChanged("assignee_id", meta.assigneeChanged) ||
+      aggregateFieldChanged("assignee_type", meta.assigneeChanged),
+    // The changes a project's activity feed records (server
+    // projectActivityActions) besides status and assignee.
+    feed:
+      aggregateFieldChanged("title", meta.titleChanged) ||
+      aggregateFieldChanged("priority", meta.priorityChanged) ||
+      aggregateFieldChanged("start_date", meta.startDateChanged) ||
+      aggregateFieldChanged("due_date", meta.dueDateChanged) ||
+      aggregateFieldChanged("duplicate_of", meta.duplicateMarkChanged),
+  };
+
   // The coordinator applies the same rules table the local mutations use:
   // surgical patch/rebucket where the card is loaded and still belongs,
   // surgical remove where the change moved it off a filtered surface, and
@@ -633,9 +750,12 @@ export function onIssueUpdated(
   });
   invalidateStaleListKeys(qc, change.staleKeys);
   invalidateIssueDerivatives(qc, wsId, {
-    statusOrProjectChanged:
-      issue.status !== undefined || issue.project_id !== undefined,
+    statusOrProjectChanged: false,
     refreshSidebar: false,
+  });
+  refreshProjectsForIssueUpdate(qc, wsId, aggregateChanged, {
+    oldProjectId: cachedIssue === undefined ? undefined : (cachedIssue.project_id ?? null),
+    newProjectId: issue.project_id === undefined ? undefined : (issue.project_id ?? null),
   });
   invalidateSidebarListsForIssue(qc, wsId, issue.id, [oldProjectId, issue.project_id]);
   // Group counts, branch membership and hierarchy are server-owned. Never
@@ -664,12 +784,16 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newParentId) });
   }
   if (oldParentId || newParentId) {
-    if (issue.status !== undefined || issue.parent_issue_id !== undefined) {
+    // A project move changes which members can see the sub-issue, and child
+    // progress counts only sub-issues in projects the reader can see.
+    if (aggregateChanged.status || aggregateChanged.project || parentChanged) {
       qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
     }
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   }
   reconcileIssueFullSnapshotRevision(qc, wsId, issue.id, issue.revision);
+  // Trees showing the issue, or the parent it left or joined.
+  refreshIssueTreeQueries(qc, wsId, [issue.id, oldParentId, newParentId]);
 }
 
 /**
@@ -683,14 +807,6 @@ export function onIssueUpdated(
  * remounts — `staleTime: Infinity` + `refetchOnWindowFocus: false` (see
  * `query-client.ts`) means focus changes won't recover it.
  */
-/** Progress counts issues by label, and a label event doesn't name the project. */
-export function invalidateProjectProgress(qc: QueryClient, wsId: string) {
-  qc.invalidateQueries({
-    queryKey: projectKeys.all(wsId),
-    predicate: ({ queryKey }) => queryKey[2] === "detail" && queryKey[4] === "progress",
-  });
-}
-
 export function onIssueLabelsChanged(
   qc: QueryClient,
   wsId: string,
@@ -701,7 +817,6 @@ export function onIssueLabelsChanged(
   // Runs after the change is committed (event or mutation success), so the
   // archive can be asked again; the optimistic patch below cannot.
   void refreshArchivedInboxMatches(qc, wsId);
-  invalidateProjectProgress(qc, wsId);
   if (refetchForUnversionedIssueEvent(qc, wsId, issueId, revision)) {
     qc.invalidateQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
     return;

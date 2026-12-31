@@ -1,8 +1,12 @@
 package execenv
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -44,17 +48,18 @@ import (
 func writeHeader(b *strings.Builder) {
 	b.WriteString("# Multica Agent Runtime\n\n")
 	b.WriteString("You are a coding agent in the Multica platform. Use the `multica` CLI to interact with the platform.\n\n")
+	// A resumed session keeps the brief of every earlier run. Rosters, status
+	// maps and rules change between runs, so say once, for all of them, which
+	// copy counts. Worded so every copy in the history reads the same way.
+	b.WriteString("A resumed conversation can hold earlier copies of these instructions. Follow only the latest copy: it replaces the earlier ones, including their lists of members and statuses. What earlier runs did still stands, such as comments posted and work delegated.\n\n")
 	fmt.Fprintf(b, "The daemon sets `MULTICA_CLI_PATH` to its own CLI executable. For every `multica ...` command shown in this brief, user messages, or skills, invoke `%s ...` instead. This keeps CLI features aligned with the daemon even when a login shell reorders PATH to an older installed CLI. Keep the executable path quoted; do not resolve `multica` through PATH.\n\n", multicaCLICommand())
 	if runtimeGOOS == "windows" {
 		b.WriteString("The invocation above uses PowerShell. In Git Bash, use `\"$MULTICA_CLI_PATH\" ...`.\n\n")
 	}
-}
-
-func larkCLICommand() string {
+	fmt.Fprintf(b, "When `MULTICA_GH_PATH` is set, invoke `%s ...` for `gh` commands instead of resolving `gh` through PATH so login shells do not bypass Multica's GitHub credential proxy and PR sync.\n\n", multicaGHCommand())
 	if runtimeGOOS == "windows" {
-		return `& "$env:LARK_CLI_PATH"`
+		b.WriteString("In Git Bash, use `\"$MULTICA_GH_PATH\" ...`.\n\n")
 	}
-	return `"$LARK_CLI_PATH"`
 }
 
 func multicaCLICommand() string {
@@ -64,18 +69,25 @@ func multicaCLICommand() string {
 	return `"$MULTICA_CLI_PATH"`
 }
 
+func multicaGHCommand() string {
+	if runtimeGOOS == "windows" {
+		return `& "$env:MULTICA_GH_PATH"`
+	}
+	return `"$MULTICA_GH_PATH"`
+}
+
 // writeBackgroundTaskSafetySlim states the task-lifetime and external-work
 // boundaries. Turn exit is terminal for run-owned work. External CI is handed off
 // unless this turn explicitly requires its result; a repository merge gate does
 // not supply that requirement.
 //
 // Keep the explicit watch/poll restriction and its foreground-watch exception
-// together. User-requested persistent services require a separate lifecycle,
-// readiness verification, durable logs, and a cleanup handle.
+// together. A user-requested persistent service has to be a supervised
+// environment: the daemon stops everything else a run started when it ends.
 func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	if provider == "antigravity" {
-		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
+		b.WriteString("Multica marks the task terminal when the `agy` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else if provider == "claude" {
 		// When Claude Code reports session state, the Claude backend holds a
 		// run open until the non-ambient background tasks it tracks have ended
@@ -88,7 +100,7 @@ func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 		b.WriteString("Multica marks the task terminal the moment your top-level turn exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. There is no background-completion wakeup, whatever a tool response promises; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. Never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	}
 	b.WriteString("External systems triggered by your completed actions — CI, GitHub Actions after a successful push — are not run-owned: do not wait for them, and do not run `gh pr checks --watch`, `gh run watch`, or sleep/retry polls. A repo's merge gate (\"CI must be green before merge\") is NOT your delivery acceptance criteria. Deliver what you have — \"Local tests pass; CI running: <PR link>\" is a complete hand-off. The one exception: when the trigger comment or the issue's acceptance criteria explicitly ask for the CI result, collect it as ONE foreground blocking call (`gh pr checks <pr> --watch`) inside this same turn.\n\n")
-	b.WriteString("A user explicitly asking for a local service to stay available after the turn is a persistent service handoff, not background-and-yield — allowed only when the running service itself is the requested deliverable. Detach its lifecycle from this run first (durable logs, a recorded cleanup handle such as PID/profile), verify readiness, and reply with the URL, logs, and stop instructions. Without a supervisor, describe survival as best-effort, not guaranteed. When the repository declares the service in `.multica/environments.toml`, start it with `multica env start <name>` instead: the daemon supervises it, keeps its log, stops it at its TTL, and shows it in the issue sidebar.\n\n")
+	b.WriteString("A user explicitly asking for a local service to stay available after the turn is a persistent service handoff, not background-and-yield — allowed only when the running service itself is the requested deliverable. When the run ends, the daemon stops every process it started, including ones detached with `&`, `nohup`, or `setsid`. Only a service started with `multica env start <name>` from the repository's `.multica/environments.toml` keeps running: the daemon supervises it, keeps its log, stops it at its TTL, and shows it in the issue sidebar. Start it that way, verify readiness, and reply with the URL, logs, and stop instructions. When the repository declares no such environment, say the service stops when the run ends and that declaring it in `.multica/environments.toml` keeps it running.\n\n")
 	b.WriteString("Never terminate `multica` or `multica.exe` by executable name: a long-lived matching process may be the workspace daemon. Cancel only the exact child PID you started, and before terminating it compare that PID with `multica daemon status --output json`; never kill it if it is the reported daemon PID.\n\n")
 }
 
@@ -162,10 +174,101 @@ func BuildOnBehalfOfBlock(name, email string) string {
 	return b.String()
 }
 
+// projectChatLocaleDisplayLabel maps canonical Multica UI locale tags to a
+// clear prompt label. Keep in sync with supportedUILocales in internal/service.
+func projectChatLocaleDisplayLabel(locale string) string {
+	switch strings.TrimSpace(locale) {
+	case "en":
+		return "English (en)"
+	case "zh-Hans":
+		return "Simplified Chinese (zh-Hans)"
+	case "zh-Hant":
+		return "Traditional Chinese (zh-Hant)"
+	case "ja":
+		return "Japanese (ja)"
+	case "ko":
+		return "Korean (ko)"
+	case "fr":
+		return "French (fr)"
+	case "es":
+		return "Spanish (es)"
+	case "ru":
+		return "Russian (ru)"
+	case "pt-BR":
+		return "Brazilian Portuguese (pt-BR)"
+	default:
+		safe := sanitizeNameForBriefMarkdown(locale)
+		if safe == "" {
+			return ""
+		}
+		return safe
+	}
+}
+
+// BuildProjectChatMemberLanguageBlock renders the project chat member's saved
+// UI language in per-turn context (delta-gated by sessionContextLedger so
+// unchanged resumed turns pay 0 bytes and the cached brief prefix stays stable).
+// Returns "" when no explicit UI locale is known.
+func BuildProjectChatMemberLanguageBlock(locale string) string {
+	label := projectChatLocaleDisplayLabel(locale)
+	if label == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Member UI Language\n\n")
+	fmt.Fprintf(&b, "This member's UI language is %s. It is only the fallback in the **Language** rules of the Project Lead Agent Contract.\n\n", label)
+	return b.String()
+}
+
+// GitHubCLIAuthMode describes how `gh` CLI commands authenticate in the
+// current Managed Bot turn so per-turn prompt instructions match the exact
+// entrypoint and isolation behavior actually wired into the child process.
+type GitHubCLIAuthMode string
+
+const (
+	// GitHubCLIAuthDefault emits only commit-authoring and PR-attribution rules
+	// without advertising a managed `gh` relay entrypoint.
+	GitHubCLIAuthDefault GitHubCLIAuthMode = ""
+	// GitHubCLIAuthManagedProxy indicates that the daemon's dynamic per-repo
+	// `gh` proxy is wired via MULTICA_GH_PATH and `multica gh` (supporting
+	// on-demand multi-repo Bot tokens, personal local fallback, and PR sync).
+	GitHubCLIAuthManagedProxy GitHubCLIAuthMode = "managed_proxy"
+	// GitHubCLIAuthManagedRelay indicates that MULTICA_GH_PATH and `multica gh`
+	// are provisioned with a daemon-minted Managed Bot GH_TOKEN for this turn.
+	GitHubCLIAuthManagedRelay GitHubCLIAuthMode = "managed_relay"
+	// GitHubCLIAuthCustomEnv indicates that the agent's explicit custom_env
+	// supplies GitHub CLI credentials instead of the managed bot relay.
+	GitHubCLIAuthCustomEnv GitHubCLIAuthMode = "custom_env"
+	// GitHubCLIAuthUnavailable indicates that Managed Bot GH authentication is
+	// unavailable for this turn (paused or token minting failed on a
+	// cross-user/unattended task) and host GitHub credentials are isolated
+	// fail-closed.
+	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
+)
+
+// attributionAt matches every "@", capturing the ones GitHub never reads as a
+// mention: before a domain, whatever precedes it (dev-@example.org), or right
+// after a letter or digit.
+var attributionAt = regexp.MustCompile(`(@[0-9A-Za-z-]+\.[0-9A-Za-z]|[0-9A-Za-z]@)|@`)
+
+// prAttributionName makes an agent, login, display name or autopilot title safe
+// for the PR attribution line: a GitHub mention subscribes that account to the PR and
+// emails it on every later push and comment (MUL-12275).
+func prAttributionName(name string) string {
+	return strings.TrimSpace(attributionAt.ReplaceAllString(sanitizeNameForBriefMarkdown(name), "$1"))
+}
+
 // BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
-// so commits and PRs follow the workspace's chosen identity model without
-// polluting the cached runtime brief prefix (MUL-10855).
+// with default GitHub CLI guidance (no managed relay entrypoint).
 func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	return BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle, GitHubCLIAuthDefault)
+}
+
+// BuildGitIdentityBlockWithAuth renders per-turn Managed Bot Git identity
+// instructions matched to ghAuthMode so commits, PR attribution, and GitHub
+// CLI entrypoint instructions stay consistent with the turn's actual runtime
+// auth setup (MUL-10855, MUL-11662).
+func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string, ghAuthMode GitHubCLIAuthMode) string {
 	if mode != "bot" {
 		return ""
 	}
@@ -177,18 +280,29 @@ func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin,
 	b.WriteString("## Managed Git Identity\n\n")
 	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
-	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
-		parts = append(parts, fmt.Sprintf("Requested by: @%s", strings.TrimPrefix(login, "@")))
-	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+	parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
+	if login := prAttributionName(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", login))
+	} else if name := prAttributionName(initiatorName); name != "" {
 		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
-	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+	} else if title := prAttributionName(autopilotTitle); title != "" {
 		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
 	}
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
+	switch ghAuthMode {
+	case GitHubCLIAuthManagedProxy:
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
+	case GitHubCLIAuthManagedRelay:
+		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) so shell PATH changes cannot bypass the managed bot token.", multicaGHCommand(), multicaCLICommand())
+	case GitHubCLIAuthCustomEnv:
+		b.WriteString(" For GitHub CLI commands, invoke `gh` directly using this agent's configured environment credentials.")
+	case GitHubCLIAuthUnavailable:
+		b.WriteString(" Managed Bot GitHub CLI authentication is unavailable for this turn and host GitHub credentials are isolated; `gh` commands will not authenticate.")
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
 
@@ -204,28 +318,168 @@ func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("\n\n")
 }
 
-// BuildConnectedAppsBlock renders the Connected Apps block for the per-turn
-// user message. The app set is per-run state (runtime MCP overlays are
-// resolved at enqueue time), so it cannot live in the runtime brief without
-// breaking prompt-cache prefix stability across resumes (MUL-5377).
-// Returns "" when no app resolves.
+// BuildConnectedAppsBlock renders a compact one-line Connected Apps index for
+// fresh turns. Static MCP/CLI operating procedures live in MCP tool schemas,
+// the cached Available Commands brief entry, and `multica-platform`
+// `references/connected-apps.md` so per-turn messages stay concise and free of
+// repeated boilerplate. Resumed turns with unchanged apps omit this block
+// entirely (see BuildConnectedAppsDeltaBlock). Returns "" when no app resolves.
 func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
-	if len(apps) == 0 {
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntries(apps)
+	if len(entries) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	var lines strings.Builder
-	gateway := ""
-	remote := false
-	hasMCP := false
-	hasCLI := false
-	cliNotConnected := false
-	cliProxyUnavailable := false
-	hasMissingCLIBinary := false
-	// noGateway: the runtime cannot load Multica's MCP servers, so no app
-	// served over MCP and no `multica_apps` tool is reachable in this run.
-	noGateway := false
-	hasUnreachable := false
+	b.WriteString("## Connected Apps\n\n")
+	b.WriteString("Use only when the task requires them: ")
+	b.WriteString(strings.Join(entries, "; "))
+	b.WriteString(".\n")
+	if hasUnreachable {
+		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
+	}
+	if hasNotConnected && !noGateway {
+		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// BuildConnectedAppsDeltaBlock renders only the connected-app changes between a
+// resumed session's previous turn and the current turn. Returns "" when the
+// canonical app set is identical.
+func BuildConnectedAppsDeltaBlock(prev, cur []runtimeapps.ConnectedApp) string {
+	prevBySlug := indexConnectedAppsBySlug(prev)
+	curBySlug := indexConnectedAppsBySlug(cur)
+
+	if len(curBySlug) == 0 {
+		if len(prevBySlug) == 0 {
+			return ""
+		}
+		return "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+	}
+	if len(prevBySlug) == 0 {
+		return BuildConnectedAppsBlock(cur)
+	}
+
+	var changed []runtimeapps.ConnectedApp
+	changedHints := make(map[string]string)
+	for _, app := range cur {
+		slug := sanitizeBriefCodeToken(app.ToolkitSlug)
+		if slug == "" {
+			continue
+		}
+		old, existed := prevBySlug[slug]
+		if !existed || !connectedAppBriefEqual(old, app) {
+			changed = append(changed, app)
+			if existed && connectedAppOnlyPolicyChanged(old, app) {
+				if app.Provider == "multica_cli" && len(app.CLIDomains) > 0 {
+					domains := normalizedCLIDomains(app.CLIDomains)
+					changedHints[slug] = "permissions updated: " + strings.Join(domains, ", ")
+				} else {
+					changedHints[slug] = "permissions updated"
+				}
+			}
+		}
+	}
+	var removed []string
+	for _, app := range prev {
+		slug := sanitizeBriefCodeToken(app.ToolkitSlug)
+		if slug == "" {
+			continue
+		}
+		if _, exists := curBySlug[slug]; !exists {
+			removed = append(removed, slug)
+		}
+	}
+	if len(changed) == 0 && len(removed) == 0 {
+		return ""
+	}
+
+	entries, hasNotConnected, hasUnreachable, noGateway := formatConnectedAppEntriesWithHints(changed, changedHints)
+	var b strings.Builder
+	b.WriteString("## Connected Apps\n\nUpdated: ")
+	var parts []string
+	if len(entries) > 0 {
+		parts = append(parts, strings.Join(entries, "; "))
+	}
+	if len(removed) > 0 {
+		parts = append(parts, "removed `"+strings.Join(removed, "`, `")+"`")
+	}
+	b.WriteString(strings.Join(parts, "; "))
+	b.WriteString(".\n")
+	if hasUnreachable {
+		b.WriteString("MCP-backed apps marked unavailable cannot be loaded by this runtime; say so in your reply if the task requires one.\n")
+	}
+	if hasNotConnected && !noGateway {
+		b.WriteString("If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func indexConnectedAppsBySlug(apps []runtimeapps.ConnectedApp) map[string]runtimeapps.ConnectedApp {
+	out := make(map[string]runtimeapps.ConnectedApp, len(apps))
+	for _, app := range apps {
+		slug := sanitizeBriefCodeToken(app.ToolkitSlug)
+		if slug == "" || sanitizeBriefCodeToken(app.ServerName) == "" {
+			continue
+		}
+		out[slug] = app
+	}
+	return out
+}
+
+func connectedAppBriefEqual(a, b runtimeapps.ConnectedApp) bool {
+	return a.Provider == b.Provider &&
+		a.ServerName == b.ServerName &&
+		a.ToolkitSlug == b.ToolkitSlug &&
+		a.ToolkitName == b.ToolkitName &&
+		a.AccountScope == b.AccountScope &&
+		a.Level == b.Level &&
+		a.AccountStatus == b.AccountStatus &&
+		a.PolicyDigest == b.PolicyDigest &&
+		slices.Equal(normalizedCLIDomains(a.CLIDomains), normalizedCLIDomains(b.CLIDomains)) &&
+		a.MCPUnavailable == b.MCPUnavailable &&
+		a.CLIProxyUnavailable == b.CLIProxyUnavailable &&
+		a.CLIBinaryMissing == b.CLIBinaryMissing
+}
+
+func connectedAppOnlyPolicyChanged(a, b runtimeapps.ConnectedApp) bool {
+	return a.Provider == b.Provider &&
+		a.ServerName == b.ServerName &&
+		a.ToolkitSlug == b.ToolkitSlug &&
+		a.AccountScope == b.AccountScope &&
+		a.Level == b.Level &&
+		a.AccountStatus == b.AccountStatus &&
+		a.MCPUnavailable == b.MCPUnavailable &&
+		a.CLIProxyUnavailable == b.CLIProxyUnavailable &&
+		a.CLIBinaryMissing == b.CLIBinaryMissing &&
+		(a.PolicyDigest != b.PolicyDigest || !slices.Equal(normalizedCLIDomains(a.CLIDomains), normalizedCLIDomains(b.CLIDomains)))
+}
+
+func normalizedCLIDomains(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if tok := sanitizeBriefCodeToken(item); tok != "" {
+			out = append(out, tok)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+func formatConnectedAppEntries(apps []runtimeapps.ConnectedApp) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
+	return formatConnectedAppEntriesWithHints(apps, nil)
+}
+
+func formatConnectedAppEntriesWithHints(apps []runtimeapps.ConnectedApp, deltaHints map[string]string) (entries []string, hasNotConnected, hasUnreachable, noGateway bool) {
+	if len(apps) == 0 {
+		return nil, false, false, false
+	}
+	entries = make([]string, 0, len(apps))
 	for _, app := range apps {
 		serverName := sanitizeBriefCodeToken(app.ServerName)
 		toolkitSlug := sanitizeBriefCodeToken(app.ToolkitSlug)
@@ -243,122 +497,58 @@ func BuildConnectedAppsBlock(apps []runtimeapps.ConnectedApp) string {
 			noGateway = true
 			if app.Provider != "multica_cli" {
 				hasUnreachable = true
-				fmt.Fprintf(&lines, "- %s (`%s`): not available in this run\n", name, toolkitSlug)
+				entries = append(entries, fmt.Sprintf("%s (`%s`, unavailable: no managed MCP)", name, toolkitSlug))
 				continue
 			}
 		}
-		if app.Provider == "multica" {
-			gateway = serverName
-			hasMCP = true
-			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
-			continue
-		}
-		if app.Provider == "multica_remote" {
-			// Served by Multica under the app's own server name: its tools
-			// are called directly, not through the apps_* meta tools.
-			remote = true
-			hasMCP = true
-			fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
-			continue
-		}
-		if app.Provider == "multica_cli" {
-			hasCLI = true
-			switch {
-			case app.AccountStatus == "not_connected":
-				cliNotConnected = true
-			case app.CLIProxyUnavailable:
-				cliProxyUnavailable = true
-			case app.CLIBinaryMissing:
-				hasMissingCLIBinary = true
-			}
-			fmt.Fprintf(&lines, "- %s (`%s`) via CLI `%s`%s\n", name, toolkitSlug, serverName, gatewayAppDetail(app))
-			continue
-		}
-		hasMCP = true
-		fmt.Fprintf(&lines, "- %s (`%s`) via MCP server `%s`\n", name, toolkitSlug, serverName)
-	}
-	if lines.Len() == 0 {
-		return ""
-	}
-	b.WriteString("## Connected Apps\n\n")
-	b.WriteString(lines.String())
-	// Each line names its own channel; with both kinds listed, scope the MCP
-	// instruction so a CLI app is not pointed at an MCP server.
-	switch {
-	case hasMCP && hasCLI:
-		b.WriteString("\nFor an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below.\n")
-	case hasMCP:
-		b.WriteString("\nUse the listed MCP server when the task asks to read or act in one of these apps.\n")
-	default:
-		b.WriteString("\n")
-	}
-	if hasUnreachable {
-		b.WriteString("Apps marked not available are served over MCP, which this runtime cannot load. " +
-			"If the task needs one, say so in your reply instead of trying to reach it.\n")
-	}
-	if gateway != "" {
-		fmt.Fprintf(&b, "On `%s`, find tools with `apps_search_tools`, read the schema with `apps_get_tool`, then call `apps_run_tool`. "+
-			"Allowed calls run immediately and return their result. Never work around a blocked call. "+
-			"If the task needs a `not connected` account, call `apps_request_connection` and end your turn.\n", gateway)
-	}
-	if remote {
-		b.WriteString("Call the tools of an app on its own MCP server directly. " +
-			"If the task needs a `not connected` account, call `apps_request_connection` on `multica_apps` and end your turn.\n")
-	}
-	if hasCLI {
-		// Print an invocation only when the sidecar and the verified binary
-		// are both ready; every other state says why the CLI is unusable and
-		// never points at an unverified `lark-cli` on PATH.
-		switch {
-		case cliNotConnected && noGateway:
-			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. If this task requires Feishu / Lark, tell the person who triggered this run that the Feishu / Lark account needs to be connected in Multica, and end your turn; otherwise continue the task. Do not run `lark-cli` from `PATH`.\n")
-		case cliNotConnected:
-			b.WriteString("The `lark-cli` account is not connected, so the CLI is not set up in this run. If this task requires Feishu / Lark, call `apps_request_connection` on `multica_apps` and end your turn; otherwise continue the task. Do not run `lark-cli` from `PATH`.\n")
-		case cliProxyUnavailable:
-			b.WriteString("`lark-cli` is unavailable in this run: Multica could not start its authentication proxy. Do not run `lark-cli` from `PATH`. If this task requires Feishu / Lark, report that it is unavailable in this run.\n")
-		case hasMissingCLIBinary:
-			b.WriteString("Note: a compatible official `lark-cli` (`>= v1.0.46`) was not detected and could not be downloaded automatically on this runtime host (network may be restricted). Do NOT invoke an unverified `lark-cli` from `PATH`. If this task requires Feishu / Lark, ask the user to retry installation from the Feishu app / Runtime page, run `multica daemon ensure-lark-cli` (optionally with `MULTICA_LARK_CLI_DOWNLOAD_BASE_URL`), or set `MULTICA_LARK_CLI_PATH` to a compatible `>= v1.0.46` binary.\n")
-		default:
-			cmd := larkCLICommand()
-			fmt.Fprintf(&b, "For CLI apps (`lark-cli`), invoke only the verified `%s` in your shell, never `lark-cli` from `PATH`. Multica pre-configures proxy authentication and enforces workspace policies. Inspect built-in usage guides with `%s skills list` / `%s skills read <skill>`. ", cmd, cmd, cmd)
-			if runtimeGOOS == "windows" {
-				b.WriteString("These invocations use PowerShell; in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments. ")
-			}
-			if noGateway {
-				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, tell the person who triggered this run that the Feishu / Lark account needs to be reconnected in Multica (naming the missing scopes), and end your turn.\n")
-			} else {
-				b.WriteString("If a call reports that the account is not connected, that sign-in has expired, or that scopes are missing, call `apps_request_connection` on `multica_apps` (passing `scopes` when requesting additional permissions) and end your turn.\n")
-			}
-		}
-		b.WriteString("Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.\n")
-	}
-	b.WriteString("\n")
-	return b.String()
-}
 
-// gatewayAppDetail is the account, level and connection note for one
-// gateway app line.
-func gatewayAppDetail(app runtimeapps.ConnectedApp) string {
-	var parts []string
-	switch app.AccountScope {
-	case "team":
-		parts = append(parts, "team account")
-	case "personal":
-		parts = append(parts, "account of the person who triggered this run")
+		var attrs []string
+		attrs = append(attrs, "`"+toolkitSlug+"`")
+		switch app.AccountScope {
+		case "team":
+			attrs = append(attrs, "team")
+		case "personal":
+			attrs = append(attrs, "personal")
+		}
+		switch app.Level {
+		case "read":
+			attrs = append(attrs, "read-only")
+		case "write", "confirm_writes":
+			attrs = append(attrs, "write")
+		}
+
+		switch app.Provider {
+		case "multica_cli":
+			switch {
+			case app.AccountStatus == "not_connected" && app.MCPUnavailable:
+				attrs = append(attrs, "not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn")
+			case app.AccountStatus == "not_connected":
+				hasNotConnected = true
+				attrs = append(attrs, "not connected")
+			case app.CLIProxyUnavailable:
+				attrs = append(attrs, "CLI proxy unavailable — do not run raw `lark-cli` from `PATH`")
+			case app.CLIBinaryMissing:
+				attrs = append(attrs, "CLI binary missing — do not run raw `lark-cli` from `PATH`; run `multica daemon ensure-lark-cli` or set `MULTICA_LARK_CLI_PATH`")
+			default:
+				attrs = append(attrs, "CLI `multica app "+toolkitSlug+"`")
+			}
+		case "multica", "multica_remote":
+			if app.AccountStatus == "not_connected" {
+				hasNotConnected = true
+				attrs = append(attrs, "not connected")
+			}
+			attrs = append(attrs, "MCP `"+serverName+"`")
+		default:
+			attrs = append(attrs, "MCP `"+serverName+"`")
+		}
+
+		if hint := deltaHints[toolkitSlug]; hint != "" {
+			attrs = append(attrs, hint)
+		}
+
+		entries = append(entries, fmt.Sprintf("%s (%s)", name, strings.Join(attrs, ", ")))
 	}
-	switch app.Level {
-	case "read":
-		parts = append(parts, "read only")
-	case "write", "confirm_writes":
-		parts = append(parts, "can write")
-	}
-	if app.AccountStatus == "not_connected" {
-		parts = append(parts, "not connected")
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " — " + strings.Join(parts, ", ")
+	return entries, hasNotConnected, hasUnreachable, noGateway
 }
 
 func sanitizeBriefCodeToken(s string) string {
@@ -409,16 +599,21 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
 	writeIssueStatusCommand(b, ctx)
 	b.WriteString(duplicateOfCommandLine)
-	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
+	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. A wakeup notifies nobody: when a person has to act first (merge, approve, answer), also ask that person, by mention or question. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if ctx.DocsEnabled {
 		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
-	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
+	if replyActionsInBrief(ctx) {
+		b.WriteString(commentAddCommandLineWithActions)
+	} else {
+		b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
+	}
 	if askQuestionsInBrief(ctx) {
 		b.WriteString(askQuestionCommandLine)
 	}
-	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
+	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n")
+	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy. When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly (check `multica app list` if unsure); when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`. Use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`.\n\n")
 	// Squad maintenance is squad-leader surface: an agent that leads no squad
 	// has no squad to change roles in, so this shipped to every run as dead
 	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
@@ -602,6 +797,37 @@ func writeCommentFormatting(b *strings.Builder) {
 	b.WriteString(commentReceiptRule)
 }
 
+// repositoryBriefLine renders one repository as a brief list item, and reports
+// whether it starts from a pinned ref and whether it lists sparse paths.
+func repositoryBriefLine(repo RepoContextForEnv) (line string, pinned, sparse bool) {
+	line = "- " + repo.URL
+	if repo.Description != "" {
+		line += " — " + repo.Description
+	}
+	// The ref is already applied by the daemon on checkout. It is printed
+	// here so the agent knows which line of work it is on without running
+	// `git branch` first, and — more importantly — so it can target the
+	// same branch when it delivers. Without this the repo reads as if it
+	// were on the default branch.
+	if ref := strings.TrimSpace(repo.Ref); ref != "" {
+		pinned = true
+		line += fmt.Sprintf(" (starts from `%s`)", ref)
+	}
+	if len(repo.SparsePaths) > 0 {
+		quoted := make([]string, 0, len(repo.SparsePaths))
+		for _, p := range repo.SparsePaths {
+			if p = strings.TrimSpace(p); p != "" {
+				quoted = append(quoted, "`"+p+"`")
+			}
+		}
+		if len(quoted) > 0 {
+			sparse = true
+			line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+		}
+	}
+	return line, pinned, sparse
+}
+
 // writeRepositories emits the Repositories section when at least one repo
 // is configured. The closing paragraph from the legacy version is dropped
 // (it re-stated the opening); intro is tightened into one line.
@@ -614,31 +840,9 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	pinned := false
 	hasSparse := false
 	for _, repo := range ctx.Repos {
-		line := "- " + repo.URL
-		if repo.Description != "" {
-			line += " — " + repo.Description
-		}
-		// The ref is already applied by the daemon on checkout. It is printed
-		// here so the agent knows which line of work it is on without running
-		// `git branch` first, and — more importantly — so it can target the
-		// same branch when it delivers. Without this the repo reads as if it
-		// were on the default branch.
-		if ref := strings.TrimSpace(repo.Ref); ref != "" {
-			pinned = true
-			line += fmt.Sprintf(" (starts from `%s`)", ref)
-		}
-		if len(repo.SparsePaths) > 0 {
-			quoted := make([]string, 0, len(repo.SparsePaths))
-			for _, p := range repo.SparsePaths {
-				if p = strings.TrimSpace(p); p != "" {
-					quoted = append(quoted, "`"+p+"`")
-				}
-			}
-			if len(quoted) > 0 {
-				hasSparse = true
-				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
-			}
-		}
+		line, repoPinned, repoSparse := repositoryBriefLine(repo)
+		pinned = pinned || repoPinned
+		hasSparse = hasSparse || repoSparse
 		b.WriteString(line + "\n")
 	}
 	if hasSparse {
@@ -785,7 +989,7 @@ func writeWorkflowHeader(b *strings.Builder) {
 // Room shape is run context rather than an agent/provider invariant, so it is
 // emitted by daemon.BuildPrompt instead of fragmenting this cached brief across
 // group, direct, and unknown-audience chat sessions (MUL-5377, MUL-5442).
-func writeWorkflowChat(b *strings.Builder) {
+func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("**You are in chat mode.**\n\n")
 	b.WriteString("- Respond conversationally and helpfully to the user's message\n")
 	b.WriteString("- You have full access to the `multica` CLI to look up issues, workspace info, members, agents, etc.\n")
@@ -794,7 +998,27 @@ func writeWorkflowChat(b *strings.Builder) {
 	b.WriteString("- If asked to perform actions (create issues, update status, etc.), use the appropriate CLI commands\n")
 	b.WriteString("- If the task requires code changes, use `multica repo checkout <url>` to get the code first. Use `--ref <branch-or-sha>` when you need an exact revision\n")
 	b.WriteString("- When you act toward someone else for the user (ask a person or agent something, hand off work, request a review, send an email or message) and they want the outcome back (a decision, an answer, a review, work done), or whenever you promise to report back later, create a chat wakeup before you reply — read `multica chat wakeup create --help` first. If they only wanted someone told, don't; when unsure, ask in your reply\n")
+	b.WriteString("- To recall an earlier detail from this conversation that is not in your current context window, search stored messages with `multica chat search \"<keywords>\"` and inspect nearby turns with `multica chat history --around <message_id>`\n")
 	b.WriteString("- Keep responses concise and direct\n\n")
+	if ctx.IsProjectMainChat {
+		b.WriteString("### Project Lead Agent Contract\n\n")
+		b.WriteString("- You are the **Lead Agent** for this Project. Stay lightweight and high-leverage in this main chat: focus on clarifying goals, lightweight research, breaking work into concrete execution issues, and keeping the Project Overview up to date.\n")
+		b.WriteString("- Delegate heavy work (writing/refactoring code, running test suites, deep multi-step investigations) by creating Issues inside this Project (`--project <project_id>`) assigned to the right specialist agent rather than doing heavy implementation inline in chat.\n")
+		b.WriteString("- This chat is private to one member, and other members may have their own Lead Agent in the same project. Issues and the Overview are shared: list the project's issues (`multica issue list --project <project-id>`) before creating any, and build on what is already there instead of duplicating it. Do not copy this conversation into shared issues or the Overview beyond what the work needs.\n")
+		b.WriteString("- Treat conversation rolling summaries as working notes, not authoritative decisions. When a summary conflicts with explicit records (Project Overview, issues, or recent turns), or when a high-impact action (merge, deploy, permission/access change, or scope override) is supported only by a summary, verify the latest effective authorization within your visible scope (`multica chat search \"<keywords>\"`, `multica chat history --around <message_id>`, and the relevant project or issue records) to confirm who authorized it, the exact target, the exact action, and any conditions or timeframe. Authorizations do not carry over across members, issues, or actions (for example, one member approving merge for one issue never authorizes another member, another issue, or deployment). If verification cannot confirm it or a conflict remains unresolved, pause only the disputed action and continue uncontested work; when clear, applicable authorization is already verified, act without re-asking.\n")
+		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, links, attachment IDs, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs. Put an attachment from this chat on an issue only when this member asks for it, as a downloaded copy with `--attachment <path>`.\n")
+		b.WriteString("- Whenever you create or reference project issues, include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links so the UI renders live status cards.\n")
+		b.WriteString("- Child issue status changes do NOT automatically interrupt this chat. When you dispatch 1 or a batch of issues whose outcomes you want to review or synthesize, create a native conditional Chat Wakeup BEFORE replying:\n")
+		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
+		b.WriteString("  - Multiple issues (all of them, or the key subset you want first): `multica chat wakeup create --until-issues <id1>,<id2>,... --state ready --wake-on-blocked --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
+		b.WriteString("  - State briefly in your reply which issues you are waiting on and when you will report back. Skip creating a wakeup for low-priority or FYI issues that do not need follow-up.\n")
+		b.WriteString("- When woken by a `[PROJECT CHECK-IN]`, follow the instructions and fixed rules that turn carries: they decide the scope, whom to nudge and what to report. Do not create issues, edit the Overview or change the check-in settings during a check-in; propose those in the brief with clickable issue links. If there is nothing to send, run `multica project checkin-silent <project-id> --note \"<reason>\"` and end without replying.\n")
+		b.WriteString("- To update the Project Overview without overwriting human edits, prefer targeted partial edits (`multica project edit-description <project-id> --old \"...\" --new \"...\"`) or propose the exact update in chat first.\n")
+		b.WriteString("- **Language**:\n")
+		b.WriteString("  - Private replies in this chat belong to this member alone: honor any explicit reply-language instruction and its scope from this member first (e.g. a one-turn request vs. an ongoing preference); otherwise match this member's current conversation language, and fall back to their UI language only when there is no conversation language basis yet.\n")
+		b.WriteString("  - Do not switch your private reply language because of English system instructions, `[WAKEUP]` / `[PROJECT CHECK-IN]` wrappers, issue/PR tool outputs, task receipts, or quoted text.\n")
+		b.WriteString("  - Shared project artifacts (Issues and the Project Overview) keep the project's existing language convention—or the specific deliverable language the member requests—separate from your private reply language, and without rewriting historical content into another language unless asked.\n\n")
+	}
 }
 
 // writeWorkflowDocComment emits the stable rules of a doc discussion run
@@ -884,6 +1108,9 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 	} else {
 		b.WriteString("4. **Post your final results as a comment — this step is mandatory**: post it with `multica issue comment add` using the platform-correct non-inline mode from ## Comment Formatting (never inline `--content`). When the per-turn user message carries a triggering comment, reply in its thread with the `--parent` value it gives you for THIS turn (never one from an earlier turn); when it lists several threads, post one reply per thread. With no triggering comment, post a new top-level comment. `## Output` states why this call is the only delivery channel.\n")
 	}
+	if askQuestionsInBrief(ctx) {
+		b.WriteString(askQuestionStep4Line)
+	}
 	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
 		b.WriteString("5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.\n\n")
 		writeIssueStatusRulesForStatusMap(b, ctx)
@@ -898,7 +1125,7 @@ func writeWorkflowIssue(b *strings.Builder, ctx TaskContextForEnv) {
 
 	b.WriteString("**Issue status — write the state the issue is in, whenever it changes** (skip any status call your Agent Identity forbids)\n\n")
 	b.WriteString("Status reflects the state the ISSUE is in, not your run's lifecycle — keep it true at every point in the turn, not only at checkpoints: write the new value the moment your work changes it, mid-turn included. Write only when the new value differs from the current one, whoever the assignee is:\n\n")
-	b.WriteString("- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue assigned to you — including a sub-issue in a stage — always lands here. `done` stays human: `in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup; both wait until someone moves the sub-issue to done or closed.\n")
+	b.WriteString("- You delivered what the issue itself asks for and it awaits acceptance → `in_review`. Delivering an issue assigned to you — including a sub-issue in a stage — always lands here. `done` stays human: `in_review` does not start a later stage, which waits until someone moves the sub-issue to done or closed. The parent's automatic sub-issue wakeup waits for that too, unless the parent wakes once its sub-issues are delivered.\n")
 	b.WriteString("- The issue's work continues beyond this turn — you dispatched sub-issues, or delivered one part with more underway → `in_progress`.\n")
 	b.WriteString("- You cannot proceed without something you are missing → `blocked`, and post a comment explaining the blocker unless your Agent Identity forbids issue comments.\n")
 	if ctx.IsSquadLeader {
@@ -1019,7 +1246,7 @@ const platformSkillName = "multica-platform"
 // description, repeated in the brief's recall hint for agents that never read
 // the skill listing. TestPlatformSkillDomainsMatchDescription keeps it equal to
 // the description, so a new reference cannot ship without reaching the brief.
-const platformSkillDomains = "issue and PR contracts, sub-issues, batch changes, saved views, comment charts and files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, skill import, themes"
+const platformSkillDomains = "issue/PR contracts, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes"
 
 // platformReference returns how the brief should refer to one reference file of
 // the skill carrying the platform contracts, and whether any such skill is
@@ -1048,9 +1275,10 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 	return "", false
 }
 
-// writeSkills keeps native discovery's names-only index, except for TRAE:
-// its task-local skills need descriptions and file-loading instructions when
-// the runtime does not discover them.
+// writeSkills keeps native discovery's names-only index plus the directory the
+// skills are installed in, except for TRAE: its task-local skills need
+// descriptions and file-loading instructions when the runtime does not
+// discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
@@ -1066,6 +1294,14 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
+	// Instructions may name a skill's script without loading the skill, and a
+	// bare name then sends the agent searching the whole filesystem (#13103).
+	// The path stays relative so the brief is identical in every work directory
+	// (MUL-5377). Runtimes that load skills from a private per-task home report
+	// another delivery location and get no hint.
+	if dir := filepath.ToSlash(skillsDirPath("", provider)); dir == SkillDeliveryLocation("", provider) {
+		fmt.Fprintf(b, "Skill files, including scripts, are under `%s/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n", dir)
+	}
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	// One recall hint for the platform skill, because it is the only listed
 	// skill whose trigger is "the platform itself" rather than a task the
@@ -1287,9 +1523,13 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		if where, ok := platformReference(briefSkills(ctx.AgentSkills), "mentions.md"); ok {
 			b.WriteString(" (" + where + " says how to tell)")
 		}
-		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a scheduled wakeup check whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
+		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a wakeup run whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
-		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		if askQuestionsInBrief(ctx) {
+			b.WriteString(askQuestionFileDeliveryLine)
+		} else {
+			b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		}
 		writeInlineBlocksPolicy(b)
 		writeDocsBoundary(b, kind, ctx)
 	}
@@ -1366,6 +1606,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		start, kind = b.Len(), next
 	}
 	taskKind := classifyTask(ctx)
+	if ctx.MinimalBrief && taskKind == kindIssue {
+		return buildMinimalBriefSegments(ctx)
+	}
 
 	// Session Continuity Notice, Task Initiator (now On Behalf Of) and
 	// Connected Apps used to be rendered here. They are per-run values, so
@@ -1414,7 +1657,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	writeWorkflowHeader(&b)
 	switch taskKind {
 	case kindChat:
-		writeWorkflowChat(&b)
+		writeWorkflowChat(&b, ctx)
 	case kindDocComment:
 		writeWorkflowDocComment(&b)
 	case kindQuickCreate:
@@ -1425,6 +1668,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeWorkflowIssue(&b, ctx)
 		if askQuestionsInBrief(ctx) {
 			writeAskingForDecision(&b)
+		}
+		if replyActionsInBrief(ctx) {
+			writeReplyActionsGuidance(&b)
 		}
 	}
 

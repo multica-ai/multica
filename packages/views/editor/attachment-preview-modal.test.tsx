@@ -194,7 +194,7 @@ vi.mock("../i18n", () => ({
           table_columns: "columns",
           spreadsheet_sheets: "Sheets",
           spreadsheet_truncated: "Showing first rows",
-          docx_empty: "This document is empty.",
+          docx_frame_title: "Word document preview",
           archive_empty: "This archive is empty.",
           archive_filter: "Filter files...",
           archive_no_matches: "No matching files",
@@ -221,6 +221,7 @@ import { withFragmentNavShim } from "./utils/iframe-fragment-nav";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
 import { withLocationBridge } from "./utils/iframe-location-bridge";
 import { renderHook, act as hookAct } from "@testing-library/react";
+import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 
 // Fresh QueryClient per render — no retries (preview errors are typed,
 // not transient) and no caching across tests so each scenario is hermetic.
@@ -459,6 +460,83 @@ describe("AttachmentPreviewModal — dispatch", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("closes only the viewer on Escape when it was opened from inside a dialog", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // The dialog is already up when the reader opens a file from its editor.
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    fireEvent.keyDown(viewer, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open on Escape after focus left the viewer for the body", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    const onPreviewClose = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => {
+                onPreviewClose();
+                setPreviewOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // Wait for Base UI Dialog's initial focus rAF to settle on the dialog's
+    // trigger before clicking Preview, otherwise it fires after the viewer
+    // mounts and steals focus back to the button.
+    const previewBtn = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previewBtn).toHaveFocus());
+    fireEvent.click(previewBtn);
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    await waitFor(() => expect(viewer).toHaveFocus());
+    // Clicking non-focusable content (or a control that disables itself) can
+    // then move focus back to the body.
+    viewer.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
   it("renders a code block with lowlight for source files", async () => {
     getAttachmentTextContentMock.mockResolvedValueOnce({
       text: "package main\n",
@@ -529,7 +607,6 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
     getAttachmentMock.mockImplementationOnce(
       () => new Promise<Attachment>((resolve) => { resolveMeta = resolve; }),
     );
-    const onImageError = vi.fn();
     // A real id: only the stable `/api/attachments/<uuid>/download` shape is
     // recognised as the auth-gated endpoint.
     const id = "11111111-1111-4111-8111-111111111111";
@@ -544,7 +621,6 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
         source={{ kind: "full", attachment: att }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
 
@@ -559,7 +635,7 @@ describe("AttachmentPreviewModal — server-relative download_url resolution (MU
         "https://cdn.example.test/att-1.png?Signature=fresh",
       );
     });
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   });
 
   it("prefixes the configured API base for PDF previews when download_url is server-relative", async () => {
@@ -649,7 +725,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({ ...att, download_url: fresh });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       rtlRender(<QueryClientProvider client={qc}><AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} /></QueryClientProvider>);
       const audio = await waitFor(() => {
@@ -663,7 +740,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
       clock.mockReturnValue(now + 61000);
       fireEvent.error(audio);
-      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument(), { timeout: 6000 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument());
       act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
       await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(5));
       expect(qc.getQueryData<Attachment>(["attachment-stream-resign", id])?.download_url).toBe(fresh);
@@ -677,7 +755,7 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       expect(restored.playbackRate).toBe(1.5);
       expect(play).toHaveBeenCalled();
       play.mockRestore();
-    } finally { clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
+    } finally { vi.useRealTimers(); clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
   });
 
   it.each(["video", "audio"] as const)("renews an expired local %s and restores the seek and play state", async (kind) => {
@@ -848,14 +926,21 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
-  it("keeps the viewer toolbar clear of the host's window controls", () => {
-    // Windows desktop draws its native caption buttons over the top-right
-    // corner of the window; the host publishes their width as
-    // --window-controls-inset-end (unset, so 0, everywhere else).
+  it("starts below the host's window controls, and a click up there closes", () => {
+    // Windows desktop draws its native caption buttons over the top of the
+    // window; the host publishes their height as --window-controls-inset-top
+    // (unset, so 0, everywhere else).
+    const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
-    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
-    const header = screen.getByRole("dialog").querySelector("header");
-    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass("inset-0", "top-[var(--window-controls-inset-top,0px)]");
+    const scrim = dialog.querySelector('[data-slot="preview-title-bar-scrim"]')!;
+    expect(scrim).toHaveClass("bottom-full", "h-[var(--window-controls-inset-top,0px)]");
+    fireEvent.mouseDown(scrim);
+    fireEvent.mouseUp(scrim);
+    fireEvent.click(scrim, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("clicking the backdrop closes the modal", () => {
@@ -1968,19 +2053,17 @@ describe("AttachmentPreviewModal — expired cached image access", () => {
           resolveMetadata = resolve;
         }),
     );
-    const onImageError = vi.fn();
     render(
       <AttachmentPreviewModal
         source={{ kind: "full", attachment: att }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
     expect(getAttachmentMock).toHaveBeenCalledWith(att.id, { workspaceId: att.workspace_id });
     expect(document.querySelector('img[src*="Signature=expired"]')).toBeNull();
     expect(screen.getByText("Loading preview…")).toBeInTheDocument();
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
     await act(async () => {
       resolveMetadata({
         ...att,
@@ -1992,13 +2075,13 @@ describe("AttachmentPreviewModal — expired cached image access", () => {
         "https://cdn.example.test/design.png?Signature=fresh",
       ),
     );
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   });
 });
 
 describe("AttachmentPreviewModal — current image access failures", () => {
   it.each([403, 404])(
-    "shows a failure and reports the current image once after metadata returns %s",
+    "shows a failure after metadata returns %s",
     async (status) => {
       const att = makeAttachment({
         filename: "private.png",
@@ -2007,17 +2090,14 @@ describe("AttachmentPreviewModal — current image access failures", () => {
       getAttachmentMock.mockRejectedValueOnce(
         new ApiError("not available", status, "Denied"),
       );
-      const onImageError = vi.fn();
       render(
         <AttachmentPreviewModal
           source={{ kind: "full", attachment: att }}
           open
           onClose={() => {}}
-          onImageError={onImageError}
         />,
       );
-      await waitFor(() => expect(onImageError).toHaveBeenCalledTimes(1));
-      expect(screen.getByText("Couldn't load preview")).toBeInTheDocument();
+      expect(await screen.findByText("Couldn't load preview")).toBeInTheDocument();
       expect(document.querySelector("img")).toBeNull();
       expect(getAttachmentBlobMock).not.toHaveBeenCalled();
     },
@@ -2188,21 +2268,19 @@ it("keeps a bare CDN image from another workspace loadable without workspace met
   const cdnDomain = configStore.getState().cdnDomain;
   configStore.setState({ cdnDomain: "cdn.example.test" });
   const url = "https://cdn.example.test/workspaces/aaaaaaaa-2222-3333-4444-555555555555/11111111-2222-3333-4444-555555555555.png";
-  const onImageError = vi.fn();
   try {
     render(
       <AttachmentPreviewModal
         source={{ kind: "url", url, filename: "cross-workspace.png" }}
         open
         onClose={() => {}}
-        onImageError={onImageError}
       />,
     );
     expect((await screen.findByRole("img", { name: "cross-workspace.png" })).getAttribute("src")).toBe(url);
     expect(getAttachmentMock).not.toHaveBeenCalled();
     expect(getAttachmentForDownloadMock).not.toHaveBeenCalled();
     expect(getAttachmentBlobMock).not.toHaveBeenCalled();
-    expect(onImageError).not.toHaveBeenCalled();
+    expect(screen.queryByText("Couldn't load preview")).toBeNull();
   } finally {
     configStore.setState({ cdnDomain });
   }

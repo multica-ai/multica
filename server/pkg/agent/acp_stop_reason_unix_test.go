@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // fakeACPStopReasonScript is a minimal ACP agent: it answers the handshake
@@ -118,5 +120,54 @@ func TestACPBackendsFailAbnormalStopReason(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Kimi answers stopReason=refusal both for a response the provider filtered and
+// for a prompt a local hook blocked before the model was called. Only the first
+// is a provider content filter (GH #13909).
+func TestKimiBackendRefusalCause(t *testing.T) {
+	t.Parallel()
+
+	const bareRefusal = "kimi stopped: the provider refused the request"
+	const filtered = `{"type":"turn.ended","agentId":"main","turnId":0,"reason":"failed","error":{"code":"provider.filtered","message":"Provider safety policy blocked the response.","name":"ProviderFilteredError","details":{"finishReason":"filtered"},"retryable":false},"time":0}`
+	const blocked = `{"type":"turn.ended","agentId":"main","turnId":0,"reason":"blocked","error":{"code":"prompt.blocked","message":"No secrets, please.","name":"Error2","retryable":false},"promptIds":["p1"],"time":0}`
+
+	for _, tc := range []struct {
+		name       string
+		records    []string
+		resume     string
+		wantError  string
+		wantReason taskfailure.Reason
+	}{
+		{
+			name: "provider filter", records: []string{filtered},
+			wantError:  "kimi turn failed: [provider.filtered] Provider safety policy blocked the response.",
+			wantReason: taskfailure.ReasonAgentProviderContentFilter,
+		},
+		{name: "local hook", records: []string{blocked}, wantError: bareRefusal, wantReason: taskfailure.ReasonAgentUnknown},
+		{name: "hook after an earlier filtered turn", records: []string{filtered, blocked}, wantError: bareRefusal, wantReason: taskfailure.ReasonAgentUnknown},
+		{name: "no record", wantError: bareRefusal, wantReason: taskfailure.ReasonAgentUnknown},
+		{
+			name: "filter from a previous run", records: []string{strings.Replace(filtered, `"time":0`, `"time":1000`, 1)},
+			resume: "ses_stop", wantError: bareRefusal, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			writeKimiWireLog(t, home, "ses_stop", "main", tc.records...)
+			fakePath := filepath.Join(t.TempDir(), "kimi")
+			writeTestExecutable(t, fakePath, []byte(fakeACPStopReasonScript()))
+			result := runKimiThinkingTest(t, fakePath,
+				map[string]string{"KIMI_CODE_HOME": home, "ACP_STOP_REASON": "refusal"},
+				ExecOptions{ResumeSessionID: tc.resume, Timeout: testFallbackTimeout})
+			if result.Status != "failed" || result.Error != tc.wantError {
+				t.Fatalf("status=%q error=%q, want failed with %q", result.Status, result.Error, tc.wantError)
+			}
+			if got := taskfailure.Classify(result.Error); got != tc.wantReason {
+				t.Errorf("Classify(%q) = %q, want %q", result.Error, got, tc.wantReason)
+			}
+		})
 	}
 }

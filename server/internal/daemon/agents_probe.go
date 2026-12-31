@@ -95,6 +95,10 @@ func cachedShellResolvedAgents() map[string]string {
 //
 // A var so tests can stub discovery without installing real CLIs.
 var probeAgentCLIs = func() map[string]AgentEntry {
+	// Windows only: pick up directories installers added to PATH since the
+	// daemon started, before anything below looks at it.
+	adoptPersistedPath()
+
 	// Probe available agent CLIs. exec.LookPath is the primary path, but on
 	// macOS/Linux a GUI-launched daemon (Electron, Launchpad) does not
 	// inherit the user's interactive shell PATH — fnm/nvm/volta multishells,
@@ -142,8 +146,9 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}, true
 		}
 		if defaultCmd == "codex" && cmd == defaultCmd {
-			// Codex Desktop bundles its CLI inside the macOS app instead of
-			// installing it onto PATH.
+			// Codex Desktop bundles its CLI inside the macOS app, or on
+			// Windows inside the MSIX package / per-user runtime directory,
+			// instead of installing it onto PATH (#11467).
 			for _, p := range codexDesktopAppBundlePaths() {
 				if executableCandidate(p) {
 					return AgentEntry{
@@ -155,10 +160,10 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}
 		}
 		if defaultCmd == "dsh" && cmd == defaultCmd {
-			// DeepSeek Harness Desktop bundles its CLI inside the macOS app
-			// instead of installing `dsh` onto PATH, and the login-shell
-			// fallback above cannot rescue it: no rc file knows that path.
-			// The candidate is a Node script rather than a native binary, so
+			// The DSH desktop apps bundle their CLI instead of installing
+			// `dsh` onto PATH, and the login-shell fallback above cannot
+			// rescue it: no rc file knows that path.
+			// The candidate is a script rather than a native binary, so
 			// it only counts while it is executable — an entry discovered
 			// without the executable bit would be advertised as a healthy
 			// runtime and then fail on every spawn.
@@ -366,7 +371,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["zcode"] = e
 	} else if strings.TrimSpace(os.Getenv("MULTICA_ZCODE_PATH")) == "" {
 		for _, candidate := range zcodeDesktopAppBundlePaths() {
-			if executableCandidate(candidate) {
+			if executableCandidate(candidate) && zcodeDesktopHasCLI(candidate) {
 				agents["zcode"] = AgentEntry{
 					Path: candidate, Command: "zcode",
 					Model: os.Getenv("MULTICA_ZCODE_MODEL"),
@@ -378,13 +383,24 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	return agents
 }
 
+// zcodeDesktopHasCLI reports whether a default-folder candidate can run
+// headlessly. ZCode.exe alone is the GUI: a partial install without the bundled
+// CLI must neither be started nor hide a complete one in the next folder.
+func zcodeDesktopHasCLI(candidate string) bool {
+	if filepath.Base(candidate) != "ZCode.exe" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(candidate), "resources", "glm", "zcode.cjs"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 // executableCandidate reports whether a Desktop-app bundle candidate can be
 // spawned directly. Bundle candidates reached through probe() never went
 // through exec.LookPath, which is what normally enforces this.
 //
 // "Executable" is not the same fact on both platforms, and the difference is
-// not cosmetic. On Unix it is the executable bit — the macOS candidate is a
-// Node script that runs through its shebang, and one that lost its bit would be
+// not cosmetic. On Unix it is the executable bit — a macOS candidate is a
+// script that runs through its shebang, and one that lost its bit would be
 // advertised as a healthy runtime and then fail on every spawn.
 //
 // Windows has no such bit: Go synthesizes a regular file's mode from the

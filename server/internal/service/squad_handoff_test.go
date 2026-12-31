@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -35,7 +36,7 @@ func TestDelegatedFailureRecoveryGoesToDirectSquadLeader(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
-				f.pool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+				f.pool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 			})
 			for _, member := range []string{f.coordinator, f.worker} {
 				if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, member); err != nil {
@@ -154,7 +155,7 @@ func TestDelegatedFailureRecoveryForFailedDirectSquadLeader(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
-				f.pool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+				f.pool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 			})
 			for _, member := range []string{f.coordinator, f.worker} {
 				if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, member); err != nil {

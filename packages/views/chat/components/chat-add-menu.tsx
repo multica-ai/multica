@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { Check, FolderKanban, Image as ImageIcon, Plus, X } from "@multica/ui/icons";
+import { FolderKanban, Image as ImageIcon, Plus, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -14,7 +14,7 @@ import {
   DropdownMenuSubTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import type { Project } from "@multica/core/types";
-import { ProjectIcon } from "../../projects/components/project-icon";
+import { ProjectMenuItems } from "../../projects/components/project-menu-items";
 import { useT } from "../../i18n";
 
 interface ChatAddMenuProps {
@@ -61,6 +61,7 @@ export function ChatAddMenu({
         <DropdownMenuTrigger
           render={
             <IconButton
+              data-mc="chat-add"
               type="button"
               variant="ghost"
               size="icon-sm"
@@ -86,21 +87,13 @@ export function ChatAddMenu({
                 {t(($) => $.input.project_context)}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 min-w-52 overflow-y-auto">
-                {projects.map((project) => (
-                  <DropdownMenuItem
-                    key={project.id}
-                    onClick={() => onSelectProject(project.id)}
-                  >
-                    <ProjectIcon project={project} size="md" />
-                    <span className="min-w-0 flex-1 truncate">{project.title}</span>
-                    {project.id === projectId && <Check className="ml-auto" />}
-                  </DropdownMenuItem>
-                ))}
-                {projects.length === 0 && (
-                  <div className="px-2 py-1.5 text-caption text-muted-foreground">
-                    {t(($) => $.input.no_projects)}
-                  </div>
-                )}
+                <ProjectMenuItems
+                  Item={DropdownMenuItem}
+                  projects={projects}
+                  current={projectId}
+                  onSelect={onSelectProject}
+                  empty={t(($) => $.input.no_projects)}
+                />
                 {projectId && <DropdownMenuSeparator />}
                 {projectId && (
                   <DropdownMenuItem onClick={() => onSelectProject(null)}>

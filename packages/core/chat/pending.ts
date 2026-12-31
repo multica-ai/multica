@@ -34,6 +34,12 @@ function asSummary(task: ChatPendingTask): ChatQueuedTask | undefined {
   };
 }
 
+export function hasOrderedFollowUps(pending: ChatPendingTask | null | undefined): boolean {
+  return !!pending?.task_id && !!pending.queued_tasks?.some(
+    (task) => task.queue_after_task_id === pending.task_id,
+  );
+}
+
 export function enqueuePendingChatTask(
   current: ChatPendingTask | undefined,
   task: ChatQueuedTask,
@@ -174,6 +180,48 @@ export function prioritizePendingChatTask(
     ...current,
     queued_tasks: [selected, ...queue.filter((task) => task.task_id !== taskID)],
   };
+}
+
+export function reorderPendingChatTasks(
+  current: ChatPendingTask | undefined,
+  taskIDs: string[],
+): ChatPendingTask {
+  if (!current?.task_id) return EMPTY_PENDING_TASK;
+  const queue = current.queued_tasks ?? [];
+  if (queue.length < 2 || taskIDs.length < 2) return current;
+  const byID = new Map(queue.map((task) => [task.task_id, task] as const));
+  const requestedSet = new Set<string>();
+  const orderedRequested: ChatQueuedTask[] = [];
+  for (const id of taskIDs) {
+    if (requestedSet.has(id)) return current;
+    const found = byID.get(id);
+    if (!found) return current;
+    requestedSet.add(id);
+    orderedRequested.push(found);
+  }
+  let idx = 0;
+  return {
+    ...current,
+    queued_tasks: queue.map((task) =>
+      requestedSet.has(task.task_id) ? orderedRequested[idx++]! : task
+    ),
+  };
+}
+
+export function updatePendingChatTaskContent(
+  current: ChatPendingTask | undefined,
+  taskID: string,
+  content: string,
+): ChatPendingTask {
+  if (!current?.task_id) return EMPTY_PENDING_TASK;
+  const queue = current.queued_tasks ?? [];
+  let changed = false;
+  const nextQueue = queue.map((task) => {
+    if (task.task_id !== taskID) return task;
+    changed = true;
+    return { ...task, content };
+  });
+  return changed ? { ...current, queued_tasks: nextQueue } : current;
 }
 
 export function hideQueuedChatMessages(

@@ -18,9 +18,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/net/idna"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -355,8 +357,7 @@ func (s *Service) HandleGetClientInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !clientAllowsRedirectURI(client.RedirectUris, redirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+	if !requireClientRedirectURI(w, r, client, redirectURI) {
 		return
 	}
 
@@ -449,8 +450,7 @@ func (s *Service) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load OAuth client")
 		return
 	}
-	if !clientAllowsRedirectURI(client.RedirectUris, req.RedirectURI) {
-		writeJSONError(w, http.StatusBadRequest, "redirect_uri does not match registered client")
+	if !requireClientRedirectURI(w, r, client, req.RedirectURI) {
 		return
 	}
 
@@ -688,7 +688,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has been revoked or rotated")
 		return
 	}
@@ -709,7 +709,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 		WorkspaceID: row.WorkspaceID,
 	})
 	if err != nil || member.Role == "guest" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "workspace access is no longer valid")
 		return
 	}
@@ -720,7 +720,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has already been rotated")
 		return
 	}
@@ -742,7 +742,8 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 }
 
 // HandleRevoke implements RFC 7009 OAuth 2.0 Token Revocation at
-// POST /oauth/revoke. Always returns 200 OK for unknown tokens per RFC 7009 §2.2.
+// POST /oauth/revoke. Unknown tokens return 200 OK per RFC 7009 §2.2; a storage
+// failure returns 500 so the client knows the token may still be active.
 func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 	if s.queries == nil {
 		w.WriteHeader(http.StatusOK)
@@ -759,29 +760,49 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash := auth.HashToken(token)
-	row, err := s.queries.GetMCPOAuthTokenByHash(r.Context(), hash)
-	if err != nil {
-		// Per RFC 7009 §2.2, unknown/invalid tokens return 200 OK.
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
+	// Authenticate a named client before the token lookup, so bad credentials get
+	// the same answer whether or not the token exists.
 	clientID, clientSecret := extractClientCredentials(r, params)
-	if clientID != "" && clientID != row.ClientID {
-		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id mismatch")
-		return
-	}
 	if clientID != "" {
 		if _, ok := s.authenticateClient(w, r.Context(), clientID, clientSecret); !ok {
 			return
 		}
 	}
 
+	hash := auth.HashToken(token)
+	row, err := s.queries.GetMCPOAuthTokenByHash(r.Context(), hash)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		slog.ErrorContext(r.Context(), "mcpoauth: lookup token for revocation failed", "error", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to verify token")
+		return
+	}
+
+	if clientID == "" {
+		// As on the refresh path, an omitted client_id means the token's owner:
+		// public clients need no credentials, confidential ones still do.
+		if _, ok := s.authenticateClient(w, r.Context(), row.ClientID, clientSecret); !ok {
+			return
+		}
+	} else if clientID != row.ClientID {
+		// Answer as for an unknown token, so a client cannot learn that another
+		// client's token exists.
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	if row.TokenType == "refresh" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
-	} else {
-		_, _ = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash)
+		err = s.revokeGrantFamily(r.Context(), row.GrantID)
+	} else if _, err = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash); errors.Is(err, pgx.ErrNoRows) {
+		err = nil // already revoked
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "mcpoauth: revoke token failed", "grant_id", util.UUIDToString(row.GrantID), "error", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to revoke token")
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -1015,12 +1036,16 @@ func (s *Service) rotateRefreshToken(ctx context.Context, row db.GetMCPOAuthToke
 	return newAccess, newRefresh, false, nil
 }
 
-func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) {
+// revokeGrantFamily revokes a grant and every token issued under it. Either write
+// alone already stops the tokens, so it attempts both and is safe to retry.
+func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) error {
 	if s.queries == nil || !grantID.Valid {
-		return
+		return nil
 	}
-	_ = s.queries.RevokeMCPOAuthGrantByID(ctx, grantID)
-	_ = s.queries.RevokeMCPOAuthTokensByGrant(ctx, grantID)
+	return errors.Join(
+		s.queries.RevokeMCPOAuthGrantByID(ctx, grantID),
+		s.queries.RevokeMCPOAuthTokensByGrant(ctx, grantID),
+	)
 }
 
 func (s *Service) authenticateClient(w http.ResponseWriter, ctx context.Context, clientID, clientSecret string) (db.McpOauthClient, bool) {
@@ -1122,25 +1147,150 @@ func validateRedirectURIs(raw []string) ([]string, error) {
 	return out, nil
 }
 
+// nonPublicRedirectPrefixes covers non-global IPv4/IPv6 ranges that Go's
+// netip.Addr predicates do not reject on their own (RFC 1122 "this network",
+// RFC 6598 CGNAT, and IPv6 transition ranges that can embed private/link-local
+// IPv4 destinations).
+var nonPublicRedirectPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+func isForbiddenHTTPSRedirectAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return false
+	}
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || !addr.IsGlobalUnicast() {
+		return true
+	}
+	for _, prefix := range nonPublicRedirectPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+var errForbiddenHTTPSRedirectIP = errors.New("https redirect_uri targets a disallowed IP address")
+
+// Use the non-transitional UTS #46 options from the URL Standard's
+// non-strict domain-to-ASCII step. Only classify the host this way;
+// registration and OAuth matching must keep the original URI.
+var redirectIDNA = idna.New(
+	idna.MapForLookup(),
+	idna.Transitional(false),
+	idna.StrictDomainName(false),
+	idna.CheckHyphens(false),
+	idna.CheckJoiners(true),
+	idna.BidiRule(),
+)
+
+// Bound work before converting internationalized names to ASCII.
+const maxRedirectHostBytes = 1024
+
+func validateHTTPSRedirectHost(host string) error {
+	if len(host) > maxRedirectHostBytes {
+		return errors.New("https redirect_uri host is too long")
+	}
+	// Parse IP literals first so IPv6 and its zone stay intact.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isForbiddenHTTPSRedirectAddr(addr) {
+			return errForbiddenHTTPSRedirectIP
+		}
+		return nil
+	}
+	if !isASCII(host) {
+		ascii, err := redirectIDNA.ToASCII(host)
+		if err != nil || ascii == "" {
+			return errors.New("https redirect_uri has an invalid host")
+		}
+		host = ascii
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if !hostEndsInIPv4Number(host) {
+		return nil
+	}
+	// Numeric hosts must resolve unambiguously to dotted-decimal IPv4.
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.Is4() {
+		return errors.New("https redirect_uri IP addresses must use dotted-decimal notation")
+	}
+	if isForbiddenHTTPSRedirectAddr(addr) {
+		return errForbiddenHTTPSRedirectIP
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// hostEndsInIPv4Number implements the WHATWG URL "ends in a number" check: a
+// host whose last label is all digits or a 0x-prefixed hex number is parsed by
+// browsers as an IPv4 address rather than a domain name.
+func hostEndsInIPv4Number(host string) bool {
+	parts := strings.Split(host, ".")
+	if parts[len(parts)-1] == "" {
+		if len(parts) == 1 {
+			return false
+		}
+		parts = parts[:len(parts)-1]
+	}
+	last := parts[len(parts)-1]
+	if last == "" {
+		return false
+	}
+	if isAllASCII(last, "0123456789") {
+		return true
+	}
+	if strings.HasPrefix(last, "0x") {
+		return isAllASCII(last[2:], "0123456789abcdef")
+	}
+	return false
+}
+
+func isAllASCII(s, allowed string) bool {
+	for i := 0; i < len(s); i++ {
+		if !strings.ContainsRune(allowed, rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateSingleRedirectURI(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid redirect_uri %q", raw)
 	}
-	if u.Fragment != "" {
+	if strings.Contains(raw, "#") {
 		return errors.New("redirect_uri must not contain a fragment")
+	}
+	if u.User != nil {
+		return errors.New("redirect_uri must not contain userinfo")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "https":
-		host := strings.ToLower(u.Hostname())
+		host := u.Hostname()
 		if host == "" {
 			return errors.New("https redirect_uri must have a host")
 		}
-		if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()) {
-			return errors.New("https redirect_uri cannot target private or link-local IP addresses")
-		}
-		return nil
+		return validateHTTPSRedirectHost(host)
 	case "http":
 		host := strings.ToLower(u.Hostname())
 		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
@@ -1185,17 +1335,32 @@ func validateCustomRedirectScheme(u *url.URL, scheme string) error {
 	return nil
 }
 
-func clientAllowsRedirectURI(rawJSON []byte, candidate string) bool {
+// Recheck the selected callback at both consent and approval. Never rewrite
+// it or substitute a different registered URI on the client's behalf.
+func requireClientRedirectURI(w http.ResponseWriter, r *http.Request, client db.McpOauthClient, candidate string) bool {
 	var uris []string
-	if err := json.Unmarshal(rawJSON, &uris); err != nil {
+	registered := json.Unmarshal(client.RedirectUris, &uris) == nil && slices.Contains(uris, candidate)
+	if validateSingleRedirectURI(candidate) != nil {
+		// Identify affected registrations without logging callback contents
+		// or revealing whether an invalid URI was registered to the caller.
+		if registered {
+			slog.WarnContext(r.Context(), "mcpoauth: registered callback no longer supported", "client_id", client.ClientID)
+		}
+		msg := "This callback URL is unsupported."
+		if strings.Contains(candidate, "#") {
+			msg = "Callback URLs cannot contain a fragment, even a trailing #."
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code":  "unsupported_redirect_uri",
+			"error": msg + " Update your MCP client and reconnect. For custom clients, use another valid registered redirect_uri or register a new client.",
+		})
 		return false
 	}
-	for _, u := range uris {
-		if u == candidate {
-			return true
-		}
+	if !registered {
+		writeJSONError(w, http.StatusBadRequest, "redirect_uri is not allowed for this client")
+		return false
 	}
-	return false
+	return true
 }
 
 func sanitizeClientName(name, firstRedirectURI string) string {

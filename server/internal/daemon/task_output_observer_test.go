@@ -20,6 +20,7 @@ func TestShouldRetireSilentResume(t *testing.T) {
 	short := silentResumeRetireThreshold - time.Second
 	cases := []struct {
 		name      string
+		provider  string
 		status    string
 		prior     string
 		silent    time.Duration
@@ -27,25 +28,27 @@ func TestShouldRetireSilentResume(t *testing.T) {
 		want      bool
 	}{
 		// MUL-8188: resumed, cancelled by hand after minutes of nothing.
-		{"cancelled silent resume", "cancelled", "ses_broken", long, true, true},
-		{"aborted silent resume", "aborted", "ses_broken", long, true, true},
+		{"cancelled silent resume", "kiro", "cancelled", "ses_broken", long, true, true},
+		{"aborted silent resume", "kiro", "aborted", "ses_broken", long, true, true},
+		// OpenClaw is silent until its turn ends, however healthy the session.
+		{"openclaw is always silent", "openclaw", "aborted", "ses_ok", long, true, false},
 		// An ordinary early cancel keeps the conversation.
-		{"early cancel", "cancelled", "ses_ok", short, true, false},
+		{"early cancel", "kiro", "cancelled", "ses_ok", short, true, false},
 		// Any output proves the session loads and runs.
-		{"cancel after output", "cancelled", "ses_ok", long, false, false},
+		{"cancel after output", "kiro", "cancelled", "ses_ok", long, false, false},
 		// A cold run has no resumed session to blame.
-		{"cold run", "cancelled", "", long, true, false},
+		{"cold run", "kiro", "cancelled", "", long, true, false},
 		// Failures/timeouts are classified by their own guards.
-		{"failed", "failed", "ses_x", long, true, false},
-		{"timeout", "timeout", "ses_x", long, true, false},
-		{"idle watchdog", "idle_watchdog", "ses_x", long, true, false},
-		{"completed", "completed", "ses_x", long, true, false},
+		{"failed", "kiro", "failed", "ses_x", long, true, false},
+		{"timeout", "kiro", "timeout", "ses_x", long, true, false},
+		{"idle watchdog", "kiro", "idle_watchdog", "ses_x", long, true, false},
+		{"completed", "kiro", "completed", "ses_x", long, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := shouldRetireSilentResume(tc.status, tc.prior, tc.silent, tc.wasSilent); got != tc.want {
-				t.Fatalf("shouldRetireSilentResume(%q, %q, %s, %v) = %v, want %v", tc.status, tc.prior, tc.silent, tc.wasSilent, got, tc.want)
+			if got := shouldRetireSilentResume(tc.provider, tc.status, tc.prior, tc.silent, tc.wasSilent); got != tc.want {
+				t.Fatalf("shouldRetireSilentResume(%q, %q, %q, %s, %v) = %v, want %v", tc.provider, tc.status, tc.prior, tc.silent, tc.wasSilent, got, tc.want)
 			}
 		})
 	}
@@ -131,7 +134,7 @@ func TestTaskOutputObserverIgnoresHostSleep(t *testing.T) {
 	if !wasSilent || silent != time.Minute {
 		t.Fatalf("silentFor = %s, %v; want 1m of awake silence", silent, wasSilent)
 	}
-	if shouldRetireSilentResume("cancelled", "ses_ok", silent, wasSilent) {
+	if shouldRetireSilentResume("kiro", "cancelled", "ses_ok", silent, wasSilent) {
 		t.Fatal("a run cancelled one awake minute after resuming must not retire its session, however long the host slept")
 	}
 }

@@ -68,6 +68,8 @@ Executar `make selfhost` novamente reutiliza o `.env` e os volumes existentes; o
 <Callout type="info">
 `make selfhost` baixa as imagens publicadas e não compila o código do seu clone local. Para testar o código-fonte local, use `make selfhost-build`.
 
+Se as fontes padrão de pacotes Go, npm ou Alpine estiverem lentas ou bloqueadas na sua rede, defina `MULTICA_BUILD_GOPROXY`, `MULTICA_BUILD_NPM_REGISTRY` ou `MULTICA_BUILD_ALPINE_MIRROR`. Na primeira compilação, passe-as como variáveis de ambiente, por exemplo `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Não crie um `.env` só com essas configurações: o `make` deixaria de gerar os segredos obrigatórios e a inicialização falharia. Adicione-as ao `.env` somente depois que ele tiver sido inicializado. [SELF_HOSTING.md](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) lista os valores padrão e o que essas configurações não cobrem.
+
 As imagens publicadas acompanham a **tag de release** mais recente, enquanto um `git clone` simples baixa `main`, que geralmente está à frente. Se você compilar qualquer coisa a partir deste clone — a CLI ou imagens via `make selfhost-build` — faça checkout da tag de release correspondente primeiro, para que os binários compilados e os contêineres em execução fiquem na mesma versão:
 
 ```bash
@@ -135,13 +137,27 @@ Com essa configuração, todo o tráfego do navegador permanece no domínio do a
 
 Em seguida, configure o DNS e faça proxy das portas locais com o Caddy. O Caddy obtém os certificados TLS e encaminha WebSockets.
 
+Nos dois exemplos, o navegador faz login no domínio do aplicativo. Para limitar tentativas de login por IP do cliente, insira este bloco em `app.example.com` ou `multica.example.com`, antes do `handle` que recebe os demais caminhos. Assim, `POST /auth/*` vai direto ao backend e `GET /auth/callback` continua no frontend.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Em `.env`, defina também [`MULTICA_TRUSTED_PROXIES`](/environment-variables) com o endereço do proxy de confiança que o backend vê (`/32` para um IPv4 ou `/128` para um IPv6). Sem isso, os clientes atrás do proxy compartilham o limite mesmo sem Redis. A rota `/collab` permite a edição colaborativa de documentos.
+
 <Tabs items={["Dois domínios", "Origem única"]}>
 <Tab value="Dois domínios">
 
 ```text
 app.example.com {
     # Encaminha WebSockets do navegador direto para o backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -173,7 +189,8 @@ multica.example.com {
     }
 
     # WebSocket em tempo real do navegador — a imagem web não faz proxy de upgrades WS
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }
