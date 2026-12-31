@@ -3,14 +3,11 @@
 import { useState } from "react";
 import { BarChart3 } from "@multica/ui/icons";
 import {
-  DailyCostChart,
-  DailyTokensChart,
-  DailyTimeChart,
-  DailyTasksChart,
-  WeeklyCostChart,
-  WeeklyTokensChart,
-  WeeklyTimeChart,
-  WeeklyTasksChart,
+  type ChartMode,
+  CostChart,
+  TokensChart,
+  TimeChart,
+  TasksChart,
 } from "../../runtimes/components/charts";
 import { aggregateByWeek } from "../../runtimes/utils";
 import { useT } from "../../i18n";
@@ -25,6 +22,7 @@ import {
 } from "../utils";
 import { Segmented, type Dim } from "./dashboard-shared";
 import { DimSegmented } from "./dim-segmented";
+import { ChartModeSegmented } from "./chart-mode-segmented";
 
 type UsageMetric = "tokens" | "cost" | "time" | "tasks";
 
@@ -62,6 +60,7 @@ export function UsageTrendCard({
 }) {
   const { t } = useT("usage");
   const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [mode, setMode] = useState<ChartMode>("bar");
   const [dim, setDim] = useState<Dim>("daily");
   // Derived, never reset: when the range narrows to 1d the card simply draws
   // the one dimension that range allows, and a later widening restores the
@@ -126,6 +125,7 @@ export function UsageTrendCard({
               { label: t(($) => $.daily.metric_tasks), value: "tasks" as const },
             ]}
           />
+          <ChartModeSegmented value={mode} onChange={setMode} />
           <DimSegmented allowedDims={allowedDims} value={effectiveDim} onChange={setDim} />
         </div>
       </div>
@@ -137,32 +137,18 @@ export function UsageTrendCard({
               {t(($) => $.daily.no_data)}
             </p>
           </div>
-        ) : weekly ? (
-          metric === "cost" ? (
-            <WeeklyCostChart data={weeklyCost} />
-          ) : metric === "tokens" ? (
-            <WeeklyTokensChart data={weeklyTokens} />
-          ) : metric === "time" ? (
-            <WeeklyTimeChart
-              data={weeklyTime}
-              formatY={(s) => formatDuration(s, lessThanMinuteLabel)}
-              formatTooltip={(s) => formatDuration(s, lessThanMinuteLabel)}
-            />
-          ) : (
-            <WeeklyTasksChart data={weeklyTasks} />
-          )
         ) : metric === "cost" ? (
-          <DailyCostChart data={dailyCost} />
+          <CostChart mode={mode} data={costData} />
         ) : metric === "tokens" ? (
-          <DailyTokensChart data={dailyTokens} />
+          <TokensChart mode={mode} data={tokensData} />
         ) : metric === "time" ? (
-          <DailyTimeChart
-            data={dailyTime}
-            formatY={(s) => formatDuration(s, lessThanMinuteLabel)}
-            formatTooltip={(s) => formatDuration(s, lessThanMinuteLabel)}
+          <TimeChart
+            mode={mode}
+            data={timeData}
+            formatDuration={(s) => formatDuration(s, lessThanMinuteLabel)}
           />
         ) : (
-          <DailyTasksChart data={dailyTasks} />
+          <TasksChart mode={mode} data={tasksData} />
         )}
       </div>
     </div>

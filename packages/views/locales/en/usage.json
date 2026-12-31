@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} overall (incl. delegated members)",
     "cost_squad_share_hint": "Squad-triggered {{cost}} ({{pct}}%)"
   },
+  "chart": {
+    "type": "Chart type",
+    "bar": "Bar",
+    "line": "Line",
+    "completed": "Completed",
+    "cancelled": "Cancelled"
+  },
   "dim": {
     "label": "Interval",
     "daily": "Daily",

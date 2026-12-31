@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} 整体（含委派成员）",
     "cost_squad_share_hint": "其中 Squad 触发 {{cost}}（{{pct}}%）"
   },
+  "chart": {
+    "type": "图表类型",
+    "bar": "柱状图",
+    "line": "折线图",
+    "completed": "已完成",
+    "cancelled": "已取消"
+  },
   "dim": {
     "label": "时间粒度",
     "daily": "按天",

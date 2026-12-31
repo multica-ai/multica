@@ -33,7 +33,7 @@ Quatre chiffres en haut :
 
 Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions réellement démarrées (terminées, en échec ou annulées en cours de route) ; une exécution annulée alors qu'elle attendait encore dans la file n'est pas comptée.
 
-La carte de tendance affiche Tokens, Coût, Temps ou Exécutions sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi, et la semaine en cours, pas encore terminée, est dessinée plus pâle ; au survol, la barre est marquée comme partielle avec le nombre de jours écoulés sur 7.
+La carte de tendance affiche Tokens, Coût, Temps ou Exécutions sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi. Le graphique affiche des **Barres** par défaut. Choisissez **Courbes** pour suivre chaque série séparément. Une barre plus claire ou un point creux signale la semaine en cours. Survolez-la pour voir le nombre de jours écoulés.
 
 Le **Classement** liste les tokens, le coût, le temps et les exécutions, triés selon l'une de ces quatre valeurs. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :
 
@@ -55,7 +55,7 @@ En haut : **Exécutions en échec**, **Taux d'échec** et **Agents touchés**. L
 
 Ensuite :
 
-- **Erreurs quotidiennes** (ou hebdomadaires) : chaque couleur d'une barre est une catégorie d'échec.
+- **Erreurs quotidiennes** (ou hebdomadaires) : chaque segment de barre ou courbe représente une catégorie d'échec.
 - **Répartition des échecs** : tous les échecs de la période, répartis par catégorie. **Afficher les codes d'erreur** affiche à la place les codes de motif d'échec bruts, à rechercher dans les journaux ou à coller dans une tâche.
 - **Erreurs par agent** (ou **Erreurs par squad**) : classées par nombre d'échecs par défaut, au-delà des 8 premiers derrière un bouton. Classées par **Taux**, les entrées qui ont moins de 10 exécutions passent en dernier : sur si peu d'exécutions, un taux ne dit pas grand-chose. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** pour voir les échecs par squad aux côtés d'**Agents autonomes (hors Squad)** et de **Squads supprimés**. Cliquer sur le nom d'un agent ou d'un squad ouvre sa page de détail.
 
@@ -91,8 +91,8 @@ Si le daemon confirme que le fournisseur a refusé la première requête de Code
 Ouvrez **Runtimes** et entrez dans la page de détail d'un runtime pour voir sa consommation. Celle d'un runtime privé n'est visible que par son propriétaire ; celle d'un runtime public est visible par tous les membres.
 
 - En haut : **Coût**, **Économies de cache** et **Tokens**. Le coût est comparé à la période précédente de même durée. Les économies de cache estiment combien les lectures de cache auraient coûté de plus au tarif d'entrée normal, avec le taux de succès du cache en dessous.
-- **Quand ce runtime a dépensé** : coût ou tokens par jour ou par semaine. La vue **Carte de chaleur** colore un carré par jour des 26 dernières semaines selon son coût, sans tenir compte de la période choisie au-dessus.
-- **Par agent** et **Par modèle** : à quels agents et à quels modèles est allé le coût de la période.
+- **Quand ce runtime a dépensé** : coût ou tokens par jour ou par semaine, en **Barres** ou en **Courbes**. La vue **Carte de chaleur** colore un carré par jour des 26 dernières semaines selon son coût, sans tenir compte de la période choisie au-dessus.
+- **Par agent** et **Par modèle** : des barres horizontales comparent les coûts en USD. Chaque ligne indique le nombre de tokens, la part du coût de la période et le montant.
 - **Tableau du détail quotidien** : se déplie en une ligne par date et par modèle, avec chaque type de tokens.
 
 La page d'un runtime propose `7d`, `30d`, `90d` et `180d`.

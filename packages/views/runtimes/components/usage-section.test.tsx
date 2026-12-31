@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 import type { ReactNode } from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -66,7 +67,12 @@ vi.mock("@multica/core/runtimes/custom-pricing-store", () => {
 
 // Lets a test swap in its own usage rows (e.g. an unpriced model) without
 // re-mocking the whole query layer. `null` keeps the default fixture.
-const usageOverride = vi.hoisted(() => ({ rows: null as unknown[] | null }));
+const usageOverride = vi.hoisted(() => ({
+  rows: null as unknown[] | null,
+  byAgent: [] as unknown[],
+}));
+
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 
 // useQuery is mocked so the component renders synchronously with canned
 // data — the `kind` tag on each query-options object routes the response.
@@ -105,7 +111,11 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQuery: (opts: { kind?: string }) => ({
-      data: opts?.kind === "usage" ? (usageOverride.rows ?? usageRows) : [],
+      data: opts?.kind === "usage"
+        ? (usageOverride.rows ?? usageRows)
+        : opts.kind === "by-agent"
+          ? usageOverride.byAgent
+          : [],
       isLoading: false,
     }),
   };
@@ -114,10 +124,17 @@ vi.mock("@tanstack/react-query", async () => {
 // Charts are recharts-heavy; stub them. ActivityHeatmap echoes its `tz`
 // prop so the test can read which tz the heatmap was wired with.
 vi.mock("./charts", () => ({
-  DailyCostChart: () => <div data-testid="daily-cost-chart" />,
-  DailyTokensChart: () => <div data-testid="daily-tokens-chart" />,
-  WeeklyCostChart: () => <div data-testid="weekly-cost-chart" />,
-  WeeklyTokensChart: () => <div data-testid="weekly-tokens-chart" />,
+  CostChart: ({ data }: { data: object[] }) => (
+    <div
+      data-testid={data[0] && "weekStart" in data[0] ? "weekly-cost-chart" : "daily-cost-chart"}
+    />
+  ),
+  TokensChart: ({ data, mode }: { data: object[]; mode: string }) => (
+    <div
+      data-testid={data[0] && "weekStart" in data[0] ? "weekly-tokens-chart" : "daily-tokens-chart"}
+      data-mode={mode}
+    />
+  ),
   ActivityHeatmap: ({ tz }: { tz: string }) => (
     <div data-testid="heatmap-tz">{tz}</div>
   ),
@@ -197,6 +214,31 @@ describe("UsageSection — period and grain", () => {
 
   const periodGroup = () => screen.getByRole("group", { name: "Period" });
   const dimGroup = () => screen.queryByRole("group", { name: "Interval" });
+
+  it("keeps the chart type across metric, interval, period and heatmap changes", async () => {
+    const user = userEvent.setup();
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    const button = (name: string) => screen.getByRole("button", { name });
+
+    expect(button("Bar")).toHaveAttribute("aria-pressed", "true");
+    button("Bar").focus();
+    await user.tab();
+    expect(button("Line")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(button("Line")).toHaveAttribute("aria-pressed", "true");
+    await user.click(button("Tokens"));
+    await user.click(button("Weekly"));
+    await user.click(button("Heatmap"));
+    expect(screen.queryByRole("group", { name: "Chart type" })).toBeNull();
+    expect(screen.getByTestId("heatmap-tz")).toHaveTextContent(VIEWER_TZ);
+    await user.click(button("Heatmap"));
+    expect(screen.getByTestId("weekly-tokens-chart")).toHaveAttribute("data-mode", "line");
+    await user.click(button("7d"));
+    expect(screen.getByTestId("daily-tokens-chart")).toHaveAttribute("data-mode", "line");
+    expect(runtimeUsageByAgentOptions).toHaveBeenCalledWith("r-1", 7, VIEWER_TZ);
+    await user.click(button("Bar"));
+    expect(screen.getByTestId("daily-tokens-chart")).toHaveAttribute("data-mode", "bar");
+  });
 
   it("offers every period up front, so 180d is one click", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
@@ -397,6 +439,87 @@ describe("UsageSection — KPI row layout", () => {
 });
 
 describe("UsageSection — breakdowns", () => {
+  function usageRow(inputTokens: number, costTicks: number) {
+    return {
+      runtime_id: "r-1",
+      date: new Date().toISOString().slice(0, 10),
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      input_tokens: inputTokens,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd_ticks: costTicks,
+    };
+  }
+
+  afterEach(() => {
+    usageOverride.rows = null;
+    usageOverride.byAgent = [];
+    vi.restoreAllMocks();
+  });
+
+  it("plots both cost dimensions on a dollar axis with shares and exact values", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: Element) {
+        return this.classList.contains("recharts-responsive-container")
+          ? new DOMRect(0, 0, 640, 260)
+          : new DOMRect();
+      },
+    );
+    const row = usageRow(1_234_567, 32_100_000_000);
+    const rows = [
+      row,
+      { ...row, model: "claude-opus-4-6", cost_usd_ticks: 10_700_000_000 },
+    ];
+    usageOverride.rows = rows;
+    usageOverride.byAgent = rows.map((usage) => ({
+      ...usage,
+      agent_id: "agent-1",
+      task_count: 1,
+    }));
+    const { container } = render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(screen.getByText("agent-1")).toBeInTheDocument();
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    expect(screen.getByText("Tokens 2,469,134")).toBeInTheDocument();
+    expect(within(screen.getByRole("list")).getByText("$4.28")).toBeInTheDocument();
+    expect(container.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "By model" }));
+    expect(container.querySelector(".recharts-xAxis-tick-labels")).toHaveTextContent("$");
+    expect(container.querySelectorAll(".recharts-bar-rectangle")).toHaveLength(2);
+    expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("25%")).toBeInTheDocument();
+    expect(screen.getByText("$3.21")).toBeInTheDocument();
+    expect(screen.getByText("$1.07")).toBeInTheDocument();
+  });
+
+  it("displays sub-cent costs without rounding them to zero", () => {
+    usageOverride.rows = [usageRow(1_000, 25_000_000)];
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: "By model" }));
+    expect(screen.getByText("$0.0025")).toBeInTheDocument();
+  });
+
+  it("keeps empty windows and all-zero groups finite in line mode", () => {
+    usageOverride.rows = [usageRow(0, 0)];
+    const { container } = render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: "Line" }));
+    expect(screen.getAllByText(enRuntimes.usage.empty_no_usage)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "By model" }));
+    expect(screen.getByText("0%")).toBeInTheDocument();
+    expect(within(screen.getByRole("list")).getByText("$0.00")).toBeInTheDocument();
+    expect(container).not.toHaveTextContent(/NaN|Infinity/);
+    expect(container.querySelector('[data-slot="chart"]')).toBeNull();
+  });
+
+  it("leaves the no-data state free of chart controls", () => {
+    usageOverride.rows = [];
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(screen.getByText(enRuntimes.usage.no_data)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Chart type" })).toBeNull();
+  });
+
   it("renders model keys as block elements so long provider-qualified ids truncate before the spend bar", () => {
     usageOverride.rows = [
       {
@@ -415,9 +538,7 @@ describe("UsageSection — breakdowns", () => {
     fireEvent.click(screen.getByRole("button", { name: "By model" }));
 
     const label = screen.getByText("antigravity/claude-opus-5-5-high");
-    // `truncate` (`overflow: hidden; text-overflow: ellipsis`) is inert on an
-    // inline `<span>` inside the non-flex `div.min-w-0` cell, letting long
-    // provider-qualified keys bleed beneath the `relative` spend bar next to them.
+    expect(label).toHaveAttribute("title", "antigravity/claude-opus-5-5-high");
     expect(label.className.split(/\s+/)).toEqual(
       expect.arrayContaining(["block", "truncate"]),
     );

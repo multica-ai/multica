@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} целиком (включая делегированных участников)",
     "cost_squad_share_hint": "Через Squad {{cost}} ({{pct}}%)"
   },
+  "chart": {
+    "type": "Тип графика",
+    "bar": "Столбцы",
+    "line": "Линии",
+    "completed": "Завершено",
+    "cancelled": "Отменено"
+  },
   "dim": {
     "label": "Интервал",
     "daily": "По дням",

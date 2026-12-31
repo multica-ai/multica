@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} 全体（委任メンバー含む）",
     "cost_squad_share_hint": "Squad 経由 {{cost}}（{{pct}}%）"
   },
+  "chart": {
+    "type": "グラフの種類",
+    "bar": "棒グラフ",
+    "line": "折れ線",
+    "completed": "完了",
+    "cancelled": "キャンセル"
+  },
   "dim": {
     "label": "間隔",
     "daily": "日別",

@@ -64,7 +64,7 @@ import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-label
 // can independently narrow or expand the scope after opening.
 
 // Cost categories in the order and colours the runtime usage charts stack them
-// (`costStackConfig` in runtimes/components/charts/daily-cost-chart.tsx), so a
+// (`useSpendConfig` in runtimes/components/charts/spend-chart.tsx), so a
 // run's split reads the same as a day's bar on the usage page.
 const COST_PARTS = [
   { key: "input", swatch: "bg-chart-1" },

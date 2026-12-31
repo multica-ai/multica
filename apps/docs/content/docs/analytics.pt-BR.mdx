@@ -33,7 +33,7 @@ Quatro indicadores ficam no topo:
 
 Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora.
 
-O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
+O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira. O gráfico usa **Barras** por padrão. Selecione **Linhas** para acompanhar cada série separadamente. Uma barra mais clara ou um ponto vazado indica a semana em curso. Passe o mouse para ver quantos dias já se passaram.
 
 O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido entre os quatro. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:
 
@@ -55,7 +55,7 @@ No topo ficam **Execuções com falha**, **Taxa de falha** e **Agentes afetados*
 
 Abaixo deles:
 
-- **Erros diários** (ou Erros semanais): cada cor em uma barra representa uma classe de falha.
+- **Erros diários** (ou Erros semanais): cada segmento de barra ou linha representa uma classe de falha.
 - **Distribuição de falhas**: todas as falhas no período, divididas por classe. **Mostrar códigos de erro** troca pelos códigos brutos de motivo de falha, que você pode pesquisar nos logs ou colar em uma tarefa.
 - **Erros por agente** (ou **Erros por squad**): ordenados por quantidade de falhas por padrão, com tudo além dos 8 primeiros atrás de um botão para expandir. Ao ordenar por **Taxa**, entradas com menos de 10 execuções ficam por último, pois uma taxa com tão poucas execuções diz pouco. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads** para ver falhas por squad junto com **Agentes individuais (fora de Squad)** e **Squads excluídos**. Clicar no nome de um agente ou squad abre a página de detalhes dele.
 
@@ -91,8 +91,8 @@ Quando o daemon confirma que o provedor recusou a primeira solicitação do Code
 Abra **Runtimes** e acesse a página de detalhes de um runtime para ver o uso dele. O uso de um runtime privado é visível apenas para o proprietário; o uso de um runtime público é visível para todos os membros.
 
 - No topo aparecem **Custo**, **Economia de cache** e **Tokens**. O custo é comparado com o período anterior de mesma duração. A economia de cache estima quanto a mais as leituras de cache teriam custado na tarifa cheia de entrada, com a taxa de acerto de cache abaixo.
-- **Quando este runtime gastou**: custo ou tokens por dia ou por semana. A visualização **Mapa de calor** colore um quadrado para cada dia das últimas 26 semanas conforme o custo, independentemente do período selecionado acima.
-- **Custo por agente** e **Custo por modelo**: para quais agentes e quais modelos foi o custo do período.
+- **Quando este runtime gastou**: custo ou tokens por dia ou por semana, em **Barras** ou **Linhas**. A visualização **Mapa de calor** colore um quadrado para cada dia das últimas 26 semanas conforme o custo, independentemente do período selecionado acima.
+- **Custo por agente** e **Custo por modelo**: barras horizontais comparam os custos em USD. Cada linha mostra a quantidade de tokens, a porcentagem do custo do período e o valor.
 - **Tabela de detalhamento diário**: expande cada tipo de token por data e modelo.
 
 A página do runtime oferece `7d`, `30d`, `90d` e `180d`.
