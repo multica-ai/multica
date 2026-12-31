@@ -432,8 +432,8 @@ func (b *zeroclawBackend) Execute(ctx context.Context, prompt string, opts ExecO
 				"sessionId": opts.ResumeSessionID,
 			})
 			if err != nil {
-				finalStatus, finalError, resumeRejected = classifyACPResumeFailure(
-					runCtx, "zeroclaw", "session/resume", err, timeout, b.cfg.Logger)
+				finalStatus, finalError, resumeRejected = classifyACPResumeFailureBy(
+					runCtx, "zeroclaw", "session/resume", err, timeout, b.cfg.Logger, isACPSessionUnrestorable)
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
 				return
 			}

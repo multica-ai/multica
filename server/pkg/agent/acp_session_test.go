@@ -484,6 +484,51 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 	}
 }
 
+// TestACPBackendsKeepSessionOnExpiredLogin covers the backends that match only
+// the narrow wording. A login problem keeps the session, so the conversation
+// continues once the user has signed in again.
+func TestACPBackendsKeepSessionOnExpiredLogin(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ agentType, rpc string }{
+		{"qwenpaw", "session/load"},
+		{"dim", "session/load"},
+		{"mcode", "session/load"},
+		{"zeroclaw", "session/resume"},
+		{"reasonix", "session/resume"},
+	} {
+		for _, f := range []struct {
+			name, frame string
+			rejected    bool
+		}{
+			{"expired login", `{"code":-32000,"message":"Session expired, please login again"}`, false},
+			{"invalid token", `{"code":-32000,"message":"Invalid session token"}`, false},
+			{"session gone", `{"code":-32000,"message":"Session not found"}`, true},
+		} {
+			t.Run(tc.agentType+"/"+f.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				fakePath := filepath.Join(dir, tc.agentType)
+				writeTestExecutable(t, fakePath, []byte(fakeACPRejectedResumeScript(tc.rpc, f.frame)))
+				backend, err := New(tc.agentType, Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := backend.Execute(t.Context(), "prompt-ignored", ExecOptions{Cwd: dir, Timeout: time.Minute, ResumeSessionID: "ses_prior"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range session.Messages {
+				}
+				if result := <-session.Result; result.Status != "failed" || result.ResumeRejected != f.rejected {
+					t.Fatalf("status=%q rejected=%v error=%q, want failed with rejected=%v", result.Status, result.ResumeRejected, result.Error, f.rejected)
+				}
+			})
+		}
+	}
+}
+
 // TestACPBackendsKeepSessionWhenResumeIsInterrupted holds the resume RPC open
 // until the run is cancelled or times out. Neither says anything about the
 // recorded session, and a "failed" status would let the daemon start the task

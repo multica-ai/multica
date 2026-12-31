@@ -438,8 +438,8 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 			}
 			err := loadErr
 			if err != nil {
-				finalStatus, finalError, resumeRejected = classifyACPResumeFailure(
-					runCtx, "dim", "session/load", err, timeout, b.cfg.Logger)
+				finalStatus, finalError, resumeRejected = classifyACPResumeFailureBy(
+					runCtx, "dim", "session/load", err, timeout, b.cfg.Logger, isACPSessionUnrestorable)
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
 				return
 			}
