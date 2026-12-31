@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -527,7 +528,34 @@ func ensureSkillFrontmatter(content, slug, description string) string {
 		// Inject one as the first key and keep the rest verbatim (including
 		// `description`, body, and any runtime-specific keys the import path
 		// preserved).
-		return content[:fmStart] + "name: " + slug + "\n" + content[fmStart:]
+		injected := content[:fmStart] + "name: " + slug + "\n" + content[fmStart:]
+		fmBody, body, _ := frontmatterParts(content)
+		var expected map[string]any
+		_ = yaml.Unmarshal([]byte(fmBody), &expected)
+		expected["name"] = slug
+		if frontmatterMatches(injected, expected) {
+			return injected
+		}
+
+		// Flow mappings, indented mappings and root tags cannot accept a
+		// prepended block-mapping line. Add the key to the parsed mapping so
+		// the skill stays loadable and every other field is preserved.
+		var doc yaml.Node
+		if err := yaml.Unmarshal([]byte(fmBody), &doc); err == nil &&
+			len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+			mapping := doc.Content[0]
+			mapping.Content = append([]*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: slug},
+			}, mapping.Content...)
+			if marshaled, err := yaml.Marshal(&doc); err == nil {
+				rebuilt := "---\n" + string(marshaled) + "---\n" + body
+				if frontmatterMatches(rebuilt, expected) {
+					return rebuilt
+				}
+			}
+		}
+		return injected
 	}
 
 	// Invalid YAML: there is no parse to consult, so fall back to the lexical
@@ -911,6 +939,20 @@ func cloneYAMLNode(n *yaml.Node) *yaml.Node {
 		}
 	}
 	return &clone
+}
+
+// frontmatterMatches reports whether content carries exactly the expected
+// frontmatter fields, including a string-valued name.
+func frontmatterMatches(content string, expected map[string]any) bool {
+	fmBody, _, ok := frontmatterParts(content)
+	if !ok {
+		return false
+	}
+	var actual map[string]any
+	if err := yaml.Unmarshal([]byte(fmBody), &actual); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(actual, expected)
 }
 
 // frontmatterNameIs reports whether content's frontmatter parses and its
