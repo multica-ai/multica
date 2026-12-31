@@ -561,8 +561,8 @@ describe("LoginPage", () => {
     }
     await user.click(screen.getByRole("button", { name: /resend code/i }));
 
+    expect(await screen.findByText("654321")).toBeInTheDocument();
     expect(screen.queryByText("012345")).not.toBeInTheDocument();
-    expect(screen.getByText("654321")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /copy verification code/i }));
     expect(mockCopyText).toHaveBeenLastCalledWith("654321");
   });
