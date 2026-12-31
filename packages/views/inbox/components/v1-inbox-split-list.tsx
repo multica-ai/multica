@@ -469,6 +469,7 @@ function V1WorkingIssueRow({
             <IssueAgentActivityIndicator
               issueId={entry.issueId}
               hoverCard={false}
+              showNeedsYou={false}
               dedupeActorId={entry.agentId ?? null}
             />
             {issueStatus && (

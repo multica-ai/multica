@@ -1077,6 +1077,7 @@
     "hover_header_queued_other": "{{count}} agentes en cola",
     "status_running": "Trabajando",
     "status_queued": "En cola",
+    "status_needs_you": "Te necesita",
     "empty_hover": "No hay agentes trabajando ahora mismo",
     "unknown_hover": "Agentes trabajando: aún no cargado",
     "tasks_count_one": "{{count}} ejecución",

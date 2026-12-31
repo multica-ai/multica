@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useMemo, useState } from "react";
-import { Bell, Clock3, TriangleAlert } from "@multica/ui/icons";
+import { AtSign, Bell, Clock3, MessageCircleQuestion, TriangleAlert } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -12,14 +12,17 @@ import {
 } from "@multica/ui/components/ui/hover-card";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { inboxListOptions } from "@multica/core/inbox/queries";
+import { buildIssueStatusCatalog, issueStatusListOptions } from "@multica/core/issue-statuses/queries";
 import { squadListOptions } from "@multica/core/workspace/queries";
-import type { AgentTask, IssueWakeupSummaryRow, PausedWakeup } from "@multica/core/types";
+import type { AgentTask, InboxItem, IssueWakeupSummaryRow, PausedWakeup } from "@multica/core/types";
 import { pausedWakeupsOptions, workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
 import { cn } from "@multica/ui/lib/utils";
 import type { AvatarSize } from "@multica/ui/lib/avatar-size";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { AgentActivityHoverContent } from "../../agents/components/agent-activity-hover-content";
 import { selectIssueTasks, type IssueTaskGroups } from "../surface/activity";
+import { selectIssueNeedsYou } from "../surface/needs-you";
 import { groupExecutionTasksByActor } from "../surface/execution-actors";
 import { useT } from "../../i18n";
 import { useWakeupText } from "./wakeup-presentation";
@@ -54,6 +57,10 @@ interface IssueAgentActivityIndicatorProps {
   // Whether hovering opens the activity card. Opt OUT where the card's only
   // incremental information is not worth a popup (Inbox — see below).
   hoverCard?: boolean;
+  /** Whether to show the per-viewer "Needs you" cue when no agent run is
+   *  active and an unsettled mention/question waits on the viewer. Surfaces
+   *  that already group Needs me rows (Inbox) opt out. */
+  showNeedsYou?: boolean;
   /** When the row already renders this actor's avatar (e.g. as assignee in a
    *  compact right-pane list), suppress the duplicate avatar stack when the
    *  sole active executor is that same actor, keeping only the status label. */
@@ -68,8 +75,9 @@ interface IssueAgentActivityIndicatorProps {
  *
  *   - has ≥1 running task  → tiny avatar stack + shimmering "Working"
  *   - 0 running, ≥1 queued → half-opacity stack + muted "Queued"
+ *   - unsettled mention/question for viewer → "Needs you"
  *   - future wakeups only   → next time/event + remaining count
- *   - no tasks or wakeups   → return null (no chrome, no placeholder)
+ *   - no tasks, needs-you, or wakeups → return null (no chrome, no placeholder)
  *
  * The shimmer shares chat's ShimmerText component. Earlier iterations layered
  * a brand ring + opacity pulse around the avatars; both read as nervous on a
@@ -103,6 +111,7 @@ export const IssueAgentActivityIndicator = memo(
     issueId,
     size = "xs",
     hoverCard = true,
+    showNeedsYou = true,
     dedupeActorId,
     className,
   }: IssueAgentActivityIndicatorProps) {
@@ -135,6 +144,23 @@ export const IssueAgentActivityIndicator = memo(
       ...agentTaskSnapshotOptions(wsId),
       select,
     });
+    const { data: statuses } = useQuery({
+      ...issueStatusListOptions(wsId),
+      enabled: showNeedsYou && !!wsId,
+    });
+    const statusCategoryOf = useMemo(
+      () => buildIssueStatusCatalog(statuses).categoryOf,
+      [statuses],
+    );
+    const selectNeedsYou = useCallback(
+      (items: InboxItem[]) => selectIssueNeedsYou(items, issueId, statusCategoryOf),
+      [issueId, statusCategoryOf],
+    );
+    const { data: needsYou = null } = useQuery({
+      ...inboxListOptions(wsId),
+      enabled: showNeedsYou && !!wsId,
+      select: selectNeedsYou,
+    });
 
     const { data: squads } = useQuery(squadListOptions(wsId));
     const knownSquadIds = useMemo(
@@ -161,10 +187,12 @@ export const IssueAgentActivityIndicator = memo(
 
     const wakeupCount = wakeups[0]?.active_count ?? 0;
     const hasTasks = agentIds.length > 0;
+    const showNeedsYouBadge = !hasTasks && !!needsYou;
     const hoverTasks = [...groups.running, ...groups.queued];
     const wakeupTriggered = hoverTasks.some((task) => !!task.wakeup_id);
-    if (!hasTasks && !wakeupCount && !paused) return null;
+    if (!hasTasks && !showNeedsYouBadge && !wakeupCount && !paused) return null;
     const isRunning = opacity === "full";
+    const needsYouLabel = t(($) => $.agent_activity.status_needs_you);
     // One sentence of what the issue waits for; a paused rule speaks up only
     // when nothing else is waiting, because it needs someone to look.
     const waitingLabel = wakeups[0]
@@ -176,7 +204,9 @@ export const IssueAgentActivityIndicator = memo(
       ? isRunning
         ? t(($) => $.agent_activity.status_running)
         : t(($) => $.agent_activity.status_queued)
-      : waitingLabel;
+      : showNeedsYouBadge
+        ? needsYouLabel
+        : waitingLabel;
 
     const hideDuplicateAvatar =
       !!dedupeActorId &&
@@ -188,6 +218,13 @@ export const IssueAgentActivityIndicator = memo(
         {waitingLabel}
       </span>
     );
+
+    const NeedsYouIcon =
+      needsYou?.type === "agent_question" || needsYou?.type === "question_follow_up"
+        ? MessageCircleQuestion
+        : needsYou?.type === "mentioned"
+          ? AtSign
+          : Bell;
 
     // In a row too narrow for everything only the text truncates; the avatars,
     // icons and counts keep their width, and so do the row's own neighbours.
@@ -227,6 +264,25 @@ export const IssueAgentActivityIndicator = memo(
           </span>
         )}
       </>
+    ) : showNeedsYouBadge ? (
+      <>
+        <NeedsYouIcon className="size-3 shrink-0 text-warning" aria-hidden="true" />
+        <span
+          data-slot="issue-needs-you"
+          className="truncate text-micro font-medium text-warning"
+        >
+          {needsYouLabel}
+        </span>
+        {wakeupCount > 0 && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 text-micro tabular-nums text-muted-foreground"
+            title={t(($) => $.wakeups.upcoming, { count: wakeupCount })}
+          >
+            <Bell className="size-3" aria-hidden="true" />
+            +{wakeupCount}
+          </span>
+        )}
+      </>
     ) : (
       <>
         {!wakeups[0] ? (
@@ -250,10 +306,11 @@ export const IssueAgentActivityIndicator = memo(
       </>
     );
 
-    // A waiting sentence gives up width before its neighbours do. "Working" and
-    // "Queued" say more in less space, so they shrink only as a last resort. The
-    // weight is huge because losing a fraction of a pixel already draws an "…".
-    const shrinkClass = hasTasks ? "min-w-0" : "min-w-0 shrink-[9999]";
+    // A waiting sentence gives up width before its neighbours do. "Working",
+    // "Queued", and "Needs you" say more in less space, so they shrink only as
+    // a last resort. The weight is huge because losing a fraction of a pixel
+    // already draws an "…".
+    const shrinkClass = hasTasks || showNeedsYouBadge ? "min-w-0" : "min-w-0 shrink-[9999]";
 
     if (!hoverCard) {
       return (
@@ -284,8 +341,20 @@ export const IssueAgentActivityIndicator = memo(
         </HoverCardTrigger>
         <HoverCardContent align="end" className="w-72">
           {hasTasks && <AgentActivityHoverContent tasks={hoverTasks} />}
+          {showNeedsYouBadge && needsYou && (
+            <div className="space-y-1 text-caption">
+              <p className="break-words font-medium text-foreground">
+                {needsYou.title}
+              </p>
+              {needsYou.body && (
+                <p className="line-clamp-3 break-words text-muted-foreground">
+                  {needsYou.body}
+                </p>
+              )}
+            </div>
+          )}
           {paused && !wakeupCount && (
-            <p className={cn("text-caption text-destructive", hasTasks && "mt-2 border-t border-border pt-2")}>
+            <p className={cn("text-caption text-destructive", (hasTasks || showNeedsYouBadge) && "mt-2 border-t border-border pt-2")}>
               {t(($) => $.wakeups.wait.paused)}
             </p>
           )}
@@ -293,7 +362,7 @@ export const IssueAgentActivityIndicator = memo(
             <div
               className={cn(
                 "space-y-2 text-caption",
-                hasTasks && "mt-2 border-t border-border pt-2",
+                (hasTasks || showNeedsYouBadge) && "mt-2 border-t border-border pt-2",
               )}
             >
               <p className="text-muted-foreground">

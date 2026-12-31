@@ -1052,6 +1052,7 @@
     "hover_header_queued_other": "대기 중인 에이전트 {{count}}개",
     "status_running": "작업 중",
     "status_queued": "대기 중",
+    "status_needs_you": "답변 필요",
     "unread_completed": "{{agent}} 실행 완료 · {{time}}",
     "unread_failed": "{{agent}} 실행 실패 · {{time}}",
     "unread_manual": "읽지 않음으로 표시됨",

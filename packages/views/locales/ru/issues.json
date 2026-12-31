@@ -1186,6 +1186,7 @@
     "hover_header_queued_other": "{{count}} агента в очереди",
     "status_running": "Работает",
     "status_queued": "В очереди",
+    "status_needs_you": "Ждёт ответа",
     "unread_completed": "{{agent}} завершил работу · {{time}}",
     "unread_failed": "Запуск агента {{agent}} завершился ошибкой · {{time}}",
     "unread_manual": "Отмечено как непрочитанное",

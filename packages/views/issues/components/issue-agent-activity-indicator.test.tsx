@@ -1,12 +1,13 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/issues.json";
-import type { AgentTask } from "@multica/core/types";
+import type { AgentTask, InboxItem } from "@multica/core/types";
 
 const mockState = vi.hoisted(() => ({
   snapshot: [] as unknown[],
   summaries: [] as unknown[],
   paused: [] as unknown[],
+  inbox: [] as InboxItem[],
 }));
 
 vi.mock("./wakeup-condition-names", () => ({
@@ -108,8 +109,10 @@ vi.mock("@tanstack/react-query", async () => {
     ...actual,
     useQuery: (opts: {
       queryKey?: readonly unknown[];
+      enabled?: boolean;
       select?: (data: unknown) => unknown;
     }) => {
+      if (opts.enabled === false) return { data: undefined };
       if (opts.queryKey?.[1] === "task-snapshot") {
         return {
           data: opts.select
@@ -126,6 +129,10 @@ vi.mock("@tanstack/react-query", async () => {
           data: opts.select
             ? opts.select(mockState.summaries)
             : mockState.summaries,
+        };
+      if (opts.queryKey?.[0] === "inbox" && opts.queryKey?.[2] === "list")
+        return {
+          data: opts.select ? opts.select(mockState.inbox) : mockState.inbox,
         };
       return { data: undefined };
     },
@@ -154,6 +161,7 @@ function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
 
 beforeEach(() => {
   mockState.paused = [];
+  mockState.inbox = [];
   cleanup();
   mockState.snapshot = [makeTask()];
   mockState.summaries = [];
@@ -288,4 +296,77 @@ it.each([
   expect(
     screen.getByText(label, { ignore: '[aria-hidden="true"] *' }),
   ).toHaveClass("truncate");
+});
+
+function makeInboxMention(overrides: Partial<InboxItem> = {}): InboxItem {
+  return {
+    id: "inbox-1",
+    workspace_id: "ws-1",
+    recipient_type: "member",
+    recipient_id: "user-1",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    type: "mentioned",
+    severity: "action_required",
+    issue_id: "issue-1",
+    title: "Mika mentioned you in PROJ-101",
+    body: "Ready for your sign-off on the API schema.",
+    issue_status: "in_progress",
+    read: false,
+    archived: false,
+    created_at: "2026-12-31T09:00:00Z",
+    details: null,
+    ...overrides,
+  };
+}
+
+describe("IssueAgentActivityIndicator Needs you state", () => {
+  it("shows Needs you with hover excerpt when an unsettled mention waits on the viewer", () => {
+    mockState.snapshot = [];
+    mockState.inbox = [makeInboxMention()];
+    render(<IssueAgentActivityIndicator issueId="issue-1" />);
+    expect(screen.getByText("Needs you")).toBeInTheDocument();
+    expect(screen.getByText("Mika mentioned you in PROJ-101")).toBeInTheDocument();
+    expect(screen.getByText("Ready for your sign-off on the API schema.")).toBeInTheDocument();
+  });
+
+  it("shows Needs you for an unanswered agent_question card", () => {
+    mockState.snapshot = [];
+    mockState.inbox = [
+      makeInboxMention({
+        type: "agent_question",
+        title: "Squad leader asked a question",
+        body: "Proceed with staging deploy?",
+      }),
+    ];
+    render(<IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />);
+    expect(screen.getByText("Needs you")).toBeInTheDocument();
+  });
+
+  it("keeps Working ahead of Needs you while an agent run is active", () => {
+    mockState.snapshot = [makeTask({ status: "running" })];
+    mockState.inbox = [makeInboxMention()];
+    render(<IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />);
+    expect(screen.getByText("Working", { ignore: '[aria-hidden="true"] *' })).toBeInTheDocument();
+    expect(screen.queryByText("Needs you")).toBeNull();
+  });
+
+  it("shows Needs you ahead of scheduled wakeups while keeping the wakeup count", () => {
+    mockState.snapshot = [];
+    mockState.summaries = [eventSummary];
+    mockState.inbox = [makeInboxMention()];
+    render(<IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />);
+    expect(screen.getByText("Needs you")).toBeInTheDocument();
+    expect(screen.getByText("+2")).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for a run to end")).toBeNull();
+  });
+
+  it("suppresses Needs you when showNeedsYou is false", () => {
+    mockState.snapshot = [];
+    mockState.inbox = [makeInboxMention()];
+    const { container } = render(
+      <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} showNeedsYou={false} />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
 });

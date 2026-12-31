@@ -1099,6 +1099,7 @@
     "hover_header_queued_other": "{{count}} queued agents",
     "status_running": "Working",
     "status_queued": "Queued",
+    "status_needs_you": "Needs you",
     "unread_completed": "{{agent}} finished · {{time}}",
     "unread_failed": "{{agent}}'s run failed · {{time}}",
     "unread_manual": "Marked as unread",
