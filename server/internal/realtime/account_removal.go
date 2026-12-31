@@ -6,24 +6,29 @@ import (
 	"time"
 )
 
-// EventAccountDeleted is the user-scope frame that ends every realtime
-// connection of an account deleted by its owner (MUL-10578). It travels the
-// ordinary user fanout, so the relay carries it to every node.
-const EventAccountDeleted = "account:deleted"
+// The user-scope frames that end every realtime connection of an account:
+// deleted by its owner (MUL-10578), or suspended by an operator. They travel
+// the ordinary user fanout, so the relay carries them to every node.
+const (
+	EventAccountDeleted   = "account:deleted"
+	EventAccountSuspended = "account:suspended"
+)
 
-// AccountDeletedFrame builds the frame DisconnectUser and the relay deliver.
-func AccountDeletedFrame(userID string) []byte {
+// AccountEndedFrame builds the frame DisconnectUser and the relay deliver.
+// eventType is EventAccountDeleted or EventAccountSuspended.
+func AccountEndedFrame(eventType, userID string) []byte {
 	frame, _ := json.Marshal(map[string]any{
-		"type":    EventAccountDeleted,
+		"type":    eventType,
 		"payload": map[string]string{"user_id": userID},
 	})
 	return frame
 }
 
-// isAccountDeletedFrame reports whether a user-scope frame is the deletion
-// notice for userID. The byte check keeps ordinary frames off the JSON path.
-func isAccountDeletedFrame(userID string, raw []byte) bool {
-	if !bytes.Contains(raw, []byte(EventAccountDeleted)) {
+// isAccountEndedFrame reports whether a user-scope frame is the deletion or
+// suspension notice for userID. The byte check keeps ordinary frames off the
+// JSON path.
+func isAccountEndedFrame(userID string, raw []byte) bool {
+	if !bytes.Contains(raw, []byte(EventAccountDeleted)) && !bytes.Contains(raw, []byte(EventAccountSuspended)) {
 		return false
 	}
 	var frame struct {
@@ -32,7 +37,9 @@ func isAccountDeletedFrame(userID string, raw []byte) bool {
 			UserID string `json:"user_id"`
 		} `json:"payload"`
 	}
-	return json.Unmarshal(raw, &frame) == nil && frame.Type == EventAccountDeleted && frame.Payload.UserID == userID
+	return json.Unmarshal(raw, &frame) == nil &&
+		(frame.Type == EventAccountDeleted || frame.Type == EventAccountSuspended) &&
+		frame.Payload.UserID == userID
 }
 
 // DisconnectUser closes every connection of userID on this node, sending

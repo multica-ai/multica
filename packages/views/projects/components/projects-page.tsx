@@ -16,10 +16,8 @@ import {
   FolderMinus,
   Pin,
   Rows3,
-  Star,
   Trash2,
 } from "@multica/ui/icons";
-import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useQuery } from "@tanstack/react-query";
 import {
   boardGroupBy,
@@ -42,11 +40,6 @@ import {
   useCreatePin,
 } from "@multica/core/pins";
 import { useWorkspaceId } from "@multica/core/hooks";
-import {
-  isV1ProjectInSidebar,
-  useV1SidebarActions,
-  useV1SidebarPrefs,
-} from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -101,7 +94,7 @@ import {
 import { ProjectIcon } from "./project-icon";
 import { ProjectsIntro } from "./projects-intro";
 import { useT } from "../../i18n";
-import { DeleteProjectsDialog, ProjectRowActions } from "./project-row-actions";
+import { DeleteProjectsDialog, ProjectRowActions, V1ProjectSidebarToggle } from "./project-row-actions";
 import { useArchiveProjects, useRestoreProjects } from "./project-archive";
 import { getProjectFoldersExtension, useProjectFolders } from "../../extensions";
 import { useFormatRelativeDate } from "./labels";
@@ -320,42 +313,6 @@ function ProjectBatchToolbar({
       />
       {archiveDialog}
     </>
-  );
-}
-
-function V1ProjectSidebarStarCell({
-  wsId,
-  userId,
-  guest,
-  project,
-}: {
-  wsId: string;
-  userId: string | null | undefined;
-  guest: boolean;
-  project: Project;
-}) {
-  const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
-  const inSidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
-  return (
-    <IconButton
-      label={
-        inSidebar
-          ? tLayout(($) => $.v1.remove_from_sidebar)
-          : tLayout(($) => $.v1.add_to_sidebar)
-      }
-      aria-pressed={inSidebar}
-      size="icon-xs"
-      className={inSidebar ? "text-warning" : "text-muted-foreground"}
-      onClick={() =>
-        inSidebar
-          ? v1SidebarActions.removeProject(project.id)
-          : v1SidebarActions.addProject(project.id)
-      }
-    >
-      <Star className={cn(inSidebar && "fill-current")} />
-    </IconButton>
   );
 }
 
@@ -820,18 +777,13 @@ export function ProjectsPage() {
               core: true,
               interactive: true,
               cell: (project: Project) => (
-                <V1ProjectSidebarStarCell
-                  wsId={wsId}
-                  userId={currentUser?.id}
-                  guest={guest}
-                  project={project}
-                />
+                <V1ProjectSidebarToggle project={project} pinned={pinnedProjectIds.has(project.id)} variant="star" />
               ),
             },
           ]
         : []),
     ],
-    [t, formatRelativeDate, scope, restore, v1Enabled, guest, wsId, currentUser?.id],
+    [t, formatRelativeDate, scope, restore, v1Enabled, guest, pinnedProjectIds],
   );
 
   const sort: CollectionSort = {

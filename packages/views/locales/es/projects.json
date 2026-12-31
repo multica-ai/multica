@@ -19,6 +19,7 @@
     "project": "Revisión del proyecto",
     "description": "Revisa el proyecto y te envía un informe cuando hay algo que contar.",
     "settings": "Ajustes de la revisión",
+    "more_settings": "Más ajustes de la revisión",
     "back": "Atrás",
     "off": "Desactivada",
     "archived": "Proyecto archivado. Ya no hay revisiones.",
@@ -84,7 +85,7 @@
     "view_board": "Tablero",
     "row_menu": "Acciones del proyecto",
     "rename": "Renombrar",
-    "pin": "Fijar en la barra lateral",
+    "pin": "Fijar",
     "unpin": "Dejar de fijar",
     "delete": "Eliminar",
     "no_matches": "Ningún proyecto coincide",
@@ -127,8 +128,10 @@
     "none": "Sin prioridad"
   },
   "lead": {
-    "agent": "Agente responsable",
+    "agent": "Lead Agent",
+    "label": "Responsable",
     "no_lead": "Sin responsable",
+    "no_project_lead": "Sin responsable",
     "assign_placeholder": "Asignar responsable...",
     "members_group": "Miembros",
     "agents_group": "Agentes",
@@ -152,6 +155,9 @@
     "toast_subscribed": "Suscrito al proyecto",
     "toast_subscription_failed": "No se pudo actualizar la suscripción",
     "sidebar_tooltip": "Mostrar u ocultar la barra lateral derecha",
+    "identity_hint": "Quienes tengan acceso al proyecto verán los cambios.",
+    "identity_offline": "Sin conexión. Vuelve a conectarte para guardar los cambios.",
+    "identity_failed": "No se pudo actualizar el proyecto",
     "rename_action": "Renombrar proyecto",
     "guest_readonly_note": "Los invitados pueden ver este proyecto, pero no cambiar sus propiedades.",
     "copy_link": "Copiar enlace",
@@ -190,6 +196,7 @@
     "section_activity": "Actividad reciente",
     "activity": {
       "empty": "Las incidencias de este proyecto aún no tienen actividad.",
+      "load_failed": "No se pudo cargar la actividad.",
       "load_more": "Cargar más",
       "view_all": "Ver todo",
       "hint": "Cambios de estado, responsable, prioridad y fechas en las incidencias de este proyecto."
@@ -426,10 +433,14 @@
     "agent_offline": "Desconectado",
     "chat_private_note": "Solo tú puedes ver esta conversación. Los issues y el resumen se comparten con el proyecto.",
     "more_properties": "Más propiedades",
-    "expand_project": "Expandir",
-    "expand_project_tooltip": "Expandir issues a vista completa",
-    "restore_split": "Restaurar vista dividida",
-    "restore_split_tooltip": "Volver a la vista dividida con el chat del Lead Agent",
+    "conversation": "Chat",
+    "layouts": {
+      "board": "Tablero",
+      "list": "Lista",
+      "table": "Tabla",
+      "swimlane": "Carriles",
+      "gantt": "Gantt"
+    },
     "running_agents_pill_one": "{{count}} tarea en ejecución",
     "running_agents_pill_other": "{{count}} tareas en ejecución",
     "running_agents_title": "En ejecución en este proyecto",
@@ -440,6 +451,34 @@
     "compact_context_done": "Contexto anterior organizado. Las próximas respuestas continuarán en una sesión nueva.",
     "compact_context_already": "El contexto ya está al día.",
     "compact_context_busy": "Espera a que termine la respuesta actual antes de organizar el contexto.",
-    "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo."
+    "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo.",
+    "close_panel": "Cerrar"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "Actualización",
+    "close": "Cerrar",
+    "sr_description": "Resumen de la actualización de Multica Projects con chat privado y tareas compartidas.",
+    "confirm": "Entendido",
+    "explore_cta": "Explorar proyectos",
+    "create_cta": "Crear un proyecto",
+    "later": "Más tarde",
+    "preview": {
+      "chat_title": "Chat",
+      "user_message": "Haz el sitio web bilingüe en chino e inglés.",
+      "agent_reply": "Dividido en 3 tareas. La portada ya está traducida y ahora añado el selector de idioma.",
+      "issues_title": "Tareas",
+      "issue_1": "Traducir textos de inicio",
+      "issue_2": "Añadir selector de idioma",
+      "issue_3": "Revisar diseño bilingüe"
+    },
+    "highlights": {
+      "start_title": "Empieza con una frase",
+      "start_body": "Elige un Lead Agent como responsable del proyecto y cuéntale tu objetivo.",
+      "delegate_title": "Deja que divida y siga el avance",
+      "delegate_body": "El responsable reparte las tareas entre agentes y vuelve a consultarte cuando toca decidir.",
+      "private_title": "Chat privado, progreso compartido",
+      "private_body": "Cada miembro elige su responsable y habla en privado, mientras el equipo comparte tareas y resumen."
+    }
   }
 }

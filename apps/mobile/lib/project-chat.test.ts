@@ -61,22 +61,37 @@ function makeProject(over: Partial<Project> = {}): Project {
 }
 
 describe("project-chat helpers", () => {
-  it("checks the workspace multica_v1 feature flag", () => {
+  it("opens the new Projects only when the server reports new_project or multica_v1", () => {
     expect(isProjectWorkbenchEnabled(undefined)).toBe(false);
     expect(isProjectWorkbenchEnabled({})).toBe(false);
     expect(
       isProjectWorkbenchEnabled({
-        feature_flags: { multica_v1: false },
+        feature_flags: { new_project: false, multica_v1: false },
       }),
     ).toBe(false);
+    expect(
+      isProjectWorkbenchEnabled({
+        feature_flags: { new_project: true, multica_v1: false },
+      }),
+    ).toBe(true);
+    expect(
+      isProjectWorkbenchEnabled({
+        feature_flags: { new_project: false, multica_v1: true },
+      }),
+    ).toBe(true);
     expect(
       isProjectWorkbenchEnabled({
         feature_flags: { multica_v1: true },
       }),
     ).toBe(true);
+    expect(
+      isProjectWorkbenchEnabled({
+        feature_flags: { new_project: true, multica_v1: true },
+      }),
+    ).toBe(true);
   });
 
-  it("allows Project Chat only for non-guest owners when multica_v1 is enabled", () => {
+  it("allows Project Chat only for non-guest owners when the server supports it", () => {
     const project = makeProject();
 
     expect(

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ApiClient } from "../api/client";
 import type { StorageAdapter, User } from "../types";
 import { twoFactorChallengeFromError } from "../two-factor/errors";
+import * as analytics from "../analytics";
 import { createAuthStore } from "./store";
 
 const fakeUser: User = {
@@ -61,6 +62,7 @@ describe("authStore", () => {
     expect(store.getState().user).toBeNull();
     expect(store.getState().status).toBe("unauthenticated");
     expect(store.getState().expired).toBe(false);
+    expect(store.getState().loggedOut).toBe(true);
   });
 
   it("ends the session when the server rejects the credential", () => {
@@ -79,6 +81,7 @@ describe("authStore", () => {
     expect(store.getState().isLoading).toBe(false);
     expect(store.getState().status).toBe("unauthenticated");
     expect(store.getState().expired).toBe(true);
+    expect(store.getState().loggedOut).toBe(false);
   });
 
   // Desktop's deep link writes the token, then verifies it. A rejected token
@@ -406,6 +409,32 @@ describe("authStore", () => {
       expect(store.getState().status).toBe("unauthenticated");
       expect(storage.snapshot().multica_token).toBeUndefined();
       expect(onLogin).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("analytics reset on sessionExpired", () => {
+    it("passes onlyIfIdentified: true for an anonymous cold-boot 401", () => {
+      const resetSpy = vi.spyOn(analytics, "resetAnalytics").mockImplementation(() => {});
+      const storage = makeStorage();
+      const api = makeApi();
+      const store = createAuthStore({ api, storage, cookieAuth: true });
+
+      store.getState().sessionExpired();
+
+      expect(resetSpy).toHaveBeenCalledWith({ onlyIfIdentified: true });
+      resetSpy.mockRestore();
+    });
+
+    it("forces reset (onlyIfIdentified: false) when a live session or stored token expires", () => {
+      const resetSpy = vi.spyOn(analytics, "resetAnalytics").mockImplementation(() => {});
+      const storage = makeStorage({ multica_token: "stale-token" });
+      const api = makeApi();
+      const store = createAuthStore({ api, storage, cookieAuth: false });
+
+      store.getState().sessionExpired();
+
+      expect(resetSpy).toHaveBeenCalledWith({ onlyIfIdentified: false });
+      resetSpy.mockRestore();
     });
   });
 });

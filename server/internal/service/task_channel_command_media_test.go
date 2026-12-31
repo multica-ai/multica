@@ -242,7 +242,7 @@ func TestPromoteChannelChatTasksIgnoresHandledCommandMedia(t *testing.T) {
 		Scan(&status, &fireAt); err != nil {
 		t.Fatalf("load promoted task: %v", err)
 	}
-	if status != "queued" || fireAt.Valid {
+	if status != "queued" || !fireAt.Valid || time.Until(fireAt.Time) > 30*time.Second {
 		t.Fatalf("task = status %q fire_at %v, want queued once its own media bound", status, fireAt)
 	}
 }

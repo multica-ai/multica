@@ -67,6 +67,59 @@
       "page": "Atualização {{current}} de {{total}}"
     }
   },
+  "layout_tour": {
+    "skip": "Pular",
+    "next": "Próximo",
+    "go_to_project": "Mostrar em um projeto",
+    "done": "Entendi",
+    "progress": "Etapa {{current}} de {{total}}",
+    "top": {
+      "title": "Comece por aqui todo dia",
+      "new_issue": "Crie de qualquer página",
+      "new_issue_collapsed": "Expanda a barra, lá no topo",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "chat": "Suas conversas anteriores"
+    },
+    "dock": {
+      "title": "O restante fica embaixo",
+      "agents": "Crie agentes aqui",
+      "runtimes": "Veja o que está online",
+      "usage": "Uso e custo",
+      "quota": "Veja quanto resta",
+      "settings": "Membros, preferências e skills"
+    },
+    "lead": {
+      "title": "Escolha um Lead Agent",
+      "title_chosen": "Conte o objetivo a {{agent}}",
+      "title_on_board": "Fale com seu Lead Agent",
+      "body": "Conte seu objetivo. Ele divide as tarefas e acompanha o progresso.",
+      "body_chosen": "Ele divide as tarefas e acompanha o progresso. Clique no nome para trocar.",
+      "body_on_board": "Abra “{{chat}}” e conte seu objetivo. Ele divide as tarefas e acompanha o progresso."
+    },
+    "create": {
+      "title": "Comece com um projeto",
+      "body": "Crie um projeto, escolha um Lead Agent e conte seu objetivo."
+    },
+    "board": {
+      "title": "{{view}} está aqui",
+      "body": "Alterne com “{{chat}}” quando quiser. Este dispositivo lembra sua escolha."
+    },
+    "classic_note": "Prefere o layout clássico? Volte pelo seu avatar. Apenas neste dispositivo; os projetos mantêm o novo layout e o clássico será removido depois.",
+    "card": {
+      "title": "Um novo visual",
+      "close": "Fechar",
+      "open_sidebar": "Selecione {{icon}} no canto superior esquerdo para abrir a barra lateral",
+      "new_issue": "Topo da barra lateral",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "agents": "Base da barra, crie agentes",
+      "board": "Alterne no topo do projeto"
+    },
+    "replay": {
+      "title": "Tour pelo novo layout",
+      "body": "Onde ficam agora o chat, os agentes, a caixa de entrada e o quadro.",
+      "action": "Ver novamente"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}} concluiu {{count}} tarefa",
     "title_other": "{{agent}} concluiu {{count}} tarefas",
@@ -339,6 +392,7 @@
     "quota_attention": "Cota de ambiente baixa",
     "add_to_sidebar": "Adicionar à barra lateral",
     "remove_from_sidebar": "Remover da barra lateral",
+    "sidebar_not_loaded": "A barra lateral não tinha sido carregada, então sua alteração não foi salva. Tente novamente.",
     "open_project": "Abrir projeto",
     "create_first_agent": "Criar primeiro agente",
     "create_first_project": "Criar primeiro projeto",
@@ -361,6 +415,7 @@
     "hide_section": "Ocultar seção {{section}}",
     "hide_entry": "Ocultar {{name}} da barra lateral",
     "toggle_item_visibility": "Alternar {{name}}",
-    "drag_section_handle": "Reordenar {{section}}"
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "Não foi possível salvar a alteração do layout"
   }
 }

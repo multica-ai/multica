@@ -73,7 +73,8 @@
     "no_description": "暂无描述",
     "fallback_runtime_cloud": "云端",
     "actions_aria": "行操作",
-    "task_count_other": "{{count}} 次运行"
+    "task_count_other": "{{count}} 次运行",
+    "queued_count_other": "{{count}} 排队"
   },
   "activity_tooltip": {
     "last_7_days": "近 7 天",
@@ -159,6 +160,8 @@
     "prop_thinking": "思考",
     "prop_speed": "速度",
     "prop_concurrency": "并发",
+    "minimal_brief_label": "精简运行说明",
+    "minimal_brief_desc": "处理任务时，运行说明只保留一句使用 Multica CLI 的说明、智能体指令和仓库列表，不再包含 Multica 的工作流程指引。",
     "prop_owner": "所有者",
     "prop_created": "创建时间",
     "avatar_label": "头像",
@@ -547,7 +550,7 @@
       "runtime_disabled_badge": "已在运行时中关闭",
       "runtime_overridden_badge": "已由 Multica 覆盖",
       "runtime_conflict_badge": "名称冲突",
-      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果 Multica 中有同名服务器，运行会失败。",
+      "runtime_always_loaded_hint": "Antigravity 每次运行都会加载这些服务器，无法在此关闭。如果你在 Multica 中添加了同名服务器，运行会使用这里列出的服务器。",
       "workspace_title": "工作区 MCP 服务器",
       "workspace_action_failed": "无法更新该智能体的 MCP 服务器",
       "workspace_removed_toast": "已从该智能体移除 MCP 服务器",
@@ -906,6 +909,7 @@
     "kind_tool": "工具",
     "kind_thinking": "思考",
     "kind_error": "错误",
+    "kind_notice": "提示",
     "kind_steer": "追加的消息",
     "group_calls_other": "{{count}} 次调用",
     "step_running": "进行中",
@@ -991,6 +995,8 @@
       "runtime_recovery": "守护进程已重启",
       "runtime_access_revoked": "运行时访问已撤销",
       "project_access_revoked": "已失去项目访问权限",
+      "verification_expired": "未及时完成两步验证",
+      "verification_unattributed": "找不到可以验证的人",
       "timeout": "运行超时",
       "cleanup_unconfirmed": "未能确认智能体进程已退出",
       "cleanup_blocked": "上次运行可能未结束，需手动重跑",
@@ -1028,6 +1034,23 @@
       "manual": "用户取消",
       "user_cancelled": "用户取消"
     }
+  },
+  "held_runs": {
+    "verify_and_start": "验证并开始",
+    "start_other": "开始 {{count}} 次运行",
+    "expiry": "24 小时内没有开始的运行会被取消。",
+    "chat": "聊天",
+    "doc": "文档",
+    "autopilot": "自动化",
+    "untitled": "运行",
+    "start_failed": "无法开始运行",
+    "empty": "没有等待中的运行了。",
+    "load_failed": "无法加载运行。",
+    "retry": "重试",
+    "close": "关闭",
+    "waiting": "等待两步验证",
+    "waiting_for": "等待 {{name}} 验证",
+    "verify": "验证"
   },
   "last_active": {
     "today": "今天",

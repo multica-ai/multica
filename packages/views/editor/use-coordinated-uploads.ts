@@ -273,6 +273,12 @@ export function useCoordinatedUploads(
      */
     resolveUploadTarget?: () => UploadDraftBinding;
     /**
+     * Resolve the upload context at pick time (mirrors `resolveUploadTarget`
+     * for composables whose loaded editor draft can diverge from the selected
+     * session while an in-flight upload pins it). Defaults to `ctx`.
+     */
+    resolveUploadContext?: () => UploadContext;
+    /**
      * Registry key to register this mount's editor under, when it differs
      * from `binding.registryKey`. Same divergence as above: a write-back must
      * insert into the editor only if its DOCUMENT belongs to the settling
@@ -289,6 +295,8 @@ export function useCoordinatedUploads(
   // Latest-value ref: handleUpload snapshots the target at invocation time.
   const resolveUploadTargetRef = useRef(opts?.resolveUploadTarget);
   resolveUploadTargetRef.current = opts?.resolveUploadTarget;
+  const resolveUploadContextRef = useRef(opts?.resolveUploadContext);
+  resolveUploadContextRef.current = opts?.resolveUploadContext;
   const isUploadPlaceholderDeletedRef = useRef(opts?.isUploadPlaceholderDeleted);
   isUploadPlaceholderDeletedRef.current = opts?.isUploadPlaceholderDeleted;
 
@@ -438,12 +446,17 @@ export function useCoordinatedUploads(
         setLocalUploads((prev) => [...prev, placeholder]);
       }
 
+      const uploadCtx = resolveUploadContextRef.current?.() ?? {
+        issueId,
+        commentId,
+        chatSessionId,
+      };
       return new Promise<UploadResult | null>((resolve) => {
         startUpload({
           clientUploadId,
           file,
           api,
-          ctx: { issueId, commentId, chatSessionId },
+          ctx: uploadCtx,
           onSettled: (outcome) => {
             if (outcome.status === "uploaded") {
               if (target) {

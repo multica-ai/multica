@@ -76,7 +76,7 @@ export function revealTimelineList(
 
 /** Reveal a nested anchor before aligning it against measured reply content. */
 export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, selector, align = "center", offset, settleRoot = false, onMounted, onComplete, onUserCancel,
+  container, virtualizer, index, commentId, selector, align = "center", offset, settleMs = 0, settleRoot = false, onMounted, onComplete, onUserCancel,
 }: {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
@@ -90,6 +90,8 @@ export function scrollToTimelineComment({
   offset?: number;
   /** Wait for a measured quiet interval and visible image layout on root deep links. */
   settleRoot?: boolean;
+  /** Minimum time the target must hold its position before the landing ends. */
+  settleMs?: number;
   onMounted?: () => void;
   onComplete?: () => void;
   /** Called if the user scrolls or interacts before the landing settles. */
@@ -99,6 +101,7 @@ export function scrollToTimelineComment({
   let mountFrames = 0;
   let frames = 0;
   let settledFrames = 0;
+  let stableSince = 0;
   let last = -1;
   let quietSince: number | null = null;
   const rootDeadline = performance.now() + 2500;
@@ -205,11 +208,14 @@ export function scrollToTimelineComment({
         if (aligned && Math.abs(target - last) <= 1 && !hasPendingImage) quietSince ??= now;
         else quietSince = null;
         if (now >= rootDeadline || (quietSince !== null && now - quietSince >= 160)) { finish(); return; }
-      } else if (Math.abs(target - last) <= 1) {
-        if (++settledFrames >= 3 || ++frames >= 30) { finish(); return; }
       } else {
-        settledFrames = 0;
-        if (++frames >= 30) { finish(); return; }
+        if (Math.abs(target - last) <= 1) {
+          settledFrames++;
+        } else {
+          settledFrames = 0;
+          stableSince = performance.now();
+        }
+        if (++frames >= 30 || (settledFrames >= 3 && performance.now() - stableSince >= settleMs)) { finish(); return; }
       }
       last = target;
       rafId = requestAnimationFrame(align);

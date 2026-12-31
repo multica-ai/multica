@@ -26,6 +26,7 @@ func wakeFixture(t *testing.T) (principalFixture, *IssueWakeupService, pgtype.UU
 	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
 	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
+	onOneConnection(t, f.svc.TaskSvc, f.Pool)
 	return f, &IssueWakeupService{Tasks: f.svc.TaskSvc}, parseTestUUID(t, issue), agent
 }
 func parseTestUUID(t *testing.T, s string) pgtype.UUID {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,6 +104,9 @@ type TaskService struct {
 	// CompleteTask saves that output as the agent's comment. Posted comments run
 	// the trigger pipeline from their own request. Nil disables the dispatch.
 	CommentTriggers CommentTriggerDispatcher
+	// PublishCommentReceipts rebroadcasts a comment with its current steering
+	// receipts. Nil skips the broadcast.
+	PublishCommentReceipts func(ctx context.Context, workspaceID, commentID pgtype.UUID)
 	// quickActionsInFlight (chat session id -> struct{}{}) and
 	// quickActionsRunning admit suggestion passes: one per session, and a
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
@@ -477,9 +481,27 @@ func (s *TaskService) buildRuntimeMCPOverlayWithQueries(ctx context.Context, qtx
 	}
 	var result runtimeapps.MCPOverlayResult
 	var err error
-	if builder, ok := s.Composio.(transactionalOverlayBuilder); ok && qtx != nil {
-		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx, originatorUserID, agent)
+	if qtx == nil {
+		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
+	} else if builder, ok := s.Composio.(transactionalOverlayBuilder); ok {
+		// Without a savepoint, a failed read would abort the caller's
+		// transaction and the overlay would no longer be optional.
+		savepoint, beginErr := qtx.BeginSavepoint(ctx)
+		if beginErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("begin runtime mcp overlay savepoint: %w", beginErr)
+		}
+		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx.WithTx(savepoint), originatorUserID, agent)
+		// The builder passes over some failed reads. Every read after one fails
+		// too, so what it returned is not the agent's real set of apps.
+		if err == nil && savepoint.Conn().PgConn().TxStatus() == 'E' {
+			err = errors.New("a read failed")
+		}
+		// It only reads, so there is nothing to keep.
+		if rollbackErr := savepoint.Rollback(ctx); rollbackErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("end runtime mcp overlay savepoint: %w", rollbackErr)
+		}
 	} else {
+		//txconn:ignore the server wires connectedapps, which is transactional
 		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
 	}
 	if err != nil {
@@ -570,14 +592,14 @@ func (s *TaskService) attributionFromTriggerComment(ctx context.Context, workspa
 	if err != nil {
 		return attribution.Result{Source: attribution.SourceUnattributed}
 	}
-	return s.attributionFromComment(ctx, comment, agentAuthoredSource)
+	return attributionFromComment(ctx, s.Queries, comment, agentAuthoredSource)
 }
 
 // attributionFromComment classifies a run from an already-loaded trigger comment,
 // so a caller that already has the row (e.g. to inspect author_type) does not
 // re-read it. Kept byte-identical to the inline logic attributionFromTriggerComment
 // used before, so authorization behavior is unchanged.
-func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Comment, agentAuthoredSource attribution.Source) attribution.Result {
+func attributionFromComment(ctx context.Context, q *db.Queries, comment db.Comment, agentAuthoredSource attribution.Source) attribution.Result {
 	facts := attribution.CommentFacts{
 		CommentID:  comment.ID,
 		AuthorType: comment.AuthorType,
@@ -590,7 +612,7 @@ func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Com
 	// invalid, which ClassifyComment maps to unattributed.
 	if comment.AuthorType == "agent" && comment.SourceTaskID.Valid {
 		facts.SourceTaskID = comment.SourceTaskID
-		if parent, err := s.Queries.GetAgentTask(ctx, comment.SourceTaskID); err == nil {
+		if parent, err := q.GetAgentTask(ctx, comment.SourceTaskID); err == nil {
 			facts.ParentOriginator = parent.OriginatorUserID
 			facts.ParentAccountable = parent.AccountableUserID
 		}
@@ -598,27 +620,26 @@ func (s *TaskService) attributionFromComment(ctx context.Context, comment db.Com
 	return attribution.ClassifyComment(facts, agentAuthoredSource)
 }
 
-// resolveOriginatorForIssueTask returns the top-of-chain human for issue-backed
-// dispatches. Comment-triggered runs keep the existing comment-chain semantics;
-// direct issue assignment/creation falls back to the issue's member creator.
-// Agent-created issues that carry an explicit task-origin link — quick_create
-// (daemon quick-create flow) or agent_create (an agent's ordinary `issue
-// create`, MUL-4305) — inherit that origin task's originator, since origin_id
-// points at the agent_task_queue row that created the issue. Other
-// agent/system origins, including autopilot, deliberately remain unattributed.
-func (s *TaskService) resolveOriginatorForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID) pgtype.UUID {
-	return s.attributionForIssueTask(ctx, issue, triggerCommentID, attribution.SourceCommentSource, pgtype.UUID{}).UserID
-}
-
 // attributionForIssueTask resolves the full attribution for an issue-backed
 // enqueue. Comment-triggered runs keep the comment-chain semantics; direct
-// assignment/creation falls back to the issue's member creator; agent-created
-// quick-create issues inherit the origin task's human as a delegation. The
-// accountable-human value is byte-identical to resolveOriginatorForIssueTask,
-// which now delegates here — so there is a single source of truth and
-// authorization is unaffected. agentAuthoredSource labels the agent-authored
-// trigger comment case (see attributionFromTriggerComment).
+// assignment/creation falls back to the issue's member creator. Agent-created
+// issues that carry an explicit task-origin link — quick_create (daemon
+// quick-create flow) or agent_create (an agent's ordinary `issue create`,
+// MUL-4305) — inherit that origin task's human as a delegation, since origin_id
+// points at the agent_task_queue row that created the issue. agentAuthoredSource
+// labels the agent-authored trigger comment case (see
+// attributionFromTriggerComment).
 func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actorUserID pgtype.UUID) attribution.Result {
+	var q *db.Queries
+	if s != nil {
+		q = s.Queries
+	}
+	return attributionForIssueTaskWithQueries(ctx, q, issue, triggerCommentID, agentAuthoredSource, actorUserID)
+}
+
+// attributionForIssueTaskWithQueries is attributionForIssueTask on q, for a
+// caller that holds a transaction.
+func attributionForIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actorUserID pgtype.UUID) attribution.Result {
 	// A direct member action is the accountable human AND originator, ahead of any
 	// trigger comment, origin, or rule (MUL-4302 §4/§5). This covers assign/promote,
 	// a manual autopilot trigger, and a manual rerun — the last of which may INHERIT
@@ -629,12 +650,12 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 		return attribution.ClassifyDirect(attribution.DirectFacts{IssueID: issue.ID, ActorUserID: actorUserID})
 	}
 	if triggerCommentID.Valid {
-		if s == nil || s.Queries == nil {
+		if q == nil {
 			return attribution.Result{Source: attribution.SourceUnattributed}
 		}
 		// workspace-scoped so a foreign comment UUID cannot resolve a human from
 		// another tenant (MUL-4252).
-		comment, err := s.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 			ID:          triggerCommentID,
 			WorkspaceID: issue.WorkspaceID,
 		})
@@ -654,7 +675,7 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 		// only if that provenance itself has no human (MUL-4302; raised by Bohan on
 		// the stage-cascade fallback).
 		if comment.AuthorType != "system" {
-			return s.attributionFromComment(ctx, comment, agentAuthoredSource)
+			return attributionFromComment(ctx, q, comment, agentAuthoredSource)
 		}
 	}
 	// Autopilot-origin issues (origin_id is the autopilot id) from a schedule /
@@ -669,17 +690,17 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 	// identically. (A manual trigger carries an actor and is already handled above.)
 	// The issue only stores the autopilot id, so bridge issue → latest run →
 	// trigger_id, including terminal runs so later handoffs retain the principal.
-	if s != nil && s.Queries != nil && issue.OriginType.Valid &&
+	if q != nil && issue.OriginType.Valid &&
 		issue.OriginType.String == "autopilot" && issue.OriginID.Valid {
 		var triggerID pgtype.UUID
-		if run, err := s.Queries.GetLatestAutopilotRunForIssueAttribution(ctx, db.GetLatestAutopilotRunForIssueAttributionParams{
+		if run, err := q.GetLatestAutopilotRunForIssueAttribution(ctx, db.GetLatestAutopilotRunForIssueAttributionParams{
 			IssueID:     issue.ID,
 			AutopilotID: issue.OriginID,
 			WorkspaceID: issue.WorkspaceID,
 		}); err == nil {
 			triggerID = run.TriggerID
 		}
-		return triggerOwnerAttribution(ctx, s.Queries, triggerID, issue.WorkspaceID, issue.OriginID, attribution.EvidenceIssueAssignment, issue.ID)
+		return triggerOwnerAttribution(ctx, q, triggerID, issue.WorkspaceID, issue.OriginID, attribution.EvidenceIssueAssignment, issue.ID)
 	}
 	facts := attribution.DirectFacts{
 		IssueID:     issue.ID,
@@ -688,21 +709,68 @@ func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issu
 	}
 	// Member-created issues resolve without a DB read. Only origin-linked
 	// agent-created issues (quick_create, agent_create) need to load the origin
-	// task to inherit its human, and only when the DB is wired (nil Queries keeps
+	// task to inherit its human, and only when the DB is wired (nil q keeps
 	// unit-test setups safe and yields unattributed). Both origin types stamp
 	// origin_id with the agent_task_queue row that created the issue, so the
 	// top-of-chain human is that task's originator_user_id (MUL-4305).
 	if !(issue.CreatorType == "member" && issue.CreatorID.Valid) &&
-		s != nil && s.Queries != nil && issue.OriginType.Valid && issue.OriginID.Valid &&
+		q != nil && issue.OriginType.Valid && issue.OriginID.Valid &&
 		(issue.OriginType.String == "quick_create" || issue.OriginType.String == "agent_create") {
 		facts.OriginType = issue.OriginType.String
 		facts.OriginTaskID = issue.OriginID
-		if task, err := s.Queries.GetAgentTask(ctx, issue.OriginID); err == nil {
+		if task, err := q.GetAgentTask(ctx, issue.OriginID); err == nil {
 			facts.OriginOriginator = task.OriginatorUserID
 			facts.OriginAccountable = task.AccountableUserID
 		}
 	}
 	return attribution.ClassifyDirect(facts)
+}
+
+// RunActor is who performed the issue write that enqueues a run. The zero value
+// means nobody did, and the run is attributed from the issue alone.
+type RunActor struct {
+	// UserID is the member who acted.
+	UserID pgtype.UUID
+	// Run is the run an agent acted from.
+	Run *ActingRun
+}
+
+// Originator is the human the actor acts for, invalid when there is none.
+func (a RunActor) Originator() pgtype.UUID {
+	if a.Run != nil {
+		return a.Run.OriginatorUserID
+	}
+	return a.UserID
+}
+
+// ActingRun is the live run behind an agent's write. OriginatorUserID is the
+// human it acts for, invalid when it has none to lend.
+type ActingRun struct {
+	TaskID            pgtype.UUID
+	OriginatorUserID  pgtype.UUID
+	AccountableUserID pgtype.UUID
+}
+
+// attributionForIssueActor is attributionForIssueTask for a write whose actor is
+// known. An agent acts for its own run's human, so the issue's provenance decides
+// only while it names that same human; otherwise the run it starts would carry
+// the authority of someone who did not authorize it (#13671). Two chains without
+// a human are not a match: who answers for them can differ.
+func (s *TaskService) attributionForIssueActor(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actor RunActor) attribution.Result {
+	attr := s.attributionForIssueTask(ctx, issue, triggerCommentID, agentAuthoredSource, actor.UserID)
+	if actor.Run == nil {
+		return attr
+	}
+	if !attr.UserID.Valid || attr.UserID != actor.Run.OriginatorUserID {
+		attr = attribution.ClassifyActingRun(attribution.ActingRunFacts{
+			IssueID:     issue.ID,
+			TaskID:      actor.Run.TaskID,
+			Originator:  actor.Run.OriginatorUserID,
+			Accountable: actor.Run.AccountableUserID,
+		})
+	}
+	attr.ActingTaskID = actor.Run.TaskID
+	return attr
 }
 
 // ruleOwnerAttribution resolves the rule_owner attribution for an autopilot run
@@ -1048,15 +1116,11 @@ func (s *TaskService) RecordHumanDelegation(ctx context.Context, attr attributio
 	}
 }
 
-// OriginatorForIssueTask exposes resolveOriginatorForIssueTask to callers
-// outside the service package (the squad-leader access gate in the handler
-// layer) so the gate judges the top-of-chain human with the exact same
-// resolution the enqueue path persists on the task row. Without a shared entry
-// point the gate saw an empty originator for agent-triggered assigns and denied
-// private leaders that the write path would have attributed correctly
-// (MUL-4305).
-func (s *TaskService) OriginatorForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID) pgtype.UUID {
-	return s.resolveOriginatorForIssueTask(ctx, issue, triggerCommentID)
+// OriginatorForIssueActor returns the human the enqueue path will persist on a
+// run started by actor's write to the issue, so the squad-leader access gate in
+// the handler layer judges exactly that human (MUL-4305).
+func (s *TaskService) OriginatorForIssueActor(ctx context.Context, issue db.Issue, actor RunActor) pgtype.UUID {
+	return s.attributionForIssueActor(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, actor).UserID
 }
 
 func (s *TaskService) captureTaskDispatched(ctx context.Context, task db.AgentTaskQueue) {
@@ -1367,7 +1431,7 @@ func (s *TaskService) EnqueueTaskForIssue(ctx context.Context, issue db.Issue, t
 	if len(triggerCommentID) > 0 {
 		commentID = triggerCommentID[0]
 	}
-	return s.enqueueIssueTask(ctx, issue, commentID, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.enqueueIssueTask(ctx, issue, commentID, false, "", RunActor{}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
 }
 
 // EnqueueDeferredChannelIssueTask persists the assigned task for a media-backed
@@ -1375,7 +1439,7 @@ func (s *TaskService) EnqueueTaskForIssue(ctx context.Context, issue db.Issue, t
 // crash-safe fallback; the channel router promotes the task as soon as the
 // detached attachment transaction settles.
 func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
-	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -1393,7 +1457,7 @@ func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue
 // commit without holding database locks across a network call.
 func (s *TaskService) createDeferredChannelIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
 	txService := &TaskService{Queries: q}
-	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
 }
 
 // hydrateDeferredChannelIssueTaskOverlay fills the optional Composio overlay
@@ -1436,15 +1500,15 @@ func (s *TaskService) hydrateDeferredChannelIssueTaskOverlay(ctx context.Context
 // assign/promote and becomes the accountable human for the run (MUL-4302 §4);
 // invalid when the caller has no member actor.
 func (s *TaskService) EnqueueTaskForIssueByActor(ctx context.Context, issue db.Issue, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", RunActor{UserID: actorUserID}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
 }
 
 // EnqueueTaskForIssueWithHandoff is the backward-compatible assign/promote
 // variant used when an installed client still sends handoff_note. The note is
 // persisted on the task so both old and current daemons can render it in the
 // run's opening prompt. Empty text behaves like EnqueueTaskForIssueByActor.
-func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
+func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue db.Issue, handoffNote string, actor RunActor) (db.AgentTaskQueue, error) {
+	return s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, handoffNote, actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived)
 }
 
 // EnqueueTaskForWorkflowHandoff starts the agent assignee's run for a workflow
@@ -1452,8 +1516,8 @@ func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue 
 // has claimed yet takes the step and covers it (ErrDuplicatePendingTask);
 // otherwise the step gets its own run, which waits behind a claimed one
 // instead of being absorbed by it.
-func (s *TaskService) EnqueueTaskForWorkflowHandoff(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true, nil)
+func (s *TaskService) EnqueueTaskForWorkflowHandoff(ctx context.Context, issue db.Issue, handoffNote string, actor RunActor) (db.AgentTaskQueue, error) {
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true, nil)
 }
 
 // enqueueIssueTask is the shared implementation behind EnqueueTaskForIssue
@@ -1501,11 +1565,11 @@ func (s *TaskService) ResolveIssueReviewSHAParam(ctx context.Context, issueID pg
 	return headShaText(s.ResolveIssueReviewSHA(ctx, issueID))
 }
 
-func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false, false, nil)
+func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actor, rerunOfTaskID, fireAt, origin, false, false, nil)
 }
 
-func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
@@ -1535,7 +1599,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	// are unchanged; the extra fields are audit provenance.
 	var attr attribution.Result
 	if acceptedComment == nil {
-		attr = s.attributionForIssueTask(ctx, issue, triggerCommentID, attribution.SourceCommentSource, actorUserID)
+		attr = s.attributionForIssueActor(ctx, issue, triggerCommentID, attribution.SourceCommentSource, actor)
 	} else {
 		attr, err = s.attributionForAcceptedComment(ctx, *acceptedComment, attribution.SourceCommentSource)
 		if err != nil {
@@ -1618,6 +1682,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			"agent_id", util.UUIDToString(issue.AssigneeID),
 		)
 		s.RecordHumanDelegation(ctx, attr)
+		s.releaseOwnRun(ctx, attr, task)
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
 	}
@@ -1686,6 +1751,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		"force_fresh_session", forceFreshSession,
 	)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if fireAt.Valid {
 		return task, nil
 	}
@@ -1704,14 +1770,14 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 // Unlike EnqueueTaskForIssue, this takes an explicit agent ID rather than
 // deriving it from the issue assignee.
 func (s *TaskService) EnqueueTaskForMention(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, origin)
+	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, origin)
 }
 
 // EnqueueTaskForThreadParent creates a queued task for the agent who authored
 // the direct parent comment a member replied to.
 func (s *TaskService) EnqueueTaskForThreadParent(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID) (db.AgentTaskQueue, error) {
 	// Always named: the only caller is a member replying to what this agent said.
-	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, OriginNamed)
+	return s.enqueueMentionTask(ctx, issue, agentID, triggerCommentID, false, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, OriginNamed)
 }
 
 // EnqueueTaskForSquadLeader is the leader-role variant of EnqueueTaskForMention.
@@ -1726,7 +1792,7 @@ func (s *TaskService) EnqueueTaskForThreadParent(ctx context.Context, issue db.I
 // leader task was triggered (comment @squad, issue assign, autopilot,
 // sub-issue done callback). See migration 127.
 func (s *TaskService) EnqueueTaskForSquadLeader(ctx context.Context, issue db.Issue, leaderID pgtype.UUID, squadID pgtype.UUID, triggerCommentID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTask(ctx, issue, leaderID, triggerCommentID, true, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin)
+	return s.enqueueMentionTask(ctx, issue, leaderID, triggerCommentID, true, squadID, false, "", RunActor{}, pgtype.UUID{}, origin)
 }
 
 // EnqueueTaskForSquadLeaderByActor is the assign/promote variant of
@@ -1734,20 +1800,20 @@ func (s *TaskService) EnqueueTaskForSquadLeader(ctx context.Context, issue db.Is
 // assign/promote and becomes the accountable human (MUL-4302 §4); invalid when
 // the caller has no member actor.
 func (s *TaskService) EnqueueTaskForSquadLeaderByActor(ctx context.Context, issue db.Issue, leaderID pgtype.UUID, squadID pgtype.UUID, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, "", actorUserID, pgtype.UUID{}, OriginDerived)
+	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, "", RunActor{UserID: actorUserID}, pgtype.UUID{}, OriginDerived)
 }
 
 // EnqueueTaskForSquadLeaderWithHandoff is the squad equivalent of
 // EnqueueTaskForIssueWithHandoff.
-func (s *TaskService) EnqueueTaskForSquadLeaderWithHandoff(ctx context.Context, issue db.Issue, leaderID pgtype.UUID, squadID pgtype.UUID, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, handoffNote, actorUserID, pgtype.UUID{}, OriginDerived)
+func (s *TaskService) EnqueueTaskForSquadLeaderWithHandoff(ctx context.Context, issue db.Issue, leaderID pgtype.UUID, squadID pgtype.UUID, handoffNote string, actor RunActor) (db.AgentTaskQueue, error) {
+	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, handoffNote, actor, pgtype.UUID{}, OriginDerived)
 }
 
-func (s *TaskService) enqueueMentionTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, origin, false, false, nil)
+func (s *TaskService) enqueueMentionTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actor, rerunOfTaskID, origin, false, false, nil)
 }
 
-func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
 	if err := guardIssueNotInTriage(ctx, s.Queries, issue.ID, origin); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -1771,7 +1837,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	// pre-MUL-4302 value, so authorization is unchanged.
 	var attr attribution.Result
 	if acceptedComment == nil {
-		attr = s.attributionForIssueTask(ctx, issue, triggerCommentID, attribution.SourceDelegation, actorUserID)
+		attr = s.attributionForIssueActor(ctx, issue, triggerCommentID, attribution.SourceDelegation, actor)
 	} else {
 		attr, err = s.attributionForAcceptedComment(ctx, *acceptedComment, attribution.SourceDelegation)
 		if err != nil {
@@ -1866,6 +1932,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if workflowHandoff {
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
@@ -2103,6 +2170,7 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	// triggered" because the modal closes immediately and the task
 	// sits in 'queued' until the next sleepWithContextOrWakeup tick.
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, nil
 }
@@ -2176,6 +2244,7 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit source context manual retry: %w", err)
 	}
+	s.releaseOwnRun(ctx, attribution.Result{UserID: requesterID, HumanAction: true}, child)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, child)
 	s.NotifyTaskEnqueued(ctx, child)
 	return &child, nil
@@ -2599,7 +2668,9 @@ func (s *TaskService) FinalizeChatTaskEnqueue(ctx context.Context, task db.Agent
 	// originator (DirectHumanRun); an unresolved sender is unattributed or
 	// owner_fallback and is skipped here.
 	if task.OriginatorSource.String == string(attribution.SourceDirectHuman) && !task.RetryOfTaskID.Valid {
-		s.RecordHumanDelegation(ctx, attribution.Result{UserID: task.OriginatorUserID, HumanAction: true})
+		own := attribution.Result{UserID: task.OriginatorUserID, HumanAction: true}
+		s.RecordHumanDelegation(ctx, own)
+		s.releaseOwnRun(ctx, own, task)
 	}
 	if task.Status == "deferred" {
 		slog.Info("chat task deferred for channel media",
@@ -2934,6 +3005,8 @@ func (s *TaskService) sendDirectChatMessage(
 			// Never steer a message into an outgoing Lead Agent's in-flight run
 			// after a Lead hot-swap.
 			out.Steered = err == nil && task.AgentID == currentSession.AgentID
+			// Without a valid verification the message waits as its own run.
+			out.Steered = out.Steered && s.mayReachMachine(ctx, qtx, attr.UserID, task.RuntimeID)
 			if err == nil && !out.Steered {
 				task = db.AgentTaskQueue{}
 			}
@@ -3099,6 +3172,7 @@ func (s *TaskService) sendDirectChatMessage(
 		"chat_session_id", util.UUIDToString(session.ID),
 		"agent_id", util.UUIDToString(session.AgentID))
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, out.Task)
 	// Notify only after commit. See EnqueueTaskForIssue for ordering rationale.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, out.Task)
 	s.NotifyTaskEnqueued(ctx, out.Task)
@@ -3190,11 +3264,12 @@ func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.Cha
 	return &out, nil
 }
 
-// CancelUnclaimedAssignmentTasks cancels one agent's runs on an issue that no
-// daemon has claimed yet and that answer no comment or wakeup, because the
-// issue left the state they were queued for (MUL-10519). Claimed and running
-// work is left alone. Returns the cancelled rows.
-func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueID, agentID pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+// CancelUnclaimedAssignmentTasks cancels the runs prev's assignee, an agent or
+// a squad, holds on the issue that no daemon has claimed yet and that answer no
+// comment or wakeup, because the issue left the state they were queued for
+// (MUL-10519). Claimed and running work is left alone. Returns the cancelled
+// rows.
+func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev db.Issue, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
 	var cancelled []db.AgentTaskQueue
 	// Same shape as CancelTasksForIssue: the settlement commits with the cancel.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -3203,8 +3278,9 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
 			CancelledByID:   actor.ID,
 			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         issueID,
-			AgentID:         agentID,
+			IssueID:         prev.ID,
+			AssigneeType:    prev.AssigneeType.String,
+			AssigneeID:      prev.AssigneeID,
 		})
 		if err != nil {
 			return err
@@ -3220,7 +3296,9 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 		s.captureTaskCancelled(ctx, t)
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
 	}
-	s.ReconcileAgentStatus(ctx, agentID)
+	for _, agentID := range distinctAgentIDs(cancelled) {
+		s.ReconcileAgentStatus(ctx, agentID)
+	}
 	s.notifyTasksFinished(cancelled)
 	return cancelled, nil
 }
@@ -4462,6 +4540,31 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	return claimed, nil
 }
 
+// listClaimCandidates runs ListClaimCandidateAgents under a generic plan.
+// Planning it costs more than running it, and a daemon's runtime list is
+// usually shorter than the planner's guess for an array parameter, so the
+// default plan_cache_mode keeps choosing a custom plan and every poll would plan
+// the statement again (MUL-12282). Each pooled connection now plans it once;
+// either plan reads the queue one agent and runtime at a time.
+func (s *TaskService) listClaimCandidates(ctx context.Context, runtimeIDs []pgtype.UUID) ([]db.ListClaimCandidateAgentsRow, error) {
+	if s.TxStarter == nil {
+		return s.Queries.ListClaimCandidateAgents(ctx, runtimeIDs)
+	}
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, forceGenericPlan); err != nil {
+		return nil, err
+	}
+	candidates, err := s.Queries.WithTx(tx).ListClaimCandidateAgents(ctx, runtimeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return candidates, tx.Commit(ctx)
+}
+
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
 // still respecting each agent's max_concurrent_tasks limit.
 //
@@ -4488,7 +4591,7 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			"outcome", outcome,
 			"total_ms", totalMs,
 			"list_pending_ms", listMs,
-			"list_pending_count", listCount,
+			"candidate_agents", listCount,
 			"agents_tried", tried,
 			"claim_loop_ms", loopMs,
 			"claimed", claimedFlag,
@@ -4560,16 +4663,16 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	preSelectVersion := emptyProbe.Version
 
 	t0 := time.Now()
-	tasks, err := s.Queries.ListQueuedClaimCandidatesByRuntime(ctx, runtimeID)
+	agents, err := s.listClaimCandidates(ctx, []pgtype.UUID{runtimeID})
 	listMs = time.Since(t0).Milliseconds()
-	listCount = len(tasks)
+	listCount = len(agents)
 	if err != nil {
 		outcome = "error_list"
 		s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
-		return nil, fmt.Errorf("list queued claim candidates: %w", err)
+		return nil, fmt.Errorf("list claim candidate agents: %w", err)
 	}
 
-	if len(tasks) == 0 {
+	if len(agents) == 0 {
 		s.EmptyClaim.MarkEmpty(ctx, runtimeKey, preSelectVersion)
 		outcome = "empty_db"
 		s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
@@ -4577,26 +4680,13 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	}
 
 	loopStart := time.Now()
-	triedAgents := map[string]struct{}{}
-	// Candidate rows per agent, counted before the loop so each claimTask call
-	// can report whether the runtime saw work for that agent (the #8551
-	// attribution split between candidates_blocked and no_candidates).
-	candidatesByAgent := make(map[string]int, len(tasks))
-	for i := range tasks {
-		candidatesByAgent[util.UUIDToString(tasks[i].AgentID)]++
-	}
 	var claimed *db.AgentTaskQueue
-	for _, candidate := range tasks {
-		agentKey := util.UUIDToString(candidate.AgentID)
-		if _, seen := triedAgents[agentKey]; seen {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
+	for _, candidate := range agents {
 		tried++
 
 		task, err := s.claimTask(ctx, candidate.AgentID, runtimeID, claimScope{
-			claimPath:  claimPathRuntime,
-			candidates: candidatesByAgent[agentKey],
+			claimPath:    claimPathRuntime,
+			hasCandidate: true,
 		})
 		if err != nil {
 			loopMs = time.Since(loopStart).Milliseconds()
@@ -4612,14 +4702,14 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	if claimed != nil {
 		claimedFlag = true
 		outcome = "claimed"
-	} else if len(tasks) > 0 {
+	} else {
 		// Work was visible for at least one agent but every claim attempt lost
 		// (capacity cap, SQL serialization fence, or runtime binding). This is
 		// the key signal for attributing queue waits to a fence rather than to
 		// an empty queue (#8551).
 		slog.Debug("claim poll exhausted candidates without a claim",
 			"runtime_id", runtimeKey,
-			"candidates", len(tasks),
+			"candidate_agents", len(agents),
 		)
 	}
 
@@ -5123,8 +5213,8 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 4. One candidate SELECT across the non-empty set.
-	candidates, err := s.Queries.ListQueuedClaimCandidatesByRuntimes(ctx, nonEmpty)
+	// 4. One candidate SELECT across the non-empty set, one row per agent.
+	candidates, err := s.listClaimCandidates(ctx, nonEmpty)
 	if err != nil {
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_list", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		// Steps 2/6 commit reclaimed/claimed tasks in their own transactions,
@@ -5142,7 +5232,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			// acknowledge none of them and let the daemon keep them forced.
 			return claimed, nil, nil
 		}
-		return nil, nil, fmt.Errorf("list queued claim candidates: %w", err)
+		return nil, nil, fmt.Errorf("list claim candidate agents: %w", err)
 	}
 
 	// 5. Mark runtimes with zero candidates empty so their next idle poll skips
@@ -5180,32 +5270,20 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
+	// 6. Claim once per agent through the runtime-scoped helper, preserving
 	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
-	// Candidate rows per agent for the claim-decision scope; see the singular
-	// path above for why it is counted before the loop.
-	candidatesByAgent := make(map[string]int, len(candidates))
-	for i := range candidates {
-		candidatesByAgent[util.UUIDToString(candidates[i].AgentID)]++
-	}
 	for i := range candidates {
 		if len(claimed) >= maxTasks {
 			slog.Debug("batch claim: reached max tasks",
 				"claimed", len(claimed),
-				"candidates_remaining", len(candidates)-i,
+				"candidate_agents_remaining", len(candidates)-i,
 			)
 			break
 		}
-		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
 
 		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
-			claimPath:  claimPathBatch,
-			candidates: candidatesByAgent[agentKey],
+			claimPath:    claimPathBatch,
+			hasCandidate: true,
 		})
 		if err != nil {
 			// Each scoped claim commits in its own transaction, so earlier
@@ -5416,7 +5494,20 @@ func (s *TaskService) taskStarted(ctx context.Context, task db.AgentTaskQueue) {
 	// staleTime, so any UI that distinguishes "queued" from "running" (e.g.
 	// the issue-card agent activity indicator) lags by up to half a minute
 	// on the transition users care about most.
-	s.broadcastTaskEvent(ctx, protocol.EventTaskRunning, task)
+	scope := s.ResolveTaskScope(ctx, task)
+	s.publishTaskEvent(protocol.EventTaskRunning, scope.WorkspaceID, task)
+
+	// Only an issue run names its workspace on task:progress. The event does not
+	// say which chat a run belongs to, so a workspace here would show a private
+	// chat's run to every member.
+	progressWorkspaceID := ""
+	if task.IssueID.Valid {
+		progressWorkspaceID = scope.WorkspaceID
+	}
+	// The bus is synchronous and Telegram sends its "starting" message from the
+	// handler, while the daemon waits for the start response before it launches
+	// the agent. Publish on a separate goroutine so chat I/O cannot delay a run.
+	go s.publishStartProgress(util.UUIDToString(task.ID), progressWorkspaceID)
 }
 
 // ExtendTaskPrepareLease keeps a claimed-but-not-started task protected while
@@ -5755,15 +5846,19 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		// actually about to run.
 		suggest := s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
 		s.broadcastChatDone(ctx, task, chatAssistantMsg, suggest)
+		// Detached: the reply is already delivered and the user's next turn
+		// must never wait on suggestions.
 		if suggest {
-			// Detached: the reply is already delivered and the user's next turn
-			// must never wait on suggestions.
 			s.GenerateChatQuickActionsAsync(task, ChatQuickActionsAutomatic)
 		}
-		// Detached: incrementally fold older settled turns into the Project
-		// main chat's rolling summary and rotate to a fresh underlying session
-		// in the idle gap once the segment crosses safe thresholds (MUL-11913).
-		s.MaintainProjectChatContextAsync(task, sessionID)
+		// Normal turns keep the underlying provider's warm session and native
+		// compaction untouched; platform fallback summarization runs only when
+		// the warm session is lost/unresumable (e.g. session_rollout_missing,
+		// context_overflow), on Lead swap / check-in enqueue, or on manual
+		// compact (MUL-12506).
+		if sessionRolloutMissing && !IsIsolatedProjectCheckinTask(task) {
+			s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
+		}
 	}
 
 	// Reconcile agent status
@@ -5832,7 +5927,11 @@ func (s *TaskService) writeChatCompletionOutcome(ctx context.Context, qtx *db.Qu
 	// turn a real image/file response — NOT a no_response — and need a row to
 	// hang on. Count + bind run on qtx so message creation and binding are one
 	// atomic outcome.
-	wsUUID, _ := util.ParseUUID(s.ResolveTaskWorkspaceID(ctx, task))
+	scope, err := s.resolveTaskScopeWithQueries(ctx, qtx, task)
+	if err != nil {
+		return nil, err
+	}
+	wsUUID, _ := util.ParseUUID(scope.WorkspaceID)
 	var pendingAttachments int64
 	if wsUUID.Valid {
 		n, err := qtx.CountUnboundChatAttachmentsForTask(ctx, db.CountUnboundChatAttachmentsForTaskParams{
@@ -6051,6 +6150,10 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// is normalised too, and before the retry pre-compute below so the upgraded
 	// reason is what decides retry eligibility.
 	failureReason = taskfailure.NormalizeDaemonReason(failureReason, errMsg).String()
+	// The retry and resume decisions below read the diagnostic as reported.
+	// Every copy that is stored, logged or broadcast is errMsg, filtered.
+	diagnostic := errMsg
+	errMsg = redact.Text(errMsg)
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6067,7 +6170,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	)
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
-	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
+	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
@@ -6155,7 +6258,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// is left alone. ResumeUnsafeFailure (not the reason alone) so an
 		// un-upgraded daemon's agent_error.unknown row is caught by the error
 		// text too.
-		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && ResumeUnsafeFailure(failureReason, errMsg) {
+		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && ResumeUnsafeFailure(failureReason, diagnostic) {
 			deadSession := report.SessionID
 			if deadSession == "" {
 				deadSession = t.SessionID.String
@@ -6181,7 +6284,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// Seal off older pre-overflow sessions so GetLastChatTaskSession
 			// starts clean instead of jumping backward onto a stale session
 			// from before this overflow (MUL-11913).
-			if failureReason == taskfailure.ReasonAgentContextOverflow.String() || taskfailure.InputTokensOverModelLimit(errMsg) {
+			if failureReason == taskfailure.ReasonAgentContextOverflow.String() || taskfailure.InputTokensOverModelLimit(diagnostic) {
 				if err := qtx.StampChatSessionRolloverAt(ctx, db.StampChatSessionRolloverAtParams{
 					ID:      t.ChatSessionID,
 					AgentID: t.AgentID,
@@ -6216,7 +6319,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// ResumeUnsafeFailure, not resumeUnsafeFailureReason: the reason-only
 		// check passes an un-upgraded daemon's agent_error.unknown row, which
 		// would re-pin the very session the clear above just removed.
-		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && !ResumeUnsafeFailure(failureReason, errMsg) {
+		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && !ResumeUnsafeFailure(failureReason, diagnostic) {
 			// Pin the chat_session's runtime_id alongside the session_id so the
 			// next claim can apply the runtime-guard. Both fields move together:
 			// when there's no session_id to record, leave runtime_id untouched
@@ -6293,7 +6396,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			if gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived); gerr != nil {
+			if gerr := guardAutoRetry(ctx, qtx, t); gerr != nil {
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
@@ -6445,6 +6548,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
 			s.publishProjectChatActivity(ctx, cs, failureMessage.ID)
 		}
+	}
+	if task.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(task) && ResumeUnsafeFailure(failureReason, diagnostic) {
+		// Pre-warm the fallback summary asynchronously right when the warm
+		// provider session dies (e.g. context_overflow / oversized rollout) so
+		// the next cold-start retry can hand off immediately with zero added
+		// wait (MUL-12506).
+		s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
 	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 
@@ -6862,11 +6972,12 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			return nil, nil
 		}
 	}
-	if err := guardIssueNotInTriage(ctx, qtx, parent.IssueID, OriginDerived); err != nil {
-		if errors.Is(err, ErrIssueInTriage) {
-			slog.Info("task auto-retry skipped: issue is in triage",
+	if err := guardAutoRetry(ctx, qtx, parent); err != nil {
+		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) {
+			slog.Info("task auto-retry skipped: issue does not run",
 				"parent_task_id", util.UUIDToString(parent.ID),
-				"issue_id", util.UUIDToString(parent.IssueID))
+				"issue_id", util.UUIDToString(parent.IssueID),
+				"error", err)
 			return nil, nil
 		}
 		return nil, err
@@ -7289,9 +7400,9 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false, nil)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false, nil)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", actorUserID, rerunOfTaskID, origin, fresh, false, nil)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, origin, fresh, false, nil)
 }
 
 // The bulk terminal writes below are the sweeper, archive and daemon-recovery
@@ -7438,9 +7549,9 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 
 // chatSessionAllowsAgentRetry reports whether a failed chat task may schedule
 // an automatic retry under task.AgentID. When a Project Lead swap, Lead clear,
-// session archive, or workbench flag disable moved the session away from
-// task.AgentID, retrying on the old Lead would strand the task at claim time
-// and swallow undelivered supplements via RetainChatTaskSupplementsForRetry.
+// or session archive moved the session away from task.AgentID, retrying on the
+// old Lead would strand the task at claim time and swallow undelivered
+// supplements via RetainChatTaskSupplementsForRetry.
 func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
 	if !task.ChatSessionID.Valid {
 		return true, nil
@@ -7455,7 +7566,7 @@ func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Que
 	if sess.Status != "active" || sess.AgentID != task.AgentID {
 		return false, nil
 	}
-	active, _, _ := checkActiveChatSessionForSupplement(ctx, s, q, sess)
+	active, _, _ := checkActiveChatSessionForSupplement(ctx, q, sess)
 	return active, nil
 }
 
@@ -7650,8 +7761,16 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	for _, task := range tasks {
 		taskIDs = append(taskIDs, task.ID)
 	}
-	if _, err := q.SettleTerminalTaskSupplements(ctx, taskIDs); err != nil {
+	reasons, err := q.SettleTerminalTaskSupplements(ctx, taskIDs)
+	if err != nil {
 		return out, fmt.Errorf("settle terminal task supplements: %w", err)
+	}
+	if slices.ContainsFunc(reasons, func(reason pgtype.Text) bool {
+		return reason.String == protocol.TaskSupplementFailureTurnMissed
+	}) {
+		if out.MissedSteers, err = q.HandOffMissedSteers(ctx, taskIDs); err != nil {
+			return out, fmt.Errorf("hand off missed comments: %w", err)
+		}
 	}
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {
@@ -8286,11 +8405,11 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	// The scan stays on primary (MUL-11238). Before the LIMIT applies it probes
-	// several large tables at random for every unsettled signal, so it is cheap
-	// only where those pages are already cached, which in practice is primary.
-	// On a read replica they are mostly cold, and the round becomes a long
-	// storage-bound read.
+	// The scan stays on primary (MUL-11238). Before the LIMIT applies it looks up
+	// the issue of every unsettled signal, and several more large tables for those
+	// whose issue is open, all at random, so it is cheap only where those pages
+	// are already cached, which in practice is primary. On a read replica they are
+	// mostly cold, and the round becomes a long storage-bound read.
 	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
@@ -8380,19 +8499,19 @@ func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) e
 	return tx.Commit(ctx)
 }
 
-// ReportProgress broadcasts a progress update via the event bus.
-func (s *TaskService) ReportProgress(ctx context.Context, taskID string, workspaceID string, summary string, step, total int) {
+// publishStartProgress announces that a run's agent is being launched. Channel
+// integrations open their reply on it, before the run's first message.
+func (s *TaskService) publishStartProgress(taskID, workspaceID string) {
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventTaskProgress,
 		WorkspaceID: workspaceID,
 		ActorType:   "system",
-		ActorID:     "",
 		TaskID:      taskID,
 		Payload: protocol.TaskProgressPayload{
 			TaskID:  taskID,
-			Summary: summary,
-			Step:    step,
-			Total:   total,
+			Summary: "Launching agent",
+			Step:    1,
+			Total:   2,
 		},
 	})
 }
@@ -8415,7 +8534,14 @@ func (s *TaskService) publishAgentStatus(agent db.Agent) {
 		WorkspaceID: util.UUIDToString(agent.WorkspaceID),
 		ActorType:   "system",
 		ActorID:     "",
-		Payload:     map[string]any{"agent": agentToMap(agent)},
+		// ReconcileAgentStatus only mutates agent.status and updated_at via
+		// RefreshAgentStatusFromTasks. Flagging the event lets clients patch
+		// cached agent rows in place instead of refetching the full workspace
+		// agent list on every task start and completion.
+		Payload: map[string]any{
+			"agent":       agentToMap(agent),
+			"status_only": true,
+		},
 	})
 }
 
@@ -8746,9 +8872,13 @@ func priorityToInt(p string) int32 {
 // TaskService (e.g. AutopilotService.dispatchRunOnly) that insert a
 // row into agent_task_queue directly. Invalidates the empty-claim
 // cache and kicks the daemon WS so the new task is claimed without
-// waiting for the next poll.
+// waiting for the next poll. On a machine that asks for two-step verification
+// it holds a run nobody released instead (see run_verification.go).
 func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQueue) {
 	s.captureTaskQueued(ctx, task)
+	if s.holdUnverifiedRun(ctx, task) {
+		return
+	}
 	s.notifyTaskAvailable(task)
 }
 
@@ -8760,6 +8890,7 @@ func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQ
 func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 	s.forgetTaskReclaim(task)
 	s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
+	s.notifySubIssueRunsEnded(task)
 }
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
@@ -8792,6 +8923,7 @@ func (s *TaskService) notifyTasksFinished(tasks []db.AgentTaskQueue) {
 		seen[runtimeKey] = struct{}{}
 		s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
 	}
+	s.notifySubIssueRunsEnded(tasks...)
 }
 
 // notifyTaskAvailable runs after a task has been inserted: bumps the
@@ -9085,6 +9217,12 @@ func (s *TaskService) ResolveTaskScope(ctx context.Context, task db.AgentTaskQue
 // ResolveTaskScopeChecked is ResolveTaskWorkspaceIDChecked plus the chat
 // session owner, with the same failure semantics.
 func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.AgentTaskQueue) (TaskScope, error) {
+	return s.resolveTaskScopeWithQueries(ctx, s.Queries, task)
+}
+
+// resolveTaskScopeWithQueries is ResolveTaskScopeChecked on q, for a caller
+// that holds a transaction.
+func (s *TaskService) resolveTaskScopeWithQueries(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (TaskScope, error) {
 	// isNotFound is the "genuinely absent" signal; every other error means the
 	// lookup itself did not complete. pgx.ErrNoRows is the only error the
 	// queries below use to say "this row does not exist".
@@ -9096,7 +9234,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	}
 
 	if task.IssueID.Valid {
-		issue, err := s.Queries.GetIssue(ctx, task.IssueID)
+		issue, err := q.GetIssue(ctx, task.IssueID)
 		if err == nil {
 			return TaskScope{
 				WorkspaceID:       util.UUIDToString(issue.WorkspaceID),
@@ -9111,7 +9249,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 		note(err)
 	}
 	if task.ChatSessionID.Valid {
-		cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID)
+		cs, err := q.GetChatSession(ctx, task.ChatSessionID)
 		if err == nil {
 			return TaskScope{
 				WorkspaceID:        util.UUIDToString(cs.WorkspaceID),
@@ -9121,9 +9259,9 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 		note(err)
 	}
 	if task.AutopilotRunID.Valid {
-		run, err := s.Queries.GetAutopilotRun(ctx, task.AutopilotRunID)
+		run, err := q.GetAutopilotRun(ctx, task.AutopilotRunID)
 		if err == nil {
-			ap, apErr := s.Queries.GetAutopilot(ctx, run.AutopilotID)
+			ap, apErr := q.GetAutopilot(ctx, run.AutopilotID)
 			if apErr == nil {
 				return TaskScope{WorkspaceID: util.UUIDToString(ap.WorkspaceID)}, nil
 			}
@@ -9150,7 +9288,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			if err != nil {
 				scope.DocPrivate = true
 			} else {
-				doc, err := s.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
+				doc, err := q.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
 				if err == nil {
 					if doc.Visibility == "private" {
 						scope.DocPrivate = true
@@ -9181,7 +9319,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

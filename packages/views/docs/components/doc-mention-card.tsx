@@ -33,7 +33,7 @@ export function DocMentionCard({
   // fail-closed while membership is still loading so a guest opening an issue
   // cold neither triggers a 403 /api/docs fetch nor sees a link that bounces
   // back to inbox.
-  const { data: tree } = useQuery({
+  const { data: tree, isLoading } = useQuery({
     ...docTreeOptions(wsId),
     enabled: canOpenDoc,
   });
@@ -43,6 +43,7 @@ export function DocMentionCard({
     : fallbackLabel || t(($) => $.untitled);
   const chip = (
     <span
+      data-awaiting-size={isLoading || undefined}
       className={cn(
         "doc-chip mx-0.5 inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted px-1.5 py-0.5 text-caption",
         canOpenDoc && "cursor-pointer transition-colors hover:bg-surface-selected",

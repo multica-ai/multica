@@ -153,6 +153,15 @@ describe("useRealtimeSync — wakeup rules without polling", () => {
     expect(await deliver(["task:usage", run])).toEqual({});
   });
 
+  it("follows a sub-issue's run on a parent that waits for delivery", async () => {
+    const deliver = mount();
+    qc.setQueryData(KEYS.otherSystem, [{ rule: "child_done", timing: "delivered" }] as never);
+    const run = { task_id: "t-1", agent_id: "a-1", issue_id: "i-1" };
+    expect(await deliver(["task:completed", run])).toEqual(
+      once("summaries", "waiting", "automation", "rules", "system", "otherSystem"),
+    );
+  });
+
   it("refreshes a closed issue's rules, and nothing on an unrelated edit", async () => {
     const deliver = mount();
     expect(

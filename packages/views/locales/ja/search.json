@@ -133,6 +133,12 @@
     "update_failed": "更新に失敗しました",
     "assigned": "{{identifier}} を {{name}} に割り当てました"
   },
+  "search_status": {
+    "comments_incomplete": "コメントの検索が完了しなかったため、表示されていないタスクがあるかもしれません。",
+    "no_title_matches": "タイトルと説明に一致するものはありません。コメントの検索は完了していません。",
+    "failed": "検索が完了しませんでした。",
+    "retry": "再試行"
+  },
   "empty": {
     "no_results": "結果が見つかりません。",
     "no_labels": "ラベルがありません",

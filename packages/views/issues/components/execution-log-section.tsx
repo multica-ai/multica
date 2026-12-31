@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
+import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import type { AgentTask } from "@multica/core/types";
@@ -27,6 +28,7 @@ import { TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -117,6 +119,8 @@ export function ExecutionLogSection({
           // (waiting on a path lock), not terminal. Surfacing it here is
           // what tells the user the agent is alive and will resume.
           t.status === "waiting_local_directory" ||
+          // Waiting for a person: listed so they can start it from here.
+          isHeldRun(t) ||
           t.status === "running",
       ).toSorted(compareActiveIssueTasks),
     [tasks],
@@ -217,7 +221,7 @@ export function ExecutionLogSection({
             <button type="button" onClick={() => void refetch()} className="px-2 py-1 text-caption text-destructive underline">
               {t(($) => $.execution_log.load_failed_retry)}
             </button>
-          ) : tasks.every((task) => task.status === "deferred") ? (
+          ) : tasks.every((task) => task.status === "deferred" && !isHeldRun(task)) ? (
             <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.execution_log.empty)}</p>
           ) : latest.length > 0 && (
             <div className="space-y-0.5">
@@ -281,7 +285,9 @@ export function ActiveTaskRow({
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const tone = STATUS_TONE[task.status];
-  const label = useStatusLabel(task.status);
+  const held = useHeldRun(task);
+  const statusLabel = useStatusLabel(task.status);
+  const label = held?.label ?? statusLabel;
   const trigger = useTriggerText(task);
 
   // Running rows show a live-ticking elapsed timer (the ticking digits carry
@@ -303,7 +309,7 @@ export function ActiveTaskRow({
   // Transcript only meaningful once messages exist — pure-queued and
   // waiting_local_directory tasks haven't streamed any agent output yet.
   const showTranscript =
-    task.status !== "queued" && task.status !== "waiting_local_directory";
+    task.status !== "queued" && task.status !== "waiting_local_directory" && !held;
 
   const handleCancel = async () => {
     if (cancelling) return;
@@ -351,7 +357,7 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      <RowStatus title={label}>
+      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
@@ -360,7 +366,7 @@ export function ActiveTaskRow({
         ) : (
           <span className={`${tone} min-w-0 truncate`}>{label}</span>
         )}
-      </RowStatus>
+      </RowStatus>}
       <RowActions>
         {showTranscript && (
           <TranscriptButton

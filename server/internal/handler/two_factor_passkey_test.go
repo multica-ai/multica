@@ -17,7 +17,6 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/twofactor"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1200,8 +1199,8 @@ func TestPasskeyAloneFollowsTheAccount(t *testing.T) {
 	signInWithPasskeyAlone(t, blocked).Want(http.StatusOK)
 }
 
-// Signing in with a passkey alone is part of two-step verification: it is
-// off with the flag, and on a server that has no relying party.
+// Signing in with a passkey alone is off on a server that has no relying
+// party.
 func TestPasskeyAloneWhenUnavailable(t *testing.T) {
 	enableTwoFactor(t)
 	enablePasskeys(t)
@@ -1215,28 +1214,21 @@ func TestPasskeyAloneWhenUnavailable(t *testing.T) {
 		return testutil.Decode[AppConfig](t, testHandler.GetConfig,
 			testutil.JSONRequest(http.MethodGet, "/api/config", nil), http.StatusOK).PasskeySignInAvailable
 	}
-	wantUnavailable := func(name string) {
-		t.Helper()
-		wantTwoFactorError(t, testutil.Call(t, testHandler.BeginDirectPasskeySignIn,
-			testutil.JSONRequest(http.MethodPost, "/auth/passkey/begin", nil)), http.StatusForbidden, passkeysNotAvailableCode)
-		wantTwoFactorError(t, completeDirectSignIn(t, ceremony.Ceremony, answer), http.StatusForbidden, passkeysNotAvailableCode)
-		if configSaysAvailable() {
-			t.Fatalf("%s: config must not offer passkey sign-in", name)
-		}
-	}
 
-	t.Run("flag off", func(t *testing.T) {
-		withFeatureFlag(t, testHandler, featureflags.TwoFactorAuth, false)
-		wantUnavailable("flag off")
-	})
 	t.Run("no relying party", func(t *testing.T) {
 		prev := testHandler.Passkeys
 		testHandler.Passkeys = nil
 		t.Cleanup(func() { testHandler.Passkeys = prev })
-		wantUnavailable("no relying party")
+
+		wantTwoFactorError(t, testutil.Call(t, testHandler.BeginDirectPasskeySignIn,
+			testutil.JSONRequest(http.MethodPost, "/auth/passkey/begin", nil)), http.StatusForbidden, passkeysNotAvailableCode)
+		wantTwoFactorError(t, completeDirectSignIn(t, ceremony.Ceremony, answer), http.StatusForbidden, passkeysNotAvailableCode)
+		if configSaysAvailable() {
+			t.Fatal("config must not offer passkey sign-in")
+		}
 	})
 
-	// Neither refusal spent the ceremony: back on, the answer still signs in.
+	// The refusal did not spend the ceremony: back on, the answer still signs in.
 	if !configSaysAvailable() {
 		t.Fatal("config must offer passkey sign-in again")
 	}

@@ -201,6 +201,9 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
+    "layout_title": "Diseño",
+    "classic_layout": "Usar el diseño clásico",
+    "classic_layout_description": "Solo en este dispositivo. Los proyectos mantienen el nuevo diseño. El diseño clásico se eliminará en el futuro.",
     "region_title": "Idioma y hora",
     "auto_fold_agent_handoffs": {
       "title": "Contraer pases internos del equipo",
@@ -210,7 +213,12 @@
     "chat_agents_title": "Chat y agentes",
     "issues_section_title": "Incidencias",
     "reset_fields": "Restablecer",
-    "issue_fields_short_hint": "El resto queda en el menú ⋯"
+    "issue_fields_short_hint": "El resto queda en el menú ⋯",
+    "desktop_app_title": "Aplicación de escritorio",
+    "auto_open_in_desktop": {
+      "title": "Abrir enlaces automáticamente en escritorio",
+      "hint": "Envía automáticamente a Multica Desktop los enlaces de tareas, chats, proyectos y documentos abiertos fuera del navegador. Se guarda en este navegador."
+    }
   },
   "appearance": {
     "reset": "Restablecer valores predeterminados",
@@ -676,6 +684,12 @@
       "project": "Proyecto",
       "due_date": "Fecha de entrega",
       "start_date": "Fecha de inicio"
+    },
+    "new_tab": {
+      "label": "Al abrir una pestaña nueva",
+      "hint": "Se aplica a todos los espacios de trabajo de este dispositivo.",
+      "create": "Nueva tarea",
+      "issues": "Todas las tareas"
     },
     "opening": {
       "click": "Al hacer clic en una tarjeta o fila se abre",
@@ -1164,6 +1178,22 @@
       "toast_not_configured": "La integración con GitHub no está configurada en esta instancia",
       "toast_save_failed": "Error al guardar la identidad Git"
     },
+    "linked_chats": {
+      "title": "Cuentas de chat vinculadas",
+      "description": "Los mensajes que estas cuentas envían a un bot se ejecutan en tu nombre.",
+      "empty": "No hay cuentas de chat vinculadas.",
+      "load_failed": "No se han podido cargar las cuentas de chat vinculadas.",
+      "retry": "Reintentar",
+      "linked_at": "Vinculada el {{date}}",
+      "unlink": "Desvincular",
+      "unlink_aria": "Desvincular {{name}}",
+      "dialog_title": "¿Desvincular esta cuenta de chat?",
+      "dialog_description": "Los mensajes de {{account}} ya no se ejecutarán en tu nombre en {{workspace}}.",
+      "dialog_slack": "Se aplica a todos los bots de Slack del espacio de trabajo.",
+      "cancel": "Cancelar",
+      "toast_unlinked": "Cuenta de chat desvinculada",
+      "toast_failed": "No se ha podido desvincular la cuenta de chat"
+    },
     "email_label": "Correo electrónico"
   },
   "notifications": {
@@ -1264,11 +1294,19 @@
     },
     "browser": {
       "label": "Notificaciones del navegador",
-      "hint": "Permite que este navegador muestre avisos para las notificaciones de la bandeja de entrada y las respuestas del chat.",
       "enable": "Activar",
-      "granted": "Este navegador puede mostrar avisos de notificación.",
       "denied": "Bloqueado por tu navegador. Activa las notificaciones para este sitio en la configuración del navegador.",
-      "enabled_badge": "Activado"
+      "insecure": "Abre este sitio con HTTPS para activar las notificaciones.",
+      "install": "En el menú Compartir, elige «Añadir a pantalla de inicio» y abre Multica desde allí para activar las notificaciones.",
+      "unsupported": "Prueba con otro navegador que admita notificaciones.",
+      "permission": "Recibe avisos mientras la página esté conectada.",
+      "online": "Solo con la página conectada. Este sitio o navegador no admite notificaciones push.",
+      "available": "Recibe avisos incluso con la página cerrada.",
+      "active": "Notificaciones push activadas. Puedes cerrar la página.",
+      "failed": "No se pudieron actualizar los ajustes. Comprueba tu conexión e inténtalo de nuevo.",
+      "start": "Activar push",
+      "stop": "Desactivar push",
+      "retry": "Reintentar"
     }
   },
   "tokens": {
@@ -1414,7 +1452,8 @@
       "incomplete_callback": "GitHub devolvió una respuesta de conexión incompleta. Reinicia la conexión desde Configuración → Código.",
       "bad_workspace": "No se encontró el espacio de trabajo de esta conexión. Abre el espacio deseado y reintenta desde Configuración → Código.",
       "verification_failed": "No se pudo verificar tu acceso a la instalación de GitHub. Reintenta; si se repite, pide a tu operador de Multica que revise la configuración de la GitHub App.",
-      "persist_failed": "No se pudo guardar la conexión de GitHub. Reintenta desde Configuración → Código; si se repite, contacta con tu operador de Multica."
+      "persist_failed": "No se pudo guardar la conexión de GitHub. Reintenta desde Configuración → Código; si se repite, contacta con tu operador de Multica.",
+      "admin_required": "Solo un propietario o administrador del espacio de trabajo puede conectar GitHub. Pídele que inicie la conexión desde Configuración → Código."
     },
     "feature_co_author_bot_description": "En modo Bot gestionado, esto solo aplica a repositorios no gestionados (no conectados o Git autoalojado). Los repositorios de GitHub conectados atribuyen al solicitante desde Ajustes → Perfil de forma independiente.",
     "permissions_update_needed": "Se requiere actualizar permisos",
@@ -1431,7 +1470,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Conectar una instalación existente",
-    "install_new": "Instalar en otra cuenta u organización"
+    "install_new": "Instalar en otra cuenta u organización",
+    "connect_confirm_title": "¿Conectar la cuenta de GitHub {{login}} a {{workspace}}?",
+    "connect_choose_title": "Elige una cuenta de GitHub para {{workspace}}",
+    "connect_confirm_description": "Los agentes de este espacio de trabajo podrán usar los repositorios a los que tiene acceso esta instalación de la GitHub App.",
+    "connect_confirm_action": "Conectar",
+    "connect_confirming": "Conectando…"
   },
   "vcs": {
     "section_title": "Proveedores de Git (self-hosted)",
@@ -1665,6 +1709,16 @@
     "description_placeholder": "Descripción (p. ej. backend en Go + frontend en Next.js)",
     "add": "Añadir repositorio",
     "connect_github": "Conectar GitHub",
+    "choose_from_vcs": "Elegir desde {{host}}",
+    "vcs_picker_title": "Elegir repositorios de {{host}}",
+    "vcs_picker_description": "Los repositorios añadidos son visibles para los miembros del espacio de trabajo. Los entornos de ejecución usan sus propias credenciales de Git.",
+    "vcs_load_failed": "No se pudieron cargar los repositorios. Comprueba que la conexión tenga acceso de lectura.",
+    "vcs_access_denied": "Acceso denegado. Comprueba que el token de conexión tenga los permisos read:user y read:repository.",
+    "vcs_url_mismatch": "Se omitieron {{count}} repositorios porque sus URL de clonación usan otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelos por URL.",
+    "vcs_url_mismatch_one": "Se omitió {{count}} repositorio porque su URL de clonación usa otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelo por URL.",
+    "vcs_url_mismatch_other": "Se omitieron {{count}} repositorios porque sus URL de clonación usan otro host, protocolo o puerto. Comprueba la URL de la instancia o añádelos por URL.",
+    "vcs_empty": "No hay repositorios disponibles con esta conexión.",
+    "retry": "Reintentar",
     "choose_from_github": "Elegir desde GitHub",
     "github_browse_not_configured": "Para explorar repositorios se requieren GITHUB_APP_ID y GITHUB_APP_PRIVATE_KEY.",
     "github_connect_failed": "No se ha podido conectar con GitHub. Inténtalo de nuevo.",
@@ -1876,6 +1930,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Inicia el daemon local para consultar el almacenamiento.",
       "error_reveal_failed": "No se pudo abrir esta carpeta.",
+      "error_scan_timeout": "Se agotó el tiempo de espera del análisis de almacenamiento. Intenta actualizar de nuevo.",
+      "scanning_progress": "Comprobando almacenamiento local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1897,7 +1953,19 @@
     "invite_email_placeholder": "usuario@empresa.com",
     "invite_button": "Invitar",
     "inviting": "Invitando...",
-    "toast_invitation_sent": "Invitación enviada",
+    "invitation_created": "Invitación creada",
+    "invitation_pending": "Invitación pendiente",
+    "invite_link_hint": "Tras enviar la invitación por correo, podrás copiar un enlace personal.",
+    "personal_link_hint": "Envía este enlace en privado. Solo la cuenta invitada puede aceptar.",
+    "copy_personal_link": "Copiar enlace personal",
+    "copied": "Copiado",
+    "copy_manually": "Selecciona el enlace y cópialo manualmente.",
+    "invite_another": "Invitar a alguien más",
+    "invite_done": "Listo",
+    "view_invitation": "Ver invitación",
+    "replace_link": "Reemplazar enlace general",
+    "replace_link_hint": "El enlace anterior dejará de funcionar de inmediato. Las invitaciones personales no cambiarán.",
+    "confirm_replace": "Confirmar reemplazo",
     "toast_invitation_failed": "Error al enviar la invitación",
     "toast_seat_capacity_unavailable": "No se ha podido verificar la capacidad de miembros. Inténtalo de nuevo.",
     "toast_seat_capacity_rate_limited": "Demasiados cambios de puestos a la vez. Inténtalo de nuevo en un momento.",
@@ -1943,23 +2011,21 @@
         "description": "Ve y comenta los proyectos compartidos con él. No puede ejecutar agentes."
       }
     },
-    "share_links_create_title": "Crear enlace de invitación",
+    "share_links_create_title": "Crear enlace general",
     "share_links_create_button": "Generar",
     "share_links_creating": "Generando...",
     "share_link_uses": "{{used}} / {{max}} usos",
     "share_link_expires": "Caduca {{date}}",
     "share_link_copy_tooltip": "Copiar enlace",
     "share_link_revoke_tooltip": "Revocar enlace",
-    "toast_share_link_created": "Enlace de invitación creado",
-    "toast_share_link_failed": "Error al crear el enlace de invitación",
-    "toast_share_link_revoked": "Enlace de invitación revocado",
-    "toast_share_link_revoke_failed": "Error al revocar el enlace de invitación",
-    "toast_share_link_copied": "Enlace copiado",
+    "toast_share_link_created": "Enlace general creado",
+    "toast_share_link_failed": "Error al crear el enlace general",
+    "toast_share_link_revoked": "Enlace general revocado",
+    "toast_share_link_revoke_failed": "Error al revocar el enlace general",
     "toast_share_link_copy_failed": "Error al copiar el enlace",
     "expiry_24h": "24 horas",
     "expiry_7d": "7 días",
     "expiry_30d": "30 días",
-    "expiry_never": "Nunca",
     "email_label": "Correo electrónico",
     "expiry_label": "Caduca después de",
     "invitation_meta": "Enviada {{sent}} · Caduca {{expires}}",
@@ -1969,14 +2035,14 @@
     "members_label": "Miembros",
     "no_invitations": "No hay invitaciones pendientes.",
     "no_results": "Ningún miembro coincide con esta búsqueda.",
-    "no_share_links": "Aún no hay enlaces de invitación.",
+    "no_share_links": "Aún no hay enlaces generales.",
     "pending_label": "Invitaciones pendientes",
     "revoke_invitation_aria": "Revocar invitación de {{email}}",
     "role_label": "Rol",
     "search_placeholder": "Buscar por nombre o correo electrónico",
     "seats_used": "{{used}} de {{purchased}} puestos usados",
-    "share_links_description": "Cualquiera con el enlace puede unirse con el rol elegido hasta que caduque o lo revoques.",
-    "share_links_label": "Enlaces de invitación",
+    "share_links_description": "Cualquiera con el enlace puede unirse con el rol elegido hasta que caduque, se hayan unido {{max}} personas o lo revoques.",
+    "share_links_label": "Enlaces generales",
     "you": "Tú",
     "member_limit_full_title": "Este plan permite hasta {{limit}} miembros. El espacio de trabajo está lleno.",
     "member_limit_full_description": "Pasa a Pro para tener miembros ilimitados. Cada miembro ocupa un puesto de pago, y la mejora incluye uno para esta invitación. O elimina antes a un miembro.",
@@ -2029,7 +2095,19 @@
     "save_projects": "Guardar",
     "toast_projects_updated": "Proyectos actualizados",
     "revoke_invitation_confirm": "Revocar invitación",
-    "remove_member_confirm": "Eliminar miembro"
+    "remove_member_confirm": "Eliminar miembro",
+    "retry": "Reintentar",
+    "clear_search": "Borrar búsqueda",
+    "members_load_failed": "No se pudieron cargar los miembros.",
+    "members_refresh_failed": "No se pudieron actualizar los miembros. Mostrando la última lista cargada.",
+    "invitations_load_failed": "No se pudieron cargar las invitaciones pendientes.",
+    "invitations_refresh_failed": "No se pudieron actualizar las invitaciones pendientes. Mostrando la última lista cargada.",
+    "share_links_load_failed": "No se pudieron cargar los enlaces generales.",
+    "share_links_refresh_failed": "No se pudieron actualizar los enlaces generales. Mostrando la última lista cargada.",
+    "share_links_no_permission": "Solo los propietarios y administradores del espacio de trabajo pueden ver los enlaces generales.",
+    "loading_members": "Cargando miembros",
+    "loading_invitations": "Cargando invitaciones pendientes",
+    "loading_share_links": "Cargando enlaces generales"
   },
   "integrations": {
     "status_connected": "Conectado",

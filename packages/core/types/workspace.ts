@@ -99,6 +99,12 @@ export interface User {
    */
   whats_new_seen_version?: string | null;
   /**
+   * When the tour of the new layout was first shown, or made unnecessary by
+   * onboarding. null = still due; undefined = the server cannot track it, so
+   * the client must never start the tour (it would come back every time).
+   */
+  layout_tour_seen_at?: string | null;
+  /**
    * "Star us on GitHub" prompt bookkeeping. An undefined count means the
    * server predates it, so the client must never show the prompt.
    */

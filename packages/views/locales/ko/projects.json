@@ -18,6 +18,7 @@
     "project": "프로젝트 점검",
     "description": "프로젝트의 작업을 살펴보고 알릴 내용이 있으면 보고합니다.",
     "settings": "점검 설정",
+    "more_settings": "점검 설정 더 보기",
     "back": "뒤로",
     "off": "꺼짐",
     "archived": "보관된 프로젝트라 더 이상 점검하지 않습니다.",
@@ -86,7 +87,7 @@
     "view_board": "보드",
     "row_menu": "프로젝트 작업",
     "rename": "이름 변경",
-    "pin": "사이드바에 고정",
+    "pin": "고정",
     "unpin": "고정 해제",
     "delete": "삭제",
     "no_matches": "일치하는 프로젝트가 없습니다",
@@ -126,8 +127,10 @@
     "none": "우선순위 없음"
   },
   "lead": {
-    "agent": "담당 에이전트",
+    "agent": "Lead Agent",
+    "label": "프로젝트 리드",
     "no_lead": "리드 없음",
+    "no_project_lead": "프로젝트 리드 없음",
     "assign_placeholder": "리드 지정...",
     "members_group": "멤버",
     "agents_group": "에이전트",
@@ -153,6 +156,9 @@
     "toast_subscribed": "프로젝트 구독됨",
     "toast_subscription_failed": "구독을 업데이트하지 못했습니다",
     "sidebar_tooltip": "오른쪽 사이드바 열기/닫기",
+    "identity_hint": "프로젝트를 볼 수 있는 모든 사람에게 변경 사항이 표시됩니다.",
+    "identity_offline": "오프라인입니다. 다시 연결한 후 저장하세요.",
+    "identity_failed": "프로젝트를 업데이트하지 못했습니다",
     "rename_action": "프로젝트 이름 변경",
     "guest_readonly_note": "게스트는 이 프로젝트를 볼 수 있지만 속성은 바꿀 수 없습니다.",
     "copy_link": "링크 복사",
@@ -188,6 +194,7 @@
     "section_activity": "최근 활동",
     "activity": {
       "empty": "이 프로젝트의 이슈에 아직 활동이 없습니다.",
+      "load_failed": "활동을 불러오지 못했습니다.",
       "load_more": "더 불러오기",
       "view_all": "모두 보기",
       "hint": "이 프로젝트 이슈의 상태, 담당자, 우선순위, 날짜 변경 내역입니다."
@@ -419,10 +426,14 @@
     "agent_offline": "오프라인",
     "chat_private_note": "이 대화는 본인만 볼 수 있습니다. 이슈와 개요는 프로젝트 멤버와 공유됩니다.",
     "more_properties": "추가 속성",
-    "expand_project": "확대",
-    "expand_project_tooltip": "이슈를 전체 보기로 확대",
-    "restore_split": "분할 보기 복원",
-    "restore_split_tooltip": "Lead Agent 채팅과의 분할 보기로 돌아가기",
+    "conversation": "대화",
+    "layouts": {
+      "board": "작업 보드",
+      "list": "작업 목록",
+      "table": "표",
+      "swimlane": "스윔레인",
+      "gantt": "간트"
+    },
     "running_agents_pill_other": "태스크 {{count}}개 실행 중",
     "running_agents_title": "이 프로젝트에서 실행 중",
     "running_agents_agents_other": "에이전트 {{count}}개",
@@ -431,6 +442,34 @@
     "compact_context_done": "이전 컨텍스트를 정리했습니다. 다음 답장부터 새 세션에서 이어갑니다.",
     "compact_context_already": "컨텍스트가 이미 최신 상태입니다.",
     "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
-    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요."
+    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요.",
+    "close_panel": "닫기"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "기능 업데이트",
+    "close": "닫기",
+    "sr_description": "Lead Agent 대화와 팀 공유 작업이 포함된 새로운 Multica Projects 소개입니다.",
+    "confirm": "확인",
+    "explore_cta": "프로젝트 보기",
+    "create_cta": "프로젝트 만들기",
+    "later": "나중에 하기",
+    "preview": {
+      "chat_title": "대화",
+      "user_message": "웹사이트를 중국어와 영어 이중 언어로 만들어 줘.",
+      "agent_reply": "작업 3개로 나눴습니다. 홈페이지 번역은 끝났고 언어 전환 기능을 추가하는 중입니다.",
+      "issues_title": "작업",
+      "issue_1": "홈페이지 문구 번역",
+      "issue_2": "언어 전환 추가",
+      "issue_3": "이중 언어 레이아웃 점검"
+    },
+    "highlights": {
+      "start_title": "한 문장으로 시작",
+      "start_body": "Lead Agent를 프로젝트 담당자로 선택하고 목표를 알려 주세요.",
+      "delegate_title": "담당자가 작업 분할과 진행 추적",
+      "delegate_body": "담당자가 에이전트에게 작업을 배정하고 결정이 필요할 때 다시 물어봅니다.",
+      "private_title": "대화는 비공개, 진행은 공유",
+      "private_body": "멤버마다 각자 담당자를 골라 개별 대화하고, 작업과 프로젝트 개요는 팀과 공유합니다."
+    }
   }
 }

@@ -29,7 +29,7 @@ vi.mock("@dnd-kit/core", async (original) => {
       dndCapture.onDragEnd = props.onDragEnd ?? null;
       return <actual.DndContext {...props} />;
     },
-    DragOverlay: () => null,
+    DragOverlay: () => <div data-testid="drag-overlay" />,
   };
 });
 
@@ -457,6 +457,13 @@ it("renders the shared panel title, defaults folders collapsed, and lights the o
   expect(other.closest('[data-mc="nav-item"]')?.getAttribute("data-active")).toBe("false");
 });
 
+// The panel's scroller sets `contain: layout`, which would position the fixed
+// drag preview against the panel instead of the viewport.
+it("renders the drag preview outside the panel", () => {
+  const { container } = renderTree();
+  expect(container.contains(screen.getByTestId("drag-overlay"))).toBe(false);
+});
+
 it("persists collapse state across unmount/remount (space switch)", () => {
   const { unmount } = renderTree();
   const specs = screen.getByRole("button", { name: "Specs" });
@@ -775,7 +782,7 @@ it("offers Open in new tab on web and both Open in new tab + Open in new window 
   expect(openSpy).toHaveBeenCalledWith(
     `https://app.multica.ai${workspaceRef.prefix}/d1`,
     "_blank",
-    "noopener,noreferrer",
+    "noopener",
   );
 
   // Folder menu omits both doc-open items.

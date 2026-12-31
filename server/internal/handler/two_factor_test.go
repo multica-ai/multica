@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/twofactor"
@@ -22,11 +21,10 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// enableTwoFactor switches two-step verification on for the test and gives
-// the handler a key to seal authenticator secrets with.
+// enableTwoFactor gives the handler a key to seal authenticator secrets with,
+// so the test can set up authenticator apps.
 func enableTwoFactor(t *testing.T) {
 	t.Helper()
-	withFeatureFlag(t, testHandler, featureflags.TwoFactorAuth, true)
 	key := make([]byte, secretbox.KeySize)
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
@@ -54,6 +52,7 @@ func newTwoFactorUser(t *testing.T, over ...testutil.Cols) (userID, email string
 		dbfx.Cleanup(t, `DELETE FROM `+table+` WHERE user_id = $1`, userID)
 	}
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	return userID, email
 }
@@ -287,9 +286,10 @@ func TestTwoFactorEnrollAndSignIn(t *testing.T) {
 			authCookie = cookie
 		}
 	}
-	if authCookie == nil || authCookie.Value != login.Token {
+	if authCookie == nil {
 		t.Fatal("the second step must set the auth cookie")
 	}
+	requireSplitLoginSessions(t, authCookie.Value, login.Token)
 	meReq = httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	meReq.AddCookie(authCookie)
 	var me UserResponse
@@ -492,46 +492,18 @@ func TestTwoFactorLockout(t *testing.T) {
 	}
 }
 
-// The flag is also the way back: off means no second step and no settings,
-// with everything people set up kept for when it is turned on again.
-func TestTwoFactorSwitchedOff(t *testing.T) {
+// Two-step verification is not behind a flag anymore. A deployment that still
+// sets FF_TWO_FACTOR_AUTH=false must not let an account that has it on in
+// with its first factor alone.
+func TestTwoFactorIgnoresRetiredFlag(t *testing.T) {
 	enableTwoFactor(t)
 	outbox := captureAccountEmails(t)
 	userID, email := newTwoFactorUser(t)
 	secret, _ := enrollTwoFactor(t, outbox, userID)
-	challenge := startSignIn(t, email)
 
-	t.Run("off", func(t *testing.T) {
-		withFeatureFlag(t, testHandler, featureflags.TwoFactorAuth, false)
-
-		passEmailFirstFactor(t, email).Want(http.StatusOK)
-		if status := twoFactorStatusOf(t, userID); status.Available || status.Enabled {
-			t.Fatalf("status with the flag off = %+v, want unavailable and off", status)
-		}
-		wantTwoFactorError(t, completeSignIn(t, challenge, twoFactorMethodTOTP, freshTOTP(t, userID, secret)),
-			http.StatusBadRequest, twoFactorChallengeExpiredCode)
-		for _, call := range []struct {
-			name string
-			h    http.HandlerFunc
-			path string
-			body any
-		}{
-			{"email-code", testHandler.SendTwoFactorEmailCode, "/api/me/two-factor/email-code", nil},
-			{"setup", testHandler.StartTOTPSetup, "/api/me/two-factor/totp/setup", map[string]string{"email_code": "123456"}},
-			{"confirm", testHandler.ConfirmTOTPSetup, "/api/me/two-factor/totp/confirm", map[string]string{"code": "123456"}},
-			{"recovery-codes", testHandler.RegenerateRecoveryCodes, "/api/me/two-factor/recovery-codes", map[string]string{"method": "totp", "code": "123456"}},
-			{"disable", testHandler.DisableTwoFactor, "/api/me/two-factor/disable", map[string]string{"method": "totp", "code": "123456"}},
-		} {
-			t.Run(call.name, func(t *testing.T) {
-				wantTwoFactorError(t, testutil.Call(t, call.h, sessionRequest(userID, http.MethodPost, call.path, call.body)),
-					http.StatusForbidden, twoFactorNotAvailableCode)
-			})
-		}
-	})
-
-	// Back on: the account still needs its second factor.
-	if status := twoFactorStatusOf(t, userID); !status.Enabled {
-		t.Fatal("turning the flag off must keep what people set up")
+	withFeatureFlag(t, testHandler, "two_factor_auth", false)
+	if status := twoFactorStatusOf(t, userID); !status.Available || !status.Enabled {
+		t.Fatalf("status with the retired flag off = %+v, want available and on", status)
 	}
 	completeSignIn(t, startSignIn(t, email), twoFactorMethodTOTP, freshTOTP(t, userID, secret)).Want(http.StatusOK)
 }
@@ -665,7 +637,7 @@ func TestTwoFactorSetupCanBeRestartedAndExpires(t *testing.T) {
 	startSetup := func() TOTPSetupResponse {
 		t.Helper()
 		// Let the next email code through the resend interval.
-		dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = (SELECT email FROM "user" WHERE id = $1)`, userID)
+		dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = (SELECT email FROM "user" WHERE id = $1)`, userID)
 		testutil.Call(t, testHandler.SendTwoFactorEmailCode, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/email-code", nil)).
 			Want(http.StatusOK)
 		var setup TOTPSetupResponse
@@ -785,7 +757,7 @@ func TestDisableTwoFactor(t *testing.T) {
 	wantTwoFactorError(t, disable(twoFactorMethodTOTP, currentTOTP(t, secret)), http.StatusConflict, twoFactorNotEnabledCode)
 
 	// It can be set up again, with a new secret.
-	dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = $1`, email)
+	dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = $1`, email)
 	newSecret, _ := enrollTwoFactor(t, outbox, userID)
 	if newSecret == secret {
 		t.Fatal("setting up again must issue a new secret")
@@ -810,7 +782,7 @@ func TestTwoFactorRemoveReportsWhetherItWasOn(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM user_totp WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("authenticator setups left after Remove = %d", n)
 	}
-	dbfx.Exec(t, `UPDATE verification_code SET created_at = created_at - interval '2 minutes' WHERE email = $1`, email)
+	dbfx.Exec(t, `UPDATE verification_code_send SET next_send_at = next_send_at - interval '2 minutes' WHERE email = $1`, email)
 	enrollTwoFactor(t, outbox, userID)
 	if wasOn, err := twofactor.Remove(ctx, testHandler.Queries, parseUUID(userID)); err != nil || !wasOn {
 		t.Fatalf("Remove on an enrolled account = %v, %v; want true", wasOn, err)

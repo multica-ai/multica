@@ -19,6 +19,7 @@ import { docKeys } from "../docs/queries";
 import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
+import { runVerificationKeys } from "../run-verification";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
 import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
@@ -446,6 +447,32 @@ describe("useRealtimeSync — ws instance change", () => {
     }
   });
 
+  it("refreshes held runs for the events that change them, not for every run", async () => {
+    vi.useFakeTimers();
+    try {
+      const key = runVerificationKeys.all("ws-1");
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+      const refreshedBy = async (type: string, payload: object) => {
+        qc.setQueryData(key, { available: true, machines: [], held_runs: [{ task_id: "held" }] });
+        onAny({ type, payload } as never);
+        await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+        return qc.getQueryState(key)?.isInvalidated;
+      };
+
+      expect(await refreshedBy("task:queued", { task_id: "other", status: "queued" })).toBe(false);
+      expect(await refreshedBy("task:completed", { task_id: "other", status: "completed" })).toBe(false);
+      // A run was just held, one was started or cancelled, and the machine's setting changed.
+      expect(await refreshedBy("task:queued", { task_id: "other", status: "deferred" })).toBe(true);
+      expect(await refreshedBy("task:queued", { task_id: "held", status: "queued" })).toBe(true);
+      expect(await refreshedBy("task:cancelled", { task_id: "held", status: "cancelled" })).toBe(true);
+      expect(await refreshedBy("daemon:register", {})).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("invalidates per-issue caches (no wsId in key) on ws instance change", () => {
     // These keys are not under the ["issues", wsId] prefix, so they need
     // their own invalidation on recovery — otherwise events missed while
@@ -831,7 +858,10 @@ describe("useRealtimeSync — agent and runtime lists (MUL-11292)", () => {
     renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
     const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
     const reconnect = vi.mocked(ws.onReconnect).mock.calls[0]![0];
-    return { emit: (type: string) => onAny({ type, payload: {} } as never), reconnect };
+    return {
+      emit: (type: string, payload: unknown = {}) => onAny({ type, payload } as never),
+      reconnect,
+    };
   }
 
   // Both stay mounted for the whole workspace session in every open tab.
@@ -915,6 +945,262 @@ describe("useRealtimeSync — agent and runtime lists (MUL-11292)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(agentsFn).toHaveBeenCalledTimes(2);
     expect(runtimesFn).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
+  it("patches status_only agent:status events in place without refetching the agent list", async () => {
+    const { emit } = mountRealtime();
+    const initialAgent = {
+      id: "agent-1",
+      workspace_id: "ws-1",
+      runtime_id: "rt-1",
+      name: "Builder",
+      description: "",
+      instructions: "Keep me",
+      avatar_url: null,
+      runtime_mode: "cloud" as const,
+      runtime_config: {},
+      custom_args: [],
+      visibility: "workspace" as const,
+      permission_mode: "public_to" as const,
+      invocation_targets: [{ target_type: "workspace" as const, target_id: null }],
+      model: "",
+      status: "idle" as const,
+      max_concurrent_tasks: 2,
+      owner_id: "user-1",
+      skills: [{ id: "s-1", name: "lint", description: "" }],
+      runtime_availability: "online" as const,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const agentsFn = vi.fn(async () => [initialAgent]);
+    const detailFn = vi.fn(async () => initialAgent);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [initialAgent]);
+    qc.setQueryData(workspaceKeys.agent("ws-1", "agent-1"), initialAgent);
+    const unsubscribes = [
+      new QueryObserver(qc, { ...agentListOptions("ws-1"), queryFn: agentsFn }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: workspaceKeys.agent("ws-1", "agent-1"), queryFn: detailFn }).subscribe(() => {}),
+    ];
+
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-1", status: "working", updated_at: "2026-12-18T10:01:00Z" },
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(agentsFn).not.toHaveBeenCalled();
+    expect(detailFn).not.toHaveBeenCalled();
+    expect(qc.getQueryData<typeof initialAgent[]>(workspaceKeys.agents("ws-1"))?.[0]).toMatchObject({
+      id: "agent-1",
+      status: "working",
+      updated_at: "2026-12-18T10:01:00Z",
+      instructions: "Keep me",
+      runtime_availability: "online",
+    });
+    expect(qc.getQueryData<typeof initialAgent>(workspaceKeys.agent("ws-1", "agent-1"))?.status).toBe("working");
+
+    // Also skips refetch when a status_only event lands while hidden and the page is later shown.
+    await setPageVisible(false);
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-1", status: "idle", updated_at: "2026-12-18T10:02:00Z" },
+    });
+    await setPageVisible(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(agentsFn).not.toHaveBeenCalled();
+    expect(qc.getQueryData<typeof initialAgent[]>(workspaceKeys.agents("ws-1"))?.[0]?.status).toBe("idle");
+
+    // Unknown agent id in a status_only event still falls back to a coalesced refetch.
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-new", status: "working", updated_at: "2026-12-18T10:03:00Z" },
+    });
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(agentsFn).toHaveBeenCalledTimes(1);
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  });
+
+  it("preserves a pending daemon:register coalesced refresh when a status_only event arrives", async () => {
+    const { emit } = mountRealtime();
+    const initialAgent = {
+      id: "agent-1",
+      workspace_id: "ws-1",
+      runtime_id: "rt-1",
+      name: "Builder",
+      description: "",
+      instructions: "",
+      avatar_url: null,
+      runtime_mode: "cloud" as const,
+      runtime_config: {},
+      custom_args: [],
+      visibility: "workspace" as const,
+      permission_mode: "public_to" as const,
+      invocation_targets: [{ target_type: "workspace" as const, target_id: null }],
+      model: "",
+      status: "idle" as const,
+      max_concurrent_tasks: 2,
+      owner_id: "user-1",
+      skills: [],
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const agentsFn = vi.fn(async () => [initialAgent]);
+    const runtimesFn = vi.fn(async () => []);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [initialAgent]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), []);
+    const unsubscribes = [
+      new QueryObserver(qc, { ...agentListOptions("ws-1"), queryFn: agentsFn }).subscribe(() => {}),
+      new QueryObserver(qc, { ...runtimeListOptions("ws-1"), queryFn: runtimesFn }).subscribe(() => {}),
+    ];
+
+    emit("daemon:register");
+    await vi.advanceTimersByTimeAsync(200);
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-1", status: "working", updated_at: "2026-12-18T10:01:00Z" },
+    });
+    // Patched immediately without waiting for the daemon:register flush.
+    expect(qc.getQueryData<typeof initialAgent[]>(workspaceKeys.agents("ws-1"))?.[0]?.status).toBe("working");
+
+    // The earlier daemon:register mark still flushes after the coalescing window.
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(agentsFn).toHaveBeenCalledTimes(1);
+    expect(runtimesFn).toHaveBeenCalledTimes(1);
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  });
+
+  it("falls back to coalesced refresh on same-second reverse-order status_only events", async () => {
+    const { emit } = mountRealtime();
+    const initialAgent = {
+      id: "agent-1",
+      workspace_id: "ws-1",
+      runtime_id: "rt-1",
+      name: "Builder",
+      description: "",
+      instructions: "Keep me",
+      avatar_url: null,
+      runtime_mode: "cloud" as const,
+      runtime_config: {},
+      custom_args: [],
+      visibility: "workspace" as const,
+      permission_mode: "public_to" as const,
+      invocation_targets: [{ target_type: "workspace" as const, target_id: null }],
+      model: "",
+      status: "idle" as const,
+      max_concurrent_tasks: 2,
+      owner_id: "user-1",
+      skills: [],
+      runtime_availability: "online" as const,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const authoritativeAgent = {
+      ...initialAgent,
+      status: "idle" as const,
+      updated_at: "2026-12-18T10:00:05Z",
+    };
+    const agentsFn = vi.fn(async () => [authoritativeAgent]);
+    const detailFn = vi.fn(async () => authoritativeAgent);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [initialAgent]);
+    qc.setQueryData(workspaceKeys.agent("ws-1", "agent-1"), initialAgent);
+    const unsubscribes = [
+      new QueryObserver(qc, { ...agentListOptions("ws-1"), queryFn: agentsFn }).subscribe(() => {}),
+      new QueryObserver(qc, { queryKey: workspaceKeys.agent("ws-1", "agent-1"), queryFn: detailFn }).subscribe(() => {}),
+    ];
+
+    // Run starts and ends within the same second; `idle` arrives before `working`.
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-1", status: "idle", updated_at: "2026-12-18T10:00:05Z" },
+    });
+    expect(agentsFn).not.toHaveBeenCalled();
+    expect(detailFn).not.toHaveBeenCalled();
+
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-1", status: "working", updated_at: "2026-12-18T10:00:05Z" },
+    });
+    // Must not get stuck on `working`, and must schedule coalesced refresh for both list and detail.
+    expect(qc.getQueryData<typeof initialAgent[]>(workspaceKeys.agents("ws-1"))?.[0]?.status).toBe("idle");
+    expect(qc.getQueryData<typeof initialAgent>(workspaceKeys.agent("ws-1", "agent-1"))?.status).toBe("idle");
+
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+    expect(agentsFn).toHaveBeenCalledTimes(1);
+    expect(detailFn).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData<typeof initialAgent[]>(workspaceKeys.agents("ws-1"))?.[0]?.status).toBe("idle");
+    expect(qc.getQueryData<typeof initialAgent>(workspaceKeys.agent("ws-1", "agent-1"))?.status).toBe("idle");
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  });
+
+  it("keeps the 30s availability poll on schedule while status_only events continuously patch another agent", async () => {
+    vi.setSystemTime(new Date("2026-12-18T10:00:00.000Z"));
+    const { emit } = mountRealtime();
+    const agentA = {
+      id: "agent-a",
+      workspace_id: "ws-1",
+      runtime_id: "rt-a",
+      name: "Unstable Agent",
+      description: "",
+      instructions: "",
+      avatar_url: null,
+      runtime_mode: "local" as const,
+      runtime_config: {},
+      custom_args: [],
+      visibility: "workspace" as const,
+      permission_mode: "public_to" as const,
+      invocation_targets: [{ target_type: "workspace" as const, target_id: null }],
+      model: "",
+      status: "idle" as const,
+      max_concurrent_tasks: 2,
+      owner_id: "user-1",
+      skills: [],
+      runtime_availability: "unstable" as const,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+      archived_at: null,
+      archived_by: null,
+    };
+    const agentB = {
+      ...agentA,
+      id: "agent-b",
+      runtime_id: "rt-b",
+      name: "Active Agent",
+      runtime_availability: "online" as const,
+    };
+    let fetchCount = 0;
+    const agentsFn = vi.fn(async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) return [agentA, agentB];
+      return [{ ...agentA, runtime_availability: "offline" as const }, agentB];
+    });
+
+    const unsubscribe = new QueryObserver(qc, {
+      ...agentListOptions("ws-1"),
+      queryFn: agentsFn,
+    }).subscribe(() => {});
+
+    // Initial server fetch at t = 0.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agentsFn).toHaveBeenCalledTimes(1);
+
+    // Agent B changes status at t = 20s; this must NOT reset the 30s poll to t = 50s.
+    await vi.advanceTimersByTimeAsync(20_000);
+    emit("agent:status", {
+      status_only: true,
+      agent: { id: "agent-b", status: "working", updated_at: "2026-12-18T10:00:20Z" },
+    });
+    expect(qc.getQueryData<typeof agentA[]>(workspaceKeys.agents("ws-1"))?.[1]?.status).toBe("working");
+    expect(agentsFn).toHaveBeenCalledTimes(1);
+
+    // At t = 30s, the poll fires on time and observes agent A aged to offline.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(agentsFn).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData<typeof agentA[]>(workspaceKeys.agents("ws-1"))?.[0]?.runtime_availability).toBe("offline");
     unsubscribe();
   });
 });
@@ -2382,6 +2668,151 @@ describe("useRealtimeSync — coalesced squad member-status refreshes", () => {
     } finally {
       unsubStatus();
       unsubList();
+    }
+  });
+});
+
+describe("useRealtimeSync — scoped and coalesced commentTriggerPreview refreshes", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnWindowFocus: false } },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  function mountRealtime() {
+    const ws = createMockWs();
+    const stores = createStores();
+    renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+    const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+    return {
+      emit: (type: string, payload: unknown = {}) =>
+        act(() => {
+          onAny({ type, payload } as never);
+        }),
+    };
+  }
+
+  it("ignores other issues and chat tasks, coalesces same-issue refreshes, defers while hidden, and falls back when issue_id is omitted", async () => {
+    const { emit } = mountRealtime();
+    const keyA = [...issueKeys.commentTriggerPreview("issue-a"), "sig-a"] as const;
+    const keyB = [...issueKeys.commentTriggerPreview("issue-b"), "sig-b"] as const;
+    const fnA = vi.fn(async () => ({ triggers: [] }));
+    const fnB = vi.fn(async () => ({ triggers: [] }));
+    qc.setQueryData(keyA, { triggers: [] });
+    qc.setQueryData(keyB, { triggers: [] });
+    const unsubA = new QueryObserver(qc, { queryKey: keyA, queryFn: fnA }).subscribe(() => {});
+    const unsubB = new QueryObserver(qc, { queryKey: keyB, queryFn: fnB }).subscribe(() => {});
+
+    try {
+      // Tasks for another issue or pure chat sessions must not refetch issue-a.
+      emit("task:queued", { task_id: "t-b", issue_id: "issue-b" });
+      emit("task:completed", { task_id: "t-b", issue_id: "issue-b" });
+      emit("task:queued", { task_id: "t-chat", chat_session_id: "chat-1" });
+      emit("task:completed", { task_id: "t-chat", chat_session_id: "chat-1" });
+      emit("task:usage", { task_id: "t-a", issue_id: "issue-a" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnA).not.toHaveBeenCalled();
+      expect(fnB).toHaveBeenCalledTimes(1);
+
+      // Burst of task events on issue-a coalesces into a single refetch.
+      emit("task:queued", { task_id: "t-a1", issue_id: "issue-a" });
+      emit("task:dispatch", { task_id: "t-a1", issue_id: "issue-a" });
+      emit("task:completed", { task_id: "t-a1", issue_id: "issue-a" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(1);
+      expect(fnB).toHaveBeenCalledTimes(1);
+
+      // Hidden tab does zero refetches until focus returns.
+      act(() => {
+        focusManager.setFocused(false);
+      });
+      emit("task:queued", { task_id: "t-a2", issue_id: "issue-a" });
+      emit("task:completed", { task_id: "t-a2", issue_id: "issue-a" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS * 3);
+      expect(fnA).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        focusManager.setFocused(true);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fnA).toHaveBeenCalledTimes(2);
+      expect(fnB).toHaveBeenCalledTimes(1);
+
+      // Legacy / unscoped non-chat task event missing issue_id falls back to all previews.
+      emit("task:completed", { task_id: "t-legacy" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(3);
+      expect(fnB).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubA();
+      unsubB();
+    }
+  });
+
+  it("refreshes open comment trigger previews when an agent is archived or restored, even though its chat cancellations carry no issue_id", async () => {
+    const { emit } = mountRealtime();
+    const keyA = [...issueKeys.commentTriggerPreview("issue-a"), "sig-a"] as const;
+    const fnA = vi.fn(async () => ({ triggers: [] }));
+    qc.setQueryData(keyA, { triggers: [] });
+    const unsubA = new QueryObserver(qc, { queryKey: keyA, queryFn: fnA }).subscribe(() => {});
+
+    try {
+      // Archive cancellation event for a chat task: empty issue_id, chat scope.
+      emit("task:cancelled", { task_id: "t-chat", agent_id: "agent-1", issue_id: "", chat_session_id: "chat-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnA).not.toHaveBeenCalled();
+
+      // agent:status fires on every run start/end and must not refresh previews.
+      emit("agent:status", { agent_id: "agent-1", status: "idle" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnA).not.toHaveBeenCalled();
+
+      emit("agent:archived", { agent_id: "agent-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(1);
+
+      emit("agent:restored", { agent_id: "agent-1" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnA).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubA();
+    }
+  });
+
+  it("refreshes open comment trigger previews when a runtime teardown unbinds an agent, but not on ordinary agent:status", async () => {
+    const { emit } = mountRealtime();
+    const keyX = [...issueKeys.commentTriggerPreview("issue-x"), "sig-x"] as const;
+    const fnX = vi.fn(async () => ({ triggers: [] }));
+    qc.setQueryData(keyX, { triggers: [] });
+    const unsubX = new QueryObserver(qc, { queryKey: keyX, queryFn: fnX }).subscribe(() => {});
+
+    try {
+      // The teardown cancels the agent's task on another issue: X is untouched.
+      emit("task:cancelled", { task_id: "t-y", agent_id: "agent-1", issue_id: "issue-y" });
+      // Ordinary status flips, and payloads without runtime_bound, do not refresh.
+      emit("agent:status", { agent: { id: "agent-1", status: "idle", runtime_bound: true } });
+      emit("agent:status", { agent: { id: "agent-1", status: "working" } });
+      emit("agent:status", { agent_id: "agent-1", status: "idle" });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 200);
+      expect(fnX).not.toHaveBeenCalled();
+
+      emit("agent:status", { agent: { id: "agent-1", status: "idle", runtime_bound: false } });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(fnX).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubX();
     }
   });
 });

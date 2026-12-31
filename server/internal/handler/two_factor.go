@@ -15,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -125,8 +124,7 @@ const (
 	// totpSetupTTL is how long a started authenticator setup can be confirmed.
 	totpSetupTTL = 15 * time.Minute
 
-	twoFactorSetupCodeTTL      = 10 * time.Minute
-	twoFactorSetupCodeInterval = 60 * time.Second
+	twoFactorSetupCodeTTL = 10 * time.Minute
 
 	twoFactorSessionOnlyMessage = "two-step verification can only be managed from a signed-in session"
 	// twoFactorRequiredMessage is what a client that predates two-step
@@ -146,9 +144,8 @@ var (
 )
 
 type TwoFactorStatusResponse struct {
-	// Available is false when the server has two-step verification switched
-	// off, or when the account has it off and the server can set up neither
-	// method.
+	// Available is false when the account has two-step verification off and
+	// the server can set up neither method.
 	Available              bool    `json:"available"`
 	Enabled                bool    `json:"enabled"`
 	EnabledAt              *string `json:"enabled_at"`
@@ -226,26 +223,9 @@ func requireTwoFactorSession(w http.ResponseWriter, r *http.Request) (string, bo
 	return requireUserID(w, r)
 }
 
-func (h *Handler) twoFactorSwitchedOn(ctx context.Context) bool {
-	return featureflags.TwoFactorAuthEnabled(ctx, h.FeatureFlags)
-}
-
-// requireTwoFactorSwitchedOn refuses the request when the server has two-step
-// verification switched off.
-func (h *Handler) requireTwoFactorSwitchedOn(w http.ResponseWriter, r *http.Request) bool {
-	if h.twoFactorSwitchedOn(r.Context()) {
-		return true
-	}
-	writeFeatureDisabled(w, twoFactorNotAvailableCode, twoFactorNotAvailableMessage)
-	return false
-}
-
 // requireTOTPAvailable refuses the request unless authenticator apps can be
-// set up here: switched on, and with a key to seal their secrets.
-func (h *Handler) requireTOTPAvailable(w http.ResponseWriter, r *http.Request) bool {
-	if !h.requireTwoFactorSwitchedOn(w, r) {
-		return false
-	}
+// set up here, which takes a key to seal their secrets.
+func (h *Handler) requireTOTPAvailable(w http.ResponseWriter) bool {
 	if h.TwoFactorSecretBox == nil {
 		writeFeatureDisabled(w, twoFactorNotAvailableCode, totpNotAvailableMessage)
 		return false
@@ -255,11 +235,8 @@ func (h *Handler) requireTOTPAvailable(w http.ResponseWriter, r *http.Request) b
 
 // twoFactorOffStatus is the status of an account with two-step verification
 // off: only what the server offers.
-func (h *Handler) twoFactorOffStatus(ctx context.Context) TwoFactorStatusResponse {
+func (h *Handler) twoFactorOffStatus() TwoFactorStatusResponse {
 	status := TwoFactorStatusResponse{Passkeys: []PasskeyResponse{}}
-	if !h.twoFactorSwitchedOn(ctx) {
-		return status
-	}
 	status.TOTPAvailable = h.TwoFactorSecretBox != nil
 	status.PasskeysAvailable = h.Passkeys != nil
 	status.Available = status.TOTPAvailable || status.PasskeysAvailable
@@ -267,10 +244,7 @@ func (h *Handler) twoFactorOffStatus(ctx context.Context) TwoFactorStatusRespons
 }
 
 func (h *Handler) twoFactorStatus(ctx context.Context, userID pgtype.UUID) (TwoFactorStatusResponse, error) {
-	status := h.twoFactorOffStatus(ctx)
-	if !h.twoFactorSwitchedOn(ctx) {
-		return status, nil
-	}
+	status := h.twoFactorOffStatus()
 	row, err := h.Queries.GetUserTwoFactor(ctx, userID)
 	if isNotFound(err) {
 		return status, nil
@@ -364,7 +338,7 @@ func (h *Handler) SendTwoFactorEmailCode(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !h.twoFactorOffStatus(r.Context()).Available {
+	if !h.twoFactorOffStatus().Available {
 		writeFeatureDisabled(w, twoFactorNotAvailableCode, twoFactorNotAvailableMessage)
 		return
 	}
@@ -382,32 +356,8 @@ func (h *Handler) SendTwoFactorEmailCode(w http.ResponseWriter, r *http.Request)
 	}
 	email := normalizeEmail(user.Email)
 
-	latest, err := h.Queries.GetLatestCodeByEmail(r.Context(), db.GetLatestCodeByEmailParams{
-		Email: email, Purpose: auth.VerificationPurposeTwoFactor,
-	})
-	if err == nil && time.Since(latest.CreatedAt.Time) < twoFactorSetupCodeInterval {
-		writeError(w, http.StatusTooManyRequests, "please wait before requesting another code")
-		return
-	}
-
-	code, err := generateCode()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to generate code")
-		return
-	}
-	if err := h.Queries.InvalidateActiveVerificationCodes(r.Context(), db.InvalidateActiveVerificationCodesParams{
-		Email: email, Purpose: auth.VerificationPurposeTwoFactor,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
-		return
-	}
-	if _, err := h.Queries.CreateVerificationCode(r.Context(), db.CreateVerificationCodeParams{
-		Email:     email,
-		CodeHash:  auth.HashVerificationCodeFor(auth.VerificationPurposeTwoFactor, email, code),
-		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(twoFactorSetupCodeTTL), Valid: true},
-		Purpose:   auth.VerificationPurposeTwoFactor,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store verification code")
+	code, ok := h.issueVerificationCode(w, r, auth.VerificationPurposeTwoFactor, email, twoFactorSetupCodeTTL)
+	if !ok {
 		return
 	}
 	if err := h.EmailService.SendTwoFactorSetupCode(service.TwoFactorCodeEmail{
@@ -465,9 +415,7 @@ func (h *Handler) redeemTwoFactorEmailCode(w http.ResponseWriter, r *http.Reques
 		writeErrorCode(w, http.StatusBadRequest, twoFactorInvalidCode, "invalid or expired code")
 		return false
 	}
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeTwoFactor, email)
 	return true
 }
 
@@ -508,7 +456,7 @@ func (h *Handler) StartTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireTOTPAvailable(w, r) {
+	if !h.requireTOTPAvailable(w) {
 		return
 	}
 	var req MethodSetupRequest
@@ -607,7 +555,7 @@ func (h *Handler) ConfirmTOTPSetup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireTOTPAvailable(w, r) {
+	if !h.requireTOTPAvailable(w) {
 		return
 	}
 	var req TOTPConfirmRequest
@@ -1039,9 +987,6 @@ func (h *Handler) confirmSecondFactor(w http.ResponseWriter, r *http.Request) (d
 	if !ok {
 		return db.User{}, twoFactorPeriod{}, false
 	}
-	if !h.requireTwoFactorSwitchedOn(w, r) {
-		return db.User{}, twoFactorPeriod{}, false
-	}
 	var req SecondFactorRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1147,7 +1092,7 @@ func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
 	status, err := h.twoFactorStatus(r.Context(), user.ID)
 	if err != nil {
 		// It is off; only the summary could not be read back.
-		status = h.twoFactorOffStatus(r.Context())
+		status = h.twoFactorOffStatus()
 	}
 	writeJSON(w, http.StatusOK, status)
 }
@@ -1162,9 +1107,6 @@ func (h *Handler) DisableTwoFactor(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RemoveTOTP(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
-		return
-	}
-	if !h.requireTwoFactorSwitchedOn(w, r) {
 		return
 	}
 	var req SecondFactorRequest
@@ -1367,9 +1309,6 @@ func (h *Handler) notifyRecoveryCodeUsed(ctx context.Context, user db.User, peri
 // A failure to read the account's state is answered as an error, never as
 // "no second factor needed".
 func (h *Handler) requireSecondFactorForLogin(w http.ResponseWriter, r *http.Request, user db.User, firstFactor string) bool {
-	if !h.twoFactorSwitchedOn(r.Context()) {
-		return false
-	}
 	enabled, ok := h.twoFactorEnabled(w, r, user.ID)
 	if !ok {
 		return true
@@ -1455,12 +1394,6 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "challenge and a second factor are required")
 		return
 	}
-	if !h.twoFactorSwitchedOn(r.Context()) {
-		// Switched off since the first step: signing in again needs no second
-		// factor.
-		writeLoginChallengeExpired(w)
-		return
-	}
 
 	tokenHash := auth.HashToken(challenge)
 	pending, err := h.Queries.ConsumeLoginChallengeAttempt(r.Context(), db.ConsumeLoginChallengeAttemptParams{
@@ -1534,17 +1467,17 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 // When the session cannot be issued it answers with the error instead and
 // returns false.
 func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return false
 		}
 		slog.Warn("sign-in failed to issue a token", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return false
 	}
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 	if h.CFSigner != nil {

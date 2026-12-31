@@ -18,9 +18,12 @@ const (
 	localGHPRPollInterval = 90 * time.Second
 	// localGHPRIdleMaxTicks caps the idle backoff at 10 ticks (15 minutes).
 	localGHPRIdleMaxTicks = 10
-	localGHPRPollPerTick  = 15
-	localGHPRViewTimeout  = 8 * time.Second
-	localGHPRJSONFields   = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
+	// localGHPRHintedIdleMaxTicks is the cap (2 hours) for an empty list while
+	// the server pushes daemon:local_prs_changed.
+	localGHPRHintedIdleMaxTicks = 80
+	localGHPRPollPerTick        = 15
+	localGHPRViewTimeout        = 8 * time.Second
+	localGHPRJSONFields         = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
 )
 
 type localPRCursor struct {
@@ -33,7 +36,7 @@ type localPRCursor struct {
 // keeps coming back empty or failing. A workspace without an entry is polled
 // every tick.
 type localPRIdleBackoff struct {
-	every int // poll every N ticks: 2, 4, 8, then localGHPRIdleMaxTicks
+	every int // poll every N ticks: 2, 4, 8, ... up to the cap
 	wait  int // ticks left to skip before the next poll
 }
 
@@ -100,7 +103,7 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 		}
 		// The workspace now has a local PR to refresh: drop any idle backoff
 		// so the next tick polls it.
-		d.recordLocalPRPoll(activeTask.WorkspaceID, false)
+		d.resetLocalPRBackoff(activeTask.WorkspaceID)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -109,8 +112,9 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 // (installation_id = 0) across hosted workspaces using the host's `gh` CLI so
 // PR sidebar cards, CI status, and merge→Done automation stay current even
 // without a GitHub App installation (#8111). Workspaces with zero local PRs
-// incur no `gh` invocations, and their local-prs calls back off from every
-// tick to every 15 minutes while the list stays empty (MUL-11804).
+// incur no `gh` invocations, and their local-prs calls back off while the list
+// stays empty (MUL-11804): to every 2 hours when the server hints that the list
+// may have changed (MUL-12420), to every 15 minutes when it does not.
 func (d *Daemon) runLocalGHPRSyncLoop(ctx context.Context) {
 	ticker := time.NewTicker(localGHPRPollInterval)
 	defer ticker.Stop()
@@ -139,35 +143,50 @@ func (d *Daemon) advanceLocalPRCursor(wsID string, next localPRCursor) {
 	d.localPRPollCursor[wsID] = next
 }
 
+// localPRIdleMaxTicks is the backoff cap for an empty local-prs list. It
+// follows the live connection: without hints, polling is the only way to learn
+// that another machine or a teammate linked a PR.
+func (d *Daemon) localPRIdleMaxTicks() int {
+	if d.wsRPC.supportsLocalPRHints() {
+		return localGHPRHintedIdleMaxTicks
+	}
+	return localGHPRIdleMaxTicks
+}
+
 // localPRPollDue reports whether this tick should call local-prs for wsID,
-// consuming one skipped tick when the workspace is backing off.
+// consuming one skipped tick when the workspace is backing off. A wait chosen
+// while hints were live is cut to the current cap once they are not.
 func (d *Daemon) localPRPollDue(wsID string) bool {
+	maxTicks := d.localPRIdleMaxTicks()
 	d.localPRPollMu.Lock()
 	defer d.localPRPollMu.Unlock()
 	b, ok := d.localPRPollIdle[wsID]
 	if !ok || b.wait <= 0 {
 		return true
 	}
-	b.wait--
+	b.wait = min(b.wait, maxTicks-1) - 1
 	d.localPRPollIdle[wsID] = b
 	return false
 }
 
-// recordLocalPRPoll doubles the polling interval for wsID after an empty or
-// failed local-prs call (2, 4, 8, then 10 ticks: 3m, 6m, 12m, 15m) and resets
-// it to every tick once the workspace has local PRs to refresh.
-func (d *Daemon) recordLocalPRPoll(wsID string, idle bool) {
+// backOffLocalPRPoll doubles the polling interval for wsID after an empty or
+// failed local-prs call, up to maxTicks.
+func (d *Daemon) backOffLocalPRPoll(wsID string, maxTicks int) {
 	d.localPRPollMu.Lock()
 	defer d.localPRPollMu.Unlock()
-	if !idle {
-		delete(d.localPRPollIdle, wsID)
-		return
-	}
 	if d.localPRPollIdle == nil {
 		d.localPRPollIdle = make(map[string]localPRIdleBackoff)
 	}
-	every := min(max(d.localPRPollIdle[wsID].every*2, 2), localGHPRIdleMaxTicks)
+	every := min(max(d.localPRPollIdle[wsID].every*2, 2), maxTicks)
 	d.localPRPollIdle[wsID] = localPRIdleBackoff{every: every, wait: every - 1}
+}
+
+// resetLocalPRBackoff polls wsID on the next tick, and on every tick for as
+// long as it has local PRs to refresh.
+func (d *Daemon) resetLocalPRBackoff(wsID string) {
+	d.localPRPollMu.Lock()
+	defer d.localPRPollMu.Unlock()
+	delete(d.localPRPollIdle, wsID)
 }
 
 func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
@@ -201,11 +220,16 @@ func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
 		listCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		prs, err := d.client.ListDaemonLocalGitHubPRs(listCtx, wsID, cursor.Owner, cursor.Repo, cursor.Number, localGHPRPollPerTick)
 		cancel()
-		idle := err != nil || len(prs) == 0
-		d.recordLocalPRPoll(wsID, idle)
-		if idle {
+		if err != nil {
+			// The list may well have PRs, and no hint announces a recovery.
+			d.backOffLocalPRPoll(wsID, localGHPRIdleMaxTicks)
 			continue
 		}
+		if len(prs) == 0 {
+			d.backOffLocalPRPoll(wsID, d.localPRIdleMaxTicks())
+			continue
+		}
+		d.resetLocalPRBackoff(wsID)
 		batch := make([]SyncGitHubPRItem, 0, len(prs))
 		var lastAttempted localPRCursor
 		for _, pr := range prs {

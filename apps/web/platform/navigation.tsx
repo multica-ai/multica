@@ -7,7 +7,21 @@ import {
   NavigationProvider,
   type NavigationAdapter,
 } from "@multica/views/navigation";
-import { canGoBackInApp } from "./in-app-history";
+import {
+  buildDesktopDeepLinkUrl,
+  confirmDesktopInstallation,
+  isDesktopOS,
+  launchDesktopDeepLink,
+  parseDesktopHandoffTarget,
+} from "@multica/core/desktop-handoff";
+import { detectWebOS } from "./client-os";
+import {
+  backToReturnPath,
+  canGoBackInApp,
+  pushWithReturnPath,
+  replaceReturnEntry,
+  returnEntryPath,
+} from "./in-app-history";
 
 /**
  * Web half of the `multica:navigate` bridge — the event shared content
@@ -34,7 +48,7 @@ function useInternalLinkHandler(router: ReturnType<typeof useRouter>) {
         window.open(
           window.location.origin + path,
           "_blank",
-          "noopener,noreferrer",
+          "noopener",
         );
         return;
       }
@@ -111,14 +125,29 @@ function NavigationProviderInner({
     back: router.back,
     forward: router.forward,
     canGoBack: canGoBackInApp,
+    pushWithReturnPath,
+    backToReturnPath,
+    returnEntryPath,
+    replaceReturnEntry,
     pathname,
     searchParams: new URLSearchParams(searchParams.toString()),
     hash,
     getShareableUrl: (path: string) =>
       typeof window === "undefined" ? path : window.location.origin + path,
     openInDesktop: (path: string) => {
-      const url = window.location.origin + path;
-      window.location.href = `multica://open/issue?url=${encodeURIComponent(url)}`;
+      const target = parseDesktopHandoffTarget(path);
+      if (!target) return;
+      const deepLink = buildDesktopDeepLinkUrl(target, window.location.origin);
+      if (!deepLink) return;
+      const os = detectWebOS();
+      if (isDesktopOS(os)) {
+        confirmDesktopInstallation({
+          os,
+          kind: target.kind,
+          source: "open_click",
+        });
+      }
+      launchDesktopDeepLink(deepLink);
     },
     // router.prefetch is a no-op in dev mode by Next.js design; in production
     // it warms the RSC payload + route chunk so the next push() commits with

@@ -313,24 +313,35 @@ export function NotificationsTab() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-auto min-w-56"
+                  className="min-h-7 w-auto max-w-full py-1 text-left whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0 sm:min-w-56"
                   aria-label={t(($) => $.notifications.leaving.auto_label)}
                 >
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent align="end" alignItemWithTrigger={false} className="w-auto min-w-(--anchor-width)">
+                <SelectContent
+                  align="end"
+                  alignItemWithTrigger={false}
+                  className="w-auto min-w-(--anchor-width) max-w-[calc(100vw-2rem)]"
+                >
                   {AUTO_ARCHIVE_PRESET_ORDER.map((preset) => (
-                    <SelectItem key={preset} value={preset}>
+                    <SelectItem
+                      key={preset}
+                      value={preset}
+                      className="[&>:first-child]:min-w-0 [&>:first-child]:shrink [&>:first-child]:flex-wrap [&>:first-child]:whitespace-normal"
+                    >
                       {t(($) => $.notifications.leaving.auto_presets[preset])}
                       {preset === "handled" && (
-                        <Badge variant="secondary">
+                        <Badge variant="secondary" className="shrink-0 whitespace-nowrap">
                           {t(($) => $.notifications.leaving.auto_recommended)}
                         </Badge>
                       )}
                     </SelectItem>
                   ))}
                   <SelectSeparator />
-                  <SelectItem value="custom">
+                  <SelectItem
+                    value="custom"
+                    className="[&>:first-child]:min-w-0 [&>:first-child]:shrink [&>:first-child]:flex-wrap [&>:first-child]:whitespace-normal"
+                  >
                     {t(($) => $.notifications.leaving.auto_presets.custom_item)}
                   </SelectItem>
                 </SelectContent>
@@ -413,8 +424,6 @@ export function NotificationsTab() {
           )}
         </SettingsCard>
 
-        {/* Web-only: the browser permission banners require. Renders nothing on
-            desktop (OS-native delivery) or where the Notification API is absent. */}
         <BrowserNotificationSetting />
       </SettingsSection>
     </SettingsTab>

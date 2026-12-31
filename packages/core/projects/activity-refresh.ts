@@ -5,8 +5,8 @@ import { projectKeys } from "./queries";
 
 /**
  * A project's last_activity_at is the newest activity among its issues, so
- * every event that advances an issue's activity can move it. Only the
- * Projects page and a sidebar ordered by activity show it, while the project
+ * every event that advances an issue's activity can move it. The Projects
+ * page, open pickers and a sidebar ordered by activity show it, while the project
  * list stays mounted almost everywhere and recomputes stats for every project
  * on each request. So the list is refreshed for activity only while a view
  * that shows it is mounted; otherwise the workspace is noted, and the list is

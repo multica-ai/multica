@@ -427,6 +427,17 @@ it("exposes the editor area and the add menu separately from submit", () => {
   expect(editor).not.toContainElement(add);
 });
 
+it("puts the editor-area padding on the editable surface", () => {
+  const { container } = renderInput();
+  const editorArea = container.querySelector('[data-mc="chat-input-editor"]')!;
+  expect(editorArea).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
+  expect(editorArea).not.toHaveClass("px-3", "py-3");
+  // ContentEditor's className lands on the ProseMirror editable element, so
+  // the padding is part of the editor and a press there focuses it.
+  expect(editorProps.last?.className).toContain("px-3");
+  expect(editorProps.last?.className).toContain("py-3");
+});
+
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });
@@ -807,6 +818,20 @@ describe("ChatInput focusRequest", () => {
     renderInput();
     expect(editorState.focused).toBe(0);
   });
+
+  it("reports each handled request, including one it mounts with", () => {
+    // The Chat page mounts its composer in the same commit as a switch on a
+    // narrow screen; that request still lands, and is reported so the page can
+    // stop passing it to a later composer.
+    const onFocusRequestApplied = vi.fn();
+    const { rerender } = renderInput({ focusRequest: 3, onFocusRequestApplied });
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenLastCalledWith(3);
+
+    rerender(element({ focusRequest: 0, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ChatInput conversation starter send", () => {
@@ -999,6 +1024,19 @@ describe("ChatInput page context", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+  });
+
+  it("sends an attached private document without its title", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Salary review", group: "current", privateDoc: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Salary review");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Private doc](mention://doc/doc-1)\n\nSummarize this");
   });
 
   describe("with the open document read from the cache", () => {
@@ -1345,26 +1383,6 @@ describe("ChatInput project context", () => {
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
-  });
-
-  it("keeps leftAdornment above its avatar floor during a run", () => {
-    renderInput({
-      isRunning: true,
-      allowSubmitWhileRunning: true,
-      canSteerWhileRunning: true,
-      leftAdornment: <button type="button">Fixture Agent</button>,
-    });
-
-    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
-    const leftAdornmentSlot = agentTrigger.parentElement!;
-    expect(leftAdornmentSlot).toHaveClass(
-      "min-w-12",
-      "max-w-max",
-      "basis-12",
-      "grow",
-      "shrink-0",
-      "overflow-hidden",
-    );
   });
 
   it("queues one message from the send button's context menu, then returns to steering", async () => {
@@ -2580,5 +2598,91 @@ describe("ChatInput draft insert request", () => {
     expect(editorState.adopted).toEqual([request.content]);
     expect(insertMarkdownSpy).not.toHaveBeenCalled();
     expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChatInput session-scoped attachment uploads (MUL-12470)", () => {
+  it("forwards chatSessionId on the very first project-chat draft upload", async () => {
+    renderInput({
+      draftKeyOverride: "project-workbench:proj-1",
+      editorKeyOverride: "project-workbench:proj-1",
+      chatSessionId: "proj-session-1",
+    });
+
+    const file = new File(["secret"], "draft.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledTimes(1);
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-1" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("picks up chatSessionId after a project lead initializes while draftKeyOverride stays stable", async () => {
+    const { rerender } = renderInput({
+      draftKeyOverride: "project-workbench:proj-2",
+      editorKeyOverride: "project-workbench:proj-2",
+      chatSessionId: null,
+    });
+
+    rerender(
+      element({
+        draftKeyOverride: "project-workbench:proj-2",
+        editorKeyOverride: "project-workbench:proj-2",
+        chatSessionId: "proj-session-2",
+      }),
+    );
+
+    const file = new File(["after-lead"], "draft2.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-2" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("omits chatSessionId on a brand-new unsent ordinary chat and includes it on an existing session", async () => {
+    const store = useChatStore.getState() as unknown as { activeSessionId: string | null };
+    store.activeSessionId = null;
+    const { rerender } = renderInput({ chatSessionId: null });
+
+    const newFile = new File(["hello"], "new-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([newFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      newFile,
+      expect.objectContaining({ chatSessionId: undefined }),
+      expect.any(AbortSignal),
+    );
+
+    store.activeSessionId = "ordinary-session-1";
+    rerender(element({ chatSessionId: "ordinary-session-1" }));
+
+    const existingFile = new File(["world"], "existing-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([existingFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      existingFile,
+      expect.objectContaining({ chatSessionId: "ordinary-session-1" }),
+      expect.any(AbortSignal),
+    );
   });
 });

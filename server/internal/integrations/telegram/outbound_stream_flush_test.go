@@ -49,6 +49,8 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 	q := newTelegramOutboundQueries(t)
 	q.channelOrigin = true
 	o := NewOutbound(q, nil, api.URL, api.Client(), nil)
+	clock := newAuditClock()
+	o.now = clock.now
 	ctx, cancel := context.WithCancel(context.Background())
 	o.Start(ctx)
 	defer func() {
@@ -72,12 +74,10 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 	}
 
 	// Leave 150ms of the edit interval, so the test does not wait out all of it.
-	o.mu.Lock()
-	schedule := o.streams[taskID].schedule
-	o.mu.Unlock()
-	schedule.mu.Lock()
-	schedule.lastEdit = time.Now().Add(150*time.Millisecond - privateEditInterval)
-	schedule.mu.Unlock()
+	// The clock stands still, so the interval stays open until the test ends it;
+	// a flush timer that fires early finds the slot closed and is armed again.
+	const left = 150 * time.Millisecond
+	clock.advance(privateEditInterval - left)
 
 	o.handleTaskMessage(frame(" will check the open pull requests"))
 	if got := snapshot(); len(got) != 1 {
@@ -85,7 +85,8 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 	}
 
 	// No further frame arrives: the agent is in a tool call.
-	deadline := time.Now().Add(3 * time.Second)
+	clock.advance(left)
+	deadline := time.Now().Add(arrivalTimeout)
 	for len(snapshot()) < 2 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}

@@ -119,6 +119,7 @@ import {
   getSavedChatScroll,
   isSteeredMessageId,
   saveChatScroll,
+  sentRowId,
 } from "./chat-view-memory";
 
 // ─── Public component ────────────────────────────────────────────────────
@@ -127,6 +128,8 @@ export type ChatMessageEnterTransition = "next" | "prev" | "fade";
 
 export interface ChatMessageListScrollHandle {
   pageScroll: (direction: "up" | "down") => boolean;
+  /** Whether the reader is following the conversation and nothing has grown out of view. */
+  isAtLiveEnd: () => boolean;
 }
 
 interface ChatMessageListProps {
@@ -247,12 +250,12 @@ function isContextCompactedNotice(message: ChatMessage): boolean {
 /**
  * Row key for a persisted message. Assistant turns carrying a task_id key on
  * the task so they can inherit the live row; everything else keys on its own
- * id.
+ * id. A message sent from here keeps the key of its optimistic row.
  */
 function messageRowKey(message: ChatMessage): string {
   return message.role === "assistant" && message.task_id
-    ? `task:${message.task_id}`
-    : message.id;
+    ? `task:${sentRowId(message.task_id)}`
+    : sentRowId(message.id);
 }
 
 function LoadingHistory() {
@@ -319,6 +322,7 @@ export function ChatMessageList({
   const {
     canJump,
     isLatched,
+    isReaderAtLiveEnd,
     following,
     onContentHeightChanged,
     disengage,
@@ -384,11 +388,12 @@ export function ChatMessageList({
         el.scrollBy?.({ top: delta, behavior: "smooth" });
         return true;
       },
+      isAtLiveEnd: isReaderAtLiveEnd,
     };
     return () => {
       scrollHandleRef.current = null;
     };
-  }, [disengage, engage, scrollContainerEl, scrollHandleRef]);
+  }, [disengage, engage, isReaderAtLiveEnd, scrollContainerEl, scrollHandleRef]);
 
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
@@ -446,11 +451,6 @@ export function ChatMessageList({
   // waiting_local_directory) and live steps share one stable `task:<taskId>`
   // row and one unified ThinkingStream header with zero footer-to-row jump.
   const showLiveTimeline = !!pendingTaskId && !pendingAlreadyPersisted;
-  const canFetchLiveTimeline = isTaskMessageTaskId(pendingTaskId) && !pendingAlreadyPersisted;
-  const { data: liveTaskMessages } = useQuery({
-    ...taskMessagesOptions(pendingTaskId ?? ""),
-    enabled: canFetchLiveTimeline,
-  });
 
   // Persisted messages plus, while a task is in flight, one synthetic trailing
   // row for it. When the assistant message persists, `showLiveTimeline` goes
@@ -472,7 +472,7 @@ export function ChatMessageList({
         taskId: message.task_id ?? null,
       }));
     if (showLiveTimeline && pendingTaskId) {
-      items.push({ key: `task:${pendingTaskId}`, kind: "live", taskId: pendingTaskId });
+      items.push({ key: `task:${sentRowId(pendingTaskId)}`, kind: "live", taskId: pendingTaskId });
     }
     return items;
   }, [messages, showLiveTimeline, pendingTaskId]);
@@ -667,14 +667,12 @@ export function ChatMessageList({
       : null;
   const tailItem = renderItems[renderItems.length - 1];
   const liveEndKey = tailItem?.key ?? null;
-  // Changes when the last row is new or a live reply streamed more output.
-  const tailKey = tailItem
-    ? `${tailItem.key}:${tailItem.kind === "live" ? (liveTaskMessages?.length ?? 0) : "persisted"}`
-    : null;
+  // A live reply and its finished message share a row key, so the kind marks completion.
+  const tailKey = tailItem ? `${tailItem.key}:${tailItem.kind}` : null;
   const jumpToLiveEnd = useJumpToLiveEnd(scrollContainerEl, pinToLiveEnd, {
     enabled: active && hasReachedLiveEnd,
     tailKey,
-    tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
+    tailIsReply: tailItem?.kind === "message" && tailItem.message.role === "assistant",
   });
   const handleJumpToLiveEnd = useCallback(() => {
     engage();
@@ -1220,7 +1218,7 @@ function UserMessageBubble({
   const isLong =
     remainingContent.length > USER_FOLD_CHAR_THRESHOLD ||
     remainingContent.split("\n").length > USER_FOLD_LINE_THRESHOLD;
-  const isSteered = isSteeredMessageId(message.id);
+  const isSteered = isSteeredMessageId(message.id) || isSteeredMessageId(sentRowId(message.id));
   const timeLabel = formatMessageTime(message.created_at, locale);
 
   const handleCopy = async () => {
@@ -1497,7 +1495,7 @@ function AssistantMessage({
   // Use the shared taskMessagesOptions so this cache entry is the same one
   // seeded by useRealtimeSync during task execution — zero refetch when the
   // task finishes, since WS already populated it.
-  const { data: taskMessages } = useQuery({
+  const { data: taskMessages, isLoading: taskMessagesLoading } = useQuery({
     ...taskMessagesOptions(taskId ?? ""),
     enabled: canFetchTaskMessages,
   });
@@ -1609,6 +1607,7 @@ function AssistantMessage({
       ) : message && timeline.length === 0 ? (
         <div
           data-chat-awaiting-history={(canFetchTaskMessages && !taskMessages) || undefined}
+          data-awaiting-size={taskMessagesLoading || undefined}
           data-comment-content={sourceId}
         >
           <RichContent
@@ -1646,7 +1645,10 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : (
+          ) : !canShowQuickActions ? null : (
+            // A send removes the chips in the commit that adds its rows, so the
+            // text above moves once. Collapsing them would pull it back down.
+            // On the latest reply they ease in, e.g. when the agent loads late.
             <CollapsibleSlot
               slotKey="chat-quick-actions-slot"
               visible={followUpsContent !== null}

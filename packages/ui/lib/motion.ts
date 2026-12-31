@@ -48,3 +48,18 @@ export const UI_MOTION_DURATION = {
   standard: 0.2,
   narrative: 0.26,
 } as const;
+
+/**
+ * Spread into the `animate` target of a container that sets
+ * `overflow: "hidden"` in `initial` and `exit`: it clips while the size
+ * changes and stops once settled.
+ *
+ * `overflow` has to be in the target as well as in `transitionEnd`. With only
+ * `transitionEnd`, Motion has no motion value for it when the animation ends,
+ * so it records `visible` without scheduling a render, and the element keeps
+ * its inline `overflow: hidden` until something else makes it render.
+ */
+export const UI_CLIP_UNTIL_SETTLED = {
+  overflow: "hidden",
+  transitionEnd: { overflow: "visible" },
+} as const;

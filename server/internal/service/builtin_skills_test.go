@@ -583,6 +583,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-10260: sibling order has one recipe; --blocked-by is
 				// only for waits stages cannot express.
 				"Order sub-issues of one parent with stages, not with `--blocked-by` chains",
+				// MUL-11324: unstaged children still serialize on an in_place
+				// directory, so the parallel recipe must say so.
+				"A `local_directory` in `in_place` mode (the default) runs them one at a",
 			},
 		},
 		{
@@ -639,7 +642,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
-				"delegated by another agent",
+				"although it replies to another agent, or the issue is assigned to another\nagent or squad",
 				"no_agent_route",
 				"Updates omit",
 				"check the corrected target in",

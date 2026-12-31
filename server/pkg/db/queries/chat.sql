@@ -172,16 +172,6 @@ WHERE m.chat_session_id = sqlc.arg('chat_session_id')
     )
   );
 
--- name: GetTaskContextTokenUsage :one
--- Aggregates reported input/cache tokens for a single completed task so the
--- idle rollover check can detect high context pressure on token-reporting
--- providers.
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = sqlc.arg('task_id');
-
 -- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
 -- Finds visible assistant updates posted by isolated scheduled Project
 -- check-ins AFTER the last completed non-isolated task on this session. When
@@ -1230,23 +1220,27 @@ WHERE task_id = $1
 -- ListChatMessagesForLegacyTask, ListChatMessagesPage,
 -- ReanchorClaimedDirectChatInput, ReanchorNextQueuedDirectChatInput,
 -- ListPendingChatTasksForSession, and CancelQueuedAgentTasksForSession in
--- agent.sql. Keep the eligible statuses and ordering identical: a claimed task
+-- agent.sql, and ClaimAgentTask and ListClaimCandidateAgents hold a chat's queued
+-- rows to it. Keep the eligible statuses and ordering identical: a claimed task
 -- is current, a deferred retry precedes still-queued work, and queued peers use
 -- claim priority/FIFO order. Background quick-action regeneration is invisible.
 -- This is a presentation/visibility order, not a scheduling guarantee:
 -- deferred rows are not claimable before promotion, so a queued row may be
 -- claimed during the backoff and then becomes the visible claimed head.
+-- The filter that hides queued follow-ups collects this session's hidden task
+-- ids once, as an array. Written as EXISTS under NOT, PostgreSQL may instead
+-- hash every queued task in the table on each read (MUL-12314). COALESCE keeps
+-- user messages without a task visible.
 SELECT message.* FROM chat_message AS message
 WHERE message.chat_session_id = $1
   AND message.message_kind != 'channel_command'
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         -- "Queued follow-up" is positional, not the row's transient status:
         -- the first pending task is the current turn even before claim.
         AND task.id <> (
@@ -1254,6 +1248,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1266,7 +1261,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC;
 
@@ -1277,17 +1272,17 @@ SELECT message.* FROM chat_message AS message
 WHERE message.chat_session_id = $1
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1300,7 +1295,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC;
 
@@ -1390,17 +1385,17 @@ WITH latest_visible AS (
           AND prior.id != claimed_input.id
           AND NOT (
             prior.role = 'user'
-            AND EXISTS (
-              SELECT 1
+            AND COALESCE(prior.task_id = ANY (ARRAY(
+              SELECT queued_task.id
               FROM agent_task_queue AS queued_task
-              WHERE queued_task.chat_session_id = prior.chat_session_id
+              WHERE queued_task.chat_session_id = claimed_input.chat_session_id
                 AND queued_task.status = 'queued'
-                AND queued_task.id = prior.task_id
                 AND queued_task.id <> (
                   SELECT head.id
                   FROM agent_task_queue AS head
                   WHERE head.chat_session_id = claimed_input.chat_session_id
                     AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+                    AND head.context->>'two_factor_hold' IS NULL
                     AND head.regenerate_quick_actions_for IS NULL
                   ORDER BY
                     CASE
@@ -1413,7 +1408,7 @@ WITH latest_visible AS (
                     head.id ASC
                   LIMIT 1
                 )
-            )
+            )), FALSE)
           )
         ORDER BY prior.created_at DESC, prior.id DESC
         LIMIT 1
@@ -1474,6 +1469,7 @@ WHERE queued_input.chat_session_id = $1
         FROM agent_task_queue AS head
         WHERE head.chat_session_id = queued_input.chat_session_id
           AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+          AND head.context->>'two_factor_hold' IS NULL
           AND head.regenerate_quick_actions_for IS NULL
         ORDER BY
           CASE
@@ -1494,17 +1490,17 @@ WHERE message.chat_session_id = $1
   AND message.message_kind != 'channel_command'
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1517,7 +1513,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
   -- An open upper bound keeps the cursor in the index condition even
   -- when PostgreSQL reuses a generic plan across pages.
@@ -1588,17 +1584,17 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = sqlc.arg('chat_session_id')
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1611,7 +1607,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
   AND (
     NOT sqlc.arg('exclude_checkins')::boolean
@@ -1676,17 +1672,17 @@ WHERE message.id = sqlc.arg('id')
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = sqlc.arg('chat_session_id')
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1699,7 +1695,7 @@ WHERE message.id = sqlc.arg('id')
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   );
 
 -- name: ListChatMessagesBeforeAnchor :many
@@ -1734,17 +1730,17 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = sqlc.arg('chat_session_id')
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1757,7 +1753,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT sqlc.arg('row_limit');
@@ -1794,17 +1790,17 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = sqlc.arg('chat_session_id')
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1817,7 +1813,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC
 LIMIT sqlc.arg('row_limit');
@@ -1880,9 +1876,10 @@ RETURNING *;
 -- seal: a channel_command turn belongs to no batch, so it must not hold a
 -- deferred task back either.
 UPDATE agent_task_queue AS task
-SET status = 'queued', fire_at = NULL
+SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = @chat_session_id
   AND task.status = 'deferred'
+  AND task.context->>'two_factor_hold' IS NULL
   AND task.issue_id IS NULL
   AND task.parent_task_id IS NULL
   AND task.escalation_for_task_id IS NULL
@@ -2082,6 +2079,7 @@ WITH head AS (
     FROM agent_task_queue
     WHERE chat_session_id = $1
       AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND context->>'two_factor_hold' IS NULL
       AND regenerate_quick_actions_for IS NULL
     ORDER BY
         CASE
@@ -2137,6 +2135,8 @@ SELECT
     task.wait_reason,
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
+    (task.context->>'two_factor_hold' IS NOT NULL)::bool AS needs_verification,
+    task.originator_user_id,
     message.id AS message_id,
     message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
@@ -2157,6 +2157,8 @@ WHERE task.chat_session_id = $1
 ORDER BY
     CASE
       WHEN task.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+      -- Waiting for two-step verification: never the session's current turn.
+      WHEN task.context->>'two_factor_hold' IS NOT NULL THEN 3
       WHEN task.status = 'deferred' THEN 1
       ELSE 2
     END,
@@ -2252,6 +2254,8 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  -- A run held for two-step verification waits for a person (MUL-12583).
+  AND atq.context->>'two_factor_hold' IS NULL
   AND cs.is_project_main = FALSE
   AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
@@ -2277,6 +2281,8 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    -- Nor does a run held for two-step verification (MUL-12583).
+    AND atq.context->>'two_factor_hold' IS NULL
     AND cs.is_project_main = FALSE
     AND NOT cs.is_project_channel
     AND cs.workspace_id = sqlc.arg(workspace_id)
@@ -2376,12 +2382,32 @@ WHERE workspace_id = $1
 ORDER BY id
 FOR UPDATE;
 
--- name: LockChatSessionsBySystemRuntimeAgents :many
+-- name: LockRuntimeTeardownChatSessions :exec
+-- Serialize session writers without blocking task inserts that need KEY SHARE
+-- on the session while holding an agent lock. User sessions can also reference
+-- the runtime directly: its deletion detaches those references. The ARRAY
+-- subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+-- against agent here falls back to scanning both tables.
 SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = $1 AND a.kind = 'system'
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
-FOR UPDATE OF cs;
+FOR NO KEY UPDATE OF cs;
+
+-- name: LockLateRuntimeTeardownChatSessions :exec
+-- A session created before we locked its carrier may have been missed by
+-- the first scan. Fail without waiting if a writer now holds that session.
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT;
 
 -- name: DeleteChatDraftRestoresBySystemRuntimeAgents :exec
 -- Hard-deleting a runtime's system agents deletes their sessions, and without

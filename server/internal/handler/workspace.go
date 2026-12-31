@@ -36,6 +36,13 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 var workspaceSlugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var issuePrefixPattern = regexp.MustCompile(`^[A-Z0-9]{1,10}$`)
 
+// Member join sources persisted on member.join_source (MUL-12580).
+const (
+	memberJoinSourceCreator     = "creator"
+	memberJoinSourceEmailInvite = "email_invite"
+	memberJoinSourceShareLink   = "share_link"
+)
+
 // defaultIssuePrefixFromSlug derives a new workspace's default issue prefix
 // from its slug: alphanumerics only, first 4 chars, uppercased.
 // Examples: "acme" → "ACME", "front-end" → "FRON", "team-2" → "TEAM".
@@ -413,9 +420,11 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	// New workspaces default to Managed Bot Git identity; existing workspaces
 	// without this key retain host compatibility mode until opted in (MUL-10855).
+	// They also wake a parent's assignee once its sub-issues are delivered;
+	// existing workspaces keep waiting until they close (MUL-11217).
 	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
 		ID:       ws.ID,
-		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
+		Settings: []byte(`{"agent_git_identity_mode":"bot","` + service.WorkspaceSettingChildDoneTiming + `":"` + service.ChildDoneTimingDelivered + `"}`),
 	})
 	if err != nil {
 		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -428,6 +437,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: ws.ID,
 		UserID:      parseUUID(userID),
 		Role:        "owner",
+		JoinSource:  pgtype.Text{String: memberJoinSourceCreator, Valid: true},
 	})
 	if err != nil {
 		slog.Warn("add owner failed", append(logger.RequestAttrs(r), "error", err)...)

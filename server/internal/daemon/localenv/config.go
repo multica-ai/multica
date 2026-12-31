@@ -41,7 +41,8 @@ type Definition struct {
 	// URL is where a reader opens the environment. Empty means it has none
 	// (a worker, say).
 	URL string
-	// Ready is polled until it answers; it defaults to URL.
+	// Ready is polled until it answers; it defaults to URL on this machine,
+	// whatever public host readers are given.
 	Ready string
 	// Stop, when set, is run instead of signalling the start command's process
 	// group. The group is still signalled afterwards if anything is left.
@@ -143,7 +144,7 @@ func ParseConfig(data []byte) (Config, error) {
 			def.URL = strings.TrimSpace(*raw.URL)
 		}
 		if def.Ready == "" {
-			def.Ready = def.URL
+			def.Ready = strings.NewReplacer("$MULTICA_HOST", DefaultHost, "${MULTICA_HOST}", DefaultHost).Replace(def.URL)
 		}
 		if ttl := strings.TrimSpace(raw.TTL); ttl != "" {
 			d, err := time.ParseDuration(ttl)
@@ -163,12 +164,16 @@ func ParseConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-// expandPort substitutes $MULTICA_PORT / ${MULTICA_PORT} in a URL. Commands
-// are not expanded here: the shell sees MULTICA_PORT in their environment.
-func expandPort(s string, port int) string {
+// expandVars substitutes $MULTICA_PORT and $MULTICA_HOST, also written
+// ${...}, in a URL. Commands are not expanded here: the shell sees both in
+// their environment.
+func expandVars(s string, port int, host string) string {
 	return os.Expand(s, func(key string) string {
-		if key == "MULTICA_PORT" {
+		switch key {
+		case "MULTICA_PORT":
 			return fmt.Sprint(port)
+		case "MULTICA_HOST":
+			return host
 		}
 		return "$" + key
 	})

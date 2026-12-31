@@ -104,9 +104,11 @@ function ArchiveAction({
         accessibilityLabel={t("actions.archive")}
         className="flex-1 items-center justify-center bg-destructive"
       >
-        <View className="items-center gap-0.5">
+        <View className="items-center gap-0.5 px-1">
           <Ionicons name="archive-outline" size={20} color="white" />
-          <Text className="text-xs text-white">{t("actions.archive")}</Text>
+          <Text className="text-xs text-white" numberOfLines={1}>
+            {t("actions.archive")}
+          </Text>
         </View>
       </Pressable>
     </Animated.View>

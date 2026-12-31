@@ -17,7 +17,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { MoreHorizontal, Pencil, ShieldOff, Trash2, TriangleAlert } from "@multica/ui/icons";
 import { TWO_FACTOR_METHOD_ICONS } from "../../auth/two-factor-code-entry";
-import { usePasskeysUsable } from "../../auth/two-factor-proof";
+import { usePasskeysUsable, verificationMethods } from "../../auth/two-factor-proof";
 import { useLocale, useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import {
@@ -112,7 +112,7 @@ function ActionsMenu({ label, children }: { label: string; children: ReactNode }
  * the recovery codes, turn it off.
  *
  * Renders nothing until the server says the feature is available, which
- * covers a server that has it off and one that does not know it at all.
+ * covers a server that can offer no method and one that does not know it at all.
  */
 export function TwoFactorSection() {
   const { t } = useT("settings");
@@ -153,11 +153,7 @@ export function TwoFactorSection() {
       open: true,
       session: d.session + 1,
       enabled,
-      proofMethods: [
-        ...(passkeysHere && passkeysAvailable && passkeys.length > 0 ? (["passkey"] as const) : []),
-        ...(totpUsable ? (["totp"] as const) : []),
-        "recovery_code",
-      ],
+      proofMethods: [...verificationMethods(status, passkeysHere), "recovery_code"],
     }));
   const confirm = (action: TwoFactorConfirmAction) => openDialog({ kind: "confirm", action });
 

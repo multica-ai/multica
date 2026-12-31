@@ -193,6 +193,9 @@
       "short_hint": "長いコメントを折りたたむ"
     },
     "comments_title": "コメントとディスカッション",
+    "layout_title": "レイアウト",
+    "classic_layout": "旧レイアウトを使用",
+    "classic_layout_description": "この端末にのみ適用されます。プロジェクトは新レイアウトのままです。旧レイアウトは将来廃止されます。",
     "region_title": "言語と時間",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
@@ -209,7 +212,12 @@
     "chat_agents_title": "チャットとエージェント",
     "issues_section_title": "イシュー",
     "reset_fields": "デフォルトに戻す",
-    "issue_fields_short_hint": "その他は ⋯ メニューに収納"
+    "issue_fields_short_hint": "その他は ⋯ メニューに収納",
+    "desktop_app_title": "デスクトップアプリ",
+    "auto_open_in_desktop": {
+      "title": "リンクを自動でデスクトップアプリで開く",
+      "hint": "ブラウザ外から開いたタスク・チャット・プロジェクト・ドキュメントのリンクを自動でデスクトップアプリに渡します。このブラウザに保存されます。"
+    }
   },
   "appearance": {
     "reset": "デフォルトに戻す",
@@ -661,6 +669,12 @@
     "ask_agent_last_used": "最後に使用したエージェント"
   },
   "issue": {
+    "new_tab": {
+      "label": "新しいタブで開く内容",
+      "hint": "このデバイスのすべてのワークスペースに適用されます。",
+      "create": "新規タスク",
+      "issues": "すべてのタスク"
+    },
     "opening": {
       "title": "タスクを開く",
       "click": "カードや行をクリックしたときに開く画面",
@@ -1154,6 +1168,22 @@
       "toast_not_configured": "この環境では GitHub 連携が設定されていません",
       "toast_save_failed": "Git ID の保存に失敗しました"
     },
+    "linked_chats": {
+      "title": "連携済みのチャットアカウント",
+      "description": "これらのアカウントからボットに送ったメッセージは、あなたとして実行されます。",
+      "empty": "連携済みのチャットアカウントはありません。",
+      "load_failed": "連携済みのチャットアカウントを読み込めませんでした。",
+      "retry": "再試行",
+      "linked_at": "{{date}} に連携",
+      "unlink": "連携を解除",
+      "unlink_aria": "{{name}} の連携を解除",
+      "dialog_title": "このチャットアカウントの連携を解除しますか？",
+      "dialog_description": "{{account}} からのメッセージは、{{workspace}} であなたとして実行されなくなります。",
+      "dialog_slack": "ワークスペース内のすべての Slack ボットが対象です。",
+      "cancel": "キャンセル",
+      "toast_unlinked": "チャットアカウントの連携を解除しました",
+      "toast_failed": "チャットアカウントの連携を解除できませんでした"
+    },
     "email_label": "メールアドレス"
   },
   "notifications": {
@@ -1254,11 +1284,19 @@
     },
     "browser": {
       "label": "ブラウザ通知",
-      "hint": "受信トレイの通知とチャットの返信のバナー表示を、このブラウザに許可します。",
       "enable": "有効にする",
-      "granted": "このブラウザは通知バナーを表示できます。",
       "denied": "ブラウザによってブロックされています。ブラウザの設定でこのサイトの通知を許可してください。",
-      "enabled_badge": "有効"
+      "insecure": "通知を有効にするには HTTPS で開いてください。",
+      "install": "共有メニューで「ホーム画面に追加」を選び、ホーム画面から Multica を開いて通知を有効にしてください。",
+      "unsupported": "通知に対応した別のブラウザーをお試しください。",
+      "permission": "このページの接続中に通知を受け取ります。",
+      "online": "接続中のみ通知します。このサイトまたはブラウザーではプッシュ通知を利用できません。",
+      "available": "ページを閉じても通知を受け取れます。",
+      "active": "プッシュ通知はオンです。ページを閉じても通知が届きます。",
+      "failed": "設定を更新できません。接続を確認して再試行してください。",
+      "start": "プッシュをオン",
+      "stop": "プッシュをオフ",
+      "retry": "再試行"
     }
   },
   "tokens": {
@@ -1404,7 +1442,8 @@
       "incomplete_callback": "GitHub の接続応答が不完全です。設定 → コードから再接続してください。",
       "bad_workspace": "接続先のワークスペースが見つかりません。対象のワークスペースを開き、設定 → コードから再試行してください。",
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
-      "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
+      "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。",
+      "admin_required": "GitHub を接続できるのは、ワークスペースの owner または admin だけです。設定 → コードから接続するよう依頼してください。"
     },
     "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。",
     "permissions_update_needed": "権限の更新が必要",
@@ -1421,7 +1460,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "既存のインストールを接続",
-    "install_new": "別のアカウントまたは組織にインストール"
+    "install_new": "別のアカウントまたは組織にインストール",
+    "connect_confirm_title": "GitHub アカウント {{login}} を {{workspace}} に接続しますか？",
+    "connect_choose_title": "{{workspace}} に接続する GitHub アカウントを選択",
+    "connect_confirm_description": "接続すると、このワークスペースのエージェントは、この GitHub App のインストールがアクセスできるリポジトリを使用できます。",
+    "connect_confirm_action": "接続",
+    "connect_confirming": "接続中…"
   },
   "vcs": {
     "section_title": "セルフホスト Git",
@@ -1654,6 +1698,15 @@
     "description_placeholder": "説明（例: Go バックエンド + Next.js フロントエンド）",
     "add": "リポジトリを追加",
     "connect_github": "GitHub に接続",
+    "choose_from_vcs": "{{host}} から選択",
+    "vcs_picker_title": "{{host}} からリポジトリを選択",
+    "vcs_picker_description": "追加したリポジトリはワークスペースのメンバーに表示されます。ランタイムは引き続き自身の Git 認証情報を使用します。",
+    "vcs_load_failed": "リポジトリを読み込めません。接続に読み取り権限があるか確認してください。",
+    "vcs_access_denied": "アクセスが拒否されました。接続トークンに read:user と read:repository の両方の権限があるか確認してください。",
+    "vcs_url_mismatch": "クローン URL のホスト、プロトコル、ポートのいずれかが異なるため、{{count}} 件のリポジトリをスキップしました。インスタンス URL を確認するか、URL を指定してリポジトリを追加してください。",
+    "vcs_url_mismatch_other": "クローン URL のホスト、プロトコル、ポートのいずれかが異なるため、{{count}} 件のリポジトリをスキップしました。インスタンス URL を確認するか、URL を指定してリポジトリを追加してください。",
+    "vcs_empty": "この接続で利用できるリポジトリはありません。",
+    "retry": "再試行",
     "choose_from_github": "GitHub から選択",
     "github_browse_not_configured": "リポジトリの参照には GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY が必要です。",
     "github_connect_failed": "GitHub に接続できませんでした。もう一度お試しください。",
@@ -1860,6 +1913,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "ストレージを確認するには、ローカルデーモンを起動してください。",
       "error_reveal_failed": "このフォルダを開けませんでした。",
+      "error_scan_timeout": "ストレージのスキャンがタイムアウトしました。もう一度更新してみてください。",
+      "scanning_progress": "ローカルストレージを確認中 ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1881,7 +1936,19 @@
     "invite_email_placeholder": "user@company.com",
     "invite_button": "招待",
     "inviting": "招待中...",
-    "toast_invitation_sent": "招待を送信しました",
+    "invitation_created": "招待を作成しました",
+    "invitation_pending": "招待への返答待ち",
+    "invite_link_hint": "招待メールの送信後、専用リンクをコピーできます。",
+    "personal_link_hint": "個別のメッセージで共有できます。招待されたアカウントのみ承諾できます。",
+    "copy_personal_link": "専用リンクをコピー",
+    "copied": "コピーしました",
+    "copy_manually": "下のリンクを選択し、手動でコピーしてください。",
+    "invite_another": "続けて招待",
+    "invite_done": "完了",
+    "view_invitation": "招待を確認",
+    "replace_link": "共通リンクを置き換え",
+    "replace_link_hint": "古いリンクはすぐに無効になります。個別の招待には影響しません。",
+    "confirm_replace": "置き換える",
     "toast_invitation_failed": "招待を送信できませんでした",
     "toast_seat_capacity_unavailable": "メンバー席を確認できませんでした。もう一度お試しください。",
     "toast_seat_capacity_rate_limited": "シートの変更が短時間に集中しています。しばらくしてからもう一度お試しください。",
@@ -1927,31 +1994,29 @@
         "description": "共有されたプロジェクトの閲覧とコメントのみ。エージェントは実行できません。"
       }
     },
-    "share_links_create_title": "共有リンクを作成",
+    "share_links_create_title": "共通リンクを作成",
     "share_links_create_button": "生成",
     "share_links_creating": "生成中...",
     "share_link_uses": "{{used}} / {{max}} 回使用",
     "share_link_expires": "有効期限 {{date}}",
     "share_link_copy_tooltip": "リンクをコピー",
     "share_link_revoke_tooltip": "リンクを取り消す",
-    "toast_share_link_created": "共有リンクを作成しました",
-    "toast_share_link_failed": "共有リンクの作成に失敗しました",
-    "toast_share_link_revoked": "共有リンクを取り消しました",
-    "toast_share_link_revoke_failed": "共有リンクの取り消しに失敗しました",
-    "toast_share_link_copied": "リンクをコピーしました",
+    "toast_share_link_created": "共通リンクを作成しました",
+    "toast_share_link_failed": "共通リンクの作成に失敗しました",
+    "toast_share_link_revoked": "共通リンクを取り消しました",
+    "toast_share_link_revoke_failed": "共通リンクの取り消しに失敗しました",
     "toast_share_link_copy_failed": "リンクのコピーに失敗しました",
     "expiry_24h": "24時間",
     "expiry_7d": "7日",
     "expiry_30d": "30日",
-    "expiry_never": "無期限",
     "members_label": "メンバー",
     "pending_label": "承認待ちの招待",
-    "share_links_label": "共有リンク",
-    "share_links_description": "リンクを知っている人は、期限切れまたは取り消しまで、選択したロールで参加できます。",
+    "share_links_label": "共通リンク",
+    "share_links_description": "リンクを知っている人は、選択したロールで参加できます。期限切れになるか、{{max}}人が参加するか、取り消すと使えなくなります。",
     "search_placeholder": "名前またはメールで検索",
     "no_results": "一致するメンバーはいません。",
     "no_invitations": "承認待ちの招待はありません。",
-    "no_share_links": "共有リンクはまだありません。",
+    "no_share_links": "共通リンクはまだありません。",
     "email_label": "メールアドレス",
     "role_label": "ロール",
     "expiry_label": "有効期限",
@@ -2012,7 +2077,19 @@
     "save_projects": "保存",
     "toast_projects_updated": "プロジェクトを更新しました",
     "revoke_invitation_confirm": "招待を取り消す",
-    "remove_member_confirm": "メンバーを削除"
+    "remove_member_confirm": "メンバーを削除",
+    "retry": "再試行",
+    "clear_search": "検索をクリア",
+    "members_load_failed": "メンバーを読み込めませんでした。",
+    "members_refresh_failed": "メンバーを更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "invitations_load_failed": "承認待ちの招待を読み込めませんでした。",
+    "invitations_refresh_failed": "承認待ちの招待を更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "share_links_load_failed": "共通リンクを読み込めませんでした。",
+    "share_links_refresh_failed": "共通リンクを更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "share_links_no_permission": "共通リンクを閲覧できるのはワークスペースのオーナーと管理者のみです。",
+    "loading_members": "メンバーを読み込み中",
+    "loading_invitations": "承認待ちの招待を読み込み中",
+    "loading_share_links": "共通リンクを読み込み中"
   },
   "integrations": {
     "status_connected": "接続済み",

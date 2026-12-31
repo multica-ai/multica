@@ -1,11 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildCursorArgs(t *testing.T) {
@@ -176,7 +181,6 @@ func TestCursorHandleAssistantText(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -192,11 +196,7 @@ func TestCursorHandleAssistantText(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
-
-	if output.String() != "Hello from Cursor" {
-		t.Fatalf("expected output 'Hello from Cursor', got %q", output.String())
-	}
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
 	select {
 	case m := <-ch:
@@ -213,7 +213,6 @@ func TestCursorHandleAssistantToolUse(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -229,7 +228,7 @@ func TestCursorHandleAssistantToolUse(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
 	select {
 	case m := <-ch:
@@ -405,7 +404,6 @@ func TestCursorUsageOnlyFromResult(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -421,10 +419,10 @@ func TestCursorUsageOnlyFromResult(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
-	if output.String() != "hello" {
-		t.Fatalf("expected 'hello', got %q", output.String())
+	if m := <-ch; m.Type != MessageText || m.Content != "hello" {
+		t.Fatalf("expected text 'hello', got %+v", m)
 	}
 
 	// handleCursorAssistant should NOT have accumulated usage anywhere —
@@ -937,5 +935,184 @@ func TestCursorNonTranscriptEventType(t *testing.T) {
 		if cursorNonTranscriptEventType(eventType) {
 			t.Errorf("%q is handled by the parser and must not be in the suppression list", eventType)
 		}
+	}
+}
+
+// The daemon persists the resume pointer when a backend reports it on a
+// MessageStatus (PinTaskSession). Cursor only returned the id in the final
+// Result, so a daemon shutdown mid-run left nothing to resume and the
+// runtime_recovery retry started over.
+func TestCursorBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	for _, tt := range []struct {
+		name      string
+		resumeID  string
+		lines     []string
+		wantID    string
+		expectPin bool
+	}{
+		{
+			name: "fresh",
+			lines: []string{
+				`{"type":"system","subtype":"init","session_id":"cur-new","model":"composer-1.5"}`,
+			},
+			wantID:    "cur-new",
+			expectPin: true,
+		},
+		{
+			name:     "resumed",
+			resumeID: "cur-old",
+			lines: []string{
+				`{"type":"system","subtype":"init","session_id":"cur-old","model":"composer-1.5"}`,
+			},
+			wantID:    "cur-old",
+			expectPin: true,
+		},
+		{
+			name: "session_id arrives after init",
+			lines: []string{
+				`{"type":"system","subtype":"init","model":"composer-1.5"}`,
+				`{"type":"assistant","session_id":"cur-late","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`,
+			},
+			wantID:    "cur-late",
+			expectPin: true,
+		},
+		{
+			name: "error event with session_id does not pin",
+			lines: []string{
+				`{"type":"system","subtype":"error","session_id":"cur-bad","error":"invalid session"}`,
+			},
+			wantID:    "",
+			expectPin: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var script strings.Builder
+			script.WriteString("#!/bin/sh\ncat >/dev/null\n")
+			for _, line := range tt.lines {
+				script.WriteString("printf '%s\\n' '" + line + "'\n")
+			}
+			if tt.expectPin {
+				script.WriteString("exec sleep 30\n")
+			} else {
+				script.WriteString("exit 1\n")
+			}
+
+			fakePath := filepath.Join(t.TempDir(), "cursor-agent")
+			writeTestExecutable(t, fakePath, []byte(script.String()))
+
+			backend, err := New("cursor", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new cursor backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "long task", ExecOptions{
+				ResumeSessionID: tt.resumeID,
+				Timeout:         20 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+
+			var pinnedID string
+			for msg := range session.Messages {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					pinnedID = msg.SessionID
+					cancel() // simulate daemon shutdown while the turn is in flight
+				}
+			}
+			if tt.expectPin {
+				if pinnedID != tt.wantID {
+					t.Errorf("pinned status session = %q, want %q", pinnedID, tt.wantID)
+				}
+				if result := <-session.Result; result.SessionID != tt.wantID {
+					t.Errorf("result session = %q, want %q", result.SessionID, tt.wantID)
+				}
+			} else {
+				if pinnedID != "" {
+					t.Errorf("error event unexpectedly pinned session %q", pinnedID)
+				}
+				<-session.Result
+			}
+		})
+	}
+}
+
+// A full message queue drops the session ID report. A later event that names
+// the session has to report it again, or the run is never resumable.
+func TestCursorBackendRetriesSessionIDReportWhenTheQueueIsFull(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	for name, dropped := range map[string]string{
+		"init":        `{"type":"system","subtype":"init","session_id":"cur-1"}`,
+		"later event": `{"type":"thinking","subtype":"delta","text":"x","session_id":"cur-1"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			drained := filepath.Join(dir, "drained")
+			script := "#!/bin/sh\ncat >/dev/null\n" +
+				"i=0\nwhile [ $i -lt 300 ]; do\n" +
+				`  echo '{"type":"thinking","subtype":"delta","text":"x"}'` + "\n" +
+				"  i=$((i+1))\ndone\n" +
+				"echo '" + dropped + "'\n" +
+				"while [ ! -e '" + drained + "' ]; do sleep 0.02; done\n" +
+				`echo '{"type":"thinking","subtype":"delta","text":"y","session_id":"cur-1"}'` + "\n" +
+				"exec sleep 30\n"
+			fakePath := filepath.Join(dir, "cursor-agent")
+			writeTestExecutable(t, fakePath, []byte(script))
+
+			backend, err := New("cursor", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "long task", ExecOptions{Timeout: 20 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Leave the queue full until the event naming the session has been
+			// dropped, then read it empty.
+			for len(session.Messages) < cap(session.Messages) {
+				if ctx.Err() != nil {
+					t.Fatal("the message queue never filled up")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(300 * time.Millisecond)
+			for len(session.Messages) > 0 {
+				if msg := <-session.Messages; msg.SessionID != "" {
+					t.Fatalf("session %q was queued; the fixture did not drop it", msg.SessionID)
+				}
+			}
+			if err := os.WriteFile(drained, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			var reported string
+			for msg := range session.Messages {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					reported = msg.SessionID
+					cancel()
+				}
+			}
+			if reported != "cur-1" {
+				t.Fatalf("reported session = %q, want cur-1", reported)
+			}
+		})
 	}
 }

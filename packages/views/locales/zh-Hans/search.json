@@ -133,6 +133,12 @@
     "update_failed": "更新失败",
     "assigned": "已把 {{identifier}} 指派给 {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "评论未搜完，可能有任务没有列出。",
+    "no_title_matches": "标题和描述中没有匹配结果，评论未搜完。",
+    "failed": "搜索没有完成。",
+    "retry": "重试"
+  },
   "empty": {
     "no_results": "未找到结果。",
     "no_labels": "没有标签",

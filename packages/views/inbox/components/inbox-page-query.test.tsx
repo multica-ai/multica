@@ -53,20 +53,19 @@ vi.mock("../../navigation", () => ({
   useReportNavigating: () => {},
 }));
 vi.mock("@multica/ui/hooks/use-mobile", () => ({ useIsCompact: () => true }));
+let contextRowActions: { onAction: (id: string) => void } | null = null;
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
     onSelect,
-    onAction,
   }: {
     items: InboxItem[];
     onSelect: (item: InboxItem) => void;
-    onAction: (id: string) => void;
   }) => (
     <div>{items.map((row) => (
       <div key={row.id}>
         <button data-read={row.read} onClick={() => onSelect(row)}>{row.id}</button>
-        <button onClick={() => onAction(row.id)}>archive:{row.id}</button>
+        <button onClick={() => contextRowActions?.onAction(row.id)}>archive:{row.id}</button>
       </div>
     ))}</div>
   ),
@@ -78,9 +77,17 @@ vi.mock("./inbox-filter-menu", () => ({
     return <div data-testid="filter-menu" />;
   },
 }));
-vi.mock("./inbox-list-item", () => ({ useTimeAgo: () => vi.fn() }));
 vi.mock("./inbox-context-menu", () => ({
-  InboxContextMenuProvider: ({ children }: { children: ReactNode }) => children,
+  InboxContextMenuProvider: ({
+    actions,
+    children,
+  }: {
+    actions: { onAction: (id: string) => void };
+    children: ReactNode;
+  }) => {
+    contextRowActions = actions;
+    return children;
+  },
 }));
 vi.mock("./inbox-detail-label", () => ({ useTypeLabels: () => ({}) }));
 vi.mock("../../i18n", () => {

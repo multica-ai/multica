@@ -98,6 +98,8 @@ multica mcp --workspace <workspace-slug>
 
 唯讀工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`。
 
+任務評論來不及全部搜尋完時，`search` 會傳回 `comments_incomplete: true`。這時 `issues` 只包含標題和描述符合的任務，評論裡符合的任務可能沒有列出。
+
 `list_members` 可依姓名或電子郵件（`query`）尋找可見的工作區成員，並傳回 `current_user_id`。建立或更新任務時，將成員的 `user_id` 用作 `assignee_id` 並設定 `assignee_type: member`；篩選任務時也使用同一個 `user_id`。成員關係記錄的 ID 不是負責人 ID。
 
 用 `list_docs` 分頁時，保持 `scope` 不變，把傳回的 `next_offset` 當作下次呼叫的 `offset`，直到回應中不再有 `next_offset`。這裡的偏移量按文件數計算。每頁都會傳回資料夾清單，翻頁期間增刪文件可能導致遺漏或重複。
@@ -109,6 +111,8 @@ multica mcp --workspace <workspace-slug>
 所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
 
 `content[0].text` 中的 JSON 上限為 60,000 位元組。結果超過此限制時，伺服器會縮短較長的文字和清單，將 `truncated` 設為 `true`，在 `truncated_fields` 列出受影響的頂層欄位，並在 `continuation` 說明如何查看其餘內容，例如在 Multica 中開啟任務。部分工具會自行控制結果大小：`list_docs`、`get_doc` 和 `get_issue` 會傳回 `next_offset` 或 `next_cursor` 供讀取其餘內容，`list_members` 只設定 `truncated`。如果讀取時無法在此限制內傳回有用的資料，工具會將 `isError` 設為 `true` 並傳回錯誤碼 `result_too_large`。成功的寫入不會被回報為錯誤：如果連簡短預覽都放不下，結果只保留已寫入物件的 ID 和版本。不要因為結果被縮短而重複寫入。
+
+每個存取權杖每分鐘的請求數有上限。超出後，端點會傳回 HTTP `429`，並在 `Retry-After` 回應標頭中提供需要等待的秒數。自託管伺服器只有設定了 Redis 才會執行這項限流，預設每分鐘 120 次；未設定 Redis 時，不限制單一權杖的請求數。見[環境變數](/environment-variables#redis-與限流)。
 
 ### 讀取長文件和討論
 

@@ -10,6 +10,7 @@ import {
   hasOtherWorkspaceUnread,
   inboxKeys,
   isInboxRowKnownRead,
+  isIssueInboxKnownRead,
   unreadCountForWorkspace,
   unreadWorkspaceIds,
 } from "./queries";
@@ -122,10 +123,10 @@ describe("deduplicateInboxItems", () => {
     expect(merged[0]?.details).toEqual({});
   });
 
-  it("opens an unread failed run at the run", () => {
+  it.each(["task_failed", "run_verification_required"] as const)("opens an unread %s at its run", (type) => {
     const merged = deduplicateInboxItems([
       item({ id: "read-comment", read: true, created_at: "2026-06-15T08:00:00Z", details: { comment_id: "comment-1" } }),
-      item({ id: "failed", type: "task_failed", created_at: "2026-06-15T08:02:00Z", details: { task_id: "task-1" } }),
+      item({ id: "run", type, created_at: "2026-06-15T08:02:00Z", details: { task_id: "task-1" } }),
     ]);
 
     expect(merged[0]?.details).toEqual({ task_id: "task-1", comment_id: "task-1" });
@@ -410,5 +411,44 @@ describe("isInboxRowKnownRead", () => {
     finish([read]);
     await refetch;
     expect(isInboxRowKnownRead(qc, "workspace-1", "newest")).toBe(true);
+  });
+});
+
+describe("isIssueInboxKnownRead", () => {
+  const read = item({ id: "newest", read: true });
+  const otherUnread = item({ id: "other-issue", issue_id: "issue-2" });
+
+  function client(rows: InboxItem[] | undefined, snoozedIssueIds: string[] = []) {
+    const qc = new QueryClient();
+    if (rows) qc.setQueryData(inboxKeys.list("workspace-1"), rows);
+    // Already due: the row is back in the inbox before either list says so.
+    const snoozed = snoozedIssueIds.map((issue_id) => ({ issue_id, snoozed_until: "2026-06-15T08:00:00Z" }));
+    qc.setQueryData(inboxKeys.snoozed("workspace-1"), snoozed);
+    return qc;
+  }
+  const knownRead = (qc: QueryClient) => isIssueInboxKnownRead(qc, "workspace-1", "issue-1");
+
+  it("is true when the issue has no unread active row, or no row at all", () => {
+    expect(knownRead(client([read, item({ id: "archived", archived: true }), otherUnread]))).toBe(true);
+    expect(knownRead(client([otherUnread]))).toBe(true);
+  });
+
+  it("is false while any active row on the issue is unread", () => {
+    expect(knownRead(client([read, item({ id: "older" })]))).toBe(false);
+  });
+
+  it("is false when the issue may be snoozed", () => {
+    expect(knownRead(client([otherUnread], ["issue-1"]))).toBe(false);
+    expect(knownRead(client([otherUnread], ["issue-2"]))).toBe(true);
+    const snoozedNotLoaded = new QueryClient();
+    snoozedNotLoaded.setQueryData(inboxKeys.list("workspace-1"), [read]);
+    expect(knownRead(snoozedNotLoaded)).toBe(false);
+  });
+
+  it("is false when the active list is not loaded or invalidated", async () => {
+    expect(knownRead(client(undefined))).toBe(false);
+    const qc = client([read]);
+    await qc.invalidateQueries({ queryKey: inboxKeys.list("workspace-1") });
+    expect(knownRead(qc)).toBe(false);
   });
 });

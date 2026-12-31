@@ -79,7 +79,7 @@ func TestSessionContextDeduplication_UnchangedResumedTurnEmitsZeroBytes(t *testi
 		"## On Behalf Of",
 		"**Alice** (alice@example.com)",
 		"## Managed Git Identity",
-		"Requested by: @alice",
+		"Requested by: alice",
 		"## Connected Apps",
 		"Updated: Feishu / Lark (`feishu`, personal, write, not connected",
 	} {
@@ -397,7 +397,7 @@ done
 		t.Fatalf("read turn-3.json: %v", err)
 	}
 	p3 := string(raw3)
-	for _, want := range []string{"## On Behalf Of", "**Alice**", "## Managed Git Identity", "Requested by: @alice", "## Connected Apps", "CLI `multica app feishu`"} {
+	for _, want := range []string{"## On Behalf Of", "**Alice**", "## Managed Git Identity", "Requested by: alice", "## Connected Apps", "CLI `multica app feishu`"} {
 		if !strings.Contains(p3, want) {
 			t.Fatalf("turn 3 after failed user switch must re-emit %q:\n%s", want, p3)
 		}

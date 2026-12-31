@@ -18,6 +18,7 @@
     "project": "プロジェクトの巡回",
     "description": "プロジェクトのタスクを確認し、伝えることがあれば報告します。",
     "settings": "巡回の設定",
+    "more_settings": "巡回の詳細設定",
     "back": "戻る",
     "off": "オフ",
     "archived": "プロジェクトはアーカイブ済みのため、巡回しません。",
@@ -86,7 +87,7 @@
     "view_board": "ボード",
     "row_menu": "プロジェクトの操作",
     "rename": "名前を変更",
-    "pin": "サイドバーにピン留め",
+    "pin": "ピン留め",
     "unpin": "ピン留め解除",
     "delete": "削除",
     "no_matches": "該当するプロジェクトはありません",
@@ -126,8 +127,10 @@
     "none": "優先度なし"
   },
   "lead": {
-    "agent": "担当エージェント",
+    "agent": "Lead Agent",
+    "label": "プロジェクトリード",
     "no_lead": "リードなし",
+    "no_project_lead": "プロジェクトリードなし",
     "assign_placeholder": "リードを割り当て...",
     "members_group": "メンバー",
     "agents_group": "エージェント",
@@ -153,6 +156,9 @@
     "toast_subscribed": "プロジェクトを購読しました",
     "toast_subscription_failed": "購読を更新できませんでした",
     "sidebar_tooltip": "右サイドバーの開閉",
+    "identity_hint": "変更はこのプロジェクトを閲覧できる全員に表示されます。",
+    "identity_offline": "オフラインです。再接続してから保存してください。",
+    "identity_failed": "プロジェクトを更新できませんでした",
     "rename_action": "プロジェクト名を変更",
     "guest_readonly_note": "ゲストはこのプロジェクトを閲覧できますが、プロパティは変更できません。",
     "copy_link": "リンクをコピー",
@@ -188,6 +194,7 @@
     "section_activity": "最近のアクティビティ",
     "activity": {
       "empty": "このプロジェクトの課題にはまだアクティビティがありません。",
+      "load_failed": "アクティビティを読み込めませんでした。",
       "load_more": "さらに読み込む",
       "view_all": "すべて表示",
       "hint": "このプロジェクトの課題のステータス、担当者、優先度、日付の変更。"
@@ -419,10 +426,14 @@
     "agent_offline": "オフライン",
     "chat_private_note": "この会話はあなただけが見られます。Issue と概要はプロジェクトのメンバーと共有されます。",
     "more_properties": "その他のプロパティ",
-    "expand_project": "拡大",
-    "expand_project_tooltip": "Issues をフルビューに拡大",
-    "restore_split": "分割表示に戻す",
-    "restore_split_tooltip": "Lead Agent チャットとの分割表示に戻る",
+    "conversation": "チャット",
+    "layouts": {
+      "board": "タスクボード",
+      "list": "タスク一覧",
+      "table": "テーブル",
+      "swimlane": "スイムレーン",
+      "gantt": "ガント"
+    },
     "running_agents_pill_other": "{{count}} 件のタスクが実行中",
     "running_agents_title": "このプロジェクトで実行中",
     "running_agents_agents_other": "{{count}} 件のエージェント",
@@ -431,6 +442,34 @@
     "compact_context_done": "以前のコンテキストを整理しました。次の返信から新しいセッションで続行します。",
     "compact_context_already": "コンテキストはすでに整理されています。",
     "compact_context_busy": "現在の返信が完了してから整理してください。",
-    "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。"
+    "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。",
+    "close_panel": "閉じる"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "機能アップデート",
+    "close": "閉じる",
+    "sr_description": "Lead Agent とのチャットとチーム共有タスクを備えた新しい Multica Projects の紹介。",
+    "confirm": "わかりました",
+    "explore_cta": "プロジェクトを見る",
+    "create_cta": "プロジェクトを作成",
+    "later": "あとで",
+    "preview": {
+      "chat_title": "チャット",
+      "user_message": "公式サイトを中国語と英語のバイリンガルにして。",
+      "agent_reply": "3 件のタスクに分解しました。トップページの翻訳は完了し、言語切り替えを追加中です。",
+      "issues_title": "タスク",
+      "issue_1": "トップページ文言の翻訳",
+      "issue_2": "言語切り替えの追加",
+      "issue_3": "二言語レイアウトの確認"
+    },
+    "highlights": {
+      "start_title": "一言からスタート",
+      "start_body": "Lead Agent をプロジェクト責任者に選び、目標を伝えましょう。",
+      "delegate_title": "タスク分解と進捗管理を任せる",
+      "delegate_body": "責任者がエージェントに作業を割り当て、判断が必要なときだけ確認してくれます。",
+      "private_title": "会話はプライベート、進捗は共有",
+      "private_body": "メンバーごとに専任の責任者と個別に話せ、タスクとプロジェクト概要はチームで共有します。"
+    }
   }
 }

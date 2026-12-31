@@ -17,9 +17,9 @@ import {
   isV1AgentInSidebar,
   resolveV1SidebarAgents,
   squadEntryKey,
-  useV1SidebarActions,
   useV1SidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "./use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { useT } from "../i18n";
@@ -42,7 +42,7 @@ function useV1AgentSidebarState(
   const qc = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarActions = useV1SidebarEdits(wsId);
 
   const needsSessionLookup = entry.kind === "agent" && lastChatAtOverride === undefined;
   const { data: sessions = EMPTY_SESSIONS } = useQuery({

@@ -74,6 +74,7 @@ const { mockActorNameResult } = vi.hoisted(() => ({
     getMemberName: () => "Mock Member",
     getAgentName: () => "Mock Agent",
     getSquadName: () => "Mock Squad",
+    hasActor: () => true,
   },
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
@@ -355,6 +356,7 @@ function makeServerBranches(
     total: issues.length,
     isLoading: false,
     isRefreshing: false,
+    isTotalKnown: true,
     isError: false,
     hasMoreGroups: false,
     isLoadingMoreGroups: false,

@@ -40,7 +40,10 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { cn } from "@multica/ui/lib/utils";
-import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility";
+import {
+  isFloatingChatRouteSuppressed,
+  useIsChatFabSuppressed,
+} from "../chat/floating-chat-visibility";
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
@@ -210,8 +213,10 @@ function TrialWelcomeCard({
   const cornerStack = useSessionPromptStore((s) => s.cornerStack);
   const updatePending = useSessionPromptStore((s) => s.updatePending);
   const updateExiting = useSessionPromptStore((s) => s.updateExiting);
-  const launcherVisible =
-    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, paths.chat());
+  // The send button of the chat page, or of a project's own chat, is in this corner.
+  const embeddedComposer = useIsChatFabSuppressed();
+  const onChatPage = isFloatingChatRouteSuppressed(pathname, paths.chat());
+  const launcherVisible = floatingChatEnabled && !chatOpen && !onChatPage;
   // Billing opens with the trial's own section, and its plan buttons sit under this corner.
   const onBilling =
     pathname === paths.settings() && resolveSettingsLocation(searchParams).tab === "billing";
@@ -229,10 +234,10 @@ function TrialWelcomeCard({
     corner !== null &&
     corner !== "whats-new" &&
     (corner === "trial" || cornerStack.includes("trial"));
-  const visible = !seen && inStack && !chatOpen && !onBilling;
+  const visible = !seen && inStack && !chatOpen && !onChatPage && !embeddedComposer && !onBilling;
   const stackSlot = useCornerNoticeStackSlot("trial", 1, cardRef, visible);
 
-  // Another exclusive card holds the corner, the chat window covers it, or Billing needs it clear.
+  // Another exclusive card holds the corner, the chat window covers it, or the page needs it clear.
   if (!visible) return null;
 
   return (

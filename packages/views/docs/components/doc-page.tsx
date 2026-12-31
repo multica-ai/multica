@@ -12,6 +12,7 @@ import {
   Link as LinkIcon,
   Lock,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   FolderInput,
   Trash2,
@@ -72,7 +73,7 @@ import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { useV1DocsTreeVisible } from "../../layout/v1-docs-tree-column";
 import { AppLink, useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
-import { useT, useTimeAgo } from "../../i18n";
+import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { useDocDraft } from "./use-doc-draft";
 import { useDocCollab, type DocCollaborator } from "./use-doc-collab";
 import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./doc-live-session";
@@ -344,6 +345,9 @@ function DocEditor({
   onDelete?: () => void;
 }) {
   const { t } = useT("docs");
+  const { t: tCommon } = useT("common");
+  const { t: tEditor } = useT("editor");
+  const locale = useLocale();
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
@@ -596,15 +600,30 @@ function DocEditor({
     window.open(
       getShareableUrl(path),
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
   };
   const openInNewWindow = navigation.openDocInNewWindow
     ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
     : undefined;
+  const openInDesktop = navigation.openInDesktop
+    ? () => {
+        const basePath = p.docDetail(doc.id);
+        const query = searchParams.toString();
+        const isCurrentDoc = navigation.pathname === basePath;
+        const suffix = isCurrentDoc
+          ? `${query ? `?${query}` : ""}${navigation.hash ?? ""}`
+          : "";
+        navigation.openInDesktop?.(basePath + suffix);
+      }
+    : undefined;
   const docIssueCreate = useMemo(
-    () => ({ docId: doc.id, docTitle: headerTitle }),
-    [doc.id, headerTitle],
+    () => ({
+      docId: doc.id,
+      // The issue is shared: its backlink must not carry a private doc's title.
+      docTitle: isPrivate ? tEditor(($) => $.mention.private_doc) : headerTitle,
+    }),
+    [doc.id, headerTitle, isPrivate, tEditor],
   );
   const settledMode = live
     ? live.connected && live.synced
@@ -710,7 +729,7 @@ function DocEditor({
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {(showOpenInNewTab || openInNewWindow) && (
+                {(showOpenInNewTab || openInNewWindow || openInDesktop) && (
                   <>
                     {showOpenInNewTab && (
                       <DropdownMenuItem onClick={openInNewTab}>
@@ -722,6 +741,12 @@ function DocEditor({
                       <DropdownMenuItem onClick={openInNewWindow}>
                         <AppWindow />
                         {t(($) => $.actions.open_in_new_window)}
+                      </DropdownMenuItem>
+                    )}
+                    {openInDesktop && (
+                      <DropdownMenuItem onClick={openInDesktop}>
+                        <Monitor />
+                        {tCommon(($) => $.navigation.open_in_desktop)}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
@@ -787,7 +812,7 @@ function DocEditor({
       />
       {longDraft && status !== "too_long" && status !== "conflict" && (
         <div role="status" className="border-b bg-muted/50 px-6 py-2 text-body text-muted-foreground">
-          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString() })}
+          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString(locale) })}
         </div>
       )}
       {solo && status === "conflict" && (
@@ -812,10 +837,10 @@ function DocEditor({
       {solo && status === "too_long" && tooLong && (
         <div role="alert" className="border-b bg-warning/10 px-6 py-2 text-body">
           {tooLong.actual === undefined
-            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString() })
+            ? t(($) => $.editor.too_long_uncounted, { max: tooLong.max.toLocaleString(locale) })
             : t(($) => $.editor.too_long, {
-                max: tooLong.max.toLocaleString(),
-                actual: tooLong.actual.toLocaleString(),
+                max: tooLong.max.toLocaleString(locale),
+                actual: tooLong.actual.toLocaleString(locale),
               })}
         </div>
       )}
@@ -878,7 +903,7 @@ function DocEditor({
                         </time>
                       </TooltipTrigger>
                       <TooltipContent side="bottom">
-                        {new Date(doc.updatedAt).toLocaleString()}
+                        {new Date(doc.updatedAt).toLocaleString(locale)}
                         <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
                       </TooltipContent>
                     </Tooltip>

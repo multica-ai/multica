@@ -32,6 +32,7 @@ import {
   GlobalShortcuts,
   KeptRowsRelease,
   NavigationProgress,
+  PreferenceSaveFailureToast,
   ShellRouteDataPrefetch,
   SpacePanel,
   V1CompactNavSheet,
@@ -46,6 +47,8 @@ import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-vis
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
+import { LayoutTour } from "@multica/views/layout-tour";
+import { ProjectsFeatureIntroModal } from "@multica/views/projects/components/projects-feature-intro-modal";
 import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
 import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
@@ -62,6 +65,7 @@ import {
   routeContentLinkPath,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
+import { openIssueTab } from "@/stores/issue-tabs";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 import type { DaemonStatus } from "../../../shared/daemon-types";
@@ -71,6 +75,7 @@ import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { WindowOverlay } from "./window-overlay";
+import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import {
   UpdatePromptCornerCard,
   UpdatePromptProvider,
@@ -428,15 +433,9 @@ function DesktopAppMenuBridge({
           p.chat(),
         );
       switch (command) {
-        case "new-tab": {
-          const activeSlug = useTabStore.getState().activeWorkspaceSlug;
-          if (!activeSlug) return;
-          const tabId = useTabStore
-            .getState()
-            .addTab(paths.workspace(activeSlug).issues(), "");
-          if (tabId) useTabStore.getState().setActiveTab(tabId);
+        case "new-tab":
+          openIssueTab();
           return;
-        }
         case "reopen-closed-tab":
           useTabStore.getState().reopenClosedTab();
           return;
@@ -661,6 +660,7 @@ export function DesktopShell() {
   const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
   const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
+  const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
 
   return (
     <DesktopNavigationProvider>
@@ -703,6 +703,7 @@ export function DesktopShell() {
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
+                  {slug && <PreferenceSaveFailureToast />}
                   {slug && (
                     <DesktopAppMenuBridge
                       slug={slug}
@@ -775,6 +776,12 @@ export function DesktopShell() {
                           {slug && <UpdatePromptCornerCard />}
                           {slug && <StarPrompt />}
                           {slug && <WhatsNewDeck />}
+                          {slug && <LayoutTour />}
+                          {slug && (
+                            <ProjectsFeatureIntroModal
+                              suppressed={hasWindowOverlay}
+                            />
+                          )}
                         </MainCanvas>
                         {slug && !isV1Shell && <AppBottomBar />}
                       </div>

@@ -25,6 +25,7 @@ vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
 vi.mock("react-native-image-viewing", () => ({ default: "ImageView" }));
 vi.mock("@/components/ui/text", () => ({ Text: "Text" }));
 
+import { setApiToken } from "@/data/auth-token";
 import { preprocessMobileMarkdown } from "./preprocess";
 import { splitMarkdown } from "./split-markdown";
 import { ImageSequenceProvider } from "./image-sequence";
@@ -43,6 +44,7 @@ const attachment: Attachment = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setApiToken(null);
   state.contexts.clear();
   state.setters.length = 0;
 });
@@ -152,5 +154,52 @@ describe("mobile Markdown image sequence wiring", () => {
       "https://cdn.example/first.png",
       "https://cdn.example/last.png",
     ]);
+  });
+
+  it("authenticates project-chat /api/attachments/<id>/download images in MarkdownImage and Lightbox without touching external URLs", () => {
+    setApiToken("jwt-project-chat");
+    const projectChatAttachment: Attachment = {
+      ...attachment,
+      url: `/api/attachments/${ID}/download`,
+      download_url: `/api/attachments/${ID}/download`,
+      markdown_url: `/api/attachments/${ID}/download`,
+    };
+    const content = `![first](https://cdn.example/first.png)\n\n![private](/api/attachments/${ID}/download)\n\n![last](https://cdn.example/last.png)`;
+    const segments = splitMarkdown(preprocessMobileMarkdown(content, [projectChatAttachment])).filter(
+      (segment) => segment.type === "image",
+    );
+    const lightbox = LightboxProvider({ children: null });
+    state.contexts.set(lightbox.type, lightbox.props.value);
+    const provider = ImageSequenceProvider({
+      blocks: [{ content, attachments: [projectChatAttachment] }],
+      children: null,
+    });
+    state.contexts.set(provider.type, provider.props.value);
+
+    const image = MarkdownImage({
+      uri: segments[1]!.uri,
+      attachments: [projectChatAttachment],
+    });
+    const expoImageProps = image.props.children.props.children.props;
+    expect(expoImageProps.cachePolicy).toBe("none");
+    expect(expoImageProps.source).toEqual({
+      uri: `/api/attachments/${ID}/download`,
+      headers: { Authorization: "Bearer jwt-project-chat" },
+      cache: "reload",
+    });
+
+    image.props.onPress();
+    expect(state.setters[0]).toHaveBeenCalledExactlyOnceWith({
+      images: [
+        { uri: "https://cdn.example/first.png" },
+        {
+          uri: `/api/attachments/${ID}/download`,
+          headers: { Authorization: "Bearer jwt-project-chat" },
+          cache: "reload",
+        },
+        { uri: "https://cdn.example/last.png" },
+      ],
+      index: 1,
+    });
   });
 });

@@ -123,7 +123,13 @@ export function PropertiesTab({ embedded = false }: { embedded?: boolean } = {})
   const [createOpen, setCreateOpen] = useState(false);
   const [pendingArchive, setPendingArchive] = useState<IssueProperty | null>(null);
 
-  const { data: members = [] } = useQuery(memberListOptions(wsId));
+  // SettingsPage already ran the initial member fetch before mounting this tab;
+  // do not re-trigger an errored query on mount, which would flip roleLoading
+  // back to true and unmount TaxonomyTab in a loop.
+  const { data: members = [] } = useQuery({
+    ...memberListOptions(wsId),
+    retryOnMount: false,
+  });
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManage = currentMember?.role === "owner" || currentMember?.role === "admin";
 

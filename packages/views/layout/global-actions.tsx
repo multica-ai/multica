@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { Search, SquarePen } from "@multica/ui/icons";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useSearchStore } from "@multica/core/command-bar";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { useShortcut } from "@multica/core/shortcuts";
@@ -33,10 +34,12 @@ export function NewIssueButton({
   className,
   tooltipSide,
   tooltipDelay,
+  tourAnchor,
 }: {
   className: string;
   tooltipSide: TooltipSide;
   tooltipDelay?: ComponentProps<typeof TooltipHint>["delay"];
+  tourAnchor?: TourAnchor;
 }) {
   const { t } = useT("layout");
   const { pathname } = useNavigation();
@@ -53,6 +56,7 @@ export function NewIssueButton({
         type="button"
         aria-label={label}
         data-action="new-issue"
+        data-tour-anchor={tourAnchor}
         onClick={() => openCreateIssueForPath(pathname)}
         className={className}
       >

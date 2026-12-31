@@ -11,7 +11,7 @@ import (
 // URL parameters (?link_token=...), code (token := ..., password: string) and
 // the Markdown around a masked value stay intact.
 func Prose(s string) string {
-	return redactText(s, 0, true)
+	return redactText(s, 0, proseRules)
 }
 
 var (
