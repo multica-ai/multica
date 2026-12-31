@@ -45,6 +45,7 @@ import { LabelChip } from "../../labels/label-chip";
 import { CustomStatusChip } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
+import { ListReplyIndicator } from "./list-reply-indicator";
 import { IssueParkedMarker } from "./issue-standby-banner";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
@@ -355,6 +356,7 @@ function ListRowContent({
 
     const trailingMarkers = (
       <>
+        <ListReplyIndicator issueId={issue.id} />
         <IssueParkedMarker issue={issue} className="relative z-10" />
         <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         {showChildProgress && (
@@ -620,6 +622,8 @@ function ListRowContent({
             </span>
           )}
         </div>
+
+        <ListReplyIndicator issueId={issue.id} />
 
         {/* Fixed-width trailing property slots — empty cells stay quiet at rest and reveal inline pickers on row hover. */}
         {(showProjectSlot || showStartDateSlot || showDueDateSlot || showAssigneeSlot) && (

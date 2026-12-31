@@ -1233,6 +1233,77 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 	return items, nil
 }
 
+const listInboxIssueMentions = `-- name: ListInboxIssueMentions :many
+SELECT DISTINCT ON (i.issue_id) i.id, i.issue_id, i.created_at, i.snoozed_until,
+       i.settled_at, i.result_at, i.details, iss.status AS issue_status,
+       NOT EXISTS (
+           SELECT 1 FROM inbox_item n
+           WHERE n.workspace_id = i.workspace_id AND n.issue_id = i.issue_id
+             AND n.recipient_type = i.recipient_type AND n.recipient_id = i.recipient_id
+             AND NOT n.archived AND NOT n.read
+             AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+       ) AS group_read
+FROM inbox_item i
+JOIN issue iss ON iss.id = i.issue_id AND iss.workspace_id = i.workspace_id
+WHERE i.workspace_id = $1 AND i.recipient_type = 'member' AND i.recipient_id = $2
+  AND NOT i.archived AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND i.type = 'mentioned' AND i.details->>'mention_via' = 'member'
+  AND i.details->>'comment_id' <> '' AND i.details->>'squad_handoff' IS DISTINCT FROM 'true'
+  AND ($3::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+ORDER BY i.issue_id, GREATEST(i.created_at, i.snoozed_until, i.result_at) DESC, i.id DESC
+`
+
+type ListInboxIssueMentionsParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	RecipientID      pgtype.UUID   `json:"recipient_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListInboxIssueMentionsRow struct {
+	ID           pgtype.UUID        `json:"id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SnoozedUntil pgtype.Timestamptz `json:"snoozed_until"`
+	SettledAt    pgtype.Timestamptz `json:"settled_at"`
+	ResultAt     pgtype.Timestamptz `json:"result_at"`
+	Details      []byte             `json:"details"`
+	IssueStatus  string             `json:"issue_status"`
+	GroupRead    bool               `json:"group_read"`
+}
+
+// A full active list can omit older asks until the trimmer runs. Keep one
+// candidate per issue, using the whole live group's read state just as
+// Inbox does for finished issues. No comment bodies are needed.
+func (q *Queries) ListInboxIssueMentions(ctx context.Context, arg ListInboxIssueMentionsParams) ([]ListInboxIssueMentionsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxIssueMentions, arg.WorkspaceID, arg.RecipientID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInboxIssueMentionsRow{}
+	for rows.Next() {
+		var i ListInboxIssueMentionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.CreatedAt,
+			&i.SnoozedUntil,
+			&i.SettledAt,
+			&i.ResultAt,
+			&i.Details,
+			&i.IssueStatus,
+			&i.GroupRead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxItems = `-- name: ListInboxItems :many
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at,
        iss.number AS issue_number,
@@ -1807,7 +1878,10 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
 UPDATE inbox_item SET settled_at = $5::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
-  AND (type <> 'agent_question' OR $6::bool)
+  AND (NOT $6::bool OR
+       (type = 'mentioned' AND details->>'mention_via' = 'member' AND details->>'comment_id' <> ''
+        AND details->>'squad_handoff' IS DISTINCT FROM 'true'))
+  AND (type <> 'agent_question' OR $7::bool)
   AND NOT (type = 'run_verification_required' AND EXISTS (
       SELECT 1 FROM agent_task_queue t
       WHERE t.issue_id = inbox_item.issue_id AND t.originator_user_id = inbox_item.recipient_id
@@ -1822,10 +1896,12 @@ type SettleInboxByIssueParams struct {
 	RecipientID      pgtype.UUID        `json:"recipient_id"`
 	IssueID          pgtype.UUID        `json:"issue_id"`
 	ActedAt          pgtype.Timestamptz `json:"acted_at"`
+	MentionsOnly     bool               `json:"mentions_only"`
 	IncludeQuestions bool               `json:"include_questions"`
 }
 
-// The recipient put an agent to work on the issue at acted_at: what its active
+// A plain reply settles only direct comment mentions. When the recipient
+// put an agent to work on the issue at acted_at, what its active
 // rows asked of them by then is dealt with. An open question is only when
 // include_questions says so: then the recipient set it aside, and it can still
 // be answered. A run that still waits for their two-step verification is not
@@ -1838,6 +1914,7 @@ func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssue
 		arg.RecipientID,
 		arg.IssueID,
 		arg.ActedAt,
+		arg.MentionsOnly,
 		arg.IncludeQuestions,
 	)
 	if err != nil {

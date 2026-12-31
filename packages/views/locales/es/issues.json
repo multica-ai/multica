@@ -1069,6 +1069,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "Te toca responder",
     "hover_header_one": "{{count}} agente activo",
     "hover_header_other": "{{count}} agentes activos",
     "hover_header_tasks_one": "{{count}} ejecución activa",

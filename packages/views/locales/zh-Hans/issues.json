@@ -1047,6 +1047,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "待你回复",
     "hover_header_other": "{{count}} 个智能体工作中",
     "hover_header_tasks_other": "{{count}} 次运行进行中",
     "hover_header_queued_other": "{{count}} 个智能体排队中",

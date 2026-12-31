@@ -4608,8 +4608,11 @@ export class ApiClient {
   }
 
   // Inbox
-  async listInbox(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<InboxItem[]> {
-    const url = options?.fresh ? "/api/inbox?fresh=1" : "/api/inbox";
+  async listInbox(signal?: AbortSignal, options?: { fresh?: boolean; issueMentions?: boolean }): Promise<InboxItem[]> {
+    const params = new URLSearchParams();
+    if (options?.fresh) params.set("fresh", "1");
+    if (options?.issueMentions) params.set("issue_mentions", "1");
+    const url = params.size ? `/api/inbox?${params}` : "/api/inbox";
     const raw = await this.fetch<unknown>(url, { signal });
     return parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
       endpoint: "GET /api/inbox",

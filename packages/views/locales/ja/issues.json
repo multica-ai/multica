@@ -1047,6 +1047,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "要返信",
     "hover_header_other": "作業中のエージェント {{count}} 件",
     "hover_header_tasks_other": "進行中の実行 {{count}} 件",
     "hover_header_queued_other": "待機中のエージェント {{count}} 件",

@@ -149,8 +149,8 @@ export interface InboxItem {
   /** When that snooze began. */
   snoozed_at?: string | null;
   /**
-   * When the viewer put an agent to work on the issue after this row arrived,
-   * which settles what it asked of them. A question is only set aside, by a
+   * When the viewer replied to a direct mention or put an agent to work on
+   * the issue after this row arrived. A question is only set aside, by a
    * comment: it can still be answered. Absent on servers that do not record it.
    */
   settled_at?: string | null;

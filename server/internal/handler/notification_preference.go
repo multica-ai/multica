@@ -285,7 +285,7 @@ func (h *Handler) ResolveAutoArchivePrompt(w http.ResponseWriter, r *http.Reques
 // Open questions stay as they are: answering one, assigning or rerunning says
 // nothing about the others. See archiveActorInboxOnAgentComment.
 func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz) {
-	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, actedAt, false)
+	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, actedAt, inbox.AgentTrigger)
 }
 
 // archiveActorInboxOnAgentComment is archiveActorInboxOnAgentTrigger for a
@@ -293,15 +293,15 @@ func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspace
 // question aside (MUL-12436): it is settled too, and never archived, so it can
 // still be answered.
 func (h *Handler) archiveActorInboxOnAgentComment(ctx context.Context, workspaceID, issueID, actorType, actorID string, commentedAt pgtype.Timestamptz) {
-	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, commentedAt, true)
+	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, commentedAt, inbox.AgentComment)
 }
 
-func (h *Handler) clearActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, setQuestionsAside bool) {
+func (h *Handler) clearActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, scope inbox.SettlementScope) {
 	if !actedAt.Valid {
 		return
 	}
 	inbox.ArchiveActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, inbox.AutoArchiveAgentTriggerPref)
-	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, setQuestionsAside)
+	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, scope)
 }
 
 // agentTriggerTime is the actedAt of an action that writes no row of its own to

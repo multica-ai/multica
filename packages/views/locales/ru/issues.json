@@ -1178,6 +1178,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "Ждёт ответа",
     "hover_header_one": "{{count}} агент работает",
     "hover_header_other": "{{count}} агента работают",
     "hover_header_tasks_one": "{{count}} активный запуск",

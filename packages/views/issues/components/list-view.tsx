@@ -33,6 +33,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
+import { ListReplyProvider } from "./list-reply-indicator";
 import { ListRow, DraggableListRow, rowParity, type ChildProgress } from "./list-row";
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
@@ -329,19 +330,22 @@ function FlatListView({
 
 function ListViewImpl(props: ListViewProps) {
   const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
-  if (listGrouping === "none") {
-    return (
-      <FlatListView
-        issues={props.issues}
-        childProgressMap={props.childProgressMap}
-        projectMap={props.projectMap}
-        flatPagination={props.flatPagination}
-        projectId={props.projectId}
-        compact={props.compact}
-      />
-    );
-  }
-  return <GroupedListView {...props} />;
+  return (
+    <ListReplyProvider>
+      {listGrouping === "none" ? (
+        <FlatListView
+          issues={props.issues}
+          childProgressMap={props.childProgressMap}
+          projectMap={props.projectMap}
+          flatPagination={props.flatPagination}
+          projectId={props.projectId}
+          compact={props.compact}
+        />
+      ) : (
+        <GroupedListView {...props} />
+      )}
+    </ListReplyProvider>
+  );
 }
 
 function GroupedListView({

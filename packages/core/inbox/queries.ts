@@ -13,6 +13,7 @@ import { focusManager } from "@tanstack/react-query";
 export const inboxKeys = {
   all: (wsId: string) => ["inbox", wsId] as const,
   list: (wsId: string) => [...inboxKeys.all(wsId), "list"] as const,
+  issueMentions: (wsId: string, viewer: string) => [...inboxKeys.all(wsId), "issue-mentions", viewer] as const,
   archived: (wsId: string) => [...inboxKeys.all(wsId), "archived"] as const,
   pages: (wsId: string) => [...inboxKeys.archived(wsId), "pages"] as const,
   lookup: (wsId: string) => [...inboxKeys.archived(wsId), "lookup"] as const,
@@ -36,6 +37,24 @@ export function inboxListOptions(wsId: string) {
 // Mirrors `inbox.ActiveLimit` (server/internal/inbox/trim.go): the most rows
 // the active list returns. A list this long may leave older ones out.
 const ACTIVE_INBOX_LIMIT = 2000;
+
+export function isDirectCommentMention(item: InboxItem): boolean {
+  return item.type === "mentioned" && item.details?.mention_via === "member" && !!item.details.comment_id;
+}
+
+// Reuse the live list unless it may be truncated. The fallback has one
+// direct mention per issue and follows the same inbox refresh events.
+export function useIssueMentionInbox(wsId: string, viewer: string | undefined) {
+  const { data: items } = useQuery({ ...inboxListOptions(wsId), enabled: !!viewer });
+  const capped = !!items && items.length >= ACTIVE_INBOX_LIMIT;
+  const { data: mentions } = useQuery({
+    queryKey: inboxKeys.issueMentions(wsId, viewer ?? ""),
+    queryFn: ({ signal, client }) =>
+      api.listInbox(signal, { issueMentions: true, fresh: isInboxReadFresh(client, wsId) }),
+    enabled: !!viewer && capped,
+  });
+  return capped && mentions ? mentions : items;
+}
 
 /**
  * The cached list's active rows, or undefined whenever it cannot prove that a
