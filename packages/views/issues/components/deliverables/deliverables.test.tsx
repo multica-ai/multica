@@ -597,4 +597,29 @@ describe("a thumbnail tile's right-click menu", () => {
       expect(resignedMediaMock).not.toHaveBeenCalled();
     },
   );
+
+  it("renders DeliverablesOverview category filters with natural non-overlapping widths inside a scrollable strip", () => {
+    const entry = comment("c1", [SHOT, REPORT_V1]);
+    const files = collectDeliverableFiles([entry]);
+
+    renderWithI18n(
+      withQuery(
+        <DeliverablesOverview
+          open
+          onClose={vi.fn()}
+          identifier="MUL-12477"
+          files={files}
+          commentById={new Map([[entry.id, entry]])}
+          onLocate={vi.fn()}
+          returnKey={null}
+        />,
+      ),
+    );
+
+    const toggle = document.querySelector("[data-mc='segmented-toggle']");
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("class")).toContain("inline-flex");
+    expect(toggle?.getAttribute("class")).not.toContain("auto-cols-fr");
+    expect(toggle?.parentElement?.getAttribute("class")).toContain("overflow-x-auto");
+  });
 });

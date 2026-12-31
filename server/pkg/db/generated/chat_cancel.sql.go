@@ -12,10 +12,11 @@ import (
 )
 
 const hasTaskMessages = `-- name: HasTaskMessages :one
-SELECT EXISTS (SELECT 1 FROM task_message WHERE task_id = $1)
+SELECT EXISTS (SELECT 1 FROM task_message WHERE task_id = $1 AND type <> 'notice')
 `
 
-// Cancellation only needs to know whether a transcript exists.
+// Cancellation only needs to know whether the agent produced anything. A notice
+// is the runtime's own message, so a run with nothing else counts as empty.
 func (q *Queries) HasTaskMessages(ctx context.Context, taskID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, hasTaskMessages, taskID)
 	var exists bool

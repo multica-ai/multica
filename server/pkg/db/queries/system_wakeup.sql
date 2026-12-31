@@ -35,6 +35,13 @@ WHERE w.workspace_id= @workspace_id AND w.system_rule= @system_rule AND w.custom
  AND i.status NOT IN ('done','cancelled')
  AND NOT EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'));
 
+-- name: LockWorkspaceSettings :one
+-- Read before MergeWorkspaceSettings, so concurrent changes of the settings
+-- apply one after the other and each starts from what the previous one stored.
+-- NO KEY UPDATE is the lock the merge takes anyway; it lets the FOR KEY SHARE
+-- of writes into the workspace through.
+SELECT settings FROM workspace WHERE id= @id FOR NO KEY UPDATE;
+
 -- name: MergeWorkspaceSettings :exec
 UPDATE workspace SET settings=COALESCE(settings,'{}'::jsonb) || @patch::jsonb,updated_at=now() WHERE id= @id;
 

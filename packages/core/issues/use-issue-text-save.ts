@@ -134,6 +134,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   // issue however many others the page has shown since.
   const start = useCallback(
     function start(edit: UnsavedIssueText, { asked = false }: { asked?: boolean } = {}) {
+      const author = useAuthStore.getState().user?.id;
+      // Signing out closes the editor, which then hands over its last edit.
+      if (!author) return;
       const late = asked || !!getUnsavedIssueText(key) || !onlineManager.isOnline();
       if (late || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
 
@@ -151,9 +154,10 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
 
       const queue: SaveQueue = { sending: edit, next: null };
       queues.set(key, queue);
-      const author = useAuthStore.getState().user?.id;
       const settle = () => {
-        if (queues.get(key) === queue) queues.delete(key);
+        // Signing out clears the queues, so this edit's session has ended.
+        if (queues.get(key) !== queue) return false;
+        queues.delete(key);
         // Never keep or send one person's edit in another person's session.
         return useAuthStore.getState().user?.id === author;
       };
@@ -253,7 +257,9 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
   );
 
   const keep = useCallback<IssueTextSave["keep"]>(
-    (edit) => setUnsavedIssueText(key, withBase(edit)),
+    (edit) => {
+      if (useAuthStore.getState().user) setUnsavedIssueText(key, withBase(edit));
+    },
     [key, withBase],
   );
 

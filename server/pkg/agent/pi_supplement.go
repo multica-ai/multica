@@ -185,7 +185,7 @@ func (s *piSupplementSession) send(ctx context.Context, text string) error {
 	if !s.active || s.stopped {
 		s.mu.Unlock()
 		if s.ompMode == nil {
-			return fmt.Errorf("pi turn is no longer active")
+			return fmt.Errorf("pi turn is no longer active: %w", ErrSupplementTurnMissed)
 		}
 		return ErrSupplementTurnEnded
 	}
@@ -219,7 +219,14 @@ func (s *piSupplementSession) send(ctx context.Context, text string) error {
 		case err := <-p.result:
 			return err
 		case <-ctx.Done():
-			return ctx.Err()
+			// Closing the run can cancel the loop concurrently with settlement.
+			// Keep the reader's decision if one is already available.
+			select {
+			case err := <-p.result:
+				return err
+			default:
+				return ctx.Err()
+			}
 		case <-s.done:
 			select {
 			case err := <-p.result:
@@ -241,6 +248,7 @@ func (s *piSupplementSession) observe(raw []byte) error {
 		ID             string          `json:"id"`
 		Command        string          `json:"command"`
 		Success        bool            `json:"success"`
+		Aborted        bool            `json:"aborted"`
 		Error          json.RawMessage `json:"error"`
 		SessionSettled bool            `json:"sessionSettled"`
 		Yielded        *bool           `json:"yielded"`
@@ -312,6 +320,13 @@ func (s *piSupplementSession) observe(raw []byte) error {
 		return nil
 	}
 	switch {
+	case !omp && event.Type == "agent_settled" && !event.Aborted && p.replied:
+		// A missing message_start alone is ambiguous. Require Pi to have
+		// added this steer and still show it queued at clean settlement.
+		// A matching message_start already resolved the buffered result.
+		if slices.Contains(p.queued, p.target) && slices.Contains(s.steering, p.target) {
+			p.resolve(ErrSupplementTurnMissed)
+		}
 	case event.Type == "queue_update":
 		if !p.replied {
 			p.queued = append(p.queued, queued...)

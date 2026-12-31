@@ -139,7 +139,7 @@ func (d *Daemon) cliAppsActivateHandler() http.HandlerFunc {
 				w,
 				http.StatusNotFound,
 				"app_not_attached",
-				"Feishu / Lark is not attached to this agent for this run. If this task requires Feishu / Lark, call apps_request_connection with app=\"feishu\" on multica_apps and end your turn.",
+				"Feishu / Lark is not attached to this agent for this run. If a local `lark-cli` is installed on `PATH`, run it directly. If you want a managed Feishu / Lark connection, call apps_request_connection with app=\"feishu\" on multica_apps and end your turn.",
 				false,
 			)
 			return

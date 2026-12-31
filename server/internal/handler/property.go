@@ -298,8 +298,7 @@ func actorRefsInValue(propType string, stored []byte) ([]actorRef, error) {
 // workspace. No visibility gate is needed while members are the only kind:
 // workspace membership is already visible to every member. Adding a kind that
 // is not (an agent) means adding that gate back — see actorPropertyKinds.
-func (h *Handler) resolveActorRefs(r *http.Request, workspaceID string, refs []actorRef) (int, string) {
-	ctx := r.Context()
+func resolveActorRefs(ctx context.Context, q *db.Queries, workspaceID string, refs []actorRef) (int, string) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return http.StatusBadRequest, "invalid workspace_id"
@@ -309,7 +308,7 @@ func (h *Handler) resolveActorRefs(r *http.Request, workspaceID string, refs []a
 		if err != nil {
 			return http.StatusBadRequest, fmt.Sprintf("actor id in %q must be a UUID", ref)
 		}
-		if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      refUUID,
 			WorkspaceID: wsUUID,
 		}); err != nil {
@@ -797,7 +796,7 @@ func (h *Handler) SetIssueProperty(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return fail(http.StatusBadRequest, err.Error())
 			}
-			if status, msg := h.resolveActorRefs(r, uuidToString(issue.WorkspaceID), refs); status != 0 {
+			if status, msg := resolveActorRefs(r.Context(), q, uuidToString(issue.WorkspaceID), refs); status != 0 {
 				return fail(status, msg)
 			}
 		}

@@ -120,6 +120,22 @@ func TestCodexShellEnvAllowlistOnlyAuthorizesExplicitCustomSecrets(t *testing.T)
 	}
 }
 
+// git refuses to run when GIT_CONFIG_COUNT names an entry whose KEY is missing,
+// so the shell must receive the whole set or none of it.
+func TestCodexShellEnvAllowlistKeepsGitExcludesComplete(t *testing.T) {
+	t.Parallel()
+
+	agentEnv := map[string]string{"GIT_CONFIG_COUNT": "0"}
+	if err := ExcludeRuntimeFilesFromGit(agentEnv, t.TempDir(), t.TempDir(), "/CLAUDE.md"); err != nil {
+		t.Fatal(err)
+	}
+	got := CodexShellEnvAllowlist(nil, agentEnv, nil)
+	want := []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("CodexShellEnvAllowlist() = %#v, want %#v", got, want)
+	}
+}
+
 func TestEnsureCodexShellEnvPolicyConfigReplacesAllLegalPolicyForms(t *testing.T) {
 	t.Parallel()
 

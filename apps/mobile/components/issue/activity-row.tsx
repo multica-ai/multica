@@ -37,6 +37,7 @@ import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import type { IssueStatusCatalog } from "@/lib/issue-status";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 function CalendarGlyph({
   size = 14,
@@ -151,7 +152,7 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
         <LeadIcon entry={entry} catalog={catalog} mutedFg={mutedFg} />
       </View>
       <Text
-        className="text-xs text-muted-foreground flex-1"
+        className="text-xs text-muted-foreground flex-1 min-w-0"
         numberOfLines={1}
       >
         {actorName ? (
@@ -177,12 +178,19 @@ export function ActivityRow({ entry }: { entry: TimelineEntry }) {
       ) : null}
       {showCoalesceBadge ? (
         <View className="bg-muted rounded-xs px-1.5 py-0.5 shrink-0">
-          <Text className="text-xs font-medium text-muted-foreground tabular-nums">
+          <Text
+            className="text-xs font-medium text-muted-foreground"
+            numberOfLines={1}
+            style={TABULAR_NUMS}
+          >
             ×{entry.coalesced_count}
           </Text>
         </View>
       ) : null}
-      <Text className="text-xs text-muted-foreground shrink-0">
+      <Text
+        className="text-xs text-muted-foreground shrink-0"
+        numberOfLines={1}
+      >
         {timeAgo(entry.created_at)}
       </Text>
     </View>

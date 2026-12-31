@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 )
 
 // checkoutGitState classifies the local Git state of a task workdir checkout
@@ -84,8 +85,9 @@ var wrapperCacheDirs = func() map[string]struct{} {
 type taskWorkdirRepos struct {
 	// checkouts are the workdir/<name> repositories GC may reclaim one by one.
 	checkouts []workdirCheckoutInfo
-	// others are a repository at workdir itself and repositories beneath
-	// non-Git directories. Only whole-task removal has to account for them.
+	// others are a repository at workdir itself, repositories beneath non-Git
+	// directories, and an undelivered local_directory worktree. Only whole-task
+	// removal has to account for them.
 	others []workdirCheckoutInfo
 	// hasNonCheckoutContent is set by any non-dot workdir entry that is not a
 	// checkout, so whole-directory cleanup never discards standalone files
@@ -114,19 +116,20 @@ func (r taskWorkdirRepos) allCleanAndPushed() bool {
 
 // inspectTaskWorkdirCheckouts classifies the workdir/<name> checkouts that GC
 // may reclaim individually.
-func inspectTaskWorkdirCheckouts(ctx context.Context, taskDir string) (checkouts []workdirCheckoutInfo, hasNonCheckoutContent bool) {
-	r := scanTaskWorkdir(ctx, taskDir, false)
+func inspectTaskWorkdirCheckouts(ctx context.Context, taskDir string, merged mergedPRHeads) (checkouts []workdirCheckoutInfo, hasNonCheckoutContent bool) {
+	r := scanTaskWorkdir(ctx, taskDir, false, merged)
 	return r.checkouts, r.hasNonCheckoutContent
 }
 
 // inspectTaskWorkdir is the single discovery pass behind removing a whole task
 // directory. Besides the workdir/<name> checkouts it inspects a repository at
-// workdir itself and repositories beneath wrapper or hidden directories.
-func inspectTaskWorkdir(ctx context.Context, taskDir string) taskWorkdirRepos {
-	return scanTaskWorkdir(ctx, taskDir, true)
+// workdir itself, repositories beneath wrapper or hidden directories, and an
+// undelivered local_directory worktree.
+func inspectTaskWorkdir(ctx context.Context, taskDir string, merged mergedPRHeads) taskWorkdirRepos {
+	return scanTaskWorkdir(ctx, taskDir, true, merged)
 }
 
-func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r taskWorkdirRepos) {
+func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool, merged mergedPRHeads) (r taskWorkdirRepos) {
 	if ctx.Err() != nil {
 		r.incomplete = true
 		return r
@@ -134,19 +137,34 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 	if taskDir == "" {
 		return r
 	}
+	if wholeTask {
+		// A local_directory worktree is still here only when its run could not
+		// deliver it, so it may hold the only copy of that run's work.
+		wtPath := filepath.Join(taskDir, execenv.LocalWorktreeDirName)
+		if info, err := os.Lstat(wtPath); err == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
+			if _, err := os.Lstat(filepath.Join(wtPath, ".git")); err == nil {
+				r.others = append(r.others, workdirCheckoutInfo{Path: wtPath, State: inspectCheckoutGitState(ctx, wtPath, merged)})
+			} else if entries, err := os.ReadDir(wtPath); err != nil || len(entries) > 0 {
+				// Files without Git metadata cannot be shown to be delivered.
+				r.incomplete = true
+			}
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			r.incomplete = true
+		}
+	}
 	workdirPath := filepath.Join(taskDir, "workdir")
 	wdInfo, err := os.Lstat(workdirPath)
 	if err != nil || wdInfo.Mode()&linkedDirModes != 0 || !wdInfo.IsDir() {
 		// A missing workdir holds nothing, and removing a link never touches
 		// its target.
-		r.incomplete = err != nil && !errors.Is(err, os.ErrNotExist)
+		r.incomplete = r.incomplete || (err != nil && !errors.Is(err, os.ErrNotExist))
 		return r
 	}
 	// A repository at workdir itself accounts for everything below it; its
 	// submodules and nested repositories are not separate checkouts.
 	if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
 		if wholeTask {
-			r.others = append(r.others, workdirCheckoutInfo{Path: workdirPath, State: inspectCheckoutGitState(ctx, workdirPath)})
+			r.others = append(r.others, workdirCheckoutInfo{Path: workdirPath, State: inspectCheckoutGitState(ctx, workdirPath, merged)})
 		}
 		r.hasNonCheckoutContent = true
 		return r
@@ -172,14 +190,14 @@ func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r tas
 		info, statErr := os.Lstat(entryPath)
 		if statErr == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
 			if _, gitErr := os.Lstat(filepath.Join(entryPath, ".git")); gitErr == nil {
-				r.checkouts = append(r.checkouts, workdirCheckoutInfo{Path: entryPath, State: inspectCheckoutGitState(ctx, entryPath)})
+				r.checkouts = append(r.checkouts, workdirCheckoutInfo{Path: entryPath, State: inspectCheckoutGitState(ctx, entryPath, merged)})
 				continue
 			}
 			if wholeTask {
 				repos, ok := findGitRepos(ctx, entryPath, &budget, wrapperCacheDirs)
 				r.incomplete = r.incomplete || !ok
 				for _, repo := range repos {
-					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo)})
+					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo, merged)})
 				}
 			}
 		}
@@ -274,18 +292,18 @@ func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, b
 // (submodules, repositories in ignored directories) count as part of it. Any
 // Git failure, lockfile, ambiguous ref state, or unfinished nested search
 // returns checkoutStateUnknown (fail-closed).
-func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitState {
+func inspectCheckoutGitState(ctx context.Context, repoDir string, merged mergedPRHeads) checkoutGitState {
 	budget := maxNestedGitScanEntries
-	return inspectRepoGitState(ctx, filepath.Clean(repoDir), &budget)
+	return inspectRepoGitState(ctx, filepath.Clean(repoDir), &budget, merged)
 }
 
 // inspectRepoGitState classifies repoDir itself first and searches inside it
 // only when that is clean and pushed, so a known dirty or unpushed state is
 // never replaced by a nested result and needs no extra scan. budget is shared
 // by every nested search below the checkout being classified.
-func inspectRepoGitState(ctx context.Context, repoDir string, budget *int) checkoutGitState {
+func inspectRepoGitState(ctx context.Context, repoDir string, budget *int, merged mergedPRHeads) checkoutGitState {
 	var ignoredDirs []string
-	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs)
+	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs, merged)
 	if !state.isCleanAndPushed() {
 		return state
 	}
@@ -294,7 +312,7 @@ func inspectRepoGitState(ctx context.Context, repoDir string, budget *int) check
 		return checkoutStateUnknown
 	}
 	for _, dir := range nested {
-		if nestedState := inspectRepoGitState(ctx, dir, budget); !nestedState.isCleanAndPushed() {
+		if nestedState := inspectRepoGitState(ctx, dir, budget, merged); !nestedState.isCleanAndPushed() {
 			return nestedState
 		}
 	}
@@ -304,7 +322,7 @@ func inspectRepoGitState(ctx context.Context, repoDir string, budget *int) check
 // inspectOwnGitState classifies repoDir without looking into nested
 // repositories, and appends the directories its status reports as ignored to
 // ignoredDirs.
-func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string) checkoutGitState {
+func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string, merged mergedPRHeads) checkoutGitState {
 	if ctx.Err() != nil {
 		return checkoutStateUnknown
 	}
@@ -329,6 +347,11 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	// parent's .git/modules, loses them together with this directory.
 	isIsolated := gitMetaInfo.IsDir() || gitDir == absGitPath(repoDir, commonDir)
 	if checkoutHasActiveOperationOrLock(gitDir) {
+		return checkoutStateUnknown
+	}
+	// info/grafts rewrites parents like refs/replace does, but Git has no switch
+	// to ignore it.
+	if _, err := os.Lstat(filepath.Join(absGitPath(repoDir, commonDir), "info", "grafts")); !errors.Is(err, os.ErrNotExist) {
 		return checkoutStateUnknown
 	}
 
@@ -376,8 +399,8 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	if isIsolated {
 		// An isolated checkout owns its own refs/heads/* namespace. Refuse to
 		// treat the checkout as clean/reclaimable if another local branch holds
-		// unpushed commits that are not already merged into baseRef.
-		if !isolatedOtherBranchesSafe(ctx, repoDir, branch, baseRef) {
+		// commits that were never pushed.
+		if !isolatedOtherBranchesSafe(ctx, repoDir, branch, merged) {
 			return checkoutStateUnpushed
 		}
 	}
@@ -398,7 +421,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnchanged
 	}
 
-	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") {
+	if commitsInMergedPRs(ctx, repoDir, "HEAD", merged, baseRef) {
 		return checkoutStateMerged
 	}
 
@@ -460,7 +483,7 @@ func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
 	return ""
 }
 
-func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, baseRef string) bool {
+func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch string, merged mergedPRHeads) bool {
 	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 	if err != nil {
 		return false
@@ -479,7 +502,7 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 		if err != nil {
 			return false
 		}
-		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) {
+		if n > 0 && !commitsInMergedPRs(ctx, repoDir, ref, merged, "--remotes=origin") {
 			return false
 		}
 	}
@@ -528,52 +551,56 @@ func checkoutHadLocalCommits(ctx context.Context, repoDir, branch, baseRef, head
 	return false
 }
 
-// isCheckoutPartialClone reports whether repoDir (or its shared bare cache) is
-// configured with any promisor remote. Any lookup error fails closed (returns
-// true) so callers skip commands that could trigger an unlocked lazy fetch.
-func isCheckoutPartialClone(ctx context.Context, repoDir string) bool {
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "config", "--get-regexp", `^remote\..*\.promisor$`)
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return false
-		}
-		return true
+// mergedPRHeads returns the last commits of the workspace's merged pull
+// requests, as recorded by the server. Checkout inspection calls it only when
+// a clean checkout's commits are on no remote branch. nil means none are known.
+type mergedPRHeads func(ctx context.Context) []string
+
+// commitsInMergedPRs reports whether every commit reachable from ref is also
+// reachable from one of the excluded refs or from a merged pull request's last
+// commit. Such commits were pushed and landed, however the pull request was
+// merged and whether or not its branch still exists. A local commit made after
+// the last push is reachable from none of them, whatever it does to the files.
+//
+// Callers must have resolved ref to a commit: --ignore-missing, which skips
+// merged commits this repository never had, would skip a missing ref as well.
+func commitsInMergedPRs(ctx context.Context, repoDir, ref string, merged mergedPRHeads, exclude ...string) bool {
+	if merged == nil {
+		return false
 	}
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.EqualFold(fields[len(fields)-1], "true") {
-			return true
+	var stdin strings.Builder
+	for _, sha := range merged(ctx) {
+		if isFullCommitID(sha) {
+			stdin.WriteString("^" + sha + "\n")
 		}
 	}
-	return false
+	if stdin.Len() == 0 {
+		return false
+	}
+	// --missing=allow-any also turns off promisor lazy fetching, on Git
+	// versions that predate GIT_NO_LAZY_FETCH too. Looking the commits up any
+	// other way would fetch each missing one into a partial-clone cache.
+	args := append([]string{"-C", repoDir, "rev-list", "--count", "--missing=allow-any", "--ignore-missing", "--stdin", ref, "--not"}, exclude...)
+	runCtx, cancel := context.WithTimeout(ctx, gitCmdTimeout)
+	defer cancel()
+	cmd := exec.Command("git", args...)
+	cmd.Stdin = strings.NewReader(stdin.String())
+	cmd.Env = append(append(os.Environ(), gitGCReadOnlyEnv...), "GIT_NO_LAZY_FETCH=1")
+	out, err := processtree.Output(runCtx, cmd, 5*time.Second)
+	return err == nil && strings.TrimSpace(string(out)) == "0"
 }
 
-// allCommitsPatchMerged reports whether every commit in baseRef..targetRef has
-// an equivalent patch already present on baseRef (e.g. single-commit squash or
-// cherry-pick merge). Skipped for partial clones because `git cherry` computes
-// patch-ids by lazily fetching missing blobs from the promisor remote without
-// holding the bare repo lock (and would violate --dry-run read-only semantics).
-func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef string) bool {
-	if isCheckoutPartialClone(ctx, repoDir) {
+// isFullCommitID reports whether s is a full SHA-1 or SHA-256 object name.
+func isFullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
 		return false
 	}
-	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "cherry", baseRef, targetRef)
-	if err != nil || strings.TrimSpace(out) == "" {
-		return false
-	}
-	seen := 0
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if !strings.HasPrefix(line, "- ") {
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
-		seen++
 	}
-	return seen > 0
+	return true
 }
 
 func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string) checkoutGitState {
@@ -655,8 +682,9 @@ func anyCheckoutMatches(checkouts []workdirCheckoutInfo, pred func(checkoutGitSt
 
 // cleanWorkdirCheckouts removes matching checkout directories inside
 // `<taskDir>/workdir`, preserving envRoot metadata, logs/, and output/.
-// The caller must hold the env-root reservation. Each checkout is re-inspected
-// immediately before deletion so concurrent local edits fail closed.
+// The caller must hold the env-root reservation. Each checkout is inspected
+// again after it was measured, immediately before deletion, so files saved in
+// the meantime are kept.
 func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shouldRemove func(checkoutGitState) bool, dryRun bool) (removed []ManualGCItem, totalBytes int64) {
 	if ctx.Err() != nil || taskDir == "" {
 		return nil, 0
@@ -665,7 +693,8 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 	if err != nil {
 		return nil, 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, ask)
 	for _, c := range checkouts {
 		if ctx.Err() != nil {
 			break
@@ -686,6 +715,12 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 			continue
 		}
 		if !dryRun {
+			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !shouldRemove(c.State) {
+				continue
+			}
+			if !d.stillOwnsTaskDir(taskDir) {
+				break
+			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: remove workdir checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue

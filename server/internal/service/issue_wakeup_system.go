@@ -886,7 +886,21 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		var running bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status IN ('queued','deferred','dispatched','running','waiting_local_directory'))", issue.ID, agent.ID).Scan(&running); err != nil {
+		// Only a non-comment assignment run (or an existing blockers_done run)
+		// already covers the released work. A comment-triggered run only
+		// answers its comment unless JoinWaitingWakeups hands it the release;
+		// leaving the receipt alive lets a queued comment run take the release
+		// on claim (via hasWaitingRun) or lets blockers_done queue a follow-up
+		// behind an already-claimed/running comment run.
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM agent_task_queue
+			WHERE issue_id=$1 AND agent_id=$2
+			  AND status IN ('queued','deferred','dispatched','running','waiting_local_directory')
+			  AND trigger_comment_id IS NULL
+			  AND COALESCE(cardinality(coalesced_comment_ids), 0) = 0
+			  AND (context IS NULL OR context->>'wakeup_id' IS NULL OR context->>'wakeup_system' = 'blockers_done')
+			  AND ($3::uuid IS NULL OR (squad_id = $3 AND is_leader_task))
+		)`, issue.ID, agent.ID, current.SquadID).Scan(&running); err != nil {
 			return err
 		}
 		if running {
@@ -900,12 +914,12 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			return commit()
 		}
 	}
-	attr, err := s.childDoneRunAs(ctx, issue, agent)
+	attr, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil {
 		return err
 	}
 	// Recorded without a run, like an assignee whose agent cannot run.
-	if err = s.Tasks.guardRunProjectAccess(ctx, issue, agent, attr.UserID, attr.AccountableUserID); err != nil {
+	if err = guardRunProjectsAccess(ctx, q, issue.WorkspaceID, agent, attr.UserID, attr.AccountableUserID, issue.ProjectID); err != nil {
 		if !errors.Is(err, ErrProjectAccessDenied) {
 			return err
 		}
@@ -945,7 +959,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
-	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	overlay, err := s.Tasks.buildRuntimeMCPOverlayWithQueries(ctx, q, attr.UserID, agent)
 	if err != nil {
 		return err
 	}
@@ -1135,15 +1149,17 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
-	ws, err := q.GetWorkspace(ctx, workspaceID)
+	// Fields the caller did not send keep their stored value, so another
+	// change must not commit between this read and the merge.
+	settings, err := q.LockWorkspaceSettings(ctx, workspaceID)
 	if err != nil {
 		return 0, err
 	}
 	if err = q.MergeWorkspaceSettings(ctx, db.MergeWorkspaceSettingsParams{ID: workspaceID, Patch: raw}); err != nil {
 		return 0, err
 	}
-	wasEnabled, wasInstruction := SystemWakeupDefault(ws.Settings)
-	enabled, timing := wasEnabled, SystemWakeupTiming(ws.Settings)
+	wasEnabled, wasInstruction := SystemWakeupDefault(settings)
+	enabled, timing := wasEnabled, SystemWakeupTiming(settings)
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}

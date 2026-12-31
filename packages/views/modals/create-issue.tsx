@@ -81,6 +81,7 @@ import {
 } from "../issues/components";
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
+import { useAuthStore } from "@multica/core/auth";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useStatusLabel } from "../issues/utils/status-label";
@@ -97,7 +98,7 @@ import {
 } from "@multica/core/issue-workflows";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { isProjectArchived } from "@multica/core/projects";
+import { isProjectArchived, recordProjectUse } from "@multica/core/projects";
 import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler";
 import { useIssueDraftStore, type IssueCreateDraft } from "@multica/core/issues/stores/draft-store";
 import { useQuickCreateStore } from "@multica/core/issues/stores/quick-create-store";
@@ -326,6 +327,7 @@ export function CreateIssuePanel({
 
   const descriptionScroll = useRef<HTMLDivElement>(null);
   const descriptionFade = useScrollFade(descriptionScroll, 24);
+  const [toolbarContainer, setToolbarContainer] = useState<HTMLElement | null>(null);
   const fieldScroll = useRef<HTMLDivElement>(null);
   const fieldFade = useScrollFade(fieldScroll, 16, "horizontal");
 
@@ -371,6 +373,7 @@ export function CreateIssuePanel({
     return draft.assigneeId;
   });
 
+  const userId = useAuthStore((s) => s.user?.id);
   const recordAssigneePick = useRecordAssigneePick();
   // The draft's pending hand pick that the request in flight submits.
   const submittedPickRef = useRef<IssueCreateDraft["assigneePick"]>(undefined);
@@ -681,6 +684,8 @@ export function CreateIssuePanel({
             parent_issue_id: parentIssueId,
           });
         }
+
+        recordProjectUse(userId, wsId, issuePayload.project_id);
 
         if (childIssues.length > 0) {
           const results = await Promise.allSettled(
@@ -1185,9 +1190,13 @@ export function CreateIssuePanel({
           flushPendingOnUnmount={!!tab}
           debounceMs={150}
           attachments={draftAttachments}
+          bubbleMenuContainer={toolbarContainer}
         />
         {descDragOver && <FileDropOverlay />}
       </div>
+      {/* Directly after the scroller, so Tab goes from the text to the toolbar
+          before the notices and the source preview below. */}
+      <div ref={setToolbarContainer} className="contents" />
 
       {storageRefusal && (
         <StorageLimitNotice
@@ -1271,6 +1280,7 @@ export function CreateIssuePanel({
 
           {showField.project && (
             <ProjectPicker
+              recordPicks={false}
               projectId={projectId ?? null}
               onUpdate={(u) => updateProject(u.project_id ?? undefined)}
               triggerRender={

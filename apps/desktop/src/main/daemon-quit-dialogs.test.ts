@@ -10,7 +10,7 @@ describe("daemon quit dialog copy", () => {
     [{ runs: null, environments: null }, "Quitting may affect work in progress on this device."],
     [{ runs: 0, environments: false }, "This device will stop accepting work."],
   ])("states one consequence when stopping with %o", (activity, detail) => {
-    expect(quitConfirmationOptions("en-US", activity, true)).toMatchObject({
+    expect(quitConfirmationOptions("en-US", activity, true, "darwin")).toMatchObject({
       message: "Quit Multica?", detail, buttons: ["Cancel", "Quit"], defaultId: 0, cancelId: 0,
     });
   });
@@ -49,8 +49,8 @@ describe("daemon quit dialog copy", () => {
   });
 
   it.each(["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "es", "ru"])("distinguishes stopped and unconfirmed daemon states in %s", (language) => {
-    const stopped = quitFailureOptions(language, true);
-    const unknown = quitFailureOptions(language, false);
+    const stopped = quitFailureOptions(language, true, "darwin");
+    const unknown = quitFailureOptions(language, false, "darwin");
     expect(stopped.message).not.toEqual(unknown.message);
     expect(stopped.detail).not.toEqual(unknown.detail);
     expect(stopped).toMatchObject({ defaultId: 0, cancelId: 0 });
@@ -59,12 +59,23 @@ describe("daemon quit dialog copy", () => {
 
   it("offers opt-out only for verified idle", () => {
     const idle = { runs: 0, environments: false };
-    expect(quitConfirmationOptions("en", idle, false)).toMatchObject({
+    expect(quitConfirmationOptions("en", idle, false, "darwin")).toMatchObject({
       checkboxLabel: "Don’t ask when idle", checkboxChecked: false, defaultId: 0, cancelId: 0,
     });
     for (const environments of [true, null]) {
       expect(quitConfirmationOptions("en", { runs: 0, environments }, true).checkboxLabel).toBeUndefined();
     }
+  });
+
+  it("puts the confirming button first on Windows and still defaults to Cancel", () => {
+    const activity = { runs: 1, environments: false };
+    expect(quitConfirmationOptions("en", activity, true, "win32")).toMatchObject({
+      buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    expect(quitFailureOptions("en", true, "win32")).toMatchObject({
+      buttons: ["Ignore and quit", "Cancel quit"], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    expect(quitConfirmationOptions("en", activity, true, "linux").buttons).toEqual(["Cancel", "Quit"]);
   });
 
   it("explains the resulting cancellation state without asserting an unconfirmed kill", () => {

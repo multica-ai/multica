@@ -74,10 +74,15 @@ test -z "$(cat)"
 					t.Fatal("wrong supplement hooks")
 				}
 				if tc.rpc {
-					select {
-					case <-session.Messages:
-					case <-ctx.Done():
-						t.Fatal(ctx.Err())
+					// A fresh transcript can be reported during the RPC handshake,
+					// before agent_start makes the turn ready for steering.
+					for msg := range session.Messages {
+						if msg.Type != MessageStatus || filepath.Base(msg.SessionID) != "native.jsonl" {
+							t.Fatalf("unexpected startup message: %+v", msg)
+						}
+						if session.SupplementReady() {
+							break
+						}
 					}
 					if !session.SupplementReady() {
 						t.Fatal("not ready at agent_start")

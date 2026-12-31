@@ -23,6 +23,27 @@ export class ApiError extends Error {
   }
 }
 
+/** The person closed the second step a request asked for, so it was not sent again. */
+export class SecondFactorCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SecondFactorCancelledError";
+  }
+}
+
+/**
+ * True only when the server has no such route, which is how a server older than
+ * the client answers a newer endpoint: chi's default 404 is plain text.
+ *
+ * Not every 404 means that. When the route exists but the record is deleted or
+ * not visible, the server sends a JSON 404, and telling that user to update the
+ * server is wrong advice. `body` is the discriminator: the client leaves it
+ * undefined when the response was not JSON.
+ */
+export function isMissingRouteError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404 && err.body === undefined;
+}
+
 // errorCode extracts the stable `code` a handler attaches to a failure
 // (writeErrorCode), so a caller can render its own localized sentence instead
 // of toasting the server's English one. Returns undefined for a non-ApiError,
