@@ -457,6 +457,21 @@ func TestPlainMentions(t *testing.T) {
 	}
 }
 
+func TestMentionOccurrenceLabel(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct{ source, want string }{
+		{"@Bob[API]", "Bob[API]"},
+		{"QA 团队", "QA 团队"},
+		{"@Dev@Ops", "Dev@Ops"},
+	} {
+		content := "[Plan](https://example.test) [" + tc.source + "](mention://agent/" + id + ")"
+		mentions := ParseMentionOccurrences(content)
+		if len(mentions) != 1 || mentions[0].Label() != tc.want {
+			t.Errorf("label for %q: got %+v, want %q", content, mentions, tc.want)
+		}
+	}
+}
+
 func TestParseMentionOccurrences_ExactByteSpansWithPrecedingLinksAndBrackets(t *testing.T) {
 	const (
 		xID = "11111111-1111-4111-8111-111111111111"
