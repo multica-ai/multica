@@ -67,6 +67,8 @@ In both direct messages and group chats, each run's prompt also lists the Feishu
 
 When several messages are combined into one run, `message_id` identifies the last message in that batch and `sender_open_id` identifies that message's sender. A recovered older topic run may include `thread_id` without `message_id`.
 
+`multica chat history --output json` also returns these ids in `task_feishu_source` when the requesting run has a recorded Feishu source. This field describes the current run’s trigger. Transcript entries keep their Multica message ids, and `--around` only changes which entries are returned. Older runs without a recorded source omit the field.
+
 ### Create an issue
 
 Send:

@@ -180,3 +180,78 @@ func TestClaimFeishuSourceAbsentForOtherSurfaces(t *testing.T) {
 		})
 	}
 }
+
+func TestChatHistoryFeishuTaskSource(t *testing.T) {
+	for _, chatType := range []string{"p2p", "group"} {
+		t.Run(chatType, func(t *testing.T) {
+			agentID, sessionID, runtimeID := newChatSourceSession(t)
+			installationID := dbfx.Insert(t, "channel_installation", testutil.Cols{
+				"workspace_id": testWorkspaceID, "agent_id": agentID,
+				"channel_type": "feishu", "installer_user_id": testUserID,
+			})
+			bindingID := dbfx.Insert(t, "channel_chat_session_binding", testutil.Cols{
+				"chat_session_id": sessionID, "installation_id": installationID,
+				"channel_type": "feishu", "channel_chat_id": "oc_original", "chat_type": chatType,
+				"last_message_id": "om_newer", "last_thread_id": "omt_newer",
+			})
+			taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": sessionID, "status": "completed"})
+			dbfx.InsertNoID(t, "channel_task_delivery", testutil.Cols{
+				"task_id": taskID, "binding_id": bindingID, "installation_id": installationID,
+				"channel_type": "feishu", "channel_chat_id": "oc_original:omt_original", "chat_type": chatType,
+				"channel_message_id": "om_trigger", "channel_thread_id": "omt_original", "route_revision": 1,
+				"config": testutil.Raw(`'{"chat_id":"oc_original"}'::jsonb`),
+			}, "task_id=$1", taskID)
+			messageID := dbfx.Insert(t, "chat_message", testutil.Cols{
+				"chat_session_id": sessionID, "role": "user", "content": "Earlier conversation text",
+			})
+			withSlackHistory(t, nil)
+			want := protocol.FeishuSource{ChatID: "oc_original", ChatType: chatType, MessageID: "om_trigger", ThreadID: "omt_original"}
+			for _, query := range []string{"?limit=1", "?around=" + messageID} {
+				var got ChatChannelHistoryResponse
+				testutil.Call(t, testHandler.GetChatChannelHistory, taskActorReq("/api/chat/history"+query, taskID)).Want(http.StatusOK).JSON(&got)
+				if got.TaskFeishuSource == nil || *got.TaskFeishuSource != want {
+					t.Fatalf("source for %s = %+v, want %+v", query, got.TaskFeishuSource, want)
+				}
+				if len(got.Messages) != 1 || got.Messages[0].ID != messageID {
+					t.Fatalf("transcript message ID changed: %+v", got.Messages)
+				}
+			}
+			// A recovered delivery can retain the topic without its trigger id.
+			dbfx.Exec(t, `UPDATE channel_task_delivery SET channel_message_id=NULL WHERE task_id=$1`, taskID)
+			var recovered ChatChannelHistoryResponse
+			testutil.Call(t, testHandler.GetChatChannelHistory, taskActorReq("/api/chat/history", taskID)).Want(http.StatusOK).JSON(&recovered)
+			want.MessageID = ""
+			if recovered.TaskFeishuSource == nil || *recovered.TaskFeishuSource != want {
+				t.Fatalf("recovered task source = %+v, want %+v", recovered.TaskFeishuSource, want)
+			}
+
+			// A private turn in the same channel-originated chat has no source.
+			privateTaskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": sessionID, "status": "completed"})
+			var got map[string]any
+			testutil.Call(t, testHandler.GetChatChannelHistory, taskActorReq("/api/chat/history", privateTaskID)).Want(http.StatusOK).JSON(&got)
+			if source, present := got["task_feishu_source"]; present {
+				t.Fatalf("source invented for private turn: %+v", source)
+			}
+		})
+	}
+}
+
+func TestChatHistoryOmitsInvalidAndNonFeishuSource(t *testing.T) {
+	for _, platform := range []string{"", "slack", "feishu"} {
+		t.Run("platform="+platform, func(t *testing.T) {
+			agentID, sessionID, runtimeID := newChatSourceSession(t)
+			bindingID, installationID := seedChatSourceBinding(t, agentID, sessionID)
+			taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": sessionID, "status": "completed"})
+			if platform != "" {
+				// The Slack-shaped IDs must not become Feishu source metadata.
+				seedChatSourceDelivery(t, taskID, bindingID, installationID, platform)
+			}
+			withSlackHistory(t, nil)
+			var got map[string]any
+			testutil.Call(t, testHandler.GetChatChannelHistory, taskActorReq("/api/chat/history", taskID)).Want(http.StatusOK).JSON(&got)
+			if source, present := got["task_feishu_source"]; present {
+				t.Fatalf("unexpected Feishu source: %+v", source)
+			}
+		})
+	}
+}
