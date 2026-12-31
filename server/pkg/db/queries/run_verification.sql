@@ -73,11 +73,19 @@ WITH policy AS (
 SELECT * FROM policy;
 
 -- name: DeleteMachinePolicy :execrows
+-- Also ends every verification given for the machine, whoever gave it, so
+-- protecting it again starts over. Expired ones too: a run they released may
+-- still be waiting to start.
 WITH gone AS (
     DELETE FROM two_factor_policy
     WHERE two_factor_policy.target_type = 'machine' AND two_factor_policy.owner_id = @owner_id
       AND two_factor_policy.target_id = @target_id
     RETURNING *
+), ended AS (
+    UPDATE two_factor_grant SET revoked_at = now()
+    FROM gone
+    WHERE two_factor_grant.target_type = gone.target_type AND two_factor_grant.owner_id = gone.owner_id
+      AND two_factor_grant.target_id = gone.target_id AND two_factor_grant.revoked_at IS NULL
 )
 INSERT INTO two_factor_policy_change (target_type, owner_id, target_id, window_seconds, changed_by)
 SELECT gone.target_type, gone.owner_id, gone.target_id, NULL, sqlc.arg(changed_by)::uuid FROM gone;

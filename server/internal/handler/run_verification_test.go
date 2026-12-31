@@ -710,6 +710,46 @@ func TestRunVerificationSettingBelongsToTheMachinesOwner(t *testing.T) {
 	}
 }
 
+// Turning the setting off and on again starts over: no verification given
+// before counts, whoever gave it.
+func TestTurningItOffEndsEveryVerification(t *testing.T) {
+	m := newProtectedMachine(t)
+	other := protectedMachine{owner: m.owner, secret: m.secret, outbox: m.outbox, daemonID: "daemon-" + uuid.NewString()}
+	other.runtimeID = other.addRuntime(t, testWorkspaceID)
+	other.agentID = other.addAgent(t, other.runtimeID)
+	other.protect(t, 1800)
+	other.verify(t, m.owner, m.secret)
+
+	m.verify(t, m.owner, m.secret)
+	member, memberSecret := newVerifiableMember(t, m.outbox)
+	m.verify(t, member, memberSecret)
+	// Let through, but its daemon has not picked it up when the window ends.
+	queued := mentionRun(t, session(member), member, dbfx.Issue(t, "queued"), m.agentID)
+	wantHeld(t, queued, false)
+	dbfx.Exec(t, `UPDATE two_factor_grant SET expires_at = now() WHERE user_id = $1`, member)
+
+	testutil.Call(t, testHandler.SetRunVerification, m.settingRequest(t, map[string]any{"window_seconds": nil}, m.owner, m.secret)).
+		Want(http.StatusNoContent)
+	m.protect(t, 1800)
+
+	var state RunVerificationResponse
+	testutil.Call(t, testHandler.GetRunVerification, inSession(newRequestAs(m.owner, http.MethodGet, "/", nil), m.owner)).
+		Want(http.StatusOK).JSON(&state)
+	for _, machine := range state.Machines {
+		if verified := machine.VerifiedUntil != nil; verified != (machine.RuntimeID == other.runtimeID) {
+			t.Errorf("runtime %s verified = %v; only the owner's other machine %s should be", machine.RuntimeID, verified, other.runtimeID)
+		}
+	}
+	if got := m.claim(t); got != "" {
+		t.Errorf("daemon was given %s, released before the setting was turned off", got)
+	}
+	wantHeld(t, mentionRun(t, session(m.owner), m.owner, dbfx.Issue(t, "other machine"), other.agentID), false)
+	taskID := mentionRun(t, session(m.owner), m.owner, dbfx.Issue(t, "on again"), m.agentID)
+	wantHeld(t, taskID, true)
+	release(t, m.owner, m.secret, taskID).Want(http.StatusOK)
+	wantHeld(t, taskID, false)
+}
+
 func TestSettingNeedsTwoStepVerificationOnTheAccount(t *testing.T) {
 	m := newProtectedMachine(t)
 	owner, _ := newTwoFactorUser(t)

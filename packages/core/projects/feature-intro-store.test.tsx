@@ -7,37 +7,37 @@ import { MULTICA_V1_FLAG, NEW_PROJECT_FLAG } from "../feature-flags";
 import { defaultStorage } from "../platform/storage";
 import {
   PROJECTS_FEATURE_INTRO_STORAGE_KEY,
-  isStandaloneNewProjectWorkspace,
+  isProjectsFeatureIntroWorkspace,
   useProjectsFeatureIntroSeen,
   useProjectsFeatureIntroStore,
 } from "./feature-intro-store";
 
-describe("isStandaloneNewProjectWorkspace", () => {
-  it("returns true only when new_project is on and multica_v1 is off or absent", () => {
-    expect(isStandaloneNewProjectWorkspace(null)).toBe(false);
-    expect(isStandaloneNewProjectWorkspace({})).toBe(false);
+describe("isProjectsFeatureIntroWorkspace", () => {
+  it("is true only when the server supports the new Projects and multica_v1 is off or absent", () => {
+    expect(isProjectsFeatureIntroWorkspace(null)).toBe(false);
+    expect(isProjectsFeatureIntroWorkspace({})).toBe(false);
     expect(
-      isStandaloneNewProjectWorkspace({
+      isProjectsFeatureIntroWorkspace({
         feature_flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: false },
       }),
     ).toBe(false);
     expect(
-      isStandaloneNewProjectWorkspace({
+      isProjectsFeatureIntroWorkspace({
         feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: false },
       }),
     ).toBe(true);
     expect(
-      isStandaloneNewProjectWorkspace({
+      isProjectsFeatureIntroWorkspace({
         feature_flags: { [NEW_PROJECT_FLAG]: true },
       }),
     ).toBe(true);
     expect(
-      isStandaloneNewProjectWorkspace({
+      isProjectsFeatureIntroWorkspace({
         feature_flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: true },
       }),
     ).toBe(false);
     expect(
-      isStandaloneNewProjectWorkspace({
+      isProjectsFeatureIntroWorkspace({
         feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: true },
       }),
     ).toBe(false);
