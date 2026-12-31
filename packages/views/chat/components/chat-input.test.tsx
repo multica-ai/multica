@@ -427,6 +427,17 @@ it("exposes the editor area and the add menu separately from submit", () => {
   expect(editor).not.toContainElement(add);
 });
 
+it("puts the editor-area padding on the editable surface", () => {
+  const { container } = renderInput();
+  const editorArea = container.querySelector('[data-mc="chat-input-editor"]')!;
+  expect(editorArea).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
+  expect(editorArea).not.toHaveClass("px-3", "py-3");
+  // ContentEditor's className lands on the ProseMirror editable element, so
+  // the padding is part of the editor and a press there focuses it.
+  expect(editorProps.last?.className).toContain("px-3");
+  expect(editorProps.last?.className).toContain("py-3");
+});
+
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });
