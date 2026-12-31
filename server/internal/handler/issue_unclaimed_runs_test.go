@@ -114,6 +114,7 @@ func TestBatchUnassignCancelsOnlyUnclaimedAssignmentRuns(t *testing.T) {
 	queued := f.task(t, agent, nil)
 	running := f.task(t, agent, testutil.Cols{"status": "running"})
 	comment := f.commentRun(t, agent, "in_progress")
+	before := tasksOn(t, f.issueID)
 
 	testutil.Call(t, testHandler.BatchUpdateIssues, newRequest("POST", "/api/issues/batch-update", map[string]any{
 		"issue_ids": []string{f.issueID},
@@ -126,6 +127,9 @@ func TestBatchUnassignCancelsOnlyUnclaimedAssignmentRuns(t *testing.T) {
 	wantRunStatus(t, "assignment", queued, "cancelled")
 	wantRunStatus(t, "running", running, "running")
 	wantRunStatus(t, "comment", comment, "queued")
+	if got := tasksOn(t, f.issueID); got != before {
+		t.Fatalf("run count after batch unassign = %d, want %d (unchanged)", got, before)
+	}
 }
 
 // The previous owner is a squad: its leader's waiting run is cancelled the same
