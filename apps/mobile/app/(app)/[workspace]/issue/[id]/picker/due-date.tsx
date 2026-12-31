@@ -61,18 +61,21 @@ function DueDateHeader({
 }) {
   const { t } = useT("issues");
   return (
-    <View className="flex-row items-center justify-between px-4 pt-4 pb-2">
-      <Text className="text-base font-semibold text-foreground">
+    <View className="flex-row items-center justify-between gap-2 px-4 pt-4 pb-2">
+      <Text
+        className="flex-1 min-w-0 text-base font-semibold text-foreground"
+        numberOfLines={1}
+      >
         {t("common:fields.due_date")}
       </Text>
-      <View className="flex-row items-center gap-1">
+      <View className="flex-row items-center gap-1 shrink-0">
         {hasValue ? (
           <Pressable
             onPress={onClear}
             hitSlop={6}
-            className="px-2 py-1 rounded-md active:bg-secondary"
+            className="shrink-0 px-2 py-1 rounded-md active:bg-secondary"
           >
-            <Text className="text-sm text-destructive">
+            <Text className="text-sm text-destructive" numberOfLines={1}>
               {t("picker.clear")}
             </Text>
           </Pressable>
@@ -80,9 +83,9 @@ function DueDateHeader({
         <Pressable
           onPress={onDone}
           hitSlop={6}
-          className="px-2 py-1 rounded-md active:bg-secondary"
+          className="shrink-0 px-2 py-1 rounded-md active:bg-secondary"
         >
-          <Text className="text-sm font-medium text-primary">
+          <Text className="text-sm font-medium text-primary" numberOfLines={1}>
             {t("common:actions.done")}
           </Text>
         </Pressable>

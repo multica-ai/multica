@@ -97,6 +97,8 @@ describe("requestWebNotificationPermission", () => {
 
 describe("showWebNotification", () => {
   it("opens a chat alert directly in Chat while preserving inbox routing", () => {
+    expect(systemNotificationPath({ slug: "workspace-a", projectId: "p", chatSessionId: "s", itemId: "project:m" })).toBe("/workspace-a/projects/p?chat=s&alert=project%3Am");
+    expect(systemNotificationPath({ slug: "workspace-a", projectId: "p" })).toBeNull();
     expect(systemNotificationPath({ slug: "workspace-a", chatSessionId: "session-1" })).toBe("/workspace-a/chat?session=session-1");
     expect(systemNotificationPath({ slug: "workspace-a", issueKey: "issue-1" })).toBe("/workspace-a/inbox?issue=issue-1");
     expect(systemNotificationPath({ slug: "", chatSessionId: "session-1" })).toBeNull();

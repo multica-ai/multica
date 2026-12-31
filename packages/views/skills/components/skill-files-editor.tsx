@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { isImeComposing } from "@multica/core/utils";
 import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import { Plus, Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -79,6 +80,7 @@ function AddFileInline({
           setError("");
         }}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Enter") submit();
           if (e.key === "Escape") onCancel();
         }}
@@ -290,7 +292,7 @@ function SkillModeToggle({
     <div
       role="group"
       aria-label={t(($) => $.detail.files.mode_aria)}
-      className="flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+      className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
     >
       {(["preview", "raw"] as const).map((value) => {
         const active = mode === value;
@@ -301,7 +303,7 @@ function SkillModeToggle({
             aria-pressed={active}
             onClick={() => onModeChange(value)}
             className={cn(
-              "relative h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "relative h-6 rounded-md px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -311,7 +313,7 @@ function SkillModeToggle({
                 transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
                 aria-hidden="true"
                 data-slot="skill-mode-indicator"
-                className="pointer-events-none absolute inset-0 rounded-xs bg-surface shadow-surface"
+                className="pointer-events-none absolute inset-0 rounded-md bg-surface shadow-surface"
               />
             )}
             <span className="relative z-10">

@@ -141,7 +141,6 @@ describe("useRealtimeSync — issue run refresh scope and rate (MUL-11005)", () 
   function seedSubtrees() {
     // "parent" lists the child's run; "elsewhere" is another parent's log.
     qc.setQueryData(issueKeys.subtreeTasks("parent"), [{ id: "run-1", issue_id: "child" }]);
-    qc.setQueryData([...issueKeys.subtreeTasks("parent"), "history"], [{ id: "run-1", issue_id: "child" }]);
     qc.setQueryData(issueKeys.subtreeTasks("elsewhere"), [{ id: "run-9", issue_id: "other" }]);
   }
 
@@ -155,7 +154,6 @@ describe("useRealtimeSync — issue run refresh scope and rate (MUL-11005)", () 
       vi.advanceTimersByTime(100);
 
       expect(invalidated(issueKeys.subtreeTasks("parent"))).toBe(true);
-      expect(invalidated([...issueKeys.subtreeTasks("parent"), "history"])).toBe(true);
       expect(invalidated(issueKeys.subtreeTasks("elsewhere"))).toBe(false);
     },
   );

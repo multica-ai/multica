@@ -404,6 +404,7 @@
   margin: 1rem 0;
   border: var(--table-border-width, 1px) solid var(--table-border-color, var(--border));
   border-radius: var(--table-radius, var(--radius));
+  corner-shape: var(--surface-corner-shape, round);
 }
 
 .rich-text-editor table {
@@ -439,9 +440,12 @@
   border-top: 0;
 }
 
+/* No transition: while scrolling, rows pass under a stationary pointer and
+   :hover moves from row to row every frame. A background transition that
+   restarts on each cell keeps style and paint on the main thread for the whole
+   scroll, dropping table-heavy issues to a few fps. */
 .rich-text-editor tr:hover td {
   background: var(--table-row-hover-background, color-mix(in srgb, var(--muted) 30%, transparent));
-  transition: background 0.15s;
 }
 
 .rich-text-editor th,
@@ -665,17 +669,27 @@
   margin: 0 0.125rem;
 }
 
-/* Slash command pills */
+/* Skill pills ($skill) — restrained mono chip visually distinct from @mentions */
 .rich-text-editor .slash-command {
-  color: var(--primary);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklch, var(--info) 30%, transparent);
+  background: color-mix(in oklch, var(--info) 10%, transparent);
+  color: var(--info);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 0 0.375rem;
   text-decoration: none;
   margin: 0 0.125rem;
+  vertical-align: baseline;
 }
 
 /* Strong / emphasis */
 .rich-text-editor strong {
-  font-weight: var(--bold-weight, 600);
+  font-weight: var(--bold-weight, 560);
   color: var(--bold-color, currentColor);
 }
 
@@ -716,6 +730,7 @@
   margin: 0.625rem 0;
   padding: 0.625rem 0.8125rem;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   border: 1px solid var(--surface-border);
   background: var(--muted);
 }

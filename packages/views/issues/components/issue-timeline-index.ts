@@ -2,20 +2,61 @@ import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegate
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { groupTimelineWithProcess } from "../utils/process-timeline";
 import { activityLabels } from "./activity-text";
-import { buildCommentRunView, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
+import { buildCommentRunView, commentRunOutput, isQuietRun, orderTimelineWithRuns, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { collectThreadReplies } from "./thread-utils";
 
-function wakeupCheckinRuleId(entry: TimelineEntry): string | undefined {
+function wakeupRuleId(entry: TimelineEntry): string | undefined {
   const wakeup = entry.details?.wakeup;
   if (!wakeup || typeof wakeup !== "object") return undefined;
   const id = (wakeup as { id?: unknown }).id;
   return typeof id === "string" && id ? id : undefined;
 }
 
+function wakeupManualActorId(entry: TimelineEntry): string | undefined {
+  const details = entry.details as Record<string, unknown> | undefined;
+  if (!details) return undefined;
+  if (typeof details.triggered_by_id === "string" && details.triggered_by_id) {
+    return details.triggered_by_id;
+  }
+  if (
+    entry.action === "wakeup_triggered" &&
+    Array.isArray(details.events) &&
+    details.events.includes("wakeup.manual") &&
+    typeof details.actor_id === "string" &&
+    details.actor_id
+  ) {
+    return details.actor_id;
+  }
+  return undefined;
+}
+
 function canCoalesceWakeupCheckin(prev: TimelineEntry, next: TimelineEntry): boolean {
-  const prevId = wakeupCheckinRuleId(prev);
-  const nextId = wakeupCheckinRuleId(next);
+  if (wakeupManualActorId(prev) || wakeupManualActorId(next)) return false;
+  const prevId = wakeupRuleId(prev);
+  const nextId = wakeupRuleId(next);
   return Boolean(prevId && nextId && prevId === nextId);
+}
+
+// A silent check-in already replaces the run's trigger announcement on the
+// timeline with a single quiet note carrying the rule chip. Keep merged or
+// acknowledged trigger records, and keep triggers whose run did not check in.
+function isQuietCompletedRun(run: CommentRun): boolean {
+  return run.task.status === "completed" && !run.hasReply && !commentRunOutput(run.task);
+}
+
+function isSupersededWakeupTrigger(
+  entry: TimelineEntry,
+  checkinRuleByTaskId: Map<string, string | undefined>,
+): boolean {
+  if (entry.type !== "activity" || entry.action !== "wakeup_triggered") return false;
+  const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+  if (!taskId || !checkinRuleByTaskId.has(taskId)) return false;
+  const outcome = typeof entry.details?.outcome === "string" ? entry.details.outcome : "";
+  if (outcome && outcome !== "woke") return false;
+  const checkinRuleId = checkinRuleByTaskId.get(taskId);
+  const triggerRuleId = wakeupRuleId(entry);
+  if (checkinRuleId && triggerRuleId && checkinRuleId !== triggerRuleId) return false;
+  return true;
 }
 
 // Shallow array equality by element identity. Used to reuse the previous
@@ -109,7 +150,7 @@ function buildIndex(
   }
 
   // Coalesce consecutive activities from the same actor + action.
-  // - wakeup_checkin: no time limit (scheduled checks repeat across runs)
+  // - wakeup_checkin: no time limit (scheduled checks and repeating event rules repeat across runs)
   // - all other actions: within a 2-minute window
   // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
   const COALESCE_MS = 2 * 60 * 1000;
@@ -141,23 +182,88 @@ function buildIndex(
     "task_rerun",
     "task_reassigned",
   ]);
-  // A scheduled check-in already records the run with its note in activity_log;
-  // omit its duplicate quiet-run row so consecutive check-ins coalesce cleanly
-  // instead of alternating with "ran without commenting" rows (MUL-11181).
-  const checkinTaskIds = new Set<string>();
+  // A wakeup check-in replaces its run's quiet-run row (whether standalone or
+  // anchored to a --parent thread) and preceding wakeup_triggered row ONLY once
+  // that run has actually completed silently (no comment/reply, not still
+  // running, not failed/cancelled). While running or if the run later fails or
+  // comments, wakeup_triggered stays visible. For manual "Wake now" triggers,
+  // carry the operator onto the check-in row so who triggered it stays visible
+  // on the same line (MUL-11181, MUL-11617).
+  const quietCompletedTaskIds = new Set<string>();
+  for (const run of standaloneRuns) {
+    if (isQuietRun(run)) quietCompletedTaskIds.add(run.task.id);
+  }
+  for (const runs of commentRuns.values()) {
+    for (const run of runs) {
+      if (isQuietCompletedRun(run)) quietCompletedTaskIds.add(run.task.id);
+    }
+  }
+  const checkinRuleByTaskId = new Map<string, string | undefined>();
   for (const entry of topLevel) {
     if (entry.type !== "activity" || entry.action !== "wakeup_checkin") continue;
     const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
-    if (taskId) checkinTaskIds.add(taskId);
+    if (taskId && quietCompletedTaskIds.has(taskId)) {
+      checkinRuleByTaskId.set(taskId, wakeupRuleId(entry));
+    }
   }
-  const visibleStandaloneRuns = checkinTaskIds.size > 0
-    ? standaloneRuns.filter((run) => !(isQuietRun(run) && checkinTaskIds.has(run.task.id)))
+  const manualActorByTaskId = new Map<string, { type: string; id: string }>();
+  const visibleTopLevel: TimelineEntry[] = [];
+  if (checkinRuleByTaskId.size > 0) {
+    for (const entry of topLevel) {
+      if (isSupersededWakeupTrigger(entry, checkinRuleByTaskId)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const actorId = wakeupManualActorId(entry);
+        if (taskId && actorId) {
+          const actorType = typeof entry.details?.actor_type === "string" && entry.details.actor_type
+            ? entry.details.actor_type
+            : "member";
+          manualActorByTaskId.set(taskId, { type: actorType, id: actorId });
+        }
+        continue;
+      }
+      if (entry.type === "activity" && entry.action === "wakeup_checkin" && !wakeupManualActorId(entry)) {
+        const taskId = typeof entry.details?.task_id === "string" ? entry.details.task_id : "";
+        const manual = taskId ? manualActorByTaskId.get(taskId) : undefined;
+        if (manual) {
+          visibleTopLevel.push({
+            ...entry,
+            details: {
+              ...(entry.details ?? {}),
+              triggered_by_type: manual.type,
+              triggered_by_id: manual.id,
+            },
+          });
+          continue;
+        }
+      }
+      visibleTopLevel.push(entry);
+    }
+  } else {
+    visibleTopLevel.push(...topLevel);
+  }
+  const visibleStandaloneRuns = checkinRuleByTaskId.size > 0
+    ? standaloneRuns.filter((run) => !(isQuietRun(run) && checkinRuleByTaskId.has(run.task.id)))
     : standaloneRuns;
+  let visibleCommentRuns = commentRuns;
+  if (checkinRuleByTaskId.size > 0 && commentRuns.size > 0) {
+    let changedCommentRuns = false;
+    const nextCommentRuns = new Map<string, CommentRun[]>();
+    for (const [anchorId, runs] of commentRuns) {
+      const filtered = runs.filter((run) => !(isQuietCompletedRun(run) && checkinRuleByTaskId.has(run.task.id)));
+      if (filtered.length !== runs.length) {
+        changedCommentRuns = true;
+        if (filtered.length > 0) nextCommentRuns.set(anchorId, filtered);
+      } else {
+        nextCommentRuns.set(anchorId, runs);
+      }
+    }
+    if (changedCommentRuns) visibleCommentRuns = nextCommentRuns;
+  }
 
   // Unanchored runs keep their enqueue-time slot while working, then use
   // the published reply's time or the run's end time.
   const entryById = new Map(displayTimeline.map((entry) => [entry.id, entry]));
-  const chronological = orderTimelineWithRuns(topLevel, visibleStandaloneRuns, entryById);
+  const chronological = orderTimelineWithRuns(visibleTopLevel, visibleStandaloneRuns, entryById);
   const coalesced: (TimelineEntry | CommentRun)[] = [];
   for (const entry of chronological) {
     if ("task" in entry) {
@@ -197,5 +303,5 @@ function buildIndex(
   }
 
   const timelineView = { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
-  return { normalizedTimeline, commentRuns, earlierLogs, displayTimeline, timelineView };
+  return { normalizedTimeline, commentRuns: visibleCommentRuns, earlierLogs, displayTimeline, timelineView };
 }

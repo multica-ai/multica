@@ -225,6 +225,10 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, pgtype.UUID{}, machines[0]) {
+		return
+	}
+
 	profile, err := h.Queries.CreateRuntimeProfile(r.Context(), db.CreateRuntimeProfileParams{
 		WorkspaceID:    wsUUID,
 		DaemonID:       machines[0],
@@ -379,9 +383,6 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
 	}
 
-	var profile db.RuntimeProfile
-	var err error
-	var binding profileMachineBindingResult
 	if req.DaemonID != nil {
 		machine := strings.TrimSpace(*req.DaemonID)
 		if machine == "" {
@@ -389,7 +390,32 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.DaemonID = strToText(machine)
+	}
+	if h.runVerificationEnabled(r) {
+		current, err := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{
+			ID: profileUUID, WorkspaceID: wsUUID,
+		})
+		if err != nil && !isNotFound(err) {
+			h.runVerificationReadFailed(w, r, err)
+			return
+		}
+		changesRuns := (params.CommandName.Valid && params.CommandName.String != current.CommandName) ||
+			(params.FixedArgs != nil && !sameJSON(params.FixedArgs, current.FixedArgs)) ||
+			(params.Enabled.Valid && params.Enabled.Bool != current.Enabled) ||
+			(params.DaemonID.Valid && params.DaemonID != current.DaemonID)
+		if err == nil && changesRuns && !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, params.DaemonID) {
+			return
+		}
+	}
+
+	var profile db.RuntimeProfile
+	var err error
+	var binding profileMachineBindingResult
+	if req.DaemonID != nil {
 		binding, err = h.bindRuntimeProfileMachine(r.Context(), params)
+		if writeRuntimeTeardownBusy(w, err) {
+			return
+		}
 		profile = binding.profile
 	} else {
 		profile, err = h.Queries.UpdateRuntimeProfile(r.Context(), params)
@@ -560,10 +586,14 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.requireSecondFactorForProfile(w, r, wsUUID, profileUUID, pgtype.Text{}) {
+		return
+	}
+
 	// The profile-delete cascade must run the SAME teardown the runtime-delete
-	// path uses for each one: agent.runtime_id is ON DELETE RESTRICT, so an
-	// agent still pointing at one of these rows would turn a bare delete into a
-	// 500. Active user agents are refused (409); archived user agents are
+	// path uses for each one: service.PrepareAgentRuntimeDelete refuses a
+	// runtime an agent still names, so an agent still pointing at one of these
+	// rows would turn a bare delete into a 500. Active user agents are refused (409); archived user agents are
 	// unbound rather than destroyed, and system agents (Builder carriers) are
 	// deleted, exactly as in service.TeardownRuntime.
 	// Guard: refuse while any active (non-archived) user agent is bound to one
@@ -592,9 +622,9 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Lock runtime rows in deterministic ID order. Their agent/task foreign-key
-	// inserts take KEY SHARE locks, preventing dependencies from appearing after
-	// the active-agent check.
+	// Lock runtime rows in deterministic ID order, then fence them before
+	// inspecting the active agents. Agent binds lock the runtime first and task
+	// writes take KEY SHARE on it, so no dependency can appear after that check.
 	runtimeIDs, err := qtx.ListAgentRuntimeIDsByProfile(r.Context(), db.ListAgentRuntimeIDsByProfileParams{
 		ProfileID:   profileUUID,
 		WorkspaceID: wsUUID,
@@ -607,11 +637,12 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "runtime profile not found")
 		return
 	}
-	for _, runtimeID := range runtimeIDs {
-		if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), runtimeID); err != nil {
+	targets, err := service.LockRuntimeTeardowns(r.Context(), qtx, runtimeIDs)
+	if err != nil {
+		if !writeRuntimeTeardownBusy(w, err) {
 			writeError(w, http.StatusInternalServerError, "failed to lock profile dependencies")
-			return
 		}
+		return
 	}
 
 	// Bounded read: the guard only needs "is there at least one", and the
@@ -639,8 +670,12 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	// in flight, and hard-delete only the system agents, so removing the runtime
 	// rows below cannot destroy an agent, a conversation or a task record.
 	var teardowns []service.RuntimeTeardownResult
-	for _, rid := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, rid, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+	for _, target := range targets {
+		rid := target.Runtime.ID
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
+			CancelNonTerminalTasks:   true,
+			DeferAutopilotSettlement: true,
+		})
 		if err != nil {
 			if errors.Is(err, service.ErrRuntimeNotDrained) {
 				slog.Error("runtime profile delete aborted: tasks not drained",
@@ -665,11 +700,18 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to unbind agents")
 			return
 		}
+		if err := service.PrepareAgentRuntimeDelete(r.Context(), qtx, rid); err != nil {
+			slog.Error("runtime profile delete: runtime still referenced",
+				"runtime_id", uuidToString(rid), "profile_id", uuidToString(profileUUID), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to clean up runtime instances")
+			return
+		}
 		teardowns = append(teardowns, teardown)
 	}
 
-	// Now the runtime rows have no agent references; remove them, then the
-	// profile itself.
+	// Now nothing names the runtime rows; remove them, then the profile
+	// itself. The profile lock above keeps a registration from adding a
+	// runtime that the loop did not prepare.
 	deletedRuntimes, err := qtx.DeleteAgentRuntimesByProfile(r.Context(), db.DeleteAgentRuntimesByProfileParams{
 		ProfileID:   profileUUID,
 		WorkspaceID: wsUUID,
@@ -688,6 +730,15 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to delete runtime profile")
 			return
 		}
+	}
+	var allCancelled []db.AgentTaskQueue
+	for _, teardown := range teardowns {
+		allCancelled = append(allCancelled, teardown.CancelledTasks...)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+		slog.Error("runtime profile delete: settle cancelled autopilot runs failed", "error", err, "profile_id", uuidToString(profileUUID))
+		writeError(w, http.StatusInternalServerError, "failed to settle cancelled tasks")
+		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit transaction")

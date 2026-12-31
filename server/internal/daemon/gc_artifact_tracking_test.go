@@ -27,7 +27,7 @@ func TestCleanTaskArtifacts_PreservesCheckoutBoundaries(t *testing.T) {
 		} {
 			t.Run(layout+"/"+location.name, func(t *testing.T) {
 				d := newGCTestDaemon(t, http.NewServeMux())
-				root := t.TempDir()
+				root := ownedTaskDir(t, d)
 				repo := filepath.Join(root, filepath.FromSlash(location.repo))
 				if location.outer {
 					outer := filepath.Join(root, "workdir", "outer")
@@ -79,7 +79,7 @@ func TestCleanTaskArtifacts_UsesLiteralTrackedPaths(t *testing.T) {
 				t.Skip("the fixture name is not valid on Windows")
 			}
 			d := newGCTestDaemon(t, http.NewServeMux())
-			root := t.TempDir()
+			root := ownedTaskDir(t, d)
 			repo := filepath.Join(root, "workdir", "repo")
 			rel := filepath.Join(prefix, ".next", "server", "page.js")
 			tracked := filepath.Join(repo, rel)
@@ -108,7 +108,7 @@ func TestCleanTaskArtifacts_PreservesInvalidGitMetadata(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	root := t.TempDir()
+	root := ownedTaskDir(t, d)
 	repo := filepath.Join(root, "workdir", "repo")
 	writeFile(t, filepath.Join(repo, ".next", "cache"), 8)
 	if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: missing"), 0o644); err != nil {
@@ -123,7 +123,7 @@ func TestCleanTaskArtifacts_CancellationPreservesArtifacts(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	root := t.TempDir()
+	root := ownedTaskDir(t, d)
 	artifact := filepath.Join(root, "workdir", "node_modules", "cache")
 	writeFile(t, artifact, 8)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -142,7 +142,7 @@ func TestCleanTaskArtifacts_DebugLogsRetainedBytes(t *testing.T) {
 	d := newGCTestDaemon(t, http.NewServeMux())
 	var logs bytes.Buffer
 	d.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	root := t.TempDir()
+	root := ownedTaskDir(t, d)
 	repo := filepath.Join(root, "workdir", "repo")
 	writeFile(t, filepath.Join(repo, ".next", "tracked"), 8)
 	writeFile(t, filepath.Join(repo, ".next", "cache"), 16)

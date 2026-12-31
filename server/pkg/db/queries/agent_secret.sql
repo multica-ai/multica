@@ -52,6 +52,25 @@ WHERE id = @id AND config_sealed IS NULL AND config = @expected::jsonb;
 UPDATE workspace_mcp_server SET config = @plain::jsonb, config_sealed = NULL
 WHERE id = @id AND config_sealed = @expected_sealed::bytea;
 
+-- name: ListShareLinkCodeBatch :many
+SELECT id, workspace_id, code, code_sealed
+FROM workspace_share_link
+WHERE id > @after_id
+ORDER BY id
+LIMIT @batch_size;
+
+-- name: SealShareLinkCode :execrows
+UPDATE workspace_share_link SET code = NULL, code_sealed = @sealed::bytea, code_hash = @code_hash::text
+WHERE id = @id AND code_sealed IS NULL AND code = @expected::text;
+
+-- name: UnsealShareLinkCode :execrows
+UPDATE workspace_share_link SET code = @plain::text, code_sealed = NULL
+WHERE id = @id AND code_sealed = @expected_sealed::bytea;
+
+-- name: ResealShareLinkCode :execrows
+UPDATE workspace_share_link SET code_sealed = @sealed::bytea
+WHERE id = @id AND code_sealed = @expected_sealed::bytea;
+
 -- name: CountAgentSecretStorage :one
 -- Plaintext counts exclude the placeholders a sealed row leaves behind.
 SELECT
@@ -63,6 +82,8 @@ SELECT
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NOT NULL)::bigint AS workspace_mcp_sealed,
+    (SELECT COUNT(*) FROM workspace_share_link WHERE code_sealed IS NULL)::bigint AS share_link_code_plaintext,
+    (SELECT COUNT(*) FROM workspace_share_link WHERE code_sealed IS NOT NULL)::bigint AS share_link_code_sealed,
     (SELECT COUNT(*) FROM agent_task_queue
      WHERE status NOT IN ('completed', 'failed', 'cancelled')
        AND runtime_mcp_overlay IS NOT NULL
@@ -76,6 +97,8 @@ SELECT EXISTS (
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
 ) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
+) OR EXISTS (
+    SELECT 1 FROM workspace_share_link WHERE code_sealed IS NOT NULL
 ) AS present;
 
 -- name: CountSealedAgentSecretsByKey :many
@@ -98,6 +121,10 @@ FROM (
     SELECT (get_byte(config_sealed, 1)::bigint << 24 | get_byte(config_sealed, 2) << 16
             | get_byte(config_sealed, 3) << 8 | get_byte(config_sealed, 4))::bigint
     FROM workspace_mcp_server WHERE length(config_sealed) >= 5
+    UNION ALL
+    SELECT (get_byte(code_sealed, 1)::bigint << 24 | get_byte(code_sealed, 2) << 16
+            | get_byte(code_sealed, 3) << 8 | get_byte(code_sealed, 4))::bigint
+    FROM workspace_share_link WHERE length(code_sealed) >= 5
     UNION ALL
     -- Task overlays are JSON strings "multica-sealed:v1:<unpadded base64>";
     -- the first 8 base64 characters decode to the format byte and key id.

@@ -35,19 +35,20 @@ func TestMCPResources_TemplatesListAndRead(t *testing.T) {
 			http.Error(w, `{"error":"issue not found"}`, http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		issue := map[string]any{
 			"id":          "iss-1",
 			"identifier":  "ACM-12",
 			"title":       "Fix OAuth discovery",
 			"status":      "in_progress",
 			"priority":    "high",
 			"description": "Implement RFC 9728 metadata.",
-		})
-	})
-	backend.Get("/api/issues/{id}/pinned-comments", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{"id": "c-pin", "content": "Decision: use Option A"},
-		})
+		}
+		if r.URL.Query().Get("include") == "pinned_comments" {
+			issue["pinned_comments"] = []map[string]any{
+				{"id": "c-pin", "content": "Decision: use Option A"},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(issue)
 	})
 	backend.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode([]map[string]any{
@@ -171,6 +172,7 @@ func TestMCPResources_TemplatesListAndRead(t *testing.T) {
 			want string
 		}{
 			{"multica://w/acme/issues/ACM-12", "Fix OAuth discovery"},
+			{"multica://w/acme/issues/ACM-12", "## Pinned Comments\n\n- Decision: use Option A"},
 			{"multica://w/acme/docs/doc-1", "Hourglass architecture."},
 			{"multica://w/acme/projects/proj-1", "MCP Platform"},
 		} {

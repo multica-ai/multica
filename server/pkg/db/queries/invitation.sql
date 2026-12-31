@@ -1,6 +1,8 @@
 -- name: CreateInvitation :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO workspace_invitation (id, workspace_id, inviter_id, invitee_email, invitee_user_id, role, expires_at, project_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(sqlc.narg('project_ids')::uuid[], '{}'))
+SELECT $1, $2, $3, $4, $5, $6, $7, COALESCE(sqlc.narg('project_ids')::uuid[], '{}')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetInvitation :one
@@ -42,6 +44,13 @@ WHERE id = $1 AND status = 'pending'
 RETURNING *;
 
 -- name: RevokeInvitation :execrows
+UPDATE workspace_invitation
+SET status = 'revoked', updated_at = now()
+WHERE id = $1 AND status = 'pending';
+
+-- name: DeletePendingInvitation :execrows
+-- Hard-deletes a pending invitation during account deletion so a deleted
+-- account's email address and closing-workspace invitations are not retained.
 DELETE FROM workspace_invitation
 WHERE id = $1 AND status = 'pending';
 

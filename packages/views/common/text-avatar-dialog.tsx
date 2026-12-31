@@ -21,6 +21,7 @@ import {
   textAvatarFontRatio,
   textAvatarTextColor,
 } from "./text-avatar";
+import { isImeComposing } from "@multica/core/utils";
 
 /** Sizes shown side by side: the settings avatar and the sidebar list. */
 const PREVIEW_SIZES = [64, 20] as const;
@@ -158,7 +159,7 @@ export function TextAvatarDialog({
             }}
             onChange={(event) => handleTextChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.key === "Enter" && !isImeComposing(event)) {
                 event.preventDefault();
                 void handleSave();
               }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -36,6 +37,12 @@ func (h *Handler) withWakeupActor(r *http.Request) *http.Request {
 		task = uuidToString(source)
 	}
 	return r.WithContext(context.WithValue(r.Context(), wakeupActorKey{}, wakeupActor{kind, id, task}))
+}
+
+// withMemberWakeupActor is withWakeupActor for a caller that resolved the
+// member itself, such as the owner of a daemon reporting pull requests.
+func withMemberWakeupActor(ctx context.Context, userID pgtype.UUID) context.Context {
+	return context.WithValue(ctx, wakeupActorKey{}, wakeupActor{kind: "member", id: uuidToString(userID)})
 }
 
 func (h *Handler) beginWakeupWrite(ctx context.Context) (pgx.Tx, error) {

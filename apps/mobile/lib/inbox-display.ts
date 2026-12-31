@@ -6,6 +6,7 @@
  * web for the same item. When the web version changes, sync this file.
  */
 import type { InboxItem, TimelineEntry } from "@multica/core/types";
+import { formatStorageBytes } from "@multica/core/billing/storage-format";
 import { groupInboxItemsByIssue } from "@multica/core/inbox/group";
 import { i18n } from "@/lib/i18n/singleton";
 
@@ -17,6 +18,12 @@ function formatResetAt(value: string | undefined): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+/** Details values are strings; anything but a byte count is unknown. */
+function parseBytes(value: string | undefined): number | null {
+  const bytes = value ? Number(value) : Number.NaN;
+  return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
 }
 
 export function getAutopilotQuotaBody(item: InboxItem): string | null {
@@ -53,6 +60,18 @@ export function getInboxNoticeBody(item: InboxItem): string | null {
     if (!item.details?.limit || !resetAt) return item.body;
     return i18n.t("inbox:body.app_tool_calls_limit", { limit: item.details.limit, resetAt });
   }
+  if (item.type === "storage_quota_exceeded") {
+    const used = parseBytes(item.details?.used_bytes);
+    const limit = parseBytes(item.details?.limit_bytes);
+    if (used === null || limit === null) return item.body;
+    const locale = i18n.resolvedLanguage ?? i18n.language;
+    return i18n.t("inbox:body.storage_limit", {
+      used: formatStorageBytes(used, locale),
+      limit: formatStorageBytes(limit, locale),
+    });
+  }
+  // The phone cannot take the second step a confirmation asks for.
+  if (item.type === "instruction_change_requested") return i18n.t("inbox:body.instruction_change");
   return getAutopilotQuotaBody(item);
 }
 
@@ -98,6 +117,10 @@ export function getInboxDisplayTitle(item: InboxItem): string {
       return i18n.t("inbox:type.autopilot_quota_exceeded");
     case "app_tool_calls_quota_exceeded":
       return i18n.t("inbox:type.app_tool_calls_quota_exceeded");
+    case "storage_quota_exceeded":
+      return i18n.t("inbox:type.storage_quota_exceeded");
+    case "instruction_change_requested":
+      return i18n.t("inbox:type.instruction_change_requested");
   }
   if (item.type === "quick_create_done") {
     // The live issue title never carries the "Created MUL-1:" wrapper; only
@@ -127,8 +150,10 @@ export function isInboxNotice(type: InboxItem["type"]): boolean {
   return (
     type === "autopilot_quota_exceeded" ||
     type === "app_tool_calls_quota_exceeded" ||
+    type === "storage_quota_exceeded" ||
     type === "autopilot_paused" ||
-    type === "project_owner_joined"
+    type === "project_owner_joined" ||
+    type === "instruction_change_requested"
   );
 }
 

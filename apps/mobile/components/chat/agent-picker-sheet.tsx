@@ -28,6 +28,9 @@ interface Props {
   currentAgentId: string | null;
   onPick: (agent: Agent) => void;
   onClose: () => void;
+  title?: string;
+  subtitle?: string;
+  allowUnbound?: boolean;
 }
 
 export function AgentPickerSheet({
@@ -36,6 +39,9 @@ export function AgentPickerSheet({
   currentAgentId,
   onPick,
   onClose,
+  title,
+  subtitle,
+  allowUnbound = false,
 }: Props) {
   const { t } = useT("chat");
 
@@ -53,10 +59,15 @@ export function AgentPickerSheet({
               className="bg-popover rounded-xl overflow-hidden"
               style={continuousCorners}
             >
-              <View className="px-4 py-3 border-b border-border">
+              <View className="px-4 py-3 border-b border-border gap-0.5">
                 <Text className="text-base font-semibold text-foreground">
-                  {t("picker.title")}
+                  {title ?? t("picker.title")}
                 </Text>
+                {subtitle ? (
+                  <Text className="text-xs text-muted-foreground">
+                    {subtitle}
+                  </Text>
+                ) : null}
               </View>
 
               <ScrollView className="max-h-96">
@@ -70,10 +81,11 @@ export function AgentPickerSheet({
                   agents.map((agent) => {
                     const selected = agent.id === currentAgentId;
                     const runtimeBound = isAgentRuntimeBound(agent);
+                    const disabled = !allowUnbound && !runtimeBound;
                     return (
                       <Pressable
                         key={agent.id}
-                        disabled={!runtimeBound}
+                        disabled={disabled}
                         onPress={() => {
                           onPick(agent);
                           onClose();
@@ -81,11 +93,11 @@ export function AgentPickerSheet({
                         className={cn(
                           "flex-row items-center gap-3 px-4 py-3 active:bg-secondary",
                           selected && "bg-secondary/60",
-                          !runtimeBound && "opacity-50",
+                          disabled && "opacity-50",
                         )}
                       >
                         <ActorAvatar type="agent" id={agent.id} size={32} showPresence />
-                        <View className="flex-1">
+                        <View className="flex-1 min-w-0">
                           <Text
                             className="text-sm font-medium text-foreground"
                             numberOfLines={1}
@@ -102,12 +114,15 @@ export function AgentPickerSheet({
                           ) : null}
                         </View>
                         {!runtimeBound ? (
-                          <Text className="text-xs font-medium text-warning">
+                          <Text
+                            className="text-xs font-medium text-warning shrink-0"
+                            numberOfLines={1}
+                          >
                             {t("picker.needs_runtime")}
                           </Text>
                         ) : null}
                         {selected ? (
-                          <Text className="text-sm text-primary font-semibold">
+                          <Text className="text-sm text-primary font-semibold shrink-0">
                             ✓
                           </Text>
                         ) : null}

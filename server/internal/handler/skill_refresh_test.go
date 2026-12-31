@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // createImportTargetSkillWithConfig is createImportTargetSkill with an explicit
@@ -33,7 +35,7 @@ func createImportTargetSkillWithConfig(t *testing.T, name, ownerID, configJSON s
 		}
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skillID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, skillID)
 	})
 	return skillID
 }
@@ -355,20 +357,23 @@ func TestRefreshSkill_CapExceededReturns413(t *testing.T) {
 		t.Skip("database not available")
 	}
 
-	slug := fmt.Sprintf("refresh-cap-%d", time.Now().UnixNano())
-	skillID := createImportTargetSkillWithConfig(t, slug, testUserID, clawhubOriginConfig(slug), nil)
+	for name, files := range map[string]map[string]string{
+		"supporting file": {"SKILL.md": "# ok", "big.md": strings.Repeat("a", maxImportFileSize+1)},
+		"main file":       {"SKILL.md": strings.Repeat("a", maxImportSkillMdSize+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			slug := fmt.Sprintf("refresh-cap-%d", time.Now().UnixNano())
+			skillID := createImportTargetSkillWithConfig(t, slug, testUserID, clawhubOriginConfig(slug), nil)
+			installClawHubFixture(t, slug, slug, "too big now", files)
 
-	installClawHubFixture(t, slug, slug, "too big now", map[string]string{
-		"SKILL.md": "# ok",
-		"big.md":   strings.Repeat("a", maxImportFileSize+1),
-	})
-
-	w := doRefreshSkill(t, testUserID, skillID)
-	if w.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413, got %d: %s", w.Code, w.Body.String())
-	}
-	if _, desc, _, _ := getSkillRow(t, skillID); desc != "original description" {
-		t.Fatalf("cap-exceeded refresh must not mutate the skill, description = %q", desc)
+			w := doRefreshSkill(t, testUserID, skillID)
+			if w.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("expected 413, got %d: %s", w.Code, w.Body.String())
+			}
+			if _, desc, _, _ := getSkillRow(t, skillID); desc != "original description" {
+				t.Fatalf("cap-exceeded refresh must not mutate the skill, description = %q", desc)
+			}
+		})
 	}
 }
 

@@ -423,3 +423,137 @@ func TestLinkedSparseToIsolatedMigration(t *testing.T) {
 	assertPathExists(t, migrated.Path, "apps/web/index.ts", true)
 	assertPathExists(t, migrated.Path, "services/api/main.go", false)
 }
+
+func TestKeptCheckoutPreservesSparseOrFullState(t *testing.T) {
+	src := createMonorepoFixture(t)
+
+	for _, mode := range []struct {
+		name     string
+		isolated bool
+	}{
+		{"linked", false},
+		{"isolated", true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			cache := New(t.TempDir(), testLogger())
+			if err := cache.Sync("ws-1", []RepoInfo{{URL: src}}); err != nil {
+				t.Fatalf("Sync: %v", err)
+			}
+			workDir := t.TempDir()
+			const taskID = "01950000-0000-7000-8000-000000000050"
+
+			// 1. Initial sparse checkout on this task's branch.
+			res, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID:         "ws-1",
+				RepoURL:             src,
+				WorkDir:             workDir,
+				AgentName:           "Agent",
+				TaskID:              taskID,
+				IsolatedGitMetadata: mode.isolated,
+				SparsePaths:         []string{"services/api"},
+			})
+			if err != nil {
+				t.Fatalf("initial sparse checkout: %v", err)
+			}
+			assertPathExists(t, res.Path, "services/api/main.go", true)
+			assertPathExists(t, res.Path, "apps/web/index.ts", false)
+
+			// 2. Kept sparse: re-running on the same task branch with --no-sparse
+			// (empty SparsePaths) keeps the checkout and leaves it sparse.
+			keptSparse, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID:         "ws-1",
+				RepoURL:             src,
+				WorkDir:             workDir,
+				AgentName:           "Agent",
+				TaskID:              taskID,
+				IsolatedGitMetadata: mode.isolated,
+			})
+			if err != nil {
+				t.Fatalf("kept sparse with --no-sparse: %v", err)
+			}
+			if keptSparse.Kept != KeptTaskBranch {
+				t.Fatalf("Kept = %q, want %q", keptSparse.Kept, KeptTaskBranch)
+			}
+			if !slices.Equal(keptSparse.SparsePaths, []string{"services/api"}) {
+				t.Fatalf("keptSparse.SparsePaths = %v, want [services/api]", keptSparse.SparsePaths)
+			}
+			assertPathExists(t, keptSparse.Path, "services/api/main.go", true)
+			assertPathExists(t, keptSparse.Path, "apps/web/index.ts", false)
+
+			// 3. Kept full: after disabling sparse checkout in place, re-running
+			// on the same task branch with default sparse paths configured keeps
+			// the checkout full instead of re-enabling sparse mode.
+			if out, err := runGitCombinedOutput("-C", keptSparse.Path, "sparse-checkout", "disable"); err != nil {
+				t.Fatalf("git sparse-checkout disable: %s: %v", out, err)
+			}
+			assertPathExists(t, keptSparse.Path, "apps/web/index.ts", true)
+
+			keptFull, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID:         "ws-1",
+				RepoURL:             src,
+				WorkDir:             workDir,
+				AgentName:           "Agent",
+				TaskID:              taskID,
+				IsolatedGitMetadata: mode.isolated,
+				SparsePaths:         []string{"services/api"},
+			})
+			if err != nil {
+				t.Fatalf("kept full after sparse-checkout disable: %v", err)
+			}
+			if keptFull.Kept != KeptTaskBranch {
+				t.Fatalf("Kept = %q, want %q", keptFull.Kept, KeptTaskBranch)
+			}
+			if len(keptFull.SparsePaths) != 0 {
+				t.Fatalf("keptFull.SparsePaths = %v, want empty", keptFull.SparsePaths)
+			}
+			assertPathExists(t, keptFull.Path, "services/api/main.go", true)
+			assertPathExists(t, keptFull.Path, "apps/web/index.ts", true)
+			assertPathExists(t, keptFull.Path, "apps/mobile/app.swift", true)
+
+			// 4. Recreated (--fresh): sparse paths apply when recreating, and
+			// --fresh --no-sparse (empty SparsePaths) recreates a full checkout.
+			recreatedSparse, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID:         "ws-1",
+				RepoURL:             src,
+				WorkDir:             workDir,
+				AgentName:           "Agent",
+				TaskID:              "01950000-0000-7000-8000-000000000051",
+				IsolatedGitMetadata: mode.isolated,
+				Fresh:               true,
+				SparsePaths:         []string{"services/api"},
+			})
+			if err != nil {
+				t.Fatalf("recreated sparse with --fresh: %v", err)
+			}
+			if recreatedSparse.Kept != "" {
+				t.Fatalf("recreatedSparse.Kept = %q, want empty", recreatedSparse.Kept)
+			}
+			if !slices.Equal(recreatedSparse.SparsePaths, []string{"services/api"}) {
+				t.Fatalf("recreatedSparse.SparsePaths = %v, want [services/api]", recreatedSparse.SparsePaths)
+			}
+			assertPathExists(t, recreatedSparse.Path, "apps/web/index.ts", false)
+
+			recreatedFull, err := cache.CreateWorktree(WorktreeParams{
+				WorkspaceID:         "ws-1",
+				RepoURL:             src,
+				WorkDir:             workDir,
+				AgentName:           "Agent",
+				TaskID:              "01950000-0000-7000-8000-000000000052",
+				IsolatedGitMetadata: mode.isolated,
+				Fresh:               true,
+			})
+			if err != nil {
+				t.Fatalf("recreated full with --fresh --no-sparse: %v", err)
+			}
+			if recreatedFull.Kept != "" {
+				t.Fatalf("recreatedFull.Kept = %q, want empty", recreatedFull.Kept)
+			}
+			if len(recreatedFull.SparsePaths) != 0 {
+				t.Fatalf("recreatedFull.SparsePaths = %v, want empty", recreatedFull.SparsePaths)
+			}
+			assertPathExists(t, recreatedFull.Path, "services/api/main.go", true)
+			assertPathExists(t, recreatedFull.Path, "apps/web/index.ts", true)
+			assertPathExists(t, recreatedFull.Path, "apps/mobile/app.swift", true)
+		})
+	}
+}

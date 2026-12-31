@@ -67,6 +67,7 @@ var (
 	_ Provider        = (*Client)(nil)
 	_ Refresher       = (*Client)(nil)
 	_ FreshRefresher  = (*Client)(nil)
+	_ PolicyRefresher = (*Client)(nil)
 	_ FeatureProvider = (*Client)(nil)
 )
 
@@ -165,6 +166,17 @@ func (c *Client) RefreshGateNow(ctx context.Context, workspaceID uuid.UUID, name
 		reason = ReasonRefreshed
 	}
 	return c.recordDecision(name, decisionFromEntry(entry, name, reason, false))
+}
+
+// RefreshPolicy fetches the workspace's policy from Cloud now and caches it,
+// sharing the fetch with concurrent RefreshGateNow callers. It records no gate
+// decision: nothing is being admitted or refused.
+func (c *Client) RefreshPolicy(ctx context.Context, workspaceID uuid.UUID) {
+	if !c.Enabled() || workspaceID == uuid.Nil {
+		return
+	}
+	_, _, _ = c.refreshShared(ctx, workspaceID, "now:"+workspaceID.String(),
+		func(cacheEntry, time.Time) bool { return false })
 }
 
 // Feature resolves one paid feature from the same cached policy as Gate, so
@@ -424,7 +436,7 @@ func normalizePolicy(wire wirePolicy) (fetchedPolicy, error) {
 		return fetchedPolicy{}, ErrInvalidPolicy
 	}
 	// Unknown gates are ignored for additive compatibility.
-	gates := make(map[GateName]Gate, 6)
+	gates := make(map[GateName]Gate, 7)
 	wireAutopilot, ok := wire.Gates[string(GateAutopilotRuns)]
 	if !ok {
 		return fetchedPolicy{}, ErrInvalidPolicy
@@ -439,7 +451,7 @@ func normalizePolicy(wire wirePolicy) (fetchedPolicy, error) {
 	// Cloud and Multica can deploy in either order and a bad value cannot turn
 	// the autopilot quota off.
 	gateReasons := make(map[GateName]Reason)
-	for _, name := range []GateName{GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount} {
+	for _, name := range []GateName{GateMembers, GateStorageBytes, GateDashboardHistoryDays, GateAppToolCalls, GateGuestCount, GateAPIRequests} {
 		if wire.undecodableGates[string(name)] {
 			gates[name] = Gate{Action: ActionOff}
 			gateReasons[name] = ReasonGateInvalid
@@ -502,6 +514,10 @@ func normalizeGate(name GateName, wire wireGate) (Gate, error) {
 	// A day count: positive, within the product's range, never a period.
 	if name == GateDashboardHistoryDays &&
 		(periodFields != 0 || *wire.Limit < 1 || *wire.Limit > MaxDashboardHistoryDays) {
+		return Gate{}, ErrInvalidPolicy
+	}
+	// Requests per hour: positive, never a period.
+	if name == GateAPIRequests && (periodFields != 0 || *wire.Limit < 1) {
 		return Gate{}, ErrInvalidPolicy
 	}
 	if periodFields == 3 && (!wire.PeriodStart.Before(*wire.PeriodEnd) || !wire.PeriodStart.Before(*wire.ResetAt)) {

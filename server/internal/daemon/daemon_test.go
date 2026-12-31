@@ -60,6 +60,32 @@ func TestNormalizeServerBaseURL(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerBaseURLSendsCloudWebsiteToAPI(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://multica.ai":     "https://api.multica.ai",
+		"https://multica.ai/":    "https://api.multica.ai",
+		"https://Multica.AI":     "https://api.multica.ai",
+		"http://multica.ai":      "https://api.multica.ai",
+		"wss://multica.ai/ws":    "https://api.multica.ai",
+		"https://www.multica.ai": "https://api.multica.ai",
+		"https://app.multica.ai": "https://api.multica.ai",
+		"https://api.multica.ai": "https://api.multica.ai",
+		// Every other deployment keeps the address it was given.
+		"https://staging.multica.ai":     "https://staging.multica.ai",
+		"https://api-preview.multica.ai": "https://api-preview.multica.ai",
+		"https://multica.example.com":    "https://multica.example.com",
+		"https://multica.ai.example.com": "https://multica.ai.example.com",
+		"https://example.com/multica.ai": "https://example.com/multica.ai",
+	} {
+		got, err := NormalizeServerBaseURL(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeServerBaseURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestTriggerRestart_BrewLinuxCellarDeleted(t *testing.T) {
 	originalIsBrewInstall := isBrewInstall
 	originalGetBrewPrefix := getBrewPrefix
@@ -3442,6 +3468,30 @@ func TestExecuteAndDrain_ContextCancelled_FlushesPendingTranscript(t *testing.T)
 	got := rec.snapshot()
 	if len(got) != 1 || got[0].Type != "text" || got[0].Content != "pending tail" {
 		t.Fatalf("expected the pending tail flushed before the cancelled return, got %+v", got)
+	}
+}
+
+// A runtime notice is a row of its own type, so it never reads as something
+// the agent said.
+func TestExecuteAndDrain_NoticeIsNotAgentOutput(t *testing.T) {
+	t.Parallel()
+
+	d, rec := newTranscriptRecorder(t)
+	msgCh := make(chan agent.Message, 2)
+	resCh := make(chan agent.Result, 1)
+	msgCh <- agent.Message{Type: agent.MessageNotice, Content: "Warning: MCP server docs failed to start."}
+	msgCh <- agent.Message{Type: agent.MessageText, Content: "On it."}
+	close(msgCh)
+	resCh <- agent.Result{Status: "completed"}
+
+	b := sessionBackend{session: &agent.Session{Messages: msgCh, Result: resCh}}
+	if _, _, err := d.executeAndDrain(t.Context(), b, "p", agent.ExecOptions{}, slog.Default(), "task-notice", "", new(atomic.Int32)); err != nil {
+		t.Fatal(err)
+	}
+	got := rec.snapshot()
+	if len(got) != 2 || got[0].Type != "notice" || !strings.HasPrefix(got[0].Content, "Warning: MCP server docs") ||
+		got[1].Type != "text" || got[1].Content != "On it." {
+		t.Fatalf("transcript = %+v", got)
 	}
 }
 
@@ -7003,6 +7053,23 @@ func TestFreshSessionMayHelp(t *testing.T) {
 	if !freshSessionMayHelp(hermesAuth) {
 		t.Fatalf("freshSessionMayHelp(auth-resolution error) = false; a fresh session cures this failure, it must report session-fixable")
 	}
+
+	// Claude Code sign-in expiry is provider_auth_or_access (GH #12753). A
+	// fresh session cannot renew the login, so the compatibility path must
+	// keep the session pointer rather than retry. Before the classifier fix
+	// this text was context_overflow on daemons before #12740 and
+	// agent_error.unknown afterwards, and freshSessionMayHelp returned true.
+	const claudeLoginExpiry = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if freshSessionMayHelp(claudeLoginExpiry) {
+		t.Fatalf("freshSessionMayHelp(claude login expiry) = true; auth failures must not trigger a fresh-session retry")
+	}
+	// Mixed with an explicit context overflow witness, rule 1 wins over the
+	// rule 3 auth match, as for every other auth rule, so the overflow path
+	// (a fresh session) applies.
+	mixed := claudeLoginExpiry + "\ncontext_length_exceeded"
+	if !freshSessionMayHelp(mixed) {
+		t.Fatalf("freshSessionMayHelp(expiry+context_length_exceeded) = false; explicit context overflow takes precedence over auth")
+	}
 }
 
 // TestBuildPromptSquadLeaderReplyCommandCarvesOutNoAction renders the COMPLETE
@@ -7067,15 +7134,20 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	if scope < 0 {
 		t.Fatalf("leader multi-thread prompt missing the whole-block scope sentence\n---\n%s", prompt)
 	}
-	// Obligation strings track the converged fan-out block (MUL-5825). Pin
-	// ledger: "Post the replies in the order listed below" → the order rule
+	// Obligation strings track the converged fan-out block (MUL-5825, MUL-11245).
+	// Pin ledger: "Post the replies in the order listed below" → the order rule
 	// merged into the targets header ("OLDEST thread first"); "For EACH
 	// thread above" → the embedded cookbook collapsed to the
 	// `## Comment Formatting` pointer plus the per-thread file delta
-	// ("DISTINCT body file per thread"). The assertion shape is unchanged:
-	// every obligation must sit AFTER the no_action scope sentence.
+	// ("DISTINCT body file per thread"); "multiple replies are required and
+	// correct" → dropped with the retired "post exactly one comment per run"
+	// override, replaced here by the per-thread count and anti-merge constraint.
+	// The assertion shape is unchanged: every obligation must sit AFTER the
+	// no_action scope sentence.
 	for _, obligation := range []string{
-		"multiple replies are required and correct",
+		"post ONE reply per thread — 2 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"OLDEST thread first",
 		"DISTINCT body file per thread",
 	} {
@@ -7087,6 +7159,15 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 			t.Fatalf("obligation %q precedes the no_action scope sentence — it escapes the carve-out\n---\n%s", obligation, prompt)
 		}
 	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(prompt, retired) {
+			t.Fatalf("leader multi-thread prompt leaked retired override text %q\n---\n%s", retired, prompt)
+		}
+	}
 	if strings.Contains(prompt, ". Post ONE reply per thread") {
 		t.Fatalf("leader multi-thread prompt still carries the unconditional imperative\n---\n%s", prompt)
 	}
@@ -7095,8 +7176,17 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	ordinaryTask.IsLeaderTask = false
 	ordinaryTask.Agent = &AgentData{Name: "Reg", Instructions: "You are a regular agent."}
 	ordinary := BuildPrompt(ordinaryTask, "claude")
-	if !strings.Contains(ordinary, ". Post ONE reply per thread") {
+	if !strings.Contains(ordinary, ". Post ONE reply per thread — 2 in total.") {
 		t.Fatalf("ordinary multi-thread prompt missing the unconditional imperative\n---\n%s", ordinary)
+	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(ordinary, retired) {
+			t.Fatalf("ordinary multi-thread prompt leaked retired override text %q\n---\n%s", retired, ordinary)
+		}
 	}
 	if strings.Contains(ordinary, "Unless your outcome is") || strings.Contains(ordinary, "skip this ENTIRE fan-out block") {
 		t.Fatalf("ordinary multi-thread prompt leaked the leader carve-out\n---\n%s", ordinary)

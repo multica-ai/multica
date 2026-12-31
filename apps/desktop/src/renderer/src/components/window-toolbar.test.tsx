@@ -44,6 +44,7 @@ vi.mock("@multica/ui/components/ui/sidebar", () => ({
 
 const { WINDOW_TOOLBAR_CLEARANCE, WindowToolbar, historyIndicesForMenu } =
   await import("./window-toolbar");
+const { UpdatePromptProvider } = await import("./update-notification");
 
 function I18nWrapper({ children }: { children: ReactNode }) {
   return (
@@ -245,5 +246,43 @@ describe("WindowToolbar history controls", () => {
       expect(toolbar).toHaveStyle({ paddingLeft: "12px", width: "124px" });
       unmount();
     }
+  });
+
+  it("shows a compact-only green dot on the sidebar trigger when an update is deferred", () => {
+    let listener: ((state: { version: string | null; shouldAutoOpen: boolean; dismissed?: boolean }) => void) | null = null;
+    Object.defineProperty(window, "updater", {
+      configurable: true,
+      value: {
+        getPromptState: vi.fn().mockResolvedValue({ version: null, shouldAutoOpen: false, dismissed: false }),
+        onPromptState: (cb: NonNullable<typeof listener>) => {
+          listener = cb;
+          return () => {
+            listener = null;
+          };
+        },
+        dismissPrompt: vi.fn(),
+        installUpdate: vi.fn(),
+      },
+    });
+
+    render(
+      <I18nWrapper>
+        <UpdatePromptProvider>
+          <WindowToolbar />
+        </UpdatePromptProvider>
+      </I18nWrapper>,
+    );
+
+    expect(document.querySelector('[data-slot="compact-update-ready-dot"]')).toBeNull();
+
+    act(() => listener?.({ version: "0.18.2", shouldAutoOpen: true, dismissed: false }));
+    expect(document.querySelector('[data-slot="compact-update-ready-dot"]')).toBeNull();
+
+    act(() => listener?.({ version: "0.18.2", shouldAutoOpen: false, dismissed: true }));
+    const dot = document.querySelector('[data-slot="compact-update-ready-dot"]');
+    expect(dot).toBeInTheDocument();
+    expect(dot).toHaveClass("md:hidden");
+
+    delete (window as unknown as { updater?: unknown }).updater;
   });
 });

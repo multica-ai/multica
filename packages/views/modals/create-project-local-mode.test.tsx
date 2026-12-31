@@ -228,9 +228,10 @@ describe("CreateProjectModal — local directory execution mode", () => {
       "aria-checked",
       "true",
     );
+    expect(screen.getByRole("button", { name: /Change folder/i })).toBeInTheDocument();
   });
 
-  it("preselects direct for a plain folder", async () => {
+  it("preselects direct and disables parallel for a plain folder", async () => {
     pickedIsGitRepo = false;
     const user = userEvent.setup();
     renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
@@ -238,6 +239,8 @@ describe("CreateProjectModal — local directory execution mode", () => {
     await pickLocalDirectory(user);
 
     expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Run in parallel/i })).toBeDisabled();
+    expect(screen.getByText(/not a git repository/i)).toBeInTheDocument();
   });
 
   // A machine that has not advertised the capability must not be preselected
@@ -287,20 +290,6 @@ describe("CreateProjectModal — local directory execution mode", () => {
     );
   });
 
-  // The whole point of this entry point: the mode is part of setting the
-  // folder up, not something to go and change afterwards.
-  it("offers the mode next to the change-directory action once a folder is picked", async () => {
-    const user = userEvent.setup();
-    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
-
-    await pickLocalDirectory(user);
-
-    // The compact button uses the short label; the picker carries the full
-    // title. A git repo preselects parallel, so that is the label here.
-    expect(screen.getByRole("button", { name: /^Parallel$/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Change folder/i })).toBeInTheDocument();
-  });
-
   it("still offers parallel mode when the machine has not advertised", async () => {
     runtimeWorktreeMetadata = "server_recorded_nothing";
     const user = userEvent.setup();
@@ -327,17 +316,6 @@ describe("CreateProjectModal — local directory execution mode", () => {
     // And it must not have been preselected either — that would submit a mode
     // the server would silently downgrade.
     expect(screen.getByRole("button", { name: /^Direct$/i })).toBeInTheDocument();
-  });
-
-  it("blocks parallel mode for a folder that is not a git repository", async () => {
-    pickedIsGitRepo = false;
-    const user = userEvent.setup();
-    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
-
-    await pickLocalDirectory(user);
-
-    expect(screen.getByRole("radio", { name: /Run in parallel/i })).toBeDisabled();
-    expect(screen.getByText(/not a git repository/i)).toBeInTheDocument();
   });
 });
 

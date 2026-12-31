@@ -13,7 +13,9 @@
     "history": "Histórico",
     "more": "Mais",
     "copy_link": "Copiar link",
-    "open_folder": "Abrir pasta"
+    "open_folder": "Abrir pasta",
+    "open_in_new_tab": "Abrir em nova aba",
+    "open_in_new_window": "Abrir em nova janela"
   },
   "errors": {
     "move": "Não foi possível mover o item",
@@ -68,6 +70,7 @@
     "save_failed": "Não salvo · Tentar novamente",
     "retry": "Tentar novamente",
     "conflict": "Atualizado por {{name}}. Seu rascunho foi mantido. Recarregue para continuar.",
+    "solo_long": "A coedição ao vivo fica desativada acima de {{max}} caracteres. Você ainda pode editar e salvar.",
     "too_long": "O limite é de {{max}} caracteres. Este documento tem {{actual}}. Encurte o texto para salvar as alterações.",
     "too_long_uncounted": "O limite é de {{max}} caracteres. Encurte o texto para salvar as alterações.",
     "reload": "Recarregar versão mais recente",
@@ -84,11 +87,12 @@
     "current": "Atual",
     "restore": "Restaurar esta versão",
     "loading": "Carregando...",
-    "from_discussion": "Do comentário: {{quote}}"
+    "from_discussion": "Do comentário: {{quote}}",
+    "from_doc_discussion": "De um comentário do documento"
   },
   "not_found": {
     "title": "Documento não encontrado",
-    "description": "Ele pode ter sido excluído."
+    "description": "Ele pode ter sido excluído ou você pode não ter acesso."
   },
   "edited": "Editado {{time}}",
   "view_history": "Ver histórico",
@@ -104,6 +108,9 @@
     "quote_changed": "Texto alterado",
     "reply_placeholder": "Responda ou mencione alguém com @...",
     "new_placeholder": "Adicione um comentário ou mencione alguém com @...",
+    "doc_placeholder": "Comente este documento ou mencione alguém com @...",
+    "clear_quote": "Remover citação",
+    "doc_comment_label": "Comentário do documento",
     "submit": "Comentar",
     "reply": "Responder",
     "cancel": "Cancelar",
@@ -113,12 +120,13 @@
     "resolved_by": "Resolvido por {{name}}",
     "replies_one": "{{count}} resposta",
     "replies_other": "{{count}} respostas",
-    "empty_open": "Nenhum comentário aberto. Selecione um texto e clique em Comentar para iniciar um.",
+    "empty_open": "Ainda não há comentários abertos. Comente este documento abaixo ou selecione um texto para comentar um trecho.",
     "empty_resolved": "Nenhum comentário resolvido.",
     "errors": {
       "save": "Não foi possível publicar o comentário",
       "delete": "Não foi possível excluir o comentário",
-      "resolve": "Não foi possível atualizar o comentário"
+      "resolve": "Não foi possível atualizar o comentário",
+      "quote_limit": "Selecione até {{count}} caracteres por vez."
     },
     "run_waiting_retry": "Aguardando nova tentativa"
   },
@@ -146,7 +154,7 @@
       },
       "agents": {
         "title": "@ um agente para continuar escrevendo",
-        "description": "Comente um trecho e mencione um agente. Ele responde na discussão e pode editar o documento."
+        "description": "Comente o documento ou um trecho e mencione um agente. Ele responde na discussão e pode editar o documento."
       },
       "history": {
         "title": "Cada alteração pode ser restaurada",

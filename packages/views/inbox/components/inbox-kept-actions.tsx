@@ -13,7 +13,7 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { IssueAgentState } from "../../issues/surface/use-issue-agent-state";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { formatSnoozeTime } from "./inbox-snooze-time";
-import { getInboxDisplayTitle, isQuotaNotice } from "./inbox-display";
+import { getInboxDisplayTitle, isTitledByType } from "./inbox-display";
 import { InboxBar, InboxBarStatus } from "./inbox-bar";
 import { useInboxUndoShortcut } from "./use-inbox-shortcut";
 
@@ -168,14 +168,14 @@ export function InboxKeptActions({
 /** Opens the next notification, named in its tooltip; E does the same. */
 export function InboxNextButton({ next, onNext }: { next: InboxItem; onNext: () => void }) {
   const { t } = useT("inbox");
-  const title = isQuotaNotice(next.type) ? t(($) => $.types[next.type]) : getInboxDisplayTitle(next);
+  const title = isTitledByType(next) ? t(($) => $.types[next.type]) : getInboxDisplayTitle(next);
   return (
     <TooltipHint
       label={t(($) => $.kept.next_tooltip, { title })}
       shortcut={<ActionShortcutKeycaps action="archiveInboxItem" />}
       side="bottom"
     >
-      <Button size="sm" aria-label={t(($) => $.kept.next)} className="shrink-0" onClick={onNext}>
+      <Button variant="secondary" size="sm" aria-label={t(($) => $.kept.next)} className="shrink-0" onClick={onNext}>
         <span className="@max-[28rem]/issue-header:hidden">{t(($) => $.kept.next)}</span>
         <ArrowDown />
       </Button>

@@ -17,9 +17,10 @@ import (
 
 // This file is the minimal Telegram Bot API surface the adapter needs:
 // getMe (install-time validation), getUpdates (inbound long polling),
-// sendMessage / editMessageText (outbound + streaming), sendChatAction
-// (typing indicator). It is a thin hand-rolled client over net/http — the
-// Bot API is plain JSON-over-HTTPS, so no SDK dependency is warranted.
+// sendRichMessage / sendMessage / editMessageText (outbound + streaming),
+// sendChatAction (typing indicator). It is a thin hand-rolled client over
+// net/http — the Bot API is plain JSON-over-HTTPS, so no SDK dependency is
+// warranted.
 
 // defaultAPIBase is the production Bot API host. Tests point apiBase at an
 // httptest server.
@@ -432,7 +433,18 @@ func (a *botAPI) GetUpdates(ctx context.Context, offset int64, timeoutSecs int) 
 type sendMessageParams struct {
 	ChatID          int64            `json:"chat_id"`
 	Text            string           `json:"text"`
-	ParseMode       string           `json:"parse_mode,omitempty"`
+	MessageThreadID int64            `json:"message_thread_id,omitempty"`
+	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
+}
+
+// inputRichMessage is the content of a rich message, as formatHTML renders it.
+type inputRichMessage struct {
+	HTML string `json:"html"`
+}
+
+type sendRichMessageParams struct {
+	ChatID          int64            `json:"chat_id"`
+	RichMessage     inputRichMessage `json:"rich_message"`
 	MessageThreadID int64            `json:"message_thread_id,omitempty"`
 	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
 }
@@ -444,33 +456,42 @@ type replyParameters struct {
 	AllowSendingWithoutReply bool  `json:"allow_sending_without_reply,omitempty"`
 }
 
-// SendMessage posts a message. HTML parse mode is used by callers that send
-// converted markdown; plain calls leave parseMode empty.
+// SendMessage posts a plain text message: a notice, or a reply whose
+// formatting Telegram refused.
 func (a *botAPI) SendMessage(ctx context.Context, p sendMessageParams) (Message, error) {
 	var m Message
 	err := a.call(ctx, "sendMessage", p, &m)
 	return m, err
 }
 
-// sendMessageWithRetryAfter honors Telegram's explicit 429 backoff once. It
+// SendRichMessage posts an agent reply. Telegram shows no link preview card
+// under a rich message.
+func (a *botAPI) SendRichMessage(ctx context.Context, p sendRichMessageParams) (Message, error) {
+	var m Message
+	err := a.call(ctx, "sendRichMessage", p, &m)
+	return m, err
+}
+
+// sendWithRetryAfter honors Telegram's explicit 429 backoff once. It
 // deliberately does not retry transport or other API errors because a lost
 // response can mean Telegram already accepted the message.
-func sendMessageWithRetryAfter(ctx context.Context, a *botAPI, p sendMessageParams) (Message, error) {
-	m, err := a.SendMessage(ctx, p)
+func sendWithRetryAfter[P any](ctx context.Context, send func(context.Context, P) (Message, error), p P) (Message, error) {
+	m, err := send(ctx, p)
 	if wait, ok := retryAfter(err); ok {
 		if !sleepCtx(ctx, wait) {
 			return Message{}, ctx.Err()
 		}
-		return a.SendMessage(ctx, p)
+		return send(ctx, p)
 	}
 	return m, err
 }
 
+// editMessageTextParams takes either RichMessage or a plain Text.
 type editMessageTextParams struct {
-	ChatID    int64  `json:"chat_id"`
-	MessageID int64  `json:"message_id"`
-	Text      string `json:"text"`
-	ParseMode string `json:"parse_mode,omitempty"`
+	ChatID      int64             `json:"chat_id"`
+	MessageID   int64             `json:"message_id"`
+	Text        string            `json:"text,omitempty"`
+	RichMessage *inputRichMessage `json:"rich_message,omitempty"`
 }
 
 // EditMessageText replaces a previously sent message's text — the streaming

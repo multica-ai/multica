@@ -87,7 +87,7 @@ WHERE agent_id IN (
 // Application-layer replacement for the (deliberately absent) agent_id ON
 // DELETE CASCADE: removes invocation targets for the system agents a runtime
 // delete is about to hard-delete. MUST run in the same tx as, and BEFORE,
-// DeleteSystemAgentsByRuntime so no orphan target rows survive the agent rows
+// deleteRuntimeSystemAgents so no orphan target rows survive the agent rows
 // they belonged to. Mirrors the agent hard-delete predicate exactly.
 //
 // Scoped to kind = 'system' since MUL-5559: user agents are no longer deleted

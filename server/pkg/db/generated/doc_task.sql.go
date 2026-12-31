@@ -546,6 +546,12 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
       AND NOT (error ~* 'must not be empty|must be non-?empty|must have non-?empty|non-?empty content|cannot be empty|should not be empty'
                AND error ~* 'role[^a-z0-9]{0,2}assistant|assistant message|message at position|messages\.[0-9]|messages\[[0-9]')
       AND NOT (error ILIKE '%invalid conversation history%')
+      -- A request over the model's input token limit ("~1234567 input tokens,
+      -- but <model> supports up to 1000000 tokens") is rebuilt from the same
+      -- transcript on resume. Per-minute quotas worded the same way are rate
+      -- limits, not a full window. Mirrors taskfailure.InputTokensOverModelLimit.
+      AND NOT (error ~* '[0-9][0-9,]*\s+input tokens\y.{0,200}\ysupports up to\s+[0-9][0-9,]*\s+tokens\y'
+               AND error !~* 'per minute|rate limit|rate_limit_error|(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)')
     )
   )
   AND (
@@ -588,22 +594,40 @@ func (q *Queries) GetLastDocTaskSession(ctx context.Context, arg GetLastDocTaskS
 const getQueuedDocThreadTaskForUpdate = `-- name: GetQueuedDocThreadTaskForUpdate :one
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at FROM agent_task_queue
 WHERE doc_id = $1 AND doc_thread_id = $2 AND agent_id = $3
-  AND status = 'queued'
+  AND (status = 'queued' OR (status = 'deferred' AND $4::text = 'held'))
+  AND (
+      $4::text IS NULL
+      OR (originator_user_id = $5::uuid
+          AND CASE $4::text
+              WHEN 'released' THEN context->>'two_factor_release' IS NOT NULL
+              ELSE context->>'two_factor_hold' IS NOT NULL
+          END)
+  )
 ORDER BY created_at DESC
 LIMIT 1
 FOR UPDATE
 `
 
 type GetQueuedDocThreadTaskForUpdateParams struct {
-	DocID       pgtype.UUID `json:"doc_id"`
-	DocThreadID pgtype.UUID `json:"doc_thread_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	DocID            pgtype.UUID `json:"doc_id"`
+	DocThreadID      pgtype.UUID `json:"doc_thread_id"`
+	AgentID          pgtype.UUID `json:"agent_id"`
+	Verification     pgtype.Text `json:"verification"`
+	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
 }
 
 // The agent's run for this discussion that has not been picked up yet. A new
 // comment folds into it instead of queuing a second run.
+// On a machine that asks for two-step verification the run must be the same
+// person's and in the same state; see MergeCommentIntoPendingTask.
 func (q *Queries) GetQueuedDocThreadTaskForUpdate(ctx context.Context, arg GetQueuedDocThreadTaskForUpdateParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, getQueuedDocThreadTaskForUpdate, arg.DocID, arg.DocThreadID, arg.AgentID)
+	row := q.db.QueryRow(ctx, getQueuedDocThreadTaskForUpdate,
+		arg.DocID,
+		arg.DocThreadID,
+		arg.AgentID,
+		arg.Verification,
+		arg.OriginatorUserID,
+	)
 	var i AgentTaskQueue
 	err := row.Scan(
 		&i.ID,
@@ -824,7 +848,7 @@ SET doc_comment_id = $1,
     trigger_evidence_ref_id = $8::uuid,
     runtime_mcp_overlay = $9,
     runtime_connected_apps = $10
-WHERE id = $11 AND status = 'queued'
+WHERE id = $11 AND (status = 'queued' OR (status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL))
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 

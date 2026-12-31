@@ -54,20 +54,23 @@ describe("PaidFeatureUpgradeBadge", () => {
     expect(screen.queryByText(card.agent_invocation_members.title)).not.toBeInTheDocument();
   });
 
-  it("opens the card on click", async () => {
-    const user = userEvent.setup();
-    await user.click(renderBadge("runtime_member_sharing"));
-    expect(await screen.findByText(card.runtime_member_sharing.title)).toBeVisible();
-    expect(screen.getByText(card.runtime_member_sharing.description)).toBeVisible();
-    expect(member.capturePaywallSeen).toHaveBeenCalledTimes(1);
-    expect(member.capturePaywallSeen).toHaveBeenCalledWith({
-      workspaceId: "ws-1",
-      gate: "runtime_member_sharing",
-      mode: "enforce",
-      state: "unavailable",
-      triggerSource: "runtime_member_sharing",
-    });
-  });
+  it.each(["runtime_member_sharing", "skill_access_members"] as const)(
+    "opens the %s card on click",
+    async (feature) => {
+      const user = userEvent.setup();
+      await user.click(renderBadge(feature));
+      expect(await screen.findByText(card[feature].title)).toBeVisible();
+      expect(screen.getByText(card[feature].description)).toBeVisible();
+      expect(member.capturePaywallSeen).toHaveBeenCalledTimes(1);
+      expect(member.capturePaywallSeen).toHaveBeenCalledWith({
+        workspaceId: "ws-1",
+        gate: feature,
+        mode: "enforce",
+        state: "unavailable",
+        triggerSource: feature,
+      });
+    },
+  );
 
   it.each(["{Enter}", " "])("opens the card from the keyboard (%s)", async (key) => {
     const user = userEvent.setup();

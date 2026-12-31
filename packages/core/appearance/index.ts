@@ -64,6 +64,15 @@ export type ContentSize = typeof FOLLOW_UI | (typeof CONTENT_SIZES)[number];
 export const CONTENT_LEADINGS = ["compact", "default", "relaxed"] as const;
 export type ContentLeading = (typeof CONTENT_LEADINGS)[number];
 
+export const CONTENT_WIDTHS = ["standard", "wide", "full"] as const;
+export type ContentWidth = (typeof CONTENT_WIDTHS)[number];
+
+/** Cycles reading width: standard → wide → full → standard. */
+export function nextContentWidth(current: ContentWidth): ContentWidth {
+  const index = CONTENT_WIDTHS.indexOf(current);
+  return CONTENT_WIDTHS[(index + 1) % CONTENT_WIDTHS.length] ?? "standard";
+}
+
 export const DENSITIES = ["compact", "default", "comfortable"] as const;
 export type Density = (typeof DENSITIES)[number];
 
@@ -79,6 +88,7 @@ export interface AppearancePreferences {
   contentSize: ContentSize;
   contentLeading: ContentLeading;
   codeFont: CodeFont;
+  contentWidth: ContentWidth;
   density: Density;
   reduceMotion: boolean;
   highContrast: boolean;
@@ -95,6 +105,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   contentSize: FOLLOW_UI,
   contentLeading: "default",
   codeFont: "geist",
+  contentWidth: "standard",
   density: "default",
   reduceMotion: false,
   highContrast: false,
@@ -169,6 +180,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     contentSize: pick("contentSize", (v): v is ContentSize => isFollow(v) || oneOf(CONTENT_SIZES)(v)),
     contentLeading: pick("contentLeading", oneOf(CONTENT_LEADINGS)),
     codeFont: pick("codeFont", oneOf(CODE_FONTS)),
+    contentWidth: pick("contentWidth", oneOf(CONTENT_WIDTHS)),
     density: pick("density", oneOf(DENSITIES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
@@ -214,11 +226,17 @@ const CODE_FONT_FAMILIES: Record<CodeFont, string | null> = {
 /** What each density sets; Default leaves the theme's or the stylesheet's values. */
 const DENSITY_VARIABLES = {
   "--issue-row-height": ["32px", "42px"],
-  "--issue-group-header-height": ["2.25rem", "2.75rem"],
+  "--issue-group-header-height": ["1.875rem", "2.375rem"],
   "--board-card-padding-y": ["0.5rem", "1rem"],
   "--board-card-gap": ["0.375rem", "0.75rem"],
-  "--nav-item-height": ["1.75rem", "2.25rem"],
-  "--nav-item-padding-y": ["0.25rem", "0.5rem"],
+  "--nav-item-height": ["1.5rem", "2rem"],
+  "--nav-item-padding-y": ["0.125rem", "0.375rem"],
+  "--detail-page-padding-y": ["1.25rem", "2.5rem"],
+  "--detail-section-gap": ["1.25rem", "2.5rem"],
+  "--chat-message-padding-y": ["0.25rem", "0.75rem"],
+  "--comment-card-padding-x": ["0.75rem", "1.25rem"],
+  "--comment-card-padding-y": ["0.5rem", "1rem"],
+  "--comment-body-indent": ["0px", "2rem"],
 } as const satisfies Record<string, readonly [compact: string, comfortable: string]>;
 
 function densityVariables(density: Density): Record<string, string | null> {
@@ -226,6 +244,23 @@ function densityVariables(density: Density): Record<string, string | null> {
     Object.entries(DENSITY_VARIABLES).map(([name, [compact, comfortable]]) => [
       name,
       density === "compact" ? compact : density === "comfortable" ? comfortable : null,
+    ]),
+  );
+}
+
+/** What each reading width sets; Standard leaves the theme's or stylesheet's defaults. */
+const CONTENT_WIDTH_VARIABLES = {
+  "--content-max-width": ["clamp(66rem, 86cqi, 84rem)", "100%"],
+  "--object-page-max-width": ["64rem", "100%"],
+  "--reading-gutter-compact": ["1.5rem", "0.75rem"],
+  "--reading-gutter-desktop": ["2rem", "1rem"],
+} as const satisfies Record<string, readonly [wide: string, full: string]>;
+
+function contentWidthVariables(width: ContentWidth): Record<string, string | null> {
+  return Object.fromEntries(
+    Object.entries(CONTENT_WIDTH_VARIABLES).map(([name, [wide, full]]) => [
+      name,
+      width === "wide" ? wide : width === "full" ? full : null,
     ]),
   );
 }
@@ -257,6 +292,7 @@ export function appearanceRootVariables(
     "--content-scale": prefs.contentSize === FOLLOW_UI ? null : String(prefs.contentSize / 14),
     "--content-leading": leading?.[0] ?? null,
     "--content-leading-cjk": leading?.[1] ?? null,
+    ...contentWidthVariables(prefs.contentWidth),
     ...densityVariables(prefs.density),
   };
 }
@@ -294,8 +330,13 @@ export function appearanceStylesheet(theme: Theme, prefs: AppearancePreferences)
     );
   }
   if (prefs.reduceMotion) {
+    // Transitions are switched off, not shortened. Every element's
+    // `transition-property` defaults to `all`, so any non-zero duration here
+    // would make each style change on every element a transition, landing a
+    // frame late: code that measures right after a change reads the old
+    // geometry (Mermaid sized its diagrams from unplaced nodes, #12443).
     parts.push(
-      "*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }",
+      "*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important; }",
     );
   }
   return parts.filter(Boolean).join("\n");
@@ -360,6 +401,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     contentSize: state.contentSize,
     contentLeading: state.contentLeading,
     codeFont: state.codeFont,
+    contentWidth: state.contentWidth,
     density: state.density,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,

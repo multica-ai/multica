@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -18,7 +17,7 @@ import {
   Server,
   SquareTerminal,
 } from "@multica/ui/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -34,11 +33,7 @@ import {
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import {
-  runtimeListOptions,
-  runtimeKeys,
-} from "@multica/core/runtimes/queries";
-import { useWSEvent } from "@multica/core/realtime";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -121,6 +116,8 @@ export interface RuntimesPageProps {
   localMachineName?: string | null;
   /** Keep the local device visible even before its first runtime registers. */
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   /** The bundled daemon is starting but has not registered yet. */
   bootstrapping?: boolean;
 }
@@ -185,13 +182,13 @@ export function RuntimesPage({
   localDaemonId,
   localMachineName,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimesPageProps = {}) {
   const { t } = useT("runtimes");
   const isAuthLoading = useAuthStore((state) => state.isLoading);
   const currentUserId = useAuthStore((state) => state.user?.id);
   const wsId = useWorkspaceId();
-  const qc = useQueryClient();
   const paths = useWorkspacePaths();
   const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
   const navigation = useNavigation();
@@ -217,11 +214,6 @@ export function RuntimesPage({
   const { data: chatSessions = [], isLoading: chatSessionsLoading } = useQuery(
     chatSessionsOptions(wsId),
   );
-
-  const handleDaemonEvent = useCallback(() => {
-    qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-  }, [qc, wsId]);
-  useWSEvent("daemon:register", handleDaemonEvent);
 
   const workloadIndex = useMemo(
     () => buildWorkloadIndex(agents, snapshot),
@@ -270,7 +262,7 @@ export function RuntimesPage({
 
   // The header, toolbar and column headers render through loading; only the
   // rows wait, so nothing above them moves when the list lands.
-  const listLoading = isAuthLoading || runtimesLoading || profilesLoading;
+  const listLoading = isAuthLoading || runtimesLoading || profilesLoading || !!identityLoading;
 
   const isDesktop = hasLocalMachine === true;
   const qoder = qoderConnection ?? null;
@@ -311,9 +303,11 @@ export function RuntimesPage({
   const showThisComputerRow =
     !filtering && !isDesktop && machineList.length === 0;
   const showAddMachineRow = !filtering && machineList.length === 0;
+  // Machine rows can render immediately, but the footer belongs below
+  // the cloud rows even when their request settles last.
+  const rowsReady = !listLoading && !qoderLoading;
   const showIntro =
-    !listLoading &&
-    !qoderLoading &&
+    rowsReady &&
     !filtering &&
     !isDesktop &&
     machineList.length === 0 &&
@@ -459,7 +453,7 @@ export function RuntimesPage({
       agentCount: qoderAgentCount,
     });
   }
-  for (const service of visibleComingSoon) {
+  for (const service of qoderLoading ? [] : visibleComingSoon) {
     cloudRows.push({ kind: "coming-soon", id: `soon:${service.provider}`, ...service });
   }
   const groups: CollectionGroup<RuntimeRow>[] = nothingMatches
@@ -528,10 +522,11 @@ export function RuntimesPage({
           <CollectionList
             embedded
             pageShortcuts
+            collapsibleGroups
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}
-            loading={listLoading}
+            loading={listLoading || (machineList.length === 0 && qoderLoading)}
             getRowId={(row) => row.id}
             getRowHref={rowHref}
             rowMenu={(row) =>
@@ -556,7 +551,8 @@ export function RuntimesPage({
             }
           />
           <div className="flex flex-col gap-6 px-6 pt-6 pb-16 empty:hidden">
-            {!agentsLoading &&
+            {rowsReady &&
+              !agentsLoading &&
               !chatSessionsLoading &&
               memberNeedsMikaSetup(agents, chatSessions) &&
               runtimes.some((runtime) => runtime.provider !== "qoder_cloud") && (
@@ -569,7 +565,7 @@ export function RuntimesPage({
                   currentUserId={currentUserId ?? null}
                 />
               )}
-            {orphanProfileRuntimes.length > 0 && (
+            {rowsReady && orphanProfileRuntimes.length > 0 && (
               <OrphanRuntimeProfiles
                 runtimes={orphanProfileRuntimes}
                 now={now}
@@ -699,7 +695,7 @@ function AddMenuItem({
   trailing?: ReactNode;
 } & Omit<React.ComponentProps<typeof DropdownMenuItem>, "children" | "title">) {
   return (
-    <DropdownMenuItem className="gap-2.5 px-2 py-1.5" {...props}>
+    <DropdownMenuItem className="gap-2 px-2 py-1.5" {...props}>
       <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
         {icon}
       </span>
@@ -943,7 +939,7 @@ function RuntimeStatusCell({
     case "qoder": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="secondary" className="bg-warning/10 text-warning">
+          <Badge variant="secondary">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );

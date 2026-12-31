@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // WSLongConnConnector bootstraps and maintains the Lark WebSocket connection.
@@ -361,7 +363,7 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 
 		// Data frames: hand the (possibly reassembled) JSON payload to
 		// the decoder, emit if it resolved to a message, and ACK back.
-		msg, ok, derr := c.cfg.FrameDecoder.Decode(payload, inst)
+		msg, ok, derr := c.decode(payload, inst, log)
 		if derr != nil {
 			log.Warn("lark ws connector: frame decode failed",
 				"err", derr.Error(),
@@ -404,32 +406,11 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 		}
 
 		if !receiptRecorded && c.cfg.InboundVerifier != nil &&
-			frame.Method == FrameMethodData && frame.HeaderValue(FrameHeaderTypeKey) == FrameHeaderTypeEvent &&
-			validReceiptMessage(inst, msg) {
-			verifyCtx, cancelVerify := context.WithTimeout(ctx, 250*time.Millisecond)
-			verifyErr := c.cfg.InboundVerifier.RecordInboundReceipt(verifyCtx, inst, msg)
-			cancelVerify()
-			if verifyErr != nil {
-				log.Warn("lark ws connector: record inbound receipt failed", "err", verifyErr.Error())
-			} else {
-				receiptRecorded = true
-			}
+			frame.Method == FrameMethodData && frame.HeaderValue(FrameHeaderTypeKey) == FrameHeaderTypeEvent {
+			receiptRecorded = c.recordReceipt(ctx, inst, msg, log)
 		}
 
-		// Enrich the decoded body with explicitly-attached context
-		// (quoted reply / forwarded bundle) before emitting. This runs
-		// before the frame ACK, so it is bounded by EnrichTimeout and
-		// degrades to a placeholder on failure rather than blocking the
-		// pipeline. Most messages need no enrichment and return
-		// immediately without any network call.
-		if c.cfg.Enricher != nil {
-			enrichCtx, cancelEnrich := context.WithTimeout(ctx, c.cfg.EnrichTimeout)
-			msg = c.cfg.Enricher.Enrich(enrichCtx, msg, creds)
-			cancelEnrich()
-		}
-
-		_, emitErr := emit(ctx, msg)
-		if emitErr != nil {
+		if emitErr := c.enrichAndEmit(ctx, msg, creds, emit, log); emitErr != nil {
 			// Infra failure from Dispatcher (DB down, etc.). NACK so
 			// Lark retries this event on a healthy replica; then
 			// return so the Hub backs off and reconnects.
@@ -447,6 +428,51 @@ func (c *WSLongConnConnector) Run(ctx context.Context, inst Installation, emit E
 			return fmt.Errorf("write ack: %w", werr)
 		}
 	}
+}
+
+// decode turns one event payload into a message. A payload that panics the
+// decoder is reported like one it cannot parse.
+func (c *WSLongConnConnector) decode(payload []byte, inst Installation, log *slog.Logger) (msg InboundMessage, ok bool, err error) {
+	defer channel.RecoverPanic(log, "lark: decode frame")
+	err = errPanicked
+	msg, ok, err = c.cfg.FrameDecoder.Decode(payload, inst)
+	return msg, ok, err
+}
+
+// recordReceipt stores the evidence that this connection receives messages and
+// reports whether it did. A failure or a panic costs only the evidence: the
+// message is still handled, and the next one tries again.
+func (c *WSLongConnConnector) recordReceipt(ctx context.Context, inst Installation, msg InboundMessage, log *slog.Logger) bool {
+	defer channel.RecoverPanic(log, "lark: record inbound receipt", "message_id", msg.MessageID)
+	if !validReceiptMessage(inst, msg) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if err := c.cfg.InboundVerifier.RecordInboundReceipt(ctx, inst, msg); err != nil {
+		log.Warn("lark ws connector: record inbound receipt failed", "err", err.Error())
+		return false
+	}
+	return true
+}
+
+// enrichAndEmit adds the context the user explicitly attached (quoted reply /
+// forwarded bundle) to the message and hands it to the engine. Enrichment runs
+// before the frame ACK, so it is bounded by EnrichTimeout and degrades to a
+// placeholder on failure rather than blocking the pipeline. Most messages need
+// none and return immediately without any network call.
+//
+// A panic returns nil: the frame is ACKed, because Lark would answer a NACK
+// with the same message.
+func (c *WSLongConnConnector) enrichAndEmit(ctx context.Context, msg InboundMessage, creds InstallationCredentials, emit EventEmitter, log *slog.Logger) error {
+	defer channel.RecoverPanic(log, "lark: inbound message", "event_id", msg.EventID, "message_id", msg.MessageID)
+	if c.cfg.Enricher != nil {
+		enrichCtx, cancelEnrich := context.WithTimeout(ctx, c.cfg.EnrichTimeout)
+		defer cancelEnrich()
+		msg = c.cfg.Enricher.Enrich(enrichCtx, msg, creds)
+	}
+	_, err := emit(ctx, msg)
+	return err
 }
 
 // writeFrame serializes a Frame and writes it as a binary WebSocket

@@ -18,7 +18,10 @@ import (
 )
 
 const (
-	maxLocalSkillFileSize   int64 = 1 << 20
+	// Size caps mirror the server-side importer's maxImportSkillMdSize,
+	// maxImportFileSize, and maxImportTotalSize.
+	maxLocalSkillMdSize     int64 = 1 << 20
+	maxLocalSkillFileSize   int64 = 2 << 20
 	maxLocalSkillBundleSize int64 = 8 << 20
 	// Kept in lockstep with the server-side importer's maxImportFileCount so a
 	// skill that imports from a URL/archive also imports from a runtime-local
@@ -385,8 +388,8 @@ func readLocalSkillMainFile(skillDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.Size() > maxLocalSkillFileSize {
-		return "", fmt.Errorf("SKILL.md exceeds %d bytes", maxLocalSkillFileSize)
+	if info.Size() > maxLocalSkillMdSize {
+		return "", fmt.Errorf("SKILL.md exceeds %d bytes", maxLocalSkillMdSize)
 	}
 	content, err := os.ReadFile(mainPath)
 	if err != nil {

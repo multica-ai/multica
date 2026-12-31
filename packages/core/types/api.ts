@@ -25,6 +25,13 @@ export interface CreateIssueRequest {
   /** ID-keyed custom-property values validated and persisted atomically with
    * the issue. */
   properties?: IssuePropertyValues;
+  /** Create and assign the issue without starting an agent/squad run. */
+  suppress_run?: boolean;
+  /** Ask the server to derive a concise title from `description` when `title` is empty. */
+  auto_title?: boolean;
+  /** Create even when an active issue with the same title exists, instead of
+   *  getting 409 active_duplicate_issue. */
+  allow_duplicate?: boolean;
 }
 
 export interface CreateCommentSubIssueManualRequest {
@@ -64,6 +71,9 @@ export interface UpdateIssueRequest {
   /** Authoritative description the editor had adopted before producing this
    * update. The server uses it to merge channel media that landed meanwhile. */
   description_base?: string;
+  /** The `description_revision` the edit started from. The server merges the
+   * edit with later changes, or answers with a conflict when it cannot. */
+  description_base_revision?: number;
   status?: IssueStatus;
   priority?: IssuePriority;
   assignee_type?: IssueAssigneeType | null;
@@ -250,7 +260,6 @@ export interface ListIssuesParams {
    *  "true"/"false" for checkbox; a plain string is exact equality, an
    *  operator object narrows it). OR within a definition, AND across. */
   properties?: Record<string, PropertyFilterValue[]>;
-  open_only?: boolean;
   /**
    * Restrict the result to issues with at least one of `start_date` /
    * `due_date` set. Used by the Project Gantt view so it doesn't have to
@@ -582,6 +591,11 @@ export interface SearchIssueResult extends Issue {
 
 export interface SearchIssuesResponse {
   issues: SearchIssueResult[];
+  /**
+   * The comment search ran out of time, so these are title and description
+   * matches only. Sent only to a request that set `allow_partial`.
+   */
+  comments_incomplete?: boolean;
 }
 
 export interface SearchProjectResult extends Project {
@@ -774,6 +788,7 @@ export interface ListMcpCallLogsParams {
   client?: string;
   comment_id?: string;
   before?: string;
+  include_clients?: boolean;
   limit?: number;
 }
 

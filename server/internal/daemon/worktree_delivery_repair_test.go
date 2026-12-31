@@ -275,7 +275,14 @@ func TestRepairWorktreeDeliveryLetsTheAgentFixItsBranch(t *testing.T) {
 	env := &execenv.Environment{LocalWorktree: wt}
 
 	var liveUsage map[string]agent.TokenUsage
-	opts := agent.ExecOptions{Timeout: time.Hour, OnUsage: func(usage map[string]agent.TokenUsage) { liveUsage = usage }}
+	opts := agent.ExecOptions{
+		Timeout: time.Hour,
+		OnUsage: func(usage map[string]agent.TokenUsage) { liveUsage = usage },
+		SkillInvocation: &agent.SkillInvocation{
+			Prompt: "review the patch",
+			Skills: []agent.ExplicitSkill{{Name: "review"}},
+		},
+	}
 	got, _ := d.repairWorktreeDelivery(context.Background(), backend, opts, original, 1, problem, env, slog.Default(), "task-repair", new(atomic.Int32))
 	if liveUsage["m"].InputTokens != 107 || liveUsage["m"] != got.Usage["m"] {
 		t.Errorf("repair's live usage = %v, want terminal task total %v", liveUsage, got.Usage)
@@ -285,6 +292,9 @@ func TestRepairWorktreeDeliveryLetsTheAgentFixItsBranch(t *testing.T) {
 	}
 	if backend.gotOpts.ResumeSessionID != "sess-1" {
 		t.Errorf("repair turn resumed %q, want the turn's own session sess-1", backend.gotOpts.ResumeSessionID)
+	}
+	if backend.gotOpts.SkillInvocation != nil {
+		t.Error("repair inherited the original task's skill invocation")
 	}
 	if backend.gotOpts.Timeout != worktreeRepairTimeout {
 		t.Errorf("repair turn timeout = %s, want %s", backend.gotOpts.Timeout, worktreeRepairTimeout)
@@ -317,7 +327,14 @@ func TestRepairWorktreeDeliveryLeavesTheRefusalWhenTheAgentDoesNotFixIt(t *testi
 	d, _ := newPinRecorder(t)
 	backend := &repairingBackend{worktree: wt, problem: problem, comply: false}
 	env := &execenv.Environment{LocalWorktree: wt}
-	d.repairWorktreeDelivery(context.Background(), backend, agent.ExecOptions{}, agent.Result{Status: "completed"}, 0, problem, env, slog.Default(), "task-norepair", new(atomic.Int32))
+	opts := agent.ExecOptions{
+		ResumeExpected:      true,
+		FreshFallbackPrompt: func() (string, *agent.SkillInvocation) { return "original request", nil },
+	}
+	d.repairWorktreeDelivery(context.Background(), backend, opts, agent.Result{Status: "completed"}, 0, problem, env, slog.Default(), "task-norepair", new(atomic.Int32))
+	if backend.gotOpts.FreshFallbackPrompt != nil {
+		t.Error("repair inherited the original turn's resume fallback")
+	}
 
 	if _, err := wt.Finalize(slog.Default()); err == nil || !strings.Contains(err.Error(), "no longer contains") {
 		t.Fatalf("Finalize = %v, want the original refusal", err)

@@ -21,6 +21,10 @@ export function useRunTranscriptRealtime(issueId: string, taskId: string | undef
     };
 
     return [
+      // The server sends an issue run's frames only to subscribed clients.
+      // Each confirmed subscription refetches: frames written before it were
+      // not sent here.
+      ws.subscribeTask(taskId, () => void refreshTaskMessages(qc, taskId)),
       ws.on("task:message", (payload) => {
         if (isMine(payload)) appendTaskMessage(qc, payload);
       }),

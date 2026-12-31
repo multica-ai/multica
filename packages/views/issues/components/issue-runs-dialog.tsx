@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
-import { UI_EASE_OUT } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
@@ -141,10 +141,13 @@ function IssueRunsDialogContent({
   includeDescendants = false,
 }: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
   const { t } = useT("issues");
-  const [includeChildren, setIncludeChildren] = useState(includeDescendants);
+  // Follows the sidebar, whose scope can still settle while this is open, until
+  // the reader picks one here.
+  const [pickedScope, setPickedScope] = useState<boolean>();
+  const includeChildren = pickedScope ?? includeDescendants;
   const scopeLabelId = useId();
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
-    issueTasksOptions(issueId, includeChildren, "history"),
+    issueTasksOptions(issueId, includeChildren),
   );
   // `estimateCost` reads custom rates imperatively out of the Zustand store,
   // so nothing re-renders this dialog when the user saves a new rate. Subscribe
@@ -185,7 +188,7 @@ function IssueRunsDialogContent({
                 <Checkbox
                   className="size-3 [&_svg]:size-2.5"
                   checked={includeChildren}
-                  onCheckedChange={setIncludeChildren}
+                  onCheckedChange={setPickedScope}
                   aria-labelledby={scopeLabelId}
                 />
                 <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>
@@ -1012,7 +1015,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
                 aria-controls={detailsId}
                 aria-label={t(($) => $.runs_timeline.details_toggle)}
                 onClick={() => setExpanded((v) => !v)}
-                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>
@@ -1038,10 +1041,10 @@ function RunDetailsDisclosure({ open, children }: { open: boolean; children: Rea
           animate={{
             opacity: 1,
             height: "auto",
-            transitionEnd: { overflow: "visible" },
+            ...UI_CLIP_UNTIL_SETTLED,
           }}
           exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+          transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
         >
           {children}
         </motion.div>
@@ -1078,7 +1081,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">
             {t(($) => $.runs_timeline.detail_breakdown)}
           </div>
-          <div aria-hidden className="mb-2.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
             {COST_PARTS.map((part) =>
               breakdown[part.key] > 0 ? (
                 <span

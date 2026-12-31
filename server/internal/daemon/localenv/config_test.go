@@ -34,8 +34,8 @@ ttl = "2h"
 	if got := strings.Join(cfg.Names(), ","); got != "web,worker" {
 		t.Fatalf("Names = %s", got)
 	}
-	if got := expandPort(web.URL, 41000); got != "http://localhost:41000" {
-		t.Fatalf("expandPort = %s", got)
+	if got := expandVars(web.URL, 41000, DefaultHost); got != "http://localhost:41000" {
+		t.Fatalf("expandVars = %s", got)
 	}
 }
 

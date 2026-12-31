@@ -121,7 +121,7 @@ func TestTruncateCommentContent(t *testing.T) {
 
 func TestCheckDocContent(t *testing.T) {
 	max := DocContentMaxChars
-	if max != 65536 {
+	if max != 262144 {
 		t.Fatalf("DocContentMaxChars = %d", max)
 	}
 	if err := CheckDocContent(strings.Repeat("界", max), ""); err != nil {
@@ -139,8 +139,11 @@ func TestCheckDocContent(t *testing.T) {
 	}
 }
 
-func TestDocContentOverLimit(t *testing.T) {
-	max := DocContentMaxChars
+func TestDocOverLiveLimit(t *testing.T) {
+	max := DocLiveMaxChars
+	if max != 65536 {
+		t.Fatalf("DocLiveMaxChars = %d", max)
+	}
 	for _, tc := range []struct {
 		content string
 		want    bool
@@ -152,8 +155,8 @@ func TestDocContentOverLimit(t *testing.T) {
 		{strings.Repeat("界", max), false},
 		{strings.Repeat("🙂", max+1), true},
 	} {
-		if got := DocContentOverLimit(tc.content); got != tc.want {
-			t.Errorf("DocContentOverLimit(%d chars, %d bytes) = %v, want %v", utf8.RuneCountInString(tc.content), len(tc.content), got, tc.want)
+		if got := DocOverLiveLimit(tc.content); got != tc.want {
+			t.Errorf("DocOverLiveLimit(%d chars, %d bytes) = %v, want %v", utf8.RuneCountInString(tc.content), len(tc.content), got, tc.want)
 		}
 	}
 }
@@ -163,7 +166,7 @@ func TestDocEditMaxBytes(t *testing.T) {
 		t.Fatalf("under the limit: %d", got)
 	}
 	// A doc from before the limit may keep its length in four-byte characters.
-	if got := DocEditMaxBytes(strings.Repeat("a", 100_000)); got != 400_000 {
+	if got := DocEditMaxBytes(strings.Repeat("a", 300_000)); got != 1_200_000 {
 		t.Fatalf("over the limit: %d", got)
 	}
 }

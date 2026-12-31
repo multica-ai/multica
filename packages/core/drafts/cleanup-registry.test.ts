@@ -24,6 +24,16 @@ describe("draft cleanup registry", () => {
     expect(adapter.removeItem).toHaveBeenCalledTimes(2);
   });
 
+  it("clears a workspace's keys in a store that has one per item, and no other workspace's", () => {
+    const keys = () => ["scoped_a:acme:item-1", "scoped_a:acme:item-2", "scoped_a:acme-two:item-3", "scoped_ab:acme:item-4"];
+    const adapter = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn(), keys };
+    registerDraftCleanup({ storageKey: "scoped_a", workspaceScoped: true, resetInMemory: vi.fn() });
+
+    clearRegisteredWorkspaceDrafts(adapter, "acme");
+
+    expect(adapter.removeItem.mock.calls.flat()).toEqual(["scoped_a:acme", "scoped_a:acme:item-1", "scoped_a:acme:item-2"]);
+  });
+
   it("resets every registered store's in-memory state", () => {
     const resetA = vi.fn();
     const resetB = vi.fn();

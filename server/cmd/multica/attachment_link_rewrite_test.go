@@ -55,10 +55,10 @@ func TestRewriteAttachmentLinks(t *testing.T) {
 			want:  "![](" + rewriteURL + ")",
 		},
 		{
-			name:  "absolute path in the workdir",
-			paths: []string{"a.png"},
-			body:  "![](" + filepath.ToSlash(filepath.Join(workdir, "a.png")) + ")",
-			want:  "![](" + rewriteURL + ")",
+			name:  "absolute path with spaces in the workdir",
+			paths: []string{"my shot.png"},
+			body:  "![](<" + filepath.ToSlash(filepath.Join(workdir, "my shot.png")) + ">)",
+			want:  "![](<" + rewriteURL + ">)",
 		},
 		{
 			name:  "plain link, angle brackets and title",
@@ -237,13 +237,32 @@ func TestPreviewAttachmentLinksSatisfiesLocalPathLint(t *testing.T) {
 	if err := os.WriteFile(shot, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := "![shot](" + shot + ")"
+	body := "![shot](<" + shot + ">)"
 	if err := guardLocalPathLinks(previewAttachmentLinks(body, []string{"shot.png"}), "comment body", "hint"); err != nil {
 		t.Errorf("attached path should pass the lint, got: %v", err)
 	}
 	if err := guardLocalPathLinks(previewAttachmentLinks(body, nil), "comment body", "hint"); err == nil {
 		t.Error("unattached workdir path should still fail the lint")
 	}
+
+	// The form agents actually write (#5557): a bare absolute destination. It is
+	// only valid Markdown when the path has no spaces.
+	t.Run("bare absolute destination", func(t *testing.T) {
+		if strings.ContainsAny(shot, " \t") {
+			t.Skip("bare Markdown destinations cannot contain spaces; temp path is " + shot)
+		}
+		bare := "Screenshot: [点我](" + shot + ")"
+		if err := guardLocalPathLinks(previewAttachmentLinks(bare, nil), "comment body", "hint"); err == nil {
+			t.Error("unattached bare workdir path should fail the lint")
+		}
+		preview := previewAttachmentLinks(bare, []string{"shot.png"})
+		if want := "Screenshot: [点我](https://attachment.invalid/0)"; preview != want {
+			t.Errorf("preview =\n%q\nwant\n%q", preview, want)
+		}
+		if err := guardLocalPathLinks(preview, "comment body", "hint"); err != nil {
+			t.Errorf("attached bare path should pass the lint, got: %v", err)
+		}
+	})
 }
 
 func TestRunIssueCommentAddRewritesInlineAttachmentLinks(t *testing.T) {
@@ -369,11 +388,11 @@ func TestRewriteAttachmentLinksCaseInsensitiveOnWindows(t *testing.T) {
 	}
 	fileURL := "file:///" + strings.ToLower(filepath.ToSlash(filepath.Join(workdir, "shots", "shot.png")))
 	got, _ := rewriteAttachmentLinks(
-		"![bare](shot.png) and ![url]("+fileURL+")",
+		"![bare](shot.png) and ![url](<"+fileURL+">)",
 		[]string{filepath.Join("shots", "Shot.PNG")},
 		[]string{rewriteURL},
 	)
-	want := "![bare](" + rewriteURL + ") and ![url](" + rewriteURL + ")"
+	want := "![bare](" + rewriteURL + ") and ![url](<" + rewriteURL + ">)"
 	if got != want {
 		t.Fatalf("rewrite =\n%q\nwant\n%q", got, want)
 	}

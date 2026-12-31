@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -78,6 +80,9 @@ const (
 	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
 	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
 	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCGoCacheMaxBytes              int64 = 20 * 1024 * 1024 * 1024 // 20 GiB — size cap of the Go build cache tasks share (0 leaves tasks on the user's own GOCACHE)
+	DefaultGCDiskLowWatermark             int64 = 30 * 1024 * 1024 * 1024 // 30 GiB — free space below which a GC cycle runs at once instead of on the next tick (0 disables)
+	DefaultGCDiskCriticalWatermark        int64 = 5 * 1024 * 1024 * 1024  // 5 GiB — free space below which no new task is claimed (0 disables)
 	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
 	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
 	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
@@ -146,6 +151,7 @@ type Config struct {
 	CLIVersion                     string                // multica CLI version (e.g. "0.1.13")
 	CLICommit                      string                // full build revision embedded in the running CLI; empty/unknown if unavailable
 	LaunchedBy                     string                // "desktop" when spawned by the Electron app, empty for standalone
+	HandoffSuccessor               bool                  // started by a daemon that restarted itself; startup then waits out server outages instead of exiting
 	Profile                        string                // profile name (empty = default)
 	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
@@ -161,6 +167,10 @@ type Config struct {
 	GCArtifactTTL                  time.Duration         // once a task has been completed for at least this long, drop regenerable artifacts: pattern-matched build outputs when the parent record keeps the directory (an open issue), and the exact daemon-managed Codex cache for every task kind (default: 12h, set 0 to disable both)
 	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup
 	GCMaxBytes                     int64                 // soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (default: 50 GiB; 0 disables)
+	GCGoCacheMaxBytes              int64                 // size cap of the daemon-owned Go build cache that tasks get as GOCACHE; least recently used entries are evicted past it (default: 20 GiB; 0 leaves tasks on the user's own GOCACHE and the daemon touches no Go cache). A GOCACHE the user set, in the environment or with `go env -w`, is always left in charge
+	GCDiskLowWatermark             int64                 // free space on the volume holding WorkspacesRoot below which a GC cycle runs immediately, build cache first and then the workspace quota tightened by the shortfall (default: 30 GiB, capped at 15% of the volume but never below GCDiskCriticalWatermark; 0 disables)
+	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB, capped at 10% of the volume unless GCDiskCriticalWatermarkSet; 0 disables)
+	GCDiskCriticalWatermarkSet     bool                  // GCDiskCriticalWatermark was set by the user, so it applies as is whatever the volume's size
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
 	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
@@ -173,6 +183,7 @@ type Config struct {
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
+	EnvPublicHost                  string                // host in issue environment URLs, as localenv.ParsePublicHost returns it (default: localhost, which opens only on this machine)
 	PollInterval                   time.Duration
 	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
@@ -180,11 +191,13 @@ type Config struct {
 	CodexSemanticInactivityTimeout time.Duration
 	// CodexFirstTurnNoProgressTimeout is an explicit override for the Codex
 	// first-turn no-progress ceiling (MULTICA_CODEX_FIRST_TURN_TIMEOUT). 0 means
-	// unset: the backend keeps its default ceiling, which CodexSemanticInactivityTimeout
-	// can only shrink. A positive value raises (or lowers) that ceiling outright,
-	// for app-servers that are legitimately slow to their first event (GH #3262).
+	// unset: the backend checks a silent turn once per default window and keeps
+	// waiting for a few windows unless something points to a failure. A positive
+	// value is a fixed ceiling instead (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
 	CodexHandshakeTimeout           time.Duration
+	CodexInheritUserHooks           bool
+	CodexHooksEnvOverride           bool
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -226,6 +239,7 @@ type Overrides struct {
 	AgentToolWatchdog              *time.Duration
 	CodexSemanticInactivityTimeout time.Duration
 	CodexHandshakeTimeout          time.Duration
+	CodexInheritUserHooks          bool
 	MaxConcurrentTasks             int
 	DaemonID                       string
 	DeviceName                     string
@@ -245,6 +259,10 @@ type Overrides struct {
 	// env/default already resolves to enabled.
 	DisableAutoReload bool
 }
+
+// installAgentCLIHint tells the user what to do when this machine has no agent
+// to run.
+const installAgentCLIHint = "install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH"
 
 // LoadConfig builds the daemon configuration from environment variables
 // and optional CLI flag overrides.
@@ -311,7 +329,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
 	if len(agents) == 0 && !overrides.AllowNoAgents {
-		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
+		return Config{}, fmt.Errorf("no agent CLI found: %s", installAgentCLIHint)
 	}
 
 	claudeArgs, err := shellArgsFromEnv("MULTICA_CLAUDE_ARGS")
@@ -644,6 +662,18 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcGoCacheMaxBytes, err := bytesFromEnv("MULTICA_GC_GO_CACHE_MAX_BYTES", DefaultGCGoCacheMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskLowWatermark, err := bytesFromEnv("MULTICA_GC_DISK_LOW_WATERMARK", DefaultGCDiskLowWatermark)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskCriticalWatermark, err := bytesFromEnv("MULTICA_GC_DISK_CRITICAL_WATERMARK", DefaultGCDiskCriticalWatermark)
+	if err != nil {
+		return Config{}, err
+	}
 	gcCodexSessionTTL, err := durationFromEnv("MULTICA_GC_CODEX_SESSION_TTL", DefaultGCCodexSessionTTL)
 	if err != nil {
 		return Config{}, err
@@ -711,6 +741,15 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		autoReloadEnabled = false
 	}
 
+	envPublicHost, err := localenv.ParsePublicHost(os.Getenv("MULTICA_ENV_PUBLIC_HOST"))
+	if err != nil {
+		return Config{}, fmt.Errorf("MULTICA_ENV_PUBLIC_HOST: %w", err)
+	}
+
+	inheritHooks, hooksOverride := lookupBoolEnv("MULTICA_CODEX_INHERIT_USER_HOOKS")
+	if !hooksOverride {
+		inheritHooks = overrides.CodexInheritUserHooks
+	}
 	return Config{
 		ServerBaseURL:                   serverBaseURL,
 		DaemonID:                        daemonID,
@@ -730,6 +769,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCArtifactTTL:                   gcArtifactTTL,
 		GCArtifactPatterns:              gcArtifactPatterns,
 		GCMaxBytes:                      gcMaxBytes,
+		GCGoCacheMaxBytes:               gcGoCacheMaxBytes,
+		GCDiskLowWatermark:              gcDiskLowWatermark,
+		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
+		GCDiskCriticalWatermarkSet:      strings.TrimSpace(os.Getenv("MULTICA_GC_DISK_CRITICAL_WATERMARK")) != "",
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
@@ -742,8 +785,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		AutoReloadEnabled:               autoReloadEnabled,
+		EnvPublicHost:                   envPublicHost,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
+		CodexInheritUserHooks:           inheritHooks,
+		CodexHooksEnvOverride:           hooksOverride,
 		PollInterval:                    pollInterval,
 		WSClaimPollInterval:             wsClaimPollInterval,
 		HeartbeatInterval:               heartbeatInterval,
@@ -773,6 +819,23 @@ func LoadConfig(overrides Overrides) (Config, error) {
 // so they inherit the safer self-host default until explicitly opted in.
 const officialCloudHost = "api.multica.ai"
 
+// officialCloudWebURL is the hosted cloud's website. It is not an API origin:
+// it forwards API requests, but not WebSocket upgrades, so a daemon pointed at
+// it stays on HTTP polling. Some machines were set up with it as their server
+// URL; NormalizeServerBaseURL sends them to officialCloudHost instead.
+const officialCloudWebURL = "https://multica.ai"
+
+// isOfficialCloudWebHost reports whether host serves the hosted cloud's
+// website. The match is exact: staging, preview and self-hosted deployments
+// have their own API origins and must keep the URL they were given.
+func isOfficialCloudWebHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "multica.ai", "www.multica.ai", "app.multica.ai":
+		return true
+	}
+	return false
+}
+
 // isOfficialCloudServer reports whether the resolved server base URL points
 // at Multica's hosted cloud. Used to pick defaults that are safe on
 // infrastructure we operate but not on someone else's: auto-update (cloud
@@ -789,6 +852,7 @@ func isOfficialCloudServer(baseURL string) bool {
 }
 
 // NormalizeServerBaseURL converts a WebSocket or HTTP URL to a base HTTP URL.
+// The hosted cloud's website address becomes its API address.
 func NormalizeServerBaseURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -805,6 +869,9 @@ func NormalizeServerBaseURL(raw string) (string, error) {
 	}
 	if u.Path == "/ws" {
 		u.Path = ""
+	}
+	if isOfficialCloudWebHost(u.Hostname()) {
+		u.Scheme, u.Host, u.Path = "https", officialCloudHost, ""
 	}
 	u.RawPath = ""
 	u.RawQuery = ""
@@ -935,8 +1002,9 @@ func agentExecutablePresent(path string) bool {
 
 // reresolveAgentCommand re-runs the startup resolution for a single agent
 // command name, returning the freshly resolved absolute path. It mirrors the
-// probe() order in LoadConfig: exec.LookPath (with the ~/.multica/hooks
-// exclusion preserved via resolveAgentExecutablePath) first, then the login
+// probe() order in LoadConfig: directories newly added to the Windows PATH are
+// adopted, then exec.LookPath runs (with the ~/.multica/hooks
+// exclusion preserved via resolveAgentExecutablePath), then the login
 // shell fallback for a bare command name a GUI-launched daemon can't see on
 // its own PATH. It is only called on the miss path — when a previously pinned
 // path has disappeared — so the login-shell cost is paid rarely, never on a
@@ -945,6 +1013,7 @@ func reresolveAgentCommand(cmd string) (string, bool) {
 	if cmd == "" {
 		return "", false
 	}
+	adoptPersistedPath()
 	if path, err := resolveAgentExecutablePath(cmd); err == nil {
 		return path, true
 	}
@@ -1026,6 +1095,17 @@ func canonicalExecutablePath(path string) string {
 	return abs
 }
 
+func isNameDispatchingAgentShim(path string) bool {
+	if runtime.GOOS == "windows" {
+		// These managers use wrappers or trampolines on Windows.
+		return false
+	}
+	base := strings.ToLower(filepath.Base(path))
+	// Vite Plus's shared "vp" dispatcher also selects the package from argv[0].
+	// Keep these exact matches limited to confirmed name-dispatching symlinks.
+	return base == "volta-shim" || base == "vp" || base == "mise"
+}
+
 func isExecutableFile(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
@@ -1050,35 +1130,99 @@ var defaultAgentCommandNames = append([]string{
 
 // zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
 var zcodeDesktopAppBundlePaths = func() []string {
-	if runtime.GOOS == "linux" {
-		return []string{"/opt/ZCode/zcode"}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
 	}
-	if runtime.GOOS != "darwin" {
-		return nil
-	}
-	const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
-	paths := []string{filepath.Join("/Applications", bundle)}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, "Applications", bundle))
-	}
-	return paths
+	return zcodeDesktopBundlePathsFor(runtime.GOOS, os.Getenv, home)
 }
 
-// codexDesktopAppBundlePaths returns candidate macOS app-bundle locations for
-// the bundled Codex CLI. OpenAI relocated the Desktop app from Codex.app to
-// ChatGPT.app (#5205), then nested the CLI under Resources/codex-cli/bin
-// (#8941). Candidates are ordered by install location first (system
-// /Applications before user ~/Applications). Within each location the current
-// ChatGPT.app nested path is tried before the flat Resources/codex path, which
-// is tried before the legacy Codex.app path, so the newest install wins while
-// older installs still resolve.
+// zcodeDesktopBundlePathsFor builds the candidate list for one platform. Like
+// codexDesktopBundlePathsFor, it takes goos/env/home so every layout is testable
+// from any host. On Windows the candidate is the Electron executable, which the
+// agent package runs headlessly against its bundled CLI: the per-user install
+// first, then the all-users one.
+func zcodeDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
+	switch goos {
+	case "linux":
+		return []string{"/opt/ZCode/zcode"}
+	case "darwin":
+		const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
+		paths := []string{filepath.Join("/Applications", bundle)}
+		if home != "" {
+			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		}
+		return paths
+	case "windows":
+		var paths []string
+		localAppData := env("LOCALAPPDATA")
+		if localAppData == "" && home != "" {
+			localAppData = filepath.Join(home, "AppData", "Local")
+		}
+		if localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "Programs", "ZCode", "ZCode.exe"))
+		}
+		for _, programFiles := range windowsProgramFilesDirs(env) {
+			paths = append(paths, filepath.Join(programFiles, "ZCode", "ZCode.exe"))
+		}
+		return paths
+	default:
+		return nil
+	}
+}
+
+// codexDesktopAppBundlePaths returns candidate locations for the Codex CLI
+// that Codex Desktop (and, on macOS, ChatGPT Desktop) bundle instead of
+// installing `codex` onto PATH.
+//
+// macOS candidates are the historical app-bundle paths: OpenAI relocated the
+// Desktop app from Codex.app to ChatGPT.app (#5205), then nested the CLI under
+// Resources/codex-cli/bin (#8941). Candidates are ordered by install location
+// first (system /Applications before user ~/Applications). Within each
+// location the current ChatGPT.app nested path is tried before the flat
+// Resources/codex path, which is tried before the legacy Codex.app path, so
+// the newest install wins while older installs still resolve.
+//
+// Windows candidates come from the Codex Desktop MSIX layout (#11467): a
+// per-user copy under %LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe, and
+// the packaged executable under %ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe.
+// Upgrades can leave previous hash and package directories behind, so each
+// source is ordered — newest directory mtime for the per-user copy, highest
+// package version for the MSIX — rather than in whatever order the listing
+// returned. PATH and an explicit MULTICA_CODEX_PATH still win: this list is
+// only consulted for the default `codex` command after those miss.
 var codexDesktopAppBundlePaths = func() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return codexDesktopBundlePathsFor(runtime.GOOS, os.Getenv, home)
+}
+
+// codexDesktopBundlePathsFor builds the candidate list for one platform.
+//
+// Taking goos/env/home as arguments, rather than reading runtime.GOOS and
+// os.Getenv inline, is what makes the Windows layout assertable from any host.
+// The alternative leaves the Windows branch testable only on Windows, which in
+// this package has meant untested.
+func codexDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
+	switch goos {
+	case "darwin":
+		return macosCodexDesktopBundlePaths(home)
+	case "windows":
+		return windowsCodexDesktopBundlePaths(env, home)
+	default:
+		return nil
+	}
+}
+
+func macosCodexDesktopBundlePaths(home string) []string {
 	paths := []string{
 		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Applications/Codex.app/Contents/Resources/codex",
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home != "" {
 		paths = append(paths,
 			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
 			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
@@ -1088,10 +1232,180 @@ var codexDesktopAppBundlePaths = func() []string {
 	return paths
 }
 
-// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that
-// DeepSeek Harness Desktop manages. The app never installs `dsh` onto PATH, so
-// a GUI-launched daemon misses it on exec.LookPath and the login-shell fallback
-// cannot rescue it either — a user's rc files have no reason to know that path.
+func windowsCodexDesktopBundlePaths(env func(string) string, home string) []string {
+	localAppData := ""
+	if env != nil {
+		localAppData = env("LOCALAPPDATA")
+	}
+	if localAppData == "" && home != "" {
+		localAppData = filepath.Join(home, "AppData", "Local")
+	}
+
+	var paths []string
+	if localAppData != "" {
+		paths = append(paths, windowsCodexUserRuntimeExes(filepath.Join(localAppData, "OpenAI", "Codex", "bin"))...)
+	}
+	for _, programFiles := range windowsProgramFilesDirs(env) {
+		paths = append(paths, windowsCodexMsixExes(filepath.Join(programFiles, "WindowsApps"))...)
+	}
+	return paths
+}
+
+func windowsProgramFilesDirs(env func(string) string) []string {
+	if env == nil {
+		return nil
+	}
+	var dirs []string
+	seen := map[string]bool{}
+	for _, key := range []string{"ProgramFiles", "PROGRAMFILES", "ProgramW6432"} {
+		dir := env(key)
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+type codexExeCandidate struct {
+	path    string
+	modTime time.Time
+	version [4]int
+	name    string
+}
+
+// windowsCodexUserRuntimeExes lists %LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe
+// newest first. The directory mtime is what we sort on: Desktop writes a new
+// payload directory on upgrade and may copy the executable with a preserved
+// timestamp, so sorting the file itself would keep an abandoned hash first.
+func windowsCodexUserRuntimeExes(binRoot string) []string {
+	entries, err := os.ReadDir(binRoot)
+	if err != nil {
+		return nil
+	}
+	var found []codexExeCandidate
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		exe := filepath.Join(binRoot, entry.Name(), "codex.exe")
+		info, err := os.Stat(exe)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		modTime := info.ModTime()
+		if dirInfo, err := entry.Info(); err == nil {
+			modTime = dirInfo.ModTime()
+		}
+		found = append(found, codexExeCandidate{path: exe, modTime: modTime, name: entry.Name()})
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		if !found[i].modTime.Equal(found[j].modTime) {
+			return found[i].modTime.After(found[j].modTime)
+		}
+		return found[i].name > found[j].name
+	})
+	paths := make([]string, len(found))
+	for i, c := range found {
+		paths[i] = c.path
+	}
+	return paths
+}
+
+// windowsCodexMsixExes lists packaged Codex Desktop executables under
+// WindowsApps, highest package version first. Listing that directory often
+// fails for a non-admin user; a permission error is a miss, not a crash,
+// because the per-user copy above is the path that actually works in the
+// reported install. Other publishers' packages are ignored.
+func windowsCodexMsixExes(windowsApps string) []string {
+	entries, err := os.ReadDir(windowsApps)
+	if err != nil {
+		return nil
+	}
+	var found []codexExeCandidate
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		version, ok := msixCodexPackageVersion(entry.Name())
+		if !ok {
+			continue
+		}
+		exe := filepath.Join(windowsApps, entry.Name(), "app", "resources", "codex.exe")
+		info, err := os.Stat(exe)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		found = append(found, codexExeCandidate{path: exe, version: version, name: entry.Name()})
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		if c := compareVersion4(found[i].version, found[j].version); c != 0 {
+			return c > 0
+		}
+		return found[i].name > found[j].name
+	})
+	paths := make([]string, len(found))
+	for i, c := range found {
+		paths[i] = c.path
+	}
+	return paths
+}
+
+// msixCodexPackageVersion parses the version from an MSIX folder name such as
+// OpenAI.Codex_26.1120.5083.0_x64__2p2nqsd0c76g0. The resource id may be
+// empty, which shows up as a double underscore; only the version field is
+// used for ordering.
+func msixCodexPackageVersion(dirName string) ([4]int, bool) {
+	const prefix = "OpenAI.Codex_"
+	if !strings.HasPrefix(dirName, prefix) {
+		return [4]int{}, false
+	}
+	rest := dirName[len(prefix):]
+	version := rest
+	if i := strings.Index(rest, "_"); i >= 0 {
+		version = rest[:i]
+	}
+	return parseDottedVersion4(version)
+}
+
+func parseDottedVersion4(s string) ([4]int, bool) {
+	parts := strings.Split(s, ".")
+	if len(parts) == 0 || len(parts) > 4 {
+		return [4]int{}, false
+	}
+	var out [4]int
+	for i, p := range parts {
+		if p == "" {
+			return [4]int{}, false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return [4]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func compareVersion4(a, b [4]int) int {
+	for i := 0; i < 4; i++ {
+		if a[i] != b[i] {
+			if a[i] > b[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that a
+// desktop app manages: the community DSH Desktop, or the official DeepSeek
+// Harness. The community app never installs `dsh` onto PATH and the official one
+// only does when the user opts in, so a GUI-launched daemon misses it on
+// exec.LookPath and the login-shell fallback cannot rescue it either — a user's
+// rc files have no reason to know that path.
 //
 // Only DEFAULT locations are covered, and nothing here reads an install receipt
 // or the registry, so an install put somewhere else still needs
@@ -1116,17 +1430,26 @@ var dshDesktopAppBundlePaths = func() []string {
 // shim runs the Desktop app's own Electron binary as node, by absolute path, so
 // it needs nothing on PATH. The macOS app-bundle script below is the same CLI
 // entered through `#!/usr/bin/env node`, so it only works on a machine that
-// happens to have node installed — a last resort, not a first choice.
+// happens to have node installed.
+//
+// The official app's launcher comes after every community candidate, so
+// installing it next to a working community app does not switch the CLI under an
+// existing `multica` profile whose bridge may not support the other DSH version.
+// MULTICA_DSH_PATH selects the official launcher explicitly.
 func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
 	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
 	if goos == "darwin" {
-		// The CLI entry point inside the app bundle, tried last. System-wide
+		// The CLI entry points inside the app bundles. System-wide
 		// /Applications before the per-user ~/Applications, matching
 		// codexDesktopAppBundlePaths.
-		const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-		paths = append(paths, filepath.Join("/Applications", bundle))
-		if home != "" {
-			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		for _, bundle := range []string{
+			"DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js",
+			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+		} {
+			paths = append(paths, filepath.Join("/Applications", bundle))
+			if home != "" {
+				paths = append(paths, filepath.Join(home, "Applications", bundle))
+			}
 		}
 	}
 	return paths

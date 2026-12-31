@@ -85,7 +85,7 @@ func (f triageRunFixture) issueFor(t *testing.T, triageState, title string) stri
 	}
 	issueID := dbfx.Issue(t, title, cols)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	return issueID
 }
 
@@ -328,8 +328,16 @@ func TestEnqueueRefusesADerivedRunInTriage(t *testing.T) {
 			_, err := testHandler.TaskService.EnqueueTaskForMention(ctx, issue, agent, pgtype.UUID{}, service.OriginDerived)
 			return err
 		},
+		"mention funnel, comment assignee": func() error {
+			_, err := testHandler.TaskService.EnqueueTaskForMention(ctx, issue, agent, pgtype.UUID{}, service.OriginCommentAssignee)
+			return err
+		},
 		"squad leader, derived": func() error {
 			_, err := testHandler.TaskService.EnqueueTaskForSquadLeader(ctx, issue, leader, squad, pgtype.UUID{}, service.OriginDerived)
+			return err
+		},
+		"squad leader, comment assignee": func() error {
+			_, err := testHandler.TaskService.EnqueueTaskForSquadLeader(ctx, issue, leader, squad, pgtype.UUID{}, service.OriginCommentAssignee)
 			return err
 		},
 		"squad leader on assign": func() error {

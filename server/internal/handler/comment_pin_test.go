@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -80,6 +81,43 @@ func TestPinComment_PinsListsAndUnpins(t *testing.T) {
 	}
 	if got := pinnedIDs(listPinnedComments(t, fx.IssueID)); len(got) != 1 || got[0] != fx.Root1 {
 		t.Fatalf("pinned list after unpin = %v, want [root1]", got)
+	}
+}
+
+// TestGetIssue_IncludePinnedComments pins MUL-11318: GetIssue returns the
+// pinned comments only when asked, so `multica issue get` needs no second
+// request, and the list matches the pinned-comments endpoint.
+func TestGetIssue_IncludePinnedComments(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newResolveTestFixture(t)
+
+	getIssue := func(query string) map[string]json.RawMessage {
+		t.Helper()
+		var resp map[string]json.RawMessage
+		testutil.Call(t, testHandler.GetIssue,
+			withURLParam(newRequest(http.MethodGet, "/api/issues/"+fx.IssueID+query, nil), "id", fx.IssueID)).
+			Want(http.StatusOK).JSON(&resp)
+		return resp
+	}
+
+	if raw, present := getIssue("")["pinned_comments"]; present {
+		t.Fatalf("pinned_comments without include = %s, want the field absent", raw)
+	}
+	if raw := getIssue("?include=pinned_comments")["pinned_comments"]; string(raw) != "[]" {
+		t.Fatalf("pinned_comments with no pins = %s, want []", raw)
+	}
+
+	pinCommentCall(t, testHandler, http.MethodPost, fx.A1).Want(http.StatusOK)
+	pinCommentCall(t, testHandler, http.MethodPost, fx.Root1).Want(http.StatusOK)
+	var pinned []CommentResponse
+	if err := json.Unmarshal(getIssue("?include=pinned_comments")["pinned_comments"], &pinned); err != nil {
+		t.Fatalf("decode pinned_comments: %v", err)
+	}
+	got, want := pinnedIDs(pinned), pinnedIDs(listPinnedComments(t, fx.IssueID))
+	if len(got) != 2 || got[0] != fx.Root1 || got[1] != fx.A1 || len(want) != 2 || want[0] != got[0] || want[1] != got[1] {
+		t.Fatalf("include pinned = %v, endpoint = %v, want both [root1 a1]", got, want)
 	}
 }
 

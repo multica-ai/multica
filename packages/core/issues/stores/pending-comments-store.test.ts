@@ -2,8 +2,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { TimelineEntry } from "../../types";
 import {
+  isLocallyCommittedComment,
   mergeTimelineWithPendingComments,
+  recordCommittedCommentId,
+  resolvedServerCommentId,
   selectPendingComments,
+  stableCommentKey,
   usePendingCommentsStore,
 } from "./pending-comments-store";
 
@@ -21,6 +25,15 @@ describe("pending-comments-store", () => {
       createdAt: "2026-06-01T10:00:00Z",
     });
 
+    expect(pending.idempotencyKey).toEqual(expect.any(String));
+    expect(pending.idempotencyKey.length).toBeGreaterThan(0);
+    const withKey = store.enqueue({
+      issueId: "issue-2",
+      authorId: "user-1",
+      content: "Pinned key",
+      idempotencyKey: "fixed-idem-key",
+    });
+    expect(withKey.idempotencyKey).toBe("fixed-idem-key");
     expect(selectPendingComments("issue-1")(usePendingCommentsStore.getState())).toHaveLength(1);
     expect(store.getById("issue-1", pending.clientId)?.status).toBe("pending");
 
@@ -132,5 +145,38 @@ describe("pending-comments-store", () => {
         content: "ping",
       }),
     ).toBeNull();
+  });
+
+  it("preserves a stable key across pending -> committed reconciliation on WS and HTTP paths", () => {
+    const store = usePendingCommentsStore.getState();
+    const pendingWs = store.enqueue({
+      issueId: "issue-1",
+      authorId: "user-1",
+      content: "ws-first",
+      createdAt: "2026-06-01T10:00:00Z",
+    });
+    expect(stableCommentKey(pendingWs.clientId)).toBe(pendingWs.clientId);
+    expect(isLocallyCommittedComment("server-ws-1")).toBe(false);
+
+    store.matchIncomingComment("issue-1", {
+      id: "server-ws-1",
+      author_type: "member",
+      author_id: "user-1",
+      parent_id: null,
+      content: "ws-first",
+    });
+    expect(stableCommentKey("server-ws-1")).toBe(pendingWs.clientId);
+    expect(resolvedServerCommentId(pendingWs.clientId)).toBe("server-ws-1");
+    expect(isLocallyCommittedComment("server-ws-1")).toBe(true);
+
+    // Direct HTTP-first commit registration also keeps the key stable.
+    recordCommittedCommentId("pending-comment-http", "server-http-1");
+    expect(stableCommentKey("server-http-1")).toBe("pending-comment-http");
+    expect(resolvedServerCommentId("pending-comment-http")).toBe("server-http-1");
+
+    store.reset();
+    expect(stableCommentKey("server-ws-1")).toBe("server-ws-1");
+    expect(resolvedServerCommentId(pendingWs.clientId)).toBeUndefined();
+    expect(isLocallyCommittedComment("server-ws-1")).toBe(false);
   });
 });
