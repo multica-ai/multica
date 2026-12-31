@@ -670,15 +670,44 @@ func TestArchiveProjectWaitsForMemberChatDeletion(t *testing.T) {
 	}
 }
 
-func TestRestoreProjectDisablesLegacyMemberCheckin(t *testing.T) {
+func legacyMemberCheckin(t *testing.T) (projectPair, string) {
+	t.Helper()
 	p := newProjectPair(t)
 	sessionID := *p.join(t).ChatSessionID
-	// Older versions archived only the project row. A check-in last written
-	// at the archive boundary is part of that old schedule.
+	// Older versions archived only the project row. Activity at the
+	// archive boundary still belongs to the old schedule.
 	dbfx.Exec(t, "UPDATE project SET archived_at=now() - interval '1 hour' WHERE id=$1", p.project.ID)
 	dbfx.Exec(t, `UPDATE project_member_chat mc
-		SET checkin_enabled=true, checkin_next_at=now() - interval '1 minute', updated_at=p.archived_at
+		SET checkin_enabled=true, checkin_next_at=now() - interval '1 minute',
+		    checkin_last_activity_at=p.archived_at, updated_at=p.archived_at
 		FROM project p WHERE mc.project_id=p.id AND p.id=$1 AND mc.user_id=$2`, p.project.ID, p.other)
+	return p, sessionID
+}
+
+func TestRestoreProjectDisablesLegacyMemberCheckin(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+}
+
+func TestRestoreProjectKeepsEditedInstructionsWithoutRestartingCheckin(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	const instructions = "Review blocked issues"
+	p.put(t, p.other, map[string]any{"checkin_instructions": instructions}, http.StatusOK)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE chat_session_id=$1 AND checkin_instructions=$2", sessionID, instructions); n != 1 {
+		t.Error("restore lost the instructions saved while archived")
+	}
+}
+
+func TestRestoreProjectDisablesLegacyCheckinWithoutActivity(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	dbfx.Exec(t, "UPDATE project_member_chat SET checkin_last_activity_at=NULL WHERE chat_session_id=$1", sessionID)
+	p.put(t, p.other, map[string]any{"lead_agent_id": p.leadTwo}, http.StatusOK)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+}
+
+func (p projectPair) restoreWithoutMemberCheckin(t *testing.T, sessionID string) {
+	t.Helper()
 	if w := restoreProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
 		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
 	}

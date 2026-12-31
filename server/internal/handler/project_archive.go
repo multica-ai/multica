@@ -232,7 +232,7 @@ func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
 		ArchivedAt:  project.ArchivedAt,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusConflict, "project is not archived")
+		writeError(w, http.StatusConflict, "project archive state changed, please retry")
 		return
 	}
 	if err != nil {
@@ -240,7 +240,9 @@ func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := qtx.DisableArchivedProjectMemberCheckins(r.Context(), db.DisableArchivedProjectMemberCheckinsParams{
-		ProjectID: project.ID, WorkspaceID: project.WorkspaceID, UpdatedThrough: project.ArchivedAt,
+		ProjectID:       project.ID,
+		WorkspaceID:     project.WorkspaceID,
+		ActivityThrough: project.ArchivedAt,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to disable project member check-ins")
 		return

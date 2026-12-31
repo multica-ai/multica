@@ -39,8 +39,9 @@ WHERE project_id = $1 AND user_id = $2
 RETURNING *;
 
 -- name: DisableArchivedProjectMemberCheckins :exec
--- Archive disables every member schedule. Restore only retires schedules
--- left by older versions, preserving changes made while archived.
+-- Archive disables all schedules. Restore keeps schedules configured while
+-- archived. Saving instructions or a lead also changes updated_at, but does
+-- not refresh checkin_last_activity_at.
 UPDATE project_member_chat SET
     checkin_enabled = FALSE,
     checkin_next_at = NULL,
@@ -51,7 +52,9 @@ UPDATE project_member_chat SET
     updated_at = now()
 WHERE project_id = $1 AND workspace_id = $2
   AND (checkin_enabled OR checkin_next_at IS NOT NULL)
-  AND (sqlc.narg('updated_through')::timestamptz IS NULL OR updated_at <= sqlc.narg('updated_through')::timestamptz);
+  AND (sqlc.narg('activity_through')::timestamptz IS NULL
+       OR checkin_last_activity_at IS NULL
+       OR checkin_last_activity_at <= sqlc.narg('activity_through')::timestamptz);
 
 -- name: UpdateProjectMemberChatCheckinConfig :one
 UPDATE project_member_chat SET
