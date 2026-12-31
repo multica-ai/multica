@@ -31,6 +31,16 @@ type MentionOccurrence struct {
 	Raw   string
 }
 
+// Label returns the source label without the optional leading @. Use the
+// last delimiter so brackets inside the label stay intact.
+func (m MentionOccurrence) Label() string {
+	end := strings.LastIndex(m.Raw, "](mention://")
+	if end < 1 {
+		return ""
+	}
+	return strings.TrimPrefix(m.Raw[1:end], "@")
+}
+
 // MentionRe matches [@Label](mention://type/id) or [Label](mention://issue/id) in markdown.
 // The @ prefix is optional to support issue mentions which use [MUL-123](mention://issue/...).
 // Uses .+? (non-greedy) instead of [^\]]* so labels containing square brackets
@@ -134,10 +144,8 @@ func PlainMentions(content string) string {
 		if occ.Type == "issue" || occ.Start < last {
 			continue
 		}
-		label := strings.TrimPrefix(occ.Raw, "[")
-		label = label[:strings.LastIndex(label, "](mention://")]
 		b.WriteString(content[last:occ.Start])
-		b.WriteString("@" + strings.TrimPrefix(label, "@"))
+		b.WriteString("@" + occ.Label())
 		last = occ.End
 	}
 	b.WriteString(content[last:])

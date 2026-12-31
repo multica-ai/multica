@@ -137,8 +137,8 @@ func (b *Bridge) deliverLeader(ctx context.Context, r *run) error {
 			// Use labels already visible in the delegation, without looking up
 			// names the task may not have permission to read.
 			labels := make(map[string]string)
-			for _, mention := range util.MentionRe.FindAllStringSubmatch(comment, -1) {
-				labels[mention[2]+":"+strings.ToLower(mention[3])] = strings.TrimSpace(mention[1])
+			for _, mention := range util.ParseMentionOccurrences(comment) {
+				labels[mention.Type+":"+strings.ToLower(mention.ID)] = strings.TrimSpace(mention.Label())
 			}
 			var blocked []string
 			for _, target := range posted.TriggerOutcomes {

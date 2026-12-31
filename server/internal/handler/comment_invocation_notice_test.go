@@ -28,7 +28,12 @@ func TestCommentInvocationDeniedNoticePersistsWithoutDisclosure(t *testing.T) {
 	issueID := dbfx.Issue(t, "Persist denied mentions")
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
-	content := fmt.Sprintf("[@Private alias](mention://agent/%s) [@Missing alias](mention://agent/%s) [@Foreign alias](mention://agent/%s) [@Team alias](mention://squad/%s) [@Allowed alias](mention://agent/%s)", privateID, missingID, foreignID, squadID, allowedID)
+	// The preceding link and an inline code example are not part of the
+	// submitted labels. Trigger outcomes use canonical UUIDs.
+	content := fmt.Sprintf("[PR details](https://example.test/pull/1) [@Private alias](mention://agent/%s) "+
+		"`[@Example](mention://agent/%s)` [@Missing alias](mention://agent/%s) "+
+		"[@Foreign alias](mention://agent/%s) [@Team alias](mention://squad/%s) [@Allowed alias](mention://agent/%s)",
+		privateID, missingID, strings.ToUpper(missingID), foreignID, squadID, allowedID)
 	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
 	if len(preview.Blocked) != 4 {
 		t.Fatalf("blocked preview = %+v, want four targets", preview.Blocked)
@@ -68,7 +73,7 @@ func TestCommentInvocationDeniedNoticePersistsWithoutDisclosure(t *testing.T) {
 	if strings.Count(notice.Content, "Target not found or permission not granted") != 4 {
 		t.Errorf("denied targets do not share the generic reason: %s", notice.Content)
 	}
-	for _, secret := range []string{"private-access-test-agent", "Other workspace secret", "private-agent-owner@multica.test", "Allowed alias"} {
+	for _, secret := range []string{"private-access-test-agent", "Other workspace secret", "private-agent-owner@multica.test", "Allowed alias", "PR details", "Example", "example.test/pull"} {
 		if strings.Contains(notice.Content, secret) {
 			t.Errorf("notice exposed an unrelated or private value %q", secret)
 		}

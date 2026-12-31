@@ -38,10 +38,10 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 	// Labels come only from the submitted text. Resolving a denied target's
 	// name or runtime here would reveal information the caller cannot access.
 	labels := make(map[string]string)
-	for _, match := range util.MentionRe.FindAllStringSubmatch(comment.Content, -1) {
-		key := match[2] + ":" + match[3]
+	for _, mention := range util.ParseMentionOccurrences(comment.Content) {
+		key := mention.Type + ":" + mention.ID
 		if _, exists := labels[key]; !exists {
-			labels[key] = match[1]
+			labels[key] = mention.Label()
 		}
 	}
 	var content strings.Builder
