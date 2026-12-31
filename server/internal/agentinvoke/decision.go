@@ -3,6 +3,7 @@ package agentinvoke
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -12,7 +13,15 @@ import (
 )
 
 // Allowed is the shared invocation decision for request and queue-write gates.
+// It fails closed: a check that could not be completed is a refusal.
 func Allowed(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
+	allowed, err := Check(ctx, q, agent, actorType, actorID, originatorUserID, workspaceID)
+	return err == nil && allowed
+}
+
+// Check is Allowed for callers that act on a refusal for good, and so must not
+// take a failed lookup for one.
+func Check(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) (bool, error) {
 	effectiveUser := actorID
 	if actorType != "member" {
 		// agent / system: never trust the immediate principal, only the
@@ -29,33 +38,33 @@ func Allowed(ctx context.Context, q *db.Queries, agent db.Agent, actorType, acto
 			// replay of comments their agent posted while they were a
 			// member, so the workspace-internal exception below must not
 			// stand in for them.
-			return false
+			return false, nil
 		}
 		if err != nil {
-			return false
+			return false, fmt.Errorf("load member: %w", err)
 		}
 		// Guests never run agents (MUL-9420), not even one they owned
 		// before becoming a guest.
 		if projectaccess.IsGuestRole(m.Role) {
-			return false
+			return false, nil
 		}
 		isWorkspaceMember = true
 	}
 
 	// The agent owner may always invoke their own agent.
 	if effectiveUser != "" && util.UUIDToString(agent.OwnerID) == effectiveUser {
-		return true
+		return true, nil
 	}
 
 	if agent.PermissionMode != "public_to" {
 		// private (or any unknown mode) is deny-by-default: no admin bypass,
 		// no A2A bypass. Only the owner branch above passes.
-		return false
+		return false, nil
 	}
 
 	targets, err := q.ListAgentInvocationTargets(ctx, agent.ID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("list invocation targets: %w", err)
 	}
 
 	// Agents and system triggers are workspace-internal principals: a
@@ -74,20 +83,20 @@ func Allowed(ctx context.Context, q *db.Queries, agent db.Agent, actorType, acto
 		switch t.TargetType {
 		case "workspace":
 			if isWorkspaceMember || workspaceBroad {
-				return true
+				return true, nil
 			}
 		case "member":
 			// Requires a resolved human. agent/system triggers with no
 			// originator (effectiveUser == "") never match here — fail closed.
 			if effectiveUser != "" && util.UUIDToString(t.TargetID) == effectiveUser {
-				return true
+				return true, nil
 			}
 		case "team":
 			// Reserved: team membership does not exist yet in V1, so team
 			// targets never admit anyone (also fail-closed for system/agent).
 		}
 	}
-	return false
+	return false, nil
 }
 
 func member(ctx context.Context, q *db.Queries, userID, workspaceID string) (db.Member, error) {

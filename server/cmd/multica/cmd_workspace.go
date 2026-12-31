@@ -77,6 +77,17 @@ var workspaceMemberInviteCmd = &cobra.Command{
 	RunE: runWorkspaceMemberInvite,
 }
 
+var workspaceMemberInvitationsCmd = &cobra.Command{
+	Use:   "invitations [workspace-id|slug|prefix]",
+	Short: "List pending workspace invitations",
+	Long: "Lists pending invitations for a workspace that have not yet been accepted. " +
+		"The optional workspace argument accepts a full UUID, a slug, or a short UUID " +
+		"prefix (≥4 hex chars) as shown in 'workspace list'; if omitted the current " +
+		"default workspace is used (--workspace-id / MULTICA_WORKSPACE_ID / profile default).",
+	Args: cobra.MaximumNArgs(1),
+	RunE: runWorkspaceMemberInvitations,
+}
+
 var workspaceUpdateCmd = &cobra.Command{
 	Use:   "update [workspace-id|slug|prefix]",
 	Short: "Update workspace metadata (admin/owner only)",
@@ -133,7 +144,7 @@ var workspaceMcpAddCmd = &cobra.Command{
 		"--server-config-stdin: MCP entries routinely carry API tokens, and an " +
 		"inline value ends up in shell history and 'ps'.",
 	Example: "  multica workspace mcp add linear --server-config-file ./linear.json\n" +
-		"  echo '{\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
+		"  echo '{\"type\":\"http\",\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
 	Args: cobra.RangeArgs(1, 2),
 	RunE: runWorkspaceMcpAdd,
 }
@@ -164,6 +175,7 @@ func init() {
 	workspaceCmd.AddCommand(workspaceMemberCmd)
 	workspaceMemberCmd.AddCommand(workspaceMemberListCmd)
 	workspaceMemberCmd.AddCommand(workspaceMemberInviteCmd)
+	workspaceMemberCmd.AddCommand(workspaceMemberInvitationsCmd)
 	workspaceCmd.AddCommand(workspaceUpdateCmd)
 	workspaceCmd.AddCommand(workspaceSwitchCmd)
 	workspaceCmd.AddCommand(workspaceMcpCmd)
@@ -186,6 +198,7 @@ func init() {
 	workspaceMemberListCmd.Flags().String("output", "table", "Output format: table or json")
 	workspaceMemberInviteCmd.Flags().String("role", "member", "Member role to grant: member or admin (owner is not allowed)")
 	workspaceMemberInviteCmd.Flags().String("output", "table", "Output format: table or json")
+	workspaceMemberInvitationsCmd.Flags().String("output", "table", "Output format: table or json")
 
 	workspaceUpdateCmd.Flags().String("name", "", "New workspace name")
 	workspaceUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin for multi-line input)")
@@ -876,5 +889,72 @@ func runWorkspaceMemberInvite(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintf(os.Stdout, "Invitation sent to %s (role: %s, status: %s)\n",
 		strVal(inv, "invitee_email"), strVal(inv, "role"), strVal(inv, "status"))
+	return nil
+}
+
+func runWorkspaceMemberInvitations(cmd *cobra.Command, args []string) error {
+	output, _ := cmd.Flags().GetString("output")
+	output = strings.ToLower(strings.TrimSpace(output))
+	if output == "" {
+		output = "table"
+	}
+	if output != "table" && output != "json" {
+		return fmt.Errorf("invalid --output %q; expected table or json", output)
+	}
+
+	wsID, err := resolveWorkspaceArg(cmd, args)
+	if err != nil {
+		return err
+	}
+	if wsID == "" {
+		return fmt.Errorf("workspace ID is required: pass an id/slug/prefix as argument or set MULTICA_WORKSPACE_ID")
+	}
+
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	client.WorkspaceID = wsID
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var invitations []map[string]any
+	if err := client.GetJSON(ctx, "/api/workspaces/"+url.PathEscape(wsID)+"/invitations", &invitations); err != nil {
+		return fmt.Errorf("list invitations: %w", err)
+	}
+	if invitations == nil {
+		invitations = []map[string]any{}
+	}
+
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, invitations)
+	}
+
+	if len(invitations) == 0 {
+		fmt.Fprintln(os.Stdout, "no pending invitations")
+		return nil
+	}
+
+	headers := []string{"ID", "EMAIL", "ROLE", "STATUS", "INVITED BY", "EXPIRES AT"}
+	rows := make([][]string, 0, len(invitations))
+	for _, inv := range invitations {
+		invitedBy := strVal(inv, "inviter_name")
+		if invitedBy == "" {
+			invitedBy = strVal(inv, "inviter_email")
+		}
+		if invitedBy == "" {
+			invitedBy = strVal(inv, "inviter_id")
+		}
+		rows = append(rows, []string{
+			strVal(inv, "id"),
+			strVal(inv, "invitee_email"),
+			strVal(inv, "role"),
+			strVal(inv, "status"),
+			invitedBy,
+			strVal(inv, "expires_at"),
+		})
+	}
+	cli.PrintTable(os.Stdout, headers, rows)
 	return nil
 }

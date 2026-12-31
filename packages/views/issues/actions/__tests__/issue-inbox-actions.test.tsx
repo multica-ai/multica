@@ -273,25 +273,27 @@ describe("IssueInboxBar", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
-  it("renders open triage actions as monochrome icon-only ghost buttons and keeps names and shortcuts in tooltips", async () => {
+  it("renders open triage actions with distinct hierarchy (icon-only ghost Snooze, labeled secondary Archive) and keeps Mark as done out of the bar", async () => {
     setup();
     const bar = document.querySelector<HTMLElement>("[data-inbox-bar]")!;
     expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(0);
     expect(bar.querySelectorAll('[data-slot="button"][data-variant="outline"]')).toHaveLength(0);
     const archive = screen.getByRole("button", { name: "Archive" });
-    const markDone = screen.getByRole("button", { name: "Mark as done & archive" });
     const snooze = screen.getByRole("button", { name: "Snooze" });
-    for (const button of [snooze, markDone, archive]) {
-      expect(button).toHaveAttribute("data-variant", "ghost");
-      expect(button).toHaveAttribute("data-size", "icon-sm");
-      expect(button.textContent).toBe("");
-    }
-    expect(markDone.querySelector("svg")).not.toHaveClass("text-success");
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+
+    expect(snooze).toHaveAttribute("data-variant", "ghost");
+    expect(snooze).toHaveAttribute("data-size", "icon-sm");
+    expect(snooze.textContent).toBe("");
+
+    expect(archive).toHaveAttribute("data-variant", "secondary");
+    expect(archive).toHaveAttribute("data-size", "sm");
+    expect(archive).toHaveTextContent("Archive");
+
     expect(within(archive).queryByText("E")).toBeNull();
-    expect(within(markDone).queryByText("D")).toBeNull();
     expect(within(snooze).queryByText("H")).toBeNull();
-    // No separate More button inside the bar: notification items live in the unified header ⋯ menu.
-    expect(within(bar).getAllByRole("button")).toEqual([snooze, markDone, archive]);
+    // No separate More or Mark as done button inside the bar: those live in the unified header ⋯ menu.
+    expect(within(bar).getAllByRole("button")).toEqual([snooze, archive]);
 
     await act(async () => {
       fireEvent.pointerEnter(archive, { pointerType: "mouse" });
@@ -877,9 +879,11 @@ describe("IssueInboxBar once an action is undone", () => {
     state.isGuest = false;
   });
 
-  it("marks as done, archives, and advances to the next notification on button click and D shortcut", () => {
+  it("marks as done, archives, and advances to the next notification via the More menu and D shortcut", async () => {
     const nav = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done & archive" }));
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Mark as done & archive/ }));
     expect(state.markDoneArchive).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "n-1",
@@ -946,10 +950,19 @@ describe("IssueInboxBar once an action is undone", () => {
     expect(state.markDoneArchive).not.toHaveBeenCalled();
   });
 
-  it("offers Mark as done & archive inside the unified header ⋯ menu when eligible", async () => {
+  it("offers Mark as done & archive separated from Mark as unread inside the unified header ⋯ menu when eligible", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    const menuItem = await screen.findByRole("menuitem", { name: /Mark as done & archive/ });
+    const markUnread = await screen.findByRole("menuitem", { name: /^Mark as unread/ });
+    const menuItem = screen.getByRole("menuitem", { name: /Mark as done & archive/ });
+    const separators = screen.getAllByRole("separator");
+    expect(
+      separators.some(
+        (sep) =>
+          Boolean(markUnread.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(sep.compareDocumentPosition(menuItem) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
     fireEvent.click(menuItem);
     expect(state.markDoneArchive).toHaveBeenCalledWith(
       expect.objectContaining({

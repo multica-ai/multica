@@ -1,4 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 
@@ -10,6 +14,16 @@ export const channels = [
   ["latest-linux.yml", "linux", "x64", "AppImage"],
   ["latest-linux-arm64.yml", "linux", "arm64", "AppImage"],
 ];
+
+// Installed macOS apps read their update feed from this file. A release without
+// it strands everyone who installs it, because the next update check fails too.
+const macUpdateConfig = "Multica.app/Contents/Resources/app-update.yml";
+// A ZIP's file list is at its end; for the macOS app it takes about 85 KB.
+const zipTailBytes = 1024 * 1024;
+
+// Everything people download: CLI archives under both names, and the Desktop
+// packages with their blockmaps.
+const isDownload = (asset) => asset.state === "uploaded" && /^multica[-_]/.test(asset.name);
 
 function stableVersion(tag) {
   if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) {
@@ -28,7 +42,26 @@ export function isNewer(tag, latestTag) {
   return false;
 }
 
-export async function validateRelease(tag, release, assets, readMetadata) {
+// Placing the tail at its original offset in a sparse file lets unzip read the
+// file list without downloading the rest of the archive.
+function macZipProblem(size, tail) {
+  const dir = mkdtempSync(join(tmpdir(), "promote-release-"));
+  try {
+    const zip = join(dir, "app.zip");
+    writeFileSync(zip, "");
+    truncateSync(zip, size - tail.length);
+    appendFileSync(zip, tail);
+    const { error, status, stdout } = spawnSync("unzip", ["-qql", zip, macUpdateConfig], { encoding: "utf8", timeout: 60_000 });
+    if (error) throw error;
+    if (status === 11) return `missing ${macUpdateConfig}`; // no matching files
+    if (status !== 0) return "unreadable ZIP file list";
+    return Number.parseInt(stdout, 10) > 0 ? null : `empty ${macUpdateConfig}`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function validateRelease(tag, release, assets, readMetadata, readZipTail) {
   stableVersion(tag);
   if (release.tag_name !== tag || release.draft || release.prerelease) {
     throw new Error("Promotion requires the matching published stable release");
@@ -44,6 +77,7 @@ export async function validateRelease(tag, release, assets, readMetadata) {
     // Authentication/transport failures are workflow errors, not incomplete
     // artifacts. Only malformed metadata belongs in the waiting result.
     const contents = await readMetadata(asset);
+    let updatePackage;
     try {
       const metadata = parse(contents);
       if (metadata?.version !== version) throw new Error(`version must be ${version}`);
@@ -56,7 +90,6 @@ export async function validateRelease(tag, release, assets, readMetadata) {
         ? arch === "x64" ? ["x64", "x86_64", "amd64"] : ["arm64", "aarch64"]
         : [arch];
       const expected = arches.map((cpu) => `multica-desktop-${version}-${platform}-${cpu}`);
-      let hasUpdatePackage = false;
       for (const file of metadata.files) {
         if (typeof file?.url !== "string") throw new Error("invalid files[].url");
         const filename = decodeURIComponent(file.url);
@@ -68,11 +101,16 @@ export async function validateRelease(tag, release, assets, readMetadata) {
         if (!Number.isSafeInteger(file.size) || file.size !== binary.size) {
           throw new Error(`size mismatch for ${filename}`);
         }
-        if (expected.some((prefix) => filename === `${prefix}.${extension}`)) hasUpdatePackage = true;
+        if (expected.some((prefix) => filename === `${prefix}.${extension}`)) updatePackage = binary;
       }
-      if (!hasUpdatePackage) throw new Error(`missing ${extension} update package`);
+      if (!updatePackage) throw new Error(`missing ${extension} update package`);
     } catch (error) {
       problems.push(`${name}: ${error.message}`);
+      continue;
+    }
+    if (platform === "mac") {
+      const problem = macZipProblem(updatePackage.size, await readZipTail(updatePackage));
+      if (problem) problems.push(`${updatePackage.name}: ${problem}`);
     }
   }
   // Both naming schemes are consumed by shipped CLI clients/installers.
@@ -84,17 +122,38 @@ export async function validateRelease(tag, release, assets, readMetadata) {
       }
     }
   }
-  if (!uploaded.has("checksums.txt")) problems.push("Missing checksums.txt");
+  for (const { name, digest } of assets.filter(isDownload)) {
+    if (!/^sha256:[a-f0-9]{64}$/.test(digest)) problems.push(`Missing SHA-256 digest for ${name}`);
+  }
   return problems;
+}
+
+// GoReleaser's checksums.txt predates the Desktop uploads and lists only the CLI
+// archives. Rebuild it from the digests GitHub computes for the uploaded files,
+// in the same format, because shipped CLI and Desktop clients parse it.
+function checksumManifest(assets) {
+  return assets.filter(isDownload)
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map(({ name, digest }) => `${digest.slice("sha256:".length)}  ${name}\n`)
+    .join("");
 }
 
 // All callers run in the workflow's single stable-channel concurrency group.
 // Missing uploads are a normal waiting state; malformed API/auth responses fail.
-export async function promoteRelease({ tag, getRelease, getAssets, readMetadata, getLatest, promote }) {
+export async function promoteRelease({ tag, getRelease, getAssets, readMetadata, readZipTail, uploadChecksums, getLatest, promote }) {
   stableVersion(tag);
   const release = await getRelease(tag);
-  const problems = await validateRelease(tag, release, await getAssets(release.id), readMetadata);
+  const assets = await getAssets(release.id);
+  const problems = await validateRelease(tag, release, assets, readMetadata, readZipTail);
   if (problems.length) return { status: "waiting", problems };
+  // Publish before promoting, so Latest never points at a CLI-only manifest. An
+  // absent manifest is not a blocker: replacing one deletes it first, and a retry
+  // after a failed upload has to be able to put it back.
+  const checksums = checksumManifest(assets);
+  const published = assets.find((asset) => asset.name === "checksums.txt");
+  if (published?.digest !== `sha256:${createHash("sha256").update(checksums).digest("hex")}`) {
+    await uploadChecksums(tag, checksums);
+  }
   // Read Latest immediately before writing it, inside the serialized job.
   const latest = await getLatest();
   if (!isNewer(tag, latest)) return { status: "skipped", latest };
@@ -102,8 +161,8 @@ export async function promoteRelease({ tag, getRelease, getAssets, readMetadata,
   return { status: "promoted" };
 }
 
-function gh(args) {
-  return execFileSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+function gh(args, encoding = "utf8") {
+  return execFileSync("gh", args, { encoding, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
 }
 
 export async function main() {
@@ -117,6 +176,23 @@ export async function main() {
     getRelease: (tag) => api(`releases/tags/${encodeURIComponent(tag)}`),
     getAssets: (id) => JSON.parse(gh(["api", `repos/${repo}/releases/${id}/assets?per_page=100`, "--paginate", "--slurp"])).flat(),
     readMetadata: (asset) => gh(["api", `repos/${repo}/releases/assets/${asset.id}`, "-H", "Accept: application/octet-stream"]),
+    readZipTail: (asset) => {
+      const start = Math.max(0, asset.size - zipTailBytes);
+      const tail = gh(["api", `repos/${repo}/releases/assets/${asset.id}`, "-H", "Accept: application/octet-stream",
+        "-H", `Range: bytes=${start}-${asset.size - 1}`], "buffer");
+      if (tail.length !== asset.size - start) throw new Error(`Incomplete download of ${asset.name}`);
+      return tail;
+    },
+    uploadChecksums: (tag, checksums) => {
+      const dir = mkdtempSync(join(tmpdir(), "promote-release-"));
+      try {
+        const path = join(dir, "checksums.txt");
+        writeFileSync(path, checksums);
+        gh(["release", "upload", tag, path, "--repo", repo, "--clobber"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
     getLatest: () => {
       try { return api("releases/latest").tag_name; }
       catch (error) {

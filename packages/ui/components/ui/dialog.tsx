@@ -81,13 +81,14 @@ type DialogContentProps = DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
   /** Smoothly animate width/max-width/height changes (e.g. expandable composer dialogs). */
   animateSize?: boolean
+  overlayClassName?: string
 }
 
-function DialogContent(props: DialogContentProps) {
+function DialogContent({ overlayClassName, ...props }: DialogContentProps) {
   return (
     <DialogPortal>
       {/* Nested dialogs need their own backdrop for outside dismissal. */}
-      <DialogOverlay forceRender />
+      <DialogOverlay forceRender className={overlayClassName} />
       <SafeAreaLayer>
         <DialogPopup {...props} />
       </SafeAreaLayer>
@@ -101,7 +102,7 @@ function DialogPopup({
   showCloseButton = true,
   animateSize = false,
   ...props
-}: DialogContentProps) {
+}: Omit<DialogContentProps, "overlayClassName">) {
   // The portal mounts fresh on each open. Keep the title width stable when
   // a pending action temporarily removes the close button.
   const [openedWithCloseButton] = React.useState(showCloseButton)

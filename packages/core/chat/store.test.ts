@@ -355,6 +355,72 @@ describe("chat store — Ask Multica agent", () => {
   });
 });
 
+describe("chat store — composer focus request", () => {
+  it("holds one request: a later one replaces it, and a stale drop can't clear the newer one", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    expect(s().composerFocusRequest).toBeNull();
+
+    s().requestComposerFocus("session-1", "page");
+    const first = s().composerFocusRequest;
+    expect(first).toMatchObject({ sessionId: "session-1", surface: "page" });
+
+    s().requestComposerFocus("session-2", "window");
+    const second = s().composerFocusRequest;
+    expect(second).toMatchObject({ sessionId: "session-2", surface: "window" });
+    expect(second?.id).not.toBe(first?.id);
+
+    s().dropComposerFocusRequest(first!.id);
+    expect(s().composerFocusRequest).toBe(second);
+    s().dropComposerFocusRequest(second!.id);
+    expect(s().composerFocusRequest).toBeNull();
+  });
+
+  it("survives moving onto its chat and is dropped by a move anywhere else", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().setActiveSession("session-1");
+
+    s().requestComposerFocus("session-2", "page");
+    s().setActiveSession("session-2");
+    expect(s().composerFocusRequest?.sessionId).toBe("session-2");
+
+    // Leaving the target, back to the empty list.
+    s().setActiveSession(null);
+    expect(s().composerFocusRequest).toBeNull();
+
+    // Superseded by a selection that never reached the target.
+    s().requestComposerFocus("session-2", "page");
+    s().setActiveSession("session-3");
+    expect(s().composerFocusRequest).toBeNull();
+  });
+
+  it("drops a window request when the window closes, and keeps a page request", () => {
+    const store = createChatStore({ storage: memStorage() });
+    const s = () => store.getState();
+    s().setOpen(true);
+    s().requestComposerFocus("session-1", "window");
+    s().setOpen(false);
+    expect(s().composerFocusRequest).toBeNull();
+
+    s().setOpen(true);
+    s().requestComposerFocus("session-1", "window");
+    s().toggle();
+    expect(s().composerFocusRequest).toBeNull();
+
+    s().requestComposerFocus("session-1", "page");
+    s().setOpen(false);
+    expect(s().composerFocusRequest?.surface).toBe("page");
+  });
+
+  it("is not persisted, so a reload starts without one", () => {
+    const storage = memStorage();
+    createChatStore({ storage }).getState().requestComposerFocus("session-1", "page");
+
+    expect(createChatStore({ storage }).getState().composerFocusRequest).toBeNull();
+  });
+});
+
 // The ledger is what makes a durable draft restore (#5219) apply at most once.
 // A consume request can be lost — retries exhausted, app closed mid-flight — and
 // the row then comes back on the next fetch. Without a record that survives the

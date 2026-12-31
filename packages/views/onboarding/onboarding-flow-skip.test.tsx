@@ -107,7 +107,7 @@ function renderAtRuntimeStep(locale: "en" | "ru" = "en") {
   return { onComplete, skip: screen.getByRole("button", { name: "skip runtime" }) };
 }
 
-function duplicateGuideConflict(body?: unknown) {
+function duplicateGuideConflict(body?: unknown, assigneeId = "u-1") {
   return new ApiError(
     "Active duplicate issue exists",
     409,
@@ -119,6 +119,8 @@ function duplicateGuideConflict(body?: unknown) {
         id: "issue-existing",
         identifier: "NEW-1",
         title: "Connect a runtime to start with Mika",
+        assignee_type: "member",
+        assignee_id: assigneeId,
       },
     },
   );
@@ -269,6 +271,35 @@ describe("OnboardingFlow — skipping runtime setup", () => {
         issueRef: "NEW-1",
       });
     });
+  });
+
+  // The guide title is fixed per language, so another member's guide in the
+  // same workspace trips the duplicate guard too (#11233).
+  it("creates this member's own guide when the duplicate is another member's", async () => {
+    mockCreateIssue
+      .mockRejectedValueOnce(duplicateGuideConflict(undefined, "u-2"))
+      .mockResolvedValueOnce({ id: "issue-own", identifier: "NEW-2" });
+    mockCompleteOnboarding.mockResolvedValue(undefined);
+    const { onComplete, skip } = renderAtRuntimeStep();
+
+    fireEvent.click(skip);
+
+    await waitFor(() => {
+      expect(onComplete).toHaveBeenCalledWith(NEW_WORKSPACE, {
+        kind: "issue",
+        issueRef: "NEW-2",
+      });
+    });
+    expect(mockCreateIssue).toHaveBeenCalledTimes(2);
+    expect(mockCreateIssue.mock.calls[0]![0]).not.toHaveProperty("allow_duplicate");
+    expect(mockCreateIssue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        assignee_type: "member",
+        assignee_id: "u-1",
+        allow_duplicate: true,
+      }),
+      "new-ws",
+    );
   });
 
   it("does not treat a 409 without a valid duplicate body as the guide", async () => {

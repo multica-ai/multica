@@ -26,6 +26,7 @@ import {
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 
 interface Props {
@@ -90,10 +91,10 @@ export function AgentActivityRow({ issueId }: Props) {
 function ActiveContent({ actors }: { actors: StackActor[] }) {
   const { t } = useT("projects");
   return (
-    <View className="flex-1 flex-row items-center gap-2">
+    <View className="flex-1 min-w-0 flex-row items-center gap-2">
       <AvatarStack actors={actors} max={3} size={24} />
       <PulseDot />
-      <Text className="text-sm font-medium text-foreground">
+      <Text className="flex-1 text-sm font-medium text-foreground" numberOfLines={1}>
         {t("runs.working")}
       </Text>
     </View>
@@ -103,9 +104,13 @@ function ActiveContent({ actors }: { actors: StackActor[] }) {
 function IdleContent({ count, mutedFg }: { count: number; mutedFg: string }) {
   const { t } = useT("projects");
   return (
-    <View className="flex-1 flex-row items-center gap-2">
+    <View className="flex-1 min-w-0 flex-row items-center gap-2">
       <Ionicons name="time-outline" size={16} color={mutedFg} />
-      <Text className="text-sm text-foreground">
+      <Text
+        className="flex-1 text-sm text-foreground"
+        numberOfLines={1}
+        style={TABULAR_NUMS}
+      >
         {t("runs.count", { count })}
       </Text>
     </View>

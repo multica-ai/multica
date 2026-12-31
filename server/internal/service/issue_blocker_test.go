@@ -38,6 +38,9 @@ func TestIssueBlockerGateAndWake(t *testing.T) {
 	if err := guardIssueNotInTriage(ctx, f.q, issue, OriginNamed); err != nil {
 		t.Fatalf("named enqueue = %v", err)
 	}
+	if err := guardIssueNotInTriage(ctx, f.q, issue, OriginCommentAssignee); err != nil {
+		t.Fatalf("comment assignee enqueue = %v", err)
+	}
 	dispatch := func() {
 		t.Helper()
 		if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); err != nil {
@@ -75,6 +78,19 @@ func TestIssueBlockerGateAndWake(t *testing.T) {
 	dispatch()
 	if n := wakeRuns(t, f, w.ID); n != 2 {
 		t.Fatalf("reopened blocker left %d runs", n)
+	}
+	// Reopen/close while an assignment (non-comment) run is already running
+	// acknowledges the release without queuing a duplicate assignment run.
+	second := blockerRule(t, f, issue)
+	f.Exec(t, "UPDATE agent_task_queue SET status='running',started_at=now(),completed_at=NULL WHERE id=$1", second.LastTaskID)
+	f.Exec(t, "UPDATE issue SET status='todo' WHERE id=$1", a)
+	f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", a)
+	dispatch()
+	if n := wakeRuns(t, f, w.ID); n != 2 {
+		t.Fatalf("active assignment run queued duplicate blockers_done runs: got %d, want 2", n)
+	}
+	if n := f.Count(t, "SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND processed_at IS NULL", w.ID); n != 0 {
+		t.Fatalf("active assignment run left %d unprocessed receipts, want 0", n)
 	}
 }
 

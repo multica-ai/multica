@@ -1,4 +1,5 @@
 import type { IssueStatus } from "@multica/core/types";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CirclePause } from "@multica/ui/icons";
 import { StatusIcon } from "./status-icon";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -25,15 +26,17 @@ export function StatusHeading({
   const wsId = useWorkspaceId();
   const labelOf = useStatusLabel(wsId);
   const { categoryOf, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
+  const label = labelOf(status);
   const parked = isParked(status);
   const isList = variant === "list";
+  const text = <span className="truncate">{label}</span>;
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className={`flex min-w-0 items-center ${isList ? "gap-2" : "gap-1.5"}`}>
       <span
         className={
           isList
             ? "inline-flex min-w-0 items-center gap-2 text-label font-medium text-foreground"
-            : "inline-flex items-center gap-1.5 text-caption font-semibold"
+            : "inline-flex min-w-0 items-center gap-1.5 text-caption font-semibold"
         }
       >
         <StatusIcon
@@ -43,7 +46,9 @@ export function StatusHeading({
           status={status}
           className={isList ? "size-3.5 shrink-0" : "h-3 w-3"}
         />
-        <span className={isList ? "truncate" : undefined}>{labelOf(status)}</span>
+        {isList ? text : (
+          <TruncatedTooltip content={label} focusable>{text}</TruncatedTooltip>
+        )}
         {parked && (
           <Tooltip>
             <TooltipTrigger

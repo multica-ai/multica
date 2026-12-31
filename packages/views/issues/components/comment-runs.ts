@@ -2,6 +2,7 @@ import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { resolveRedirectedAnchorId } from "@multica/core/issues/delegated-failure";
 import { commentSupplementReceipts, type DeliveredSteer } from "@multica/core/issues/run-steering";
+import { isHeldRun } from "@multica/core/run-verification";
 
 export type { DeliveredSteer } from "@multica/core/issues/run-steering";
 
@@ -38,7 +39,7 @@ export function isQuietRun(run: CommentRun): boolean {
 }
 
 export function isActiveCommentRun(task: AgentTask): boolean {
-  return ["queued", "dispatched", "waiting_local_directory", "running"].includes(task.status);
+  return ["queued", "dispatched", "waiting_local_directory", "running"].includes(task.status) || isHeldRun(task);
 }
 
 /**
@@ -136,7 +137,7 @@ export function buildCommentRunView(
       // Before claim, the receipt is empty (or belongs to a previous claim).
       // Dispatch can precede receipt persistence; retain the planned anchor
       // until delivery is known, or if the run terminates before dispatch.
-      const usesPlannedCoverage = source.status === "queued"
+      const usesPlannedCoverage = source.status === "queued" || isHeldRun(source)
         || (source.status === "dispatched" && !source.delivered_comment_ids?.length)
         || ((source.status === "cancelled" || source.status === "failed")
           && !source.dispatched_at && !source.started_at);

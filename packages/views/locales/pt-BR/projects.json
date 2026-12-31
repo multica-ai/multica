@@ -19,6 +19,7 @@
     "project": "Verificação do projeto",
     "description": "Analisa o projeto e envia um resumo quando há algo a dizer.",
     "settings": "Configurações da verificação",
+    "more_settings": "Mais configurações da verificação",
     "back": "Voltar",
     "off": "Desativada",
     "archived": "Projeto arquivado. Sem novas verificações.",
@@ -452,5 +453,32 @@
     "compact_context_busy": "Aguarde a resposta atual terminar antes de organizar o contexto.",
     "compact_context_failed": "Não foi possível organizar o contexto. Tente novamente.",
     "close_panel": "Fechar"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "Novidade",
+    "close": "Fechar",
+    "sr_description": "Resumo da atualização do Multica Projects com chat privado com Lead Agent e tarefas compartilhadas.",
+    "confirm": "Entendi",
+    "explore_cta": "Explorar projetos",
+    "create_cta": "Criar projeto",
+    "later": "Talvez depois",
+    "preview": {
+      "chat_title": "Chat",
+      "user_message": "Deixe o site bilíngue em chinês e inglês.",
+      "agent_reply": "Dividi em 3 tarefas. A página inicial já foi traduzida e estou adicionando o seletor de idioma.",
+      "issues_title": "Tarefas",
+      "issue_1": "Traduzir início",
+      "issue_2": "Seletor de idioma",
+      "issue_3": "Revisar layout"
+    },
+    "highlights": {
+      "start_title": "Comece com uma frase",
+      "start_body": "Escolha um Lead Agent como líder do projeto e conte seu objetivo.",
+      "delegate_title": "Deixe o líder dividir e acompanhar",
+      "delegate_body": "O líder distribui tarefas aos agentes e volta a consultar você quando precisar de uma decisão.",
+      "private_title": "Chat privado, progresso compartilhado",
+      "private_body": "Cada membro escolhe seu líder e conversa em privado, enquanto a equipe compartilha tarefas e visão geral."
+    }
   }
 }

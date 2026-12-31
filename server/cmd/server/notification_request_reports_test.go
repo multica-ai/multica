@@ -52,6 +52,14 @@ func (fx *requestFixture) member(t *testing.T, name, reason string) string {
 	return id
 }
 
+// shareLeader lets the member invoke the leader, which it needs to take a failed
+// run over for them.
+func (fx *requestFixture) shareLeader(t *testing.T, memberID string) {
+	t.Helper()
+	fx.f.Exec(t, `UPDATE agent SET permission_mode = 'public_to' WHERE id = $1`, fx.leaderID)
+	fx.f.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": fx.leaderID, "target_type": "member", "target_id": memberID})
+}
+
 // ask posts a member's comment, in the thread of parent unless it is empty, and
 // starts one run for each agent it addresses.
 func (fx *requestFixture) ask(t *testing.T, memberID, parent string, agents ...string) (comment string, runs []string) {
@@ -1612,6 +1620,7 @@ func TestRequestReports_FailedRunNobodyTakesOver(t *testing.T) {
 		t.Helper()
 		fx = newRequestFixture(t, testutil.Cols{"status": status})
 		me = fx.member(t, "me", "manual")
+		fx.shareLeader(t, me)
 		_, runs := fx.ask(t, me, "", fx.leaderID)
 		helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
 		fx.complete(t, fx.leaderID, runs[0])
@@ -1692,6 +1701,44 @@ func TestRequestReports_FailedRunNobodyTakesOver(t *testing.T) {
 		sweepReports(t, fx.bus)
 		fx.wantResults(t, "after the coordinator", me, result)
 	})
+
+	// Recovery stops at once when the requester may not invoke the coordinator,
+	// so the failure is announced and the request ends like any other failed one.
+	t.Run("the requester may not invoke the coordinator", func(t *testing.T) {
+		fx := newRequestFixture(t, testutil.Cols{"status": "in_progress"})
+		me := fx.member(t, "me", "manual")
+		_, runs := fx.ask(t, me, "", fx.leaderID)
+		helper := fx.run(t, fx.workerA, testutil.Cols{
+			"delegated_from_task_id": runs[0],
+			"originator_user_id":     me, "accountable_user_id": me, "originator_source": "delegation",
+		})
+		fx.complete(t, fx.leaderID, runs[0])
+		fx.say(t, fx.workerA, helper, "", "halfway there")
+		// The leader is private to someone else, as fixture agents are.
+
+		fx.end(t, helper, "failed")
+		q := db.New(testPool)
+		task, err := q.GetAgentTask(t.Context(), parseUUID(helper))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.NewTaskService(q, testPool, nil, fx.bus).HandleFailedTasks(t.Context(), []db.AgentTaskQueue{task})
+
+		var alerts, handoffs int
+		if err := testPool.QueryRow(t.Context(), `
+			SELECT count(*), count(*) FILTER (WHERE details ? $3) FROM inbox_item
+			WHERE recipient_id = $1 AND issue_id = $2 AND type = 'task_failed'
+		`, me, fx.issueID, inbox.SquadHandoffDetail).Scan(&alerts, &handoffs); err != nil {
+			t.Fatal(err)
+		}
+		if alerts != 1 || handoffs != 0 {
+			t.Fatalf("task_failed = %d (%d as a muted handoff), want one plain alert", alerts, handoffs)
+		}
+		fx.wantUnread(t, "after the failure", me)
+		if got := pendingReports(t, fx.issueID); len(got) != 0 {
+			t.Fatalf("pending = %v, want the request ended", got)
+		}
+	})
 }
 
 // A report can outlive its issue: a server from before issue_pending_report
@@ -1730,6 +1777,7 @@ func TestRequestReports_LastFailureNobodyTakesOver(t *testing.T) {
 		t.Helper()
 		fx := &failures{requestFixture: newRequestFixture(t, testutil.Cols{"status": "in_progress"})}
 		fx.me = fx.member(t, "me", "manual")
+		fx.shareLeader(t, fx.me)
 		root, runs := fx.ask(t, fx.me, "", fx.leaderID)
 		fx.root, fx.leader = root, runs[0]
 		fx.a = fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": fx.leader})

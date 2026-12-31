@@ -743,7 +743,7 @@ func (s *Supervisor) supervise(ctx context.Context, inst Installation, id string
 		}()
 
 		startedAt := s.cfg.Now()
-		runErr := ch.Connect(runCtx)
+		runErr := connect(runCtx, ch, log)
 		runCancel()
 		<-renewDone
 		s.disconnect(ch, id, log)
@@ -771,6 +771,21 @@ func (s *Supervisor) supervise(ctx context.Context, inst Installation, id string
 		backoff = nextBackoff(backoff, s.cfg.MaxBackoff)
 	}
 }
+
+// connect runs the channel's receive loop and returns a panic in it as an
+// error, so one broken connection reconnects under backoff instead of taking
+// down the process that serves every other one. It is the backstop: adapters
+// recover each message themselves (channel.RecoverPanic), because reconnecting
+// alone would meet the same message again.
+func connect(ctx context.Context, ch channel.Channel, log *slog.Logger) (err error) {
+	err = errConnectPanicked
+	defer channel.RecoverPanic(log, "connection")
+	err = ch.Connect(ctx)
+	return err
+}
+
+// errConnectPanicked is what connect returns when Connect did not return.
+var errConnectPanicked = errors.New("channel engine: connection panicked")
 
 // acquireLease tries to claim or renew the WS lease. Returns (true, nil)
 // when owned after the call; (false, nil) when held elsewhere; (false, err)

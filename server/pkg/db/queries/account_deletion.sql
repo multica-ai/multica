@@ -189,6 +189,9 @@ WITH pins AS (
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1
 ),
+browser_subscriptions AS (
+    DELETE FROM browser_push AS b WHERE b.user_id = $1
+),
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
 ),
@@ -215,6 +218,9 @@ composio AS (
 ),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
+),
+user_acq AS (
+    DELETE FROM user_acquisition WHERE user_id = $1
 ),
 private_doc_ids AS (
     SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'

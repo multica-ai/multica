@@ -49,6 +49,8 @@ export function useSingleRowFit<E extends HTMLElement = HTMLDivElement>({
     const mirror = measureRef.current;
     if (!container || !mirror) return;
     const available = container.clientWidth;
+    // A container that is not laid out (hidden) has no answer; keep the last one.
+    if (available === 0) return;
     const widths = Array.from(mirror.children).map(
       (child) => (child as HTMLElement).offsetWidth,
     );

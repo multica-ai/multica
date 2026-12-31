@@ -47,17 +47,12 @@ import { api } from "@multica/core/api";
 import type { ConnectVCSResponse, VCSProvider } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { SettingsRow } from "./settings-layout";
-import { HostMark, HostStatus } from "./code-host";
+import { HostMark, HostStatus, VCS_PROVIDER_LABELS } from "./code-host";
 
 const PROVIDERS: VCSProvider[] = ["forgejo", "gitea", "gitlab"];
-const PROVIDER_LABELS: Record<VCSProvider, string> = {
-  forgejo: "Forgejo",
-  gitea: "Gitea",
-  gitlab: "GitLab",
-};
 const PROVIDER_OPTIONS = PROVIDERS.map((p) => ({
   value: p,
-  label: PROVIDER_LABELS[p],
+  label: VCS_PROVIDER_LABELS[p],
 }));
 
 /**
@@ -174,7 +169,7 @@ export function VCSConnectionRows() {
               </HostMark>
               <span className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="break-all">
-                  {`${PROVIDER_LABELS[c.provider] ?? c.provider} · ${c.instance_url}`}
+                  {`${VCS_PROVIDER_LABELS[c.provider] ?? c.provider} · ${c.instance_url}`}
                 </span>
                 <HostStatus tone="success" label={t(($) => $.integrations.status_connected)} />
               </span>
@@ -284,7 +279,7 @@ export function VCSConnectionRows() {
                 <SelectContent>
                   {PROVIDERS.map((p) => (
                     <SelectItem key={p} value={p}>
-                      {PROVIDER_LABELS[p]}
+                      {VCS_PROVIDER_LABELS[p]}
                     </SelectItem>
                   ))}
                 </SelectContent>

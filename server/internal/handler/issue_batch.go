@@ -218,7 +218,7 @@ func (h *Handler) resolveBatchPropertyPlan(w http.ResponseWriter, r *http.Reques
 				writeError(w, http.StatusBadRequest, err.Error())
 				return nil, false
 			}
-			if status, msg := h.resolveActorRefs(r, uuidToString(workspaceID), refs); status != 0 {
+			if status, msg := resolveActorRefs(r.Context(), h.Queries, uuidToString(workspaceID), refs); status != 0 {
 				writeError(w, status, msg)
 				return nil, false
 			}
@@ -273,8 +273,14 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
 
-	// Property locks first, then the status catalog lock, then row locks —
-	// the order SetIssueProperty and the status guard each take theirs in.
+	// The graph lock first, then property locks, then the status catalog lock,
+	// then row locks — the order issue creation, SetIssueProperty and the status
+	// guard each take theirs in.
+	if params != nil {
+		if err := lockAndCheckIssueGraph(ctx, q, workspaceID, *params, rawFields); err != nil {
+			return out, err
+		}
+	}
 	if properties != nil {
 		for _, key := range properties.lockKeys {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
