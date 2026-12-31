@@ -42,7 +42,7 @@ func TestTypingWithdrawalRetryAfterSourceDeletionDB(t *testing.T) {
 	}
 	f.Exec(t, "DELETE FROM channel_chat_session_binding WHERE chat_session_id=$1", f.sessionID)
 	f.Exec(t, "DELETE FROM chat_message WHERE chat_session_id=$1", f.sessionID)
-	f.Exec(t, "DELETE FROM chat_session WHERE id=$1", f.sessionID)
+	f.Exec(t, dbfx.DeleteChatSessionByID, f.sessionID)
 	f.Exec(t, "DELETE FROM channel_installation WHERE id=$1", f.inst.ID)
 	b := NewTypingIndicatorManager(api, fakeTypingCreds{secret: "test"}, f.store, newDiscardLogger())
 	// First worker failure leases the record instead of spinning or dropping it.

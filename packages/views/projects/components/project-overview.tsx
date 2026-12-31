@@ -5,7 +5,6 @@ import { Bot, ChevronDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { cn } from "@multica/ui/lib/utils";
 import { EmojiPicker } from "@multica/ui/components/common/emoji-picker";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import {
@@ -149,8 +148,8 @@ export function ProjectOverviewBody({
 
   if (readOnly) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div className={OBJECT_PAGE_BODY}>
           <div className="flex items-center gap-3">
             <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-muted/50 text-2xl">
               {project.icon || "📁"}
@@ -171,8 +170,8 @@ export function ProjectOverviewBody({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <div className={OBJECT_PAGE_BODY}>
         <div className="flex items-center gap-3">
           <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
             <TooltipHint label={t(($) => $.detail.icon_tooltip)}>

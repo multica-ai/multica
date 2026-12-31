@@ -422,7 +422,7 @@ export function DataTable<TData>({
       <div
         ref={attachScrollContainer}
         {...scrollContainerAttributes}
-        className="flex min-h-0 flex-1 flex-col overflow-auto bg-background"
+        className="flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-gutter:stable] bg-background"
       >
         {/* Collapsed borders scroll with the table and leave gaps between
             sticky header cells. Let the cells paint their row's divider. */}

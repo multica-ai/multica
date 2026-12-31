@@ -1,0 +1,11 @@
+-- MUL-11564: idx_issue_workspace is a leading prefix of
+-- idx_issue_workspace_id_keyset (workspace_id, id) from migration 282 and of
+-- idx_issue_status (workspace_id, status), either of which serves every lookup
+-- this index served.
+--
+-- idx_issue_status itself stays. Its key has few distinct values per workspace,
+-- so B-tree deduplication keeps each status's entries in heap order, and an
+-- index-only count by status visits each visibility-map page once. Through
+-- idx_issue_workspace_status_position the entries come back in position order
+-- instead, and such counts and status facets read a visibility-map page per row.
+DROP INDEX CONCURRENTLY IF EXISTS idx_issue_workspace;

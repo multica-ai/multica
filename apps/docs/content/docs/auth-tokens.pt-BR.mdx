@@ -9,7 +9,7 @@ No uso diário do Multica você lida principalmente com dois tipos de credenciai
 
 ## Sessões de login no navegador
 
-Depois de entrar com um código de verificação por e-mail ou com Google, o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
+Depois de entrar com um código de verificação por e-mail, com Google ou com uma [chave de acesso](/two-step-verification), o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
 
 Por padrão, uma sessão dura 30 dias, mas isso não é uma contagem regressiva a partir do login: uma sessão em uso contínuo é reemitida antes de expirar, então permanecer conectado não exige entrar novamente em uma agenda fixa. Ela só é reemitida depois de passar da metade da sua duração, portanto uma sessão deixada sem uso pode encerrar antes de 30 dias após o último acesso. Administradores de instâncias self-hosted podem ajustar a duração com `AUTH_TOKEN_TTL`; veja [Configuração de login e cadastro](/auth-setup#session-lifetime). Sair da conta limpa os cookies de autenticação e CSRF no navegador atual.
 
@@ -19,7 +19,7 @@ Cookies de navegador não servem para ser copiados em scripts ou na CLI; use um 
 
 Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
 
-Ao criar um token em **Configurações → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois de recolhido, o Multica guarda apenas:
+Ao criar um token em **Configurações → Acesso de desenvolvedor → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois de recolhido, o Multica guarda apenas:
 
 - o hash do token;
 - os primeiros caracteres, para identificação;
@@ -27,7 +27,7 @@ Ao criar um token em **Configurações → Tokens de API**, você informa um nom
 
 O valor completo não pode ser recuperado. Se você perdê-lo, revogue o token antigo e crie um novo.
 
-Tokens estáticos `mul_` limitados exclusivamente ao [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, vinculados a um único espaço de trabalho) são criados e revogados em **Configurações → Multica MCP** em vez de **Configurações → Tokens de API**, e não podem acessar endpoints REST, daemon ou WebSocket gerais.
+Tokens estáticos `mul_` limitados exclusivamente ao [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, vinculados a um único espaço de trabalho) são criados e revogados em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** em vez de **Configurações → Acesso de desenvolvedor → Tokens de API**, e não podem acessar endpoints REST, daemon ou WebSocket gerais.
 
 <Callout type="warning">
 Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou logs, e não o passe diretamente em comandos de shell que ficam salvos no histórico.
@@ -79,10 +79,10 @@ As requisições à API são limitadas por chamador com um balde furado (leaky b
 
 - **Tokens de acesso pessoal**: um balde por pessoa por espaço de trabalho, compartilhado por todos os tokens dessa pessoa. O espaço de trabalho é aquele ao qual o token está vinculado, ou o indicado pelo header `X-Workspace-ID` ou pelo parâmetro de consulta `workspace_id`. Requisições sem espaço de trabalho compartilham mais um balde por pessoa, assim como as que indicam o espaço de trabalho pelo slug ou indicam dois IDs diferentes.
 - **Sessões de login** na web, no Desktop e no celular, contadas à parte dos tokens, para que um script que esgote seu limite não bloqueie você no aplicativo.
-- **Execuções de agentes**: o token temporário de cada execução tem seu próprio balde.
+- **Execuções de agentes**: um balde por proprietário de agente por espaço de trabalho, compartilhado por todas as execuções dos agentes dessa pessoa e contado à parte dos tokens dela. Um agente sem proprietário conta para o proprietário do runtime em que ele executa.
 - **Falhas de autenticação**, por endereço IP.
 
-No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Variáveis de ambiente](/environment-variables).
+No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Redis e limitação de taxa](/environment-variables#redis-and-rate-limiting).
 
 Toda resposta contada traz estes headers:
 
@@ -90,7 +90,10 @@ Toda resposta contada traz estes headers:
 |---|---|
 | `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
 | `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
-| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos epoch UTC |
+| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
+| `X-RateLimit-Requests-Cost` | Unidades consumidas por uma resposta grande com token de acesso pessoal (presente quando maior que `1`) |
+
+Para tokens de acesso pessoal, respostas de até 64 KiB contam como `1` requisição, e respostas maiores consomem `1` unidade a cada 64 KiB (sem compressão). Leituras repetidas de listas grandes de comentários na mesma tarefa também têm um limite por hora separado por tarefa; use `--since <RFC3339>` ou `--roots-only --summary` em vez de buscar todo o histórico repetidamente.
 
 Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
 
@@ -98,17 +101,17 @@ Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em s
 { "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
 ```
 
-Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma issue mudar, ou ouça o fluxo de eventos `/ws`.
+Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma tarefa mudar, ou ouça o fluxo de eventos `/ws`.
 
 ## Sair da conta e revogação
 
 `multica auth logout` remove apenas o PAT salvo no perfil atual da CLI; sair na web remove apenas os cookies do navegador atual. Nenhuma dessas ações revoga o token de acesso pessoal no servidor.
 
-Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
+Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Acesso de desenvolvedor → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
 
 ## Tokens OAuth 2.1 do Multica MCP
 
-Clientes MCP externos conectados via OAuth 2.1 do [Multica MCP](/multica-mcp) recebem um token de acesso `moa_` de 1 hora e um token de atualização rotativo `mor_` de 30 dias (reutilizar um token de atualização já rotacionado ou revogado revoga imediatamente toda a família da concessão). Tokens `moa_` funcionam apenas nos endpoints MCP e são recusados nas rotas REST e daemon. Desconecte um cliente a qualquer momento em **Configurações → Multica MCP → Conexões** para revogar imediatamente sua concessão e seus tokens.
+Clientes MCP externos conectados via OAuth 2.1 do [Multica MCP](/multica-mcp) recebem um token de acesso `moa_` de 1 hora e um token de atualização rotativo `mor_` de 30 dias (reutilizar um token de atualização já rotacionado ou revogado revoga imediatamente toda a família da concessão). Tokens `moa_` funcionam apenas nos endpoints MCP e são recusados nas rotas REST e daemon. Desconecte um cliente a qualquer momento em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** para revogar imediatamente sua concessão e seus tokens.
 
 ## Tokens temporários para execuções de agentes [#temporary-tokens-for-agent-runs]
 

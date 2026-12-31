@@ -41,7 +41,7 @@ type OutcomeReplierQueries interface {
 // BindingTokenService. Keeping this as an interface lets tests pin the Lark
 // binding URL without constructing a database-backed token service.
 type BindingTokenMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID, displayName string) (BindingToken, error)
 }
 
 // noopReplier is the safe default when Lark is wired without an
@@ -54,7 +54,7 @@ type noopReplier struct {
 
 func (n *noopReplier) Reply(ctx context.Context, inst Installation, msg InboundMessage, res DispatchResult) {
 	switch res.Outcome {
-	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, Outcome(engine.OutcomeHelp), OutcomeIssueUsage:
+	case OutcomeNeedsBinding, OutcomeAgentOffline, OutcomeAgentArchived, OutcomeFreshPending, OutcomeChatStarted, Outcome(engine.OutcomeHelp), Outcome(engine.OutcomeNeedsVerification), OutcomeIssueUsage:
 		n.log.Warn("lark outcome replier: outbound reply skipped (replier not wired)",
 			"outcome", string(res.Outcome),
 			"installation_id", uuidString(inst.ID),
@@ -173,6 +173,14 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 				"err", err.Error(),
 			)
 		}
+	case Outcome(engine.OutcomeNeedsVerification):
+		if err := r.sendChatNotice(ctx, inst, msg, engine.VerificationNoticeChinese(engine.Result{VerifyURL: res.VerifyURL})); err != nil {
+			r.log.Warn("lark outcome replier: verification notice failed",
+				"installation_id", uuidString(inst.ID),
+				"chat_id", string(msg.ChatID),
+				"err", err.Error(),
+			)
+		}
 	case OutcomeAgentArchived:
 		if err := r.sendChatNotice(ctx, inst, msg, agentArchivedCopy); err != nil {
 			r.log.Warn("lark outcome replier: archived notice failed",
@@ -240,15 +248,15 @@ func (r *LarkOutcomeReplier) sendBindingPrompt(ctx context.Context, inst Install
 	if r.appURL == "" {
 		return errors.New("app_url not configured")
 	}
-	token, err := r.bindingSvc.Mint(ctx, inst.WorkspaceID, inst.ID, res.SenderOpenID)
-	if err != nil {
-		return fmt.Errorf("mint binding token: %w", err)
-	}
-	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
 	creds, err := r.installationCredentials(inst)
 	if err != nil {
 		return err
 	}
+	token, err := r.bindingSvc.Mint(ctx, inst.WorkspaceID, inst.ID, res.SenderOpenID, r.displayName(ctx, creds, res.SenderOpenID))
+	if err != nil {
+		return fmt.Errorf("mint binding token: %w", err)
+	}
+	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
 	if err := r.client.SendBindingPromptCard(ctx, BindingPromptParams{
 		InstallationID: creds,
 		OpenID:         res.SenderOpenID,
@@ -273,6 +281,20 @@ func (r *LarkOutcomeReplier) sendBindingPrompt(ctx context.Context, inst Install
 		}
 	}
 	return nil
+}
+
+// displayName looks up the sender's name for the confirmation page. Message
+// events carry only the open_id, and an app without the contact scope cannot
+// resolve it, so a failure leaves the page showing the ID alone.
+func (r *LarkOutcomeReplier) displayName(ctx context.Context, creds InstallationCredentials, openID OpenID) string {
+	ctx, cancel := context.WithTimeout(ctx, engine.DisplayNameTimeout)
+	defer cancel()
+	names, err := r.client.BatchGetUsers(ctx, creds, []string{string(openID)})
+	if err != nil {
+		r.log.DebugContext(ctx, "lark binding prompt: sender name lookup failed", "error", err)
+		return ""
+	}
+	return names[string(openID)]
 }
 
 func isBindingPromptUnavailable(err error) bool {

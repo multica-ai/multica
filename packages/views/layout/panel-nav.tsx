@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronDown } from "@multica/ui/icons";
@@ -8,6 +8,8 @@ import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { AppLink } from "../navigation";
+import { usePageHeaderTitleBar } from "./page-header";
+import { PANEL_SURFACE_CLASS } from "./rail-styles";
 
 /**
  * Building blocks of the space panels. Rows share the Settings navigation
@@ -41,18 +43,26 @@ export function PanelHeader({
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
 }) {
-  // `pr-2.5` centres a 28px action on the same line as a section's 24px
-  // action (`PanelBody px-2` + `PanelSection pr-1`), so the trailing column
-  // does not step between the header and the sections under it.
+  const titleBar = usePageHeaderTitleBar();
+  // `pe-panel-header` centres a 28px action on the same line as a section's
+  // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
+  // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
+  // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 pl-5 pr-2.5">
+    <div
+      className={cn(
+        "flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header",
+        titleBar.className,
+      )}
+      style={titleBar.style}
+    >
       {leading}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* A control passed as the title truncates its own label; clipping
             here would also cut off its hover background. */}
         <Heading
           className={cn(
-            "text-title-sm font-semibold",
+            "text-body font-medium tracking-[-0.005em]",
             typeof title === "string" ? "truncate" : "flex min-w-0",
           )}
         >
@@ -67,9 +77,37 @@ export function PanelHeader({
 
 const PanelScrollContext = createContext<RefObject<HTMLDivElement | null> | null>(null);
 
+const PanelStickyFooterContext = createContext<{
+  reportStuck: (id: string, stuck: boolean) => void;
+} | null>(null);
+
 /** The scroll container of the enclosing `PanelBody`, for lists that virtualize inside it. */
 export function usePanelScrollRef() {
   return useContext(PanelScrollContext);
+}
+
+/**
+ * After collapsing an expanded list, scrolls just enough to bring the
+ * collapsed target back into the scrollport, its bottom 16px above the
+ * scrollport's bottom edge. A list collapsed while scrolled below its head
+ * leaves the target above; a preview taller than the panel, collapsed from
+ * near its head, can leave it below. `"above"` corrects only the first, for
+ * use while exiting rows still hold the target lower than where it will rest.
+ */
+export function keepCollapsedTargetInView(
+  scroller: HTMLElement | null,
+  target: HTMLElement | null,
+  edges: "both" | "above" = "both",
+) {
+  if (!scroller || !target) return;
+  const scrollerRect = scroller.getBoundingClientRect();
+  if (scrollerRect.height <= 0) return;
+  const targetRect = target.getBoundingClientRect();
+  const above = targetRect.top < scrollerRect.top;
+  const below = edges === "both" && targetRect.bottom > scrollerRect.bottom;
+  if (!above && !below) return;
+  const nextTop = scroller.scrollTop + (targetRect.bottom - scrollerRect.bottom) + 16;
+  scroller.scrollTop = Math.max(0, nextTop);
 }
 
 /**
@@ -90,7 +128,18 @@ export function PanelBody({
   onAuxClickCapture?: React.MouseEventHandler<HTMLDivElement>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const fadeStyle = useScrollFade(ref, 24);
+  const stuckIdsRef = useRef(new Set<string>());
+  const [hasStuckFooter, setHasStuckFooter] = useState(false);
+  const reportStuck = useCallback((id: string, stuck: boolean) => {
+    const set = stuckIdsRef.current;
+    const had = set.has(id);
+    if (stuck === had) return;
+    if (stuck) set.add(id);
+    else set.delete(id);
+    setHasStuckFooter(set.size > 0);
+  }, []);
+  const stickyFooterContext = useMemo(() => ({ reportStuck }), [reportStuck]);
+  const fadeStyle = useScrollFade(ref, 24, "vertical", { suppressEnd: hasStuckFooter });
   const fade = useContext(PanelScrollFadeContext);
   return (
     <div
@@ -98,10 +147,184 @@ export function PanelBody({
       style={fade ? fadeStyle : undefined}
       onClickCapture={onClickCapture}
       onAuxClickCapture={onAuxClickCapture}
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 [&>section:first-child]:mt-0"
+      // While a list's collapse bar can pin to the bottom edge, reserve its
+      // height in scroll padding so "Show in sidebar" and keyboard focus
+      // bring a row to rest above the bar instead of behind it.
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain scrollbar-gutter-panel after:pointer-events-none after:block after:h-4 has-[[data-slot=panel-sticky-collapse]]:scroll-pb-[calc(var(--nav-item-height,2rem)+0.75rem)] [&>section:first-child]:mt-0"
     >
-      <PanelScrollContext.Provider value={ref}>{children}</PanelScrollContext.Provider>
+      <PanelScrollContext.Provider value={ref}>
+        <PanelStickyFooterContext.Provider value={stickyFooterContext}>
+          {children}
+        </PanelStickyFooterContext.Provider>
+      </PanelScrollContext.Provider>
     </div>
+  );
+}
+
+/**
+ * Pins a list's collapse button ("Show fewer" / "Show less") to the bottom
+ * edge of `PanelBody` while `active` and the list overflows past the
+ * scrollport, returning seamlessly to normal document flow once the user
+ * scrolls to the end of the list.
+ */
+export function PanelStickyCollapse({
+  active,
+  as = "div",
+  bleed = "panel",
+  className,
+  children,
+}: {
+  active: boolean;
+  as?: "div" | "li";
+  bleed?: "panel" | "tree";
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const id = useId();
+  const scrollRef = usePanelScrollRef();
+  const stickyFooter = useContext(PanelStickyFooterContext);
+  const settled = usePanelDisclosureSettled();
+  const stickyRef = useRef<HTMLElement | null>(null);
+  const sentinelRef = useRef<HTMLElement | null>(null);
+  const clickedWhileActiveRef = useRef(false);
+  const [stuck, setStuck] = useState(false);
+
+  if (!active && stuck) setStuck(false);
+  const isStuck = active && stuck;
+
+  useLayoutEffect(() => {
+    if (active || !clickedWhileActiveRef.current) return;
+    clickedWhileActiveRef.current = false;
+    const scroller = scrollRef?.current ?? null;
+    const target = stickyRef.current;
+    if (!scroller || !target) return;
+
+    // Lists inside AnimatePresence (e.g. InboxSection <= 50 rows) shrink their
+    // exiting rows over ~150ms, so the target only rises to where it rests as
+    // they go. Until then, pull it back only when it rose above the
+    // scrollport, keep tracking the parent unless the user takes over
+    // scrolling, and check the bottom edge once the rows are gone.
+    keepCollapsedTargetInView(scroller, target, "above");
+
+    const parent = target.parentElement;
+    if (!parent) {
+      keepCollapsedTargetInView(scroller, target);
+      return;
+    }
+    // Keyboard scrolling (PageDown, End, arrows, Space) can come from focus
+    // anywhere in the document, so listen there rather than on the scroller.
+    const doc = scroller.ownerDocument;
+    const stop = () => {
+      ro.disconnect();
+      clearTimeout(timer);
+      scroller.removeEventListener("wheel", stop);
+      scroller.removeEventListener("pointerdown", stop);
+      scroller.removeEventListener("touchstart", stop);
+      doc.removeEventListener("keydown", stop, true);
+    };
+    const ro = new ResizeObserver(() => {
+      keepCollapsedTargetInView(scroller, target, "above");
+    });
+    ro.observe(parent);
+    scroller.addEventListener("wheel", stop, { passive: true });
+    scroller.addEventListener("pointerdown", stop, { passive: true });
+    scroller.addEventListener("touchstart", stop, { passive: true });
+    doc.addEventListener("keydown", stop, true);
+    const timer = window.setTimeout(() => {
+      stop();
+      keepCollapsedTargetInView(scroller, target);
+    }, 300);
+    return stop;
+  }, [active, scrollRef]);
+
+  useEffect(() => {
+    if (!active) {
+      stickyFooter?.reportStuck(id, false);
+      return;
+    }
+    const scroller = scrollRef?.current;
+    const stickyEl = stickyRef.current;
+    const sentinelEl = sentinelRef.current;
+    if (!scroller || !stickyEl || !sentinelEl) return;
+
+    if (typeof IntersectionObserver === "undefined") return;
+
+    // One observer watches the bar and the zero-height sentinel at the list's
+    // natural end. The bar is stuck while it shows in the scrollport and the
+    // sentinel still lies below it; scrolling, resizing and pagination all
+    // move one of the two across the scrollport's edge, which fires a change.
+    // A jump (e.g. "Show in sidebar") can carry the sentinel from above the
+    // scrollport to below it without an entry of its own, so each callback
+    // re-reads both positions instead of trusting the entries it was given.
+    // `settled` re-creates the observer once a parent disclosure stops
+    // clipping, since clipping hides the bar from it while it animates.
+    let last: boolean | null = null;
+    const io = new IntersectionObserver(
+      () => {
+        const root = scroller.getBoundingClientRect();
+        if (root.height <= 0) return;
+        const bar = stickyEl.getBoundingClientRect();
+        // Edge-adjacent counts as showing, as it does for the observer: a bar
+        // whose top rests exactly on the bottom edge gets no further callback
+        // as it slides fully into view. The sentinel stays strict, so the
+        // list's exact end still releases the bar.
+        const next =
+          bar.bottom >= root.top &&
+          bar.top <= root.bottom &&
+          sentinelEl.getBoundingClientRect().top > root.bottom;
+        if (next !== last) {
+          last = next;
+          setStuck(next);
+          stickyFooter?.reportStuck(id, next);
+        }
+      },
+      { root: scroller },
+    );
+    io.observe(stickyEl);
+    io.observe(sentinelEl);
+
+    return () => {
+      io.disconnect();
+      stickyFooter?.reportStuck(id, false);
+    };
+  }, [active, id, scrollRef, stickyFooter, settled]);
+
+  const Tag = as;
+  const endBleed =
+    "-me-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))] pe-[max(0.125rem,var(--sb-pad,0.5rem)_-_var(--sb-gutter,0px))]";
+  const bleedClass =
+    bleed === "tree"
+      ? `-ml-[9px] pl-[9px] ${endBleed}`
+      : `-ms-[var(--sb-pad,0.5rem)] ps-[var(--sb-pad,0.5rem)] ${endBleed}`;
+
+  if (!active) {
+    return (
+      <Tag ref={stickyRef as never} className={className}>
+        {children}
+      </Tag>
+    );
+  }
+
+  return (
+    <>
+      <Tag
+        ref={stickyRef as never}
+        data-slot="panel-sticky-collapse"
+        data-stuck={isStuck ? "true" : "false"}
+        onClickCapture={() => {
+          clickedWhileActiveRef.current = true;
+        }}
+        className={cn(
+          "sticky bottom-0 z-sticky border-t py-1 transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
+          bleedClass,
+          isStuck ? cn("border-surface-border", PANEL_SURFACE_CLASS) : "border-transparent bg-transparent",
+          className,
+        )}
+      >
+        {children}
+      </Tag>
+      <Tag ref={sentinelRef as never} aria-hidden="true" className="h-0" />
+    </>
   );
 }
 
@@ -115,41 +338,50 @@ export function usePanelDisclosureSettled() {
   return useContext(PanelDisclosureSettledContext);
 }
 
+const DISCLOSURE_INITIAL = { height: 0, opacity: 0 };
+const DISCLOSURE_OPEN = {
+  height: "auto",
+  opacity: 1,
+  transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+};
+const DISCLOSURE_EXIT = {
+  height: 0,
+  opacity: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+
 function PanelDisclosureInner({
   id,
   className,
+  settled,
   onOpened,
   children,
 }: {
   id?: string;
   className?: string;
+  settled: boolean;
   onOpened: () => void;
   children: React.ReactNode;
 }) {
   const isPresent = useIsPresent();
+  // Drive clipping from React state rather than Motion's `transitionEnd`: when
+  // WAAPI opacity settles after JS height, `addValue("overflow", ...)` updates
+  // `latestValues` without scheduling a render, leaving `overflow: hidden`
+  // stuck in the DOM and trapping `position: sticky` inside the disclosure.
+  // `flow-root` keeps child margins (such as `SidebarIssueList`'s `mb-2`)
+  // inside the disclosure once clipping clears, without clipping or trapping sticky.
+  const clipping = !isPresent || !settled;
   return (
     <motion.div
       id={id}
       inert={!isPresent}
-      // Clip only while the height moves, so rows' focus outlines aren't cut
-      // off once the section rests open.
-      initial={{ height: 0, opacity: 0, overflow: "hidden" }}
-      animate={{
-        height: "auto",
-        opacity: 1,
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={DISCLOSURE_INITIAL}
+      animate={DISCLOSURE_OPEN}
+      exit={DISCLOSURE_EXIT}
+      onAnimationComplete={(definition) => {
+        if (isPresent && definition === DISCLOSURE_OPEN) onOpened();
       }}
-      exit={{
-        height: 0,
-        opacity: 0,
-        overflow: "hidden",
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      onAnimationComplete={() => {
-        if (isPresent) onOpened();
-      }}
-      className={cn(!isPresent && "pointer-events-none", className)}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none", className)}
     >
       {children}
     </motion.div>
@@ -178,7 +410,7 @@ export function PanelDisclosure({
   if (settled !== open && (!open || reduceMotion)) setSettled(open);
   if (reduceMotion) {
     return open ? (
-      <div id={id} className={className}>
+      <div id={id} className={cn("flow-root", className)}>
         {children}
       </div>
     ) : null;
@@ -187,7 +419,13 @@ export function PanelDisclosure({
     <PanelDisclosureSettledContext.Provider value={parentSettled && settled}>
       <AnimatePresence initial={false}>
         {open && (
-          <PanelDisclosureInner key="disclosure" id={id} className={className} onOpened={() => setSettled(true)}>
+          <PanelDisclosureInner
+            key="disclosure"
+            id={id}
+            className={className}
+            settled={settled}
+            onOpened={() => setSettled(true)}
+          >
             {children}
           </PanelDisclosureInner>
         )}
@@ -312,7 +550,7 @@ export function PanelList({
 }
 
 export const PANEL_ROW_CLASS =
-  "flex min-h-[var(--nav-item-height,2rem)] w-full items-center gap-2.5 rounded-nav-item px-3 py-[var(--nav-item-padding-y,0.375rem)] text-left text-body transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
+  "flex min-h-[var(--nav-item-height,1.75rem)] w-full items-center gap-2 rounded-nav-item px-2.5 py-[var(--nav-item-padding-y,0.25rem)] text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
 
 /** The `nav-item` theme anchor; every row with an active state carries it. */
 export function panelRowAnchor(active: boolean) {
@@ -377,7 +615,7 @@ export function PanelLink({
         className={cn(
           PANEL_ROW_CLASS,
           panelRowStateClass(active),
-          "[&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
+          "[&_svg:not([class*='size-'])]:size-[15px] [&_svg]:shrink-0",
           className,
         )}
       >

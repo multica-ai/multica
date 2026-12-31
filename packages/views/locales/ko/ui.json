@@ -6,6 +6,8 @@
   "error_boundary": {
     "title": "이 섹션을 표시하는 중 문제가 발생했습니다.",
     "description": "예기치 않은 오류가 발생했습니다.",
-    "try_again": "다시 시도"
+    "try_again": "다시 시도",
+    "chunk_description": "페이지의 이 부분을 불러오지 못했습니다. 페이지를 새로고침하고 다시 시도하세요.",
+    "reload": "다시 불러오기"
   }
 }

@@ -7,7 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
-const markerPrefix = "<!-- multica:channel-media:"
+// MarkerPrefix is the opening prefix of Multica's internal channel-media
+// provenance comment.
+const MarkerPrefix = "<!-- multica:channel-media:"
 
 var markerPattern = regexp.MustCompile(`<!-- multica:channel-media:([0-9a-fA-F-]{36}) -->`)
 
@@ -21,7 +23,7 @@ func DownloadPath(id string) string {
 // channel ingestion. Markdown renderers ignore the comment, while issue updates
 // use it to distinguish a late channel-media write from an intentional edit.
 func Marker(id string) string {
-	return markerPrefix + id + " -->"
+	return MarkerPrefix + id + " -->"
 }
 
 // Block renders one channel attachment plus its durable provenance marker.

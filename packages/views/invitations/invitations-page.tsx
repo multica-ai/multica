@@ -2,8 +2,12 @@
 
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
-import { isGuestLimitReachedError, isMemberLimitReachedError } from "@multica/core/billing";
+import { api, ApiError } from "@multica/core/api";
+import {
+  isFeatureLockedError,
+  isGuestLimitReachedError,
+  isMemberLimitReachedError,
+} from "@multica/core/billing";
 import {
   myInvitationListOptions,
   workspaceListOptions,
@@ -88,26 +92,24 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
     ? [highlighted, ...pending.filter((inv) => inv.id !== invitationId)]
     : pending;
   const notice =
-    invitationId && !highlighted ? linkedNotice(linked.data, linked.isError) : null;
+    invitationId && !highlighted ? linkedNotice(linked.data, linked.error) : null;
   const busy = accept.isPending || decline.isPending;
 
   const handleAccept = (invitation: Invitation) => {
     setError(null);
     accept.mutate(invitation, {
-      onError: (e) =>
-        setError(
-          isMemberLimitReachedError(e)
-            ? t(($) => $.errors.member_limit_reached, {
-                workspace: invitation.workspace_name || t(($) => $.list.workspace_fallback),
-              })
-            : isGuestLimitReachedError(e)
-            ? t(($) => $.errors.guest_limit_reached, {
-                workspace: invitation.workspace_name || t(($) => $.list.workspace_fallback),
-              })
-            : e instanceof Error
-              ? e.message
-              : t(($) => $.errors.accept_failed),
-        ),
+      onError: (e) => {
+        const workspace = invitation.workspace_name || t(($) => $.list.workspace_fallback);
+        if (isMemberLimitReachedError(e)) {
+          setError(t(($) => $.errors.member_limit_reached, { workspace }));
+        } else if (isGuestLimitReachedError(e)) {
+          setError(t(($) => $.errors.guest_limit_reached, { workspace }));
+        } else if (invitation.role === "guest" && isFeatureLockedError(e)) {
+          setError(t(($) => $.errors.guest_plan_required, { workspace }));
+        } else {
+          setError(e instanceof Error ? e.message : t(($) => $.errors.accept_failed));
+        }
+      },
     });
   };
   const handleDecline = (invitation: Invitation) => {
@@ -199,14 +201,15 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
   );
 }
 
-type LinkedNotice = "not_found" | "accepted" | "declined" | "expired";
+type LinkedNotice = "wrong_account" | "not_found" | "accepted" | "declined" | "expired";
 
 /**
  * Why a linked invitation is not among the pending ones. A still-pending,
  * unexpired invitation gets no notice: it was just declined on this page.
  */
-function linkedNotice(invitation: Invitation | undefined, failed: boolean): LinkedNotice | null {
-  if (failed || !invitation) return "not_found";
+function linkedNotice(invitation: Invitation | undefined, error: Error | null): LinkedNotice | null {
+  if (error instanceof ApiError && error.status === 403) return "wrong_account";
+  if (error || !invitation) return "not_found";
   if (invitation.status === "accepted" || invitation.status === "declined") {
     return invitation.status;
   }
@@ -253,7 +256,9 @@ function InvitationRow({
         <div className="truncate text-caption text-muted-foreground">
           {invitation.role === "admin"
             ? t(($) => $.list.invited_admin, { inviter })
-            : t(($) => $.list.invited_member, { inviter })}
+            : invitation.role === "guest"
+              ? t(($) => $.list.invited_guest, { inviter })
+              : t(($) => $.list.invited_member, { inviter })}
         </div>
       </div>
       <Button variant="ghost" size="sm" onClick={onDecline} disabled={disabled} aria-busy={declining}>

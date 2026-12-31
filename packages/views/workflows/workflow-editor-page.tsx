@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   KeyboardSensor,
@@ -39,10 +39,12 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { statusColumnKeys } from "@multica/core/issues";
 import {
   isFixedWorkflowStatus,
+  issueWorkflowKeys,
   routesByInstructions,
   statusAcceptsHandoff,
   useCreateIssueWorkflow,
   useDeleteIssueWorkflow,
+  useIssueWorkflowPresence,
   useIssueWorkflows,
   useUpdateIssueWorkflow,
   workflowMiddleKeys,
@@ -87,7 +89,7 @@ import { WorkflowMappingDialog } from "./workflow-mapping-dialog";
  * them apart from the read-only note under them.
  */
 const INLINE_FIELD =
-  "-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md bg-transparent px-1.5 outline-none transition-colors placeholder:text-muted-foreground read-only:cursor-default hover:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:ring-1 focus-visible:[&:not(:read-only)]:ring-ring/40";
+  "-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md bg-transparent px-1.5 outline-none transition-colors placeholder:text-muted-foreground read-only:cursor-default hover:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:ring-1 focus-visible:[&:not(:read-only)]:ring-ring";
 
 /** A new workflow starts from the common delivery loop instead of nothing. */
 const NEW_WORKFLOW_MIDDLE = ["in_progress", "in_review"];
@@ -203,6 +205,7 @@ export function WorkflowEditorPage({
   canDuplicate = canEdit,
   canCreateStatus = canEdit,
   onBack,
+  onGone,
   onOpen,
 }: {
   workflowId: string | null;
@@ -218,6 +221,8 @@ export function WorkflowEditorPage({
    */
   canCreateStatus?: boolean;
   onBack: () => void;
+  /** Leaves a workflow that no longer exists, without keeping its address in history. */
+  onGone: () => void;
   /** Navigates to another workflow's editor (after create, or to a duplicate). */
   onOpen: (target: { id: string } | { duplicateOf: string }) => void;
 }) {
@@ -225,7 +230,9 @@ export function WorkflowEditorPage({
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
-  const { workflows, isLoaded } = useIssueWorkflows(wsId);
+  const { workflows } = useIssueWorkflows(wsId);
+  const queryClient = useQueryClient();
+  const presence = useIssueWorkflowPresence(wsId, workflowId);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const createWorkflow = useCreateIssueWorkflow();
   const updateWorkflow = useUpdateIssueWorkflow();
@@ -326,7 +333,7 @@ export function WorkflowEditorPage({
     return column && "new_name" in column ? column.new_name : labelOf(key);
   };
   const selectedId = selected ?? "todo";
-  const selectedColumn = columns.find((c) => c.id === selectedId && "status_key" in c && statusAcceptsHandoff(c.status_key));
+  const selectedColumn = columns.find((c) => c.id === selectedId && "status_key" in c && statusAcceptsHandoff(c.status_key, catalog));
   const selectedStep: IssueWorkflowStep | null =
     selectedColumn && "status_key" in selectedColumn
       ? { status_key: selectedColumn.status_key, ...(draft.handoffs[selectedColumn.id] ?? NO_HANDOFF) }
@@ -412,22 +419,64 @@ export function WorkflowEditorPage({
     }
   };
 
+  const notFound = t(($) => $.workflows.editor.not_found);
+  const onGoneRef = useRef(onGone);
+  const mountedRef = useRef(true);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    onGoneRef.current = onGone;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Deleted elsewhere, or a saved tab reopened a workflow deleted since. While
+  // this page deletes it, `remove` leaves; if that fails, this decides again.
+  useEffect(() => {
+    if (presence !== "gone" || deleting) return;
+    toast.info(notFound, { id: `workflow-gone:${workflowId}` });
+    onGoneRef.current();
+  }, [presence, deleting, workflowId, notFound]);
+
   const remove = async () => {
     if (!workflowId) return;
+    setDeleting(true);
     try {
       await deleteWorkflow.mutateAsync(workflowId);
       toast.success(t(($) => $.workflows.settings.deleted));
-      onBack();
+      // On desktop the user may have switched tabs meanwhile, and leaving
+      // would navigate the tab they are on now.
+      if (mountedRef.current) onGoneRef.current();
     } catch (err) {
+      setDeleting(false);
       toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.settings.delete_error));
     }
   };
 
-  if (workflowId && isLoaded && !saved) {
+  if (presence === "checking" || presence === "gone") {
     return (
       <div className="space-y-4">
-        <Breadcrumb onBack={onBack} current="" />
-        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.not_found)}</p>
+        <Breadcrumb onBack={onGone} current="" />
+        <Spinner className="size-4" />
+      </div>
+    );
+  }
+  if (presence === "unverified") {
+    // The list page stays mounted under the editor, so a list that failed to
+    // load is not fetched again just by going back to it.
+    const leave = () => {
+      void queryClient.invalidateQueries({ queryKey: issueWorkflowKeys.list(wsId) });
+      onGone();
+    };
+    return (
+      <div className="space-y-4">
+        <Breadcrumb onBack={leave} current="" />
+        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.load_failed)}</p>
+        <Button variant="outline" size="sm" onClick={leave}>
+          {t(($) => $.workflows.editor.back_to_list)}
+        </Button>
       </div>
     );
   }
@@ -668,20 +717,20 @@ export function WorkflowEditorPage({
             </div>
           )}
           {canEdit && missingStatuses.length > 0 && (
-            <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
+            <p role="alert" className="mt-3 text-caption leading-5 text-destructive">
               {t(($) => $.workflows.editor.status_needs_admin, {
                 names: missingStatuses.join(t(($) => $.workflows.list_separator)),
               })}
             </p>
           )}
           {canEdit && brokenRefSteps.length > 0 && (
-            <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
+            <p role="alert" className="mt-3 text-caption leading-5 text-destructive">
               {t(($) => $.workflows.editor.broken_refs, {
                 steps: brokenRefSteps.map(stepLabel).join(t(($) => $.workflows.list_separator)),
               })}
             </p>
           )}
-          <p className="mt-2.5 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.steps_hint)}</p>
+          <p className="mt-3 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.steps_hint)}</p>
         </div>
 
         <StepDetail
@@ -817,7 +866,7 @@ function StepCard({
       ref={sortable?.ref}
       style={sortable?.style}
       className={cn(
-        "flex items-start gap-1 rounded-lg border px-2 py-2.5 transition-colors",
+        "flex items-start gap-1 rounded-lg border px-2 py-2 transition-colors",
         selected ? "border-foreground/20 bg-accent" : "border-surface-border bg-card hover:bg-accent/50",
         off && !selected && "border-dashed bg-transparent",
         sortable?.dragging && "z-10 shadow-surface",
@@ -955,7 +1004,7 @@ function StepDetail({
 
   return (
     <section className="min-w-0 rounded-xl border border-surface-border bg-card lg:sticky lg:top-4">
-      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3.5">
+      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3">
         {statusOptions && canEdit ? (
           // A middle step can switch to another status of the library.
           <DropdownMenu>
@@ -1008,7 +1057,7 @@ function StepDetail({
         {!key && <p className="mb-4 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.status_new_hint)}</p>}
         {off ? (
           <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.step_off)}</p>
-        ) : !key || statusAcceptsHandoff(key) ? (
+        ) : !key || statusAcceptsHandoff(key, catalog) ? (
           // A new status is a middle column, so it always takes a handoff;
           // the save creates the status and keeps the handoff on it.
           <HandoffFields

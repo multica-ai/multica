@@ -168,6 +168,20 @@ SET status = 'cancelled', updated_at = now()
 WHERE workspace_id = $1 AND approver_user_id = $2 AND status = 'pending'
 RETURNING *;
 
+-- name: CancelPendingAppActionRequestsForIssue :many
+-- Deleting an issue withdraws what its runs are still waiting on.
+UPDATE app_action_request
+SET status = 'cancelled', updated_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND status = 'pending'
+RETURNING *;
+
+-- name: CancelPendingAppActionRequestsForChatSession :many
+-- Deleting a chat withdraws what its runs are still waiting on.
+UPDATE app_action_request
+SET status = 'cancelled', updated_at = now()
+WHERE workspace_id = $1 AND chat_session_id = $2 AND status = 'pending'
+RETURNING *;
+
 -- name: ListPendingAppActionRequestsForApprover :many
 -- Requests waiting on the person, and for an admin also every request for a
 -- team account, which any admin answers.
@@ -290,6 +304,12 @@ RETURNING *;
 SELECT * FROM app_tool_class_override
 WHERE workspace_id = $1 AND toolkit_slug = $2;
 
+-- name: ListAppToolClassOverridesForRun :many
+-- Every tool classification override applicable to a run's apps in one query.
+SELECT * FROM app_tool_class_override
+WHERE workspace_id = $1
+  AND toolkit_slug = ANY(sqlc.arg('toolkit_slugs')::text[]);
+
 -- name: GetAppToolClassOverride :one
 SELECT action_class FROM app_tool_class_override
 WHERE workspace_id = $1 AND toolkit_slug = $2 AND tool_slug = $3;
@@ -405,7 +425,10 @@ UPDATE agent_task_queue
 SET handoff_note = CASE
         WHEN handoff_note IS NULL OR handoff_note = '' THEN sqlc.arg('note')::text
         ELSE handoff_note || E'\n\n' || sqlc.arg('note')::text
-    END
+    END,
+    -- A decision that was not made in a verified session takes back the run's
+    -- two-step verification release.
+    context = CASE WHEN sqlc.arg('verified')::bool THEN context ELSE context - 'two_factor_release' END
 WHERE id = $1 AND status = 'queued';
 
 -- name: SetAgentComposioToolkitAllowlist :exec

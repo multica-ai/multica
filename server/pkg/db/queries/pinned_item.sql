@@ -4,8 +4,10 @@ WHERE workspace_id = $1 AND user_id = $2
 ORDER BY position ASC, created_at ASC;
 
 -- name: CreatePinnedItem :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO pinned_item (workspace_id, user_id, item_type, item_id, position)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: DeletePinnedItem :exec

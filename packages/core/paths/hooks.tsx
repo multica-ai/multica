@@ -2,6 +2,7 @@
 
 import { createContext, use, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { isProjectWorkbenchEnabled } from "../feature-flags";
 import type { Workspace } from "../types";
 import { workspaceListOptions } from "../workspace/queries";
 import { paths, type WorkspacePaths } from "./paths";
@@ -58,6 +59,22 @@ export function useCurrentWorkspace(): Workspace | null {
   const { data: list = [] } = useQuery(workspaceListOptions());
   if (!slug) return null;
   return list.find((w) => w.slug === slug) ?? null;
+}
+
+/**
+ * Evaluates a workspace-scoped release/dogfood flag returned by the server on
+ * the active workspace record (`Workspace.feature_flags`). Fails closed to
+ * `defaultValue` while loading, for guests, or against older servers.
+ */
+export function useWorkspaceFeatureEnabled(key: string, defaultValue = false): boolean {
+  const workspace = useCurrentWorkspace();
+  const value = workspace?.feature_flags?.[key];
+  return typeof value === "boolean" ? value : defaultValue;
+}
+
+/** `isProjectWorkbenchEnabled` for the active workspace. */
+export function useProjectWorkbenchEnabled(): boolean {
+  return isProjectWorkbenchEnabled(useCurrentWorkspace());
 }
 
 /**

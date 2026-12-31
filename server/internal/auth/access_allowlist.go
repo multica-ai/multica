@@ -178,12 +178,13 @@ func CheckUserAccess(ctx context.Context, userID, email string) error {
 	return activeAccessAllowlist.Load().checkUser(ctx, userID, email)
 }
 
-// CheckAccountAccess enforces both the temporary disabled-user denylist and
-// ACCESS_ALLOWED_EMAILS. It returns ErrTemporarilyDisabledUser,
+// CheckAccountAccess enforces both the account's state and
+// ACCESS_ALLOWED_EMAILS. Paths that act for an account without passing the API
+// auth middleware call it. It returns ErrAccountDeleted, ErrAccountSuspended,
 // ErrAccessNotAllowed, a lookup error, or nil.
 func CheckAccountAccess(ctx context.Context, userID, email string) error {
-	if IsTemporarilyDisabledUser(userID, email) {
-		return ErrTemporarilyDisabledUser
+	if err := CheckAccountState(ctx, userID); err != nil {
+		return err
 	}
 	return CheckUserAccess(ctx, userID, email)
 }

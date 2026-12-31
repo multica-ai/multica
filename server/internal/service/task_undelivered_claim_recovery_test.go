@@ -399,7 +399,7 @@ func TestFinalizeTaskClaim_RejectsSupersededGeneration(t *testing.T) {
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM task_token WHERE task_id = $1`, stale.ID) })
 
-	if _, err := svc.FinalizeTaskClaim(ctx, stale, token(fmt.Sprintf("stale-%d", time.Now().UnixNano())), nil, false, nil, nil); !errors.Is(err, ErrClaimGenerationSuperseded) {
+	if _, err := svc.FinalizeTaskClaim(ctx, stale, token(fmt.Sprintf("stale-%d", time.Now().UnixNano())), CommentDeliveryReceipt{}, false, nil, nil); !errors.Is(err, ErrClaimGenerationSuperseded) {
 		t.Fatalf("finalize of the superseded generation: err = %v, want ErrClaimGenerationSuperseded", err)
 	}
 	var tokens int
@@ -409,7 +409,7 @@ func TestFinalizeTaskClaim_RejectsSupersededGeneration(t *testing.T) {
 	if tokens != 0 {
 		t.Fatalf("superseded finalize left %d task tokens, want 0", tokens)
 	}
-	if _, err := svc.FinalizeTaskClaim(ctx, redelivered[0], token(fmt.Sprintf("current-%d", time.Now().UnixNano())), nil, false, nil, nil); err != nil {
+	if _, err := svc.FinalizeTaskClaim(ctx, redelivered[0], token(fmt.Sprintf("current-%d", time.Now().UnixNano())), CommentDeliveryReceipt{}, false, nil, nil); err != nil {
 		t.Fatalf("finalize of the current generation: %v", err)
 	}
 }

@@ -14,10 +14,13 @@ import (
 const SystemRuleBlockersDone = "blockers_done"
 const BlockersDoneInstruction = "All issues this issue was waiting for have ended or were removed from its dependencies. The trigger facts list their statuses. Check cancelled or deleted work before continuing. Start the current assignee's work, using the current project workflow step when present. The platform has not changed this issue's status; if it is blocked, check whether any external wait still applies."
 
-// Ordinary admission consumes the release in the task's insert transaction.
-// Its completion before the scheduler's next pass must not create another run.
+// Ordinary assignment-driven admission (OriginDerived) consumes the release in
+// the task's insert transaction. Its completion before the scheduler's next
+// pass must not create another run. Comment-driven runs (OriginNamed and
+// OriginCommentAssignee) leave a pending release intact so the assignee still
+// gets its blocker-release wakeup.
 func (s *TaskService) createIssueTaskWithBlockerRelease(ctx context.Context, origin RunOrigin, create func(*db.Queries) (db.AgentTaskQueue, error)) (db.AgentTaskQueue, error) {
-	if origin == OriginNamed {
+	if origin != OriginDerived {
 		return create(s.Queries)
 	}
 	var task db.AgentTaskQueue
@@ -27,19 +30,28 @@ func (s *TaskService) createIssueTaskWithBlockerRelease(ctx context.Context, ori
 		if err != nil {
 			return err
 		}
-		if err = q.AcknowledgeIssueBlockerRelease(ctx, task.ID); err != nil {
-			return fmt.Errorf("acknowledge blocker release: %w", err)
-		}
-		return nil
+		return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 	})
 	return task, err
+}
+
+// acknowledgeIssueBlockerRelease consumes the release inside a caller-owned
+// insert transaction when the run is an ordinary derived admission.
+func acknowledgeIssueBlockerRelease(ctx context.Context, q *db.Queries, origin RunOrigin, taskID pgtype.UUID) error {
+	if origin != OriginDerived {
+		return nil
+	}
+	if err := q.AcknowledgeIssueBlockerRelease(ctx, taskID); err != nil {
+		return fmt.Errorf("acknowledge blocker release: %w", err)
+	}
+	return nil
 }
 
 func systemWakeupInstruction(w db.IssueWakeup, settings []byte) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return BlockersDoneInstruction
 	}
-	return ChildDoneInstruction(w.Instruction, settings)
+	return ChildDoneInstruction(w.Instruction, settings, ChildDoneTiming(w))
 }
 
 func evaluateIssueBlockers(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup) (bool, string, map[string]any, error) {
@@ -128,6 +140,9 @@ func systemInboxType(w db.IssueWakeup) string {
 func systemTriggerSummary(w db.IssueWakeup) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return "Wakeup: blockers ended"
+	}
+	if readsDelivery(w) {
+		return "Wakeup: sub-issues delivered"
 	}
 	return "Wakeup: sub-issues closed"
 }

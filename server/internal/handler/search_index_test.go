@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,7 +145,7 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = 'comment edited' WHERE id = $1`, editedComment)
 	dbfx.Exec(t, `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`, liveComment)
 	laterComment := dbfx.Comment(t, second, "comment on a doomed issue", testutil.Cols{"workspace_id": wsID})
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, second)
+	dbfx.Exec(t, testutil.DeleteIssueByID, second)
 	third := dbfx.Issue(t, "Third indexed issue", testutil.Cols{"workspace_id": wsID})
 	dbfx.Exec(t, `UPDATE project SET title = 'Indexed project renamed' WHERE id = $1`, project)
 
@@ -572,6 +573,107 @@ func TestSearchIndexChangesExpireAfterPruning(t *testing.T) {
 		Want(http.StatusGone)
 }
 
+// xidAheadOfDatabase returns an xid far above any this database has assigned,
+// like one a logical dump carries over from a database further along.
+func xidAheadOfDatabase(t *testing.T) uint64 {
+	t.Helper()
+	var xmax string
+	if err := testPool.QueryRow(context.Background(), `SELECT pg_snapshot_xmax(pg_current_snapshot())::text`).Scan(&xmax); err != nil {
+		t.Fatalf("read xmax: %v", err)
+	}
+	n, err := strconv.ParseUint(xmax, 10, 64)
+	if err != nil {
+		t.Fatalf("parse xmax %q: %v", xmax, err)
+	}
+	return n + 1_000_000_000
+}
+
+// A logical dump restored into a database with fewer xids used carries a
+// prune mark above every snapshot the new database issues. It must not expire
+// the cursor a fresh manifest hands out, or every client rebuilds forever.
+func TestSearchIndexChangesIgnorePruneMarkAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIM")
+
+	// The mark is one row shared by every package's tests, and the prune job
+	// resets a mark like this one. Shadow it on a connection of this test's
+	// own instead: a temporary table comes first on the search path.
+	conn, err := pgx.ConnectConfig(ctx, testPool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE search_index_prune_mark (LIKE public.search_index_prune_mark)`); err != nil {
+		t.Fatalf("shadow prune mark: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO search_index_prune_mark (singleton, pruned_through_xid) VALUES (TRUE, $1::text::xid8)`,
+		strconv.FormatUint(xidAheadOfDatabase(t), 10)); err != nil {
+		t.Fatalf("set mark ahead: %v", err)
+	}
+	h := *testHandler
+	h.TxStarter = conn
+
+	cursor := searchIndexManifest(t, wsID).Cursor
+	testutil.Call(t, h.ListSearchIndexChanges,
+		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
+		Want(http.StatusOK)
+}
+
+// The same restore carries member_search_access markers above every snapshot
+// the new database issues; they must not expire a fresh cursor either.
+func TestSearchIndexChangesIgnoreAccessMarkerAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIA")
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM member_search_access WHERE workspace_id = $1`, wsID)
+	})
+	dbfx.Exec(t, `
+		INSERT INTO member_search_access (workspace_id, user_id, changed_xid)
+		VALUES ($1, $2, $3::text::xid8)
+	`, wsID, testUserID, strconv.FormatUint(xidAheadOfDatabase(t), 10))
+
+	cursor := searchIndexManifest(t, wsID).Cursor
+	searchIndexChanges(t, wsID, cursor, 0)
+}
+
+// A cursor ahead of the database was issued under xids it does not share
+// (before a logical restore, or on a timeline a recovery dropped). Catching up
+// from it would treat changes made since as already seen, so it is expired.
+func TestSearchIndexChangesExpireCursorAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIC")
+	since := searchIndexManifest(t, wsID).Cursor
+	cur, err := decodeSearchIndexCursor(since)
+	if err != nil {
+		t.Fatalf("decode manifest cursor: %v", err)
+	}
+	ahead := strconv.FormatUint(xidAheadOfDatabase(t), 10)
+	aheadSnapshot := ahead + ":" + ahead + ":"
+
+	for name, cursor := range map[string]searchIndexCursor{
+		"since ahead": {Since: aheadSnapshot},
+		"target ahead": {
+			Since: cur.Since, Target: aheadSnapshot,
+			AfterXid: "1", AfterType: "issue", AfterID: "00000000-0000-0000-0000-000000000000",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.Call(t, testHandler.ListSearchIndexChanges,
+				searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID,
+					map[string]any{"cursor": encodeSearchIndexCursor(cursor)})).
+				Want(http.StatusGone)
+		})
+	}
+	searchIndexChanges(t, wsID, since, 0)
+}
+
 func TestSearchIndexChangesRejectInvalidCursors(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -622,7 +724,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	ctx := context.Background()
 	const slug = "handler-tests-delete-search-index"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug, description) VALUES ('Search Index Teardown', $1, '') RETURNING id
@@ -631,7 +733,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM search_index_change WHERE workspace_id = $1`, wsID)
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, testUserID); err != nil {
 		t.Fatalf("create owner member: %v", err)

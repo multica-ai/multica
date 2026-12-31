@@ -101,6 +101,7 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       action("showShortcuts"),
       action("toggleSidebar"),
       action("toggleRightSidebar"),
+      action("cyclePageWidth"),
       action("toggleChat"),
       action("newChat"),
     ],

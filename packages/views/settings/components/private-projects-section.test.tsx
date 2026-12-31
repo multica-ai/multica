@@ -149,15 +149,24 @@ it("reports a failed join and keeps the confirmation open to retry in place", as
   expect(toast.success).toHaveBeenCalledWith("You joined Secret Plan");
 });
 
-it("says so when there are no private projects, and offers a retry when loading fails", async () => {
+it("hides the section when there are no private projects, and offers a retry when loading fails", async () => {
   projects = [];
-  const { unmount } = renderSection();
-  expect(await screen.findByText("This workspace has no private projects.")).toBeVisible();
+  const { container, unmount } = renderSection();
+  await waitFor(() => expect(api.listPrivateProjectsForOwner).toHaveBeenCalledTimes(1));
+  expect(container).toBeEmptyDOMElement();
   unmount();
   qc.clear();
 
   api.listPrivateProjectsForOwner.mockRejectedValueOnce(new Error("boom"));
-  renderSection();
+  const retryView = renderSection();
   await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("This workspace has no private projects.")).toBeVisible();
+  await waitFor(() => expect(api.listPrivateProjectsForOwner).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(retryView.container).toBeEmptyDOMElement());
+});
+
+it("keeps the membership status label single-line alongside the Open action", async () => {
+  renderSection();
+
+  const status = await screen.findByText("You're a member");
+  expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
 });

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
+import { recordCanonicalPathRewrite } from "@multica/core/desktop-handoff";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
+import { useT } from "../../i18n";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 
@@ -40,21 +42,29 @@ export function useCanonicalIssueUrl(
   const navigation = useNavigation();
   // A deliverable link keeps its `/deliverables/{name}` tail: dropping it
   // would turn the address into a plain issue link while the file is open.
+  const fromRef = issueRouteRef({ id: routeId, identifier: null });
   const canonicalRef = identifier ? issueRouteRef({ id: routeId, identifier }) : null;
-  const canonicalHref = canonicalRef
-    ? `${deliverable ? paths.issueDeliverable(canonicalRef, deliverable) : paths.issueDetail(canonicalRef)}${hash}`
+  const fromPathname = deliverable
+    ? paths.issueDeliverable(fromRef, deliverable)
+    : paths.issueDetail(fromRef);
+  const canonicalPathname = canonicalRef
+    ? deliverable
+      ? paths.issueDeliverable(canonicalRef, deliverable)
+      : paths.issueDetail(canonicalRef)
     : null;
+  const canonicalHref = canonicalPathname ? `${canonicalPathname}${hash}` : null;
   // `useWorkspacePaths()` and the navigation adapter are both rebuilt on
   // render, so this ref — not the dependency array — is what guarantees the
   // replace runs once per target instead of on every commit.
   const replacedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!canonicalHref || routeId === identifier) return;
+    if (!canonicalHref || !canonicalPathname || routeId === identifier) return;
     if (replacedRef.current === canonicalHref) return;
     replacedRef.current = canonicalHref;
+    recordCanonicalPathRewrite(fromPathname, canonicalPathname);
     navigation.replace(canonicalHref);
-  }, [canonicalHref, identifier, routeId, navigation]);
+  }, [canonicalHref, canonicalPathname, fromPathname, identifier, routeId, navigation]);
 }
 
 export function parseCommentHighlightHash(hash: string): string | undefined {
@@ -88,11 +98,12 @@ function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: 
 export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetailRouteProps) {
   const wsId = useWorkspaceId();
   const {
-    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
+    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry,
   } = useCanonicalIssue(wsId, routeId);
   const highlight = useHighlightHash();
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
+  const { t } = useT("issues");
 
   useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
   // A UUID or differently-cased address is about to be rewritten, which mounts
@@ -127,14 +138,17 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   // unbounded request loop that never settles. See `CanonicalIssue.notFound`.
   if (notFound || !canonicalId) return <IssueNotFound showBackLink={!onDelete} />;
 
-  // The page hosts a side peek so Shift+Click on an issue mention in the
-  // description or comments opens it floating over the page. Keyed so moving
-  // to another issue closes the peek.
+  // The page hosts a docked side preview so Shift+Click on an issue mention in
+  // the description or comments opens it beside the page. Keyed so moving to
+  // another issue closes the preview.
   return (
-    <IssuePeekHost key={canonicalId}>
+    <IssuePeekHost
+      key={canonicalId}
+      scopeLabel={t(($) => $.peek.issue_scope)}
+      highlightStepMention
+    >
       <IssueDetail
         issueId={canonicalId}
-        skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         highlightCommentId={landsHere ? highlight.commentId : undefined}
         highlightAppRequestId={landsHere ? highlight.appRequestId : undefined}

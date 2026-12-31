@@ -79,6 +79,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"share-links/{code}":             {why: "a workspace join link"},
 	"share-links/{linkId}":           {why: "a workspace join link"},
 	"tokens/{id}":                    {why: "the caller's own access token"},
+	"passkeys/{id}":                  {why: "the caller's own passkey"},
 	"grants/{id}":                    {why: "the caller's own MCP OAuth grant"},
 	"checkout-sessions/{sessionId}":  {why: "a billing checkout"},
 	"themes/{themeId}":               {why: "a theme store entry"},
@@ -88,12 +89,14 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"plugin-surfaces/{token}":        {why: "a signed plugin surface URL"},
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
 	"update/{updateId}":              {why: "a runtime update request"},
+	"restart/{restartId}":            {why: "a daemon restart request scoped to a workspace, runtime owner and machine"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
 	"local-skills/{requestId}":       {why: "a runtime local-skill request"},
 	"import/{requestId}":             {why: "a runtime local-skill import request"},
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"instruction-changes/{id}":       {why: "new instructions for a workspace agent that wait for the caller"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
@@ -127,6 +130,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"pins/{itemId}":                  {why: "the caller's own pin, removed without reading what it names"},
 	"app-requests/{id}":              {why: "an app action request, answered only by the human it was raised for"},
 	"connections/{id}":               {why: "an app or Composio connection"},
+	"channel-bindings/{bindingId}":   {why: "the caller's own chat account link"},
 	"connections/{connectionId}":     {why: "a VCS connection"},
 	"installations/{installationId}": {why: "a chat or VCS integration installation"},
 	"plugins/{installationId}":       {why: "a plugin installation"},
@@ -154,6 +158,7 @@ var routePrefixesNotProbed = map[string]string{
 var privateProjectRoutesNotProbed = map[string]string{
 	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
 	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/projects/{id}/checkin/silent":    "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
@@ -462,8 +467,8 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	// The insider's control calls create rows no fixture names.
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM autopilot WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project
@@ -502,6 +507,8 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
+	// No release flags: project routes are always on, so their permission
+	// checks have to hold without one.
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
@@ -637,5 +644,54 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		if !walked[key] {
 			t.Errorf("privateProjectRouteRequests lists %q, which the router no longer registers", key)
 		}
+	}
+}
+
+// With no release flag set, POST /api/projects/{id}/description/edits works for a
+// private project's member, and answers an outsider exactly as it answers for a
+// project that does not exist.
+func TestEditProjectDescription_WithoutFlagsHidesPrivateProject(t *testing.T) {
+	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
+	fx.WorkspaceID = fx.Workspace(t, "No flag project routes", "no-flag-routes-"+uuid.NewString())
+	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
+	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
+
+	newAdmin := func(name string) (string, string) {
+		email := "no-flag-" + uuid.NewString() + "@example.test"
+		id := fx.User(t, name, email)
+		fx.Member(t, fx.WorkspaceID, id, "admin")
+		token, err := generateTestJWT(id, email, name)
+		if err != nil {
+			t.Fatalf("sign %s token: %v", name, err)
+		}
+		return id, token
+	}
+	insiderID, insiderToken := newAdmin("No flag insider")
+	_, outsiderToken := newAdmin("No flag outsider")
+
+	projectID := fx.Project(t, "Private project", dbfx.Cols{
+		"visibility":  projectaccess.VisibilityPrivate,
+		"description": "Original private overview",
+	})
+	fx.InsertNoID(t, "project_member", dbfx.Cols{"workspace_id": fx.WorkspaceID, "project_id": projectID, "user_id": insiderID},
+		"project_id = $1 AND user_id = $2", projectID, insiderID)
+
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	callEdit := func(token, pid string) routeAnswer {
+		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+pid+"/description/edits", strings.NewReader(`{"edits":[{"old_text":"Original","new_text":"Mutated"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-ID", fx.WorkspaceID)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return routeAnswer{rec.Code, rec.Body.String()}
+	}
+
+	outsiderResp := callEdit(outsiderToken, projectID)
+	if missingResp := callEdit(outsiderToken, uuid.NewString()); outsiderResp != missingResp || outsiderResp.status != http.StatusNotFound {
+		t.Fatalf("outsider edit = %s, missing project edit = %s, want the same 404", outsiderResp, missingResp)
+	}
+	if resp := callEdit(insiderToken, projectID); resp.status != http.StatusOK {
+		t.Fatalf("insider edit = %s, want 200", resp)
 	}
 }

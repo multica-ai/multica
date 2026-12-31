@@ -49,7 +49,7 @@ func createHandlerTestChatSession(t *testing.T, agentID string) string {
 		t.Fatalf("failed to create handler test chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 	return sessionID
 }
@@ -332,6 +332,80 @@ func TestUploadFileResolvesWorkspaceViaSlugHeader(t *testing.T) {
 		"slug-upload.txt",
 	); err != nil {
 		t.Fatalf("cleanup attachment: %v", err)
+	}
+}
+
+// TestUploadFile_FilenamesRoundTripThroughSignedDownload uploads files with
+// ordinary and unusual names and checks the stored key, the kept display name
+// and the signed redirect that serves each one.
+func TestUploadFile_FilenamesRoundTripThroughSignedDownload(t *testing.T) {
+	if testPool == nil {
+		t.Skip("test database not available")
+	}
+	origStorage, origCfg, origSigner := testHandler.Storage, testHandler.cfg, testHandler.CFSigner
+	store := &mockStorage{}
+	testHandler.Storage = store
+	testHandler.cfg.AttachmentDownloadMode = "cloudfront"
+	testHandler.CFSigner = testCloudFrontSigner(t)
+	t.Cleanup(func() {
+		testHandler.Storage, testHandler.cfg, testHandler.CFSigner = origStorage, origCfg, origSigner
+	})
+
+	for _, tc := range []struct{ filename, ext string }{
+		{"report.pdf", ".pdf"},
+		{"\u7167\u7247 1.PNG", ".PNG"},
+		{"README", ""},
+		{"notes.\u6587\u672c", ""},
+		{`notes.a"b*c?d%e`, ""},
+	} {
+		t.Run(tc.filename, func(t *testing.T) {
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			part, err := writer.CreateFormFile("file", tc.filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			part.Write([]byte("content"))
+			writer.Close()
+			req := httptest.NewRequest("POST", "/api/upload-file", &body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			req.Header.Set("X-User-ID", testUserID)
+			req.Header.Set("X-Workspace-ID", testWorkspaceID)
+			w := httptest.NewRecorder()
+			testHandler.UploadFile(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("upload: status = %d, body=%s", w.Code, w.Body.String())
+			}
+			var resp AttachmentResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, resp.ID) })
+
+			key := "workspaces/" + testWorkspaceID + "/" + resp.ID + tc.ext
+			if _, ok := store.files[key]; !ok {
+				t.Fatalf("no object stored under %q", key)
+			}
+			if resp.Filename != tc.filename {
+				t.Fatalf("filename = %q, want %q", resp.Filename, tc.filename)
+			}
+
+			dlReq, dl := newDownloadRequest(t, resp.ID, testWorkspaceID)
+			testHandler.DownloadAttachment(dl, dlReq)
+			if dl.Code != http.StatusFound {
+				t.Fatalf("download: status = %d, body=%s", dl.Code, dl.Body.String())
+			}
+			loc, err := url.Parse(dl.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("parse Location: %v", err)
+			}
+			if loc.Path != "/"+key {
+				t.Fatalf("download path = %q, want %q", loc.Path, "/"+key)
+			}
+			if got, want := loc.Query().Get("response-content-disposition"), storage.AttachmentContentDisposition(tc.filename); got != want {
+				t.Fatalf("response-content-disposition = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -1043,7 +1117,7 @@ func TestDownloadAttachment_BareNavigationDeniesNonMemberWith404(t *testing.T) {
 	`).Scan(&foreignWorkspaceID); err != nil {
 		t.Fatalf("seed foreign workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteWorkspaceByID, foreignWorkspaceID) })
 
 	key := "downloads/bare-nav-foreign.txt"
 	store.put(key, []byte("foreign-body"))

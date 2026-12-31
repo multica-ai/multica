@@ -355,7 +355,8 @@ WHERE reply.installation_id IN (SELECT id FROM previous)
 -- agents are hard-deleted, remove every channel installation they own — plus all
 -- of each installation's dependent rows — so no orphaned installation keeps
 -- occupying its bot's (channel_type, app_id) routing slot after its agent is gone
--- (#4810). MUST run in the same tx as, and BEFORE, DeleteSystemAgentsByRuntime.
+-- (#4810). MUST run in the same tx as, and BEFORE, the system agents are deleted
+-- (deleteRuntimeSystemAgents).
 -- Mirrors the agent hard-delete predicate (runtime_id, kind = 'system') exactly.
 --
 -- Scoped to kind = 'system' since MUL-5559: a user agent now survives its
@@ -396,9 +397,13 @@ cleared_chat_sessions AS (
     RETURNING chat_session_id
 ),
 cleared_chat_contexts AS (
+    -- One array, not two IN (subquery) arms under OR, which no index can serve.
     DELETE FROM channel_chat_context_generation
-    WHERE chat_session_id IN (SELECT chat_session_id FROM cleared_chat_sessions)
-       OR chat_session_id IN (SELECT id FROM doomed_sessions)
+    WHERE chat_session_id = ANY(ARRAY(
+        SELECT chat_session_id FROM cleared_chat_sessions
+        UNION ALL
+        SELECT id FROM doomed_sessions
+    ))
 ),
 cleared_outbound_cards AS (
     -- Reach channel_outbound_card_message (keyed by chat_session_id, no FK)
@@ -518,7 +523,8 @@ WHERE id = $1
 -- before calling. ON CONFLICT DO UPDATE is still gated on multica_user_id
 -- matching, so a second redeemer cannot steal an already-bound user id;
 -- a cross-user conflict updates zero rows and the caller maps that to
--- ErrBindingAlreadyAssigned. config carries secondary identity (union_id).
+-- ErrBindingAlreadyAssigned. config carries secondary identity (union_id) and
+-- the platform display name (display_name) when they are known.
 INSERT INTO channel_user_binding (
     workspace_id, multica_user_id, installation_id,
     channel_type, channel_user_id, config
@@ -625,6 +631,70 @@ LIMIT 1;
 -- workspace, across all installations in that workspace.
 DELETE FROM channel_user_binding
 WHERE workspace_id = $1 AND multica_user_id = $2;
+
+-- name: ListChannelUserBindingsForUser :many
+-- The chat accounts linked to one Multica user, across workspaces, for the
+-- list in their own settings.
+SELECT
+    b.id,
+    b.workspace_id,
+    b.channel_type,
+    b.channel_user_id,
+    COALESCE(b.config ->> 'display_name', '')::text AS channel_user_name,
+    b.bound_at,
+    w.name AS workspace_name,
+    COALESCE(a.name, '')::text AS agent_name
+FROM channel_user_binding b
+JOIN workspace w ON w.id = b.workspace_id
+LEFT JOIN channel_installation ci ON ci.id = b.installation_id
+LEFT JOIN agent a ON a.id = ci.agent_id
+WHERE b.multica_user_id = $1
+ORDER BY b.bound_at DESC, b.id;
+
+-- name: UnlinkChannelUserBinding :many
+-- Unlinks one of the caller's own chat accounts and returns every binding that
+-- went. No rows means the binding does not exist or is someone else's.
+--
+-- Slack bindings are shared between the bots of a workspace
+-- (FindReusableChannelUserBinding), so the caller's bindings for the same
+-- Slack account go together; one left behind would restore the link on the
+-- next message to any of those bots.
+--
+-- A direct chat is routed by (installation, chat) alone, so its current route
+-- is retired as well. Otherwise the next Multica user this chat account links
+-- to would continue the caller's private Chat. The Chat itself is kept. The
+-- creator predicate finds the caller's direct Chats without knowing each
+-- platform's chat id format; another account they linked to the same bot
+-- starts a new Chat on its next message too.
+WITH target AS (
+    SELECT * FROM channel_user_binding AS chosen
+    WHERE chosen.id = sqlc.arg('id') AND chosen.multica_user_id = sqlc.arg('multica_user_id')
+), unlinked AS (
+    DELETE FROM channel_user_binding AS b
+    USING target
+    WHERE b.multica_user_id = target.multica_user_id
+      AND (
+          b.id = target.id
+          OR (
+              target.channel_type = 'slack'
+              AND b.channel_type = target.channel_type
+              AND b.workspace_id = target.workspace_id
+              AND b.channel_user_id = target.channel_user_id
+          )
+      )
+    RETURNING b.*
+), retired_routes AS (
+    UPDATE channel_chat_session_binding AS route
+    SET retired_at = now(),
+        history_end_message_id = route.last_message_id
+    FROM unlinked, chat_session AS s
+    WHERE route.installation_id = unlinked.installation_id
+      AND route.chat_type = 'p2p'
+      AND route.retired_at IS NULL
+      AND s.id = route.chat_session_id
+      AND s.creator_id = unlinked.multica_user_id
+)
+SELECT workspace_id, installation_id, channel_type FROM unlinked;
 
 -- name: CreateChannelChatSessionBinding :one
 -- channel_chat_id is the session-isolation key (one chat_session per
@@ -1121,9 +1191,9 @@ WHERE chat_session_id = $1;
 -- 15-minute token. The HASH is stored, never the raw token.
 INSERT INTO channel_binding_token (
     token_hash, workspace_id, installation_id, channel_type,
-    channel_user_id, expires_at
+    channel_user_id, channel_user_name, expires_at
 ) VALUES (
-    $1, $2, $3, $4, $5,
+    $1, $2, $3, $4, $5, sqlc.arg('channel_user_name'),
     LEAST(sqlc.arg('expires_at')::timestamptz, now() + INTERVAL '15 minutes')
 )
 RETURNING *;
@@ -1158,6 +1228,26 @@ WHERE installation_id = $1
   AND created_at >= now() - sqlc.arg('mint_interval')::interval
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: PreviewChannelBindingToken :one
+-- What a live link would bind, for the confirmation page. Read-only: the token
+-- stays redeemable. The liveness predicates match ConsumeChannelBindingToken,
+-- and channel_type keeps a link to the platform it was minted for.
+SELECT
+    t.workspace_id,
+    t.installation_id,
+    t.channel_user_id,
+    t.channel_user_name,
+    w.name AS workspace_name,
+    a.name AS agent_name
+FROM channel_binding_token t
+JOIN workspace w ON w.id = t.workspace_id
+JOIN channel_installation ci ON ci.id = t.installation_id
+JOIN agent a ON a.id = ci.agent_id
+WHERE t.token_hash = sqlc.arg('token_hash')
+  AND t.channel_type = sqlc.arg('channel_type')
+  AND t.consumed_at IS NULL
+  AND t.expires_at > now();
 
 -- name: ConsumeChannelBindingToken :one
 -- Atomic redemption: returns the row only if the hash exists, is

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { memberListOptions } from "@/data/queries/members";
-import { agentListOptions } from "@/data/queries/agents";
+import { agentListOptions, agentNameListOptions } from "@/data/queries/agents";
 import { squadListOptions } from "@/data/queries/squads";
 
 /**
@@ -16,7 +16,13 @@ export function useActorLookup() {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const { data: agentNames = [] } = useQuery(agentNameListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
+
+  // Someone else's private agent is not in the list, but is shown where it
+  // took part.
+  const findAgent = (id: string) =>
+    agents.find((a) => a.id === id) ?? agentNames.find((a) => a.id === id);
 
   const getName = (
     type: "member" | "agent" | "squad" | null | undefined,
@@ -28,8 +34,7 @@ export function useActorLookup() {
       return m?.name ?? "Unknown";
     }
     if (type === "agent") {
-      const a = agents.find((a) => a.id === id);
-      return a?.name ?? "Unknown Agent";
+      return findAgent(id)?.name ?? "Unknown Agent";
     }
     return squads.find((s) => s.id === id)?.name ?? "Squad";
   };
@@ -43,7 +48,7 @@ export function useActorLookup() {
       return members.find((m) => m.user_id === id)?.avatar_url ?? null;
     }
     if (type === "agent") {
-      return agents.find((a) => a.id === id)?.avatar_url ?? null;
+      return findAgent(id)?.avatar_url ?? null;
     }
     return squads.find((s) => s.id === id)?.avatar_url ?? null;
   };

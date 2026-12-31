@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -24,15 +26,21 @@ const (
 	environmentTickInterval = 15 * time.Second
 	// Detection shells out to lsof on macOS, so it runs at half the tick rate.
 	environmentDetectEvery = 2
-	// A live snapshot is re-sent at least this often so the server can tell a
-	// daemon that went away from one that has nothing new to say.
-	environmentHeartbeat    = time.Minute
-	environmentReportedFile = "reported.json"
-	environmentStartTimeout = 10 * time.Minute
+	// A live snapshot is re-sent at least this often so a server that predates
+	// changes_only can tell a daemon that went away from one that has nothing
+	// new to say. Newer servers tell that from the runtime heartbeat.
+	environmentHeartbeat = time.Minute
+	// A server that answers changes_only still gets each live snapshot this
+	// often. It corrects a row the server got wrong or lost, and it is how
+	// the daemon notices a server rolled back to one that wants the minute
+	// heartbeat again.
+	environmentChangesOnlyResend = 15 * time.Minute
+	environmentReportedFile      = "reported.json"
+	environmentStartTimeout      = 10 * time.Minute
 )
 
 type environmentReporter interface {
-	ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) error
+	ReportTaskEnvironments(ctx context.Context, taskID string, envs []TaskEnvironmentReport) (changesOnly bool, err error)
 }
 
 // environmentService supervises the environments tasks start with
@@ -40,12 +48,18 @@ type environmentReporter interface {
 // reports both to the issue each task belongs to.
 type environmentService struct {
 	manager        *localenv.Manager
+	initialized    atomic.Bool
 	detector       *localenv.Detector
 	client         environmentReporter
 	logger         *slog.Logger
 	workspacesRoot string
 	stateDir       string
 	wake           chan struct{}
+	// trashPath is where a released worktree is moved to be deleted; see
+	// execenv.LocalWorktree.TrashPath.
+	trashPath func(string) (string, error)
+	// releasing is set while releaseWorktrees has work in flight.
+	releasing atomic.Bool
 
 	mu sync.Mutex
 	// tasks maps the env root of each running task to its identity, so a
@@ -57,6 +71,9 @@ type environmentService struct {
 	sticky map[string]string
 	// reported is owned by the report loop: task ID → the last snapshot sent.
 	reported map[string]reportedSnapshot
+	// changesOnly, also the report loop's, is the server's last answer on
+	// whether an unchanged snapshot still has to be re-sent as a heartbeat.
+	changesOnly bool
 	// claiming marks runtimes with a command claim in flight; claimAgain
 	// asks that claim to run once more for a hint that arrived meanwhile.
 	claiming   map[string]bool
@@ -77,9 +94,13 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		root = resolved
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
+	manager, detector := localenv.NewManager(stateDir, logger), localenv.NewDetector(ignoreCommands)
+	if cfg.EnvPublicHost != "" {
+		manager.PublicHost, detector.PublicHost = cfg.EnvPublicHost, cfg.EnvPublicHost
+	}
 	return &environmentService{
-		manager:        localenv.NewManager(stateDir, logger),
-		detector:       localenv.NewDetector(ignoreCommands),
+		manager:        manager,
+		detector:       detector,
 		client:         client,
 		logger:         logger,
 		workspacesRoot: root,
@@ -158,16 +179,57 @@ func (s *environmentService) servesFrom(dir string) bool {
 	return false
 }
 
+// reserveRemoval is execenv.LocalWorktree.ReserveRemoval. Only declared
+// environments keep a worktree: a detected server is stopped with its run.
+func (s *environmentService) reserveRemoval(worktreePath string) (release func(), ok bool) {
+	if s == nil {
+		return func() {}, true
+	}
+	return s.manager.ReserveRemoval(worktreePath)
+}
+
+// releaseWorktrees removes the worktrees Finalize kept for an environment once
+// the last environment in them has ended. It works in the background, because
+// it waits for the repository's git lock. A removal that fails is tried again
+// for as long as the ended environment stays in the snapshot; after that the
+// worktree goes with its task directory, when GC removes that.
+func (s *environmentService) releaseWorktrees() {
+	worktrees := make(map[string]bool) // whether every environment in it has ended
+	for _, env := range s.manager.Snapshot() {
+		root, _, ok := resolveWorktreePriorEnvRoot(s.workspacesRoot, env.Dir)
+		if !ok {
+			continue
+		}
+		path := filepath.Join(root, execenv.LocalWorktreeDirName)
+		othersEnded, seen := worktrees[path]
+		ended := env.State == localenv.StateExited || env.State == localenv.StateStopped
+		worktrees[path] = ended && (othersEnded || !seen)
+	}
+	maps.DeleteFunc(worktrees, func(path string, ended bool) bool {
+		_, err := os.Lstat(path)
+		return !ended || err != nil
+	})
+	if len(worktrees) == 0 || !s.releasing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.releasing.Store(false)
+		for path := range worktrees {
+			if err := execenv.ReleaseRetainedWorktree(path, s.reserveRemoval, s.trashPath, s.logger); err != nil {
+				s.logger.Warn("environments: could not remove the worktree of an ended environment", "path", path, "error", err)
+			}
+		}
+	}()
+}
+
 // hasActive reports whether any supervised or detected local environment is
 // currently running.
 func (s *environmentService) hasActive() bool {
 	if s == nil {
 		return false
 	}
-	for _, env := range s.manager.Snapshot() {
-		if env.State == localenv.StateStarting || env.State == localenv.StateRunning {
-			return true
-		}
+	if s.manager.HasActive() {
+		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,20 +291,30 @@ func (s *environmentService) nudge() {
 	}
 }
 
+// LoadLocalEnvironmentsReadOnly loads live persisted environments without disk writes or goroutines.
+func (d *Daemon) LoadLocalEnvironmentsReadOnly() error {
+	if d == nil || d.environments == nil || d.environments.manager == nil {
+		return nil
+	}
+	return d.environments.manager.LoadReadOnly()
+}
+
 func (s *environmentService) run(ctx context.Context) {
 	if s == nil {
 		return
 	}
-	if err := s.manager.Load(); err != nil {
-		s.logger.Warn("environments: load state failed", "error", err)
+	loadErr := s.manager.Load()
+	if loadErr != nil {
+		s.logger.Warn("environments: load state failed", "error", loadErr)
 	}
 	s.loadReported()
 	ticker := time.NewTicker(environmentTickInterval)
 	defer ticker.Stop()
 	for tick := 0; ; tick++ {
 		s.manager.Tick()
+		s.releaseWorktrees()
 		if tick%environmentDetectEvery == 0 {
-			s.detect(ctx)
+			s.initialized.Store(s.detect(ctx) && loadErr == nil)
 		}
 		s.report(ctx, time.Now())
 		select {
@@ -256,15 +328,16 @@ func (s *environmentService) run(ctx context.Context) {
 	}
 }
 
-func (s *environmentService) detect(ctx context.Context) {
+func (s *environmentService) detect(ctx context.Context) bool {
 	found, err := s.detector.Detect(ctx, s.resolve, s.manager.Owner)
 	if err != nil {
 		s.logger.Debug("environments: detection failed", "error", err)
-		return
+		return false
 	}
 	s.mu.Lock()
 	s.detected = found
 	s.mu.Unlock()
+	return true
 }
 
 // resolve attributes a working directory to the issue task whose env root
@@ -297,8 +370,9 @@ func (s *environmentService) resolve(cwd string) (localenv.Task, bool) {
 	return localenv.Task{TaskID: meta.TaskID, IssueID: meta.IssueID, WorkspaceID: meta.WorkspaceID, RootDir: envRoot}, true
 }
 
-// report sends each task's snapshot when it changed, as a heartbeat while it
-// is not empty, and once more as empty after its last environment is gone.
+// report sends each task's snapshot when it changed, again after a while
+// while it is not empty (every minute for a server that still asks for a
+// heartbeat), and once more as empty after its last environment is gone.
 func (s *environmentService) report(ctx context.Context, now time.Time) {
 	groups := make(map[string][]localenv.Environment)
 	declared := s.manager.Snapshot()
@@ -359,13 +433,18 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 		if !had && len(envs) == 0 {
 			continue
 		}
-		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || now.Sub(prev.sentAt) < environmentHeartbeat) {
+		resend := environmentHeartbeat
+		if s.changesOnly {
+			resend = environmentChangesOnlyResend
+		}
+		if had && prev.fingerprint == fingerprint && (len(envs) == 0 || now.Sub(prev.sentAt) < resend) {
 			continue
 		}
-		err := s.client.ReportTaskEnvironments(ctx, taskID, toEnvironmentReports(envs))
+		changesOnly, err := s.client.ReportTaskEnvironments(ctx, taskID, toEnvironmentReports(envs))
 		var reqErr *requestError
 		switch {
 		case err == nil:
+			s.changesOnly = changesOnly
 		case errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusForbidden):
 			// The task is gone or belongs to a workspace this daemon left;
 			// nothing will ever accept its snapshot.

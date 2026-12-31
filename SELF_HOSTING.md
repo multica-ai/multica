@@ -82,13 +82,39 @@ cd multica
 make selfhost
 ```
 
-`make selfhost` automatically creates `.env` from the example, generates a random `JWT_SECRET`, and starts all services via Docker Compose.
+When `.env` is missing, `make selfhost` and `make selfhost-build` copy `.env.example` and generate random values for `JWT_SECRET`, `POSTGRES_PASSWORD` and `MULTICA_VCS_SECRET_KEY`. They reuse an existing `.env`.
 
 By default it pulls the latest stable release images from GHCR. To build the backend/web from your current checkout instead, run `make selfhost-build`.
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-Once ready:
+If the default package sources are slow or blocked on your network, set any of these for `make selfhost-build`. For a first build, pass them as environment variables, for example `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Do not create a `.env` that holds only these settings: an existing `.env` is reused as is, so the required secrets are not generated and startup fails. Add them to `.env` only once it has been initialized. Unset or empty values use the default:
+
+| Variable | Default | Used for |
+|---|---|---|
+| `MULTICA_BUILD_GOPROXY` | `https://proxy.golang.org,direct` | Go modules (backend) |
+| `MULTICA_BUILD_NPM_REGISTRY` | `https://registry.npmjs.org` | pnpm and npm packages (web, collab) |
+| `MULTICA_BUILD_ALPINE_MIRROR` | `https://dl-cdn.alpinelinux.org/alpine` | Alpine packages (all images) |
+
+Use only mirrors you trust, and never put credentials in these URLs. The finished images keep the Alpine mirror for later `apk add` calls, and the URLs can also remain in installed package metadata, image history and build provenance.
+
+With plain `docker build`, pass them as `--build-arg` without the `MULTICA_BUILD_` prefix. Omit an argument to use its default: an empty value is not replaced there and can break the build.
+
+These settings do not cover:
+
+- **Base images.** Use a registry mirror in the Docker daemon configuration.
+- **Web fonts.** The web build downloads fonts from `fonts.googleapis.com` and `fonts.gstatic.com`, and fails if it cannot reach them and has no cached copy.
+
+Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
+
+Check [readiness](SELF_HOSTING_ADVANCED.md#health-check) before signing in. Use the published backend port if you changed it. Wait for HTTP 200 with both `db` and `migrations` set to `ok`.
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps --all
+curl -fsS http://localhost:8080/readyz
+```
+
+Use the following addresses with the default ports.
 
 - **Frontend:** http://localhost:3000
 - **Backend API:** http://localhost:8080
@@ -152,7 +178,7 @@ You also need at least one AI agent CLI installed:
 - [Muse Code](https://dev.meta.ai/docs/muse-code) (`muse` 1.4.10+ on PATH)
 - [Oh-My-Pi](https://omp.sh) (`omp` on PATH)
 - [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw/blob/master/docs/book/src/getting-started/quickstart.md#install) (`zeroclaw` 0.8.0+ on PATH)
-- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux)
+- [ZCode](https://zcode.z.ai/) (`zcode` 0.16.0+ on PATH, or ZCode Desktop on macOS/Linux/Windows)
 
 ### b) One-command setup
 
@@ -188,6 +214,38 @@ multica daemon status
 2. Navigate to **Team → Runtimes** in the sidebar — you should see your machine listed
 3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
+
+### Review an agent’s changes before opening a pull request
+
+If only reviewers push to your repository, ask the agent to commit without pushing and report the starting commit, checkout path and test command on the issue. For a managed repository, use the path printed by `multica repo checkout`, not the parent task directory.
+
+Once the run stops, set `base` to that starting commit. In the agent's checkout, check that the commits and files belong to this issue:
+
+```bash
+git status --short
+git log --oneline --stat "$base"..HEAD
+git diff "$base" HEAD
+```
+
+Stop if the checkout is dirty or the range includes unrelated changes or merge commits. The export omits uncommitted files and skips merges. Run the project's checks here first.
+
+Export promptly, before closing the issue. The daemon can remove the task directory, including unpushed commits (see [Workspace garbage collection](CLI_AND_DAEMON.md#workspace-garbage-collection)). Set `patch` to a new absolute file path outside the entire task directory and the review clone. Save the output of `git log --reverse --format=%B "$base"..HEAD` alongside the patch for comparison, then export the reviewed commits:
+
+```bash
+git format-patch --binary --stdout "$base"..HEAD > "$patch"
+```
+
+In a clean clone of the target repository, point `patch` at the exported file. Replace `main` and `review/issue-123` with your target and a new review branch:
+
+```bash
+git fetch origin &&
+  git switch --no-track -c review/issue-123 origin/main &&
+  git am --no-3way --keep-non-patch "$patch"
+```
+
+If a patch conflicts, run `git am --abort` and ask for an update against the current target. After a successful replay, compare `git log --reverse --format=%B origin/main..HEAD` with the saved messages. **Stop if they differ.** `--keep-non-patch` preserves prefixes such as `[MUL-1]`, but a line containing only `---` in a commit body can still truncate the message and remove trailers.
+
+Inspect `git diff origin/main...HEAD` and rerun the same checks. If they pass, push only the review branch and open a pull request. Link it and both sets of test results on the issue. After approval and merge, record the merge commit there and retire the review branch.
 
 ---
 
@@ -247,6 +305,8 @@ kubectl -n multica create secret generic multica-secrets \
 ```
 
 Leave optional values empty for now — you can fill them in later (see [Step 5 — Log In](#step-5--log-in)).
+
+To run more than one backend replica (`backend.replicas` above `1`), also add `--from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"`. Every replica must share one Redis so realtime updates reach users on every pod. Without a valid `REDIS_URL`, the backend refuses to start.
 
 ### Step 4 — Install the chart
 
@@ -393,6 +453,13 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   -f my-values.yaml
 ```
 
+> **Running `backend.replicas` above `1`?** Backend pods now refuse to start unless `multica-secrets` holds a valid `REDIS_URL`. Without one, each replica kept its own in-memory realtime hub, so users connected to one pod missed updates made through the others. The backend Deployment uses `strategy: Recreate`, so upgrading such an install without `REDIS_URL` stops every backend pod. Before you upgrade, add `REDIS_URL` or set `backend.replicas` to `1`:
+>
+> ```bash
+> kubectl -n multica patch secret multica-secrets --type=merge \
+>   -p '{"stringData":{"REDIS_URL":"redis://:<password>@<redis-host>:6379/0"}}'
+> ```
+
 To roll back if an upgrade goes sideways:
 
 ```bash
@@ -417,7 +484,7 @@ kubectl delete namespace multica
 
 ## Usage Dashboard Rollup
 
-The Usage / Runtime dashboards read from a derived `task_usage_hourly` table populated by `rollup_task_usage_hourly()`. As of MUL-2957 the backend runs this rollup **in-process** on every replica via a DB-backed scheduler (`sys_cron_executions`); a fresh self-host install needs no operator action and the bundled `pgvector/pgvector:pg17` image works without changes — you do **not** need to swap it for an image that ships `pg_cron`, register an external cron job, set up a systemd timer, or run a Kubernetes `CronJob`.
+The Usage and Runtime dashboards read from `task_usage_hourly`. The backend's built-in scheduler runs every five minutes. It recomputes up to six hourly buckets per transaction and can leave a backlog for the next run. A fresh install works with the bundled `pgvector/pgvector:pg17` image and needs no external schedule.
 
 Multiple backend replicas are safe: each replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan, but the unique key `(job_name, scope_kind, scope_id, plan_time)` means only one wins each plan. Inspect steady-state operation:
 
@@ -437,13 +504,13 @@ SELECT plan_time, status, attempt, runner_id,
  LIMIT 20;
 ```
 
-Full reference (audit table semantics, advisory lock 4246, the standalone backfill command, flag descriptions, the `v0.3.4 → v0.3.5+` migration auto-hook) lives in [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup).
+If the numbers lag behind even with recent `SUCCESS` rows, [check the watermark and pending hours](SELF_HOSTING_ADVANCED.md#how-the-in-process-scheduler-works) before starting a [historical backfill](SELF_HOSTING_ADVANCED.md#standalone-backfill-command).
 
 > **Upgrading from `v0.3.4` to `v0.3.5+`?** As of MUL-2957 the `migrate up` command runs an idempotent monthly-slice backfill automatically right before applying migration `103`, so the upgrade completes in a single invocation — no operator step required. If you are still on a pre-MUL-2957 binary or the auto-hook fails for an environmental reason, run `backfill_task_usage_hourly` against the same database and re-run the upgrade. See [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup) for the recovery flow.
 
 ### Compatibility paths (existing deployments only)
 
-External schedulers — **`pg_cron` registered on the database, an external cron job, a systemd timer, or a Kubernetes `CronJob`** — that call `SELECT rollup_task_usage_hourly()` directly were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler instead. The SQL function holds advisory lock 4246 internally, so the in-process scheduler and any pre-existing external schedule can coexist without ever double-writing the rollup.
+Existing external schedules that call `SELECT rollup_task_usage_hourly()` can coexist with the backend. Advisory lock 4246 serializes the writers. Each direct call processes a single batch, while the built-in scheduler also works through queued hours.
 
 If you already have a `pg_cron` job in production, the safe sequence to retire it is:
 
@@ -510,6 +577,8 @@ Pin `MULTICA_IMAGE_TAG` in `.env` to an exact version like `v0.2.4` if you want 
 If the selected GHCR tag has not been published yet, fall back to `make selfhost-build` or `docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build`.
 
 > **Upgrading from `v0.3.4` to `v0.3.5+` fails with `refusing to drop legacy daily rollups: ...`?** That's migration `103`'s fail-closed guard: it requires `task_usage_hourly` to be seeded before the legacy daily rollups are dropped. As of MUL-2957 `migrate up` runs that backfill automatically right before applying `103`, so the upgrade completes in a single invocation. If you are still on a pre-MUL-2957 binary or the auto-hook fails, run `backfill_task_usage_hourly` manually first, then re-run the upgrade. Full instructions in [Advanced Configuration → Usage Dashboard Rollup](SELF_HOSTING_ADVANCED.md#usage-dashboard-rollup).
+
+> **Multica no longer loads inside another site's page after an upgrade?** Its pages can no longer be embedded from another origin by default. To allow a portal you trust, see [Advanced Configuration → Embedding Multica in Another Site](SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
 
 > **Backend restarting with `password authentication failed for user "multica"` after an upgrade or a second `make selfhost`?** Installs first started by an older `make selfhost` or `make selfhost-build` initialized PostgreSQL with the default password instead of the generated `POSTGRES_PASSWORD` in `.env`, so the backend is rejected once the containers are recreated. Set the database password to the value in `.env`; this keeps your data:
 >

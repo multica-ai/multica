@@ -5,22 +5,37 @@ export const runtimeKeys = {
   all: (wsId: string) => ["runtimes", wsId] as const,
   list: (wsId: string) => [...runtimeKeys.all(wsId), "list"] as const,
   listMine: (wsId: string) => [...runtimeKeys.all(wsId), "list", "mine"] as const,
+  restart: (wsId: string, ownerId: string, machine: string) =>
+    [...runtimeKeys.all(wsId), "restart", ownerId, machine] as const,
   usage: (rid: string, days: number, tz: string) =>
     ["runtimes", "usage", rid, days, tz] as const,
   usageByAgent: (rid: string, days: number, tz: string) =>
     ["runtimes", "usage", "by-agent", rid, days, tz] as const,
   rateLimits: (rid: string) => ["runtimes", "rate-limits", rid] as const,
+  rateLimitsAll: (wsId: string) => [...runtimeKeys.all(wsId), "rate-limits"] as const,
 };
 
-// The daemon posts a runtime's rate limits while its tasks run, so the
-// snapshot only moves while something is running. A slow poll keeps an open
-// page roughly in step without a realtime event.
+// The daemon posts a runtime's rate limits while its tasks run and on periodic
+// probes, and the server pushes `runtime:rate_limits_updated`. A slow poll is
+// kept as a fallback for missed events or older servers.
 export function runtimeRateLimitsOptions(runtimeId: string) {
   return queryOptions({
     queryKey: runtimeKeys.rateLimits(runtimeId),
     queryFn: () => api.getRuntimeRateLimits(runtimeId),
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,
+  });
+}
+
+// Workspace-wide batch read for the bottom-bar quota popover and runtime list.
+// Kept fresh by `runtime:rate_limits_updated` realtime events, with a slow
+// safety-net poll.
+export function workspaceRuntimeRateLimitsOptions(wsId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.rateLimitsAll(wsId),
+    queryFn: () => api.listRuntimeRateLimits(),
+    staleTime: 60 * 1000,
+    refetchInterval: 5 * 60 * 1000,
   });
 }
 

@@ -4,12 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/multitracer"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestPlanBatchAgentEnv(t *testing.T) {
@@ -339,5 +347,169 @@ func TestBatchUpdateAgentEnv_SkipsQoderAgents(t *testing.T) {
 	}
 	if got := readAgentEnvForTest(t, localAgent); got["API_KEY"] != "x" {
 		t.Fatalf("local agent env = %v", got)
+	}
+}
+
+// Only one request uses this pool at a time. Cancel a nested acquire before
+// it can wait for the connection held by the same request.
+type batchEnvPoolTracer struct {
+	multitracer.Tracer
+	held   atomic.Bool
+	cancel context.CancelFunc
+}
+
+func (tr *batchEnvPoolTracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
+	if tr.held.Load() {
+		tr.cancel()
+	}
+	return ctx
+}
+
+func (tr *batchEnvPoolTracer) TraceAcquireEnd(_ context.Context, _ *pgxpool.Pool, data pgxpool.TraceAcquireEndData) {
+	if data.Err == nil {
+		tr.held.Store(true)
+	}
+}
+
+func (tr *batchEnvPoolTracer) TraceRelease(*pgxpool.Pool, pgxpool.TraceReleaseData) {
+	tr.held.Store(false)
+}
+
+func TestBatchUpdateAgentEnv_OneConnection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for _, tc := range []struct {
+		name    string
+		runtime testutil.Cols
+		status  string
+		reason  string
+		added   []string
+	}{
+		{"local", nil, batchEnvStatusUpdated, "", []string{"COLOR"}},
+		{"qoder", testutil.Cols{"provider": "qoder_cloud"}, batchEnvStatusSkipped, batchEnvReasonUnsupportedRuntime, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimeID := dbfx.Runtime(t, "one connection "+tc.name+" runtime", tc.runtime)
+			agentID := dbfx.Agent(t, "one connection "+tc.name+" agent", runtimeID)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := testPool.Config()
+			cfg.MaxConns = 1
+			cfg.ConnConfig.Tracer = &batchEnvPoolTracer{cancel: cancel}
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(pool.Close)
+			h := New(db.New(pool), pool, testHandler.Hub, events.New(), testHandler.EmailService, nil, nil, nil, Config{})
+
+			set := map[string]string{"COLOR": "green"}
+			want := BatchAgentEnvResult{
+				AgentID: agentID, Status: tc.status, Reason: tc.reason,
+				Added: tc.added, Overwritten: []string{}, Removed: []string{},
+			}
+			for _, dryRun := range []bool{true, false} {
+				req := newRequest(http.MethodPost, "/api/agents/env/batch", BatchUpdateAgentEnvRequest{
+					AgentIDs: []string{agentID},
+					Set:      set,
+					DryRun:   dryRun,
+				})
+				res := testutil.Call(t, h.BatchUpdateAgentEnv, req.WithContext(ctx))
+				if ctx.Err() != nil {
+					t.Fatalf("dry_run=%t: tried to acquire a second connection", dryRun)
+				}
+				var resp BatchUpdateAgentEnvResponse
+				res.Want(http.StatusOK).JSON(&resp)
+				if resp.DryRun != dryRun || !reflect.DeepEqual(resp.Results, []BatchAgentEnvResult{want}) {
+					t.Fatalf("dry_run=%t: response = %+v, want one result %+v", dryRun, resp, want)
+				}
+				var wantEnv map[string]string
+				if !dryRun && tc.status == batchEnvStatusUpdated {
+					wantEnv = set
+				}
+				if !maps.Equal(readAgentEnvForTest(t, agentID), wantEnv) {
+					t.Fatalf("dry_run=%t: unexpected stored agent env", dryRun)
+				}
+			}
+		})
+	}
+}
+
+// failRuntimeLookupTracer fails every GetAgentRuntimeForWorkspace query on its
+// pool, inside and outside transactions, and leaves other queries alone.
+type failRuntimeLookupTracer struct{}
+
+func (failRuntimeLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "-- name: GetAgentRuntimeForWorkspace ") {
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		return ctx
+	}
+	return ctx
+}
+
+func (failRuntimeLookupTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func newRuntimeLookupFailureHandler(t *testing.T) *Handler {
+	t.Helper()
+	cfg := testPool.Config()
+	cfg.ConnConfig.Tracer = failRuntimeLookupTracer{}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return New(db.New(pool), pool, testHandler.Hub, events.New(), testHandler.EmailService, nil, nil, nil, Config{})
+}
+
+// A failed runtime lookup must not pass for a runtime that accepts env: the
+// preview and the save both report the agent as failed.
+func TestBatchUpdateAgentEnv_RuntimeLookupFailure(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h := newRuntimeLookupFailureHandler(t)
+	agentID := dbfx.Agent(t, "lookup failure batch agent", dbfx.Runtime(t, "lookup failure batch runtime"))
+	want := BatchAgentEnvResult{
+		AgentID: agentID, Status: batchEnvStatusFailed, Reason: batchEnvReasonError,
+		Added: []string{}, Overwritten: []string{}, Removed: []string{},
+	}
+	for _, dryRun := range []bool{true, false} {
+		var resp BatchUpdateAgentEnvResponse
+		testutil.Call(t, h.BatchUpdateAgentEnv, newRequest(http.MethodPost, "/api/agents/env/batch", BatchUpdateAgentEnvRequest{
+			AgentIDs: []string{agentID},
+			Set:      map[string]string{"COLOR": "green"},
+			DryRun:   dryRun,
+		})).Want(http.StatusOK).JSON(&resp)
+		if !reflect.DeepEqual(resp.Results, []BatchAgentEnvResult{want}) {
+			t.Fatalf("dry_run=%t: results = %+v, want %+v", dryRun, resp.Results, want)
+		}
+		if got := readAgentEnvForTest(t, agentID); len(got) != 0 {
+			t.Fatalf("dry_run=%t: stored env = %v, want none", dryRun, got)
+		}
+	}
+}
+
+// An agent without a runtime is not a lookup failure: its env stays editable.
+func TestBatchUpdateAgentEnv_AgentWithoutRuntime(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := dbfx.Agent(t, "no runtime batch agent", "")
+	for _, dryRun := range []bool{true, false} {
+		var resp BatchUpdateAgentEnvResponse
+		testutil.Call(t, testHandler.BatchUpdateAgentEnv, newRequest(http.MethodPost, "/api/agents/env/batch", BatchUpdateAgentEnvRequest{
+			AgentIDs: []string{agentID},
+			Set:      map[string]string{"COLOR": "green"},
+			DryRun:   dryRun,
+		})).Want(http.StatusOK).JSON(&resp)
+		if len(resp.Results) != 1 || resp.Results[0].Status != batchEnvStatusUpdated {
+			t.Fatalf("dry_run=%t: results = %+v, want one update", dryRun, resp.Results)
+		}
+	}
+	if got := readAgentEnvForTest(t, agentID); !maps.Equal(got, map[string]string{"COLOR": "green"}) {
+		t.Fatalf("stored env = %v", got)
 	}
 }

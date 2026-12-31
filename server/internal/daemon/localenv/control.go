@@ -87,6 +87,8 @@ func (m *Manager) Restart(id string, resolve func(dir string) (Task, bool)) (Env
 		return Environment{}, err
 	}
 	if e != nil {
+		m.setRestarting(e, true)
+		defer m.setRestarting(e, false)
 		m.stop(e, "")
 	}
 	if _, err := os.Stat(filepath.Join(rec.RepoRoot, filepath.FromSlash(ConfigPath))); err != nil {
@@ -100,6 +102,12 @@ func (m *Manager) Restart(id string, resolve func(dir string) (Task, bool)) (Env
 		return Environment{}, errors.New("the environment's directory now belongs to another issue")
 	}
 	return m.Start(task, rec.RepoRoot, rec.Name, rec.Path)
+}
+
+func (m *Manager) setRestarting(e *entry, restarting bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.restarting = restarting
 }
 
 // LastPath returns the PATH the most recent environment with this name on
@@ -152,7 +160,10 @@ func readTail(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	offset := int64(0)
-	if info.Size() > max {
+	truncated := info.Size() > max
+	if truncated {
+		// Include the preceding byte so a newline there preserves the first full line.
+		max++
 		offset = info.Size() - max
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
@@ -162,10 +173,12 @@ func readTail(path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if offset > 0 {
-		// Drop the partial first line.
+	if truncated && len(data) > 0 {
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			data = data[i+1:]
+		} else {
+			// Keep the bounded suffix of an unterminated line.
+			data = data[1:]
 		}
 	}
 	return data, nil

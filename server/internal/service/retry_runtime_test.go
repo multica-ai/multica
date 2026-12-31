@@ -24,7 +24,7 @@ func TestManualQuickCreateRetryFollowsAgentToItsNewRuntime(t *testing.T) {
 		"status": "failed", "runtime_id": oldRuntime,
 		"context": testutil.Raw(`'{"type":"quick_create","prompt":"file a bug"}'::jsonb`),
 	})
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE rerun_of_task_id=$1", parent)
+	f.Cleanup(t, testutil.DeleteTasksWhere("rerun_of_task_id=$1"), parent)
 	f.Exec(t, "UPDATE agent SET runtime_id=$2 WHERE id=$1", agent, newRuntime)
 
 	child, err := f.q.CreateManualQuickCreateRetryTask(context.Background(), db.CreateManualQuickCreateRetryTaskParams{

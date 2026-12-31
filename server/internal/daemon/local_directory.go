@@ -104,9 +104,10 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 }
 
 // localDirectoryAssignmentForTask returns the local_directory assignment a task
-// should execute inside. Squad-leader tasks are coordinators: they may create
-// child issues or comments, but should not bind to the user's repo worktree or
-// hold the path mutex while downstream workers are ready to write.
+// should execute inside. Squad-leader tasks are coordinators, and quick-create
+// tasks only file a new issue: neither should bind to the user's repo worktree,
+// write draft files into it, or hold the path mutex while downstream workers
+// are ready to write (MUL-11485).
 //
 // This answers WHERE a task runs, and only that. Its result also drives the
 // agent's working directory (daemon.runTask plumbs AbsPath into
@@ -118,7 +119,7 @@ func (a *localDirectoryAssignment) ValidateExecutionMode() error {
 // assignment" there to free the lock would have silently moved chat out of the
 // user's directory as well.
 func localDirectoryAssignmentForTask(task Task, daemonID string) (*localDirectoryAssignment, error) {
-	if task.IsLeaderTask {
+	if task.IsLeaderTask || task.QuickCreatePrompt != "" {
 		return nil, nil
 	}
 	return findLocalDirectoryAssignment(task.ProjectResources, daemonID)

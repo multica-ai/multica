@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -780,8 +781,10 @@ func writeSearchIndexTimedOut(w http.ResponseWriter) {
 // ListSearchIndexChanges returns the entities written after the cursor's
 // snapshot: live rows as upserts, missing rows (and comment tombstones) as
 // deletions. Returns 410 when retention pruning may have dropped a change the
-// cursor has not seen, or when the copy predates the current access rules and
-// the caller cannot see every project; the client must then rebuild its copy.
+// cursor has not seen, when the cursor is ahead of this database (issued
+// before a restore or failover), or when the copy predates the current access
+// rules and the caller cannot see every project; the client must then rebuild
+// its copy.
 func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	ctx := r.Context()
@@ -821,8 +824,12 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 
 	// Agents and other non-user callers have no per-user marker to check.
 	viewer, _ := util.ParseUUID(requestUserID(r))
+	newest := cur.Since
+	if cur.Target != "" {
+		newest = cur.Target
+	}
 	var (
-		pruned           bool
+		expired          bool
 		accessChanged    bool
 		hasMore          bool
 		releaseOversized = func() {}
@@ -835,7 +842,9 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 	defer func() { releaseOversized() }()
 	err = h.runSearchIndexRead(ctx, func(q *db.Queries) error {
 		var err error
-		if pruned, err = q.SearchIndexSinceIsPruned(ctx, cur.Since); err != nil || pruned {
+		if expired, err = q.SearchIndexCursorExpired(ctx, db.SearchIndexCursorExpiredParams{
+			NewestSnapshot: newest, SinceSnapshot: cur.Since,
+		}); err != nil || expired {
 			return err
 		}
 		if viewer.Valid {
@@ -925,7 +934,7 @@ func (h *Handler) ListSearchIndexChanges(w http.ResponseWriter, r *http.Request)
 		h.writeSearchIndexError(w, r, "changes", err)
 		return
 	}
-	if pruned {
+	if expired {
 		writeError(w, http.StatusGone, "search index cursor expired; rebuild the local index")
 		return
 	}
@@ -1069,7 +1078,8 @@ func searchIndexProjects(projects []db.Project) []SearchIndexProject {
 	out := make([]SearchIndexProject, 0, len(projects))
 	for _, p := range projects {
 		out = append(out, SearchIndexProject{
-			ProjectResponse: projectToResponse(p),
+			// Clients keep the index; it holds nobody's own chat or check-in.
+			ProjectResponse: projectToResponse(service.WithoutProjectChat(p)),
 			SearchUpdatedAt: p.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}

@@ -67,6 +67,7 @@ const EMPTY_BACKFILL: Pick<
 export function SourceBackfillModal() {
   const user = useAuthStore((s) => s.user);
   const userId = user?.id ?? null;
+  const sessionPrompted = useSessionPromptStore((s) => s.prompted);
   const [dismissCount, bumpDismissCount] =
     useSourceBackfillDismissCount(userId);
 
@@ -112,6 +113,7 @@ export function SourceBackfillModal() {
     }
     if (openedForUserRef.current === user.id) return;
     if (!shouldPrompt) return;
+    if (sessionPrompted || useSessionPromptStore.getState().prompted) return;
     // Soft entrance: let the user see the workspace for a beat before
     // the modal floats in, so it doesn't feel like a hard block. Common
     // delight pattern — ~700ms is short enough that nobody starts an
@@ -126,11 +128,12 @@ export function SourceBackfillModal() {
     }
     const uid = user.id;
     const timer = window.setTimeout(() => {
+      if (useSessionPromptStore.getState().prompted) return;
       openedForUserRef.current = uid;
       setOpen(true);
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [user, shouldPrompt]);
+  }, [user, shouldPrompt, sessionPrompted]);
 
   useEffect(() => {
     if (open) {
@@ -142,9 +145,13 @@ export function SourceBackfillModal() {
   // Other prompts wait while the survey is open or about to be.
   useEffect(() => {
     const aboutToOpen =
-      shouldPrompt && (openedForUserRef.current !== userId || openingRef.current);
-    useSessionPromptStore.getState().setSurveyPending(open || deciding || aboutToOpen);
-  }, [open, deciding, shouldPrompt, userId]);
+      shouldPrompt &&
+      !sessionPrompted &&
+      (openedForUserRef.current !== userId || openingRef.current);
+    useSessionPromptStore
+      .getState()
+      .setSurveyPending(open || (!sessionPrompted && deciding) || aboutToOpen);
+  }, [open, deciding, shouldPrompt, sessionPrompted, userId]);
   useEffect(() => () => useSessionPromptStore.getState().setSurveyPending(false), []);
 
   useEffect(() => {

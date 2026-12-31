@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**자체 배포한 Multica에서만 사용할 수 있습니다.** 이 연동은 Multica를 직접 배포해 운영할 때만 제공되며 Multica Cloud에서는 사용할 수 없습니다. 자체 배포는 보통 Multica가 내부 네트워크의 Git 인스턴스에 접근하게 하려는 목적입니다. 서버에서 `MULTICA_VCS_INTEGRATION_ENABLED=true`를 켜고 `MULTICA_VCS_SECRET_KEY`를 설정해야 하며, 그전에는 **설정 → 코드**에 이 행이 표시되지 않습니다.
+**자체 호스팅 환경에서만 사용할 수 있습니다.** **설정 → 코드**에 셀프 호스팅 Git이 보이지 않으면 `MULTICA_VCS_INTEGRATION_ENABLED`를 확인하세요. 워크스페이스 소유자나 관리자에게도 **Connect** 버튼이 비활성화되어 있으면 `MULTICA_VCS_SECRET_KEY`를 확인하세요.
 </Callout>
 
 Multica는 워크스페이스별로 자체 호스팅 Git 코드 호스팅인 Forgejo, Gitea, GitLab 중 하나에 연결합니다. 연결하면 브랜치 이름이나 제목에 태스크 번호(예: `MUL-123`)가 포함되거나 본문의 종료 키워드 뒤에 태스크 번호(`Closes MUL-123`)가 있는 Pull Request(GitLab에서는 Merge Request)가 해당 [태스크](/issues)에 자동으로 연결되고 태스크 사이드바의 **Pull requests**에 표시됩니다. 태스크에 연결된 PR이 모두 merge되면 태스크가 워크스페이스가 정한 상태(기본값 완료)로 이동합니다. head commit의 CI는 카드에 check bar로 표시됩니다.
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 공식 자체 호스팅 `docker compose` 파일(`docker-compose.selfhost.yml`)에는 이미 설정되어 있습니다.
 
-그런 다음 서버가 저장된 자격 증명을 암호화할 수 있도록 base64로 인코딩한 32바이트 키를 설정합니다. 설정하지 않으면 연결 양식을 사용할 수 없습니다.
+`make selfhost`와 `make selfhost-build`는 `.env`를 생성할 때 `MULTICA_VCS_SECRET_KEY`도 만듭니다. 기존 키가 있으면 그대로 사용하세요. 키가 없을 때만 Base64로 인코딩한 32바이트 키를 생성해 서버에 설정하세요.
 
 ```sh
 openssl rand -base64 32
@@ -49,14 +49,14 @@ MULTICA_VCS_SECRET_KEY=<base64 32바이트 키>
 <Step>
 Git 코드 호스팅에서 저장소 읽기 권한이 있는 액세스 token을 만듭니다.
 
-- **Forgejo / Gitea**: 설정 → 애플리케이션.
+- **Forgejo / Gitea**: 설정 → 애플리케이션. 계정을 확인하려면 `read:user` 권한이 필요하며 저장소 목록을 보려면 `read:repository` 권한도 필요합니다.
 - **GitLab**: `read_api` 권한이 있는 개인(또는 그룹/프로젝트) 액세스 token.
 </Step>
 <Step>
-Multica에서 **설정 → 코드**를 열고 **셀프 호스팅 Git** 행에서 **연결**을 클릭합니다.
+워크스페이스 소유자나 관리자로 **설정 → 코드**를 열고 **셀프 호스팅 Git** 행에서 **Connect** 또는 **추가로 연결**을 클릭하세요.
 </Step>
 <Step>
-**제공자**를 선택하고 인스턴스 URL(예: `https://forgejo.example.com`)과 액세스 token을 입력한 뒤 **연결**을 클릭합니다. Multica는 저장하기 전에 해당 token으로 인스턴스에 접근해 검증합니다.
+**Provider**를 선택하고 **Instance URL**에 Multica 서버에서 접근할 수 있는 HTTP 또는 HTTPS 주소(예: `https://forgejo.example.com`)를 입력하세요. 사설 네트워크 주소도 사용할 수 있습니다. `localhost`, 루프백, 링크 로컬, 클라우드 메타데이터 주소와 자격 증명이 포함된 URL은 허용되지 않습니다. **Access token**에 토큰을 따로 입력하고 **Connect**를 클릭하세요. Multica는 저장 전에 토큰을 확인합니다.
 </Step>
 <Step>
 연결 후 표시되는 **Webhook URL**과 **Webhook secret**을 복사합니다.
@@ -69,9 +69,17 @@ Webhook secret은 한 번만 표시됩니다. 페이지를 떠나기 전에 복�
 
 ### 사설 CA를 사용하는 인스턴스
 
-**연결** 시 제공자 인증서에 대해 "is signed by a certificate authority this server does not trust"라는 메시지가 나오면, 인스턴스의 HTTPS 인증서가 Multica 서버가 신뢰하지 않는 내부 CA로 발급되었거나 자체 서명된 것입니다. 서버 관리자가 해당 CA를 백엔드 신뢰 저장소에 추가해야 합니다. Helm에서는 `backend.extraCACerts.configMap`을 설정하고, Docker Compose에서는 CA를 마운트한 뒤 `SSL_CERT_DIR`을 설정합니다. 자세한 절차는 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)를 참고하세요. 백엔드는 이 CA를 데몬에도 전달하므로, 데몬의 git도 같은 인스턴스의 저장소를 클론할 수 있습니다.
+**Connect** 시 제공자 인증서에 대해 "is signed by a certificate authority this server does not trust"라는 메시지가 나오면, 인스턴스의 HTTPS 인증서가 Multica 서버가 신뢰하지 않는 내부 CA로 발급되었거나 자체 서명된 것입니다. 서버 관리자가 해당 CA를 백엔드 신뢰 저장소에 추가해야 합니다. Helm에서는 `backend.extraCACerts.configMap`을 설정하고, Docker Compose에서는 CA를 마운트한 뒤 `SSL_CERT_DIR`을 설정합니다. 자세한 절차는 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)를 참고하세요. 백엔드는 이 CA를 데몬에도 전달하므로, 데몬의 git도 같은 인스턴스의 저장소를 클론할 수 있습니다.
 
 연결 요청에는 액세스 token이 포함되므로 Multica는 인증서 검증을 건너뛰는 옵션을 제공하지 않습니다. 인증서가 호스트 이름과 일치하지 않거나 검증에 실패했다는(예: 만료) 메시지가 나오면 인증서 자체를 고쳐야 합니다. CA를 신뢰하는 것으로는 해결되지 않습니다.
+
+## Gitea 또는 Forgejo에서 저장소 추가하기
+
+워크스페이스 소유자나 관리자는 **설정 → 코드 → 저장소 → 저장소 추가**에서 연결된 Gitea 또는 Forgejo 인스턴스를 선택할 수 있습니다. 연결에 사용한 토큰으로 읽을 수 있는 저장소가 표시됩니다. 검색은 이미 불러온 페이지에만 적용됩니다. **더 불러오기**를 클릭하면 선택을 유지한 채 다음 페이지를 볼 수 있습니다.
+
+복제 URL의 프로토콜, 호스트 또는 포트가 인스턴스 URL과 다르면 Multica는 해당 저장소를 건너뛰고 건너뛴 저장소 수를 표시합니다. 기본 포트는 생략해도 됩니다. 인스턴스 URL을 확인하거나 **저장소 추가 → URL 입력**을 선택해 저장소를 직접 추가하세요.
+
+저장소를 선택한 뒤 한 번에 추가하세요. 보관된 저장소나 이미 추가된 저장소는 선택할 수 없습니다. 비공개 저장소를 포함해 추가한 저장소의 URL과 설명은 워크스페이스 구성원에게 표시됩니다. 런타임에는 여전히 별도의 Git 자격 증명이 필요합니다. 풀 리퀘스트를 동기화하려면 Webhook을 별도로 등록하세요.
 
 ## Webhook 등록
 
