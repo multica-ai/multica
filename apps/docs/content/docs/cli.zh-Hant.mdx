@@ -142,6 +142,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+從檔案或 stdin 讀取描述和評論時，CLI 會移除末尾的一個換行符號（LF 或 Windows CRLF），保留其他空白字元。只有這一個換行符號的輸入會被判定為空並拒絕提交。
+
 一條評論最多 65,536 個字元，各種語言按同樣的方式計數。`issue comment add` 遇到更長的內容會在傳送前直接報錯；把很長的日誌或匯出內容存成檔案，用 `--attachment <path>` 附上。
 
 檢視某次執行的訊息、停止執行或重試：
