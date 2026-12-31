@@ -22,6 +22,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { TaskTranscriptDialog } from "../../common/task-transcript/task-transcript-dialog";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
@@ -192,27 +193,9 @@ export function CommentRunLogButton({ run, viewState, earlierOutput = false }: {
       </Button>} />
       <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
     </Tooltip>
-    {fullLogOpen && <HeaderTranscriptDialog run={run} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
+    {fullLogOpen && <TaskTranscriptDialog task={run.task} isLive={isActiveCommentRun(run.task)}
+      steers={run.steers ?? NO_STEERS} finalFocus={logFromKeyboard} onOpenChange={setFullLogOpen} />}
   </span>;
-}
-
-function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
-  run: CommentRunLog;
-  logFromKeyboard: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useT("issues");
-  const { getActorName } = useActorName();
-  const { task } = run;
-  const active = isActiveCommentRun(task);
-  const { data, isPending, isError, refetch } = useTaskMessages(task, active, true);
-  const items = useMemo(() => buildTimeline(data ?? []), [data]);
-  return <AgentTranscriptDialog open onOpenChange={onOpenChange}
-    task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
-    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
-      : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
-        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
-      </div> : undefined} />;
 }
 
 function InlineCommentRunBody({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: InlineCommentRunProps) {

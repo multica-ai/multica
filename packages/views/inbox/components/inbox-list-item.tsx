@@ -21,7 +21,7 @@ import {
   inboxItemIssueHref,
   isTitledByType,
 } from "./inbox-display";
-import { useInboxContextMenu } from "./inbox-context-menu";
+import { isInboxMenuKey, useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { InboxRowTime } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
@@ -123,7 +123,13 @@ export function InboxListItem({
         }
         onClick();
       }}
-      onKeyDown={(e) => handleRowActivationKey(e, onClick)}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && openContextMenu && (!settled || issueHref) && isInboxMenuKey(e)) {
+          openContextMenu(item, e, menuOptions);
+        } else {
+          handleRowActivationKey(e, onClick);
+        }
+      }}
       onAuxClick={(e) => {
         if (e.defaultPrevented || e.button !== 1 || !issueHref) return;
         e.preventDefault();

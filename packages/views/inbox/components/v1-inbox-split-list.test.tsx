@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { InboxListHandle, InboxListSection } from "./inbox-list";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -107,7 +108,16 @@ vi.mock("./inbox-list", () => ({
   },
 }));
 
-vi.mock("@multica/core/issues/queries", () => ({
+vi.mock("../../common/task-transcript/task-transcript-dialog", () => ({
+  TaskTranscriptDialog: ({ task }: { task: { id: string } }) => <div role="dialog">{task.id}</div>,
+}));
+
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Atlas" }),
+}));
+
+vi.mock("@multica/core/issues/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/issues/queries")>()),
   issueDetailOptions: (_wsId: string, issueId: string) => ({
     queryKey: ["issue", issueId],
     queryFn: async () => ({
@@ -1380,6 +1390,68 @@ describe("V1InboxSplitList", () => {
     );
     expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
   });
+
+  it.each([
+    ["inbox", "touch"],
+    ["issue", "right-click"],
+    ["issue", "keyboard"],
+  ] as const)("opens the transcript on a Working %s row by %s", async (kind, input) => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const onMarkRead = vi.fn();
+    const base = { key: "issue-1", issueId: "issue-1", agentId: "agent-1", status: "running" as const };
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingCompact: kind === "inbox" });
+    const entry: V1InboxWorkingEntry = kind === "inbox"
+      ? { ...base, kind, item: makeItem({}) }
+      : { ...base, kind, issueTitle: "Active issue", createdAt: "2026-12-23T00:00:00Z" };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, [
+      {
+        id: "00000000-0000-4000-8000-000000000001", issue_id: "issue-1", agent_id: "agent-1",
+        runtime_id: "runtime", status: "running", priority: 0, created_at: "2026-12-23T00:00:00Z",
+        started_at: "2026-12-23T00:00:01Z", dispatched_at: null, completed_at: null, error: null, result: null,
+      },
+    ]);
+    render(wrap(
+      <InboxContextMenuProvider
+        wsId="ws-1"
+        view="inbox"
+        actions={{ onMarkRead, onMarkUnread: vi.fn(), onAction: vi.fn(), onDelete: vi.fn() }}
+      >
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={[entry]}
+          selectedKey=""
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+        />
+      </InboxContextMenuProvider>, qc,
+    ));
+    await waitFor(() => expect(screen.getByTestId("working-row-issue-1")).toHaveAttribute(
+      "data-working-density", kind === "inbox" ? "compact" : "standard",
+    ));
+    const row = screen.getByTestId("working-row-issue-1");
+    navAdapter.push.mockClear();
+    navAdapter.openInNewTab.mockClear();
+    if (input === "touch") fireEvent.click(row.querySelector("button")!);
+    else if (input === "keyboard") fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+    else fireEvent.contextMenu(row);
+    const action = await screen.findByRole("menuitem", { name: "View transcript" });
+    if (kind === "issue") expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    fireEvent.click(action);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("00000000-0000-4000-8000-000000000001");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectIssue).not.toHaveBeenCalled();
+    expect(onMarkRead).not.toHaveBeenCalled();
+    expect(navAdapter.push).not.toHaveBeenCalled();
+    expect(navAdapter.openInNewTab).not.toHaveBeenCalled();
+    expect(row).toHaveAttribute("data-selected", "false");
+    if (kind === "inbox") expect(row).toHaveAttribute("data-read", "false");
+    fireEvent.click(row);
+    expect(kind === "inbox" ? onSelect : onSelectIssue).toHaveBeenCalledTimes(1);
+  });
+
   it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
     const settledItem = makeItem({
       id: "wk-settled-q",

@@ -5,21 +5,23 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { InboxItem } from "@multica/core/types";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@multica/ui/components/ui/context-menu";
+import { InboxTranscriptProvider } from "./inbox-transcript";
 import type { InboxView } from "./inbox-view";
-import { useInboxItemActions, type InboxRowActions, type InboxRowMenuOptions } from "./inbox-item-actions";
+import { useInboxItemActions, type InboxMenuTarget, type InboxRowActions, type InboxRowMenuOptions } from "./inbox-item-actions";
 
 /**
  * Right-click actions for inbox rows.
@@ -39,16 +41,22 @@ import { useInboxItemActions, type InboxRowActions, type InboxRowMenuOptions } f
  */
 
 interface ActiveMenu {
-  item: InboxItem;
+  item: InboxMenuTarget;
   position: { x: number; y: number };
   options?: InboxRowMenuOptions;
 }
 
 type OpenInboxContextMenu = (
-  item: InboxItem,
-  event: MouseEvent,
+  item: InboxMenuTarget,
+  event: MouseEvent | KeyboardEvent,
   options?: InboxRowMenuOptions,
 ) => void;
+
+// Some platforms do not dispatch a native contextmenu event for Shift+F10.
+export function isInboxMenuKey(event: KeyboardEvent) {
+  return !event.defaultPrevented && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey &&
+    (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"));
+}
 
 interface InboxContextMenuValue {
   open: OpenInboxContextMenu;
@@ -57,15 +65,23 @@ interface InboxContextMenuValue {
 
 const InboxContextMenuContext = createContext<InboxContextMenuValue | null>(null);
 
-export function InboxContextMenuProvider({
-  view,
-  actions,
-  children,
-}: {
+interface InboxMenusProps {
   view: InboxView;
   actions: InboxRowActions;
   children: ReactNode;
+}
+
+export function InboxContextMenuProvider({ wsId, ...props }: InboxMenusProps & {
+  /** Only the live Inbox of a workspace where the reader can see runs. */
+  wsId?: string;
 }) {
+  const menus = <InboxMenus {...props} />;
+  return wsId ? (
+    <InboxTranscriptProvider key={wsId} wsId={wsId}>{menus}</InboxTranscriptProvider>
+  ) : menus;
+}
+
+function InboxMenus({ view, actions, children }: InboxMenusProps) {
   const [active, setActive] = useState<ActiveMenu | null>(null);
   const [open, setOpen] = useState(false);
   // The row the user right-clicked. Rows style their "menu is open for me"
@@ -79,11 +95,10 @@ export function InboxContextMenuProvider({
     const el = event.currentTarget as HTMLElement;
     el.setAttribute("data-popup-open", "");
     triggerElRef.current = el;
-    setActive({
-      item,
-      position: { x: event.clientX, y: event.clientY },
-      options,
-    });
+    const position = "clientX" in event
+      ? { x: event.clientX, y: event.clientY }
+      : el.getBoundingClientRect();
+    setActive({ item, position, options });
     setOpen(true);
   }, []);
 
@@ -163,6 +178,11 @@ function InboxContextMenuSingleton({
     [position.x, position.y],
   );
 
+  // A run ending can remove the only action on an issue-only row. Do not
+  // reopen that menu if another run starts later.
+  useEffect(() => {
+    if (open && groups.length === 0) onOpenChange(false);
+  }, [open, groups.length, onOpenChange]);
   if (groups.length === 0) return null;
 
   return (

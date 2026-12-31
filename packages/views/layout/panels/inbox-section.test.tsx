@@ -23,6 +23,7 @@ import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
 const state = vi.hoisted(() => ({
   unread: 0,
+  guest: false,
   compact: false,
   archive: vi.fn(),
   unarchive: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
@@ -53,7 +54,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 });
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
-  useIsGuest: () => false,
+  useIsGuest: () => state.guest,
 }));
 vi.mock("@multica/core/inbox/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/queries")>()),
@@ -194,6 +195,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-inbo
 
 beforeEach(() => {
   state.unread = 0;
+  state.guest = false;
   state.compact = false;
   for (const spy of [
     state.archive,
@@ -285,6 +287,23 @@ describe("InboxSection", () => {
     expect(queued).toHaveTextContent("Queued");
     expect(queued!.querySelector(".shimmer-text")).toBeNull();
     expect(idle!.querySelector("[data-testid=agents]")).toBeNull();
+  });
+
+  it.each([false, true])("respects run visibility in the working row menu (guest: %s)", async (guest) => {
+    state.guest = guest;
+    const { nav } = renderSection(
+      [item({ id: "n1", issue_id: "issue-a", title: "Working one" })],
+      null,
+      "/acme/issues",
+      [{ id: "00000000-0000-4000-8000-000000000001", issue_id: "issue-a", agent_id: "a1", status: "running" }],
+    );
+    fireEvent.contextMenu(screen.getByRole("link", { name: /^Working one/ }));
+    expect(await screen.findByRole("menuitem", { name: "Mark as read" })).toBeInTheDocument();
+    const transcript = screen.queryByRole("menuitem", { name: "View transcript" });
+    if (guest) expect(transcript).toBeNull();
+    else expect(transcript).toBeInTheDocument();
+    expect(state.markRead).not.toHaveBeenCalled();
+    expect(nav.push).not.toHaveBeenCalled();
   });
 
   it("re-renders only the row whose issue an agent starts on, not the whole list", async () => {
