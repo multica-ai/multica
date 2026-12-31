@@ -31,6 +31,7 @@ var managedMcpSupport = map[string]bool{
 	"qwen":        true,
 	"qwenpaw":     true,
 	"reasonix":    true,
+	"san":         true,
 	"traecli":     true,
 	"zcode":       true,
 

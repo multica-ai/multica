@@ -39,6 +39,7 @@ Atualmente o Multica detecta estes comandos:
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
 | OpenClaw | `openclaw` | [Instalar OpenClaw](https://docs.openclaw.ai/install) |
 | OpenCode | `opencode` | [Guia rápido do OpenCode](https://opencode.ai/en/docs) |
+| San | `san` | [Primeiros passos com San](https://genai-io.github.io/san/getting-started.html) (v1.25.4 ou posterior) |
 | Pi coding agent | `pi` | [Pi coding agent](https://github.com/earendil-works/pi) |
 | Oh-My-Pi | `omp` | [Instalar Oh-My-Pi](https://omp.sh) |
 | Qoder CLI | `qodercli` | [Guia rápido do Qoder CLI](https://docs.qoder.com/en/cli/quick-start) |
@@ -86,6 +87,11 @@ Abaixo da versão mínima, o daemon não registra o runtime correspondente:
 Algumas ferramentas precisam de configuração adicional além do login:
 
 <Accordions type="multiple">
+<Accordion title="San" id="san">
+
+Instale o San na máquina do daemon; o Multica não o instala automaticamente. O daemon encontra `san` no `PATH`, ou você pode definir `MULTICA_SAN_PATH` com o caminho absoluto do executável. Configure o provedor, o modelo e as ferramentas permitidas no San. O daemon recusa solicitações de permissão que exigem aprovação humana, sem contornar a política do San. O Multica não aceita argumentos personalizados para o San.
+
+</Accordion>
 <Accordion title="Amp" id="amp">
 
 Instale a versão mais recente da [Amp CLI](https://ampcode.com/docs/cli) na máquina do daemon. O Amp oferece suporte a macOS, Linux e Windows via WSL; execute o daemon dentro do WSL ao usar Windows. Defina um token de acesso do Amp em `AMP_API_KEY` no ambiente do daemon ou do agente, seguindo a configuração oficial não interativa. Login interativo e sessões de login salvas por si só não são suportados por este adaptador. Não coloque credenciais em prompts ou argumentos personalizados.
