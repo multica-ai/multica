@@ -811,10 +811,10 @@ func (d *Daemon) endDrain(generation uint64) {
 // holdDrain records that generation reached drained. It returns false when
 // that generation was already lifted, in which case the caller must not
 // report success.
-func (d *Daemon) holdDrain(generation uint64) bool {
+func (d *Daemon) holdDrain(ctx context.Context, generation uint64) bool {
 	d.claimMu.Lock()
 	defer d.claimMu.Unlock()
-	if !d.drainPaused || d.drainGeneration != generation {
+	if ctx.Err() != nil || !d.drainPaused || d.drainGeneration != generation {
 		return false
 	}
 	if d.claimsInFlight != 0 || d.activeTasks.Load() != 0 {
@@ -905,9 +905,9 @@ func (d *Daemon) drainHandler() http.HandlerFunc {
 				_ = json.NewEncoder(w).Encode(snapshot)
 				return
 			}
-			if snapshot.Status == "drained" && d.holdDrain(generation) {
+			if snapshot.Status == "drained" && d.holdDrain(r.Context(), generation) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(d.drainSnapshot())
+				_ = json.NewEncoder(w).Encode(snapshot)
 				return
 			}
 			select {

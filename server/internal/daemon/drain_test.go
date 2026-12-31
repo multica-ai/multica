@@ -135,6 +135,22 @@ func TestDrainHandlerResumesWhenCallerDisconnects(t *testing.T) {
 	d.exitClaim()
 }
 
+func TestDrainHandlerDoesNotHoldIfCallerAlreadyDisconnected(t *testing.T) {
+	d := &Daemon{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/drain", nil)
+	d.drainHandler().ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := d.drainSnapshot().Status; got != "running" {
+		t.Errorf("maintenance status after disconnect = %q, want running", got)
+	}
+	if !d.tryEnterClaim() {
+		t.Fatal("disconnected drain caller left the idle daemon paused")
+	}
+	d.exitClaim()
+}
+
 func TestResumeEndsWaitingDrain(t *testing.T) {
 	d := &Daemon{}
 	d.activeTasks.Store(1)
