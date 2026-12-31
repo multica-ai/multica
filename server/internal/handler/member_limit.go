@@ -84,17 +84,8 @@ func limitGateForRole(role string) entitlement.GateName {
 // it early when it is enforced and already over the limit. A refusal is
 // recorded and returned as errMemberLimitReached or errGuestLimitReached.
 func (h *Handler) memberLimitFor(ctx context.Context, workspaceID pgtype.UUID, role string, reserved bool) (memberLimit, error) {
-	m := memberLimit{
-		overages:    service.EntitlementOverages{Queries: h.Queries},
-		workspaceID: workspaceID,
-		gate:        limitGateForRole(role),
-		reserved:    reserved,
-		decision:    entitlement.Decision{Gate: entitlement.Gate{Action: entitlement.ActionOff}},
-	}
-	if h.Entitlements == nil || !workspaceID.Valid {
-		return m, nil
-	}
-	m.decision = h.Entitlements.Gate(ctx, uuid.UUID(workspaceID.Bytes), m.gate)
+	m := h.memberLimitPolicy(ctx, workspaceID, role)
+	m.reserved = reserved
 	if !m.active() || m.decision.Gate.Action != entitlement.ActionEnforce {
 		return m, nil
 	}
@@ -115,6 +106,19 @@ func (h *Handler) memberLimitFor(ctx context.Context, workspaceID pgtype.UUID, r
 	}
 	m.overLimit(slots).record(ctx)
 	return m, m.reachedErr()
+}
+
+func (h *Handler) memberLimitPolicy(ctx context.Context, workspaceID pgtype.UUID, role string) memberLimit {
+	m := memberLimit{
+		overages:    service.EntitlementOverages{Queries: h.Queries},
+		workspaceID: workspaceID,
+		gate:        limitGateForRole(role),
+		decision:    entitlement.Decision{Gate: entitlement.Gate{Action: entitlement.ActionOff}},
+	}
+	if h.Entitlements != nil && workspaceID.Valid {
+		m.decision = h.Entitlements.Gate(ctx, uuid.UUID(workspaceID.Bytes), m.gate)
+	}
+	return m
 }
 
 func (m memberLimit) reachedErr() error {

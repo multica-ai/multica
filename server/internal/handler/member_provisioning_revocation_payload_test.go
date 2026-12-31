@@ -1,15 +1,70 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+type provisionRevokeTx struct {
+	pgx.Tx
+	beforeRevoke func()
+}
+
+func (tx provisionRevokeTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "-- name: RevokeInvitation ") {
+		tx.beforeRevoke()
+	}
+	return tx.Tx.Exec(ctx, sql, args...)
+}
+
+type provisionRevokeTxStarter struct {
+	txStarter
+	beforeRevoke func()
+}
+
+func (s provisionRevokeTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.txStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return provisionRevokeTx{Tx: tx, beforeRevoke: s.beforeRevoke}, nil
+}
+
+func TestProvisionMembersDoesNotRepublishAnotherRevocation(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BulkMemberProvisioning, true)
+	email := provisionLimitEmail("revoked-elsewhere")
+	cleanupProvisionedEmails(t, email)
+	invitationID := pendingInvitation(t, testWorkspaceID, email, "")
+	h := *testHandler
+	h.Bus = events.New()
+	revokedEvents := 0
+	h.Bus.SubscribeAll(func(e events.Event) {
+		if e.Type == protocol.EventInvitationRevoked {
+			revokedEvents++
+		}
+	})
+	h.TxStarter = provisionRevokeTxStarter{txStarter: h.TxStarter, beforeRevoke: func() {
+		dbfx.Exec(t, `UPDATE workspace_invitation SET status = 'revoked' WHERE id = $1 AND status = 'pending'`, invitationID)
+	}}
+	var out ProvisionMembersResponse
+	testutil.Call(t, h.ProvisionMembers, provisionMembersRequest([]ProvisionMemberEntry{{Email: email}})).Want(200).JSON(&out)
+	if len(out.Results) != 1 || out.Results[0].Status != ProvisionMemberStatusCreated {
+		t.Fatalf("provision outcome = %+v, want one created member", out.Results)
+	}
+	if revokedEvents != 0 {
+		t.Fatalf("provision published %d revocations without changing the invitation", revokedEvents)
+	}
+}
 
 func TestProvisionMembersRevocationMatchesInvitationRecipientAndCommittedWrites(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.BulkMemberProvisioning, true)
@@ -61,7 +116,7 @@ func TestProvisionMembersRevocationMatchesInvitationRecipientAndCommittedWrites(
 					h.Bus.SubscribeAll(func(e events.Event) {
 						published = append(published, e)
 						var committed bool
-						dbfx.QueryRow(t, `SELECT NOT EXISTS (SELECT 1 FROM workspace_invitation WHERE id=$1) AND EXISTS (SELECT 1 FROM member m JOIN "user" u ON u.id=m.user_id WHERE m.workspace_id=$2 AND u.email=$3)`, invitationID, testWorkspaceID, email).Scan(&committed)
+						dbfx.QueryRow(t, `SELECT EXISTS (SELECT 1 FROM workspace_invitation WHERE id=$1 AND status='revoked') AND EXISTS (SELECT 1 FROM member m JOIN "user" u ON u.id=m.user_id WHERE m.workspace_id=$2 AND u.email=$3)`, invitationID, testWorkspaceID, email).Scan(&committed)
 						committedAtPublish = append(committedAtPublish, committed)
 					})
 					name := "Replacement"
@@ -104,10 +159,10 @@ func TestProvisionMembersRevocationMatchesInvitationRecipientAndCommittedWrites(
 					if !reflect.DeepEqual(payload, want) {
 						t.Fatalf("revocation payload=%v, want %v", payload, want)
 					}
-					var invitationExists bool
-					dbfx.QueryRow(t, `SELECT EXISTS (SELECT 1 FROM workspace_invitation WHERE id=$1)`, invitationID).Scan(&invitationExists)
-					if invitationExists {
-						t.Fatal("invitation row still exists")
+					var inviteStatus string
+					dbfx.QueryRow(t, `SELECT status FROM workspace_invitation WHERE id=$1`, invitationID).Scan(&inviteStatus)
+					if inviteStatus != "revoked" {
+						t.Fatalf("invitation status = %q, want revoked", inviteStatus)
 					}
 				})
 			}

@@ -119,8 +119,8 @@ func TestProvisionMembersTakesThePendingInvitationSlot(t *testing.T) {
 	if resp.Results[0].Status != ProvisionMemberStatusCreated {
 		t.Fatalf("results = %+v, want created through the invitation's slot", resp.Results)
 	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_invitation WHERE id = $1`, invitationID); n != 0 {
-		t.Fatalf("invitation rows = %d, want the invitation revoked", n)
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_invitation WHERE id = $1 AND status = 'revoked'`, invitationID); n != 1 {
+		t.Fatalf("revoked invitation rows = %d, want 1", n)
 	}
 
 	// The workspace is now full: a new address is refused.

@@ -9,15 +9,18 @@ import (
 	"net/mail"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const maxProvisionMembersPerRequest = 100
+const memberJoinSourceDirectProvision = "direct_provision"
 
 const (
 	ProvisionMemberStatusCreated       = "created"
@@ -234,88 +237,52 @@ func (h *Handler) provisionWorkspaceMember(r *http.Request, workspaceID pgtype.U
 	return provisioned, err
 }
 
-// provisionWorkspaceMemberOnce adds one member through the same member-limit
-// gate as every other admission (member_limit.go): an unlocked early count,
-// then a recount under the workspace's admission lock inside the transaction
-// that writes the membership. A pending member invitation for the email
-// already holds a slot, and provisioning takes that slot when it revokes the
-// invitation. An existing member takes no new slot, so a retry is never
-// refused.
+// Read the policy outside the transaction, but decide whether a slot is needed
+// under the admission lock. A pre-transaction membership check can be stale
+// in either direction. Provisioning makes no external admission calls.
 func (h *Handler) provisionWorkspaceMemberOnce(r *http.Request, workspaceID pgtype.UUID, email, role, name string) (provisionedMember, error) {
-	if auth.IsTemporarilyDisabledUserEmail(email) {
-		return provisionedMember{}, auth.ErrTemporarilyDisabledUser
-	}
-
 	ctx := r.Context()
-	var memberLimit memberLimit
-	alreadyMember, err := h.isProvisioningEmailMember(ctx, workspaceID, email)
-	if err != nil {
-		return provisionedMember{}, err
-	}
-	if !alreadyMember {
-		reserved, err := h.provisioningEmailHoldsMemberSlot(ctx, workspaceID, email)
-		if err != nil {
-			return provisionedMember{}, err
-		}
-		if memberLimit, err = h.memberLimitFor(ctx, workspaceID, role, reserved); err != nil {
-			return provisionedMember{}, err
+	limit := h.memberLimitPolicy(ctx, workspaceID, role)
+	provisioned, limitAdmission, err := h.provisionWorkspaceMemberTx(r, limit, workspaceID, email, role, name)
+	// Like ordinary invitations, do not refuse someone on a stale plan after
+	// an upgrade. The previous transaction has already released its locks.
+	if refresher, ok := h.Entitlements.(entitlement.Refresher); ok && isLimitReached(err) {
+		previousLimit := limit.limit()
+		limit.decision = refresher.RefreshGate(ctx, uuid.UUID(workspaceID.Bytes), limit.gate)
+		if !limit.active() || limit.decision.Gate.Action != entitlement.ActionEnforce || limit.limit() > previousLimit {
+			provisioned, limitAdmission, err = h.provisionWorkspaceMemberTx(r, limit, workspaceID, email, role, name)
 		}
 	}
-
-	provisioned, limitAdmission, err := h.provisionWorkspaceMemberTx(r, memberLimit, workspaceID, email, role, name)
 	if err == nil || isLimitReached(err) {
 		limitAdmission.record(ctx)
 	}
 	return provisioned, err
 }
 
-func (h *Handler) isProvisioningEmailMember(ctx context.Context, workspaceID pgtype.UUID, email string) (bool, error) {
-	user, err := h.Queries.GetUserByEmail(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	_, err = h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		WorkspaceID: workspaceID,
-		UserID:      user.ID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func (h *Handler) provisioningEmailHoldsMemberSlot(ctx context.Context, workspaceID pgtype.UUID, email string) (bool, error) {
-	inv, err := h.Queries.GetPendingInvitationByEmail(ctx, db.GetPendingInvitationByEmailParams{
-		WorkspaceID:  workspaceID,
-		InviteeEmail: email,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return roleTakesMemberSlot(inv.Role), nil
-}
-
 func (h *Handler) provisionWorkspaceMemberTx(r *http.Request, memberLimit memberLimit, workspaceID pgtype.UUID, email, role, name string) (provisionedMember, memberLimitAdmission, error) {
 	var limitAdmission memberLimitAdmission
-	tx, err := h.TxStarter.Begin(r.Context())
+	ctx := r.Context()
+	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return provisionedMember{}, limitAdmission, err
 	}
-	defer tx.Rollback(r.Context())
+	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	// The admission lock comes before any row lock, as on every admission path.
-	if err := memberLimit.lock(r.Context(), qtx); err != nil {
+	if err := memberLimit.lock(ctx, qtx); err != nil {
+		return provisionedMember{}, limitAdmission, err
+	}
+
+	// Match account deletion's invitation-before-user row lock order. Revoking
+	// here releases only this invitation's slot for the recount below, and a
+	// refusal rolls back the revocation along with any other writes.
+	revokedInvitation, err := revokeProvisioningInvitation(ctx, qtx, workspaceID, email)
+	if err != nil {
 		return provisionedMember{}, limitAdmission, err
 	}
 
 	createdUser := false
-	user, err := qtx.GetUserByEmail(r.Context(), email)
+	user, err := qtx.GetUserByEmail(ctx, email)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return provisionedMember{}, limitAdmission, err
@@ -329,29 +296,27 @@ func (h *Handler) provisionWorkspaceMemberTx(r *http.Request, memberLimit member
 				name = email[:at]
 			}
 		}
-		user, err = qtx.CreateUser(r.Context(), db.CreateUserParams{Name: name, Email: email})
+		user, err = qtx.CreateUser(ctx, db.CreateUserParams{Name: name, Email: email})
 		if err != nil {
 			return provisionedMember{}, limitAdmission, err
 		}
 		createdUser = true
-	} else if user.DeletedAt.Valid {
-		return provisionedMember{}, limitAdmission, auth.ErrAccountDeleted
-	} else if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
-		return provisionedMember{}, limitAdmission, auth.ErrTemporarilyDisabledUser
+	} else {
+		// Read the current state under the same row lock that serializes account
+		// deletion, so a racing suspension cannot sneak past a stale snapshot.
+		user, err = qtx.LockUserForDeletion(ctx, user.ID)
+		if err != nil {
+			return provisionedMember{}, limitAdmission, err
+		}
+		if user.DeletedAt.Valid {
+			return provisionedMember{}, limitAdmission, auth.ErrAccountDeleted
+		}
+		if user.SuspendedAt.Valid {
+			return provisionedMember{}, limitAdmission, auth.ErrAccountSuspended
+		}
 	}
 
-	var pendingInvitation *db.WorkspaceInvitation
-	invitation, err := qtx.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
-		WorkspaceID:  workspaceID,
-		InviteeEmail: email,
-	})
-	if err == nil {
-		pendingInvitation = &invitation
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return provisionedMember{}, limitAdmission, err
-	}
-
-	member, memberErr := qtx.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+	member, memberErr := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		WorkspaceID: workspaceID,
 		UserID:      user.ID,
 	})
@@ -360,14 +325,14 @@ func (h *Handler) provisionWorkspaceMemberTx(r *http.Request, memberLimit member
 		if !errors.Is(memberErr, pgx.ErrNoRows) {
 			return provisionedMember{}, limitAdmission, memberErr
 		}
-		memberLimit.reserved = pendingInvitation != nil && roleTakesMemberSlot(pendingInvitation.Role)
-		if limitAdmission, err = memberLimit.admit(r.Context(), qtx); err != nil {
+		if limitAdmission, err = memberLimit.admit(ctx, qtx); err != nil {
 			return provisionedMember{}, limitAdmission, err
 		}
-		member, err = qtx.CreateMember(r.Context(), db.CreateMemberParams{
+		member, err = qtx.CreateMember(ctx, db.CreateMemberParams{
 			WorkspaceID: workspaceID,
 			UserID:      user.ID,
 			Role:        role,
+			JoinSource:  pgtype.Text{String: memberJoinSourceDirectProvision, Valid: true},
 		})
 		if isNotFound(err) {
 			// The workspace is being deleted with its owner's account.
@@ -386,24 +351,34 @@ func (h *Handler) provisionWorkspaceMemberTx(r *http.Request, memberLimit member
 	// atomically. MarkUserOnboarded preserves an existing completion time.
 	// An already-member retry must leave the user's timestamps untouched.
 	if status != ProvisionMemberStatusAlreadyMember {
-		user, err = qtx.MarkUserOnboarded(r.Context(), user.ID)
+		user, err = qtx.MarkUserOnboarded(ctx, db.MarkUserOnboardedParams{ID: user.ID})
 		if err != nil {
 			return provisionedMember{}, limitAdmission, err
 		}
 	}
 
-	var revokedInvitation *db.WorkspaceInvitation
-	if pendingInvitation != nil {
-		if _, err := qtx.RevokeInvitation(r.Context(), pendingInvitation.ID); err != nil {
-			return provisionedMember{}, limitAdmission, err
-		}
-		revokedInvitation = pendingInvitation
-	}
-
-	if err := tx.Commit(r.Context()); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return provisionedMember{}, limitAdmission, err
 	}
 	return provisionedMember{user: user, member: member, status: status, revokedInvitation: revokedInvitation}, limitAdmission, nil
+}
+
+func revokeProvisioningInvitation(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, email string) (*db.WorkspaceInvitation, error) {
+	invitation, err := q.GetPendingInvitationByEmail(ctx, db.GetPendingInvitationByEmailParams{
+		WorkspaceID:  workspaceID,
+		InviteeEmail: email,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.RevokeInvitation(ctx, invitation.ID)
+	if err != nil || rows == 0 {
+		return nil, err
+	}
+	return &invitation, nil
 }
 
 var (
@@ -426,8 +401,8 @@ func (h *Handler) provisioningEmailAllowed(email string) bool {
 }
 
 func provisionMemberPublicError(err error) string {
-	if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-		return auth.TemporarilyDisabledUserError
+	if errors.Is(err, auth.ErrAccountSuspended) {
+		return auth.AccountSuspendedError
 	}
 	if errors.Is(err, auth.ErrAccountDeleted) {
 		return auth.AccountDeletedError
