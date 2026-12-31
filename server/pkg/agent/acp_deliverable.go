@@ -16,6 +16,9 @@ import (
 // the text emitted after the latest tool call. That boundary is a heuristic
 // until the runtimes mark the final answer explicitly.
 //
+// The JSON-event CLIs whose text events carry no final-answer marker either
+// (OpenCode, CodeArts, DevEco, Cursor) follow the same rule.
+//
 // The full transcript stays available because provider-error detection must
 // keep reading every chunk: adapters inject their terminal "API call failed
 // after N retries" give-up message as an ordinary agent turn, which can land
@@ -51,6 +54,13 @@ func (t *acpDeliverableTracker) observe(msg Message) {
 		}
 		t.deliverable.Reset()
 	}
+}
+
+// sawText reports whether any text was observed.
+func (t *acpDeliverableTracker) sawText() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.full.Len() > 0
 }
 
 // result returns the deliverable for Result.Output and the full text stream to

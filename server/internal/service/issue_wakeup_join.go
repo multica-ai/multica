@@ -145,9 +145,9 @@ func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs p
 // childDoneRunAs is who a child_done run for this agent runs as: whoever
 // caused the parent to exist, as a run the parent's own assignment would
 // start.
-func (s *IssueWakeupService) childDoneRunAs(ctx context.Context, issue db.Issue, agent db.Agent) (attribution.Result, error) {
-	attr := s.Tasks.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
-	return s.Tasks.applyAttributionFallback(ctx, attr, agent)
+func childDoneRunAs(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (attribution.Result, error) {
+	attr := attributionForIssueTaskWithQueries(ctx, q, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
+	return applyAttributionFallbackWithQueries(ctx, q, attr, agent)
 }
 
 // joinedWakeupNote is what the run is told about a rule that joined it.
@@ -361,9 +361,15 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		Chain               []string       `json:"wakeup_chain"`
 		BaseChain           *[]string      `json:"wakeup_base_chain"`
 		LegacyStrippedJoins []string       `json:"wakeup_legacy_stripped_joins"`
+		Release             *struct{}      `json:"two_factor_release"`
 	}
 	_ = json.Unmarshal(task.Context, &stored)
 	candidates, err := s.Tasks.Queries.ListWaitingWakeups(ctx, db.ListWaitingWakeupsParams{IssueID: task.IssueID, AgentID: task.AgentID})
+	if stored.Release != nil {
+		// Two-step verification released this run as the person saw it, so
+		// nothing else rides along.
+		candidates = nil
+	}
 	if err != nil || (len(candidates) == 0 && len(stored.Joined) == 0) {
 		return task.Context, err
 	}
@@ -675,7 +681,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if err != nil || target.Agent.ID != task.AgentID {
 		return "", false, err
 	}
-	runAs, err := s.childDoneRunAs(ctx, issue, agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil || runAs.UserID != task.OriginatorUserID {
 		return "", false, err
 	}

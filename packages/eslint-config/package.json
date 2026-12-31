@@ -14,6 +14,7 @@
     "./raw-checkbox": "./raw-checkbox.js",
     "./full-page-navigation": "./full-page-navigation.js",
     "./reduced-motion": "./reduced-motion.js",
+    "./transition-end-overflow": "./transition-end-overflow.js",
     "./no-api-in-zustand-store": "./no-api-in-zustand-store.js"
   },
   "dependencies": {

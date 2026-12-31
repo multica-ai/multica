@@ -152,6 +152,8 @@ Pi への管理 MCP 設定の引き渡しには Pi 0.99.0 以降が必要です�
 
 Antigravity への管理 MCP 設定の引き渡しには `agy` 1.5.31 以降が必要です。それより古いバージョンでも、MCP 設定のないエージェントは引き続き実行できます。Antigravity が接続できるのは、ローカル（stdio）と Streamable HTTP の MCP サーバーだけです。従来の SSE トランスポートを使うサーバーはその実行から除外され、エージェントにはそのサーバーが利用できないことが伝えられます。
 
+Claude Code では、`url` があり `type` がない MCP サーバーは Streamable HTTP として扱われます。従来の SSE トランスポートを使うサーバーには `"type": "sse"` を指定してください。Claude Code が設定の問題でサーバーをスキップした場合は、対象のサーバーと理由が実行のトランスクリプトに表示されます。
+
 <Callout type="warning">
 MCP server のコマンド、引数、環境変数は、エージェント設定の一部としてサーバーに保存されます。共有する必要がないローカルの認証情報を設定へ直接入力しないでください。
 </Callout>
@@ -182,4 +184,8 @@ Codex、Hermes、OpenClaw の動作は少し異なります。
 
 ZCode はネイティブの NDJSON `app-server` プロトコルで、セッションの作成・再開・キャンセル、モデル検出、推論レベル、MCP に対応します。タスクは yolo モードで実行され、対話的なツール承認は求められません。推論レベルの選択肢はランタイムのモデルカタログから取得し、エージェント作成時には選択したモデルの既定値が維持されます。
 
-macOS では ZCode Desktop に同梱された CLI も自動検出します。Node.js のインストールが必要です。Linux でも ZCode Desktop を自動検出し、デスクトップウィンドウを開かずに同梱 CLI を実行します。Node.js の追加インストールや環境変数の手動設定は不要です。デスクトップアプリで有効になっている API-key/Coding Plan 接続を、プロセス専用の一時設定へ取り込みます。この設定は終了時に削除され、元のファイルは変更されません。Start Plan の認証トークンは API キーではなく、このアカウント認証方式には対応していません。モデルが検出されない場合は、ZCode Desktop で利用可能な API 接続を設定してください。
+macOS では ZCode Desktop に同梱された CLI も自動検出します。Node.js のインストールが必要です。Linux と Windows でも ZCode Desktop を自動検出し、デスクトップウィンドウを開かずに同梱 CLI を実行します。Node.js の追加インストールや環境変数の手動設定は不要です。デスクトップアプリで有効になっていて API キーが設定された接続（Coding Plan の API キーを含む）を、プロセス専用の一時設定へ取り込みます。この設定は終了時に削除され、元のファイルは変更されません。モデルが検出されない場合は、ZCode Desktop で利用可能な API キー接続を設定してください。
+
+**アカウントのサインインには対応していません。** ZCode アカウントへのサインインで使えるモデル（Coding Plan のサインインや Start Plan など）は、Multica では実行できません。ZCode はこれらの認証情報を暗号化して保存し、ホストアプリに復号を求めますが、Multica はこれに対応していません。モデル選択欄には表示されることがありますが、これらのモデルを使う実行は数秒で失敗し、`Select a model before continuing (code CONFIGURATION_ERROR)` のようなエラーになります。エージェントのモデルが空で、ZCode が既定でアカウントのモデルを選ぶ場合も同様です。Coding Plan では API キーを発行できます。そのキーで ZCode に API キー接続を追加し、エージェントにはその接続のモデルを選択してください。
+
+**Windows と起動スクリプト。** Windows では、デーモンはまず PATH 上の `zcode` を使い、なければ既定のインストール先にある ZCode Desktop を検出します。ZCode Desktop を別の場所にインストールしている場合は、`MULTICA_ZCODE_PATH` にその `ZCode.exe` のパスを設定してください。どの OS でも、`zcode` が起動スクリプト（npm がインストールする `zcode.cmd` など）の場合、ZCode Desktop の接続は取り込まれません（[#10412](https://github.com/multica-ai/multica/issues/10412)）。この場合、ZCode Desktop に接続を追加するだけでは不十分で、`zcode` CLI 自体に利用可能な API キー接続が必要です。

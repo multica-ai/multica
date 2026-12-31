@@ -440,9 +440,12 @@
   border-top: 0;
 }
 
+/* No transition: while scrolling, rows pass under a stationary pointer and
+   :hover moves from row to row every frame. A background transition that
+   restarts on each cell keeps style and paint on the main thread for the whole
+   scroll, dropping table-heavy issues to a few fps. */
 .rich-text-editor tr:hover td {
   background: var(--table-row-hover-background, color-mix(in srgb, var(--muted) 30%, transparent));
-  transition: background 0.15s;
 }
 
 .rich-text-editor th,

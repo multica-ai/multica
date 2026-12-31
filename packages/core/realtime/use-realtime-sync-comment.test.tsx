@@ -13,6 +13,8 @@ import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/questi
 import { inboxKeys, inboxUnreadSummaryOptions } from "../inbox/queries";
 import { issueKeys, type IssueSortParam } from "../issues/queries";
 import type { InboxItem, Issue, ListIssuesCache } from "../types";
+import { workspaceKeys } from "../workspace/queries";
+import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -126,6 +128,27 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(
       qc.getQueryState(issueKeys.timeline("issue-1"))?.isInvalidated,
     ).toBe(true);
+  });
+
+  it("fetches agent names when a comment's agent is new to this member", async () => {
+    vi.useFakeTimers();
+    try {
+      qc.setQueryData(workspaceKeys.agents("ws-1"), []);
+      qc.setQueryData(workspaceKeys.agentNames("ws-1"), []);
+      const { ws, emitAny } = createRecordingWs();
+      renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+
+      emitAny({
+        type: "comment:created",
+        payload: { comment: { id: "c1", issue_id: "issue-1", author_type: "agent", author_id: "agent-9" } },
+      });
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+
+      expect(qc.getQueryState(workspaceKeys.agentNames("ws-1"))?.isInvalidated).toBe(true);
+      expect(qc.getQueryState(workspaceKeys.agents("ws-1"))?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops an unsent question answer once the question is reported closed", () => {

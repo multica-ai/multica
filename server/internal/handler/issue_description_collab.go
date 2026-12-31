@@ -539,6 +539,7 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if content == current.Description.String {
+		_ = tx.Rollback(ctx)
 		h.writeIssueForCaller(w, r, current)
 		return
 	}

@@ -1,26 +1,26 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Clock, FileText, Layers, Loader2, Lock, MessageSquare, Sparkles, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
+import { Bot, Clock, FileText, Layers, Loader2, Lock, MessageSquare, SquarePen, UserPlus, Zap, type IconComponent } from "@multica/ui/icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { useQuery } from "@tanstack/react-query";
+import { useChatStore } from "@multica/core/chat";
 import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
-import { paths, useWorkspaceFeatureEnabled, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { paths, useProjectWorkbenchEnabled, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { InboxWorkspaceUnread } from "@multica/core/types";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useModalStore } from "@multica/core/modals";
 import { useIsGuest } from "@multica/core/permissions";
-import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../common/actor-avatar";
 import { BUILTIN_VIEW_ICON, useBuiltinViewNavigation } from "../issue-views/builtin-views";
 import { routeIconForPath } from "../layout/route-icon-components";
 import { ProjectIcon } from "../projects/components/project-icon";
+import { SkillIcon } from "../skills/lib/skill-icon";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { useT } from "../i18n";
 import { HighlightText } from "./highlight-text";
@@ -35,6 +35,12 @@ import type { IssueTarget } from "./types";
 import type { PaletteView } from "./use-object-search";
 import type { BestMatch, HandToAgentSeed, RootModel } from "./use-root-model";
 import { settingRowValue, settingsGroupScore } from "./use-settings-search";
+
+// Opening a chat from the palette is an in-app pick, so the Chat page puts the
+// cursor in its compose box once it shows that chat. Only for an in-place
+// navigation: a chat opened in a new tab is not where the person is typing.
+const requestComposerFocus = (sessionId: string) =>
+  useChatStore.getState?.().requestComposerFocus?.(sessionId, "page");
 
 const EMPTY_UNREAD_SUMMARY: InboxWorkspaceUnread[] = [];
 
@@ -326,7 +332,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
               icon={<MessageSquare className={ROW_ICON_CLASS} />}
               title={session.title}
               query={query}
-              onSelect={() => palette.navigate(p.chatSession(session.id))}
+              onSelect={() => palette.navigate(p.chatSession(session.id), () => requestComposerFocus(session.id))}
             />
           ))}
         </PaletteGroup>
@@ -344,7 +350,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
             <ObjectRow
               key={skill.id}
               value={`skill:${skill.id}`}
-              icon={<Sparkles className={ROW_ICON_CLASS} />}
+              icon={<SkillIcon className={ROW_ICON_CLASS} />}
               title={skill.name}
               query={query}
               detail={skill.description}
@@ -532,7 +538,7 @@ function ViewResultRow({ view, query }: { view: PaletteView; query: string }) {
   const { t } = useT("issues");
   const palette = usePalette();
   const wsId = useWorkspaceId();
-  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
+  const workbenchEnabled = useProjectWorkbenchEnabled();
   const p = useWorkspacePaths();
   const builtinNav = useBuiltinViewNavigation();
   const setActive = useActiveIssueViewStore((s) => s.setActive);
@@ -596,7 +602,7 @@ function HandToAgentRow({ seed, disabled }: { seed: HandToAgentSeed; disabled: b
         }}
         className={ROW_CLASS}
       >
-        <Sparkles className={cn(ROW_ICON_CLASS, "text-brand group-data-selected/row:text-brand")} />
+        <Bot className={ROW_ICON_CLASS} />
         <span className="min-w-0 flex-1 truncate">{t(($) => $.delegate.row, { prompt: seed.prompt })}</span>
         <RowHint>{t(($) => $.delegate.hint)}</RowHint>
       </CommandPrimitive.Item>
@@ -797,7 +803,7 @@ function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
   const wsId = useWorkspaceId();
-  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
+  const workbenchEnabled = useProjectWorkbenchEnabled();
   const p = useWorkspacePaths();
   const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
@@ -923,7 +929,7 @@ function EmptyState({ model }: { model: RootModel }) {
                     title={item.session.title}
                     query=""
                     typeLabel={t(($) => $.types.chat)}
-                    onSelect={() => palette.navigate(p.chatSession(item.id))}
+                    onSelect={() => palette.navigate(p.chatSession(item.id), () => requestComposerFocus(item.id))}
                   />
                 );
               case "view": {

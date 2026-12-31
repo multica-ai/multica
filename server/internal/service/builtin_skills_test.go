@@ -583,6 +583,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-10260: sibling order has one recipe; --blocked-by is
 				// only for waits stages cannot express.
 				"Order sub-issues of one parent with stages, not with `--blocked-by` chains",
+				// MUL-11324: unstaged children still serialize on an in_place
+				// directory, so the parallel recipe must say so.
+				"A `local_directory` in `in_place` mode (the default) runs them one at a",
 			},
 		},
 		{

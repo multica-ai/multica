@@ -49,7 +49,7 @@ Defina `MULTICA_PUBLIC_URL` com a URL base pública do servidor para que o Multi
 <Step>
 Crie um token de acesso no seu provedor com permissão de leitura nos repositórios que você deseja espelhar:
 
-- **Forgejo / Gitea**: Settings → Applications.
+- **Forgejo / Gitea**: Settings → Applications. O Multica usa `read:user` para verificar a conta. A listagem de repositórios também exige `read:repository`.
 - **GitLab**: um token de acesso pessoal (ou de grupo/projeto) com o escopo `read_api`.
 </Step>
 <Step>
@@ -72,6 +72,14 @@ O segredo do webhook é exibido apenas uma vez. Copie-o antes de sair da página
 Se **Conectar** informar que o certificado do provedor "is signed by a certificate authority this server does not trust", o certificado HTTPS da instância vem de uma CA interna (ou é autoassinado) na qual o servidor do Multica não confia. Um operador do servidor adiciona essa CA ao repositório de confiança do backend: com Helm, defina `backend.extraCACerts.configMap`; com Docker Compose, monte a CA e defina `SSL_CERT_DIR`. Consulte [Certificados de CA privada](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional) para ver o passo a passo. O backend também repassa essa CA aos daemons, para que o Git deles consiga clonar repositórios da mesma instância.
 
 O Multica não oferece opção para ignorar a verificação de certificado, porque a solicitação de conexão carrega seu token de acesso. Se a mensagem informar que o certificado não corresponde ao nome do host ou falhou na verificação (por exemplo, expirou), corrija o próprio certificado; confiar na CA não resolve.
+
+## Adicionar repositórios do Gitea ou Forgejo
+
+Proprietários e administradores do espaço de trabalho podem abrir **Configurações → Código → Repositórios → Adicionar repositório** e escolher uma instância conectada do Gitea ou Forgejo. A lista mostra os repositórios que o token da conexão permite ler. A busca filtra apenas as páginas já carregadas. Clique em **Carregar mais** para ver outros repositórios sem perder a seleção.
+
+Se o protocolo, o host ou a porta da URL de clonagem for diferente do da instância, o Multica ignora o repositório e mostra quantos foram ignorados. As portas padrão podem ser omitidas. Verifique a URL da instância ou selecione **Adicionar repositório → Inserir uma URL** para adicionar o repositório manualmente.
+
+Selecione os repositórios e confirme de uma só vez. Repositórios arquivados ou já adicionados não podem ser selecionados. Os membros do espaço de trabalho veem as URLs e descrições dos repositórios adicionados, inclusive dos privados. Os ambientes de execução ainda precisam das próprias credenciais do Git. Registre os webhooks separadamente para sincronizar os pull requests.
 
 ## Registrar o webhook
 

@@ -1,6 +1,7 @@
 // agent_secrets encrypts, re-encrypts or decrypts the stored agent settings
 // that carry credentials (agent custom_env, custom_args, mcp_config and the
-// workspace MCP library), and reports how many are stored each way.
+// workspace MCP library) and the invite codes of share links, and reports how
+// many are stored each way.
 //
 //	agent_secrets status     counts only, per data key; needs no KMS access
 //	agent_secrets encrypt    seal every plaintext value with the newest key in
@@ -137,6 +138,7 @@ func printStatus(ctx context.Context, q *db.Queries) error {
 		"custom_args_plaintext", s.CustomArgsPlaintext, "custom_args_sealed", s.CustomArgsSealed,
 		"mcp_config_plaintext", s.McpConfigPlaintext, "mcp_config_sealed", s.McpConfigSealed,
 		"workspace_mcp_plaintext", s.WorkspaceMcpPlaintext, "workspace_mcp_sealed", s.WorkspaceMcpSealed,
+		"share_link_code_plaintext", s.ShareLinkCodePlaintext, "share_link_code_sealed", s.ShareLinkCodeSealed,
 		"pending_task_overlay_plaintext", s.TaskOverlayPlaintext,
 	)
 	keys, err := q.CountDataEncryptionKeys(ctx)

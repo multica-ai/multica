@@ -7,6 +7,7 @@ import {
   FileCode,
   FileSearch,
   Globe,
+  TriangleAlert,
 } from "@multica/ui/icons";
 import {
   Collapsible,
@@ -22,6 +23,7 @@ import { TruncatedTooltip } from "@multica/ui/components/common/truncated-toolti
 import { cn } from "@multica/ui/lib/utils";
 import { useReducedMotion } from "@multica/core/appearance";
 import type { AgentAvailability } from "@multica/core/agents";
+import { isHeldRun } from "@multica/core/run-verification";
 import type { Attachment, ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import type { TimelineItem } from "../../common/task-transcript/build-timeline";
 import type { TraceCallStep } from "../../common/task-transcript/build-steps";
@@ -54,6 +56,7 @@ import {
 } from "./chat-stage";
 import { getSavedWorkLogOpen, saveWorkLogOpen } from "./chat-view-memory";
 import { useT } from "../../i18n";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import "./chat-thinking-stream.css";
 
 /** Twinkle order of the 3x3 pixel matrix — diagonal wave. */
@@ -97,6 +100,18 @@ export interface ChatThinkingStreamProps {
   defaultExpanded?: boolean;
   /** Suppress the "Finished thinking" check row on cancelled/failed turns. */
   interrupted?: boolean;
+}
+
+/** The header of a turn that starts only after two-step verification. */
+function HeldRunHeader({ pendingTask, reduceMotion }: { pendingTask: ChatPendingTask; reduceMotion: boolean }) {
+  const held = useHeldRun(pendingTask);
+  return (
+    <div className="inline-flex min-h-7 max-w-full items-center gap-2 text-left">
+      <PixelMark mode="static" reduceMotion={reduceMotion} />
+      <span className="min-w-0 truncate font-medium text-muted-foreground">{held?.label}</span>
+      {held?.mine && pendingTask.task_id ? <HeldRunVerifyButton taskId={pendingTask.task_id} /> : null}
+    </div>
+  );
 }
 
 /**
@@ -367,9 +382,13 @@ export function ChatThinkingStream({
         role="status"
         aria-live="polite"
       >
-        <div className="inline-flex h-7 max-w-full items-center gap-2 rounded-md pr-2 text-left">
-          {headerInner}
-        </div>
+        {pendingTask && isHeldRun(pendingTask) ? (
+          <HeldRunHeader pendingTask={pendingTask} reduceMotion={reduceMotion} />
+        ) : (
+          <div className="inline-flex h-7 max-w-full items-center gap-2 rounded-md pr-2 text-left">
+            {headerInner}
+          </div>
+        )}
       </div>
     );
   }
@@ -648,17 +667,21 @@ function ThinkingStepRow({
     );
   }
 
-  if (entry.kind === "narration") {
+  if (entry.kind === "narration" || entry.kind === "notice") {
     return (
       <li
         className={cn(
           "chat-think__item",
           isLiveArrival && "chat-think__item--live",
         )}
-        data-kind="narration"
+        data-kind={entry.kind}
       >
         <span className="grid h-5 w-4 place-items-center" aria-hidden="true">
-          <span className="chat-think__dot" />
+          {entry.kind === "notice" ? (
+            <TriangleAlert className="size-3.5 text-warning" />
+          ) : (
+            <span className="chat-think__dot" />
+          )}
         </span>
         <div className="min-w-0 text-caption text-muted-foreground">
           <IssuePeekAnchorScope scope={`step:${entry.seq}`}>

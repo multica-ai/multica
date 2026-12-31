@@ -95,8 +95,7 @@ export function WorkflowsTab() {
   const editorHref = (id: string, from: WorkflowTemplateId | null = null) =>
     hrefWith({ [WORKFLOW_PARAM]: id, [DUPLICATE_PARAM]: null, [TEMPLATE_PARAM]: from });
   const openEditor = (id: string, from: WorkflowTemplateId | null = null) => navigation.push(editorHref(id, from));
-  const backToList = () =>
-    navigation.push(hrefWith({ [WORKFLOW_PARAM]: null, [DUPLICATE_PARAM]: null, [TEMPLATE_PARAM]: null }));
+  const listHref = () => hrefWith({ [WORKFLOW_PARAM]: null, [DUPLICATE_PARAM]: null, [TEMPLATE_PARAM]: null });
 
   const usage = useMemo(() => {
     const counts = new Map<string, number>();
@@ -118,7 +117,8 @@ export function WorkflowsTab() {
         canEdit={open === NEW_WORKFLOW ? canCreate : canEditWorkflow(open)}
         canDuplicate={canCreate}
         canCreateStatus={isAdmin}
-        onBack={backToList}
+        onBack={() => navigation.push(listHref())}
+        onGone={() => navigation.replace(listHref())}
         onOpen={(target) =>
           "id" in target
             ? navigation.replace(hrefWith({ [WORKFLOW_PARAM]: target.id, [DUPLICATE_PARAM]: null, [TEMPLATE_PARAM]: null }))

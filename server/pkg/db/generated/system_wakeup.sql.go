@@ -777,6 +777,21 @@ func (q *Queries) ListStaleChildEventParents(ctx context.Context) ([]pgtype.UUID
 	return items, nil
 }
 
+const lockWorkspaceSettings = `-- name: LockWorkspaceSettings :one
+SELECT settings FROM workspace WHERE id= $1 FOR NO KEY UPDATE
+`
+
+// Read before MergeWorkspaceSettings, so concurrent changes of the settings
+// apply one after the other and each starts from what the previous one stored.
+// NO KEY UPDATE is the lock the merge takes anyway; it lets the FOR KEY SHARE
+// of writes into the workspace through.
+func (q *Queries) LockWorkspaceSettings(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceSettings, id)
+	var settings []byte
+	err := row.Scan(&settings)
+	return settings, err
+}
+
 const mergeWorkspaceSettings = `-- name: MergeWorkspaceSettings :exec
 UPDATE workspace SET settings=COALESCE(settings,'{}'::jsonb) || $1::jsonb,updated_at=now() WHERE id= $2
 `

@@ -7,6 +7,7 @@ import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WhatsNewDeck } from "@multica/views/whats-new";
 import { LayoutTour } from "@multica/views/layout-tour";
+import { ProjectsFeatureIntroModal } from "@multica/views/projects/components/projects-feature-intro-modal";
 import { WebNotificationBridge } from "@/components/web-notification-bridge";
 import { DashboardDesktopHandoffCard } from "@/components/desktop-handoff-card";
 import { WorkspaceDocumentTitle } from "@/platform/workspace-document-title";
@@ -30,6 +31,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <StarPrompt />
             <WhatsNewDeck />
             <LayoutTour />
+            <ProjectsFeatureIntroModal />
           </>
         }
       >

@@ -18,6 +18,7 @@
     "project": "專案巡檢",
     "description": "查看專案任務，有值得說的就給你發簡報。",
     "settings": "巡檢設定",
+    "more_settings": "更多巡檢設定",
     "back": "返回",
     "off": "已關閉",
     "archived": "專案已封存，不再巡檢",
@@ -443,5 +444,32 @@
     "compact_context_busy": "請等目前回覆結束後再整理上下文。",
     "compact_context_failed": "整理上下文失敗，請重試。",
     "close_panel": "關閉"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "功能更新",
+    "close": "關閉",
+    "sr_description": "介紹新版 Multica Projects 的專案主管對話與團隊共享任務功能。",
+    "confirm": "知道了",
+    "explore_cta": "查看專案",
+    "create_cta": "新建專案",
+    "later": "稍後再說",
+    "preview": {
+      "chat_title": "對話",
+      "user_message": "把官網做成中英雙語。",
+      "agent_reply": "已拆成 3 個任務。首頁已譯好，正在加入語言切換。",
+      "issues_title": "任務",
+      "issue_1": "翻譯首頁文案",
+      "issue_2": "加入語言切換",
+      "issue_3": "檢查雙語排版"
+    },
+    "highlights": {
+      "start_title": "從一句話開始",
+      "start_body": "選一位 Lead Agent 作為專案主管，告訴它你的目標。",
+      "delegate_title": "讓主管拆分任務、跟進進度",
+      "delegate_body": "主管會把任務分給智能體，遇到需要你決定的事再來問你。",
+      "private_title": "對話私密，進度共享",
+      "private_body": "成員各自選主管、單獨聊，團隊共享任務和專案概覽。"
+    }
   }
 }
