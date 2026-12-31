@@ -67,6 +67,8 @@ export function traceEventLabel(event: TraceEvent): string {
       return event.tool && event.tool.length > 0 ? event.tool : "Result";
     case "error":
       return "Error";
+    case "notice":
+      return "Notice";
     default:
       return event.type && event.type.length > 0 ? event.type : "Event";
   }
@@ -641,10 +643,5 @@ export function traceEventHasDetail(event: TraceEvent): boolean {
     default:
       return !!event.content && event.content.length > 0;
   }
-}
-
-/** Whether a monospace face fits the collapsed summary (commands/output). */
-export function traceEventSummaryIsMono(kind: TraceEventKind): boolean {
-  return kind === "tool_use" || kind === "tool_result";
 }
 

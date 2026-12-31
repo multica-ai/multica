@@ -96,13 +96,3 @@ export function resetSourceBackfillDismissCount(userId: string): void {
   }
   notify();
 }
-
-/** Test helper — not exported from the package index. */
-export function _resetSourceBackfillDismissCountForTests(): void {
-  if (typeof window === "undefined") return;
-  for (let i = window.localStorage.length - 1; i >= 0; i--) {
-    const k = window.localStorage.key(i);
-    if (k && k.startsWith(STORAGE_PREFIX)) window.localStorage.removeItem(k);
-  }
-  notify();
-}

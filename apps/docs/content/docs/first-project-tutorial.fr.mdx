@@ -1,0 +1,187 @@
+---
+title: Tutoriel du premier projet
+description: Partez d'un objectif en une phrase, ajoutez une fonctionnalité à une application d'exemple avec votre Lead Agent et vérifiez vous-même le résultat.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Ce tutoriel mène un [projet](/projects) du début à la fin. Vous demandez un export CSV dans une application d'exemple, validez le plan, prenez une décision produit en cours de route et vérifiez vous-même le fichier exporté. Votre Lead Agent se charge de découper, d'assigner et de suivre le travail.
+
+## Avant de commencer
+
+- Un ordinateur affiché **En ligne** sous **Équipe → Runtimes**, avec un outil de codage IA connecté. Voir [Daemon et runtimes](/daemon-runtimes).
+- Un agent que vous pouvez utiliser, visible sous **Équipe → Agents**. Voir [Créer et configurer un agent](/agents-create).
+- Git et Node.js 18 ou plus récent sur votre ordinateur, pour lancer l'application d'exemple.
+
+## 1. Préparer l'application d'exemple
+
+Beacon Feedback est une petite liste de 12 retours clients fictifs. On peut la filtrer, mais pas l'exporter. L'exercice consiste à ajouter cet export.
+
+<Steps>
+<Step>
+
+Copiez l'application depuis le dépôt Multica dans un dépôt à part :
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-examples
+git -C multica-examples sparse-checkout set examples/feedback-list
+cp -R multica-examples/examples/feedback-list feedback-list
+cd feedback-list
+git init -b main
+git add .
+git commit -m "Add the sample app"
+```
+
+</Step>
+<Step>
+
+Lancez `npm start` et ouvrez `http://127.0.0.1:4173`. Vous voyez 12 retours et deux filtres, sans bouton d'export. Appuyez sur `Ctrl+C` pour arrêter l'application.
+
+</Step>
+<Step>
+
+Poussez-la vers un dépôt GitHub privé et vide auquel votre runtime a accès. Avec [GitHub connecté](/github-integration), les pull requests apparaissent aussi dans les tâches du projet.
+
+Si vous utilisez Multica Desktop et ne voulez pas de dépôt distant, passez cette étape. Vous rattacherez directement le dossier.
+
+</Step>
+</Steps>
+
+## 2. Créer le projet
+
+<Steps>
+<Step>
+
+Ouvrez **Tous les projets** et cliquez sur **Nouveau projet**. Si une courte présentation des projets s'affiche d'abord, **Créer un projet** ouvre la même boîte de dialogue. Sur les autres pages, le bouton est **Explorer les projets** : cliquez dessus pour ouvrir la liste, puis cliquez sur **Nouveau projet**.
+
+</Step>
+<Step>
+
+Donnez-lui le titre **Export CSV de la liste des retours** et ajoutez le contexte utile à chaque exécution :
+
+```text
+Application d'exemple de retours clients.
+Ajouter un export CSV à la liste et livrer une version que je peux lancer en local.
+Ne rien déployer ni publier.
+```
+
+</Step>
+<Step>
+
+Rattachez le code :
+
+- **Dépôts** : collez l'URL de votre dépôt de test.
+- **Dossier local** (Desktop uniquement) : choisissez le dossier `feedback-list` et **Exécuter en parallèle**, pour que les agents travaillent sur leur propre branche. Seuls les agents de cet ordinateur peuvent utiliser le dossier.
+
+</Step>
+<Step>
+
+Sous **Votre Lead Agent**, choisissez l'agent avec lequel vous allez échanger. Rien n'est présélectionné, et votre choix ne concerne que vous. Laissez **Responsable** et **Accès** tels quels. [Le responsable et le Lead Agent sont deux choses différentes](/projects#project-lead).
+
+</Step>
+<Step>
+
+Cliquez sur **Créer le projet**. Votre **Discussion** privée s'ouvre à gauche, les **Tâches** et l'**Aperçu** partagés à droite. Si votre Lead Agent est en ligne, il écrit en premier. Sinon, laissez un message : il répondra au retour de son runtime.
+
+</Step>
+</Steps>
+
+## 3. Donner l'objectif et valider le plan
+
+Dites ce que vous voulez et où s'arrêter. Inutile d'écrire une liste de tâches :
+
+```text
+Ajoute un export CSV à la liste des retours.
+Donne-moi une version à essayer, sans la mettre en production.
+Propose d'abord une répartition du travail et attends mon accord avant de créer des tâches.
+```
+
+Avant d'accepter, vérifiez que le plan :
+
+- s'arrête à une version à essayer, sans déploiement ;
+- donne à chaque tâche un seul assigné et un résultat clair.
+
+Puis confirmez :
+
+```text
+Ça me va.
+Crée les tâches et commence.
+Demande-moi quand une décision produit se présente.
+```
+
+Les nouvelles tâches apparaissent à droite pour toutes les personnes qui ont accès au projet. Votre discussion reste privée.
+
+## 4. Décider quoi exporter
+
+Passez à autre chose, en laissant en ligne l'ordinateur qui exécute le travail. Dans la barre latérale, une pastille bleue sur le projet signale une nouvelle réponse, une rouge une exécution en échec.
+
+L'objectif laissait une question ouverte : exporter tous les retours, ou seulement ceux que les filtres affichent ? Votre Lead Agent peut vous la poser. Sinon, dites-le-lui quand même :
+
+```text
+Exporte uniquement les lignes affichées par les filtres actuels, dans le même ordre.
+Pas d'export complet pour l'instant.
+```
+
+Ouvrez la tâche et vérifiez que cette décision y figure.
+
+<Callout type="info">
+Un agent qui travaille sur une tâche peut aussi y poser une question. Elle arrive dans votre [boîte de réception](/inbox), et toutes les personnes qui voient la tâche voient votre réponse.
+</Callout>
+
+## 5. Vérifier le résultat vous-même
+
+Quand votre Lead Agent annonce que la version est prête, ouvrez la vraie application au lieu de vous fier au résumé.
+
+<Steps>
+<Step>
+
+Récupérez le code et lancez `npm start` :
+
+- **Dépôt GitHub** : passez sur la branche de la pull request dans votre copie.
+- **Dossier local, Exécuter en parallèle** : les modifications sont sur une branche `agent/…` de votre dossier. Copiez le nom de la branche depuis les **Détails de l'exécution**, puis passez sur cette branche. Pour en savoir plus, ouvrez l'onglet **worktree (Parallèle)** sous [Comment les exécutions partagent le répertoire](/project-resources#comment-les-exécutions-partagent-le-répertoire).
+- **Dossier local, Modifier directement** : les modifications sont déjà dans le dossier.
+
+</Step>
+<Step>
+
+Réglez **Status** sur `Open` et **Category** sur `Billing`. La page affiche `Showing 3 of 12 items` : `FB-101`, `FB-106` et `FB-111`.
+
+</Step>
+<Step>
+
+Cliquez sur le bouton d'export et ouvrez le fichier dans un tableur. Si tout se retrouve dans une seule colonne, votre tableur attend un autre séparateur. Lisez alors le fichier avec cette commande, en remplaçant le chemin à la fin par le vôtre :
+
+```bash
+python3 -c 'import csv, sys; [print(row) for row in csv.reader(open(sys.argv[1], encoding="utf-8-sig", newline=""))]' feedback.csv
+```
+
+</Step>
+<Step>
+
+Comparez le fichier et la page :
+
+- Il contient un en-tête et 3 lignes de données, pas 12, dans le même ordre que la page.
+- Le titre de `FB-101` contient une virgule et tient dans une seule cellule.
+- Si vous changez un filtre et exportez à nouveau, le fichier change aussi.
+
+</Step>
+</Steps>
+
+Si quelque chose ne va pas, décrivez dans la discussion ce que vous attendiez : votre Lead Agent renvoie la tâche. Quand tout est bon, fusionnez la pull request ou la branche et marquez les tâches comme terminées.
+
+## 6. Revenir plus tard
+
+Quand vous rouvrez le projet, votre discussion est toujours là et la dernière vue choisie s'affiche. L'**Aperçu** et l'**Activité** montrent ce que toute l'équipe voit.
+
+Pour un travail plus long, cliquez sur **Bilan** (l'horloge) dans l'en-tête de la discussion, activez **Vérifications automatiques** et choisissez la fréquence. Votre Lead Agent passe alors le projet en revue à ce rythme et n'écrit que s'il a quelque chose à dire. Voir [Bilans du projet](/projects#project-check-ins).
+
+## 7. Inviter un collègue
+
+Envoyez-lui le lien du projet. Si le projet est privé, ajoutez d'abord cette personne sous **Accès**. Elle voit le même aperçu, les mêmes tâches et les mêmes ressources, mais ni votre discussion, ni vos brouillons, ni vos bilans. Pour piloter du travail à son tour, elle choisit son propre Lead Agent. Voir [Ce qui est privé et ce qui est partagé](/projects#private-chat-and-shared-boundaries).
+
+## Étapes suivantes
+
+- [Projets](/projects) — tous les réglages, les permissions et le dépannage.
+- [Ressources de projet](/project-resources) — dépôts, branches et dossiers locaux.
+- [Workflows](/workflows) — transmettez les tâches automatiquement, étape par étape.

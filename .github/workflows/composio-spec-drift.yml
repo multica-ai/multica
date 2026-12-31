@@ -29,10 +29,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
 
@@ -96,7 +98,7 @@ jobs:
 
       - name: Setup Go
         if: steps.compare.outputs.result == 'changed'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
@@ -151,7 +153,7 @@ jobs:
 
       - name: Upload the new snapshot, diff and test logs
         if: steps.compare.outputs.result == 'changed'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: composio-spec-drift
           path: ${{ runner.temp }}/drift

@@ -78,6 +78,20 @@ const (
 	// This is a cancellation, not a runner failure or a retryable outage.
 	ReasonRuntimeAccessRevoked Reason = "runtime_access_revoked"
 
+	// ReasonProjectAccessRevoked: the person the run acts for, or the agent's
+	// owner, lost access to the run's project before it started. Like
+	// ReasonRuntimeAccessRevoked it only ever marks a cancellation.
+	ReasonProjectAccessRevoked Reason = "project_access_revoked"
+
+	// ReasonVerificationExpired: a run on a machine that asks for two-step
+	// verification waited a day for the person it runs for. It only ever marks
+	// a cancellation.
+	ReasonVerificationExpired Reason = "verification_expired"
+
+	// ReasonVerificationUnattributed: a run reached a machine that asks for
+	// two-step verification, and no person is behind it who could verify.
+	ReasonVerificationUnattributed Reason = "verification_unattributed"
+
 	// ReasonRuntimeReconnectTimeout: a retry waiting for an offline runtime
 	// remained deferred for the full reconnect grace. Non-retryable: the
 	// runtime must return before a user starts another attempt. Written by
@@ -225,9 +239,8 @@ const (
 	// the right sub-reason from the string. IsAgentError returns true
 	// for all of these.
 
-	// ReasonAgentProviderAuthOrAccess: 401 / 403, "Not logged in",
-	// invalid API key, no access to the model. Not retryable; user
-	// must re-auth.
+	// ReasonAgentProviderAuthOrAccess covers rejected authentication or
+	// resource access. Check the model account's credentials and permissions.
 	ReasonAgentProviderAuthOrAccess Reason = "agent_error.provider_auth_or_access"
 
 	// ReasonAgentProviderQuotaLimit: 402, insufficient_balance,
@@ -247,6 +260,11 @@ const (
 	// ReasonAgentProviderNetwork: stream disconnected, dial tcp
 	// failures, DNS failures, i/o timeout. Transient.
 	ReasonAgentProviderNetwork Reason = "agent_error.provider_network"
+
+	// ReasonAgentProviderContentFilter: the provider's content policy blocked
+	// the prompt or response. Not retryable: repeating the same request gets
+	// the same verdict, so it must not ride provider_network's retries.
+	ReasonAgentProviderContentFilter Reason = "agent_error.provider_content_filter"
 
 	// ReasonAgentProcessFailure: agent subprocess exited non-zero,
 	// crashed, or returned an unexpected signal. Runner / backend
@@ -309,6 +327,9 @@ var allReasons = []Reason{
 	ReasonQueuedExpired,
 	ReasonRuntimeOffline,
 	ReasonRuntimeAccessRevoked,
+	ReasonProjectAccessRevoked,
+	ReasonVerificationExpired,
+	ReasonVerificationUnattributed,
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,
@@ -330,6 +351,7 @@ var allReasons = []Reason{
 	ReasonAgentProviderCapacityOrRateLimit,
 	ReasonAgentProviderServerError,
 	ReasonAgentProviderNetwork,
+	ReasonAgentProviderContentFilter,
 
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,

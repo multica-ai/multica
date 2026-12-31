@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,18 +27,25 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Exercise the production notifier/relay. XADD honors the actual context the
-// relay supplies, including its independent two-second timeout.
+// Exercise the production notifier/relay. XADD stalls until the test has its
+// claim response, or until the context the relay supplies (its independent
+// two-second timeout) ends, so a response that waited for the cross-node
+// wakeup would miss its client deadline.
 type stalledWakeupRedis struct {
 	redis.UniversalClient
-	calls atomic.Int64
+	calls   atomic.Int64
+	release <-chan struct{}
 }
 
 func (r *stalledWakeupRedis) XAdd(ctx context.Context, _ *redis.XAddArgs) *redis.StringCmd {
 	r.calls.Add(1)
-	<-ctx.Done()
 	cmd := redis.NewStringCmd(ctx)
-	cmd.SetErr(ctx.Err())
+	select {
+	case <-ctx.Done():
+		cmd.SetErr(ctx.Err())
+	case <-r.release:
+		cmd.SetErr(errors.New("stalled XADD released after the claim response"))
+	}
 	return cmd
 }
 
@@ -112,7 +120,7 @@ func TestClaimTasksByRuntime_HTTPFollowupDoesNotWaitForRecovery(t *testing.T) {
 		<-eventRelease
 	})
 	h := *testHandler
-	h.TaskService = service.NewTaskService(testHandler.Queries, testPool, testHandler.TaskService.Hub, bus)
+	h.TaskService = service.NewTaskService(db.New(&instantRecoveryDB{DBTX: testPool}), testPool, testHandler.TaskService.Hub, bus)
 	firstHandler := h
 	firstHandler.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 	var requests atomic.Int64
@@ -173,9 +181,11 @@ func TestClaimTasksByRuntime_HTTPFollowupDoesNotWaitForRecovery(t *testing.T) {
 	if len(first.Tasks) != 1 || first.Tasks[0].ID != taskA || first.Tasks[0].AuthToken == "" {
 		t.Fatalf("first claim lost the successful payload: %+v", first)
 	}
+	// No wall-clock ceiling: the first handler either publishes the event (and
+	// blocks in it) or finishes without it.
 	select {
 	case <-eventEntered:
-	case <-time.After(3 * time.Second):
+	case <-firstCompleted:
 		t.Fatal("first claim did not reach recovery notification")
 	}
 	start := time.Now()
@@ -199,11 +209,7 @@ func TestClaimTasksByRuntime_HTTPFollowupDoesNotWaitForRecovery(t *testing.T) {
 		t.Fatalf("complete batch did not retain keep-alive or duplicated delivery: reused=%t tasks=%+v", reused, third.Tasks)
 	}
 	releaseEvent()
-	select {
-	case <-firstCompleted:
-	case <-time.After(3 * time.Second):
-		t.Fatal("first claim did not finish recovery")
-	}
+	<-firstCompleted // go test -timeout bounds a hang
 	t.Logf("follow-up delivered the recovered task in %s while the first handler remained blocked", elapsed.Round(time.Millisecond))
 }
 
@@ -223,10 +229,10 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			h := *testHandler
 			h.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 			hub := daemonws.NewHub()
-			rdb := &stalledWakeupRedis{}
+			eventEntered, eventRelease := make(chan struct{}), make(chan struct{})
+			rdb := &stalledWakeupRedis{release: eventRelease}
 			relay := realtime.NewShardedStreamRelay(testHandler.TaskService.Hub, rdb, rdb, realtime.DefaultShardedStreamRelayConfig())
 			bus := events.New()
-			eventEntered, eventRelease := make(chan struct{}), make(chan struct{})
 			releaseEvent := sync.OnceFunc(func() { close(eventRelease) })
 			bus.Subscribe(protocol.EventTaskQueued, func(events.Event) {
 				close(eventEntered)
@@ -234,7 +240,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			})
 			h.TaskService = service.NewTaskService(testHandler.Queries, testPool, testHandler.TaskService.Hub, bus, daemonws.NewRelayNotifier(hub, relay))
 			cache := &stalledClaimCache{}
-			h.TaskService.Queries = db.New(&claimRecoveryCacheDB{DBTX: testPool, tasks: h.TaskService, cache: cache})
+			h.TaskService.Queries = db.New(&claimRecoveryCacheDB{DBTX: &instantRecoveryDB{DBTX: testPool}, tasks: h.TaskService, cache: cache})
 			completed := make(chan struct{})
 			hub.SetRPCHandler(func(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
 				status, response, err := h.DaemonRPCHandler(ctx, identity, method, body)
@@ -306,18 +312,15 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 				}
 			}
 			elapsed := time.Since(start)
+			// No wall-clock ceilings: recovery either publishes the event (and
+			// blocks in it) or finishes without it; go test -timeout bounds a hang.
 			select {
 			case <-eventEntered:
-			case <-time.After(3 * time.Second):
-				releaseEvent()
+			case <-completed:
 				t.Fatal("recovery did not publish its queued event")
 			}
 			releaseEvent()
-			select {
-			case <-completed:
-			case <-time.After(10 * time.Second):
-				t.Fatal("recovery did not finish in the request worker")
-			}
+			<-completed
 			if clientErr != nil || elapsed >= 5*time.Second {
 				t.Fatalf("%s payload waited for recovery notifications: elapsed=%s error=%v", transport, elapsed, clientErr)
 			}
@@ -334,6 +337,10 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 				}
 			}
 			if conn != nil {
+				// The local wakeup was queued during recovery, which has finished.
+				if err := conn.SetReadDeadline(time.Now().Add(protocol.DaemonBatchClaimRequestTimeout + 2*time.Second)); err != nil {
+					t.Fatal(err)
+				}
 				var wakeup protocol.Message
 				if err := conn.ReadJSON(&wakeup); err != nil || wakeup.Type != protocol.EventDaemonTaskAvailable {
 					t.Fatalf("local wakeup was lost: type=%s err=%v", wakeup.Type, err)

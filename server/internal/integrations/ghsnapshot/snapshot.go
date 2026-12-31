@@ -67,11 +67,20 @@ const (
 )
 
 type restPullRequest struct {
-	Head struct {
+	Number int32 `json:"number"`
+	Head   struct {
 		SHA string `json:"sha"`
+		Ref string `json:"ref"`
+		// Label is "owner:branch", which the pulls list filters by.
+		Label string         `json:"label"`
+		Repo  restRepository `json:"repo"`
 	} `json:"head"`
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
+}
+
+type restRepository struct {
+	ID int64 `json:"id"`
 }
 
 type restCheckRun struct {
@@ -92,13 +101,15 @@ type restCheckRun struct {
 // restWorkflowRun is one GitHub Actions workflow run; each run owns exactly one
 // check suite.
 type restWorkflowRun struct {
-	ID           int64  `json:"id"`
-	HeadSHA      string `json:"head_sha"`
-	WorkflowID   int64  `json:"workflow_id"`
-	Event        string `json:"event"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	CheckSuiteID int64  `json:"check_suite_id"`
+	ID             int64          `json:"id"`
+	HeadSHA        string         `json:"head_sha"`
+	HeadBranch     string         `json:"head_branch"`
+	HeadRepository restRepository `json:"head_repository"`
+	WorkflowID     int64          `json:"workflow_id"`
+	Event          string         `json:"event"`
+	Status         string         `json:"status"`
+	Conclusion     string         `json:"conclusion"`
+	CheckSuiteID   int64          `json:"check_suite_id"`
 }
 
 type restStatusContext struct {
@@ -141,12 +152,12 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 		}
 		seenRuns[run.ID] = struct{}{}
 	}
-	superseded, err := fetchSupersededSuites(ctx, c, installationID, base, snap.HeadSHA, runs)
+	replaced, rerunning, err := fetchReplacedChecks(ctx, c, installationID, base, number, pr, runs)
 	if err != nil {
 		return nil, err
 	}
 	for _, run := range runs {
-		if _, drop := superseded[run.CheckSuite.ID]; drop {
+		if _, drop := replaced[run.ID]; drop {
 			continue
 		}
 		status := normalizeRunStatus(run.Status)
@@ -192,9 +203,13 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 	if latest.Mergeable == nil || snap.MergeStateStatus == "" {
 		snap.MergeStateStatus = "UNKNOWN"
 	}
-	snap.HasChecks = len(snap.Contexts) > 0
+	// Not len(snap.Contexts): every check may be waiting for a rerun.
+	snap.HasChecks = len(runs)+len(statuses) > 0
 	if snap.HasChecks {
 		snap.RollupState = rollupContexts(snap.Contexts)
+		if rerunning && snap.RollupState == "SUCCESS" {
+			snap.RollupState = "PENDING"
+		}
 	}
 	return snap, nil
 }
@@ -203,81 +218,168 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 // which workflow and trigger a check suite belongs to.
 const actionsAppSlug = "github-actions"
 
-// fetchSupersededSuites returns the check suites on this head that a newer run
-// of the same workflow has replaced, so their check runs stay out of the
-// rollup. `filter=latest` only drops older attempts inside one suite; a second
+// fetchReplacedChecks returns the IDs of the check runs on this head that a
+// later run of the same workflow has replaced, so they stay out of the rollup.
+// `filter=latest` only drops older attempts inside one check suite; a second
 // workflow run on the same head (cancel-in-progress, a re-trigger on `edited`)
-// is a separate suite, and its cancelled predecessor would otherwise keep the
-// rollup at FAILURE after the newer run goes green.
+// is a separate suite, and its predecessor would otherwise keep the rollup at
+// FAILURE after the newer run goes green. replacedChecks has the rule itself.
 //
-// A suite is dropped only when its workflow run concluded cancelled and a newer
-// run of the same workflow for the same event exists on this head. That newer
-// run must already have check runs in this snapshot, and must be finished or
-// still have one running, so the rollup reads PENDING rather than passing
-// before the replacement has reported. A failed run is never dropped.
+// rerunning reports that a run involved in a replacement hasn't finished. Jobs
+// it hasn't created yet are invisible here, so the rollup must not pass yet.
 //
-// Workflow identity is only available through the Actions API. Without the
-// optional Actions read permission nothing is dropped and the cancelled run
-// still fails the rollup: no Checks-only signal (check name, app, suite order)
-// proves two suites come from the same workflow. The lookup also runs only
-// when a failing Actions check sits beside another Actions suite.
-func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64, base, headSHA string, runs []restCheckRun) (map[int64]struct{}, error) {
-	shown := make(map[int64]struct{})
-	running := make(map[int64]struct{})
+// Only the Actions API says which workflow a check suite belongs to. Without
+// the optional Actions read permission nothing is dropped: no Checks-only
+// signal (check name, app, suite order) proves two suites come from the same
+// workflow. The lookup also runs only when a failing Actions check sits beside
+// another Actions suite.
+func fetchReplacedChecks(ctx context.Context, c *Client, installationID int64, base string, number int32, pr *restPullRequest, runs []restCheckRun) (replaced map[int64]struct{}, rerunning bool, err error) {
+	suites := make(map[int64]suiteJobs)
 	failing := false
 	for _, run := range runs {
 		if run.App.Slug != actionsAppSlug || run.CheckSuite.ID <= 0 {
 			continue
 		}
-		shown[run.CheckSuite.ID] = struct{}{}
-		if normalizeRunStatus(run.Status) != "completed" {
-			running[run.CheckSuite.ID] = struct{}{}
-		} else if rollupConclusion(strings.ToLower(run.Conclusion)) == "FAILURE" {
-			failing = true
+		jobs := suites[run.CheckSuite.ID]
+		if jobs == nil {
+			jobs = make(suiteJobs)
+			suites[run.CheckSuite.ID] = jobs
 		}
+		jobs[run.Name] = append(jobs[run.Name], run)
+		failing = failing || run.result() == "FAILURE"
 	}
-	if len(shown) < 2 || !failing || !c.tokenCanRead(installationID, "actions") {
-		return nil, nil
+	if len(suites) < 2 || !failing {
+		return nil, false, nil
+	}
+	if canRead, err := c.installationCanRead(ctx, installationID, "actions"); err != nil || !canRead {
+		return nil, false, err
 	}
 	workflowRuns, err := fetchSnapshotPages[restWorkflowRun](ctx, c, installationID,
-		base+"/actions/runs?exclude_pull_requests=true&head_sha="+url.QueryEscape(headSHA), "workflow_runs")
+		base+"/actions/runs?exclude_pull_requests=true&head_sha="+url.QueryEscape(pr.Head.SHA), "workflow_runs")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	// Runs replace each other only within one workflow, event and head branch.
 	type trigger struct {
-		workflow int64
-		event    string
+		workflow, repo int64
+		event, branch  string
 	}
-	newest := make(map[trigger]restWorkflowRun, len(workflowRuns))
+	groups := make(map[trigger][]restWorkflowRun)
 	seen := make(map[int64]struct{}, len(workflowRuns))
 	for _, wr := range workflowRuns {
-		if wr.ID <= 0 || wr.WorkflowID <= 0 || wr.CheckSuiteID <= 0 || wr.HeadSHA != headSHA {
-			return nil, errors.New("ghsnapshot: invalid workflow run or mismatched head")
+		if wr.ID <= 0 || wr.WorkflowID <= 0 || wr.CheckSuiteID <= 0 || wr.HeadSHA != pr.Head.SHA {
+			return nil, false, errors.New("ghsnapshot: invalid workflow run or mismatched head")
 		}
 		if _, dup := seen[wr.ID]; dup {
-			return nil, errors.New("ghsnapshot: duplicate workflow run during pagination")
+			return nil, false, errors.New("ghsnapshot: duplicate workflow run during pagination")
 		}
 		seen[wr.ID] = struct{}{}
-		key := trigger{wr.WorkflowID, wr.Event}
-		if cur, ok := newest[key]; !ok || wr.ID > cur.ID {
-			newest[key] = wr
+		key := trigger{wr.WorkflowID, wr.HeadRepository.ID, wr.Event, wr.HeadBranch}
+		groups[key] = append(groups[key], wr)
+	}
+	replaced = make(map[int64]struct{})
+	var ownsHead *bool
+	for key, group := range groups {
+		ids, unfinished := replacedChecks(group, suites)
+		if len(ids) == 0 {
+			continue
+		}
+		if strings.HasPrefix(key.event, "pull_request") {
+			// A run doesn't say which PR started it, and GitHub lists no PRs at
+			// all for runs from forks. It is this PR's when the PR is the only
+			// open one for the run's branch.
+			if key.branch != pr.Head.Ref || key.repo != pr.Head.Repo.ID {
+				continue
+			}
+			if ownsHead == nil {
+				only, err := isOnlyOpenPRForHead(ctx, c, installationID, base, number, pr.Head.Label)
+				if err != nil {
+					return nil, false, err
+				}
+				ownsHead = &only
+			}
+			if !*ownsHead {
+				continue
+			}
+		}
+		for _, id := range ids {
+			replaced[id] = struct{}{}
+		}
+		rerunning = rerunning || unfinished
+	}
+	return replaced, rerunning, nil
+}
+
+// suiteJobs holds one check suite's check runs by job name.
+type suiteJobs map[string][]restCheckRun
+
+// replacedChecks applies the replacement rule to runs of one workflow that
+// share an event and head branch:
+//
+//   - While a later run is unfinished, a failure or cancellation is undecided.
+//   - A failing job is replaced by a newer check of the same name in another
+//     run that passed or is still running. A skipped or neutral job doesn't
+//     show that the failure is gone, and a name used twice in one run is
+//     ambiguous.
+//   - A cancelled run is replaced as a whole by a later run with checks in this
+//     snapshot. Its job names prove nothing: a matrix cancelled before it
+//     expands never gets its final names.
+//
+// Comparing with every other run, not only the newest, keeps a cleared failure
+// cleared when yet another run skips the job. Passing checks of other runs are
+// never dropped: the checks wakeup tells two green results on one head apart
+// by how many checks passed.
+func replacedChecks(group []restWorkflowRun, suites map[int64]suiteJobs) (ids []int64, unfinished bool) {
+	completed := func(wr restWorkflowRun) bool { return normalizeRunStatus(wr.Status) == "completed" }
+	for _, old := range group {
+		cancelled := strings.EqualFold(old.Conclusion, "cancelled")
+		for _, other := range group {
+			if other.ID == old.ID {
+				continue
+			}
+			later, otherJobs := other.ID > old.ID, suites[other.CheckSuiteID]
+			undecided := later && !completed(other)
+			dropRun := cancelled && later && (undecided || len(otherJobs) > 0)
+			before := len(ids)
+			for name, checks := range suites[old.CheckSuiteID] {
+				rerun := otherJobs[name]
+				rerunCounts := len(checks) == 1 && len(rerun) == 1 && rerun[0].ID > checks[0].ID &&
+					(rerun[0].result() == "PENDING" || strings.EqualFold(rerun[0].Conclusion, "success"))
+				for _, check := range checks {
+					if dropRun || check.result() == "FAILURE" && (undecided || rerunCounts) {
+						ids = append(ids, check.ID)
+					}
+				}
+			}
+			if len(ids) > before && !(completed(old) && completed(other)) {
+				unfinished = true
+			}
 		}
 	}
-	superseded := make(map[int64]struct{})
-	for _, wr := range workflowRuns {
-		latest := newest[trigger{wr.WorkflowID, wr.Event}]
-		if latest.ID == wr.ID || !strings.EqualFold(wr.Conclusion, "cancelled") {
-			continue
-		}
-		if _, ok := shown[latest.CheckSuiteID]; !ok {
-			continue
-		}
-		if _, ok := running[latest.CheckSuiteID]; !ok && !strings.EqualFold(latest.Status, "completed") {
-			continue
-		}
-		superseded[wr.CheckSuiteID] = struct{}{}
+	return ids, unfinished
+}
+
+// isOnlyOpenPRForHead reports whether no other open PR shares this PR's head
+// branch. Two PRs from one branch to different bases run the same workflows on
+// the same commit, and their runs can't be told apart.
+func isOnlyOpenPRForHead(ctx context.Context, c *Client, installationID int64, base string, number int32, label string) (bool, error) {
+	if label == "" {
+		return false, nil
 	}
-	return superseded, nil
+	data, err := c.restGet(ctx, installationID, base+"/pulls?state=open&per_page=100&head="+url.QueryEscape(label))
+	if err != nil {
+		return false, err
+	}
+	var open []restPullRequest
+	if json.Unmarshal(data, &open) != nil || open == nil {
+		return false, errors.New("ghsnapshot: malformed pull request list")
+	}
+	for _, other := range open {
+		if other.Number != number {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func fetchSnapshotPR(ctx context.Context, c *Client, installationID int64, path string) (*restPullRequest, error) {
@@ -353,6 +455,14 @@ func rollupContexts(contexts []CheckContext) string {
 		return "PENDING"
 	}
 	return "SUCCESS"
+}
+
+// result is what this check run contributes to the rollup.
+func (r restCheckRun) result() string {
+	if normalizeRunStatus(r.Status) != "completed" {
+		return "PENDING"
+	}
+	return rollupConclusion(strings.ToLower(r.Conclusion))
 }
 
 func rollupConclusion(conclusion string) string {

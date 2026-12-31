@@ -10,6 +10,7 @@ import { MulticaLogo } from "@/components/brand/multica-logo";
 import { useAuthStore } from "@/data/auth-store";
 import { i18n, useT } from "@/lib/i18n";
 import { mapAuthError } from "@/lib/auth-error";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 const CODE_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -124,6 +125,7 @@ export default function Verify() {
                     ? "text-sm text-muted-foreground"
                     : "text-sm text-primary"
                 }
+                style={cooldown > 0 ? TABULAR_NUMS : undefined}
               >
                 {resending
                   ? t("login.sending")

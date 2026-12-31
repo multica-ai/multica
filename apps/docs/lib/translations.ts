@@ -74,6 +74,20 @@ export const uiTranslations: Partial<Record<Lang, Partial<Translations>>> = {
     "Toggle Theme(theme switcher)(aria-label)": "Changer de thème",
     "Edit on GitHub(edit page)": "Modifier sur GitHub",
   },
+  "pt-BR": {
+    "Search(search trigger)": "Buscar",
+    "Search(search dialog)": "Buscar",
+    "No results found(search dialog)": "Nenhum resultado encontrado",
+    "On this page(table of contents)": "Nesta página",
+    "No Headings(table of contents)": "Sem títulos",
+    "Last updated on(page footer)": "Última atualização em",
+    "Choose a language(language switcher)": "Escolher idioma",
+    "Choose a language(language switcher)(aria-label)": "Escolher idioma",
+    "Next Page(pagination)": "Próxima página",
+    "Previous Page(pagination)": "Página anterior",
+    "Toggle Theme(theme switcher)(aria-label)": "Alternar tema",
+    "Edit on GitHub(edit page)": "Editar no GitHub",
+  },
 };
 
 // Display name shown in the LanguageToggle dropdown.
@@ -84,6 +98,7 @@ export const localeLabels: Record<Lang, string> = {
   ko: "한국어",
   ja: "日本語",
   fr: "Français",
+  "pt-BR": "Português (Brasil)",
 };
 
 // Copy for the welcome page (Hero + Byline). Pages are translated as MDX;
@@ -125,6 +140,12 @@ export const homeCopy = {
     titleAccent: "au même endroit.",
     byline: ["Premiers pas", "Mis à jour en juillet 2026", "2 min de lecture"],
   },
+  "pt-BR": {
+    eyebrow: "Documentação do Multica",
+    titleLead: "Humanos e agentes, ",
+    titleAccent: "no mesmo lugar.",
+    byline: ["Primeiros passos", "Atualizado em julho de 2026", "2 min de leitura"],
+  },
 } as const satisfies Record<Lang, unknown>;
 
 // Chrome around the editorial demos embedded in docs pages. Each demo keeps
@@ -136,4 +157,5 @@ export const demoChromeCopy = {
   ko: { play: "재생", pause: "일시정지", replay: "다시 보기", reset: "초기화" },
   ja: { play: "再生", pause: "一時停止", replay: "もう一度", reset: "リセット" },
   fr: { play: "Lire", pause: "Pause", replay: "Rejouer", reset: "Réinitialiser" },
+  "pt-BR": { play: "Reproduzir", pause: "Pausar", replay: "Repetir", reset: "Redefinir" },
 } as const satisfies Record<Lang, unknown>;

@@ -148,7 +148,7 @@ LEARN MORE
   Use ` + "`multica <command> <subcommand> --help`" + ` for more information about a command.
 `
 
-var subHelpTemplate = `{{.Short}}
+var subHelpTemplate = `{{if .Long}}{{.Long}}{{else}}{{.Short}}{{end}}
 
 USAGE
 {{- if .Runnable}}
@@ -161,10 +161,8 @@ COMMANDS
 {{- if .HasLocalFlags}}
 
 FLAGS
-{{.LocalFlags.FlagUsages}}
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}
 {{- end}}
-INHERITED FLAGS
-  --help   Show help for command
 {{- if .Example}}
 
 EXAMPLES
@@ -182,10 +180,8 @@ USAGE
 {{- if .HasLocalFlags}}
 
 FLAGS
-{{.LocalFlags.FlagUsages}}
+{{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}
 {{- end}}
-INHERITED FLAGS
-  --help   Show help for command
 {{- if .Example}}
 
 EXAMPLES

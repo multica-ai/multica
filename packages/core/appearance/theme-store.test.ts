@@ -121,6 +121,9 @@ describe("store installs", () => {
 
   it("does not take over a built-in, imported or themes-folder theme with the same id", () => {
     expect(storeThemeState(entry({ id: "default" }), { themes: [], fromStore: {} })).toBe("taken");
+    for (const id of ["pop", "github", "blueprint", "notion"]) {
+      expect(storeThemeState(entry({ id }), { themes: [], fromStore: {} })).toBe("available");
+    }
     useInstalledThemesStore.getState().install(theme("ink"));
     expect(state()).toBe("taken");
     useInstalledThemesStore.getState().installFromStore(theme("ink"), "1.0.0");

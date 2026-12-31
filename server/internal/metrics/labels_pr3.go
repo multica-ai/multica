@@ -15,6 +15,7 @@ var (
 		"web":     "web",
 		"desktop": "desktop",
 		"cli":     "cli",
+		"daemon":  "daemon",
 		"mobile":  "mobile",
 		"ios":     "ios",
 		"unknown": "unknown",
@@ -52,6 +53,7 @@ var (
 		"devto":        "dev_to",
 		"email":        "email",
 		"newsletter":   "email",
+		"invite":       "invite",
 		"organic":      "organic",
 		"referral":     "referral",
 		"partner":      "partner",
@@ -123,7 +125,7 @@ var (
 	knownWebhookRateLimitGates = map[string]string{
 		"absolute_ip":       "absolute_ip",
 		"bad_credential_ip": "bad_credential_ip",
-		"worker_trigger":    "worker_trigger",
+		"trigger_queue":     "trigger_queue",
 		"other":             "other",
 	}
 
@@ -181,7 +183,7 @@ var (
 		"other":             "other",
 	}
 
-	knownCloudRuntimeOps = map[string]string{
+	knownCloudOps = map[string]string{
 		"provision": "provision",
 		"terminate": "terminate",
 		"status":    "status",
@@ -191,7 +193,7 @@ var (
 		"other":     "other",
 	}
 
-	knownCloudRuntimeStatuses = map[string]string{
+	knownCloudStatuses = map[string]string{
 		"ok":      "ok",
 		"4xx":     "4xx",
 		"5xx":     "5xx",
@@ -249,30 +251,70 @@ func NormalizePlatform(value string) string {
 
 // NormalizeSignupSource buckets the raw multica_signup_source cookie payload
 // into the fixed signup channel allow-list. The cookie carries free-form
-// JSON (utm_source / utm_medium / referrer) on the PostHog side; here we
-// only need a bounded label, so we look at utm_source / source / referrer
-// fields when present, otherwise the bare string. Empty -> "direct".
+// JSON (utm_source / utm_medium / referrer_origin / landing_path) on the
+// PostHog and DB sides; here we only need a bounded label, so we look at
+// utm_source / source / referrer_origin / referrer / ref fields when present,
+// otherwise fall back to invite landing paths or direct. Empty -> "direct".
 // Anything not in the allow-list -> "other".
 func NormalizeSignupSource(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "direct"
 	}
-	// JSON shape: {"utm_source":"...","utm_medium":"...","referrer":"..."}
+	// JSON shape: {"utm_source":"...","utm_medium":"...","referrer_origin":"...","landing_path":"..."}
 	if strings.HasPrefix(value, "{") {
 		var parsed map[string]any
 		if err := json.Unmarshal([]byte(value), &parsed); err == nil {
-			for _, key := range []string{"utm_source", "source", "referrer", "ref"} {
+			matched := ""
+			for _, key := range []string{"utm_source", "source", "referrer_origin", "referrer", "ref"} {
 				if raw, ok := parsed[key]; ok {
 					if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
-						value = s
+						if (key == "referrer_origin" || key == "referrer") && isInternalMulticaHost(s) {
+							continue
+						}
+						matched = s
 						break
 					}
 				}
 			}
+			if matched != "" {
+				value = matched
+			} else {
+				if lp, ok := parsed["landing_path"].(string); ok && isInviteLandingPath(lp) {
+					return "invite"
+				}
+				return "direct"
+			}
 		}
 	}
 	return normalizeFromAllowList(canonicaliseSignupChannel(value), knownSignupSources, "other")
+}
+
+func isInviteLandingPath(path string) bool {
+	p := strings.ToLower(strings.TrimSpace(path))
+	return p == "/invite" || strings.HasPrefix(p, "/invite/") || p == "/join" || strings.HasPrefix(p, "/join/")
+}
+
+func isInternalMulticaHost(raw string) bool {
+	host := canonicaliseHostSegment(raw)
+	return host == "multica.ai" || strings.HasSuffix(host, ".multica.ai")
+}
+
+func canonicaliseHostSegment(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	for _, scheme := range []string{"https://", "http://", "//"} {
+		if strings.HasPrefix(value, scheme) {
+			value = strings.TrimPrefix(value, scheme)
+			break
+		}
+	}
+	if i := strings.IndexAny(value, "/?#"); i >= 0 {
+		value = value[:i]
+	}
+	if i := strings.IndexByte(value, ':'); i >= 0 {
+		value = value[:i]
+	}
+	return strings.TrimSuffix(value, ".")
 }
 
 // canonicaliseSignupChannel collapses the raw signup-source string into a
@@ -281,6 +323,7 @@ func NormalizeSignupSource(value string) string {
 // We deliberately keep this defensive — the cookie is set client-side, so any
 // shape is possible.
 func canonicaliseSignupChannel(value string) string {
+	value = strings.ReplaceAll(value, "\x00", "")
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {
 		return ""
@@ -382,16 +425,16 @@ func NormalizeGithubPRReviewResult(value string) string {
 	return normalizeFromAllowList(value, knownGithubPRReviewResults, "other")
 }
 
-func NormalizeCloudRuntimeOp(value string) string {
-	return normalizeFromAllowList(value, knownCloudRuntimeOps, "other")
+func NormalizeCloudOp(value string) string {
+	return normalizeFromAllowList(value, knownCloudOps, "other")
 }
 
-// NormalizeCloudRuntimeStatus collapses an HTTP status code or symbolic
+// NormalizeCloudStatus collapses an HTTP status code or symbolic
 // outcome string into the fixed bucket set {ok, 4xx, 5xx, timeout, error}.
 // Empty / unknown collapses to "error".
-func NormalizeCloudRuntimeStatus(value string) string {
+func NormalizeCloudStatus(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	if normalized, ok := knownCloudRuntimeStatuses[value]; ok {
+	if normalized, ok := knownCloudStatuses[value]; ok {
 		return normalized
 	}
 	if len(value) == 3 {
@@ -421,4 +464,53 @@ func NormalizeContactSalesSource(value string) string {
 
 func NormalizeChatOutputLocalPathKind(value string) string {
 	return normalizeFromAllowList(value, knownChatOutputLocalPathKinds, "other")
+}
+
+var (
+	knownBillingTrialSources = map[string]string{
+		"new_workspace":      "new_workspace",
+		"existing_workspace": "existing_workspace",
+		"other":              "other",
+	}
+	knownBillingCheckoutKinds = map[string]string{
+		"subscription":    "subscription",
+		"autopilot_addon": "autopilot_addon",
+		"other":           "other",
+	}
+	knownBillingPlans = map[string]string{
+		"free":     "free",
+		"pro":      "pro",
+		"business": "business",
+		"scale":    "scale",
+		"none":     "none",
+		"other":    "other",
+	}
+	knownBillingIntervals = map[string]string{
+		"month": "month",
+		"year":  "year",
+		"none":  "none",
+		"other": "other",
+	}
+)
+
+func NormalizeBillingTrialSource(value string) string {
+	return normalizeFromAllowList(value, knownBillingTrialSources, "other")
+}
+
+func NormalizeBillingCheckoutKind(value string) string {
+	return normalizeFromAllowList(value, knownBillingCheckoutKinds, "other")
+}
+
+func NormalizeBillingPlan(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingPlans, "other")
+}
+
+func NormalizeBillingInterval(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "none"
+	}
+	return normalizeFromAllowList(value, knownBillingIntervals, "other")
 }

@@ -16,6 +16,7 @@
  *                                  cached (a re-queued steer moves its
  *                                  message to a new turn)
  *   - task:dispatch             → promote pendingTask
+ *   - task:running              → promote pendingTask + refresh steering capability
  *   - task:cancelled            → refresh pendingTask + messages
  *   - chat:cancel_finalized     → refresh the durable cancellation outcome
  *   - task:completed            → no-op for messages (chat:done already
@@ -84,6 +85,10 @@ export function useChatSessionRealtime(
           seedPendingTaskFromQueued(qc, payload);
         }),
         ws.on("task:dispatch", (payload) => {
+          if (!isMine(payload)) return;
+          promotePendingTaskToRunning(qc, payload);
+        }),
+        ws.on("task:running", (payload) => {
           if (!isMine(payload)) return;
           promotePendingTaskToRunning(qc, payload);
         }),

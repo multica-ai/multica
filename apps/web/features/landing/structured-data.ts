@@ -20,7 +20,7 @@ export const siteJsonLd = {
       applicationCategory: "ProjectManagement",
       operatingSystem: "Web, macOS, Windows, Linux, iOS",
       description:
-        "Source-available project management platform that turns coding agents into real teammates.",
+        "Source-available team workspace for coding agents. Connect existing CLIs, run recurring engineering work, and review every result together.",
       offers: {
         "@type": "Offer",
         price: "0",

@@ -19,6 +19,11 @@ type Metrics struct {
 	RuntimeGonePublishedTotal atomic.Int64
 	RuntimeGonePublishErrors  atomic.Int64
 	RuntimeGoneReceivedTotal  atomic.Int64
+
+	// HeartbeatDroppedTotal counts inbound daemon:heartbeat frames dropped
+	// because the connection's heartbeat queue was full. The daemon's next
+	// heartbeat, or its HTTP heartbeat fallback, keeps the runtime alive.
+	HeartbeatDroppedTotal atomic.Int64
 }
 
 var M = &Metrics{}
@@ -39,6 +44,7 @@ func (m *Metrics) Snapshot() map[string]any {
 		"runtime_gone_published_total":      m.RuntimeGonePublishedTotal.Load(),
 		"runtime_gone_publish_errors":       m.RuntimeGonePublishErrors.Load(),
 		"runtime_gone_received_total":       m.RuntimeGoneReceivedTotal.Load(),
+		"heartbeat_dropped_total":           m.HeartbeatDroppedTotal.Load(),
 	}
 }
 
@@ -57,4 +63,5 @@ func (m *Metrics) Reset() {
 	m.RuntimeGonePublishedTotal.Store(0)
 	m.RuntimeGonePublishErrors.Store(0)
 	m.RuntimeGoneReceivedTotal.Store(0)
+	m.HeartbeatDroppedTotal.Store(0)
 }

@@ -16,13 +16,15 @@
  * cannot know what comes next. The provider hosts a single modal above every
  * attachment, so navigation state has exactly one owner.
  *
- * Two behaviours worth stating up front, both from the product brief:
+ * Three behaviours worth stating up front:
  *
  *   - The sequence is FROZEN when the modal opens. New comments and streaming
  *     agent output keep arriving while a preview is open; recomputing live
  *     would shift "3 / 7" under the reader mid-look.
  *   - Boundaries DISABLE, they don't wrap. First file: no previous. Last
  *     file: no next.
+ *   - A file that fails to load STAYS on screen and says so. The viewer never
+ *     moves on its own; paging is always the reader's call.
  *
  * Attachments outside the sequence (an in-flight upload in a composer, a file
  * in a surface with no provider) are not an error: `openAt` reports false and
@@ -38,19 +40,21 @@ import {
   createContext,
   use,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
-import { toast } from "sonner";
 import {
   collectAttachmentSequence,
   indexOfImageKey,
   type ImageSequenceBlock,
   type ImageSequenceItem,
 } from "@multica/core/attachments/image-sequence";
-import { useT } from "../i18n";
+import type { Attachment } from "@multica/core/types";
 import {
   AttachmentPreviewModal,
   PreviewImagePrefetch,
@@ -58,6 +62,8 @@ import {
   type PreviewLocateAction,
   type PreviewSource,
 } from "./attachment-preview-modal";
+import { ImageReplyContext } from "./image-reply";
+import type { PreviewDock } from "./preview-dock";
 import { canOpenPreview, getPreviewKind } from "./utils/preview";
 
 /**
@@ -101,23 +107,22 @@ export interface PreviewSequenceControls {
 }
 
 interface PreviewSequenceApi {
+  /** File currently visible beside its source. */
+  activeKey?: string;
   /**
    * Open the shared viewer at `key` — the attachment id, or the URL as written
    * in the body for references that don't resolve to a record.
    *
-   * Returns false when no provider is mounted or the key is not part of this
-   * surface's sequence, so callers can fall back to a single-file preview.
+   * Returns false when the surface cannot handle this key. A resolved link
+   * outside the sequence may still open by itself in the same dock.
    */
   openAt: (key: string, options?: OpenAtOptions) => boolean;
 }
 
 export interface OpenAtOptions {
-  /**
-   * The reader asked for this exact file (a link that names it), so a load
-   * failure must not quietly show them a different one: stay on it and say
-   * it failed, instead of skipping to the next loadable image.
-   */
-  stayOnError?: boolean;
+  /** Fresh metadata for a pasted link outside the page's own sequence. */
+  linkedAttachment?: Attachment;
+  editing?: boolean;
 }
 
 const NO_SEQUENCE: PreviewSequenceApi = { openAt: () => false };
@@ -146,22 +151,31 @@ function toPreviewSource(item: ImageSequenceItem): PreviewSource {
   };
 }
 
+function previewKind(item: ImageSequenceItem) {
+  if (item.imageByConstruction && !item.attachment) return "image";
+  return getPreviewKind(item.attachment?.content_type ?? "", item.filename || item.url);
+}
+
 function isImageItem(item: ImageSequenceItem): boolean {
-  if (item.imageByConstruction) return true;
-  const contentType = item.attachment?.content_type ?? "";
-  return getPreviewKind(contentType, item.filename || item.url) === "image";
+  return previewKind(item) === "image";
 }
 
 interface Session {
+  dockHost?: HTMLElement;
+  closing?: boolean;
+  canReply?: boolean;
+  linked?: boolean;
   /** Snapshot taken at open time — see the freeze note in the file header. */
   items: ImageSequenceItem[];
   index: number;
-  /** The file opened with `stayOnError`; a load failure keeps it on screen. */
-  pinnedKey?: string;
 }
 
 export function PreviewSequenceProvider({
   items,
+  dock,
+  scope,
+  editableBlockId,
+  fullscreen,
   describeItem,
   onOpenOverview,
   onOpened,
@@ -169,6 +183,12 @@ export function PreviewSequenceProvider({
   children,
 }: {
   items: ReadonlyArray<ImageSequenceItem>;
+  dock?: PreviewDock;
+  scope?: string;
+  /** The issue description is an always-on editor, even while reading. */
+  editableBlockId?: string;
+  /** The surface is already in an overview or following a deliverable link. */
+  fullscreen?: boolean;
   describeItem?: (
     item: ImageSequenceItem,
     controls: PreviewSequenceControls,
@@ -187,134 +207,131 @@ export function PreviewSequenceProvider({
   onClosed?: () => void;
   children: ReactNode;
 }) {
-  const { t } = useT("editor");
-  // Read at click time only, so a streaming surface doesn't re-create the
-  // context value (and re-render every image) on every incoming message.
+  // A fullscreen image can cover a docked PDF. Keep independent snapshots
+  // so neither the iframe nor its reading position changes underneath it.
+  const [docked, setDocked] = useState<Session | null>(null);
+  const [overlay, setOverlay] = useState<Session | null>(null);
+  // Keep the reader's preference between files and across both viewers.
+  const [infoOpen, setInfoOpen] = useState(false);
+  const allowReply = !!use(ImageReplyContext) && !fullscreen;
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const onOpenedRef = useRef(onOpened);
   onOpenedRef.current = onOpened;
 
-  const [session, setSession] = useState<Session | null>(null);
-  const [open, setOpen] = useState(false);
-  // Outlives a session: a reader who wants the info panel wants it on the
-  // next file they open too.
-  const [infoOpen, setInfoOpen] = useState(false);
-  // Images that failed to load this session. Kept out of navigation so a
-  // deleted image can't trap the reader on a broken frame, and so the
-  // auto-skip below can't bounce between two dead images forever. The ref is
-  // the synchronous truth (an <img> can report failure more than once before
-  // React re-renders); the state copy exists to drive that re-render.
-  const brokenRef = useRef<Set<string>>(new Set());
-  const [broken, setBroken] = useState<ReadonlySet<string>>(brokenRef.current);
-  // Direction of the last move, so a load failure keeps skipping the way the
-  // reader was already going.
-  const directionRef = useRef<1 | -1>(1);
+  const startDock = fullscreen ? undefined : dock?.start;
+  const closeDock = dock?.close;
+  useEffect(() => () => closeDock?.(), [scope, closeDock]);
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    setDocked(null);
+    setOverlay(null);
+  }
 
-  const api = useMemo<PreviewSequenceApi>(
-    () => ({
-      openAt: (key: string, options?: OpenAtOptions) => {
-        const snapshot = [...itemsRef.current];
-        const index = indexOfImageKey(snapshot, key);
-        if (index < 0) return false;
-        directionRef.current = 1;
-        brokenRef.current = new Set();
-        setBroken(brokenRef.current);
-        setSession({
-          items: snapshot,
-          index,
-          pinnedKey: options?.stayOnError ? key : undefined,
-        });
-        setOpen(true);
-        onOpenedRef.current?.();
-        return true;
-      },
-    }),
-    [],
+  const openAt = useCallback<PreviewSequenceApi["openAt"]>((key, options) => {
+    const linked = options?.linkedAttachment;
+    if (linked && !startDock && !allowReply) return false;
+    const snapshot = linked
+      ? collectPreviewSequence([{ attachments: [linked] }])
+      : [...itemsRef.current];
+    const index = indexOfImageKey(snapshot, key);
+    if (index < 0) return false;
+    const item = snapshot[index]!;
+    const reading = !options?.editing || (!!editableBlockId && item.blockId === editableBlockId);
+    const dockHost = reading && isDocument(item) ? startDock?.(item.filename) : null;
+    const canReply = reading && allowReply && isImageItem(item);
+    if (linked && !dockHost && !canReply) return false;
+    const show = dockHost ? setDocked : setOverlay;
+    show({
+      dockHost: dockHost ?? undefined,
+      canReply,
+      linked: !!linked,
+      items: snapshot,
+      index,
+    });
+    onOpenedRef.current?.();
+    return true;
+  }, [startDock, editableBlockId, allowReply]);
+
+  const activeKey = docked && dock?.active && !dock.collapsed && !dock.details
+    ? docked.items[docked.index]?.key
+    : undefined;
+  const value = useMemo(() => ({ openAt, activeKey }), [openAt, activeKey]);
+  const shared = { describeItem, onOpenOverview, onClosed, openAt, infoOpen, setInfoOpen };
+  return (
+    <PreviewSequenceContext.Provider value={value}>
+      {children}
+      {docked && dock && (
+        <SessionViewer {...shared} session={docked} setSession={setDocked} dock={dock} covered={!!overlay} />
+      )}
+      {overlay && <SessionViewer {...shared} session={overlay} setSession={setOverlay} />}
+    </PreviewSequenceContext.Provider>
   );
+}
 
-  const step = useCallback(
-    (current: Session, from: number, delta: 1 | -1, skip: ReadonlySet<string>) => {
-      for (let i = from + delta; i >= 0 && i < current.items.length; i += delta) {
-        if (!skip.has(current.items[i]!.key)) return i;
-      }
-      return -1;
-    },
-    [],
-  );
+function isDocument(item: ImageSequenceItem) {
+  const kind = previewKind(item);
+  return kind === "markdown" || kind === "pdf";
+}
 
-  const go = useCallback(
-    (delta: 1 | -1) => {
-      if (!session) return;
-      const next = step(session, session.index, delta, brokenRef.current);
-      if (next < 0) return;
-      directionRef.current = delta;
-      setSession({ ...session, index: next });
-    },
-    [session, step],
-  );
+function SessionViewer({
+  session, setSession, dock, covered, describeItem, onOpenOverview, onClosed, openAt, infoOpen, setInfoOpen,
+}: Pick<Parameters<typeof PreviewSequenceProvider>[0], "describeItem" | "onOpenOverview" | "onClosed"> & {
+  session: Session;
+  infoOpen: boolean;
+  setInfoOpen: Dispatch<SetStateAction<boolean>>;
+  setSession: Dispatch<SetStateAction<Session | null>>;
+  dock?: PreviewDock;
+  covered?: boolean;
+  openAt: PreviewSequenceApi["openAt"];
+}) {
+  const open = !session.closing;
+  const close = () => setSession({ ...session, closing: true });
+  // Fullscreen keeps the page's original sequence. In a split pane only
+  // documents page in place. The file menu still offers every kind.
+  const files = session.items;
+  const split = !!dock;
+  const items = useMemo(() => split ? files.filter(isDocument) : files, [files, split]);
+  const current = files[session.index]!;
+  const index = dock ? items.indexOf(current) : session.index;
+  const select = useCallback((next: number) => {
+    const item = files[next]!;
+    if (dock && !isDocument(item)) return openAt(item.key);
+    if (dock) dock.setFilename(item.filename);
+    setSession((prev) => prev && { ...prev, index: next });
+    return true;
+  }, [files, dock, openAt, setSession]);
 
-  // A frame that fails to decode is skipped rather than left on screen: the
-  // attachment was deleted, or its signed URL outlived the session. Advance
-  // the way the reader was heading, then the other way, and only give up (and
-  // leave the broken frame visible) when nothing loadable is left.
-  const handleImageError = useCallback(() => {
-    if (!session) return;
-    const failed = session.items[session.index];
-    if (!failed || brokenRef.current.has(failed.key)) return;
-
-    brokenRef.current = new Set(brokenRef.current).add(failed.key);
-    setBroken(brokenRef.current);
-    // The file the reader asked for by name: stay and show the failure on the
-    // stage rather than swapping in a different image.
-    if (failed.key === session.pinnedKey) return;
-    toast.error(t(($) => $.image.unavailable));
-
-    const forward = directionRef.current;
-    const next = step(session, session.index, forward, brokenRef.current);
-    const target =
-      next >= 0
-        ? next
-        : step(session, session.index, forward === 1 ? -1 : 1, brokenRef.current);
-    if (target >= 0) setSession({ ...session, index: target });
-  }, [session, step, t]);
-
-  const current = session ? session.items[session.index] : undefined;
-  const prevIndex = session ? step(session, session.index, -1, broken) : -1;
-  const nextIndex = session ? step(session, session.index, 1, broken) : -1;
-
-  const goTo = useCallback(
-    (key: string) => {
-      if (!session) return false;
-      const index = indexOfImageKey(session.items, key);
-      if (index < 0) return false;
-      if (index !== session.index) {
-        directionRef.current = index > session.index ? 1 : -1;
-        setSession({ ...session, index });
-      }
-      return true;
-    },
-    [session],
-  );
-
-  const details =
-    session && current && describeItem
-      ? describeItem(current, { items: session.items, goTo, close: () => setOpen(false) })
-      : undefined;
+  const prevIndex = index - 1;
+  const nextIndex = index + 1 < items.length ? index + 1 : -1;
+  const go = (next: number) => {
+    select(files.indexOf(items[next]!));
+  };
+  const goTo = (key: string) => {
+    const next = indexOfImageKey(files, key);
+    if (next < 0) return false;
+    if (next === session.index) return true;
+    return select(next);
+  };
+  const details = session.linked ? undefined : describeItem?.(current, { items: files, goTo, close });
   const locate = details?.locate;
-
-  const modal =
-    session && current ? (
+  return (
+    <>
       <AttachmentPreviewModal
         source={toPreviewSource(current)}
+        dock={dock}
+        dockHost={session.dockHost}
+        covered={covered}
+        canReply={session.canReply}
+        files={dock && files.length > 1 ? { names: files.map((item) => item.filename), select } : undefined}
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         onExitComplete={() => {
+          dock?.close();
           setSession(null);
           onClosed?.();
         }}
-        onImageError={handleImageError}
-        imageFailed={current.key === session.pinnedKey && broken.has(current.key)}
         titleAccessory={details?.titleAccessory}
         info={
           details?.info
@@ -326,7 +343,7 @@ export function PreviewSequenceProvider({
             ? {
                 label: locate.label,
                 onSelect: () => {
-                  setOpen(false);
+                  close();
                   locate.onSelect();
                 },
               }
@@ -334,47 +351,41 @@ export function PreviewSequenceProvider({
         }
         copyLink={details?.copyLink}
         onOpenOverview={
-          onOpenOverview
+          onOpenOverview && !session.linked
             ? () => {
-                setOpen(false);
+                close();
                 onOpenOverview(current.key);
               }
             : undefined
         }
         sequence={
-          session.items.length > 1
+          items.length > 1
             ? {
-                index: session.index,
-                total: session.items.length,
-                onPrev: prevIndex >= 0 ? () => go(-1) : undefined,
-                onNext: nextIndex >= 0 ? () => go(1) : undefined,
+                index,
+                total: items.length,
+                onPrev: prevIndex >= 0 ? () => go(prevIndex) : undefined,
+                onNext: nextIndex >= 0 ? () => go(nextIndex) : undefined,
               }
             : undefined
         }
       />
-    ) : null;
-
-  return (
-    <PreviewSequenceContext.Provider value={api}>
-      {children}
-      {modal}
       {/* Warm the immediate image neighbours while a preview is open, so
           paging swaps from cache instead of waiting a network round-trip.
           Other kinds load on arrival — a PDF or a video is not worth
           fetching speculatively. Keyed mounts: moving re-targets the
           prefetch to the new neighbours. */}
-      {open && session && prevIndex >= 0 && isImageItem(session.items[prevIndex]!) && (
+      {open && prevIndex >= 0 && isImageItem(items[prevIndex]!) && (
         <PreviewImagePrefetch
-          key={session.items[prevIndex]!.key}
-          source={toPreviewSource(session.items[prevIndex]!)}
+          key={items[prevIndex]!.key}
+          source={toPreviewSource(items[prevIndex]!)}
         />
       )}
-      {open && session && nextIndex >= 0 && isImageItem(session.items[nextIndex]!) && (
+      {open && nextIndex >= 0 && isImageItem(items[nextIndex]!) && (
         <PreviewImagePrefetch
-          key={session.items[nextIndex]!.key}
-          source={toPreviewSource(session.items[nextIndex]!)}
+          key={items[nextIndex]!.key}
+          source={toPreviewSource(items[nextIndex]!)}
         />
       )}
-    </PreviewSequenceContext.Provider>
+    </>
   );
 }

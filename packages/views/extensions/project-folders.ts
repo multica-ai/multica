@@ -23,20 +23,30 @@ export interface ProjectFolders {
     noFolder: string;
     /** Under an expanded folder with no projects. */
     empty: string;
-    newProjectIn: (folderName: string) => string;
+    /** A folder row's add button, which offers a project or a subfolder. */
+    addTo: (folderName: string) => string;
   };
 }
 
 export interface ProjectFoldersExtension {
   useProjectFolders: (wsId: string) => ProjectFolders;
-  /** Items after "New project" in the sidebar Projects section's add menu. */
-  AddMenuItems: ComponentType;
+  /**
+   * Items after "New project" in the sidebar Projects section's add menu, or
+   * in a folder row's add menu, then with that folder as `parent`.
+   */
+  AddMenuItems: ComponentType<{ parent?: SidebarFolder }>;
   /** A folder row's menu, opened at the pointer inside a CollectionRowContext. */
   FolderMenu: ComponentType<{ folder: SidebarFolder }>;
   /** Items in a project's row menu. */
   ProjectMenuItems: ComponentType<{ project: Project }>;
   /** The new-project dialog's folder choice; the dialog files the project after creating it. */
-  CreateProjectField: ComponentType<{ value: string | null; onChange: (folderId: string | null) => void }>;
+  CreateProjectField: ComponentType<{
+    value: string | null;
+    onChange: (folderId: string | null) => void;
+    /** Controlled open state, for a ⋯ menu that reveals and opens the field. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }>;
   /** Mounted once per workspace layout, for the extension's dialogs and realtime sync. */
   Host: ComponentType;
 }
@@ -57,7 +67,7 @@ const NO_FOLDERS: ProjectFolders = {
   folderOf: new Map(),
   canFile: false,
   moveProject: () => {},
-  labels: { group: "", noFolder: "", empty: "", newProjectIn: () => "" },
+  labels: { group: "", noFolder: "", empty: "", addTo: () => "" },
 };
 
 function useNoProjectFolders(): ProjectFolders {

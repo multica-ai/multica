@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/cli"
@@ -57,5 +58,23 @@ func TestIssueBlockerFlagsRefuseOlderServers(t *testing.T) {
 	}
 	if len(body) != 0 {
 		t.Fatalf("unsupported mutation payload was built: %#v", body)
+	}
+}
+
+func TestIssueBlockerFlagsRefusalNamesBothVersions(t *testing.T) {
+	previous := cli.ClientVersion
+	cli.ClientVersion = "0.14.1"
+	t.Cleanup(func() { cli.ClientVersion = previous })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"server_version": "v0.6.3"})
+	}))
+	defer server.Close()
+	cmd := &cobra.Command{}
+	cmd.Flags().StringArray("blocked-by", nil, "")
+	_ = cmd.Flags().Set("blocked-by", "MUL-123")
+	err := applyIssueBlockerFlags(context.Background(), cli.NewAPIClient(server.URL, "workspace", "token"), cmd, map[string]any{})
+	if err == nil || !strings.Contains(err.Error(), "(server v0.6.3, CLI 0.14.1)") {
+		t.Fatalf("refusal should name both versions, got %v", err)
 	}
 }

@@ -15,6 +15,7 @@
         "$TURBO_ROOT$/README.md",
         "$TURBO_ROOT$/README.zh.md",
         "$TURBO_ROOT$/README.ja.md",
+        "$TURBO_ROOT$/README.pt-BR.md",
         "$TURBO_ROOT$/apps/web/features/landing/i18n/{en,zh,ja,ko}.ts",
         "$TURBO_ROOT$/apps/web/features/landing/i18n/site-*.ts",
         "$TURBO_ROOT$/apps/web/features/landing/site/cloud-page.tsx",

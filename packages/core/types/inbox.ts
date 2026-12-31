@@ -5,6 +5,8 @@ export type InboxSeverity = "action_required" | "attention" | "info";
 export type InboxItemType =
   | "issue_assigned"
   | "issue_subscribed"
+  // Personal snooze reminder created from outside the inbox (MUL-11141).
+  | "issue_snoozed"
   // A new issue in a project the recipient subscribes to.
   | "issue_created"
   | "unassigned"
@@ -39,6 +41,8 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  // An upload was refused at the storage limit; sent to owners and admins.
+  | "storage_quota_exceeded"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -50,8 +54,19 @@ export type InboxItemType =
   // Connected Apps (MUL-8516): an agent waits on the recipient to confirm an
   // app call, or to connect their account.
   | "app_action_requested"
+  | "agent_question"
+  // Dismissed without an answer. The existing personal action stays in Inbox.
+  | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
+  // Two-step verification for runs (MUL-12583): a run the recipient started
+  // waits for them to verify, or was cancelled because they did not in time.
+  | "run_verification_required"
+  | "run_verification_expired"
+  // An agent run changed an agent's instructions on a machine that asks for
+  // two-step verification (MUL-12583); the change waits for the recipient.
+  // Details carry change_id and agent_id, the agent it changes.
+  | "instruction_change_requested"
   | "app_action_result";
 
 /**
@@ -63,6 +78,15 @@ export type InboxItemType =
 export interface InboxWorkspaceUnread {
   workspace_id: string;
   count: number;
+}
+
+/**
+ * Outcome of restoring a notification: `count` covers its issue's whole group,
+ * and is null when the server did not say.
+ */
+export interface InboxUnarchiveResult {
+  archived: boolean;
+  count: number | null;
 }
 
 export interface InboxItem {
@@ -100,10 +124,22 @@ export interface InboxItem {
   issue_assignee_id?: string | null;
   issue_due_date?: string | null;
   issue_label_ids?: string[] | null;
+  /**
+   * Current title of the linked issue. `title` is a snapshot taken when the
+   * notification was written and goes stale once the issue is renamed.
+   * Optional for the same older-backend reason as `issue_priority`.
+   */
+  issue_title?: string | null;
   read: boolean;
   archived: boolean;
   created_at: string;
   details: Record<string, string> | null;
+  /**
+   * Archived rows only: `details.comment_id` is the newest comment another
+   * notification on the issue points at, because this one points at none.
+   * Absent on older servers, which do not tell the two apart.
+   */
+  comment_id_borrowed?: boolean;
   /**
    * When the issue came back from a snooze. A listed row only carries a time
    * that has passed: a snoozed issue is left out of the list until then.
@@ -112,6 +148,17 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * When the viewer put an agent to work on the issue after this row arrived,
+   * which settles what it asked of them. A question is only set aside, by a
+   * comment: it can still be answered. Absent on servers that do not record it.
+   */
+  settled_at?: string | null;
+  /**
+   * When a handoff the viewer followed live became its request's result: it is
+   * news since then, not since `created_at`. Absent on servers that do not record it.
+   */
+  result_at?: string | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */
@@ -128,6 +175,8 @@ export interface SnoozedInboxIssue {
   snoozed_at: string;
   /** Notifications that arrived on the issue while it was snoozed. */
   updates: number;
+  /** True when the snooze is a standalone reminder with no real inbox notifications. */
+  standalone?: boolean;
 }
 
 

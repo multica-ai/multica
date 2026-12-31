@@ -37,6 +37,7 @@ export type CommandBarContext =
       kind: "inbox";
       item: InboxItem | null;
       archive: (id: string) => void;
+      markDone?: (id: string) => void;
       markUnread: (id: string) => void;
       markAllRead: () => void;
       archiveAllRead: () => void;

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // This file hand-rolls the DingTalk Stream WebSocket connection, replacing the
@@ -214,13 +216,18 @@ func (c *wsConnector) run(ctx context.Context) error {
 // (installation, msgId) dedup guards any redelivery — matching the prior SDK
 // callback's always-ACK behavior.
 func (c *wsConnector) dispatchCallback(ctx context.Context, frame *dataFrame, writeResponse func(dataFrameResponse) error) {
+	c.handleCallback(ctx, frame)
+	if err := writeResponse(newAckResponse(frame.messageID())); err != nil {
+		c.logger.WarnContext(ctx, "dingtalk stream: write ack", "error", err)
+	}
+}
+
+func (c *wsConnector) handleCallback(ctx context.Context, frame *dataFrame) {
+	defer channel.RecoverPanic(c.logger, "dingtalk: bot callback", "frame_id", frame.messageID())
 	var payload botCallbackData
 	if err := json.Unmarshal([]byte(frame.Data), &payload); err != nil {
 		c.logger.WarnContext(ctx, "dingtalk stream: decode callback", "error", err)
 	} else if err := c.onMessage(ctx, &payload); err != nil {
 		c.logger.WarnContext(ctx, "dingtalk stream: handler error", "error", err)
-	}
-	if err := writeResponse(newAckResponse(frame.messageID())); err != nil {
-		c.logger.WarnContext(ctx, "dingtalk stream: write ack", "error", err)
 	}
 }

@@ -27,10 +27,10 @@ func reclaimDispatchedTask(t *testing.T, taskID string) time.Time {
 		t.Fatalf("age dispatch for reclaim: %v", err)
 	}
 	reclaimed, err := testHandler.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:         parseUUID(runtimeID),
-		ClaimRecoverySecs: 30,
-		PrepareLeaseSecs:  60,
-		RuntimeStaleSecs:  service.RuntimeClaimFreshnessSeconds,
+		RuntimeID:          parseUUID(runtimeID),
+		ClaimRecoverySecs:  30,
+		PrepareLeaseSecs:   60,
+		DeliveryWindowSecs: service.DispatchDeliveryWindow.Seconds(),
 	})
 	if err != nil {
 		t.Fatalf("reclaim stale dispatch: %v", err)

@@ -17,6 +17,7 @@ vi.mock("@multica/core/paths", () => ({
 vi.mock("@multica/core/autopilots/queries", () => ({
   autopilotDetailOptions: () => ({ queryKey: ["autopilot"], queryFn: async () => null }),
   autopilotRunsOptions: () => ({ queryKey: ["runs"], queryFn: async () => [] }),
+  autopilotQuotaUsageOptions: () => ({ queryKey: ["usage"], queryFn: async () => null }),
   autopilotRunOptions: () => ({ queryKey: ["run"], queryFn: async () => null }),
   cronPreviewOptions: (wsId: string, expr: string, tz: string) => ({
     queryKey: ["cron-preview", wsId, expr, tz],
@@ -70,11 +71,22 @@ function trigger(overrides: Partial<AutopilotTrigger> = {}): AutopilotTrigger {
   };
 }
 
-function renderRow(trig: AutopilotTrigger, canWrite = true) {
+function renderRow(
+  trig: AutopilotTrigger,
+  canWrite = true,
+  autopilotActive = true,
+  resumeAt: string | null = null,
+) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={qc}>
-      <TriggerRow trigger={trig} autopilotId={AUTOPILOT_ID} canWrite={canWrite} />
+      <TriggerRow
+        trigger={trig}
+        autopilotId={AUTOPILOT_ID}
+        canWrite={canWrite}
+        autopilotActive={autopilotActive}
+        resumeAt={resumeAt}
+      />
     </QueryClientProvider>,
   );
 }
@@ -91,6 +103,12 @@ describe("TriggerRow", () => {
     expect(screen.queryByText("Disabled")).not.toBeInTheDocument();
   });
 
+  it("names the reset instead of a run the used-up allowance will skip", () => {
+    renderRow(trigger(), true, true, "2126-08-01T12:00:00Z");
+
+    expect(screen.getByText(/Next: After Aug 1/)).toBeInTheDocument();
+  });
+
   it("stops promising a next run once the schedule is paused", () => {
     // The server keeps next_run_at on a disabled trigger — the dispatcher
     // filters on `enabled` rather than clearing the column — so the row used to
@@ -99,6 +117,14 @@ describe("TriggerRow", () => {
     renderRow(trigger({ enabled: false }));
 
     expect(screen.getByText("Disabled")).toBeInTheDocument();
+    expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
+  });
+
+  it("stops promising a next run while the autopilot is paused", () => {
+    // Pausing the autopilot leaves its triggers enabled and their next_run_at
+    // in place, but the scheduler skips every trigger of a paused autopilot.
+    renderRow(trigger(), true, false);
+
     expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
   });
 

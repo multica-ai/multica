@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -53,7 +54,7 @@ func createRuntimeLocalSkillTestRuntime(t *testing.T, ownerID string) string {
 	}
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 
 	return runtimeID
@@ -82,7 +83,7 @@ func createRuntimeLocalSkillTestMember(t *testing.T, role string) string {
 	}
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 
 	return userID
@@ -359,7 +360,7 @@ func TestListLocalSkills_RejectsNonMember(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, outsiderID)
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, outsiderID)
 	})
 
 	w := httptest.NewRecorder()

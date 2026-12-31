@@ -12,19 +12,40 @@ import (
 )
 
 const createMember = `-- name: CreateMember :one
-INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, $3)
-RETURNING id, workspace_id, user_id, role, created_at, pinned_at
+WITH target AS (
+    SELECT w.id FROM workspace AS w
+    WHERE w.id = $6
+      AND w.deletion_pending_at IS NULL
+    FOR KEY SHARE
+)
+INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
+SELECT target.id, $1, $2, $3, $4, $5 FROM target
+RETURNING id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by
 `
 
 type CreateMemberParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	UserID      pgtype.UUID `json:"user_id"`
-	Role        string      `json:"role"`
+	UserID       pgtype.UUID `json:"user_id"`
+	Role         string      `json:"role"`
+	JoinSource   pgtype.Text `json:"join_source"`
+	JoinSourceID pgtype.UUID `json:"join_source_id"`
+	InvitedBy    pgtype.UUID `json:"invited_by"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
 }
 
+// Every way into a workspace ends here. A workspace an account deletion is
+// about to delete (deletion_pending_at, set under its row lock) takes nobody:
+// the key-share lock waits for that lock and re-reads the row, so a join
+// either lands before the deletion counts the members or adds nobody. No row
+// comes back then.
 func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Member, error) {
-	row := q.db.QueryRow(ctx, createMember, arg.WorkspaceID, arg.UserID, arg.Role)
+	row := q.db.QueryRow(ctx, createMember,
+		arg.UserID,
+		arg.Role,
+		arg.JoinSource,
+		arg.JoinSourceID,
+		arg.InvitedBy,
+		arg.WorkspaceID,
+	)
 	var i Member
 	err := row.Scan(
 		&i.ID,
@@ -33,8 +54,30 @@ func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Mem
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.JoinSource,
+		&i.JoinSourceID,
+		&i.InvitedBy,
 	)
 	return i, err
+}
+
+const deleteLegacyLarkUserBindingsByMember = `-- name: DeleteLegacyLarkUserBindingsByMember :exec
+DELETE FROM lark_user_binding
+WHERE multica_user_id = $1 AND workspace_id = $2
+`
+
+type DeleteLegacyLarkUserBindingsByMemberParams struct {
+	UserID      pgtype.UUID `json:"user_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,
+// multica_user_id) key to member (MUL-11572). Nothing has written the table
+// since migration 124 moved the data to channel_user_binding, so no write can
+// race this; it only holds rows from before it.
+func (q *Queries) DeleteLegacyLarkUserBindingsByMember(ctx context.Context, arg DeleteLegacyLarkUserBindingsByMemberParams) error {
+	_, err := q.db.Exec(ctx, deleteLegacyLarkUserBindingsByMember, arg.UserID, arg.WorkspaceID)
+	return err
 }
 
 const deleteMember = `-- name: DeleteMember :exec
@@ -47,7 +90,7 @@ func (q *Queries) DeleteMember(ctx context.Context, id pgtype.UUID) error {
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member
 WHERE id = $1
 `
 
@@ -61,12 +104,15 @@ func (q *Queries) GetMember(ctx context.Context, id pgtype.UUID) (Member, error)
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.JoinSource,
+		&i.JoinSourceID,
+		&i.InvitedBy,
 	)
 	return i, err
 }
 
 const getMemberByUserAndWorkspace = `-- name: GetMemberByUserAndWorkspace :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member
 WHERE user_id = $1 AND workspace_id = $2
   AND role IN ('owner', 'admin', 'member', 'guest')
 `
@@ -90,12 +136,15 @@ func (q *Queries) GetMemberByUserAndWorkspace(ctx context.Context, arg GetMember
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.JoinSource,
+		&i.JoinSourceID,
+		&i.InvitedBy,
 	)
 	return i, err
 }
 
 const getMemberForUpdate = `-- name: GetMemberForUpdate :one
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member WHERE id = $1 FOR UPDATE
 `
 
 // Locks a member row for a role change, so concurrent changes to the same
@@ -110,6 +159,9 @@ func (q *Queries) GetMemberForUpdate(ctx context.Context, id pgtype.UUID) (Membe
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.JoinSource,
+		&i.JoinSourceID,
+		&i.InvitedBy,
 	)
 	return i, err
 }
@@ -158,8 +210,58 @@ func (q *Queries) GetRealtimeMemberships(ctx context.Context, arg GetRealtimeMem
 	return items, nil
 }
 
+const listDepartedMemberAssetHolders = `-- name: ListDepartedMemberAssetHolders :many
+SELECT DISTINCT refs.workspace_id::uuid AS workspace_id, refs.user_id::uuid AS user_id
+FROM (
+    SELECT workspace_id, owner_id AS user_id FROM agent
+    WHERE archived_at IS NULL AND kind = 'user' AND owner_id IS NOT NULL
+    UNION
+    SELECT workspace_id, created_by_id FROM autopilot
+    WHERE status = 'active' AND created_by_type = 'member' AND created_by_id IS NOT NULL
+    UNION
+    SELECT workspace_id, created_by FROM issue_wakeup
+    WHERE disabled_at IS NULL AND system_rule IS NULL AND created_by IS NOT NULL
+    UNION
+    SELECT workspace_id, requester_id FROM chat_wakeup
+    WHERE status = 'active'
+) refs
+WHERE NOT EXISTS (
+    SELECT 1 FROM member m
+    WHERE m.workspace_id = refs.workspace_id AND m.user_id = refs.user_id
+)
+ORDER BY 1, 2
+`
+
+type ListDepartedMemberAssetHoldersRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+// (workspace, user) pairs where a user who is no longer a member still owns a
+// live agent, an active autopilot or an enabled wakeup: members removed
+// before the removal flow retired these assets. A guest is still a member.
+func (q *Queries) ListDepartedMemberAssetHolders(ctx context.Context) ([]ListDepartedMemberAssetHoldersRow, error) {
+	rows, err := q.db.Query(ctx, listDepartedMemberAssetHolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDepartedMemberAssetHoldersRow{}
+	for rows.Next() {
+		var i ListDepartedMemberAssetHoldersRow
+		if err := rows.Scan(&i.WorkspaceID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMembers = `-- name: ListMembers :many
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member
 WHERE workspace_id = $1
 ORDER BY created_at ASC
 `
@@ -180,6 +282,9 @@ func (q *Queries) ListMembers(ctx context.Context, workspaceID pgtype.UUID) ([]M
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.JoinSource,
+			&i.JoinSourceID,
+			&i.InvitedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -299,7 +404,7 @@ func (q *Queries) LockWorkspaceOwners(ctx context.Context, workspaceID pgtype.UU
 const updateMemberRole = `-- name: UpdateMemberRole :one
 UPDATE member SET role = $2
 WHERE id = $1
-RETURNING id, workspace_id, user_id, role, created_at, pinned_at
+RETURNING id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by
 `
 
 type UpdateMemberRoleParams struct {
@@ -317,6 +422,9 @@ func (q *Queries) UpdateMemberRole(ctx context.Context, arg UpdateMemberRolePara
 		&i.Role,
 		&i.CreatedAt,
 		&i.PinnedAt,
+		&i.JoinSource,
+		&i.JoinSourceID,
+		&i.InvitedBy,
 	)
 	return i, err
 }

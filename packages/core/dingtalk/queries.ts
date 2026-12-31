@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 
 /** Query key namespace for everything DingTalk-installation-related. Realtime
@@ -24,21 +24,6 @@ export const dingtalkInstallationsOptions = (wsId: string) =>
     enabled: !!wsId,
   });
 
-export const dingtalkGroupsOptions = (wsId: string) =>
-  queryOptions({
-    queryKey: dingtalkKeys.groups(wsId),
-    queryFn: () => api.listDingTalkGroups(wsId),
-    enabled: !!wsId,
-    // Group discovery arrives through DingTalk Stream callbacks rather than an
-    // HTTP mutation, so refresh lightly while the permission-filtered Settings
-    // inventory is open. Stop after an error instead of hammering a backend.
-    refetchInterval: (query) =>
-      query.state.status === "success" &&
-      query.state.data?.group_discovery_supported === true
-        ? 5_000
-        : false,
-  });
-
 export const dingtalkAgentGroupsOptions = (wsId: string, agentId: string) =>
   queryOptions({
     queryKey: dingtalkKeys.agentGroups(wsId, agentId),
@@ -51,36 +36,4 @@ export const dingtalkAgentGroupsOptions = (wsId: string, agentId: string) =>
       query.state.data?.group_discovery_supported === true
         ? 5_000
         : false,
-  });
-
-export const dingtalkInactiveGroupsOptions = (wsId: string, installationId: string) =>
-  infiniteQueryOptions({
-    queryKey: dingtalkKeys.inactiveGroups(wsId, installationId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api.listDingTalkGroups(wsId, {
-        activity: "inactive",
-        installationId,
-        offset: pageParam,
-      }),
-    getNextPageParam: (page) => page.next_offset,
-    enabled: !!wsId && !!installationId,
-  });
-
-export const dingtalkAgentInactiveGroupsOptions = (
-  wsId: string,
-  agentId: string,
-  installationId: string,
-) =>
-  infiniteQueryOptions({
-    queryKey: dingtalkKeys.agentInactiveGroups(wsId, agentId, installationId),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api.listAgentDingTalkGroups(agentId, {
-        activity: "inactive",
-        installationId,
-        offset: pageParam,
-      }),
-    getNextPageParam: (page) => page.next_offset,
-    enabled: !!wsId && !!agentId && !!installationId,
   });

@@ -10,6 +10,7 @@ import { createQueryClient } from "../query-client";
 import type { Invitation } from "../types";
 import { myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { memberLimitKeys } from "../billing/member-limit";
+import { guestLimitKeys } from "../billing/guest-limit";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -282,7 +283,7 @@ it.each(["invitation:accepted", "invitation:declined"] as const)(
 // A declined invitation frees its member slot: an admin watching Members must
 // not keep seeing the workspace as full (MUL-9488). Accepting already refreshes
 // it through the member list, which the limit's key sits under.
-it("refreshes the member limit when an invitation is declined", async () => {
+it("refreshes the member and guest limits when an invitation is declined", async () => {
   const qc = createQueryClient();
   const invalidate = vi.spyOn(qc, "invalidateQueries");
   setApiInstance({ listMyInvitations: vi.fn(async () => []) } as unknown as ApiClient);
@@ -311,4 +312,5 @@ it("refreshes the member limit when an invitation is declined", async () => {
 
   expect(invalidate).toHaveBeenCalledWith({ queryKey: memberLimitKeys.all("ws-1") });
   expect(memberLimitKeys.all("ws-1").slice(0, 3)).toEqual([...workspaceKeys.members("ws-1")]);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: guestLimitKeys.all("ws-1") });
 });

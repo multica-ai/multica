@@ -26,10 +26,10 @@ func TestFailTaskWithTransitionStaleGenerationSkipsRetryOverlay(t *testing.T) {
 		t.Fatal("fixture task has no stale dispatched_at generation")
 	}
 	reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID:         fixture.runtimeID,
-		PrepareLeaseSecs:  60,
-		ClaimRecoverySecs: 30,
-		RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+		RuntimeID:          fixture.runtimeID,
+		PrepareLeaseSecs:   60,
+		ClaimRecoverySecs:  30,
+		DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 	})
 	if err != nil {
 		t.Fatalf("production reclaim query: %v", err)

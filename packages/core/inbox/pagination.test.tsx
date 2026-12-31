@@ -60,7 +60,7 @@ describe("archived inbox pagination", () => {
     unmount(); qc.clear();
   });
 
-  it("patches and rolls back restore across pages, filters and deep links", async () => {
+  it("patches a confirmed restore across pages, filters and deep links", async () => {
     const { qc, wrapper } = setup();
     const keys = [archivedInboxPagesOptions("ws", EMPTY_INBOX_FILTERS).queryKey,
       archivedInboxPagesOptions("ws", { ...EMPTY_INBOX_FILTERS, priorities: ["high"] }).queryKey];
@@ -68,16 +68,19 @@ describe("archived inbox pagination", () => {
     for (const key of keys) qc.setQueryData(key, initial);
     const lookupKey = [...inboxKeys.lookup("ws"), "target"];
     qc.setQueryData(lookupKey, page([item("target")]));
-    let reject!: (reason: Error) => void;
-    setApiInstance({ unarchiveInbox: () => new Promise((_resolve, fail) => { reject = fail; }) } as unknown as ApiClient);
+    const unarchiveInbox = vi.fn()
+      .mockRejectedValueOnce(new Error("restore failed"))
+      .mockResolvedValue({ archived: false, count: 1 });
+    setApiInstance({ unarchiveInbox } as unknown as ApiClient);
     const { result, unmount } = renderHook(() => useUnarchiveInbox(), { wrapper });
     act(() => result.current.mutate("target"));
-    await waitFor(() => expect(qc.getQueryData<ArchivedInboxPage>(lookupKey)?.items[0]?.archived).toBe(false));
-    for (const key of keys) expect(qc.getQueryData<InfiniteData<ArchivedInboxPage>>(key)?.pages[1]?.items[0]?.archived).toBe(false);
-    act(() => reject(new Error("restore failed")));
     await waitFor(() => expect(result.current.isError).toBe(true));
     for (const key of keys) expect(qc.getQueryData(key)).toEqual(initial);
     expect(qc.getQueryData<ArchivedInboxPage>(lookupKey)?.items[0]?.archived).toBe(true);
+    act(() => result.current.mutate("target"));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryData<ArchivedInboxPage>(lookupKey)?.items[0]?.archived).toBe(false);
+    for (const key of keys) expect(qc.getQueryData<InfiniteData<ArchivedInboxPage>>(key)?.pages[1]?.items[0]?.archived).toBe(false);
     unmount(); qc.clear();
   });
 

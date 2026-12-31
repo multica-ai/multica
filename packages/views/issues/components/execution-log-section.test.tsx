@@ -40,14 +40,16 @@ import {
   ActiveTaskRow,
   ExecutionLogSection,
   TaskCommentCoverage,
-  IssueRunsTotal,
 } from "./execution-log-section";
 import type { TaskUsage } from "@multica/core/types";
 import { act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { issueKeys } from "@multica/core/issues/queries";
+import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { ApiClient, setApiInstance } from "@multica/core/api";
+import { useModalStore } from "@multica/core/modals";
+import { signInForTest } from "../../test/session";
 
 function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -71,6 +73,8 @@ function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
+  signInForTest({ userId: "user-1" });
+  useExecutionLogStore.setState({ includeSubIssues: false });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-06-08T08:05:04Z"));
 });
@@ -85,8 +89,6 @@ describe("subtree execution log", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(issueKeys.tasks("issue-1"), own);
     queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), subtree);
-    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], own);
-    queryClient.setQueryData([...issueKeys.subtreeTasks("issue-1"), "history"], subtree);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" hasChildren />
@@ -144,6 +146,52 @@ describe("subtree execution log", () => {
     expect(screen.queryByText("Grandchild run")).not.toBeInTheDocument();
   });
 
+  it("keeps the choice for the next issue, but not one made in the dialog", () => {
+    const child = makeTask({ id: "child", issue_id: "child-issue", trigger_summary: "Child run" });
+    const first = renderParent([], [child]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-issues" }));
+    first.unmount();
+
+    const second = renderParent([], [child]);
+    expect(screen.getByRole("checkbox", { name: "Include sub-issues" })).toBeChecked();
+    expect(screen.getByText("Child run")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open timeline" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "Include sub-issues" }));
+    second.unmount();
+
+    renderParent([], [child]);
+    expect(screen.getByRole("checkbox", { name: "Include sub-issues" })).toBeChecked();
+  });
+
+  it("lets an open dialog follow the sub-issue list until a scope is picked there", () => {
+    useExecutionLogStore.setState({ includeSubIssues: true });
+    const own = makeTask({ id: "own", status: "completed", completed_at: "2026-06-08T08:02:00Z", trigger_summary: "Parent run" });
+    const child = makeTask({ id: "child", issue_id: "child-issue", trigger_summary: "Child run" });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [own]);
+    queryClient.setQueryData(issueKeys.subtreeTasks("issue-1"), [own, child]);
+    const section = (hasChildren: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" hasChildren={hasChildren} />
+      </QueryClientProvider>
+    );
+    const { rerender } = renderWithI18n(section(false));
+    fireEvent.click(screen.getByRole("button", { name: "Open timeline" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Child run")).not.toBeInTheDocument();
+
+    rerender(section(true));
+    const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
+    expect(toggle).toBeChecked();
+    expect(within(dialog).getByText("Child run")).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    rerender(section(false));
+    rerender(section(true));
+    expect(within(dialog).getByRole("checkbox", { name: "Include sub-issues" })).not.toBeChecked();
+    expect(within(dialog).queryByText("Child run")).not.toBeInTheDocument();
+  });
+
   it("keeps descendant scope while using the shared disclosure and scrolling active list", () => {
     const own = makeTask({ id: "own", status: "completed", completed_at: "2026-06-08T08:02:00Z" });
     const descendants = Array.from({ length: 8 }, (_, index) => makeTask({
@@ -195,7 +243,7 @@ describe("subtree execution log", () => {
     const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    expect(list).toHaveBeenCalledWith("issue-1", true);
+    expect(list).toHaveBeenCalledWith("issue-1", true, { view: "timeline" });
     expect(within(dialog).getByRole("status", { name: "Loading runs..." })).toBeInTheDocument();
     expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
     await act(async () => { rejectRequest(new Error("unavailable")); });
@@ -309,6 +357,20 @@ describe("ActiveTaskRow", () => {
     expect(screen.getByText("Includes 3 comments")).toBeInTheDocument();
     expect(screen.getByText("View transcript")).toBeInTheDocument();
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+  });
+
+  it("offers to verify a held run only to the person it waits for", () => {
+    const held = { status: "deferred", started_at: null } as const;
+    const { rerender } = renderWithI18n(
+      <ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-1" })} issueId="issue-1" />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(useModalStore.getState()).toMatchObject({ modal: "held-runs", data: { taskIds: ["task-1"] } });
+    expect(screen.queryByText("View transcript")).not.toBeInTheDocument();
+
+    rerender(<ActiveTaskRow task={makeTask({ ...held, needs_verification_from: "user-2" })} issueId="issue-1" />);
+    expect(screen.queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+    expect(screen.getByText("Waiting for Lambda to verify")).toBeInTheDocument();
   });
 
   it("makes the trigger a jump button only when given a jump handler", () => {
@@ -460,7 +522,7 @@ describe("execution log failure reasons", () => {
     return queryClient;
   }
 
-  it("renders a failed run's reason in the active locale", () => {
+  it("localizes the failure reason and keeps raw diagnostics out of the tooltip", () => {
     renderWithI18n(
       <QueryClientProvider client={failedLogClient()}>
         <ExecutionLogSection issueId="issue-1" />
@@ -473,21 +535,6 @@ describe("execution log failure reasons", () => {
     expect(
       screen.queryByText(/Provider quota exhausted/),
     ).not.toBeInTheDocument();
-  });
-
-  // #7411: the raw `task.error` is English prose the server writes for logs
-  // and classification. It used to be concatenated into the status tooltip,
-  // which put untranslated text — and absolute worktree paths — in front of
-  // every non-English workspace. The localized reason is the whole hover text
-  // now; the raw diagnostic lives in the transcript's Run details.
-  it("keeps the raw server error out of the status tooltip", () => {
-    renderWithI18n(
-      <QueryClientProvider client={failedLogClient()}>
-        <ExecutionLogSection issueId="issue-1" />
-      </QueryClientProvider>,
-      { locale: "zh-Hans" },
-    );
-
     expect(screen.queryByTitle(/provider returned 402/)).not.toBeInTheDocument();
     expect(screen.getByTitle("提供方额度已用尽")).toBeInTheDocument();
   });
@@ -511,18 +558,28 @@ describe("per-run token usage", () => {
     ["en", "1.25 Qoder Cloud Agents credits"],
     ["zh-Hans", "1.25 Qoder Cloud Agents 积分"],
   ] as const)("names the provider's credits in %s", (locale, expected) => {
-    renderWithI18n(
-      <IssueRunsTotal alone onOpen={() => {}} tasks={[makeTask({
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const tasks = [
+      makeTask({
         status: "completed",
+        completed_at: "2026-06-08T08:04:00Z",
         usage: [usageSlice({
           provider: "qoder_cloud", model: "",
           input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
           credits_micros: 1_250_000,
         })],
-      })]} />,
+      }),
+    ];
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+      </QueryClientProvider>,
       { locale },
     );
-    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent(expected);
     expect(screen.queryByText("1.25 credits")).not.toBeInTheDocument();
   });
 
@@ -548,15 +605,14 @@ describe("per-run token usage", () => {
 
 // Header figures stay readable at every supported sidebar width.
 describe("execution log header geometry", () => {
-  function renderSection(tasks: AgentTask[], seedHistory = true) {
+  function renderSection(tasks: AgentTask[], seedCache = true) {
     // Seed the cache instead of mocking the API: the query is fresh for 30s,
     // so `listTasksByIssue` is never reached and the section renders its real
     // header markup.
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
-    if (seedHistory) queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], tasks);
+    if (seedCache) queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
     return renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
@@ -564,15 +620,16 @@ describe("execution log header geometry", () => {
     );
   }
 
-  it("requests complete run history only when its dialog opens", async () => {
+  it("shares the sidebar's cached run query when its dialog opens", async () => {
     const client = new ApiClient("http://localhost");
     setApiInstance(client);
     const request = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([]);
     try {
-      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z" })], false);
+      renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z", trigger_summary: "Shared run" })]);
       expect(request).not.toHaveBeenCalled();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open timeline" })));
-      expect(request).toHaveBeenCalledWith("issue-1", false);
+      expect(request).not.toHaveBeenCalled();
+      expect(within(screen.getByRole("dialog")).getByText("Shared run")).toBeInTheDocument();
     } finally { request.mockRestore(); }
   });
 
@@ -777,10 +834,9 @@ describe("execution log past runs", () => {
     fireEvent.click(screen.getByRole("button", { name: /Open timeline/ }));
     expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument();
   });
-
 });
 
-describe("IssueRunsTotal pricing", () => {
+describe("ExecutionLogSection pricing", () => {
   afterEach(() => {
     useCustomPricingStore.setState({ pricings: {} });
   });
@@ -798,14 +854,24 @@ describe("IssueRunsTotal pricing", () => {
       cache_read_tokens: 0,
       cache_write_tokens: 0,
     };
-    const task = makeTask({ status: "completed", usage: [unpriced] });
+    const task = makeTask({
+      status: "completed",
+      completed_at: "2026-06-08T08:04:00Z",
+      usage: [unpriced],
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), [task]);
 
     renderWithI18n(
-      <IssueRunsTotal tasks={[task]} alone onOpen={() => {}} />,
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+      </QueryClientProvider>,
     );
 
     // No rate on file for this model yet.
-    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$0.00");
 
     act(() => {
       useCustomPricingStore.getState().setCustomPricing("acme/totally-made-up-model", {
@@ -817,6 +883,6 @@ describe("IssueRunsTotal pricing", () => {
     });
 
     // 1M input tokens at $7/M, without any refetch.
-    expect(screen.getByText("$7.00")).toBeInTheDocument();
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$7.00");
   });
 });

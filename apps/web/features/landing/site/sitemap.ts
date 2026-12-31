@@ -92,7 +92,6 @@ export const SOLUTION_GROUPS: PageGroup[] = [
 
 /** Single pages that exist only as placeholders so far. */
 export const PLACEHOLDER_PAGES = {
-  pricing: { slug: "pricing", title: "Pricing", summary: "Plans for teams of every size." },
   customers: { slug: "customers", title: "Customers", summary: "Teams shipping with Multica." },
   blog: { slug: "blog", title: "Blog", summary: "Notes on building with human and agent teams." },
   careers: { slug: "careers", title: "Careers", summary: "Help us build the workspace for human and agent teams." },
@@ -107,7 +106,9 @@ const EXISTING_ROUTES = [
   "/contact-sales",
   "/download",
   "/licensing",
+  "/pricing",
   "/privacy",
+  "/terms",
   "/usecases",
 ] as const;
 
@@ -213,6 +214,7 @@ export function buildFooterGroups(docsHref: string, nav: NavLabels, isLive: IsLi
           { label: nav.security, href: "/security" },
           { label: nav.licensing, href: "/licensing" },
           { label: nav.privacy, href: "/privacy" },
+          { label: nav.terms, href: "/terms" },
         ],
       },
     ],

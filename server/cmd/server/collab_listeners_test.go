@@ -66,3 +66,39 @@ func TestCollabListenersRevalidateOnRevocation(t *testing.T) {
 		t.Fatalf("issue moved: %+v", req)
 	}
 }
+
+// A deleted or suspended account's live editors are closed in every workspace
+// it belongs to as soon as the change commits.
+func TestCollabListenersRevalidateDeletedAccountEverywhere(t *testing.T) {
+	testCollabListenersCloseAccountEverywhere(t, protocol.EventAccountDeleted)
+}
+
+func TestCollabListenersRevalidateSuspendedAccountEverywhere(t *testing.T) {
+	testCollabListenersCloseAccountEverywhere(t, protocol.EventAccountSuspended)
+}
+
+func testCollabListenersCloseAccountEverywhere(t *testing.T, eventType string) {
+	t.Helper()
+	bus := events.New()
+	got := make(fakeRevalidator, 8)
+	registerCollabListeners(bus, got)
+	bus.Publish(events.Event{
+		Type: eventType, ActorType: "member", ActorID: "u-ended",
+		Payload: map[string]any{"user_id": "u-ended", "workspace_ids": []string{"ws-a", "ws-b"}},
+	})
+	seen := map[string]bool{}
+	for range 2 {
+		select {
+		case req := <-got:
+			if req.Actor == nil || req.Actor.ID != "u-ended" || req.NotBefore == 0 || !req.Close {
+				t.Fatalf("revalidation = %+v, want the account's connections closed and tickets refused", req)
+			}
+			seen[req.WorkspaceID] = true
+		case <-time.After(2 * time.Second):
+			t.Fatal("no revalidation")
+		}
+	}
+	if !seen["ws-a"] || !seen["ws-b"] {
+		t.Fatalf("revalidated workspaces = %v, want ws-a and ws-b", seen)
+	}
+}
