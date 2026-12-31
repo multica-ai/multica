@@ -65,7 +65,6 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import {
   githubInstallationRepositoriesOptions,
   githubInstallationsOptions,
-  githubKeys,
 } from "@multica/core/github";
 import { vcsConnectionsOptions, vcsRepositoriesOptions } from "@multica/core/vcs";
 import { api } from "@multica/core/api";
@@ -195,10 +194,18 @@ export function RepositoriesSection({
   >(new Map());
   const [repositorySearch, setRepositorySearch] = useState("");
   const [confirmConnectOpen, setConfirmConnectOpen] = useState(false);
-  const pendingRepositoryRefresh = useRef<{ workspaceId: string; installationId: string } | null>(null);
+  const [refreshingInstallationIDs, setRefreshingInstallationIDs] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const githubSelectionInstallations = useRef(new Map<number, string>());
+  const watchedRepositoryInstallations = useRef(new Set<string>());
+  const awayForRepositoryRefresh = useRef(false);
+  const pickerSession = useRef(0);
 
   // Repository IDs are unique within one host, not across connections.
   const openPicker = useCallback((source: PickerSource) => {
+    pickerSession.current += 1;
+    githubSelectionInstallations.current.clear();
     setSelections(new Map());
     setRepositorySearch("");
     setPicker(source);
@@ -296,24 +303,6 @@ export function RepositoriesSection({
     : null;
   const selectedRepositorySelection =
     githubRepositoriesQuery.data?.pages[0]?.repository_selection;
-
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === "hidden") return;
-      const pending = pendingRepositoryRefresh.current;
-      if (!pending) return;
-      pendingRepositoryRefresh.current = null;
-      void queryClient.invalidateQueries({
-        queryKey: githubKeys.repositories(pending.workspaceId, pending.installationId),
-      });
-    };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [queryClient]);
 
   useEffect(() => {
     if (
@@ -442,6 +431,9 @@ export function RepositoriesSection({
       return !repository.archived && !!identity && !existingRepositoryIdentities.has(identity);
     });
     if (additions.length) {
+      for (const repository of additions) {
+        githubSelectionInstallations.current.set(repository.id, selectedInstallationID);
+      }
       setSelections((current) => new Map([
         ...current,
         ...additions.map((repository) => [repository.id, repository] as const),
@@ -514,15 +506,18 @@ export function RepositoriesSection({
   };
 
   const closePicker = () => {
+    pickerSession.current += 1;
     setPicker(null);
     setPreselectInstallationID("");
     preselectedRepositoryIDs.current.clear();
+    githubSelectionInstallations.current.clear();
     setSelections(new Map());
     setRepositorySearch("");
   };
   const connectAnotherInstallation = async () => {
+    const session = pickerSession.current;
     const ok = await connection.connectExisting();
-    if (ok) closePicker();
+    if (ok && pickerSession.current === session) closePicker();
   };
 
   const requestConnectAnotherInstallation = () => {
@@ -538,6 +533,10 @@ export function RepositoriesSection({
     repository: VCSRepository,
     checked: boolean,
   ) => {
+    if (githubPickerOpen) {
+      if (checked) githubSelectionInstallations.current.set(repository.id, selectedInstallationID);
+      else githubSelectionInstallations.current.delete(repository.id);
+    }
     setSelections((current) => {
       const next = new Map(current);
       if (checked) next.set(repository.id, repository);
@@ -545,6 +544,81 @@ export function RepositoriesSection({
       return next;
     });
   };
+
+  const refreshInstallationRepositories = useCallback(async (installationId: string) => {
+    setRefreshingInstallationIDs((current) => {
+      if (current.has(installationId)) return current;
+      const next = new Set(current);
+      next.add(installationId);
+      return next;
+    });
+    try {
+      const data = await queryClient.fetchInfiniteQuery({
+        ...githubInstallationRepositoriesOptions(wsId, installationId),
+        staleTime: 0,
+      });
+      const lastPage = data.pages[data.pages.length - 1];
+      if (!lastPage || lastPage.next_page != null) return;
+      const accessible = new Set<number>();
+      for (const page of data.pages) {
+        for (const repository of page.repositories) accessible.add(repository.id);
+      }
+      setSelections((current) => {
+        let changed = false;
+        const next = new Map(current);
+        for (const id of current.keys()) {
+          if (githubSelectionInstallations.current.get(id) !== installationId) continue;
+          if (accessible.has(id)) continue;
+          next.delete(id);
+          changed = true;
+        }
+        return changed ? next : current;
+      });
+    } catch {
+      // Keep the current selection when the refresh itself fails.
+    } finally {
+      setRefreshingInstallationIDs((current) => {
+        if (!current.has(installationId)) return current;
+        const next = new Set(current);
+        next.delete(installationId);
+        return next;
+      });
+    }
+  }, [queryClient, wsId]);
+
+  useEffect(() => {
+    const onLeave = () => {
+      awayForRepositoryRefresh.current = true;
+    };
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      if (!awayForRepositoryRefresh.current) return;
+      awayForRepositoryRefresh.current = false;
+      const installationIds = [...watchedRepositoryInstallations.current];
+      if (installationIds.length === 0) return;
+      for (const installationId of installationIds) {
+        void refreshInstallationRepositories(installationId);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") onLeave();
+      else onReturn();
+    };
+    window.addEventListener("blur", onLeave);
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", onLeave);
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [refreshInstallationRepositories]);
+
+  useEffect(() => {
+    for (const id of githubSelectionInstallations.current.keys()) {
+      if (!selections.has(id)) githubSelectionInstallations.current.delete(id);
+    }
+  }, [selections]);
 
   const importRepositories = async () => {
     const additions: WorkspaceRepo[] = [];
@@ -874,6 +948,46 @@ export function RepositoriesSection({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto border-y">
+            {githubPickerOpen ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b bg-muted/40 px-6 py-1.5 text-caption text-muted-foreground">
+                {selectedRepositorySelection === "selected" ? (
+                  <span className="inline-flex flex-wrap items-center gap-x-1">
+                    <span>
+                      {t(($) => $.repositories.github_selected_repositories_notice)}
+                    </span>
+                    {selectedInstallationSettingsURL ? (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 font-medium"
+                        onClick={() => {
+                          watchedRepositoryInstallations.current.add(selectedInstallationID);
+                          awayForRepositoryRefresh.current = true;
+                          openExternal(selectedInstallationSettingsURL);
+                        }}
+                      >
+                        {t(($) => $.repositories.github_update_repository_access)}
+                        <ExternalLink />
+                      </Button>
+                    ) : null}
+                  </span>
+                ) : null}
+                <span className="inline-flex flex-wrap items-center gap-x-1">
+                  <span>{t(($) => $.repositories.github_connected_scope_hint)}</span>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 font-medium"
+                    disabled={connection.connecting || saving || !githubConnectConfigured}
+                    onClick={requestConnectAnotherInstallation}
+                  >
+                    {t(($) => $.github.connect_existing)}
+                  </Button>
+                </span>
+              </div>
+            ) : null}
             {urlMismatchCount > 0 ? (
               <div role="status" className="flex items-start gap-2 bg-muted/50 px-6 py-4 text-body">
                 <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -982,46 +1096,6 @@ export function RepositoriesSection({
                 </Button>
               </div>
             ) : null}
-            {githubPickerOpen && selectedRepositorySelection === "selected" ? (
-              <div className="mx-6 my-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
-                <span>
-                  {t(($) => $.repositories.github_selected_repositories_notice)}
-                </span>
-                {selectedInstallationSettingsURL ? (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0 font-medium"
-                    onClick={() => {
-                      pendingRepositoryRefresh.current = {
-                        workspaceId: wsId,
-                        installationId: selectedInstallationID,
-                      };
-                      openExternal(selectedInstallationSettingsURL);
-                    }}
-                  >
-                    {t(($) => $.repositories.github_update_repository_access)}
-                    <ExternalLink />
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-            {githubPickerOpen ? (
-              <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-6 pt-3 text-caption text-muted-foreground">
-                <span>{t(($) => $.repositories.github_connected_scope_hint)}</span>
-                <Button
-                  type="button"
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 font-medium"
-                  disabled={connection.connecting || saving || !githubConnectConfigured}
-                  onClick={requestConnectAnotherInstallation}
-                >
-                  {t(($) => $.github.connect_existing)}
-                </Button>
-              </div>
-            ) : null}
           </div>
 
           <DialogFooter className="m-0 flex-row flex-wrap items-center border-t bg-muted/30 px-6 py-4">
@@ -1035,7 +1109,12 @@ export function RepositoriesSection({
             </Button>
             <Button
               onClick={() => void importRepositories()}
-              disabled={selectedRepositories.size === 0 || saving || (preselectingRepositories && (repositoriesQuery.hasNextPage || repositoriesQuery.isFetchingNextPage))}
+              disabled={
+                selectedRepositories.size === 0 ||
+                saving ||
+                (githubPickerOpen && refreshingInstallationIDs.size > 0) ||
+                (preselectingRepositories && (repositoriesQuery.hasNextPage || repositoriesQuery.isFetchingNextPage))
+              }
               aria-busy={saving || undefined}
             >
               {t(($) => $.repositories.github_import, { count: selectedRepositories.size })}

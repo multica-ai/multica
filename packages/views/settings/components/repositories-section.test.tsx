@@ -10,7 +10,6 @@ const mockUpdateWorkspace = vi.hoisted(() => vi.fn());
 const mockConnectGitHub = vi.hoisted(() => vi.fn());
 const mockNavReplace = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
-const mockInvalidateQueries = vi.hoisted(() => vi.fn());
 const workspaceRef = vi.hoisted(() => ({
   current: {
     id: "workspace-1",
@@ -74,7 +73,7 @@ vi.mock("@tanstack/react-query", () => ({
     isFetchingNextPage: false,
     fetchNextPage: vi.fn(),
   }),
-  useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: mockInvalidateQueries }),
+  useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
   queryOptions: <T,>(options: T) => options,
   infiniteQueryOptions: <T,>(options: T) => options,
 }));
@@ -526,10 +525,8 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    expect(
-      await screen.findByText(/only has access to repositories selected on GitHub/i),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Update repository access/ }));
+    expect(screen.getByText("Selected repositories only.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Update access" }));
     expect(open).toHaveBeenCalledWith(
       "https://github.com/organizations/acme-org/settings/installations/4242",
       "_blank",
@@ -554,7 +551,7 @@ describe("RepositoriesSection", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
     await screen.findByRole("heading", { name: "Choose GitHub repositories" });
     expect(
-      screen.queryByText(/only has access to repositories selected on GitHub/i),
+      screen.queryByText("Selected repositories only."),
     ).toBeNull();
   });
 
@@ -565,7 +562,7 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    const hint = await screen.findByText(/Only repositories from GitHub accounts and organizations connected/i);
+    const hint = await screen.findByText("Connected accounts.");
     expect(hint.closest(".overflow-y-auto")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
     expect(connection.connectExisting).toHaveBeenCalledOnce();
@@ -586,7 +583,7 @@ describe("RepositoriesSection", () => {
     await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
 
     const confirm = await screen.findByRole("alertdialog");
-    expect(confirm).toHaveTextContent("Your selected repositories will be discarded.");
+    expect(confirm).toHaveTextContent("Your repository selection will be cleared.");
     expect(connection.connectExisting).not.toHaveBeenCalled();
     await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -665,25 +662,24 @@ describe("RepositoriesSection", () => {
     expect(await screen.findByRole("button", { name: "Connect existing installation" })).toBeDisabled();
   });
 
-  it("invalidates the installation's repositories once when the window returns", async () => {
+  it("places the hints at the top of the scrollable list", async () => {
     const user = userEvent.setup();
     githubRef.current.installations = [
       { id: "org-install", account_login: "acme-org", account_type: "Organization", installation_id: 4242 },
     ];
     repositorySelectionRef.current = "selected";
+    githubRepositoriesRef.current = [
+      { id: 1, full_name: "acme-org/api", clone_url: "https://github.com/acme-org/api.git", html_url: "https://github.com/acme-org/api", description: null, private: true, archived: false, default_branch: "main" },
+    ];
     render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    await user.click(await screen.findByRole("button", { name: /Update repository access/ }));
-    expect(mockInvalidateQueries).not.toHaveBeenCalled();
-
-    window.dispatchEvent(new Event("focus"));
-    window.dispatchEvent(new Event("focus"));
-    expect(mockInvalidateQueries).toHaveBeenCalledTimes(1);
-    expect(mockInvalidateQueries).toHaveBeenCalledWith({
-      queryKey: ["github", "workspace-1", "installations", "org-install", "repositories"],
-    });
+    const notice = await screen.findByText("Selected repositories only.");
+    const scrollArea = notice.closest(".overflow-y-auto");
+    expect(scrollArea).not.toBeNull();
+    expect(scrollArea!.firstElementChild).toContainElement(notice);
+    expect(screen.getByRole("checkbox", { name: /acme-org\/api/ })).toBeInTheDocument();
   });
 });
 

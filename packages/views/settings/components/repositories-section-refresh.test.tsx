@@ -11,15 +11,15 @@ import enSettings from "../../locales/en/settings.json";
 const mocks = vi.hoisted(() => ({
   listInstallations: vi.fn(),
   listRepositories: vi.fn(),
+  updateWorkspace: vi.fn(),
   openExternal: vi.fn(),
-  refreshed: false,
 }));
 
 vi.mock("@multica/core/api", () => ({
   api: {
     listGitHubInstallations: mocks.listInstallations,
     listGitHubInstallationRepositories: mocks.listRepositories,
-    updateWorkspace: vi.fn(),
+    updateWorkspace: mocks.updateWorkspace,
     getGitHubConnectURL: vi.fn(),
   },
 }));
@@ -64,7 +64,6 @@ vi.mock("../../navigation", () => ({
 }));
 
 import { RepositoriesSection } from "./repositories-section";
-import { githubKeys } from "@multica/core/github";
 
 const connection = {
   connecting: false,
@@ -99,9 +98,17 @@ function repo(id: number, fullName: string) {
   };
 }
 
+function page(repositories: ReturnType<typeof repo>[], nextPage: number | null = null) {
+  return {
+    repository_selection: "selected",
+    repositories,
+    total_count: repositories.length,
+    next_page: nextPage,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.refreshed = false;
   mocks.listInstallations.mockResolvedValue({
     installations: [
       {
@@ -127,88 +134,176 @@ beforeEach(() => {
     repository_browse_configured: true,
     can_manage: true,
   });
-  mocks.listRepositories.mockImplementation(async (_ws: string, installationId: string) => {
-    if (installationId === "org-row") {
-      return {
-        repository_selection: "selected",
-        repositories: [mocks.refreshed ? repo(2, "acme-org/new") : repo(1, "acme-org/old")],
-        total_count: 1,
-        next_page: null,
-      };
-    }
-    return {
-      repository_selection: "all",
-      repositories: [repo(3, "alice/personal")],
-      total_count: 1,
-      next_page: null,
-    };
-  });
+  mocks.updateWorkspace.mockImplementation(async (_id: string, payload: { repos: unknown[] }) => ({
+    id: "workspace-1",
+    name: "Test Workspace",
+    slug: "test-workspace",
+    repos: payload.repos,
+  }));
 });
 
+async function openGitHubPicker(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /Add repository/ }));
+  await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+}
+
+async function switchAccount(user: ReturnType<typeof userEvent.setup>, login: string) {
+  await user.click(screen.getByRole("combobox", { name: "GitHub account" }));
+  await user.click(await screen.findByRole("option", { name: login }));
+}
+
 describe("RepositoriesSection refresh after updating access", () => {
-  it("refreshes the installation when returning, reopening, and switching accounts", async () => {
+  it("refreshes once per return, refreshes on later returns, and reopens with fresh data", async () => {
+    let version = 0;
+    mocks.listRepositories.mockImplementation(async (_ws: string, installationId: string) => {
+      if (installationId === "org-row") return page([repo(version + 1, `acme-org/v${version}`)]);
+      return { ...page([repo(3, "alice/personal")]), repository_selection: "all" };
+    });
     const user = userEvent.setup();
     render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
 
-    await user.click(screen.getByRole("button", { name: /Add repository/ }));
-    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    expect(await screen.findByText("acme-org/old")).toBeInTheDocument();
+    await openGitHubPicker(user);
+    expect(await screen.findByText("acme-org/v0")).toBeInTheDocument();
     expect(mocks.listRepositories).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: /Update repository access/ }));
+    await user.click(screen.getByRole("button", { name: "Update access" }));
     expect(mocks.openExternal).toHaveBeenCalledWith(
       "https://github.com/organizations/acme-org/settings/installations/4242",
     );
-
-    mocks.refreshed = true;
+    // Close the picker before returning; the refresh still populates the cache.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
+    version = 1;
     window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(mocks.listRepositories).toHaveBeenCalledTimes(2));
 
-    await user.click(screen.getByRole("button", { name: /Add repository/ }));
-    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    expect(await screen.findByText("acme-org/new")).toBeInTheDocument();
-    expect(screen.queryByText("acme-org/old")).toBeNull();
+    await openGitHubPicker(user);
+    expect(await screen.findByText("acme-org/v1")).toBeInTheDocument();
     expect(mocks.listRepositories).toHaveBeenCalledTimes(2);
-    expect(mocks.listRepositories).toHaveBeenLastCalledWith("workspace-1", "org-row", {
-      page: 1,
-      per_page: 100,
-    });
 
-    const accountSelect = screen.getByRole("combobox", { name: "GitHub account" });
-    await user.click(accountSelect);
-    await user.click(await screen.findByRole("option", { name: "alice" }));
-    expect(await screen.findByText("alice/personal")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("combobox", { name: "GitHub account" }));
-    await user.click(await screen.findByRole("option", { name: "acme-org" }));
-    expect(await screen.findByText("acme-org/new")).toBeInTheDocument();
-    expect(screen.queryByText("acme-org/old")).toBeNull();
+    // A second leave/return refreshes again after the first return consumed its event.
+    window.dispatchEvent(new Event("blur"));
+    version = 2;
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("acme-org/v2")).toBeInTheDocument();
     expect(mocks.listRepositories).toHaveBeenCalledTimes(3);
   }, 15_000);
 
-  it("invalidates the exact installation repository query once on visibility return", async () => {
+  it("drops inaccessible ticks for the refreshed installation, keeps other installations, and imports the remaining payload", async () => {
+    mocks.listRepositories.mockImplementation(async (_ws: string, installationId: string) => {
+      if (installationId !== "org-row") {
+        return { ...page([repo(2, "alice/b")]), repository_selection: "all" };
+      }
+      return page([repo(1, "acme-org/a")]);
+    });
     const user = userEvent.setup();
-    const client = createQueryClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    render(
-      <QueryClientProvider client={client}>
-        <I18nProvider locale="en" resources={{ en: { common: enCommon, settings: enSettings } }}>
-          <RepositoriesSection connection={connection} />
-        </I18nProvider>
-      </QueryClientProvider>,
-    );
-    await user.click(screen.getByRole("button", { name: /Add repository/ }));
-    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    await screen.findByText("acme-org/old");
-    await user.click(screen.getByRole("button", { name: /Update repository access/ }));
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openGitHubPicker(user);
+    await user.click(await screen.findByRole("checkbox", { name: /acme-org\/a/ }));
+    await switchAccount(user, "alice");
+    await user.click(await screen.findByRole("checkbox", { name: /alice\/b/ }));
+    await switchAccount(user, "acme-org");
+    expect(screen.getByRole("button", { name: "Add 2 repositories" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Update access" }));
+    let resolveNext: ((value: ReturnType<typeof page>) => void) | null = null;
+    mocks.listRepositories.mockImplementation(async (_ws: string, installationId: string) => {
+      if (installationId !== "org-row") {
+        return { ...page([repo(2, "alice/b")]), repository_selection: "all" };
+      }
+      return new Promise<ReturnType<typeof page>>((resolve) => {
+        resolveNext = resolve;
+      });
+    });
 
     window.dispatchEvent(new Event("focus"));
-    document.dispatchEvent(new Event("visibilitychange"));
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: githubKeys.repositories("workspace-1", "org-row"),
+    await waitFor(() => expect(mocks.listRepositories).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole("button", { name: "Add 2 repositories" })).toBeDisabled();
+
+    resolveNext!(page([repo(3, "acme-org/new")]));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add 1 repository" })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Add 1 repository" }));
+    await waitFor(() =>
+      expect(mocks.updateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        repos: [{ url: "https://github.com/alice/b.git" }],
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }, 15_000);
+
+  it("prunes a ticked repository from a later loaded page once every page refreshes", async () => {
+    const orgPages: number[] = [];
+    let refreshed = false;
+    mocks.listRepositories.mockImplementation(
+      async (_ws: string, installationId: string, params: { page: number }) => {
+        if (installationId !== "org-row") {
+          return { ...page([repo(2, "alice/b")]), repository_selection: "all" };
+        }
+        orgPages.push(params.page);
+        if (params.page === 1) {
+          return page([repo(1, "acme-org/a")], 2);
+        }
+        return refreshed ? page([repo(5, "acme-org/new")]) : page([repo(4, "acme-org/b")]);
+      },
+    );
+    const user = userEvent.setup();
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openGitHubPicker(user);
+    await user.click(await screen.findByRole("checkbox", { name: /acme-org\/a/ }));
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await user.click(await screen.findByRole("checkbox", { name: /acme-org\/b/ }));
+    expect(screen.getByRole("button", { name: "Add 2 repositories" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Update access" }));
+    refreshed = true;
+    window.dispatchEvent(new Event("focus"));
+
+    await waitFor(() => expect(orgPages).toEqual([1, 2, 1, 2]));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add 1 repository" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("checkbox", { name: /acme-org\/a/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Add 1 repository" }));
+    await waitFor(() =>
+      expect(mocks.updateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        repos: [{ url: "https://github.com/acme-org/a.git" }],
+      }),
+    );
+  }, 15_000);
+
+  it("keeps a ticked repository when a refresh only loads page one and more pages remain", async () => {
+    mocks.listRepositories.mockImplementation(async (_ws: string, installationId: string) => {
+      if (installationId !== "org-row") return page([repo(2, "alice/b")]);
+      if (mocks.listRepositories.mock.calls.filter((call) => call[1] === "org-row").length <= 1) {
+        return page([repo(1, "acme-org/a")], 2);
+      }
+      return page([repo(3, "acme-org/new")], 2);
     });
-  });
+    const user = userEvent.setup();
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openGitHubPicker(user);
+    await user.click(await screen.findByRole("checkbox", { name: /acme-org\/a/ }));
+    await user.click(screen.getByRole("button", { name: "Update access" }));
+    window.dispatchEvent(new Event("focus"));
+
+    expect(await screen.findByText("acme-org/new")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add 1 repository" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("checkbox", { name: /acme-org\/new/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Add 1 repository" }));
+    await waitFor(() =>
+      expect(mocks.updateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        repos: [{ url: "https://github.com/acme-org/a.git" }],
+      }),
+    );
+  }, 15_000);
 });
