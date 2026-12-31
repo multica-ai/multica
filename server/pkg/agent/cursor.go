@@ -118,7 +118,13 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 		startTime := time.Now()
 		configuredModel := strings.TrimSpace(opts.Model)
-		var output strings.Builder
+		var output acpDeliverableTracker
+		// emit forwards the turn's text and tool calls, in stream order, to both
+		// the transcript and the output selection.
+		emit := func(msg Message) {
+			output.observe(msg)
+			background.Send(msg)
+		}
 		var sessionID string
 		sessionIDReported := false
 		finalStatus := "completed"
@@ -207,7 +213,7 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 			case "assistant":
 				assistantEventCount++
-				assistantBytes += b.handleCursorAssistant(&evt, background.Send, &output)
+				assistantBytes += b.handleCursorAssistant(&evt, emit)
 
 			case "thinking":
 				// Reasoning is a top-level event streamed as deltas, not a
@@ -240,7 +246,7 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				case "started":
 					call := parseCursorToolCall(&evt)
 					toolUseCount++
-					background.Send(Message{
+					emit(Message{
 						Type:   MessageToolUse,
 						Tool:   call.Name,
 						CallID: call.CallID,
@@ -264,7 +270,7 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				if evt.Parameters != nil {
 					_ = json.Unmarshal(evt.Parameters, &params)
 				}
-				background.Send(Message{
+				emit(Message{
 					Type:   MessageToolUse,
 					Tool:   evt.ToolName,
 					CallID: evt.ToolID,
@@ -294,9 +300,11 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					finalError = cursorErrorText(&evt)
 				}
 				resultBytes = len(evt.ResultText)
-				if evt.ResultText != "" && output.Len() == 0 {
-					output.WriteString(evt.ResultText)
-					trySend(msgCh, Message{Type: MessageText, Content: evt.ResultText})
+				if evt.ResultText != "" && !output.sawText() {
+					// The result event repeats every assistant message of the
+					// run, narration included, so it is only the answer when
+					// no assistant text was streamed.
+					emit(Message{Type: MessageText, Content: evt.ResultText})
 				}
 				b.accumulateResultUsage(resultUsage, &evt, configuredModel)
 				if evt.hasResultUsage() {
@@ -320,9 +328,8 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					var part cursorTextPart
 					_ = json.Unmarshal(evt.Part, &part)
 					if part.Text != "" {
-						output.WriteString(part.Text)
 						assistantBytes += len(part.Text)
-						trySend(msgCh, Message{Type: MessageText, Content: part.Text})
+						emit(Message{Type: MessageText, Content: part.Text})
 					}
 				}
 
@@ -475,7 +482,7 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 		b.cfg.Logger.Info("cursor-agent finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
-		finalOutput := output.String()
+		finalOutput, _ := output.result()
 		if finalStatus != "completed" {
 			// A partial transcript is not a final answer. Keep it in Messages for
 			// observability, but never expose it as Result.Output on failure.
@@ -644,10 +651,9 @@ func (t *cursorUnhandledTypeTally) summary() string {
 }
 
 // handleCursorAssistant forwards one assistant event's content blocks and
-// returns how many bytes of model-authored text it appended to output. The
-// caller tracks that separately from output.Len(), which also absorbs the
-// terminal result text.
-func (b *cursorBackend) handleCursorAssistant(evt *cursorStreamEvent, send func(Message), output *strings.Builder) int {
+// returns how many bytes of model-authored text it forwarded. The caller tracks
+// that separately from the output, which can also hold the terminal result text.
+func (b *cursorBackend) handleCursorAssistant(evt *cursorStreamEvent, send func(Message)) int {
 	if evt.Message == nil {
 		return 0
 	}
@@ -666,7 +672,6 @@ func (b *cursorBackend) handleCursorAssistant(evt *cursorStreamEvent, send func(
 		switch block.Type {
 		case "output_text", "text":
 			if block.Text != "" {
-				output.WriteString(block.Text)
 				written += len(block.Text)
 				send(Message{Type: MessageText, Content: block.Text})
 			}

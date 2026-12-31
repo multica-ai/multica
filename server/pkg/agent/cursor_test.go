@@ -181,7 +181,6 @@ func TestCursorHandleAssistantText(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -197,11 +196,7 @@ func TestCursorHandleAssistantText(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
-
-	if output.String() != "Hello from Cursor" {
-		t.Fatalf("expected output 'Hello from Cursor', got %q", output.String())
-	}
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
 	select {
 	case m := <-ch:
@@ -218,7 +213,6 @@ func TestCursorHandleAssistantToolUse(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -234,7 +228,7 @@ func TestCursorHandleAssistantToolUse(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
 	select {
 	case m := <-ch:
@@ -410,7 +404,6 @@ func TestCursorUsageOnlyFromResult(t *testing.T) {
 
 	b := &cursorBackend{cfg: Config{Logger: slog.Default()}}
 	ch := make(chan Message, 10)
-	var output strings.Builder
 
 	evt := &cursorStreamEvent{
 		Type: "assistant",
@@ -426,10 +419,10 @@ func TestCursorUsageOnlyFromResult(t *testing.T) {
 		}),
 	}
 
-	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg }, &output)
+	b.handleCursorAssistant(evt, func(msg Message) { ch <- msg })
 
-	if output.String() != "hello" {
-		t.Fatalf("expected 'hello', got %q", output.String())
+	if m := <-ch; m.Type != MessageText || m.Content != "hello" {
+		t.Fatalf("expected text 'hello', got %+v", m)
 	}
 
 	// handleCursorAssistant should NOT have accumulated usage anywhere —

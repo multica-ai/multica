@@ -1217,6 +1217,8 @@ type GithubPullRequest struct {
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
 	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
 	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	LocalReporterID     pgtype.UUID        `json:"local_reporter_id"`
+	LocalMergedHeadSha  pgtype.Text        `json:"local_merged_head_sha"`
 }
 
 type GithubPullRequestCheckRun struct {

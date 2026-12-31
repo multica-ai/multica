@@ -181,7 +181,7 @@ Uma entrega de webhook totalmente processada pode ser reproduzida (replay) a par
 
 Uma execução com falha no modo somente executar não é tentada novamente de forma automática; a próxima programação ainda dispara normalmente. O modo criar tarefa gera execuções regulares de tarefa, e falhas de infraestrutura seguem as regras em [Execuções](/tasks#failures-and-automatic-retries).
 
-O Multica verifica periodicamente se execuções recentes continuam falhando: quando os últimos 7 dias têm pelo menos 50 execuções concluídas ou com falha e uma taxa de falha de 90%, o sistema pausa a automação e notifica o criador dela; corrija a causa e retome manualmente.
+O Multica verifica periodicamente se execuções recentes continuam falhando: quando os últimos 7 dias têm pelo menos 50 execuções concluídas ou com falha e uma taxa de falha de 90% ou mais, o sistema pausa a automação e notifica o criador dela; corrija a causa e retome manualmente.
 
 Pausar manualmente interrompe programações, webhooks e **Executar agora**. A exclusão, na prática, arquiva a automação: gatilhos futuros param e o histórico de execuções e entregas é preservado.
 

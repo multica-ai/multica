@@ -274,6 +274,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 Pour un exemple complet de proxy inverse, consultez le [démarrage rapide de l'auto-hébergement](/self-host-quickstart#remote-access).
 
 </Accordion>
+<Accordion title="Multica ne s'affiche pas dans la page d'un autre site" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+Si un portail intègre Multica dans un `<iframe>` et que le navigateur indique que la connexion est refusée, c'est le comportement attendu : les pages de Multica envoient `X-Frame-Options: SAMEORIGIN`, donc seules les pages de même origine peuvent les intégrer. Ouvrez plutôt Multica directement dans son propre onglet.
+
+Pour les instances auto-hébergées, consultez [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site).
+
+</Accordion>
 <Accordion title="Les e-mails de code de vérification et d'invitation ne sont pas reçus" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 Consultez d'abord le journal de démarrage du backend. Il indique si le serveur utilise `SMTP relay`, `Resend API` ou `DEV mode` :

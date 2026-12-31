@@ -107,6 +107,11 @@ func (c *sharecrmChannel) Connect(ctx context.Context) (err error) {
 }
 
 func (c *sharecrmChannel) onMessage(ctx context.Context, data *botMessageData) error {
+	msgID := ""
+	if data != nil {
+		msgID = data.MessageID
+	}
+	defer channel.RecoverPanic(c.logger, "sharecrm: inbound message", "app_id", c.appID, "msg_id", msgID)
 	_, botFullID, _ := c.sseState.snapshot()
 	if data != nil && data.BotFullID != "" {
 		c.sseState.setBotFullID(data.BotFullID)
@@ -125,6 +130,7 @@ func (c *sharecrmChannel) onMessage(ctx context.Context, data *botMessageData) e
 }
 
 func (c *sharecrmChannel) runInbound(ctx context.Context, msg channel.InboundMessage) {
+	defer channel.RecoverPanic(c.logger, "sharecrm: inbound message", "app_id", c.appID, "msg_id", msg.MessageID)
 	if err := c.handler(ctx, msg); err != nil {
 		c.logger.WarnContext(ctx, "sharecrm: inbound handler error", "error", err, "app_id", c.appID)
 		c.notifyIssueDispatchError(msg)
@@ -139,6 +145,7 @@ func (c *sharecrmChannel) notifyIssueDispatchError(msg channel.InboundMessage) {
 		return
 	}
 	go func() {
+		defer channel.RecoverPanic(c.logger, "sharecrm: issue dispatch-error reply", "app_id", c.appID, "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), issueErrorReplyTimeout)
 		defer cancel()
 		var replyID *int64

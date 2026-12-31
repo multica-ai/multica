@@ -403,7 +403,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	if !inspectTaskWorkdir(ctx, taskDir, ask).allCleanAndPushed() {
 		return 0, false
 	}
 	if rc.dryRun {
@@ -426,7 +427,9 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	bytes, removed := d.cleanTaskDir(taskDir)
+	bytes, removed := d.cleanTaskDirIf(taskDir, func() bool {
+		return inspectTaskWorkdir(ctx, taskDir, known).allCleanAndPushed()
+	})
 	if !removed {
 		return 0, false
 	}
@@ -515,7 +518,8 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	if err != nil {
 		return 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, ask)
 	var totalFreed int64
 	for _, c := range checkouts {
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
@@ -547,6 +551,13 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 				}
 			}
 		} else {
+			// Measuring can take a while; keep files saved since the inspection.
+			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !match(c.State) {
+				continue
+			}
+			if !d.stillOwnsTaskDir(taskDir) {
+				break
+			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {
 				d.logger.Warn("gc: quota remove checkout failed", "path", absCheckout, "state", c.State.String(), "error", rmErr)
 				continue

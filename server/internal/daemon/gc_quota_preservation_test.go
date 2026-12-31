@@ -58,7 +58,7 @@ func TestGCQuotaPreservesUnpublishedWork(t *testing.T) {
 				runGitForGC(t, repo, "add", "README.md")
 				runGitForGC(t, repo, "-c", "commit.gpgsign=false", "commit", "-m", "unpublished work")
 			}
-			t.Logf("Git state before quota: %s", inspectCheckoutGitState(context.Background(), repo))
+			t.Logf("Git state before quota: %s", inspectCheckoutGitState(context.Background(), repo, nil))
 			preview := d.RunManualGC(context.Background(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 1})
 			for _, item := range preview.Items {
 				if item.Action == "remove_task_dir" && item.Path == taskDir {
