@@ -149,6 +149,7 @@ func sessionReportContracts() map[string]sessionReportContract {
 		"antigravity": {script: contractStreamLine(`{"event":"init","conversation_id":"%s","init":{}}`)},
 		"dsh": {
 			script: contractStreamScript(`printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
+IFS= read -r command
 printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"`),
 			cfg: Config{TaskID: "task-1"},
 		},
