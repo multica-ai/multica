@@ -211,4 +211,7 @@ func TestACPUsagePresentWithProviderCostOnly(t *testing.T) {
 	if !acpUsagePresent(TokenUsage{CostUSDTicks: 42}) {
 		t.Fatal("provider-reported cost must produce a Result.Usage entry even without token buckets")
 	}
+	if !acpUsagePresent(TokenUsage{CreditsMicros: 42}) {
+		t.Fatal("provider-reported credits must produce a Result.Usage entry even without token buckets")
+	}
 }

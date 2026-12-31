@@ -357,7 +357,9 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Let the daemon pin the resume pointer while the turn is in flight.
 		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
 		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
-		_, err = c.request(runCtx, "session/prompt", map[string]any{
+		var promptMetaModel string
+		var promptQuota qoderQuotaUsage
+		promptResult, err := c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": userText + mcpDropNotice},
@@ -390,6 +392,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			select {
 			case pr := <-promptDone:
 				promptStopReason = pr.stopReason
+				promptMetaModel = pr.modelID
 				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "qoder cancelled the prompt"
@@ -397,6 +400,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				c.mergeUsage(pr.usage)
 			default:
 			}
+			promptQuota = parseQoderQuotaFromPromptResult(promptResult)
 			waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, qoderReaderDrainGrace)
 		}
 
@@ -442,16 +446,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("qoder", finalStatus, finalError, promptStopReason)
 
-		u := c.accumulatedUsage()
-
-		var usageMap map[string]TokenUsage
-		if acpUsagePresent(u) {
-			model := effectiveModel
-			if model == "" {
-				model = "unknown"
-			}
-			usageMap = map[string]TokenUsage{model: u}
-		}
+		usageMap := buildQoderUsageMap(effectiveModel, promptMetaModel, c.accumulatedUsage(), promptQuota)
 
 		resCh <- Result{
 			Status:         finalStatus,

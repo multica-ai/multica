@@ -160,12 +160,12 @@ func TestUsageFlushCancellationStillWaitsForTheServerWrite(t *testing.T) {
 }
 
 func TestTaskUsageSnapshotsRetainPreviousAttempts(t *testing.T) {
-	prior := map[string]agent.TokenUsage{"m": {InputTokens: 100, OutputTokens: 50, CacheReadTokens: 20, CacheWriteTokens: 10, CostUSDTicks: 100}, "other": {InputTokens: 40}}
+	prior := map[string]agent.TokenUsage{"m": {InputTokens: 100, OutputTokens: 50, CacheReadTokens: 20, CacheWriteTokens: 10, CostUSDTicks: 100, CreditsMicros: 500000}, "other": {InputTokens: 40}}
 	var got map[string]agent.TokenUsage
 	opts := withPriorTaskUsage(agent.ExecOptions{OnUsage: func(usage map[string]agent.TokenUsage) { got = usage }}, prior)
-	opts.OnUsage(map[string]agent.TokenUsage{"m": {InputTokens: 3, OutputTokens: 2, CacheReadTokens: 1, CostUSDTicks: 5}})
-	opts.OnUsage(map[string]agent.TokenUsage{"m": {InputTokens: 7, OutputTokens: 4, CacheReadTokens: 3, CacheWriteTokens: 2, CostUSDTicks: 8}})
-	if want := (agent.TokenUsage{InputTokens: 107, OutputTokens: 54, CacheReadTokens: 23, CacheWriteTokens: 12, CostUSDTicks: 108}); got["m"] != want || got["other"] != prior["other"] {
+	opts.OnUsage(map[string]agent.TokenUsage{"m": {InputTokens: 3, OutputTokens: 2, CacheReadTokens: 1, CostUSDTicks: 5, CreditsMicros: 100000}})
+	opts.OnUsage(map[string]agent.TokenUsage{"m": {InputTokens: 7, OutputTokens: 4, CacheReadTokens: 3, CacheWriteTokens: 2, CostUSDTicks: 8, CreditsMicros: 250000}})
+	if want := (agent.TokenUsage{InputTokens: 107, OutputTokens: 54, CacheReadTokens: 23, CacheWriteTokens: 12, CostUSDTicks: 108, CreditsMicros: 750000}); got["m"] != want || got["other"] != prior["other"] {
 		t.Fatalf("task-wide live usage = %v, want m=%+v and previous other model", got, want)
 	}
 	if prior["m"].InputTokens != 100 {
