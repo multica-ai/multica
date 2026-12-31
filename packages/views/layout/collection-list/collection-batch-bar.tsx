@@ -31,6 +31,46 @@ function AnimatedCountText({ text, count }: { text: string; count: number }) {
   );
 }
 
+/** The bar's leading "N selected" text and clear button. Exported so a caller that fits its actions to the bar can measure it. */
+export function CollectionBatchBarCount({
+  count,
+  onClear,
+  label,
+}: {
+  count: number;
+  onClear?: () => void;
+  label?: ReactNode;
+}) {
+  const { t } = useT("layout");
+  const defaultLabel = t(($) => $.collection.selected, { count });
+  const resolvedLabel =
+    label === undefined ? (
+      <AnimatedCountText text={defaultLabel} count={count} />
+    ) : typeof label === "string" ? (
+      <AnimatedCountText text={label} count={count} />
+    ) : (
+      label
+    );
+
+  return (
+    <div className="mr-1 flex items-center gap-1.5 border-r pl-1 pr-2">
+      <span className="whitespace-nowrap text-body font-medium tabular-nums">
+        {resolvedLabel}
+      </span>
+      <TooltipHint label={t(($) => $.collection.clear_selection)}>
+        <button
+          type="button"
+          aria-label={t(($) => $.collection.clear_selection)}
+          onClick={onClear}
+          className="rounded-xs p-0.5 transition-colors hover:bg-accent"
+        >
+          <X className="size-3.5 text-muted-foreground" />
+        </button>
+      </TooltipHint>
+    </div>
+  );
+}
+
 function BatchToolbarContent({
   count,
   onClear,
@@ -46,23 +86,15 @@ function BatchToolbarContent({
 }) {
   const { t } = useT("layout");
   const isPresent = useIsPresent();
-  const defaultLabel = t(($) => $.collection.selected, { count });
-  const resolvedLabel =
-    label === undefined ? (
-      <AnimatedCountText text={defaultLabel} count={count} />
-    ) : typeof label === "string" ? (
-      <AnimatedCountText text={label} count={count} />
-    ) : (
-      label
-    );
 
   return (
     <motion.div
       role="toolbar"
-      aria-label={typeof label === "string" ? label : defaultLabel}
+      aria-label={typeof label === "string" ? label : t(($) => $.collection.selected, { count })}
       inert={!isPresent}
       layout={reduceMotion ? false : "size"}
-      className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-floating"
+      // The bar scrolls when it runs out of room; a child that shrank instead would spill its label over the next one.
+      className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto *:shrink-0 rounded-lg border bg-background px-2 py-1.5 shadow-floating"
       initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.98 }}
       animate={{
         opacity: 1,
@@ -84,21 +116,7 @@ function BatchToolbarContent({
         transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
       }}
     >
-      <div className="mr-1 flex items-center gap-1.5 border-r pl-1 pr-2">
-        <span className="whitespace-nowrap text-body font-medium tabular-nums">
-          {resolvedLabel}
-        </span>
-        <TooltipHint label={t(($) => $.collection.clear_selection)}>
-          <button
-            type="button"
-            aria-label={t(($) => $.collection.clear_selection)}
-            onClick={onClear}
-            className="rounded-xs p-0.5 transition-colors hover:bg-accent"
-          >
-            <X className="size-3.5 text-muted-foreground" />
-          </button>
-        </TooltipHint>
-      </div>
+      <CollectionBatchBarCount count={count} onClear={onClear} label={label} />
       {children}
     </motion.div>
   );

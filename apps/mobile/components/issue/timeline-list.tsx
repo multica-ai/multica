@@ -56,6 +56,7 @@ import { useWorkspaceStore } from "@/data/workspace-store";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 import { useCommentSelectStore } from "@/data/comment-select-store";
 import { resolveTimelineHighlight } from "@/lib/inbox-display";
@@ -529,7 +530,10 @@ export function TimelineList({
       <IssueDescription issueId={issue.id} description={issue.description} />
       <IssueReactionRow issue={issue} />
       <View className="px-4 pt-4 pb-2 border-t border-border flex-row items-center justify-between gap-2">
-        <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
+        <Text
+          className="text-xs uppercase tracking-wider text-muted-foreground font-medium shrink-0"
+          numberOfLines={1}
+        >
           {t("detail.activity")}
         </Text>
         {autoFoldAgentHandoffs && handoffSummary.allFoldableIds.length > 0 ? (
@@ -542,14 +546,18 @@ export function TimelineList({
               }
             }}
             accessibilityRole="button"
-            className="flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-secondary"
+            className="flex-row items-center gap-1 rounded-md px-2 py-1 active:bg-secondary shrink min-w-0"
           >
             <Ionicons
               name={handoffSummary.foldedNowCount === 0 ? "eye-off-outline" : "eye-outline"}
               size={13}
               color={THEME[colorScheme].mutedForeground}
             />
-            <Text className="text-xs text-muted-foreground">
+            <Text
+              className="text-xs text-muted-foreground shrink"
+              numberOfLines={1}
+              style={TABULAR_NUMS}
+            >
               {handoffSummary.foldedNowCount === 0
                 ? t("handoff_fold.hide_all")
                 : handoffSummary.foldedNowCount < handoffSummary.allFoldableIds.length
@@ -714,7 +722,10 @@ function UnreadDivider() {
   return (
     <View className="flex-row items-center gap-2 px-4">
       <View className="flex-1 h-px bg-destructive/40" />
-      <Text className="text-[10px] uppercase tracking-wider font-medium text-destructive">
+      <Text
+        className="text-[10px] uppercase tracking-wider font-medium text-destructive shrink-0"
+        numberOfLines={1}
+      >
         {t("new_badge")}
       </Text>
       <View className="flex-1 h-px bg-destructive/40" />
@@ -746,7 +757,7 @@ function NewCommentChip({
   return (
     <Pressable
       onPress={onPress}
-      className="absolute bottom-3 self-center px-3.5 py-1.5 rounded-full bg-primary active:opacity-80 flex-row items-center gap-1.5"
+      className="absolute bottom-3 self-center max-w-[90%] px-3.5 py-1.5 rounded-full bg-primary active:opacity-80 flex-row items-center gap-1.5"
       accessibilityRole="button"
       accessibilityLabel={t("jump_a11y", { count })}
       style={{
@@ -760,7 +771,11 @@ function NewCommentChip({
       }}
     >
       <Ionicons name="arrow-down" size={14} color={fg} />
-      <Text className="text-xs font-semibold text-primary-foreground">
+      <Text
+        className="text-xs font-semibold text-primary-foreground shrink"
+        numberOfLines={1}
+        style={TABULAR_NUMS}
+      >
         {t("jump_new", { count })}
       </Text>
     </Pressable>

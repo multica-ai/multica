@@ -68,6 +68,8 @@ Running `make selfhost` again reuses the existing `.env` and volumes; it does no
 <Callout type="info">
 `make selfhost` pulls published images and does not build the code in your checkout. To test local source, use `make selfhost-build`.
 
+If the default Go, npm, or Alpine package sources are slow or blocked on your network, set `MULTICA_BUILD_GOPROXY`, `MULTICA_BUILD_NPM_REGISTRY`, or `MULTICA_BUILD_ALPINE_MIRROR`. For a first build, pass them as environment variables, for example `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Don't create a `.env` that holds only these settings: `make` then skips generating the required secrets, and startup fails. Add them to `.env` only once it has been initialized. [SELF_HOSTING.md](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.md) lists the defaults and what these settings do not cover.
+
 The published images track the newest **release tag**, while a plain `git clone` checks out `main`, which usually runs ahead. If you build anything from this checkout — the CLI, or images via `make selfhost-build` — check out the matching release tag first so built binaries and the running containers stay on the same version:
 
 ```bash

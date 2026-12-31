@@ -34,6 +34,7 @@ import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
+import { isHeldRun } from "@multica/core/run-verification";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
 import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
@@ -44,6 +45,7 @@ import {
   ObjectSectionAction,
   ObjectSectionCard,
 } from "../../../layout/object-page";
+import { HeldRunVerifyButton, useHeldRun } from "../../../run-verification/held-run";
 import { taskStatusConfig } from "../../config";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
@@ -148,7 +150,8 @@ export function AgentWorkSections({
           (t.status === "running" ||
             t.status === "queued" ||
             t.status === "dispatched" ||
-            t.status === "waiting_local_directory"),
+            t.status === "waiting_local_directory" ||
+            isHeldRun(t)),
       )
       .sort(
         (a, b) =>
@@ -570,7 +573,8 @@ function useTaskRowModel(task: AgentTask) {
     task.status === "failed"
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
-  const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
+  const held = useHeldRun(task);
+  const statusLabel = cancellationActorLabel(task, t) ?? held?.label ?? taskStatusLabel(task.status, t);
   const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
   // A wakeup run carries the thread its reply belongs in as
   // `trigger_comment_id`; that comment did not start the run, so open the issue.
@@ -587,6 +591,7 @@ function useTaskRowModel(task: AgentTask) {
     sourceFallback,
     failureLabel,
     statusLabel,
+    held,
   };
 }
 
@@ -650,14 +655,15 @@ function LiveTaskRow({
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
   const [cancelling, setCancelling] = useState(false);
-  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel, held } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
   const isRunning = task.status === "running";
   // Queued tasks have no messages yet — hiding the transcript button avoids
   // a guaranteed "No execution data recorded." dialog open.
-  const showTranscript = task.status !== "queued";
+  const showTranscript = task.status !== "queued" && !held;
   const showCancel =
+    !!held ||
     task.status === "queued" ||
     task.status === "dispatched" ||
     task.status === "running";
@@ -741,6 +747,7 @@ function LiveTaskRow({
           </Tooltip>
         )}
       </div>
+      {held?.mine && <HeldRunVerifyButton taskId={task.id} />}
       {hasIssue && (
         <Button
           variant="outline"

@@ -86,11 +86,11 @@ export function InboxList({
   view,
   selectedKey,
   keptRow,
+  openQuestions,
   onLoadMore,
   loadingMore = false,
   loadMoreError = false,
   onSelect,
-  onAction,
   emptyLabel,
   emptyAction,
   emptyContent,
@@ -106,11 +106,12 @@ export function InboxList({
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
   keptRow?: InboxListKeptRow | null;
+  /** Open questions to mark a row with, by notification id (`v1OpenQuestionMarks`). */
+  openQuestions?: ReadonlyMap<string, number>;
   onLoadMore?: () => void;
   loadingMore?: boolean;
   loadMoreError?: boolean;
   onSelect: (item: InboxItem) => void;
-  onAction: (id: string) => void;
   emptyLabel?: string;
   emptyAction?: ReactNode;
   /** Optional custom empty state (e.g. centered caught-up state above a bottom-docked Working shelf). */
@@ -324,8 +325,8 @@ export function InboxList({
                     isSelected={rowKey === selectedKey}
                     kept={keptRow?.itemId === item.id ? keptRow.label : null}
                     settled={keptRow?.itemId === item.id && keptRow.settled}
+                    openQuestions={openQuestions?.get(item.id)}
                     onClick={() => selectItem(item)}
-                    onAction={() => onAction(item.id)}
                   />
                   <V1RowArrivalHighlight
                     arrival={liveMotion.arrivals.get(rowKey)}
@@ -389,8 +390,8 @@ export function InboxList({
           isSelected={rowKey === selectedKey}
           kept={keptRow?.itemId === item.id ? keptRow.label : null}
           settled={keptRow?.itemId === item.id && keptRow.settled}
+          openQuestions={openQuestions?.get(item.id)}
           onClick={() => selectItem(item)}
-          onAction={() => onAction(item.id)}
         />
         {liveMotion && (
           <V1RowArrivalHighlight

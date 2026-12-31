@@ -215,6 +215,7 @@ func TestHTTPMiddlewareCountsDaemonRoutesByVersion(t *testing.T) {
 	r.Post("/api/daemon/heartbeat", ok)
 	r.Post("/api/daemon/tasks/{taskId}/messages", ok)
 	r.Get("/api/daemon/workspaces", ok)
+	r.Post("/api/daemon/register", ok)
 
 	for _, req := range []struct{ method, path, version string }{
 		{http.MethodPost, "/api/daemon/heartbeat", "v0.16.3"},
@@ -224,6 +225,7 @@ func TestHTTPMiddlewareCountsDaemonRoutesByVersion(t *testing.T) {
 		{http.MethodPost, "/api/daemon/heartbeat", "spoofed-version-123"},
 		{http.MethodPost, "/api/daemon/tasks/task-secret/messages", "v0.16.3"},
 		{http.MethodGet, "/api/daemon/workspaces", "v0.16.3"},
+		{http.MethodPost, "/api/daemon/register", "v0.16.3"},
 	} {
 		httpReq := httptest.NewRequest(req.method, req.path, nil)
 		if req.version != "" {
@@ -241,6 +243,7 @@ func TestHTTPMiddlewareCountsDaemonRoutesByVersion(t *testing.T) {
 		`multica_http_daemon_requests_total{daemon_version="unknown",route="/api/daemon/heartbeat"} 1`,
 		`multica_http_daemon_requests_total{daemon_version="other",route="/api/daemon/heartbeat"} 1`,
 		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/tasks/{taskId}/messages"} 1`,
+		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/workspaces"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body missing %q\n%s", want, body)
@@ -250,7 +253,7 @@ func TestHTTPMiddlewareCountsDaemonRoutesByVersion(t *testing.T) {
 		"spoofed-version-123",
 		"task-secret",
 		// A daemon route outside the polling set is not split by version.
-		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/workspaces"}`,
+		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/register"}`,
 	} {
 		if strings.Contains(body, leaked) {
 			t.Fatalf("metrics body leaked %q\n%s", leaked, body)

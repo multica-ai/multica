@@ -6,7 +6,7 @@ function setup() {
   const deps = {
     activity: vi.fn(async (): Promise<QuitActivity> => ({ runs: 1, environments: false })),
     update: vi.fn((): "manual" | "automatic" | undefined => undefined),
-    confirm: vi.fn(async () => ({ response: 1, checkboxChecked: false })),
+    confirm: vi.fn(async () => ({ confirmed: true, checkboxChecked: false })),
     skipIdleConfirmation: vi.fn(),
     loadPrefs: vi.fn(async () => ({ autoStop: true, confirmQuitWhenIdle: true })), pause: vi.fn(), resume: vi.fn(),
     stop: vi.fn(async (): Promise<QuitActivity | undefined> => undefined), confirmIgnore: vi.fn(async () => false), quit: vi.fn(),
@@ -30,16 +30,16 @@ describe("quit with daemon auto-stop", () => {
     expect(request().preventDefault).not.toHaveBeenCalled();
   });
 
-  it.each([0, 1])("only remembers an idle opt-out on acceptance (%i)", async (response) => {
+  it.each([false, true])("only remembers an idle opt-out on acceptance (%s)", async (confirmed) => {
     const { deps, request } = setup();
     deps.activity.mockResolvedValue({ runs: 0, environments: false });
-    deps.confirm.mockResolvedValue({ response, checkboxChecked: true });
+    deps.confirm.mockResolvedValue({ confirmed, checkboxChecked: true });
     request();
     request();
-    await vi.waitFor(() => expect(response ? deps.quit : deps.resume).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(confirmed ? deps.quit : deps.resume).toHaveBeenCalledOnce());
     expect(deps.confirm).toHaveBeenCalledOnce();
-    expect(deps.skipIdleConfirmation).toHaveBeenCalledTimes(response);
-    expect(deps.stop).toHaveBeenCalledTimes(response);
+    expect(deps.skipIdleConfirmation).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    expect(deps.stop).toHaveBeenCalledTimes(confirmed ? 1 : 0);
   });
 
   it.each([
@@ -50,7 +50,7 @@ describe("quit with daemon auto-stop", () => {
     deps.loadPrefs.mockResolvedValue({ autoStop: true, confirmQuitWhenIdle: false });
     deps.activity.mockResolvedValue({ runs: 0, environments: false });
     deps.stop.mockResolvedValue(activity);
-    deps.confirm.mockResolvedValue({ response: 0, checkboxChecked: false });
+    deps.confirm.mockResolvedValue({ confirmed: false, checkboxChecked: false });
     request();
     await vi.waitFor(() => expect(deps.resume).toHaveBeenCalledOnce());
     expect(deps.confirm).toHaveBeenCalledExactlyOnceWith(activity, true);
@@ -130,7 +130,7 @@ describe("quit with daemon auto-stop", () => {
 
   it("resumes normal use when the task warning is cancelled", async () => {
     const { deps, request } = setup();
-    deps.confirm.mockResolvedValue({ response: 0, checkboxChecked: false });
+    deps.confirm.mockResolvedValue({ confirmed: false, checkboxChecked: false });
     request();
     await vi.waitFor(() => expect(deps.resume).toHaveBeenCalledWith(true));
     expect(deps.quit).not.toHaveBeenCalled();

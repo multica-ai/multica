@@ -747,7 +747,9 @@ describe("BillingTab (plans and trials)", () => {
       const endsAt = setTrial("expired", Date.now() - 20 * DAY);
       renderWithI18n(<BillingTab />);
 
-      expect(screen.getByText("Business trial ended")).toBeInTheDocument();
+      const notice = screen.getByText("Business trial ended").closest('[role="alert"]');
+      expect(notice).toBeInTheDocument();
+      expect(notice?.querySelector("svg")).toBeNull();
       expect(
         screen.getByText(
           `The trial ended on ${new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(endsAt))}. Choose a plan below to get Business features back.`,

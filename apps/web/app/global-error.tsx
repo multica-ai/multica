@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  isChunkLoadError,
+  reloadOnceForStaleChunk,
+} from "@multica/ui/components/common/error-boundary";
 import { captureException } from "@multica/core/analytics";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { resolveEmergencyLocale } from "./emergency-locale";
@@ -16,7 +20,6 @@ import { HTML_LANG } from "@/lib/html-lang";
  */
 export default function GlobalError({
   error,
-  reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
@@ -27,6 +30,9 @@ export default function GlobalError({
   useEffect(() => {
     captureException(error, { source: "global-error", digest: error.digest });
     setLocale(resolveEmergencyLocale());
+    if (isChunkLoadError(error)) {
+      reloadOnceForStaleChunk(error);
+    }
   }, [error]);
 
   return (
@@ -48,7 +54,7 @@ export default function GlobalError({
           <p style={{ marginTop: 8, color: "#666" }}>{copy.description}</p>
           <button
             type="button"
-            onClick={reset}
+            onClick={() => window.location.reload()}
             // This boundary replaces the root layout, so neither design
             // tokens nor utility classes are available here. Keep this 6px
             // fallback aligned with the resolved product `radius-md`.

@@ -240,6 +240,22 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
 		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
 	},
+
+	// Google OAuth 2.0 access tokens: ya29. followed by at least 20 URL-safe
+	// characters (including internal dots such as ya29.c. for service
+	// accounts), starting and ending with a non-dot token character so trailing
+	// sentence punctuation stays untouched. Markdown-escaped underscores (\_)
+	// count as a body character so Text/Prose and Find see the same token;
+	// Find normalizes \_ back to _ in Match.Value for fingerprinting. Its
+	// position, the kept JSON control escape and the placeholder without spaces
+	// follow the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>ya29\.(?:[0-9A-Za-z_-]|\\[_-])(?:[0-9A-Za-z._-]|\\[_-]){18,}(?:[0-9A-Za-z_-]|\\[_-]))`),
+		replacement: "${1}[REDACTED_GOOGLE_OAUTH_TOKEN]",
+		rule:        RuleGoogleOAuthToken,
+		placeholder: "[REDACTED_GOOGLE_OAUTH_TOKEN]",
+		literals:    []string{"ya29."},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -262,6 +278,7 @@ const (
 	RuleXAIKey             = "xai_api_key"
 	RuleDigitalOceanToken  = "digitalocean_token"
 	RuleShopifyToken       = "shopify_token"
+	RuleGoogleOAuthToken   = "google_oauth_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -293,6 +310,12 @@ func Find(s string) []Match {
 				continue
 			}
 			val := s[start:end]
+			if p.rule == RuleGoogleOAuthToken {
+				// Accept \_ in the pattern so Markdown-escaped tokens match on
+				// the raw pass; fingerprint the unescaped form so FindBounded and
+				// FindBoundedMarkdownEscaped agree.
+				val = markdownEscapes.Replace(val)
+			}
 			if p.rule == RuleConnectionPassword && isRedactedPlaceholder(val) {
 				continue
 			}
@@ -562,6 +585,8 @@ func Mask(m Match) string {
 		// The key body may hold underscores, which maskPrefix would read as
 		// more prefix and show.
 		prefix = "xai-"
+	case m.Rule == RuleGoogleOAuthToken:
+		prefix = "ya29."
 	default:
 		prefix = maskPrefix.FindString(v)
 	}
@@ -583,15 +608,18 @@ const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_
 // A value is kept only when it is exactly one of the markers Multica emits, in
 // its exact case: a looser match such as `\[REDACTED[^\]]*\]` would pass
 // `PASSWORD=[REDACTED hunter2]` through untouched.
+//
+// A marker inside a longer value may hold a space. It is still part of that
+// value, so the rest of the value after it is masked too.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(` + Marker + `))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(` + Marker + `))((?:(?-i:` + Marker + `)|\S)*)|(?:(?-i:` + Marker + `)|\S)+)`,
 )
 
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 
@@ -725,6 +753,10 @@ func redactText(s string, depth int, rules ruleSet) string {
 	if rules == textRules {
 		s = labelledPassword.ReplaceAllString(s, "${1}${2}${3}[REDACTED]")
 	}
+	if strings.Contains(s, escapedMarker) {
+		s = escapedConnection.ReplaceAllString(s, "[REDACTED CONNECTION STRING]@")
+		s = strings.ReplaceAll(s, escapedMarker, "[REDACTED CREDENTIAL]")
+	}
 	for _, p := range patterns {
 		if p.proseRe != nil && rules == commentRules {
 			continue
@@ -767,11 +799,24 @@ var labelledPassword = regexp.MustCompile(
 // Markdown escapes "_" and "-" inside words, so agent-written text can carry
 // mul\_<hex>, which no pattern matches, or a JWT with an escaped "_", which the
 // JWT rule masks only up to the backslash. A run holding such escapes is
-// scanned unescaped, and replaced whole when it hides a secret.
+// scanned unescaped, and replaced whole when it hides a secret. A run does not
+// start with "/", so it leaves the "//" of a URL for the connection-string rule.
 var (
 	markdownEscapes = strings.NewReplacer(`\_`, "_", `\-`, "-")
-	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+)?(?:[a-z0-9._~+/=-]|\\[_-])+`)
+	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+/*)?(?:[a-z0-9._~+=-]|\\[_-])(?:[a-z0-9._~+/=-]|\\[_-])*`)
 )
+
+// escapedMarker stands in for "[REDACTED CREDENTIAL]" while the password labels
+// and escapedConnection run. It has no space, so a password that only contains
+// the run is still seen, and masked, as one value.
+const escapedMarker = "[REDACTED_CREDENTIAL]"
+
+// escapedConnection is the connection-string rule for text that holds an
+// escapedMarker. Digits followed by a delimiter are the port of a URL without a
+// password, as in "redis://cache:6379","TOKEN=...", so the match cannot run on
+// to the "@" of a value in a later field and leave the rest of it in the clear.
+var escapedConnection = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^:/\\s\"'`,]*:" +
+	"(?:[0-9]*[^0-9@/\\s\"'`,;&\\\\)\\]}<>][^@/\\s]*(?:/[^@?#\\s]*)?|[0-9]+(?:/[^@?#\\s\"'`,]*)?|/[^@?#\\s\"'`,]*)@")
 
 func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {
@@ -780,7 +825,7 @@ func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	return escapedRun.ReplaceAllStringFunc(s, func(run string) string {
 		plain := markdownEscapes.Replace(run)
 		if plain != run && redactText(plain, depth, rules) != plain {
-			return "[REDACTED CREDENTIAL]"
+			return escapedMarker
 		}
 		return run
 	})

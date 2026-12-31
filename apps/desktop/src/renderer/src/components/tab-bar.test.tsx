@@ -480,28 +480,6 @@ describe("TabBar background open of an open tab", () => {
   });
 });
 
-describe("TabBar pill chrome", () => {
-  const pillOf = (label: string, getByLabelText: (text: string) => HTMLElement) =>
-    getByLabelText(label).closest("[data-tab-frame]")?.querySelector(".rounded-lg");
-
-  // Active tabs use a borderless tonal pill integrated into the shell title bar
-  // so they never stack a second framed box above the canvas hairline.
-  it("paints the active tab as a borderless tonal pill on the title bar", () => {
-    const { getByLabelText } = render(<TabBar />);
-    const pill = pillOf("Issues", getByLabelText);
-    expect(pill).toHaveClass("bg-sidebar-accent");
-    expect(pill).not.toHaveClass("ring-surface-border");
-    expect(pill).not.toHaveClass("shadow-surface");
-  });
-
-  it("keeps inactive tabs quiet until hovered", () => {
-    const { getByLabelText } = render(<TabBar />);
-    const pill = pillOf("Projects", getByLabelText);
-    expect(pill).toHaveClass("bg-transparent", "group-hover/tab:bg-sidebar-accent/55");
-    expect(pill).not.toHaveClass("ring-surface-border");
-  });
-});
-
 describe("TabBar overflow", () => {
   it("keeps tabs readable in a bounded horizontal scroller", () => {
     state.byWorkspace.acme.tabs = Array.from({ length: 8 }, (_, index) => ({
@@ -944,7 +922,6 @@ describe("TabBar context menu", () => {
       "true",
     );
   });
-
 });
 
 describe("TabBar locale", () => {

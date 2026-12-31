@@ -201,7 +201,12 @@ export function createAuthStore(options: AuthStoreOptions) {
       // workspace identity and the login route overwrites it on the next
       // entry. Mirrors AuthInitializer's boot-time rejection.
       if (!cookieAuth) setCurrentWorkspace(null, null);
-      resetAnalytics();
+      // Only reset PostHog when this browser actually held an identified
+      // session (live, stored token, or persisted PostHog identity). A first
+      // anonymous visit to marketing pages gets a 401 on `/api/me` too —
+      // resetting there would rotate its anonymous distinct_id and drop
+      // buffered `$pageview` events before signup can merge them.
+      resetAnalytics({ onlyIfIdentified: !(hadCredential || accessNotAllowed) });
       (onSessionExpired ?? onLogout)?.();
       set({
         user: null,

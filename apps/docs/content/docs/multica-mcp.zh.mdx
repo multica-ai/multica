@@ -112,6 +112,8 @@ multica mcp --workspace <workspace-slug>
 
 `content[0].text` 中的 JSON 最多为 60,000 字节。结果超过此限制时，服务器会缩短较长的文本和列表，将 `truncated` 设为 `true`，在 `truncated_fields` 中列出受影响的顶层字段，并在 `continuation` 中说明如何查看剩余内容，例如在 Multica 中打开任务。部分工具会自行控制结果大小：`list_docs`、`get_doc` 和 `get_issue` 返回 `next_offset` 或 `next_cursor` 用于续读，`list_members` 只设置 `truncated`。如果读取时无法在此限制内返回有用的数据，工具会将 `isError` 设为 `true` 并返回错误码 `result_too_large`。成功的写入不会被报告为错误：如果连简短预览都放不下，结果只保留已写入对象的 ID 和版本。不要因为结果被缩短而重复写入。
 
+每个访问令牌每分钟的请求数有上限。超出后，端点返回 HTTP `429`，并在 `Retry-After` 响应头中给出需要等待的秒数。自托管服务器只有配置了 Redis 才会执行这项限流，默认每分钟 120 次；未配置 Redis 时，不限制单个令牌的请求数。见[环境变量](/environment-variables#redis-与限流)。
+
 ### 读取长文档和讨论
 
 `resources/read` 会截断超过 60,000 字节的 Markdown。要读全内容，请改用对应工具，每次传入同一个文档或任务 ID。

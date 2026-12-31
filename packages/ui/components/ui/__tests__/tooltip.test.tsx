@@ -61,4 +61,10 @@ describe("TooltipContent", () => {
     const popup = screen.getByText("Tip").closest("[data-slot='tooltip-content']");
     expect(popup?.parentElement).not.toHaveStyle({ pointerEvents: "none" });
   });
+
+  it("wraps long unbroken tokens inside the bubble without letting flex children overflow", () => {
+    const classes = popupClasses();
+    expect(classes).toContain("wrap-anywhere");
+    expect(classes).not.toContain("break-words");
+  });
 });

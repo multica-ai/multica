@@ -429,3 +429,93 @@ func TestPartialCloneIsolatedCheckoutUncachedCommitFetchesCleanly(t *testing.T) 
 		t.Fatalf("cached commit on partial clone contacted origin: skipped=%v err=%v", skipped, err)
 	}
 }
+
+func TestPartialCloneBareCacheDisablesBitmapWritesForGCAndAutoGC(t *testing.T) {
+	t.Parallel()
+
+	srcDir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %s: %v", args, out, err)
+		}
+	}
+	run("init", "-b", "main", srcDir)
+	run("-C", srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", srcDir, "add", "a.txt")
+	run("-C", srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+
+	slashSrc := filepath.ToSlash(srcDir)
+	if !strings.HasPrefix(slashSrc, "/") {
+		slashSrc = "/" + slashSrc
+	}
+	sourceRepo := "file://" + slashSrc
+
+	cache := New(t.TempDir(), testLogger())
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("partial clone sync failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	if !isPartialClone(barePath) {
+		t.Fatal("expected bare cache to be a partial clone")
+	}
+
+	out, err := runGitOutput("-C", barePath, "config", "--get", "repack.writeBitmaps")
+	if err != nil || strings.TrimSpace(string(out)) != "false" {
+		t.Fatalf("repack.writeBitmaps = %q (err=%v), want false", strings.TrimSpace(string(out)), err)
+	}
+
+	// Create a local commit in a linked worktree so the partial bare cache has
+	// non-promisor objects referencing promisor commits, then verify direct
+	// `git gc --prune=7.days` succeeds without writing a bitmap index.
+	wt, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     t.TempDir(),
+		AgentName:   "tester",
+		TaskID:      "55555555-5555-5555-5555-555555555555",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wt.Path, "local.txt"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", wt.Path, "add", "local.txt")
+	run("-C", wt.Path, "-c", "commit.gpgsign=false", "commit", "-m", "local commit")
+
+	if out, err := runGitCombinedOutput("-C", barePath, "gc", "--prune=7.days"); err != nil {
+		t.Fatalf("git gc on partial clone bare cache failed: %s: %v", out, err)
+	}
+
+	// Simulate a pre-existing partial cache created before repack.writeBitmaps
+	// was written at clone time, and force Git's fetch-triggered auto-GC.
+	run("-C", barePath, "config", "--unset", "repack.writeBitmaps")
+	run("-C", barePath, "config", "gc.autoPackLimit", "1")
+	run("-C", barePath, "config", "gc.autoDetach", "false")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("-C", srcDir, "add", "a.txt")
+	run("-C", srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "second")
+
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch failed: %v", err)
+	}
+	countOut, err := runGitOutput("-C", barePath, "count-objects", "-v")
+	if err != nil {
+		t.Fatalf("git count-objects failed: %v", err)
+	}
+	if !strings.Contains(string(countOut), "garbage: 0") {
+		t.Fatalf("fetch auto-gc leaked temp pack artifacts on pre-existing partial cache:\n%s", countOut)
+	}
+}
