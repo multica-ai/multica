@@ -1,12 +1,12 @@
 /**
  * Inbox title display helpers.
  *
- * Mirrors packages/views/inbox/components/inbox-display.ts. Keeping behavior
- * identical is required by apps/mobile/CLAUDE.md "Behavioral parity":
+ * Mirrors packages/views/inbox/components/inbox-display.ts for web/mobile parity:
  * the title a user sees in the mobile inbox MUST match what they see on
  * web for the same item. When the web version changes, sync this file.
  */
 import type { InboxItem, TimelineEntry } from "@multica/core/types";
+import { formatStorageBytes } from "@multica/core/billing/storage-format";
 import { groupInboxItemsByIssue } from "@multica/core/inbox/group";
 import { i18n } from "@/lib/i18n/singleton";
 
@@ -18,6 +18,12 @@ function formatResetAt(value: string | undefined): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+/** Details values are strings; anything but a byte count is unknown. */
+function parseBytes(value: string | undefined): number | null {
+  const bytes = value ? Number(value) : Number.NaN;
+  return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
 }
 
 export function getAutopilotQuotaBody(item: InboxItem): string | null {
@@ -54,6 +60,18 @@ export function getInboxNoticeBody(item: InboxItem): string | null {
     if (!item.details?.limit || !resetAt) return item.body;
     return i18n.t("inbox:body.app_tool_calls_limit", { limit: item.details.limit, resetAt });
   }
+  if (item.type === "storage_quota_exceeded") {
+    const used = parseBytes(item.details?.used_bytes);
+    const limit = parseBytes(item.details?.limit_bytes);
+    if (used === null || limit === null) return item.body;
+    const locale = i18n.resolvedLanguage ?? i18n.language;
+    return i18n.t("inbox:body.storage_limit", {
+      used: formatStorageBytes(used, locale),
+      limit: formatStorageBytes(limit, locale),
+    });
+  }
+  // The phone cannot take the second step a confirmation asks for.
+  if (item.type === "instruction_change_requested") return i18n.t("inbox:body.instruction_change");
   return getAutopilotQuotaBody(item);
 }
 
@@ -82,6 +100,14 @@ export function stripQuickCreatePrefix(
   return normalized.replace(/^Created\s+[A-Z][A-Z0-9]*-\d+:\s*/i, "").trim();
 }
 
+const QUICK_CREATE_TITLE_MAX = 80;
+
+function truncateTitle(value: string): string {
+  const chars = Array.from(value);
+  if (chars.length <= QUICK_CREATE_TITLE_MAX) return value;
+  return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
+}
+
 export function getInboxDisplayTitle(item: InboxItem): string {
   const details = item.details ?? {};
   // Resolve system-notice titles through the selected UI locale. Mirror
@@ -91,8 +117,16 @@ export function getInboxDisplayTitle(item: InboxItem): string {
       return i18n.t("inbox:type.autopilot_quota_exceeded");
     case "app_tool_calls_quota_exceeded":
       return i18n.t("inbox:type.app_tool_calls_quota_exceeded");
+    case "storage_quota_exceeded":
+      return i18n.t("inbox:type.storage_quota_exceeded");
+    case "instruction_change_requested":
+      return i18n.t("inbox:type.instruction_change_requested");
   }
   if (item.type === "quick_create_done") {
+    // The live issue title never carries the "Created MUL-1:" wrapper; only
+    // the notification snapshot does, so clean just the fallback.
+    const issueTitle = singleLine(item.issue_title);
+    if (issueTitle) return issueTitle;
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
     const prompt = singleLine(details.original_prompt);
@@ -102,10 +136,13 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   // as the row title. Mirrors isQuickCreateOutcome in
   // packages/views/inbox/components/inbox-display.ts.
   if (item.type === "quick_create_failed" || item.type === "quick_create_unconfirmed") {
-    const prompt = singleLine(details.original_prompt);
+    // Capped like the web title (QUICK_CREATE_TITLE_MAX).
+    const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
   }
-  return item.title;
+  // Prefer the issue's current title: `title` is the snapshot written with the
+  // notification and goes stale on rename. Mirrors packages/views inbox-display.
+  return item.issue_title || item.title;
 }
 
 /** Issue-less notices that open in the inbox's own detail sheet. */
@@ -113,8 +150,10 @@ export function isInboxNotice(type: InboxItem["type"]): boolean {
   return (
     type === "autopilot_quota_exceeded" ||
     type === "app_tool_calls_quota_exceeded" ||
+    type === "storage_quota_exceeded" ||
     type === "autopilot_paused" ||
-    type === "project_owner_joined"
+    type === "project_owner_joined" ||
+    type === "instruction_change_requested"
   );
 }
 

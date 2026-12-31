@@ -24,11 +24,14 @@ NEXT_PUBLIC_API_URL ?= http://localhost:$(PORT)
 NEXT_PUBLIC_WS_URL ?= ws://localhost:$(PORT)/ws
 GOOGLE_REDIRECT_URI ?= $(FRONTEND_ORIGIN)/auth/callback
 MULTICA_SERVER_URL ?= ws://localhost:$(PORT)/ws
-# Local dev default only. Compose passes LOCAL_UPLOAD_BASE_URL to the self-host
-# backend, where unset keeps upload URLs relative to the API origin; matching on
-# the goal (not the variable's origin) also covers the nested selfhost-*start.
+# Local dev defaults only. Compose passes LOCAL_UPLOAD_BASE_URL and APP_ENV to
+# the self-host backend (where APP_ENV defaults to production); matching on the
+# goal (not the variable's origin) also covers nested selfhost-*start.
 ifeq ($(filter selfhost%,$(MAKECMDGOALS)),)
 LOCAL_UPLOAD_BASE_URL ?= http://localhost:$(PORT)
+ifeq ($(strip $(APP_ENV)),)
+APP_ENV := development
+endif
 endif
 
 export
@@ -201,13 +204,16 @@ web-prod: ## Serve this environment's web port from a production build, then res
 # check here would make each component slower to restart on its own.
 # The commit ldflag is what makes /health's identity useful: without it every
 # environment reports "unknown" and cannot prove which revision it is serving.
+# Built, then exec'd, never `go run`: stopping a `go run` with SIGTERM leaves its
+# work directory behind, and it keeps a copy of every binary it links in the
+# Go build cache.
 api-dev: ## Run only the Go backend for the current env file
-	cd server && go run -ldflags "-X main.commit=$(COMMIT)" ./cmd/server
+	cd server && go build -ldflags "-X main.commit=$(COMMIT)" -o bin/server ./cmd/server && exec ./bin/server
 
 web-dev: ## Run only the Next.js dev server for the current env file
 	pnpm dev:web
 
-collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL)
+collab-dev: ## Run only the live doc co-editing service (needs COLLAB_SECRET, MULTICA_API_URL = the api's COLLAB_CALLBACK_ADDR)
 	pnpm dev:collab
 
 desktop-dev: ## Run only the Electron desktop app for the current env file

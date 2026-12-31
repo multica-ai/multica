@@ -78,11 +78,9 @@ export function SkillAddDialog({
     if (selectedIds.size === 0) return;
     setSaving(true);
     try {
-      const newIds = [
-        ...agent.skills.map((s) => s.id),
-        ...selectedIds,
-      ];
-      await api.setAgentSkills(agent.id, { skill_ids: newIds });
+      // Send only the new ids: replacing the whole list would re-create the
+      // existing bindings and turn paused ones back on.
+      await api.addAgentSkills(agent.id, { skill_ids: [...selectedIds] });
       qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
       handleOpenChange(false);
     } catch (e) {

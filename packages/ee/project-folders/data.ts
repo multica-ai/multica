@@ -1,13 +1,17 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { z } from "zod";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
+import { projectFolderTreeKey } from "@multica/core/projects/folder-tree";
 import { parseWithFallback } from "@multica/core/api/schema";
 import { useFoldersT } from "./i18n";
 
 export interface ProjectFolder {
   id: string;
   name: string;
+  /** The folder this one sits in; null at the top level. */
+  parent_id: string | null;
 }
 
 export interface FiledProject {
@@ -21,7 +25,9 @@ export interface ProjectFolderList {
   filed: FiledProject[];
 }
 
-const FolderSchema = z.object({ id: z.string(), name: z.string() }).loose();
+const FolderSchema = z
+  .object({ id: z.string(), name: z.string(), parent_id: z.string().nullable().default(null).catch(null) })
+  .loose();
 
 const ListSchema = z
   .object({
@@ -40,8 +46,11 @@ export const folderApi = {
       endpoint: "GET /api/project-folders",
     });
   },
-  async create(name: string): Promise<ProjectFolder> {
-    return FolderSchema.parse(await api.request("/api/project-folders", json("POST", { name })));
+  async create(name: string, parentId: string | null): Promise<ProjectFolder> {
+    return FolderSchema.parse(await api.request("/api/project-folders", json("POST", { name, parent_id: parentId })));
+  },
+  async move(id: string, parentId: string | null): Promise<ProjectFolder> {
+    return FolderSchema.parse(await api.request(`/api/project-folders/${id}/move`, json("POST", { parent_id: parentId })));
   },
   async rename(id: string, name: string): Promise<ProjectFolder> {
     return FolderSchema.parse(await api.request(`/api/project-folders/${id}`, json("PATCH", { name })));
@@ -66,14 +75,22 @@ export function projectFolderListOptions(wsId: string) {
   });
 }
 
-function errorText(err: unknown, fallback: string): string {
+/** `conflict` stands in for a 409, whose server text is not localized. */
+export function errorText(err: unknown, fallback: string, conflict?: string): string {
+  if (conflict && err instanceof ApiError && err.status === 409) return conflict;
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** Opens a folder in the sidebar, so what was just put in it shows. */
+export function revealFolder(folderId: string): void {
+  useSidebarTreeStore.getState().setExpanded(projectFolderTreeKey(folderId), true);
 }
 
 export function useCreateFolder(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => folderApi.create(name),
+    mutationFn: ({ name, parentId = null }: { name: string; parentId?: string | null }) =>
+      folderApi.create(name, parentId),
     onSuccess: (folder) => {
       qc.setQueryData<ProjectFolderList>(folderKeys.list(wsId), (old) =>
         old && !old.folders.some((f) => f.id === folder.id) ? { ...old, folders: [...old.folders, folder] } : old,
@@ -102,17 +119,57 @@ export function useRenameFolder(wsId: string) {
   });
 }
 
-/** Deleting a folder keeps its projects; the server moves them to the top level. */
+/**
+ * Moves a folder, with everything in it, into another folder or to the top
+ * level with null. Failures are reported here, as the menu that asked has
+ * closed by then.
+ */
+export function useMoveFolder(wsId: string) {
+  const qc = useQueryClient();
+  const t = useFoldersT();
+  return useMutation({
+    mutationFn: ({ id, parentId }: { id: string; parentId: string | null }) => folderApi.move(id, parentId),
+    onMutate: async ({ id, parentId }) => {
+      await qc.cancelQueries({ queryKey: folderKeys.list(wsId) });
+      const prev = qc.getQueryData<ProjectFolderList>(folderKeys.list(wsId));
+      qc.setQueryData<ProjectFolderList>(folderKeys.list(wsId), (old) =>
+        old ? { ...old, folders: old.folders.map((f) => (f.id === id ? { ...f, parent_id: parentId } : f)) } : old,
+      );
+      return { prev };
+    },
+    onSuccess: (_folder, { parentId }, ctx) => {
+      if (!parentId) return;
+      revealFolder(parentId);
+      const target = ctx?.prev?.folders.find((f) => f.id === parentId);
+      if (target) toast.success(t("toast_moved", { name: target.name }));
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) qc.setQueryData(folderKeys.list(wsId), ctx.prev);
+      toast.error(errorText(err, t("toast_folder_move_failed"), t("name_taken")));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: folderKeys.list(wsId) }),
+  });
+}
+
+/**
+ * Deleting a folder keeps what it holds; the server moves its projects and
+ * subfolders up into its parent, or to the top level.
+ */
 export function useDeleteFolder(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => folderApi.remove(id),
     onSuccess: (_data, id) => {
-      qc.setQueryData<ProjectFolderList>(folderKeys.list(wsId), (old) =>
-        old
-          ? { folders: old.folders.filter((f) => f.id !== id), filed: old.filed.filter((p) => p.folder_id !== id) }
-          : old,
-      );
+      qc.setQueryData<ProjectFolderList>(folderKeys.list(wsId), (old) => {
+        if (!old) return old;
+        const parentId = old.folders.find((f) => f.id === id)?.parent_id ?? null;
+        return {
+          folders: old.folders.filter((f) => f.id !== id).map((f) => (f.parent_id === id ? { ...f, parent_id: parentId } : f)),
+          filed: old.filed.flatMap((p) =>
+            p.folder_id !== id ? [p] : parentId ? [{ ...p, folder_id: parentId }] : [],
+          ),
+        };
+      });
     },
     onSettled: () => qc.invalidateQueries({ queryKey: folderKeys.list(wsId) }),
   });

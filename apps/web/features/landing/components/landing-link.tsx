@@ -5,12 +5,11 @@ import type { ComponentProps } from "react";
 import { localizeHref } from "@/lib/landing-locale-path";
 import { useOptionalLocale } from "../i18n/context";
 
-/**
- * `next/link` for the marketing site: links to marketing pages stay in the
- * language being read (`/download` → `/zh/download`); links to the app, docs
- * and other sites pass through.
- */
-export default function Link({ href, ...props }: ComponentProps<typeof NextLink>) {
+export default function Link({ href, ...props }: ComponentProps<"a"> & { href: string }) {
   const locale = useOptionalLocale();
-  return <NextLink href={locale && typeof href === "string" ? localizeHref(locale, href) : href} {...props} />;
+  // The docs app shares our origin but not our router or its prefetched data.
+  if (/^\/docs(?:[/?#]|$)/.test(href)) {
+    return <a href={href} {...props} />;
+  }
+  return <NextLink href={locale ? localizeHref(locale, href) : href} {...props} />;
 }

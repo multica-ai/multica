@@ -114,6 +114,57 @@ describe("queuedChatMessages", () => {
     ])).toEqual([]);
   });
 
+  it("applies filterTask to exclude non-user system turns in Project Chat", () => {
+    const mixedPending: ChatPendingTask = {
+      task_id: "task-active",
+      status: "running",
+      supports_queue: true,
+      queued_tasks: [
+        {
+          task_id: "task-wakeup",
+          status: "queued",
+          created_at: "2026-11-16T00:00:01Z",
+          message_id: "msg-wakeup",
+          wakeup_id: "wk-1",
+          content: "scheduled check",
+        },
+        {
+          task_id: "task-checkin",
+          status: "queued",
+          created_at: "2026-11-16T00:00:02Z",
+          message_id: "msg-checkin",
+          message_kind: "project_checkin",
+          content: "check in",
+        },
+        {
+          task_id: "task-human",
+          status: "queued",
+          created_at: "2026-11-16T00:00:03Z",
+          message_id: "msg-human",
+          message_kind: "message",
+          content: "please ship this next",
+        },
+      ],
+    };
+
+    const rows = queuedChatMessages(
+      mixedPending,
+      [
+        userMessage("msg-wakeup", "task-wakeup"),
+        userMessage("msg-checkin", "task-checkin"),
+        userMessage("msg-human", "task-human"),
+      ],
+      (task) =>
+        Boolean(
+          task.message_id &&
+            !task.wakeup_id &&
+            (!task.message_kind || task.message_kind === "message"),
+        ),
+    );
+
+    expect(rows.map((row) => row.task_id)).toEqual(["task-human"]);
+  });
+
   it("skips guidance the transcript still shows under its earlier owner", () => {
     // A re-queued steer moves to a new task; until messages refetch, the row
     // still carries the reply it joined and stays in the transcript.

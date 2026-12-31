@@ -16,6 +16,21 @@ function canHighlight() {
   return typeof Highlight !== "undefined" && typeof CSS !== "undefined" && !!CSS.highlights;
 }
 
+/** Whether the range is fully inside the visible part of its scroll container. */
+function inView(range: Range, from: HTMLElement): boolean {
+  if (typeof range.getBoundingClientRect !== "function") return false;
+  const box = range.getBoundingClientRect();
+  let port = { top: 0, bottom: window.innerHeight };
+  for (let el: HTMLElement | null = from.parentElement; el; el = el.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+      const r = el.getBoundingClientRect();
+      port = { top: Math.max(port.top, r.top), bottom: Math.min(port.bottom, r.bottom) };
+      break;
+    }
+  }
+  return box.top >= port.top && box.bottom <= port.bottom;
+}
+
 /**
  * Paints each open discussion's quoted text in the doc and keeps the ranges
  * current while the doc is edited. Returns which discussions could not be
@@ -31,7 +46,9 @@ export function useDocCommentHighlights(
 ) {
   const rangesRef = useRef(new Map<string, Range>());
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
-  const threadsKey = threads.map((t) => `${t.id}:${t.quote}`).join("\n");
+  // Include prefix/suffix so moving a draft selection between two identical
+  // occurrences (e.g. "Apple" in paragraph 1 → paragraph 2) repaints at once.
+  const threadsKey = threads.map((t) => `${t.id}\0${t.quote}\0${t.prefix}\0${t.suffix}`).join("\n");
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
 
@@ -86,11 +103,13 @@ export function useDocCommentHighlights(
     return null;
   };
 
-  /** Scrolls the discussion's quoted text into view. */
+  /** Scrolls the discussion's quoted text into view, unless it is in view. */
   const reveal = (id: string) => {
     const range = rangesRef.current.get(id);
     const target = range?.startContainer.parentElement;
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (!range || !target) return;
+    if (inView(range, target)) return;
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 
   return { missing, threadAt, reveal };

@@ -90,7 +90,7 @@ export function DisconnectAccountDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         {impact.isLoading ? (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+          <Loader2 className="size-4 animate-spin motion-reduce:animate-none text-muted-foreground" />
         ) : impact.isError ? (
           <p className="text-caption text-muted-foreground">{t(($) => $.connected_apps.disconnect_dialog.impact_failed)}</p>
         ) : agents.length === 0 ? (

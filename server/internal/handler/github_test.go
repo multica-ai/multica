@@ -23,6 +23,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -325,7 +327,7 @@ func TestGitHubConnectUsesUnifiedState(t *testing.T) {
 	t.Setenv("GITHUB_WEBHOOK_SECRET", "test-secret-123")
 	wsID := "11111111-2222-3333-4444-555555555555"
 	for _, platform := range []string{"web", "legacy-desktop", "desktop"} {
-		req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/workspaces/"+wsID+"/github/connect?return_to=repositories", nil), "id", wsID)
+		req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/workspaces/"+wsID+"/github/connect?mode=install&return_to=repositories", nil), "id", wsID)
 		req.Header.Set(middleware.HeaderClientPlatform, "desktop")
 		if platform == "desktop" {
 			req.URL.RawQuery += "&desktop=1"
@@ -346,54 +348,6 @@ func TestGitHubConnectUsesUnifiedState(t *testing.T) {
 		workspaceID, connectionID, ok := verifyGitHubState(installURL.Query().Get("state"))
 		if !ok || workspaceID != wsID || connectionID != body.ConnectionID || strings.HasPrefix(connectionID, "desktop-") != (platform == "desktop") {
 			t.Fatalf("%s state = %q, %q, %v", platform, workspaceID, connectionID, ok)
-		}
-	}
-}
-
-func TestGitHubSetupCallbackReturnsToInitiatingClient(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("handler fixture requires a database")
-	}
-	t.Setenv("GITHUB_WEBHOOK_SECRET", "callback-test-secret")
-	t.Setenv("FRONTEND_ORIGIN", "https://app.multica.test")
-	t.Setenv("GITHUB_APP_ID", "")
-	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
-	installationID := time.Now().UnixNano()
-	stubGitHubOwnership(t, func(w http.ResponseWriter, r *http.Request) {
-		if serveGitHubOwnership(t, w, r, installationID) {
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"account": map[string]any{"login": "example-org", "type": "Organization"}})
-	})
-	workspace, err := testHandler.Queries.GetWorkspace(context.Background(), parseUUID(testWorkspaceID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-	})
-	for _, desktop := range []bool{false, true} {
-		// Each client must exercise a new OAuth-verified binding.
-		testPool.Exec(context.Background(), `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-		state, err := signGitHubState(testWorkspaceID, desktop)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/github/setup?installation_id=%d&code=valid-code&state=%s", installationID, url.QueryEscape(state)), nil)
-		rec := httptest.NewRecorder()
-		testHandler.GitHubSetupCallback(rec, req)
-		if desktop {
-			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Return to Multica") || rec.Header().Get("Location") != "" {
-				t.Fatalf("desktop callback: %d %s", rec.Code, rec.Body.String())
-			}
-		} else {
-			location, err := url.Parse(rec.Header().Get("Location"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if rec.Code != http.StatusFound || location.Path != "/"+workspace.Slug+"/settings" || location.Query().Get("tab") != "code" || location.Query().Get("github_installation") == "" {
-				t.Fatalf("web callback: %d %s", rec.Code, location)
-			}
 		}
 	}
 }
@@ -449,7 +403,7 @@ func TestWebhook_MergedPR_AdvancesLinkedIssueToDone(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Wire up an installation row for the webhook to attribute to.
@@ -551,7 +505,7 @@ func TestWebhook_MergedPR_PreservesCancelled(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM issue_pull_request WHERE issue_id = $1`, created.ID)
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 11223344
@@ -661,7 +615,7 @@ func TestWebhook_MergedPR_WaitsForOpenSibling(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 55667788
@@ -829,7 +783,7 @@ func TestWebhook_ClosedSiblingAfterMerge(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 66778899
@@ -906,7 +860,7 @@ func TestWebhook_AllClosedWithoutMerge(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 77889900
@@ -1003,7 +957,7 @@ func prAutoCompleteTestIssue(t *testing.T, title string, installationID int64) I
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(bg, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, created.ID)
 	})
 	if installationID != 0 {
 		if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
@@ -1039,6 +993,126 @@ func linkedPRCountForTest(t *testing.T, issueID string) int {
 type issuePullRequestsBodyForTest struct {
 	PullRequests []GitHubPullRequestResponse `json:"pull_requests"`
 	AutoComplete prAutoCompleteResponse      `json:"auto_complete"`
+	AutoLink     *prAutoLinkResponse         `json:"auto_link"`
+}
+
+// TestListPullRequestsForIssueReportsAutoLink pins when the PR list reports
+// auto-link as active. PRs only arrive through a GitHub App installation or a
+// Git host connection, so with neither the list must not read as "waiting for
+// a PR".
+func TestListPullRequestsForIssueReportsAutoLink(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	wantAutoLink := func(t *testing.T, issueID string, want prAutoLinkResponse) {
+		t.Helper()
+		got := listIssuePRsForTest(t, issueID).AutoLink
+		if got == nil || *got != want {
+			t.Fatalf("auto_link = %+v, want %+v", got, want)
+		}
+	}
+	restoreSettings := func(t *testing.T) {
+		t.Helper()
+		var previous []byte
+		dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+		})
+	}
+
+	t.Run("no integration", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: no integration", 0)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonNoIntegration})
+	})
+
+	t.Run("GitHub App installation", func(t *testing.T) {
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub", 88_120_161)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+
+	t.Run("GitHub auto-link turned off in settings", func(t *testing.T) {
+		restoreSettings(t)
+		issue := prAutoCompleteTestIssue(t, "auto-link status: GitHub off", 88_120_162)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_auto_link_prs_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Reason: prAutoLinkReasonDisabled})
+	})
+
+	t.Run("Git host connection links regardless of GitHub settings", func(t *testing.T) {
+		restoreSettings(t)
+		box := withVCSBox(t)
+		seedVCSConnection(t, ctx, box, "gitea", "https://gitea.auto-link-status.test")
+		t.Cleanup(func() { cleanupVCS(context.Background(), "") })
+		issue := prAutoCompleteTestIssue(t, "auto-link status: Git host", 0)
+		dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_enabled": false}'::jsonb WHERE id = $1`, testWorkspaceID)
+		wantAutoLink(t, issue.ID, prAutoLinkResponse{Active: true})
+	})
+}
+
+// TestListPullRequestsForIssueRefreshesOnlyOpenPRs pins MUL-11316: reading the
+// PR list asks for a snapshot refresh only for open and draft PRs. A merged or
+// closed card shows only its state, so viewing it must not spend GitHub API
+// quota or trigger a broadcast that makes every client read the list again.
+func TestListPullRequestsForIssueRefreshesOnlyOpenPRs(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	pemBytes, _ := generateTestRSAKeyPEM(t)
+	t.Setenv("GITHUB_APP_ID", "424242")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	client, err := ghsnapshot.NewClientFromEnv()
+	if err != nil || !client.Enabled() {
+		t.Fatalf("snapshot client not enabled: %v", err)
+	}
+	// The workers never start, so a requested refresh only waits in the queue.
+	prevRefresh, prevMetrics := testHandler.PRRefresh, testHandler.Metrics
+	m := obsmetrics.NewBusinessMetrics()
+	testHandler.PRRefresh = ghsnapshot.NewManager(client, testHandler.Queries, testPool, nil)
+	testHandler.Metrics = m
+	t.Cleanup(func() { testHandler.PRRefresh, testHandler.Metrics = prevRefresh, prevMetrics })
+	viewRefreshes := func() float64 {
+		return counterValue(t, m, "multica_github_pr_snapshot_view_refresh_total")
+	}
+
+	empty := prAutoCompleteTestIssue(t, "view refresh: no PR", 0)
+	if got := len(listIssuePRsForTest(t, empty.ID).PullRequests); got != 0 {
+		t.Fatalf("pull requests = %d, want 0", got)
+	}
+
+	issue := prAutoCompleteTestIssue(t, "view refresh: merged then open", 0)
+	linkMergedGitHubPRForTest(t, issue.ID, "view-refresh-merged")
+	if got := len(listIssuePRsForTest(t, issue.ID).PullRequests); got != 1 {
+		t.Fatalf("pull requests = %d, want 1", got)
+	}
+	if got := viewRefreshes(); got != 0 {
+		t.Fatalf("viewing a merged PR requested %v refreshes, want 0", got)
+	}
+
+	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	open, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 1, RepoOwner: "acme", RepoName: "view-refresh-open",
+		PrNumber: 2, Title: "open work", State: "open", HtmlUrl: "https://github.com/acme/view-refresh-open/pull/2",
+		HeadSha: "abc", PrCreatedAt: now, PrUpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("upsert open pr: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, open.ID)
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, open.ID)
+	})
+	if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: parseUUID(issue.ID), PullRequestID: open.ID}); err != nil {
+		t.Fatalf("link open pr: %v", err)
+	}
+	listIssuePRsForTest(t, issue.ID)
+	if got := viewRefreshes(); got != 1 {
+		t.Fatalf("viewing an open PR without a snapshot requested %v refreshes, want 1", got)
+	}
+	if got := counterValue(t, m, "multica_issue_pull_request_list_total"); got != 3 {
+		t.Fatalf("list responses counted = %v, want 3", got)
+	}
 }
 
 func listIssuePRsForTest(t *testing.T, issueID string) issuePullRequestsBodyForTest {
@@ -1337,8 +1411,27 @@ func TestWebhook_ReopenedIssueStaysOpenUntilNewPRMerges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	// A later event on the already-merged PR (label, edit, redelivery).
+
+	// A pre-merge edit with the same updated_at arrives late without the issue reference.
+	firePRWebhook(t, secret, installationID, 1, "Stale edit", "", "fix/one", "edited")
+	linkedPR := func() db.ListPullRequestsByIssueRow {
+		t.Helper()
+		rows, err := testHandler.Queries.ListPullRequestsByIssue(ctx, parseUUID(created.ID))
+		if err != nil || len(rows) != 1 || rows[0].LinkedByType != "system" {
+			t.Fatalf("want one automatically linked PR, got %+v, err=%v", rows, err)
+		}
+		return rows[0]
+	}
+	pr := linkedPR()
+	mergedAt := time.Date(2026, 4, 29, 0, 0, 0, 0, time.UTC)
+	if pr.State != "merged" || pr.Title != "First fix" || !pr.MergedAt.Time.Equal(mergedAt) || !pr.ClosedAt.Time.Equal(mergedAt) {
+		t.Fatalf("merged PR changed after stale edit: %+v", pr)
+	}
+
 	firePRWebhook(t, secret, installationID, 1, "First fix (edited)", "Closes "+created.Identifier, "fix/one", "edited_merged")
+	if got := linkedPR().Title; got != "First fix (edited)" {
+		t.Fatalf("title after post-merge edit = %q, want First fix (edited)", got)
+	}
 	if got := issueStatusForTest(t, created.ID); got != "in_progress" {
 		t.Fatalf("reopened issue bounced back to %q on an event of a merged PR", got)
 	}
@@ -1870,7 +1963,7 @@ func setupPRTestIssue(t *testing.T, ctx context.Context, secret string) (IssueRe
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
 		WorkspaceID:    parseUUID(testWorkspaceID),
@@ -2138,8 +2231,8 @@ func TestGitHubRoutes_RoleGating(t *testing.T) {
 	ctx := context.Background()
 
 	const slug = "github-routes-role-gating"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
-	_, _ = testPool.Exec(ctx, `DELETE FROM "user" WHERE email LIKE $1`, "github-routes-"+slug+"-%")
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteUsersWhere("email LIKE $1"), "github-routes-"+slug+"-%")
 
 	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
 		"name":         "GitHub Routes Role Gating",
@@ -2187,9 +2280,9 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, $3)
 	}
 
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 		for _, uid := range []string{adminUserID, memberUserID, outsiderUserID} {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, uid)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, uid)
 		}
 	})
 
@@ -2360,8 +2453,8 @@ func TestWebhook_MergedPR_ChildWithParent_NotifiesParent(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id IN ($1, $2)`, child.ID, parent.ID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id IN ($1, $2)`, child.ID, parent.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, child.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parent.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, child.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, parent.ID)
 	})
 
 	const installationID int64 = 88990011
@@ -2975,13 +3068,13 @@ func TestSetupCallback_ConsumesPendingInstallationCreated(t *testing.T) {
 		fmt.Sprintf("/api/github/setup?installation_id=%d&code=valid-code&state=%s", installationID, state),
 		nil,
 	)
-	setupRec := httptest.NewRecorder()
-	testHandler.GitHubSetupCallback(setupRec, setupReq)
-	if setupRec.Code != http.StatusFound {
-		t.Fatalf("setup callback: expected 302, got %d (%s)", setupRec.Code, setupRec.Body.String())
+	setupRec := testutil.Call(t, testHandler.GitHubSetupCallback, setupReq).Want(http.StatusFound)
+	location, err := url.Parse(setupRec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if loc := setupRec.Header().Get("Location"); !strings.Contains(loc, "github_connected=1") {
-		t.Fatalf("setup callback redirect = %q, want github_connected=1", loc)
+	if rec := confirmGitHubGrant(t, testWorkspaceID, testUserID, location.Query().Get("github_grant"), installationID); rec.Code != http.StatusCreated {
+		t.Fatalf("confirm after %s = %d (%s)", location, rec.Code, rec.Body)
 	}
 
 	rows, err := testHandler.Queries.ListGitHubInstallationsByInstallationID(ctx, installationID)
@@ -3044,7 +3137,7 @@ func TestWebhook_PullRequest_FansOutToBoundWorkspaces(t *testing.T) {
 	// Workspace A is bound to the SAME installation but has no matching issue;
 	// it must still receive the PR mirror.
 	testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, "fanout-pr-ws-a")
+	testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, "fanout-pr-ws-a")
 	wsA, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 		Name: "fanout-pr-ws-a", Slug: "fanout-pr-ws-a", IssuePrefix: "FPA",
 	})
@@ -3069,8 +3162,8 @@ func TestWebhook_PullRequest_FansOutToBoundWorkspaces(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsA.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsA.ID)
 	})
 
 	// One PR whose title references workspace B's issue.
@@ -3139,7 +3232,7 @@ func TestWebhook_PullRequest_AmbiguousCloseAcrossWorkspaces(t *testing.T) {
 	const installationID int64 = 660480000
 
 	testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, "ambiguous-close-ws-a")
+	testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, "ambiguous-close-ws-a")
 	wsA, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 		Name: "ambiguous-close-ws-a", Slug: "ambiguous-close-ws-a", IssuePrefix: "AMB",
 	})
@@ -3178,9 +3271,9 @@ func TestWebhook_PullRequest_AmbiguousCloseAcrossWorkspaces(t *testing.T) {
 		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = ANY($1)`,
 			[]string{issueB.ID, uuidToString(issueA.ID)})
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = ANY($1)`,
+		testPool.Exec(bg, testutil.DeleteIssuesWhere(`id = ANY($1)`),
 			[]string{issueB.ID, uuidToString(issueA.ID)})
-		testPool.Exec(bg, `DELETE FROM workspace WHERE id = $1`, wsA.ID)
+		testPool.Exec(bg, testutil.DeleteWorkspaceByID, wsA.ID)
 	})
 
 	// A stale automatic link from before this rule must not survive either.
@@ -3350,7 +3443,7 @@ func TestWebhook_PullRequest_UniqueResolverAmongBindingsStillAutoCompletes(t *te
 		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueB.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, issueB.ID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, issueB.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, issueB.ID)
 	})
 
 	firePullRequestWebhook(t, secret, issueB.Identifier, installationID, repo, prNumber, "open")
@@ -3414,7 +3507,7 @@ func TestWebhook_PullRequest_UnreadableWorkspaceLinksNothing(t *testing.T) {
 		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueB.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, issueB.ID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, issueB.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, issueB.ID)
 	})
 
 	firePullRequestWebhook(t, secret, issueB.Identifier, installationID, repo, prNumber, "open")
@@ -3440,7 +3533,7 @@ func bindSecondWorkspaceForTest(t *testing.T, slug, prefix string, installationI
 	t.Helper()
 	ctx := context.Background()
 	testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	ws, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 		Name: slug, Slug: slug, IssuePrefix: prefix,
 	})
@@ -3455,7 +3548,7 @@ func bindSecondWorkspaceForTest(t *testing.T, slug, prefix string, installationI
 	t.Cleanup(func() {
 		bg := context.Background()
 		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-		testPool.Exec(bg, `DELETE FROM workspace WHERE id = $1`, ws.ID)
+		testPool.Exec(bg, testutil.DeleteWorkspaceByID, ws.ID)
 	})
 	return ws.ID
 }
@@ -3471,7 +3564,7 @@ func TestSecondWorkspaceBindDoesNotUnbindFirst(t *testing.T) {
 	ctx := context.Background()
 	const installationID int64 = 909090909
 
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, "multi-bind-ws-b")
+	testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, "multi-bind-ws-b")
 	wsB, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 		Name:        "multi-bind-ws-b",
 		Slug:        "multi-bind-ws-b",
@@ -3482,7 +3575,7 @@ func TestSecondWorkspaceBindDoesNotUnbindFirst(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsB.ID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsB.ID)
 	})
 
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
@@ -3547,7 +3640,7 @@ func TestWebhook_UninstallDeletesAllBindings(t *testing.T) {
 	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
 	const installationID int64 = 707070707
 
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, "uninstall-all-ws-b")
+	testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, "uninstall-all-ws-b")
 	wsB, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
 		Name:        "uninstall-all-ws-b",
 		Slug:        "uninstall-all-ws-b",
@@ -3558,7 +3651,7 @@ func TestWebhook_UninstallDeletesAllBindings(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsB.ID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsB.ID)
 	})
 
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
@@ -3618,5 +3711,94 @@ func TestWebhook_UninstallDeletesAllBindings(t *testing.T) {
 	}
 	if !seen[testWorkspaceID] || !seen[uuidToString(wsB.ID)] {
 		t.Errorf("deleted broadcasts must cover both workspaces; saw %v", seen)
+	}
+}
+
+func TestParseCIEventTargets(t *testing.T) {
+	base := `"installation":{"id":42},"repository":{"name":"multica","owner":{"login":"multica-ai"}}`
+	for _, tc := range []struct {
+		name        string
+		body        string
+		wantNumbers []int32
+		wantSHA     string
+		wantOK      bool
+	}{
+		{
+			name:    "check_run with head_sha and empty pull_requests",
+			body:    `{` + base + `,"check_run":{"head_sha":"abc123","pull_requests":[]}}`,
+			wantSHA: "abc123",
+			wantOK:  true,
+		},
+		{
+			name:    "check_run falls back to check_suite head_sha",
+			body:    `{` + base + `,"check_run":{"pull_requests":[],"check_suite":{"head_sha":"suite456"}}}`,
+			wantSHA: "suite456",
+			wantOK:  true,
+		},
+		{
+			name:        "workflow_run with pull_requests",
+			body:        `{` + base + `,"workflow_run":{"head_sha":"wf789","pull_requests":[{"number":11563},{"number":11563}]}}`,
+			wantNumbers: []int32{11563},
+			wantSHA:     "wf789",
+			wantOK:      true,
+		},
+		{
+			name:    "workflow_run with empty pull_requests falls back to head_sha",
+			body:    `{` + base + `,"workflow_run":{"head_sha":"wf999","pull_requests":[]}}`,
+			wantSHA: "wf999",
+			wantOK:  true,
+		},
+		{
+			name:    "status event uses top-level sha",
+			body:    `{` + base + `,"sha":"status111"}`,
+			wantSHA: "status111",
+			wantOK:  true,
+		},
+		{
+			name:   "missing installation is ignored",
+			body:   `{"repository":{"name":"multica","owner":{"login":"multica-ai"}},"sha":"abc"}`,
+			wantOK: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instID, owner, repo, numbers, sha, ok := parseCIEventTargets([]byte(tc.body))
+			if ok != tc.wantOK {
+				t.Fatalf("ok=%t, want %t", ok, tc.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if instID != 42 || owner != "multica-ai" || repo != "multica" {
+				t.Fatalf("target=(%d,%s/%s), want (42,multica-ai/multica)", instID, owner, repo)
+			}
+			if !reflect.DeepEqual(numbers, tc.wantNumbers) || sha != tc.wantSHA {
+				t.Fatalf("numbers=%v sha=%q, want numbers=%v sha=%q", numbers, sha, tc.wantNumbers, tc.wantSHA)
+			}
+		})
+	}
+}
+
+func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
+	cases := []struct {
+		identifier string
+		want       int32
+		wantOK     bool
+	}{
+		{"MUL-42", 42, true},
+		{"mul-2147483647", 2147483647, true},
+		// 2^32+1 would wrap to 1 and 2^31 to a negative number.
+		{"MUL-4294967297", 0, false},
+		{"MUL-2147483648", 0, false},
+		{"MUL-99999999999999999999", 0, false},
+		{"ABC-1", 0, false},
+		{"MUL-0", 0, false},
+		{"MUL-", 0, false},
+		{"MUL-+5", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := issueNumberForPrefix(tc.identifier, "MUL")
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("issueNumberForPrefix(%q) = (%d, %v), want (%d, %v)", tc.identifier, got, ok, tc.want, tc.wantOK)
+		}
 	}
 }

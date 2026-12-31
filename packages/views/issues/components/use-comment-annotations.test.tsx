@@ -344,6 +344,42 @@ describe("selection to reply", () => {
     expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
   });
 
+  it.each(["on the padding", "outside the card"])("quotes through the last character when the drag ends %s", async (release) => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source);
+    window.getSelection()!.setBaseAndExtent(text, 9, text, text.textContent!.length);
+    fireEvent.pointerUp(release === "on the padding" ? source.parentElement! : document.body);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "A note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add annotation" }));
+    expect(useCommentDraftStore.getState().getAnnotations(key)).toMatchObject([{ sourceCommentId: "root", quote: "text" }]);
+  });
+
+  it("ignores unrelated releases and stops listening after a cancelled selection", () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source, { pointerId: 1 });
+    window.getSelection()!.setBaseAndExtent(text, 0, text, text.textContent!.length);
+    fireEvent.pointerUp(document.body, { pointerId: 2 });
+    fireEvent.pointerCancel(document.body, { pointerId: 1 });
+    fireEvent.pointerUp(document.body, { pointerId: 1 });
+    expect(document.querySelector("[data-reply-annotation-overlay]")).toBeNull();
+  });
+
+  it("still captures a backwards drag from the padding into the text", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    const source = container.querySelector<HTMLElement>("[data-comment-content]")!;
+    const text = source.firstChild!;
+    fireEvent.pointerDown(source.parentElement!);
+    window.getSelection()!.setBaseAndExtent(text, text.textContent!.length, text, 0);
+    fireEvent.pointerUp(source);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeVisible();
+  });
+
   it("keeps the action open through the mouseup and click that finish a drag", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);
@@ -423,5 +459,61 @@ describe("selection to reply", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save annotation" }));
     expect(useCommentDraftStore.getState().getAnnotations(key)[0]?.note).toBe("Half-finished revision");
     expect(useCommentDraftStore.getState().getPendingAnnotation(key)).toBeUndefined();
+  });
+
+  it("exposes isQuoting and ignores unrelated new sibling messages while quoting", async () => {
+    const quotingStates: boolean[] = [];
+    const onRender = vi.fn();
+
+    function SiblingFixture({ extraSibling = false }: { extraSibling?: boolean }) {
+      const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+      const annotation = useCommentAnnotations({
+        issueId: "issue",
+        draftKey: key,
+        sources: [
+          { id: entry.id, name: "agent" },
+          ...(extraSibling ? [{ id: "new-answer", name: "agent" }] : []),
+        ],
+        enabled: true,
+      });
+      quotingStates.push(annotation.isQuoting);
+      return <QueryClientProvider client={client}>
+        <div ref={annotation.cardRef} {...annotation.captureProps}>
+          {annotation.popup}
+          {annotation.composer?.render()}
+          <div data-comment-content="root" tabIndex={0}>Selected text</div>
+          {extraSibling && <div data-comment-content="new-answer" tabIndex={0}>Brand new agent answer</div>}
+        </div>
+      </QueryClientProvider>;
+    }
+
+    const view = renderWithI18n(<Profiler id="sibling-host" onRender={onRender}><SiblingFixture /></Profiler>);
+    expect(quotingStates.at(-1)).toBe(false);
+
+    selectText(view.container);
+    expect(await screen.findByRole("button", { name: "Add to reply" })).toBeInTheDocument();
+    expect(quotingStates.at(-1)).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to reply" }));
+    const note = await screen.findByRole("textbox", { name: "Comment" });
+    fireEvent.change(note, { target: { value: "Typing my quote note" } });
+    expect(quotingStates.at(-1)).toBe(true);
+
+    // An unrelated new agent answer arrives with its own [data-comment-content].
+    const rendersBeforeMutation = onRender.mock.calls.length;
+    view.rerender(<Profiler id="sibling-host" onRender={onRender}><SiblingFixture extraSibling /></Profiler>);
+    const rendersAfterSibling = onRender.mock.calls.length;
+    // Flush MutationObserver microtasks: unrelated sibling must NOT trigger
+    // extra selection/anchor re-renders.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onRender.mock.calls.length).toBe(rendersAfterSibling);
+    expect(rendersAfterSibling).toBe(rendersBeforeMutation + 1);
+    expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue("Typing my quote note");
+
+    fireEvent.keyDown(note, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).not.toBeInTheDocument());
+    expect(quotingStates.at(-1)).toBe(false);
   });
 });

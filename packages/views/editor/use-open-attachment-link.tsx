@@ -15,7 +15,7 @@
  * and only falls back to `openLink` when the href is not an attachment.
  */
 
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { matchAttachmentByURL } from "@multica/core/attachments/image-sequence";
@@ -134,11 +134,15 @@ export function useOpenAttachmentLink(
     [resolveAttachment, attachments, appOrigin, attachmentPublicUrl, cdnDomain],
   );
 
+  // The host outlives individual rows. A late lookup for a row that has
+  // gone away must not open an empty sidebar in the next conversation.
+  const pending = useRef(0);
+  useEffect(() => () => { pending.current++; }, [openAt]);
+
   const openById = useCallback(
     async (attachmentId: string) => {
-      // The link names this file: if it fails to load, stay on it and say so
-      // rather than showing the reader a different one.
-      if (openAt(attachmentId, { stayOnError: true })) return;
+      const request = ++pending.current;
+      if (openAt(attachmentId)) return;
       let record: Attachment;
       try {
         // Fresh metadata: the record carries the content type the viewer
@@ -147,9 +151,11 @@ export function useOpenAttachmentLink(
         // from another one.
         record = await api.getAttachmentForDownload(attachmentId);
       } catch {
-        toast.error(t(($) => $.attachment.download_failed));
+        if (request === pending.current) toast.error(t(($) => $.attachment.download_failed));
         return;
       }
+      if (request !== pending.current) return;
+      if (record.id && openAt(record.id, { linkedAttachment: record })) return;
       if (record.id && tryOpen({ kind: "full", attachment: record })) return;
       await download(attachmentId);
     },

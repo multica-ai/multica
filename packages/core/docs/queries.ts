@@ -72,3 +72,14 @@ export function isDocRevisionConflict(error: unknown): boolean {
   const body = error.body as { code?: unknown } | undefined;
   return body?.code === "revision_conflict" || body?.code === "doc_merge_conflict";
 }
+/** A save refused because the doc would be longer than the server stores.
+ *  `actual` is missing when the server could not count it, as for text
+ *  merged with live edits. */
+export function docContentTooLong(error: unknown): { max: number; actual?: number } | null {
+  if (!(error instanceof ApiError) || error.status !== 413) return null;
+  const body = error.body as { code?: unknown; max_chars?: unknown; actual_chars?: unknown } | undefined;
+  if (body?.code !== "field_too_long" || typeof body.max_chars !== "number") return null;
+  return typeof body.actual_chars === "number"
+    ? { max: body.max_chars, actual: body.actual_chars }
+    : { max: body.max_chars };
+}

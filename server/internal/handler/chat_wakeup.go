@@ -1,45 +1,53 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // ChatWakeupResponse is one chat wakeup as clients and the CLI see it.
 type ChatWakeupResponse struct {
-	ID               string          `json:"id"`
-	ChatSessionID    string          `json:"chat_session_id"`
-	ChatSessionTitle string          `json:"chat_session_title,omitempty"`
-	AgentID          string          `json:"agent_id"`
-	Title            string          `json:"title"`
-	Instruction      string          `json:"instruction"`
-	Kind             string          `json:"kind"`
-	Condition        json.RawMessage `json:"condition,omitempty"`
-	IntervalSeconds  *int64          `json:"interval_seconds"`
-	FireAt           *string         `json:"fire_at"`
-	NextEvalAt       string          `json:"next_eval_at"`
-	ExpiresAt        string          `json:"expires_at"`
-	Status           string          `json:"status"`
-	EndReason        *string         `json:"end_reason"`
-	EndedAt          *string         `json:"ended_at"`
-	CheckCount       int32           `json:"check_count"`
-	LastCheckNote    *string         `json:"last_check_note"`
-	LastCheckedAt    *string         `json:"last_checked_at"`
-	LastTaskID       *string         `json:"last_task_id"`
-	LastTaskStatus   string          `json:"last_task_status,omitempty"`
-	LastFiredAt      *string         `json:"last_fired_at"`
-	LastError        *string         `json:"last_error"`
-	SourceMessageID  *string         `json:"source_message_id"`
-	SourceTaskID     *string         `json:"source_task_id"`
-	CreatedAt        string          `json:"created_at"`
-	UpdatedAt        string          `json:"updated_at"`
+	ID               string                      `json:"id"`
+	ChatSessionID    string                      `json:"chat_session_id"`
+	ChatSessionTitle string                      `json:"chat_session_title,omitempty"`
+	ProjectID        *string                     `json:"project_id,omitempty"`
+	ProjectTitle     string                      `json:"project_title,omitempty"`
+	IsProjectMain    bool                        `json:"is_project_main,omitempty"`
+	AgentID          string                      `json:"agent_id"`
+	Title            string                      `json:"title"`
+	Instruction      string                      `json:"instruction"`
+	Kind             string                      `json:"kind"`
+	Condition        json.RawMessage             `json:"condition,omitempty"`
+	Progress         *service.ChatWakeupProgress `json:"progress,omitempty"`
+	IntervalSeconds  *int64                      `json:"interval_seconds"`
+	FireAt           *string                     `json:"fire_at"`
+	NextEvalAt       string                      `json:"next_eval_at"`
+	ExpiresAt        string                      `json:"expires_at"`
+	Status           string                      `json:"status"`
+	EndReason        *string                     `json:"end_reason"`
+	EndedAt          *string                     `json:"ended_at"`
+	CheckCount       int32                       `json:"check_count"`
+	LastCheckNote    *string                     `json:"last_check_note"`
+	LastCheckedAt    *string                     `json:"last_checked_at"`
+	LastTaskID       *string                     `json:"last_task_id"`
+	LastTaskStatus   string                      `json:"last_task_status,omitempty"`
+	LastFiredAt      *string                     `json:"last_fired_at"`
+	LastError        *string                     `json:"last_error"`
+	SourceMessageID  *string                     `json:"source_message_id"`
+	SourceTaskID     *string                     `json:"source_task_id"`
+	CreatedAt        string                      `json:"created_at"`
+	UpdatedAt        string                      `json:"updated_at"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -115,7 +123,7 @@ func (h *Handler) chatTurnTask(w http.ResponseWriter, r *http.Request) (db.Agent
 		return db.AgentTaskQueue{}, false
 	}
 	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.AgentTaskQueue{}, false
 	}
@@ -132,6 +140,13 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 		writeError(w, http.StatusInternalServerError, "failed to list chat wakeups")
 		return
 	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	viewerHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	viewerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
+	agentOwners := make(map[pgtype.UUID]pgtype.UUID)
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
 		item := chatWakeupToResponse(db.ChatWakeup{
@@ -145,9 +160,56 @@ func (h *Handler) listChatWakeups(w http.ResponseWriter, r *http.Request, sessio
 			LastFiredAt: row.LastFiredAt, LastError: row.LastError, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		})
 		item.LastTaskStatus = row.LastTaskStatus
+		if row.Status == "active" && row.Kind == "condition" && len(row.Condition) > 0 {
+			ownerID, cached := agentOwners[row.AgentID]
+			if !cached {
+				if ag, agErr := h.Queries.GetAgent(r.Context(), row.AgentID); agErr == nil {
+					ownerID = ag.OwnerID
+				}
+				agentOwners[row.AgentID] = ownerID
+			}
+			principals := []pgtype.UUID{row.RequesterID, ownerID}
+			if viewerUUID.Valid && r.Header.Get("X-Actor-Source") != "task_token" {
+				principals = append(principals, viewerUUID)
+			}
+			if progress, err := h.chatWakeups().ComputeChatWakeupProgress(r.Context(), row.WorkspaceID, row.Condition, principals...); err == nil && progress != nil {
+				// Also respect caller-resolved hidden projects (covers agent runs via task tokens).
+				if viewerHidden.Empty() || h.wakeupProgressVisibleTo(r.Context(), row.WorkspaceID, row.Condition, viewerHidden) {
+					item.Progress = progress
+				}
+			}
+		}
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) wakeupProgressVisibleTo(ctx context.Context, workspaceID pgtype.UUID, rawCondition []byte, hidden projectaccess.Hidden) bool {
+	if hidden.Empty() {
+		return true
+	}
+	var c service.ChatWakeupCondition
+	if json.Unmarshal(rawCondition, &c) != nil {
+		return false
+	}
+	ids := c.IssueIDs
+	if c.Type == "issue" && c.IssueID != "" {
+		ids = []string{c.IssueID}
+	}
+	for _, rawID := range ids {
+		id, err := util.ParseUUID(rawID)
+		if err != nil {
+			continue
+		}
+		issue, err := h.Queries.GetIssue(ctx, id)
+		if err != nil || issue.WorkspaceID != workspaceID {
+			continue
+		}
+		if issue.ProjectID.Valid && !hidden.CanSeeProject(issue.ProjectID) {
+			return false
+		}
+	}
+	return true
 }
 
 // ---- Agent endpoints: the calling chat turn's own conversation ----
@@ -183,6 +245,7 @@ func (h *Handler) CreateChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 		chatWakeupError(w, err)
 		return
 	}
+	h.maybeRefreshPRForChatWakeup(r.Context(), created.WorkspaceID, created.Condition)
 	writeJSON(w, http.StatusCreated, chatWakeupToResponse(created))
 }
 
@@ -209,7 +272,41 @@ func (h *Handler) UpdateChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 		chatWakeupError(w, err)
 		return
 	}
+	h.maybeRefreshPRForChatWakeup(r.Context(), updated.WorkspaceID, updated.Condition)
 	writeJSON(w, http.StatusOK, chatWakeupToResponse(updated))
+}
+
+// maybeRefreshPRForChatWakeup kicks off a non-blocking snapshot refresh for an
+// open/draft GitHub PR when a chat wakeup watching its checks is saved and the
+// PR's snapshot is missing or stale.
+func (h *Handler) maybeRefreshPRForChatWakeup(ctx context.Context, workspaceID pgtype.UUID, rawCondition []byte) {
+	if !h.PRRefresh.Enabled() || len(rawCondition) == 0 {
+		return
+	}
+	var cond service.ChatWakeupCondition
+	if json.Unmarshal(rawCondition, &cond) != nil || cond.Type != "pull_request" || cond.Event != "checks_finished" {
+		return
+	}
+	owner, repo, ok := strings.Cut(cond.Repo, "/")
+	if !ok || owner == "" || repo == "" || cond.Number <= 0 {
+		return
+	}
+	row, err := h.Queries.GetGitHubPRForRefresh(ctx, db.GetGitHubPRForRefreshParams{
+		WorkspaceID: workspaceID,
+		RepoOwner:   owner,
+		RepoName:    repo,
+		PrNumber:    cond.Number,
+	})
+	if err != nil || (row.State != "open" && row.State != "draft") {
+		return
+	}
+	h.PRRefresh.MaybeEnqueueOnView(
+		row.InstallationID, row.RepoOwner, row.RepoName, row.PrNumber,
+		row.SnapshotFetchedAt.Time,
+		row.SnapshotFetchedAt.Valid &&
+			row.SnapshotHeadSha != "" &&
+			row.SnapshotHeadSha == row.HeadSha,
+	)
 }
 
 func (h *Handler) CancelChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +327,22 @@ func (h *Handler) FinishChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ended, err := h.chatWakeups().Finish(r.Context(), task, id)
+	var body struct {
+		Silent bool   `json:"silent"`
+		Note   string `json:"note"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	var (
+		ended db.ChatWakeup
+		err   error
+	)
+	if body.Silent {
+		ended, err = h.chatWakeups().FinishSilent(r.Context(), task, id, body.Note)
+	} else {
+		ended, err = h.chatWakeups().Finish(r.Context(), task, id)
+	}
 	if err != nil {
 		chatWakeupError(w, err)
 		return
@@ -313,6 +425,20 @@ func (h *Handler) CancelChatSessionWakeup(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, chatWakeupToResponse(ended))
 }
 
+// RestoreChatSessionWakeup undoes a cancel the caller could have made.
+func (h *Handler) RestoreChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
+	sessionID, id, ok := h.chatSessionWakeupForUser(w, r)
+	if !ok {
+		return
+	}
+	restored, err := h.chatWakeups().Restore(r.Context(), sessionID, id)
+	if err != nil {
+		chatWakeupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chatWakeupToResponse(restored))
+}
+
 // RescheduleChatSessionWakeup changes when an active wakeup runs: a reminder's
 // time, a check's interval or deadline, or a condition's deadline.
 func (h *Handler) RescheduleChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
@@ -347,6 +473,21 @@ func (h *Handler) RetryChatSessionWakeup(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, chatWakeupToResponse(retried))
 }
 
+// FireChatSessionWakeup wakes the agent immediately for an active wakeup ("Wake now").
+func (h *Handler) FireChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
+	sessionID, id, ok := h.chatSessionWakeupForUser(w, r)
+	if !ok {
+		return
+	}
+	callerUUID, _ := h.parseUserUUIDOrZero(requestUserID(r))
+	fired, err := h.chatWakeups().WakeNow(r.Context(), sessionID, id, callerUUID)
+	if err != nil {
+		chatWakeupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chatWakeupToResponse(fired))
+}
+
 // ListMyChatWakeups lists the wakeups across the caller's conversations in
 // this workspace.
 func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
@@ -366,6 +507,10 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewerHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	rows, err := h.Queries.ListChatWakeupsForSessionOwner(r.Context(), db.ListChatWakeupsForSessionOwnerParams{WorkspaceID: workspaceUUID, OwnerID: owner})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list chat wakeups")
@@ -373,6 +518,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
+		if row.SessionProjectID.Valid && !viewerHidden.CanSeeProject(row.SessionProjectID) {
+			continue
+		}
 		item := chatWakeupToResponse(db.ChatWakeup{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, ChatSessionID: row.ChatSessionID, AgentID: row.AgentID,
 			RequesterID: row.RequesterID, SourceTaskID: row.SourceTaskID, SourceMessageID: row.SourceMessageID,
@@ -385,6 +533,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		item.ChatSessionTitle = row.ChatSessionTitle
+		item.ProjectID = uuidToPtr(row.SessionProjectID)
+		item.ProjectTitle = row.ProjectTitle
+		item.IsProjectMain = row.SessionIsProjectMain
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)

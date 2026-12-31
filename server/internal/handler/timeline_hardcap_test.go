@@ -110,10 +110,10 @@ func bulkSeedReplies(t *testing.T, issueID, parentID string, start time.Time, n 
 // comment caps stay equal, as they are in production.
 func shrinkListCapsForTest(t *testing.T) {
 	t.Helper()
-	comments, timeline, budget, depth := commentHardCap, timelineHardCap, commentThreadContextBudget, commentThreadMaxDepth
-	commentHardCap, timelineHardCap, commentThreadContextBudget, commentThreadMaxDepth = 20, 20, 20, 8
+	comments, defaultList, timeline, budget, siblingBudget, depth := commentHardCap, commentDefaultListLimit, timelineHardCap, commentThreadContextBudget, commentDefaultThreadSiblingBudget, commentThreadMaxDepth
+	commentHardCap, commentDefaultListLimit, timelineHardCap, commentThreadContextBudget, commentDefaultThreadSiblingBudget, commentThreadMaxDepth = 20, 20, 20, 20, 20, 8
 	t.Cleanup(func() {
-		commentHardCap, timelineHardCap, commentThreadContextBudget, commentThreadMaxDepth = comments, timeline, budget, depth
+		commentHardCap, commentDefaultListLimit, timelineHardCap, commentThreadContextBudget, commentDefaultThreadSiblingBudget, commentThreadMaxDepth = comments, defaultList, timeline, budget, siblingBudget, depth
 	})
 }
 

@@ -72,6 +72,19 @@ describe("schema-only extensions", () => {
       "",
       "![alt](https://example.com/a.png)",
       "",
+      '<img src="https://example.com/b.png" alt="resized" title="Caption" width="480" />',
+      "",
+      "> [!TIP]",
+      "> Use `/callout` to highlight notes.",
+      "",
+      "<details>",
+      "<summary>Migration steps</summary>",
+      "",
+      "1. Backup database",
+      "2. Run migration",
+      "",
+      "</details>",
+      "",
       "!file[report.pdf](https://example.com/report.pdf)",
     ].join("\n");
     const element = document.createElement("div");
@@ -110,6 +123,24 @@ describe("document codec", () => {
     expect(codec.serialize(codec.parse(saved))).toBe(saved);
     expect(saved).not.toMatch(/^ {4,}\S/m);
     expect(JSON.stringify(codec.parse(markdown))).not.toMatch(/"text":" /);
+  });
+
+  it.each([
+    ["paragraph", "Intro\n!file[doc.pdf](/uploads/doc.pdf)\n**After**", false],
+    ["tight bullet list", "- Deliverable\n  !file[doc.pdf](/uploads/doc.pdf)\n  - nested\n- Next", true],
+    ["compact ordered list", "1. Deliverable\n   !file[doc.pdf](/uploads/doc.pdf)\n2. Next", true],
+  ])("round-trips file cards in a %s idempotently", (_kind, markdown, inList) => {
+    const first = codec.parse(markdown);
+    const saved = codec.serialize(first);
+    const second = codec.parse(saved);
+    expect(codec.serialize(second)).toBe(saved);
+    expect(saved).toContain("!file[doc.pdf](/uploads/doc.pdf)");
+    if (inList) {
+      for (const doc of [first, second]) {
+        const card = doc.content?.[0]?.content?.[0]?.content?.find((n) => n.type === "fileCard");
+        expect(card?.attrs).toMatchObject({ filename: "doc.pdf", href: "/uploads/doc.pdf" });
+      }
+    }
   });
 
   it("keeps an empty document editable", () => {

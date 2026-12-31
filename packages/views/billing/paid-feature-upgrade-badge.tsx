@@ -1,6 +1,7 @@
 "use client";
 
-import { Sparkles } from "@multica/ui/icons";
+import { useEffect, useRef } from "react";
+import { capturePaywallSeen } from "@multica/core/billing";
 import type { PaidFeature } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
@@ -19,7 +20,7 @@ import { useT } from "../i18n";
 /** Business features whose locked option sits in a picker next to free ones. */
 export type UpgradeBadgeFeature = Extract<
   PaidFeature,
-  "agent_invocation_members" | "runtime_member_sharing"
+  "agent_invocation_members" | "runtime_member_sharing" | "skill_access_members"
 >;
 
 /**
@@ -41,11 +42,10 @@ export function PaidFeatureUpgradeBadge({
       <PopoverTrigger
         aria-label={t(($) => $.paid_feature.badge_label)}
         className={cn(
-          "inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-brand/10 px-1.5 text-caption font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex h-5 shrink-0 items-center rounded-md bg-brand/10 px-1.5 text-caption font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >
-        <Sparkles className="size-3" aria-hidden="true" />
         {t(($) => $.paid_feature.business)}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 gap-2 p-3">
@@ -63,6 +63,20 @@ function UpgradeCard({ feature }: { feature: UpgradeBadgeFeature }) {
   const paths = useWorkspacePaths();
   const { role } = useCurrentMember(wsId);
   const isManager = role === "owner" || role === "admin";
+  const trackedRef = useRef(false);
+
+  useEffect(() => {
+    if (trackedRef.current) return;
+    trackedRef.current = true;
+    capturePaywallSeen({
+      workspaceId: wsId || undefined,
+      gate: feature,
+      mode: "enforce",
+      state: "unavailable",
+      triggerSource: feature,
+    });
+  }, [feature, wsId]);
+
   return (
     <>
       <Badge variant="secondary">{t(($) => $.paid_feature.business)}</Badge>
@@ -74,7 +88,7 @@ function UpgradeCard({ feature }: { feature: UpgradeBadgeFeature }) {
       </p>
       {isManager ? (
         <AppLink
-          href={`${paths.settings()}?tab=billing`}
+          href={`${paths.settings()}?tab=billing&from=${feature}`}
           className={cn(buttonVariants({ size: "sm" }), "mt-1 self-start")}
         >
           {t(($) => $.paid_feature.upgrade_to_business)}

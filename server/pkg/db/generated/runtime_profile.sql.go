@@ -293,7 +293,7 @@ type ListActiveAgentsByProfileRow struct {
 //
 // system_key rides along because it, not kind, decides what the user can
 // actually do about a blocker. Mika is kind='user' with system_key='mika' and
-// can be moved but not archived.
+// gets its own remedy clause.
 //
 // Bounded on purpose. The caller only needs to know that blockers exist, name a
 // few, and report how many there are — it never needs every row. This runs
@@ -352,7 +352,7 @@ const listAgentRuntimeIDsByProfile = `-- name: ListAgentRuntimeIDsByProfile :man
 SELECT id FROM agent_runtime
 WHERE profile_id = $1 AND workspace_id = $2
 ORDER BY id
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type ListAgentRuntimeIDsByProfileParams struct {
@@ -365,6 +365,8 @@ type ListAgentRuntimeIDsByProfileParams struct {
 // archived-squad / autopilot teardown the runtime-delete path uses before
 // removing each runtime row — agent.runtime_id is ON DELETE RESTRICT, so a
 // bare delete would 500 whenever an archived agent still references the row.
+// Keep these rows stable while allowing in-flight enqueue to finish before
+// the teardown upgrades the locks.
 func (q *Queries) ListAgentRuntimeIDsByProfile(ctx context.Context, arg ListAgentRuntimeIDsByProfileParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listAgentRuntimeIDsByProfile, arg.ProfileID, arg.WorkspaceID)
 	if err != nil {
@@ -458,49 +460,6 @@ type ListEnabledRuntimeProfilesForOwnerParams struct {
 // the profile's machine binding, so returning this owner's set cannot copy it.
 func (q *Queries) ListEnabledRuntimeProfilesForOwner(ctx context.Context, arg ListEnabledRuntimeProfilesForOwnerParams) ([]RuntimeProfile, error) {
 	rows, err := q.db.Query(ctx, listEnabledRuntimeProfilesForOwner, arg.WorkspaceID, arg.OwnerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuntimeProfile{}
-	for rows.Next() {
-		var i RuntimeProfile
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.DisplayName,
-			&i.ProtocolFamily,
-			&i.CommandName,
-			&i.Description,
-			&i.FixedArgs,
-			&i.Visibility,
-			&i.CreatedBy,
-			&i.Enabled,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.RuntimeType,
-			&i.DaemonID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listEnabledRuntimeProfilesForWorkspace = `-- name: ListEnabledRuntimeProfilesForWorkspace :many
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
-WHERE workspace_id = $1 AND enabled = true
-ORDER BY created_at ASC
-`
-
-// Daemon-facing list: only enabled profiles are candidates for a daemon to
-// resolve on PATH and register. Ordered for stable output.
-func (q *Queries) ListEnabledRuntimeProfilesForWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]RuntimeProfile, error) {
-	rows, err := q.db.Query(ctx, listEnabledRuntimeProfilesForWorkspace, workspaceID)
 	if err != nil {
 		return nil, err
 	}

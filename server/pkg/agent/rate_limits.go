@@ -29,6 +29,9 @@ type RateLimitSnapshot struct {
 // weekly limit.
 type RateLimitWindow struct {
 	Kind string `json:"kind"`
+	// Label optionally names a provider-specific bucket (such as an Antigravity
+	// model pool or Copilot premium interactions) when Kind alone is generic.
+	Label string `json:"label,omitempty"`
 	// UsedPercent is 0-100. Providers can report slightly more than 100 when
 	// usage runs past the cap.
 	UsedPercent   *float64   `json:"used_percent,omitempty"`
@@ -52,6 +55,7 @@ const (
 	RateLimitWindowWeekly       = "weekly"
 	RateLimitWindowWeeklyOpus   = "weekly_opus"
 	RateLimitWindowWeeklySonnet = "weekly_sonnet"
+	RateLimitWindowMonthly      = "monthly"
 	RateLimitWindowOther        = "other"
 )
 
@@ -65,6 +69,7 @@ const (
 const (
 	sessionWindowMinutes = 5 * 60
 	weeklyWindowMinutes  = 7 * 24 * 60
+	monthlyWindowMinutes = 30 * 24 * 60
 )
 
 var rateLimitWindowOrder = map[string]int{
@@ -72,7 +77,8 @@ var rateLimitWindowOrder = map[string]int{
 	RateLimitWindowWeekly:       1,
 	RateLimitWindowWeeklyOpus:   2,
 	RateLimitWindowWeeklySonnet: 3,
-	RateLimitWindowOther:        4,
+	RateLimitWindowMonthly:      4,
+	RateLimitWindowOther:        5,
 }
 
 // rateLimitTracker merges a CLI's incremental rate-limit events into one

@@ -7,7 +7,10 @@ import { ApiClient } from "../api/client";
 import { activeSyncCauses, getRealtimeObserver, holdSyncCauses, runWithSyncCauses } from "../api/realtime-observer";
 import { WSClient } from "../api/ws-client";
 import { chatKeys } from "../chat/queries";
+import { inboxKeys } from "../inbox/queries";
+import { INBOX_REFRESH_DEBOUNCE_MS, scheduleInboxRefresh } from "../inbox/ws-updaters";
 import { issueKeys } from "../issues/queries";
+import { COALESCED_REFRESH_WINDOW_MS } from "../realtime/coalesced-refresh";
 import { useRealtimeSync, type RealtimeSyncStores } from "../realtime/use-realtime-sync";
 import type { WSMessage } from "../types/events";
 import { workspaceKeys } from "../workspace/queries";
@@ -45,7 +48,11 @@ class FakeSocket {
   constructor() {
     FakeSocket.last = this;
   }
-  send() {}
+  send(frame?: string) {
+    if (frame && JSON.parse(frame).type === "ping") {
+      this.onmessage?.({ data: JSON.stringify({ type: "pong" }) });
+    }
+  }
   close() {
     this.onclose?.();
   }
@@ -113,6 +120,24 @@ describe("dev recorder: realtime events", () => {
     expect(commented!.cache.written).toEqual([]);
     // The member prefix refresh runs 100ms later, on a timer.
     expect(member!.cache.invalidated).toEqual([hash(workspaceKeys.members("ws-1"))]);
+  });
+
+  it("credits an inbox refetch shared with the client's own write to the event, in the workspace it arrived in", async () => {
+    const { qc } = setup();
+    const keys = [inboxKeys.list("ws-1"), inboxKeys.unreadSummary()];
+    const unsubscribes = keys.map((queryKey) =>
+      new QueryObserver(qc, { queryKey, queryFn: async () => [], staleTime: Infinity }).subscribe(() => {}),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    emit({ type: "inbox:read", payload: { item_id: "n1" } });
+    scheduleInboxRefresh(qc, "ws-1");
+    workspace.id = "ws-2";
+    await vi.advanceTimersByTimeAsync(INBOX_REFRESH_DEBOUNCE_MS);
+
+    const [read] = getDevRecording().events;
+    expect([...read!.cache.refetched].sort()).toEqual(keys.map(hash).sort());
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
   });
 
   it("credits an issue edit with the issue detail it wrote", () => {
@@ -213,10 +238,11 @@ describe("dev recorder: realtime events", () => {
     await vi.advanceTimersByTimeAsync(0);
     const created = { issue: { id: "i1", workspace_id: "ws-1", status: "todo", status_category: "unstarted" } };
     emit({ type: "issue:created", payload: created });
-    await vi.advanceTimersByTimeAsync(0);
+    // Table refreshes from realtime events go through the coalesced window.
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
 
     expect(replayDevEvent(getDevRecording().events[0]!.id)).toBeNull();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     const state = qc.getQueryState(key);
     unsubscribe();
     expect(state).toMatchObject({ status: "success", error: null });

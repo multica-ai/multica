@@ -23,6 +23,7 @@ import {
   removeIssueFromBuckets,
 } from "./cache-helpers";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
+import { refreshIssueQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import {
   issueMatchesListFilter,
   listFilterDependsOn,
@@ -97,10 +98,10 @@ function listContractFromKey(key: QueryKey): {
 /**
  * SHAPE-FILTERED CACHE SCANS.
  *
- * `getQueriesData` matches a key PREFIX, and every issue-surface prefix also
- * covers sibling queries that hold a different shape: `myAll` covers the
- * assignee-grouped caches, `tableAll` covers the grouped (infinite) and facet
- * caches next to the row pages, `flatAll` covers the export window. Reading
+ * `getQueriesData` matches a key PREFIX, and issue-surface prefixes also
+ * cover sibling queries that hold a different shape: `tableAll` covers the
+ * grouped (infinite) and facet caches next to the row pages, `flatAll` covers
+ * the export window. Reading
  * `data.rows` / `data.pages` / `data.byStatus` off those siblings throws
  * ("Cannot read properties of undefined"), and inside a mutation's onSuccess
  * that throw surfaces as a failed write the server already accepted
@@ -539,7 +540,7 @@ export function applyIssueChange(
   let prevInboxList: InboxItem[] | undefined;
   let prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
   const inboxFields = ["project_id", "assignee_type", "assignee_id", "due_date"] as const;
-  if (patch.status !== undefined || patch.priority !== undefined || inboxFields.some((field) => patch[field] !== undefined)) {
+  if (patch.status !== undefined || patch.priority !== undefined || patch.title !== undefined || inboxFields.some((field) => patch[field] !== undefined)) {
     prevInboxList = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
     prevArchivedInboxCaches = qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) });
     // Membership and facets are server-owned; callers refresh after commit.
@@ -557,6 +558,7 @@ export function applyIssueChange(
     patchInboxIssueProjection(qc, wsId, id, {
       status: patch.status,
       priority: patch.priority,
+      title: patch.title,
       project_id: patch.project_id,
       assignee_type: patch.assignee_type,
       assignee_id: patch.assignee_id,
@@ -619,9 +621,8 @@ export function rollbackIssueChange(
 
 /**
  * Refresh the aggregate projections a single-entity patch cannot recompute:
- * assignee-grouped boards (regrouping is server logic), every Project Gantt
- * (schedule membership + row mirrors), and project metrics plus sidebar
- * lists when the change could shift per-project counts.
+ * every Project Gantt (schedule membership + row mirrors), and project
+ * metrics plus sidebar lists when the change could shift per-project counts.
  */
 export function invalidateIssueDerivatives(
   qc: QueryClient,
@@ -632,14 +633,12 @@ export function invalidateIssueDerivatives(
     refreshSidebar?: boolean;
   },
 ) {
-  qc.invalidateQueries({ queryKey: issueKeys.assigneeGroupsAll(wsId) });
-  qc.invalidateQueries({ queryKey: issueKeys.myAssigneeGroupsAll(wsId) });
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
   if (opts.statusOrProjectChanged) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
   if (opts.refreshSidebar ?? opts.statusOrProjectChanged) {
-    qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+    refreshSidebarIssueQueries(qc, wsId);
   }
 }
 
@@ -660,15 +659,12 @@ export function invalidateSidebarListsForIssue(
     projectIds.flatMap((id) => (id ? [`project:${id}`] : id === null ? [NO_PROJECT_SIDEBAR_SOURCE] : [])),
   );
   const prefix = issueKeys.sidebarAll(wsId);
-  qc.invalidateQueries({
-    queryKey: prefix,
-    predicate: (query) => {
-      const source = query.queryKey[prefix.length];
-      if (typeof source !== "string") return false;
-      if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
-      const data = query.state.data as ListIssuesResponse | undefined;
-      return !!data?.issues?.some((issue) => issue.id === issueId);
-    },
+  refreshSidebarIssueQueries(qc, wsId, (query) => {
+    const source = query.queryKey[prefix.length];
+    if (typeof source !== "string") return false;
+    if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
+    const data = query.state.data as ListIssuesResponse | undefined;
+    return !!data?.issues?.some((issue) => issue.id === issueId);
   });
 }
 
@@ -699,18 +695,14 @@ function queryKeyHasSort(key: QueryKey, field: string): boolean {
  * `comment:created` (MUL-5009) and the property/metadata WS events, all of
  * which advance the issue's `updated_at` server-side but bypass the
  * coordinator's field-diff path. Covers status boards, flat tables, AND
- * assignee-grouped boards (workspace + My Issues); only `updated_at`-sorted
- * keys are touched. The refetch is authoritative (server order + tie-breaks),
+ * server Table queries; only `updated_at`-sorted keys are touched. The refetch is authoritative (server order + tie-breaks),
  * which also surfaces a touched card sitting beyond the loaded window.
  */
 export function invalidateUpdatedAtSortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "updated_at"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "updated_at"));
 }
 
 /** Refetch only issue surfaces ordered by semantic activity. Auxiliary
@@ -720,10 +712,7 @@ export function invalidateLastActivitySortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "last_activity"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "last_activity"));
 }
 
 /** Invalidate the stale keys reported by {@link applyIssueChange}, deduped —

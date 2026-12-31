@@ -15,14 +15,32 @@ export function maxSiblingStage(children: readonly { stage: number | null }[]): 
   return children.reduce((m, c) => (c.stage != null && c.stage > m ? c.stage : m), 0);
 }
 
-/**
- * Stage options (Stage 1..top) the picker offers. `top` always covers the
- * current stage, the highest sibling stage (`maxStage`), and one beyond it so a
- * new stage can be added — floored so Stage 1–3 are always selectable.
- */
+const DEFAULT_STAGES = 10;
+const CONTIGUOUS_LIMIT = 100;
+const MAX_STAGE = 2_147_483_647; // The API stores a positive int32.
+
 export function stageOptions(stage: number | null, maxStage = 0): number[] {
-  const top = Math.max(stage ?? 0, maxStage, 2) + 1;
-  return Array.from({ length: top }, (_, i) => i + 1);
+  const highest = Math.max(stage ?? 0, maxStage);
+  // A sparse stage number must never determine the size of an allocation.
+  const end = highest > CONTIGUOUS_LIMIT ? DEFAULT_STAGES : Math.max(DEFAULT_STAGES, highest + 1);
+  const options = Array.from({ length: end }, (_, i) => i + 1);
+  if (highest > CONTIGUOUS_LIMIT) {
+    if (stage != null && stage > end && stage < highest) options.push(stage);
+    options.push(highest);
+    if (highest < MAX_STAGE) options.push(highest + 1);
+  }
+  return options;
+}
+
+function matchingStages(options: number[], query: string): number[] {
+  const input = query.trim();
+  if (!input) return options;
+  const stage = Number(input);
+  if (!/^\d+$/.test(input) || stage < 1 || stage > MAX_STAGE) return [];
+
+  // Enter commits the first match. Always put the exact number ahead of
+  // prefix matches, including when it isn't one of the suggested stages.
+  return [stage, ...options.filter((n) => n !== stage && String(n).startsWith(String(stage)))];
 }
 
 export function StagePicker({
@@ -32,6 +50,7 @@ export function StagePicker({
   trigger: customTrigger,
   triggerRender,
   tooltip,
+  header,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   align,
@@ -45,6 +64,7 @@ export function StagePicker({
   triggerRender?: React.ReactElement;
   /** Hover tooltip naming the property; hidden while the picker is open. */
   tooltip?: React.ReactNode;
+  header?: React.ReactNode;
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   align?: "start" | "center" | "end";
@@ -56,16 +76,23 @@ export function StagePicker({
   const setOpen = controlledOnOpenChange ?? setInternalOpen;
   const { t } = useT("issues");
 
-  const options = stageOptions(stage, maxStage);
+  const [query, setQuery] = useState("");
+  const options = open ? matchingStages(stageOptions(stage, maxStage), query) : [];
 
   return (
     <PropertyPicker
       open={open}
       onOpenChange={setOpen}
-      width="w-44"
+      width="w-52 max-h-(--available-height)"
+      listMaxHeight="max-h-96"
+      searchInputMode="numeric"
+      searchable
+      searchPlaceholder={t(($) => $.stage.placeholder)}
+      onSearchChange={setQuery}
       align={align}
       triggerRender={triggerRender}
       tooltip={tooltip}
+      header={header}
       trigger={
         customTrigger ?? (
           <>
@@ -94,6 +121,11 @@ export function StagePicker({
           <span className="truncate">{t(($) => $.stage.none)}</span>
         </span>
       </PickerItem>
+      {open && options.length === 0 && (
+        <div role="status" className="px-2 py-2 text-caption text-muted-foreground">
+          {t(($) => $.stage.invalid, { max: MAX_STAGE })}
+        </div>
+      )}
       {options.map((s) => (
         <PickerItem
           key={s}

@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -120,11 +122,11 @@ func applySquadMemberSummary(resp *SquadResponse, summary *squadMemberSummary) {
 // visible workspace-wide (ListSquads is unfiltered). Mirrors the front-end
 // per-squad `canManage` gate so the UI and API agree on who can rename / add
 // members / archive (MUL-4223).
-func canManageSquad(member db.Member, squad db.Squad) bool {
+func (h *Handler) canManageSquad(r *http.Request, member db.Member, squad db.Squad) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	return uuidToString(squad.CreatorID) == uuidToString(member.UserID)
+	return squad.CreatorID == member.UserID && h.requestIsUser(r, squad.CreatorID)
 }
 
 // memberCanWireAgent reports whether the acting member may attach the given
@@ -135,13 +137,23 @@ func canManageSquad(member db.Member, squad db.Squad) bool {
 // agents on their allow-list and their own private agents pass, while other
 // members' private / non-allow-listed agents are rejected. This stops a
 // creator from smuggling an agent they cannot invoke into a squad and reaching
-// it through squad routing (MUL-4223).
-func (h *Handler) memberCanWireAgent(ctx context.Context, member db.Member, agent db.Agent, workspaceID string) bool {
+// it through squad routing (MUL-4223). An agent run wires only agents every
+// person behind it could invoke.
+func (h *Handler) memberCanWireAgent(r *http.Request, q *db.Queries, member db.Member, agent db.Agent, workspaceID string) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	uid := uuidToString(member.UserID)
-	return h.canInvokeAgent(ctx, agent, "member", uid, uid, workspaceID)
+	people := []pgtype.UUID{member.UserID}
+	if run, ok := h.taskRun(r); ok {
+		people = run.People()
+	}
+	for _, person := range people {
+		uid := uuidToString(person)
+		if !canInvokeAgentWithQueries(r.Context(), q, agent, "member", uid, uid, workspaceID) {
+			return false
+		}
+	}
+	return true
 }
 
 // loadSquadInWorkspace loads a squad scoped to the current workspace.
@@ -265,10 +277,12 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name        string  `json:"name"`
-		Description string  `json:"description"`
-		LeaderID    string  `json:"leader_id"`
-		AvatarURL   *string `json:"avatar_url"`
+		Name         string  `json:"name"`
+		Description  string  `json:"description"`
+		Instructions *string `json:"instructions"`
+		HandoffMode  *string `json:"handoff_mode"`
+		LeaderID     string  `json:"leader_id"`
+		AvatarURL    *string `json:"avatar_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -280,6 +294,10 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.LeaderID == "" {
 		writeError(w, http.StatusBadRequest, "leader_id is required")
+		return
+	}
+	if req.HandoffMode != nil && !service.IsValidSquadHandoffMode(*req.HandoffMode) {
+		writeError(w, http.StatusBadRequest, "handoff_mode must be 'leader' or 'direct'")
 		return
 	}
 
@@ -303,7 +321,7 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	// A non-admin creator may only lead their squad with an agent they can
 	// @-trigger; admins may wire any workspace agent (MUL-4223).
-	if !h.memberCanWireAgent(r.Context(), member, leaderAgent, workspaceID) {
+	if !h.memberCanWireAgent(r, h.Queries, member, leaderAgent, workspaceID) {
 		writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
 		return
 	}
@@ -317,7 +335,15 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		avatarURL = pgtype.Text{String: accepted, Valid: true}
 	}
 
-	squad, err := h.Queries.CreateSquad(r.Context(), db.CreateSquadParams{
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	squad, err := qtx.CreateSquad(r.Context(), db.CreateSquadParams{
 		WorkspaceID: wsUUID,
 		Name:        req.Name,
 		Description: req.Description,
@@ -330,13 +356,36 @@ func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Instructions != nil || req.HandoffMode != nil {
+		updateParams := db.UpdateSquadParams{ID: squad.ID}
+		if req.Instructions != nil {
+			updateParams.Instructions = pgtype.Text{String: *req.Instructions, Valid: true}
+		}
+		if req.HandoffMode != nil {
+			updateParams.HandoffMode = pgtype.Text{String: *req.HandoffMode, Valid: true}
+		}
+		squad, err = qtx.UpdateSquad(r.Context(), updateParams)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create squad")
+			return
+		}
+	}
+
 	// Auto-add leader as a member with role "leader".
-	h.Queries.AddSquadMember(r.Context(), db.AddSquadMemberParams{
+	if _, err := qtx.AddSquadMember(r.Context(), db.AddSquadMemberParams{
 		SquadID:    squad.ID,
 		MemberType: "agent",
 		MemberID:   leaderUUID,
 		Role:       "leader",
-	})
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create squad")
+		return
+	}
 
 	resp, err := h.squadToResponseWithPreview(r.Context(), squad)
 	if err != nil {
@@ -377,7 +426,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -396,6 +445,10 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Name != nil && *req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
 
@@ -462,7 +515,7 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// A non-admin creator may only promote an agent they can @-trigger.
-		if !h.memberCanWireAgent(r.Context(), member, newLeader, workspaceID) {
+		if !h.memberCanWireAgent(r, qtx, member, newLeader, workspaceID) {
 			writeError(w, http.StatusForbidden, "you can only use an agent you have access to as leader")
 			return
 		}
@@ -529,7 +582,7 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -539,12 +592,67 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	userID := requestUserID(r)
+	userUUID, ok := parseUUIDOrBadRequest(w, userID, "user_id")
+	if !ok {
+		return
+	}
+
+	// All four writes must commit together: a transferred issue whose squad
+	// was never archived (or an archived squad still owning issues) leaves the
+	// workspace in an inconsistent state that no later request repairs.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Lock order: workspace, status catalog, squad row, then the rows the
+	// transfers touch. Workspace delete holds the workspace FOR UPDATE, locks
+	// its issues, and only later deletes squads; FOR KEY SHARE here waits for
+	// it to finish before this archive holds the squad. Workflow edits hold the
+	// catalog exclusively while they rewrite a workflow and then migrate its
+	// issues; taking the shared side before any issue row keeps this archive
+	// from holding an issue that edit waits on while it waits on the workflow.
+	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), squad.WorkspaceID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	if err := qtx.LockIssueStatusCatalogShared(r.Context(), squad.WorkspaceID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	// Autopilot saves take FOR SHARE on the squad before the autopilot row,
+	// and leader changes lock the squad first too. Locking the squad before
+	// the autopilot transfer keeps that order and makes the transfers and the
+	// event use the leader that is current at commit.
+	squad, err = qtx.LockSquadForUpdate(r.Context(), db.LockSquadForUpdateParams{
+		ID:          squad.ID,
+		WorkspaceID: squad.WorkspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
+	if squad.ArchivedAt.Valid {
+		writeError(w, http.StatusBadRequest, "squad is already archived")
+		return
+	}
+
 	// Transfer issues assigned to this squad to the leader agent.
-	if err := h.Queries.TransferSquadAssignees(r.Context(), db.TransferSquadAssigneesParams{
+	if err := qtx.TransferSquadAssignees(r.Context(), db.TransferSquadAssigneesParams{
 		AssigneeID:   squad.ID,
 		AssigneeID_2: squad.LeaderID,
 	}); err != nil {
 		slog.Warn("transfer squad assignees failed", "squad_id", uuidToString(squad.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
 	}
 
 	// Mirror the issue-assignee transfer for autopilots that target this
@@ -553,20 +661,35 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	// "assignee squad is archived" — visible to ops but useless to the
 	// owner. Rewriting to the leader keeps the autopilot semantics
 	// unchanged (Path A from MUL-2429 is leader-only execution anyway).
-	if err := h.Queries.TransferSquadAutopilotsToLeader(r.Context(), db.TransferSquadAutopilotsToLeaderParams{
+	if err := qtx.TransferSquadAutopilotsToLeader(r.Context(), db.TransferSquadAutopilotsToLeaderParams{
 		AssigneeID:   squad.ID,
 		AssigneeID_2: squad.LeaderID,
 	}); err != nil {
 		slog.Warn("transfer squad autopilots failed", "squad_id", uuidToString(squad.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
 	}
 
-	userID := requestUserID(r)
-	userUUID, _ := parseUUIDOrBadRequest(w, userID, "user_id")
+	// Workflow steps that hand off to this squad follow it to the leader too.
+	movedWorkflows, err := qtx.TransferSquadWorkflowStepsToLeader(r.Context(), db.TransferSquadWorkflowStepsToLeaderParams{
+		WorkspaceID: squad.WorkspaceID,
+		SquadID:     uuidToString(squad.ID),
+		LeaderID:    uuidToString(squad.LeaderID),
+	})
+	if err != nil {
+		slog.Warn("transfer squad workflow steps failed", "squad_id", uuidToString(squad.ID), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete squad")
+		return
+	}
 
-	if _, err := h.Queries.ArchiveSquad(r.Context(), db.ArchiveSquadParams{
+	if _, err := qtx.ArchiveSquad(r.Context(), db.ArchiveSquadParams{
 		ID:         squad.ID,
 		ArchivedBy: userUUID,
 	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to archive squad")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive squad")
 		return
 	}
@@ -575,6 +698,9 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 		"squad_id":  uuidToString(squad.ID),
 		"leader_id": uuidToString(squad.LeaderID),
 	})
+	if movedWorkflows > 0 {
+		h.publishIssueWorkflowChanged(workspaceID, member, "updated")
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -831,7 +957,7 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -863,38 +989,39 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate the member belongs to this workspace.
+	params := db.AddSquadMemberParams{
+		SquadID:    squad.ID,
+		MemberType: req.MemberType,
+		MemberID:   memberUUID,
+		Role:       req.Role,
+	}
+	var sm db.SquadMember
+	var err error
 	if req.MemberType == "agent" {
-		agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		agent, lookupErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
 			ID: memberUUID, WorkspaceID: wsUUID,
 		})
-		if err != nil {
+		if lookupErr != nil {
 			writeError(w, http.StatusBadRequest, "agent not found in this workspace")
 			return
 		}
 		// A non-admin creator may only add agents they can @-trigger (public
 		// or their own / allow-listed agents); admins may add any workspace
 		// agent (MUL-4223).
-		if !h.memberCanWireAgent(r.Context(), member, agent, workspaceID) {
+		if !h.memberCanWireAgent(r, h.Queries, member, agent, workspaceID) {
 			writeError(w, http.StatusForbidden, "you can only add an agent you have access to")
 			return
 		}
+		sm, err = h.Queries.AddSquadMember(r.Context(), params)
 	} else {
-		if _, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-			UserID: memberUUID, WorkspaceID: wsUUID,
-		}); err != nil {
+		sm, err = h.addHumanSquadMember(r.Context(), wsUUID, params)
+	}
+
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusBadRequest, "member not found in this workspace")
 			return
 		}
-	}
-
-	sm, err := h.Queries.AddSquadMember(r.Context(), db.AddSquadMemberParams{
-		SquadID:    squad.ID,
-		MemberType: req.MemberType,
-		MemberID:   memberUUID,
-		Role:       req.Role,
-	})
-	if err != nil {
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "member already in squad")
 			return
@@ -909,6 +1036,40 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) addHumanSquadMember(ctx context.Context, workspaceID pgtype.UUID, params db.AddSquadMemberParams) (db.SquadMember, error) {
+	var empty db.SquadMember
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := h.Queries.WithTx(tx)
+	// Revocation prunes the roster under this lock. Take it before checking
+	// workspace membership so the insert cannot land after the prune.
+	if err := qtx.LockSubscriberWrites(ctx, db.LockSubscriberWritesParams{
+		WorkspaceID: workspaceID,
+		UserID:      params.MemberID,
+	}); err != nil {
+		return empty, err
+	}
+	if _, err := qtx.LockActiveMember(ctx, db.LockActiveMemberParams{
+		WorkspaceID: workspaceID,
+		UserID:      params.MemberID,
+	}); err != nil {
+		return empty, err
+	}
+
+	sm, err := qtx.AddSquadMember(ctx, params)
+	if err != nil {
+		return empty, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return empty, err
+	}
+	return sm, nil
+}
+
 func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "workspaceId")
 	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
@@ -920,7 +1081,7 @@ func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -976,7 +1137,7 @@ func (h *Handler) UpdateSquadMemberRole(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -1242,7 +1403,7 @@ func commentMentionsAnyone(content string) bool {
 // paths go through computeCommentAgentTriggers so preview and create share the
 // same trigger set.
 // It reports whether a leader task was enqueued and, if not, why.
-func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, authorType, authorID, handoffNote string, workflowHandoff bool) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, authorType, authorID string, actor service.RunActor, handoffNote string, workflowHandoff bool) (DispatchStatus, DispatchReasonCode) {
 	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 		ID:          issue.AssigneeID,
 		WorkspaceID: issue.WorkspaceID,
@@ -1252,21 +1413,11 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 	}
 
 	// The gate must judge the SAME top-of-chain human the enqueue path will
-	// persist on the leader task row, or it drifts: an agent-created issue that
-	// correctly inherits its originator (MUL-4305) would still be denied here
-	// if the gate used an empty originator. Member authors are their own
-	// originator; for agent/system-triggered assigns we resolve the originator
-	// exactly like EnqueueTaskForSquadLeader* does (via the issue's origin
-	// link). triggerCommentID is always empty on the assign/promote path, so we
-	// pass an invalid UUID to match. A still-unresolved originator leaves
-	// leaderOriginator empty, which correctly fails closed for member/team
-	// targets while a workspace target still admits the agent principal.
-	leaderOriginator := ""
-	if authorType == "member" {
-		leaderOriginator = authorID
-	} else {
-		leaderOriginator = uuidToString(h.TaskService.OriginatorForIssueTask(ctx, issue, pgtype.UUID{}))
-	}
+	// persist on the leader task row, or it drifts (MUL-4305), so both resolve it
+	// from actor. An unresolved originator stays empty, which fails closed for
+	// member/team targets while a workspace target still admits the agent
+	// principal.
+	leaderOriginator := uuidToString(h.TaskService.OriginatorForIssueActor(ctx, issue, actor))
 	if !h.canEnqueueSquadLeader(ctx, squad.LeaderID, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID)) {
 		return DispatchBlocked, ReasonInvocationNotAllowed
 	}
@@ -1293,12 +1444,12 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 	}
 
 	// The member who performed the assign/promote is the accountable human for the
-	// leader run (MUL-4302 §4) — the same principal the gate above judged. An agent
-	// author is not a human, so only a member actor is threaded.
+	// leader run (MUL-4302 §4), and an agent passes on its run's human — the same
+	// principal the gate above judged.
 	if workflowHandoff {
-		_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
+		_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, actor)
 	} else {
-		_, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
+		_, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, squad.LeaderID, squad.ID, handoffNote, actor)
 	}
 	if err != nil {
 		return issueEnqueueFailure(issue, squad.LeaderID, err)
@@ -1333,7 +1484,7 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canManageSquad(member, squad) {
+	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
@@ -1342,24 +1493,38 @@ func (h *Handler) ListSquadBriefs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list squad members")
 		return
 	}
+	leaderBrief, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+		return
+	}
 	resp := SquadBriefsResponse{HandoffMode: squad.HandoffMode, Briefs: []SquadBriefResponse{{
 		MemberType: "agent",
 		MemberID:   uuidToString(squad.LeaderID),
 		IsLeader:   true,
-		Brief:      buildSquadLeaderBriefing(r.Context(), h.Queries, squad, true, leaderNoWorkflow, true),
+		Brief:      leaderBrief,
 	}}}
 	for _, m := range members {
 		if m.MemberType != "agent" || m.MemberID == squad.LeaderID {
 			continue
 		}
 		agent, err := h.Queries.GetAgent(r.Context(), m.MemberID)
-		if err != nil || agent.ArchivedAt.Valid {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
 			continue
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+			return
+		}
+		brief, err := buildSquadMemberBriefing(r.Context(), h.Queries, squad, agent)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load squad roster")
+			return
 		}
 		resp.Briefs = append(resp.Briefs, SquadBriefResponse{
 			MemberType: "agent",
 			MemberID:   uuidToString(m.MemberID),
-			Brief:      buildSquadMemberBriefing(r.Context(), h.Queries, squad, agent),
+			Brief:      brief,
 		})
 	}
 	writeJSON(w, http.StatusOK, resp)

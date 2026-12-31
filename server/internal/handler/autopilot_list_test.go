@@ -3,9 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // insertListTestAutopilot creates a bare autopilot row and registers cleanup.
@@ -24,15 +28,15 @@ func insertListTestAutopilot(t *testing.T, agentID, title string) string {
 		t.Fatalf("failed to insert test autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, id)
 	})
 	return id
 }
 
-// TestListAutopilots_DerivedFields guards the three list-only derived
+// TestListAutopilots_DerivedFields guards the list-only derived
 // columns added for the list UI (trigger badges, next run, last-run
 // outcome): trigger_kinds/next_run_at must consider ENABLED triggers only,
-// last_run_status must be the most recent run's status, and all three must
+// last_run_status must be the most recent run's status, and all of them must
 // be omitted entirely when there is nothing to derive (the optional-field
 // contract older clients rely on).
 func TestListAutopilots_DerivedFields(t *testing.T) {
@@ -54,6 +58,10 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 		 VALUES ($1, 'webhook', true, 'list-derived-tok')`,
 		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled)
 		 VALUES ($1, 'api', false)`,
+		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, timezone, next_run_at)
+		 VALUES ($1, 'schedule', true, '0 18 * * 5', 'Asia/Shanghai', now() + interval '30 minutes')`,
+		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, timezone)
+		 VALUES ($1, 'schedule', false, '0 3 * * *', 'UTC')`,
 	} {
 		if _, err := testPool.Exec(ctx, q, withData); err != nil {
 			t.Fatalf("failed to insert trigger: %v", err)
@@ -101,6 +109,11 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 	if s, _ := rich["next_run_at"].(string); s == "" {
 		t.Errorf("next_run_at: expected the enabled schedule trigger's time, got %v", rich["next_run_at"])
 	}
+	// Soonest next run first, and the disabled schedule stays out.
+	schedules, _ := json.Marshal(rich["schedules"])
+	if want := `[{"cron_expression":"0 18 * * 5","timezone":"Asia/Shanghai"},{"cron_expression":"0 9 * * *","timezone":"UTC"}]`; string(schedules) != want {
+		t.Errorf("schedules = %s, want %s", schedules, want)
+	}
 	if rich["last_run_status"] != "failed" {
 		t.Errorf("last_run_status: expected most recent run (failed), got %v", rich["last_run_status"])
 	}
@@ -109,11 +122,55 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 	if !ok {
 		t.Fatalf("autopilot %s missing from list", bare)
 	}
-	for _, key := range []string{"trigger_kinds", "next_run_at", "last_run_status"} {
+	for _, key := range []string{"trigger_kinds", "next_run_at", "last_run_status", "schedules"} {
 		if _, present := plain[key]; present {
 			t.Errorf("%s: expected field omitted for autopilot with no triggers/runs, got %v", key, plain[key])
 		}
 	}
+}
+
+// TestListAutopilots_PausedOmitsNextRun: the scheduler only fires schedule
+// triggers of an active autopilot, so a paused one must not list the next run
+// its enabled trigger still stores.
+func TestListAutopilots_PausedOmitsNextRun(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	agentID := createHandlerTestAgent(t, "autopilot-list-paused-agent", []byte(`[]`))
+	paused := insertListTestAutopilot(t, agentID, "list-paused-next-run")
+	if _, err := testPool.Exec(ctx, `UPDATE autopilot SET status = 'paused' WHERE id = $1`, paused); err != nil {
+		t.Fatalf("pause autopilot fixture: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, timezone, next_run_at)
+		VALUES ($1, 'schedule', true, '0 9 * * *', 'UTC', now() + interval '1 hour')
+	`, paused); err != nil {
+		t.Fatalf("insert trigger: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	testHandler.ListAutopilots(w, newRequest("GET", "/api/autopilots", nil))
+	if w.Code != 200 {
+		t.Fatalf("ListAutopilots: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Autopilots []map[string]any `json:"autopilots"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to decode body: %v", err)
+	}
+	for _, row := range body.Autopilots {
+		if row["id"] != paused {
+			continue
+		}
+		if next, present := row["next_run_at"]; present {
+			t.Errorf("next_run_at: expected omitted for a paused autopilot, got %v", next)
+		}
+		return
+	}
+	t.Fatalf("paused autopilot %s missing from list", paused)
 }
 
 func TestListAutopilots_DefaultExcludesArchived(t *testing.T) {
@@ -246,23 +303,19 @@ func TestListAutopilots_SubscribersMatchDetail(t *testing.T) {
 	}
 }
 
-// hideAutopilotSubscriberTable makes reads of autopilot_subscriber fail for the
-// duration of one test, so the subscriber query's error branch can be exercised
-// while the autopilot query itself still succeeds. A rename isolates the
-// failure to exactly that one query; t.Cleanup restores it. Safe to run
-// alongside the rest of the suite because non-parallel tests in a package run
-// sequentially, and no parallel test in this package touches this table.
-func hideAutopilotSubscriberTable(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `ALTER TABLE autopilot_subscriber RENAME TO autopilot_subscriber_hidden`); err != nil {
-		t.Fatalf("hide autopilot_subscriber: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := testPool.Exec(ctx, `ALTER TABLE autopilot_subscriber_hidden RENAME TO autopilot_subscriber`); err != nil {
-			t.Fatalf("restore autopilot_subscriber: %v", err)
-		}
+// subscriberReadFailureHandler returns a copy of the test handler whose
+// autopilot_subscriber reads fail while every other query reaches the database,
+// so the subscriber query's error branch can be exercised while the autopilot
+// query itself still succeeds. The failure lives in this handler only; the
+// shared table stays untouched for the other packages using it concurrently.
+func subscriberReadFailureHandler() *Handler {
+	h := *testHandler
+	h.Queries = db.New(failQueryDBTX{
+		DBTX:   testPool,
+		failOn: "-- name: ListAutopilotSubscribers",
+		err:    errors.New("injected autopilot_subscriber read failure"),
 	})
+	return &h
 }
 
 // TestAutopilotSubscriberReadFailureFailsClosed guards the error path of the
@@ -286,11 +339,11 @@ func TestAutopilotSubscriberReadFailureFailsClosed(t *testing.T) {
 		t.Fatalf("insert subscriber fixture: %v", err)
 	}
 
-	hideAutopilotSubscriberTable(t)
+	h := subscriberReadFailureHandler()
 
 	t.Run("list", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		testHandler.ListAutopilots(w, newRequest("GET", "/api/autopilots", nil))
+		h.ListAutopilots(w, newRequest("GET", "/api/autopilots", nil))
 		if w.Code != 500 {
 			t.Fatalf("expected 500 when the subscriber read fails, got %d: %s", w.Code, w.Body.String())
 		}
@@ -301,7 +354,7 @@ func TestAutopilotSubscriberReadFailureFailsClosed(t *testing.T) {
 
 	t.Run("detail", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		testHandler.GetAutopilot(w, withURLParam(
+		h.GetAutopilot(w, withURLParam(
 			newRequest("GET", "/api/autopilots/"+apID+"?workspace_id="+testWorkspaceID, nil), "id", apID))
 		if w.Code != 500 {
 			t.Fatalf("expected 500 when the subscriber read fails, got %d: %s", w.Code, w.Body.String())

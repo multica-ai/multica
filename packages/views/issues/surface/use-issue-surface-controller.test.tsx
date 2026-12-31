@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { issueKeys } from "@multica/core/issues/queries";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { setApiInstance } from "@multica/core/api";
@@ -56,7 +57,7 @@ function makeIssue(
   };
 }
 
-const updateIssueMutate = vi.hoisted(() => vi.fn());
+const updateIssueMutateAsync = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const batchUpdateMutateAsync = vi.hoisted(() => vi.fn());
 const batchDeleteMutateAsync = vi.hoisted(() => vi.fn());
 const openModal = vi.hoisted(() => vi.fn());
@@ -71,7 +72,11 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 vi.mock("@multica/core/issues/mutations", () => ({
-  useUpdateIssue: () => ({ mutate: updateIssueMutate, isPending: false }),
+  useUpdateIssue: () => ({
+    mutate: updateIssueMutateAsync,
+    mutateAsync: updateIssueMutateAsync,
+    isPending: false,
+  }),
   useBatchUpdateIssues: () => ({
     mutateAsync: batchUpdateMutateAsync,
     isPending: false,
@@ -214,7 +219,8 @@ describe("useIssueSurfaceController", () => {
       listSubscribedIssueIds,
     } as unknown as ApiClient);
     pruneIssueSurfaceViewStates([]);
-    updateIssueMutate.mockClear();
+    updateIssueMutateAsync.mockClear();
+    updateIssueMutateAsync.mockResolvedValue({});
     openModal.mockClear();
     batchUpdateMutateAsync.mockResolvedValue(undefined);
     batchDeleteMutateAsync.mockResolvedValue(undefined);
@@ -626,7 +632,7 @@ describe("useIssueSurfaceController", () => {
       );
     });
 
-    expect(updateIssueMutate).toHaveBeenCalledWith(
+    expect(updateIssueMutateAsync).toHaveBeenCalledWith(
       {
         id: "issue-1",
         status: "in_progress",
@@ -638,12 +644,11 @@ describe("useIssueSurfaceController", () => {
         },
       },
       expect.objectContaining({
-        onError: expect.any(Function),
         onSettled: expect.any(Function),
       }),
     );
 
-    const options = updateIssueMutate.mock.calls[0]?.[1] as
+    const options = updateIssueMutateAsync.mock.calls[0]?.[1] as
       | { onSettled?: () => void }
       | undefined;
     options?.onSettled?.();
@@ -669,6 +674,109 @@ describe("useIssueSurfaceController", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.viewMode).toBe("gantt");
     // Falls through to GanttView, which renders its own scheduled-empty copy.
+    expect(result.current.isEmpty).toBe(false);
+  });
+
+  it.each([
+    ["list", "filter"],
+    ["list", "flat search"],
+    ["board", "search"],
+    ["board", "assignee"],
+    ["swimlane", "search"],
+  ] as const)("distinguishes refresh from a query change in %s (%s)", async (mode, change) => {
+    const store = getIssueSurfaceViewStore("project:p1").getState();
+    store.setViewMode(mode);
+    if (change === "flat search") store.setListGrouping("none");
+    if (change === "assignee") store.setGrouping("assignee");
+    mockListByStatus({});
+    const { result, rerender } = renderHook(
+      (search: string) => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: [mode],
+        search,
+      }),
+      { wrapper: makeWrapper(qc), initialProps: "" },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+
+    const pending = Promise.withResolvers<ListIssuesResponse>();
+    listIssues.mockReturnValue(pending.promise);
+    // The flat rows fixture bypasses the legacy list endpoint.
+    if (change === "flat search") {
+      listIssueTableRows.mockImplementation(async () => {
+        await pending.promise;
+        return { total: 0, rows: [], next_cursor: null };
+      });
+    }
+    void qc.invalidateQueries({ queryKey: issueKeys.tableAll("ws-1") });
+    await waitFor(() => expect(result.current.isRefreshing).toBe(true));
+    expect(result.current.isEmpty).toBe(true);
+    if (change === "filter") {
+      act(() => store.toggleStatusFilter("todo"));
+    } else {
+      rerender("launch");
+      expect(result.current.isEmpty).toBe(false);
+      await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("launch"));
+    }
+    await waitFor(() => expect(result.current.isEmpty).toBe(false));
+    pending.resolve({ issues: [], total: 0 });
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+  });
+
+  it("leaves and re-enters empty state as the only issue moves in and out", async () => {
+    mockListByStatus({});
+    const { result } = renderHook(
+      () => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["list"],
+      }),
+      { wrapper: makeWrapper(qc) },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    const queryKey = issueKeys.tableAll("ws-1");
+    mockListByStatus({ todo: [makeIssue({ id: "only", status: "todo" })] });
+    await qc.invalidateQueries({ queryKey });
+    await waitFor(() => expect(result.current.isEmpty).toBe(false));
+    mockListByStatus({});
+    await qc.invalidateQueries({ queryKey });
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+  });
+
+  it("restores the cached empty list immediately when search is cleared", async () => {
+    mockListByStatus({});
+    const { result, rerender } = renderHook(
+      (search: string) => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["list"],
+        search,
+      }),
+      { wrapper: makeWrapper(qc), initialProps: "" },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    rerender("launch");
+    await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("launch"));
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    rerender("");
+    expect(result.current.tableQuerySpec.search).toBeUndefined();
+    expect(result.current.isEmpty).toBe(true);
+  });
+
+  it("keeps an empty board while loading submenu counts but not after changing filters", async () => {
+    mockListByStatus({});
+    const { result } = renderHook(
+      () => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["board"],
+      }),
+      { wrapper: makeWrapper(qc) },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    listIssueTableFacets.mockImplementation(() => never());
+    act(() => result.current.setActiveTableFacet({ kind: "priority" }));
+    await waitFor(() => expect(result.current.isRefreshing).toBe(true));
+    expect(result.current.isEmpty).toBe(true);
+    const store = getIssueSurfaceViewStore("project:p1");
+    act(() => store.getState().toggleStatusFilter("todo"));
     expect(result.current.isEmpty).toBe(false);
   });
 
@@ -702,11 +810,14 @@ describe("useIssueSurfaceController", () => {
     await waitFor(() => expect(result.current.isRefreshing).toBe(true));
     expect(result.current.isLoading).toBe(false);
 
+    expect(result.current.isEmpty).toBe(false);
+
     // The revalidation lands — the indicator clears.
     await act(async () => {
       for (const resolve of resolvers) resolve({ issues: [], total: 0 });
     });
     await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.isEmpty).toBe(true);
   });
 
   it("debounces table search into the canonical server query without fetching the legacy flat window", async () => {

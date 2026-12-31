@@ -29,19 +29,23 @@ func startStopLockHolder(t *testing.T, profile string, daemonName bool) (*exec.C
 			name += ".exe"
 		}
 		executable = filepath.Join(t.TempDir(), name)
-		in, err := os.Open(os.Args[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer in.Close()
-		out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = io.Copy(out, in)
-		out.Close()
-		if err != nil {
-			t.Fatal(err)
+		// A hard link renames the large test binary without copying it; fall
+		// back to a copy when the temp dir is on another filesystem.
+		if err := os.Link(os.Args[0], executable); err != nil {
+			in, err := os.Open(os.Args[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(out, in)
+			out.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	release := filepath.Join(t.TempDir(), "release")
@@ -201,6 +205,35 @@ func TestDaemonStopForceFlagUsesTheCLIStopPath(t *testing.T) {
 	}
 }
 
+// Our daemon closes its health port before it finishes shutting down. The probe
+// then falls back to the shared port, where another user's daemon can answer.
+func TestDaemonStopForceWaitsForOursWhileAnotherUsersDaemonAnswers(t *testing.T) {
+	const profile = "stop-shared-port-test"
+	other := serveAnotherUsersDaemon(t, profile)
+	child, release := startStopLockHolder(t, profile, true)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	port := closed.Listener.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	if err := publishDaemonPort(profile, daemonPortRecord{Port: port, PID: child.Process.Pid}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(200 * time.Millisecond); _ = os.WriteFile(release, nil, 0o600) }()
+	cmd := daemonStatusCmdFor(t, profile, "")
+	cmd.Flags().Bool("force", true, "")
+	if err := runDaemonStop(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := daemonStopComplete(profile); err != nil || !stopped {
+		t.Fatalf("stop returned before our daemon exited: stopped=%t, %v", stopped, err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("our daemon was killed during its cleanup: %v", err)
+	}
+	if got := other.shutdownCount(); got != 0 {
+		t.Fatalf("another user's daemon received %d shutdown requests", got)
+	}
+}
+
 func TestDaemonStopForceRequiresMatchingCleanupResult(t *testing.T) {
 	for _, outcome := range []string{"confirmed", "unconfirmed", "missing", "malformed", "stale"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -283,9 +316,174 @@ func TestDaemonStopForceReportsFailureIfProfileRemainsLocked(t *testing.T) {
 	}
 	defer lock.Close()
 	pid := startBlockingChild(t)
+	recordDaemonPID(t, profile, pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
 	_, port := stopTestServer(t, health, func() {})
 	if err := stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still locked") {
 		t.Fatalf("incomplete stop was reported as success: %v", err)
+	}
+}
+
+// With KeepAlive, launchd retries a job that keeps failing every 10 seconds,
+// so between attempts no daemon answers and nothing holds the profile. Stop
+// and restart must still release the job then, or launchd starts it again
+// after a stop, or next to the daemon restart starts.
+func TestDaemonStopAndRestartReleaseSupervisorWhenNothingRuns(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-idle-supervisor-test"
+	mkProfiles(t, profile)
+	var released []string
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) { released = append(released, p) }
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"stop", func() error { return runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil) }},
+		{"stop --force", func() error {
+			cmd := daemonStatusCmdFor(t, profile, "")
+			cmd.Flags().Bool("force", true, "")
+			return runDaemonStop(cmd, nil)
+		}},
+		// The start phase fails without a login; only the release matters.
+		{"restart", func() error { return runDaemonRestart(newRestartTestCmd(t, profile), nil) }},
+	} {
+		released = nil
+		_ = tc.run()
+		if len(released) != 1 || released[0] != profile {
+			t.Errorf("%s with no daemon running released %q, want exactly [%q]", tc.name, released, profile)
+		}
+	}
+}
+
+func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-no-health-test"
+	mkProfiles(t, profile)
+	child, release := startStopLockHolder(t, profile, false)
+	serveHealthAs(t, profile, map[string]any{"status": "stopped"})
+	var released []string
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) { released = append(released, p) }
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil)
+	if err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force --profile "+profile) {
+		t.Fatalf("stop returned %v, want an unresponsive daemon diagnostic", err)
+	}
+	// On macOS the release signals the daemon, so a refused stop must not do it.
+	if len(released) != 0 {
+		t.Fatalf("refused stop released supervisor for %q", released)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("plain stop unexpectedly terminated the lock holder: %v", err)
+	}
+	if err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil); err != nil {
+		t.Fatalf("stop with no health and no lock holder: %v", err)
+	}
+	if len(released) != 1 || released[0] != profile {
+		t.Fatalf("stop with no lock holder released %q, want exactly [%q]", released, profile)
+	}
+}
+
+func TestDaemonStopWaitsForProfileCleanupAfterHealthCloses(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "plain-stop-cleanup-test"
+	mkProfiles(t, profile)
+	child, release := startStopLockHolder(t, profile, false)
+	var stopping atomic.Bool
+	var cleanupPolls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/shutdown" {
+			stopping.Store(true)
+			return
+		}
+		if stopping.Load() {
+			if cleanupPolls.Add(1) == 2 {
+				if err := os.WriteFile(release, nil, 0o600); err != nil {
+					t.Errorf("release profile lock: %v", err)
+				}
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "running", "profile": profile, "pid": child.Process.Pid,
+		})
+	}))
+	t.Cleanup(server.Close)
+	if err := publishDaemonPort(profile, daemonPortRecord{
+		Port: server.Listener.Addr().(*net.TCPAddr).Port, PID: child.Process.Pid,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := daemonStopComplete(profile)
+	if err != nil || !stopped {
+		t.Fatalf("stop returned before the profile lock was released: %v", err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("graceful daemon was killed: %v", err)
+	}
+}
+
+func TestDaemonStatusReportsHeldLockWithoutHealth(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "status-no-health-test"
+	mkProfiles(t, profile)
+	child, release := startStopLockHolder(t, profile, false)
+	serveHealthAs(t, profile, map[string]any{"status": "stopped"})
+
+	status := func(output string) string {
+		t.Helper()
+		out, err := captureStdout(t, func() error {
+			return runDaemonStatus(daemonStatusCmdFor(t, profile, output), nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	out := status("")
+	if !strings.Contains(out, "health unavailable") || !strings.Contains(out, "profile lock held") || strings.Contains(out, ": stopped") {
+		t.Errorf("status with held lock = %q, want health unavailable and profile lock held", out)
+	}
+	var held map[string]any
+	if err := json.Unmarshal([]byte(status("json")), &held); err != nil {
+		t.Fatal(err)
+	}
+	if held["status"] != "stopped" || held["profile_lock_held"] != true {
+		t.Errorf("status JSON with held lock = %v, want stopped and the held-lock diagnostic", held)
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var idle map[string]any
+	if err := json.Unmarshal([]byte(status("json")), &idle); err != nil {
+		t.Fatal(err)
+	}
+	if idle["status"] != "stopped" || idle["profile_lock_held"] != nil {
+		t.Errorf("status JSON after lock release = %v, want stopped without the held-lock diagnostic", idle)
+	}
+}
+
+func TestCheckDaemonHealthOnPortRejectsNull(t *testing.T) {
+	_, port := stopTestServer(t, nil, nil)
+	health := checkDaemonHealthOnPort(t.Context(), port)
+	if health["status"] != "stopped" {
+		t.Fatalf("null health response = %#v, want stopped", health)
 	}
 }

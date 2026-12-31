@@ -4,8 +4,10 @@ WHERE workspace_id = $1 AND user_id = $2
 ORDER BY position ASC, created_at ASC;
 
 -- name: CreatePinnedItem :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO pinned_item (workspace_id, user_id, item_type, item_id, position)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
 -- name: DeletePinnedItem :exec
@@ -20,7 +22,3 @@ WHERE id = $2 AND workspace_id = $3 AND user_id = $4;
 SELECT COALESCE(MAX(position), 0)::float8 AS max_position
 FROM pinned_item
 WHERE workspace_id = $1 AND user_id = $2;
-
--- name: DeletePinnedItemsByItem :exec
-DELETE FROM pinned_item
-WHERE item_type = $1 AND item_id = $2;

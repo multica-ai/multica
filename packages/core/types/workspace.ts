@@ -7,6 +7,7 @@ export type MemberRole = "owner" | "admin" | "member" | "guest";
 export interface WorkspaceRepo {
   url: string;
   description?: string;
+  sparse_paths?: string[];
 }
 
 export interface Workspace {
@@ -19,6 +20,7 @@ export interface Workspace {
   repos: WorkspaceRepo[];
   issue_prefix: string;
   avatar_url: string | null;
+  feature_flags?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
   pinned_at?: string | null;
@@ -82,12 +84,26 @@ export interface User {
   profile_description: string;
   /** Pinned IANA tz; null means "use browser-detected tz at render time". */
   timezone: string | null;
+  /** Linked personal GitHub login used for PR attribution (MUL-10855). */
+  github_login?: string | null;
+  /** GitHub noreply commit email derived from linked GitHub user id + login. */
+  github_noreply_email?: string | null;
+  /** Explicit Git co-author display name override. */
+  git_name?: string | null;
+  /** Explicit Git co-author email override (never falls back to login email). */
+  git_email?: string | null;
   /**
    * Newest release whose What's new highlights the user has dismissed.
    * null = never dismissed; undefined = the server predates read tracking,
    * so the client must not auto-open the card (it would reappear forever).
    */
   whats_new_seen_version?: string | null;
+  /**
+   * When the tour of the new layout was first shown, or made unnecessary by
+   * onboarding. null = still due; undefined = the server cannot track it, so
+   * the client must never start the tour (it would come back every time).
+   */
+  layout_tour_seen_at?: string | null;
   /**
    * "Star us on GitHub" prompt bookkeeping. An undefined count means the
    * server predates it, so the client must never show the prompt.

@@ -55,7 +55,7 @@ func TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction(t *testing.T) {
 
 	d := newGCTestDaemon(t, http.NewServeMux())
 
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	userSkill := t.TempDir()
 	keep := filepath.Join(userSkill, "node_modules", "pkg", "index.js")
 	if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {

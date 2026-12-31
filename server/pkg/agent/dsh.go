@@ -23,6 +23,10 @@ const (
 	DshProtocolVersion = 1
 	dshCancelGrace     = 3 * time.Second
 	dshTerminateGrace  = 2 * time.Second
+	// dshMaxTokensError avoids "token" next to "limit": the shared failure
+	// classifier reads that pair as context-window overflow, which an output
+	// budget is not.
+	dshMaxTokensError = "dsh reached the model's maximum generated tokens (max-tokens)"
 )
 
 // dshBackend drives the Multica DSH bundle over its versioned JSONL
@@ -267,8 +271,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	}
 	if err := writeFrame(command); err != nil {
 		signalProcessGroup(cmd, syscall.SIGKILL)
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 		cancel()
 		return nil, fmt.Errorf("send dsh execute command: %w", err)
 	}
@@ -324,9 +327,8 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		if scanErr != nil {
 			_ = stdout.Close()
 		}
-		exitErr := cmd.Wait()
+		exitErr := waitOwnedProcessTree(cmd)
 		close(procDone)
-		releaseProcessGroup(cmd)
 
 		result := state.result
 		if result == nil {
@@ -430,6 +432,14 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if state.result.SessionID == "" {
 			state.result.SessionID = state.sessionID
 		}
+		// The bridge maps a max-tokens turn to status=completed and keeps the
+		// stop reason beside it. A turn cut at the output budget did not finish,
+		// so report it the way the Grok and OpenCode adapters report the same
+		// stop: failed, with output, session and usage kept (GH #12273).
+		if frame.Status == "completed" && frame.StopReason == "max-tokens" {
+			state.result.Status = "failed"
+			state.result.Error = dshMaxTokensError
+		}
 	}
 }
 
@@ -464,8 +474,7 @@ func discoverDshModels(ctx context.Context, runtimeCmd Command) ([]Model, error)
 		}
 	}
 	scanErr := scanner.Err()
-	exitErr := cmd.Wait()
-	releaseProcessGroup(cmd)
+	exitErr := waitOwnedProcessTree(cmd)
 	if scanErr != nil {
 		return nil, scanErr
 	}

@@ -96,7 +96,9 @@ func NewBindingTokenServiceWithClock(queries *db.Queries, tx TxStarter, now func
 // to the intended recipient — Lark DMs are encrypted in transit by
 // the platform — and never logged. Mint is the only function in this
 // package that produces a raw token; subsequent reads are by hash.
-func (s *BindingTokenService) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID) (BindingToken, error) {
+// displayName is shown next to the open_id wherever the account is
+// listed; "" when it could not be resolved.
+func (s *BindingTokenService) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID, displayName string) (BindingToken, error) {
 	raw, err := randomToken(32)
 	if err != nil {
 		return BindingToken{}, fmt.Errorf("generate token: %w", err)
@@ -109,6 +111,7 @@ func (s *BindingTokenService) Mint(ctx context.Context, workspaceID, installatio
 		WorkspaceID:    workspaceID,
 		InstallationID: installationID,
 		ChannelUserID:  string(openID),
+		DisplayName:    displayName,
 		ExpiresAt:      pgtype.Timestamptz{Time: expiresAt, Valid: true},
 	})
 	if err != nil {
@@ -180,6 +183,7 @@ func (s *BindingTokenService) RedeemAndBind(ctx context.Context, raw string, mul
 		MulticaUserID:  multicaUserID,
 		InstallationID: row.InstallationID,
 		ChannelUserID:  row.ChannelUserID,
+		DisplayName:    row.DisplayName,
 	})
 	if err != nil {
 		// pgx.ErrNoRows here means the conflict row exists but its

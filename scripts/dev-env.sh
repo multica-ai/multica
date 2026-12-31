@@ -44,9 +44,15 @@ ALL_COMPONENTS="api collab web daemon desktop"
 DEFAULT_COMPONENTS="api collab web"
 
 # An agent runs with TMPDIR=/tmp/multica-task-<id>, deleted when the run ends.
-# Anything the Go toolchain builds there goes with it, so a binary started from
-# such a build stops being re-executable the moment its creator finishes.
+# Whatever a long-lived component keeps there goes with it, so every component
+# gets a TMPDIR that outlives the run: one directory per environment under
+# DEV_TMPDIR, removed when the environment is destroyed.
 DEV_TMPDIR="${MULTICA_DEV_TMPDIR:-$HOME/.multica/dev-tmp}"
+# The sweep looks for these paths in the process table, where `//` never shows.
+DEV_TMPDIR="${DEV_TMPDIR%/}"
+# How long a Go work directory under DEV_TMPDIR must sit untouched, with no
+# process using it, before `gc` removes it.
+DEV_TMP_IDLE_MINUTES=1440
 
 # The agent runtime exports these pointing at PRODUCTION, and MULTICA_SERVER_URL
 # silently outranks server_url in a saved profile config. Every long-lived child
@@ -226,8 +232,17 @@ EOF
 # The trailing `|| true` is load-bearing on macOS's bash 3.2: `x="$(fn)"` inside
 # a function aborts the script under `set -e` when fn's last command fails, and
 # "no process is listening" is the normal answer here, not an error.
+#
+# lsof before 4.94 (Ubuntu 22.04 ships 4.93.2) skips a process whose name
+# contains a space, and Next.js names itself "next-server (v…)". ss reads the
+# same sockets over netlink, so it answers on Linux when lsof comes back empty.
 port_listener_pid() {
-  lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1 || true
+  local pid
+  pid="$(lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
+  if [ -z "$pid" ] && command -v ss >/dev/null 2>&1; then
+    pid="$(ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)"
+  fi
+  printf '%s' "$pid"
 }
 
 port_free() { [ -z "$(port_listener_pid "$1")" ]; }
@@ -263,6 +278,12 @@ renderer_port_for_offset() {
 
 collab_port_for_offset() {
   printf '%s' $((14000 + $1))
+}
+
+# Where the api serves the collab service's callbacks (COLLAB_CALLBACK_ADDR):
+# a listener of its own, kept off the public port.
+collab_callback_port() {
+  printf '%s' $((${1:-$COLLAB_PORT} + 1000))
 }
 
 desktop_app_data_root() {
@@ -397,6 +418,7 @@ allocate_offset() {
     port_free "$frontend" || continue
     port_free "$renderer" || continue
     port_free "$collab" || continue
+    port_free "$(collab_callback_port "$collab")" || continue
     printf '%s' "$offset"
     return 0
   done
@@ -596,7 +618,9 @@ migrate_database() {
   # `migrate up` connects with DATABASE_URL and pings before doing anything, so
   # a successful run is the proof that the application can reach the database
   # this script just prepared. That is why nothing above prints a checkmark.
-  if ! (cd "$REPO_ROOT/server" && go run ./cmd/migrate up) > "$LOG_DIR/migrate.log" 2>&1; then
+  # Built, never `go run`, which keeps a copy of every binary it links in the
+  # Go build cache: one more for each revision an environment is started from.
+  if ! (cd "$REPO_ROOT/server" && go build -o bin/migrate ./cmd/migrate && ./bin/migrate up) > "$LOG_DIR/migrate.log" 2>&1; then
     tail -5 "$LOG_DIR/migrate.log" | sed 's/^/    /' >&2 || true
     if grep -q '3D000\|does not exist' "$LOG_DIR/migrate.log"; then
       diagnose_database
@@ -626,7 +650,7 @@ component_pid() {
 }
 
 # set -m puts the launcher in its own process group, so stopping can signal the
-# whole tree (make → go run → server) with one kill, and the child's own
+# whole tree (make → server) with one kill, and the child's own
 # `trap 'kill 0'` can never reach back into this shell.
 launch_detached() {
   local name=$1
@@ -752,8 +776,8 @@ api_identity_matches() {
   [ "$launched_at" = 0 ] || api_started_after "$health" "$launched_at"
 }
 
-# `go run` compiles the api once, at launch, so a later edit never reaches it,
-# and an uncommitted edit leaves the commit /health reports unchanged.
+# The api is compiled once, at launch, so a later edit never reaches it, and
+# an uncommitted edit leaves the commit /health reports unchanged.
 # `start_api` records "<launcher pid> <fingerprint>" for the api it launched,
 # and an api of the current commit is current only when both still match.
 api_build_file() { printf '%s/api.build' "$STATE_DIR"; }
@@ -864,11 +888,17 @@ Run 'make down' here first — a leftover instance answers /health with 200 and 
   # Taken before the compile starts, so an edit made while it runs reads as
   # stale next time instead of being assumed compiled in.
   fingerprint="$(api_source_fingerprint)"
+  # On Linux a non-dumpable process's /proc/<pid>/fd is root-only, so neither
+  # lsof nor ss can name the api as the :$BACKEND_PORT listener, and the
+  # ownership check below would stop every api it launches.
   if [ -n "$collab_url" ]; then
-    launch_detached api env COLLAB_INTERNAL_URL="$collab_url" COLLAB_SECRET="$(collab_secret)" \
+    launch_detached api env MULTICA_ALLOW_PROCESS_DUMP=1 \
+      COLLAB_INTERNAL_URL="$collab_url" COLLAB_SECRET="$(collab_secret)" \
+      COLLAB_CALLBACK_ADDR="127.0.0.1:$(collab_callback_port)" \
       make -C "$REPO_ROOT" -s api-dev ENV_FILE="$ENV_FILE"
   else
-    launch_detached api env COLLAB_INTERNAL_URL= make -C "$REPO_ROOT" -s api-dev ENV_FILE="$ENV_FILE"
+    launch_detached api env MULTICA_ALLOW_PROCESS_DUMP=1 COLLAB_INTERNAL_URL= \
+      make -C "$REPO_ROOT" -s api-dev ENV_FILE="$ENV_FILE"
   fi
   printf '%s %s\n' "$(cat "$(pid_file api)")" "$fingerprint" > "$(api_build_file)"
   printf '%s\n' "$collab_url" > "$(api_collab_file)"
@@ -984,7 +1014,7 @@ start_collab() {
   fi
 
   launch_detached collab env COLLAB_PORT="$COLLAB_PORT" COLLAB_SECRET="$(collab_secret)" \
-    MULTICA_API_URL="http://localhost:${BACKEND_PORT}" MULTICA_CDN_DOMAIN="$(collab_cdn_domain)" \
+    MULTICA_API_URL="http://127.0.0.1:$(collab_callback_port)" MULTICA_CDN_DOMAIN="$(collab_cdn_domain)" \
     make -C "$REPO_ROOT" -s collab-dev ENV_FILE="$ENV_FILE"
   info "collab launching (pid $(cat "$(pid_file collab)")), log: $(log_file collab)"
 
@@ -1425,7 +1455,7 @@ stop_component() {
       fi
     fi
     descendants="$(descendant_pids "$pid")"
-    # Negative pid targets the process group, so make → go run → server all go
+    # Negative pid targets the process group, so make → server both go
     # down together instead of leaving the real listener orphaned.
     kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
     sleep 1
@@ -1722,6 +1752,46 @@ bind_paths() {
   mkdir -p "$LOG_DIR"
 }
 
+# Named after the slot rather than the environment: tools bind unix sockets
+# under $TMPDIR, whose path limit a 128-character name would exceed, and a slot
+# belongs to one environment for as long as it is registered.
+env_tmp_dir() { printf '%s/slot-%s' "$DEV_TMPDIR" "$1"; }
+
+pin_env_tmpdir() {
+  local dir
+  dir="$(env_tmp_dir "$OFFSET")"
+  mkdir -p "$dir"
+  if [ "${TMPDIR:-}" != "$dir" ]; then
+    info "TMPDIR pinned to $dir (was ${TMPDIR:-<unset>}) so it outlives the run that started this environment."
+    export TMPDIR="$dir" TMP="$dir" TEMP="$dir"
+  fi
+}
+
+# The Go command removes its work directory on exit, but not when it is killed:
+# stopping a `go run`, or a test run cut short, leaves a go-build* directory
+# holding every object and binary it linked. Nothing else ever removes them.
+# One is collected only when no process mentions it and nothing in it changed
+# for DEV_TMP_IDLE_MINUTES; without the process table nothing is collected.
+sweep_dev_tmp() {
+  local dry_run=$1 commands dir count=0
+  [ -d "$DEV_TMPDIR" ] || return 0
+  commands="$(ps -axww -o command= 2>/dev/null || true)"
+  [ -n "$commands" ] || return 0
+  for dir in "$DEV_TMPDIR"/go-build* "$DEV_TMPDIR"/slot-*/go-build*; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    case "$commands" in *"$dir/"*) continue ;; esac
+    [ -z "$(find "$dir" -mmin "-$DEV_TMP_IDLE_MINUTES" -print -quit 2>/dev/null)" ] || continue
+    [ "$dry_run" = 1 ] || rm -rf "$dir" || continue
+    count=$((count + 1))
+  done
+  [ "$count" -gt 0 ] || return 0
+  if [ "$dry_run" = 1 ]; then
+    printf '%s unused Go work directories under %s would be removed\n' "$count" "$DEV_TMPDIR"
+  else
+    printf 'removed %s unused Go work directories under %s\n' "$count" "$DEV_TMPDIR"
+  fi
+}
+
 save_manifest() {
   {
     write_manifest_value NAME "$NAME"
@@ -1807,11 +1877,6 @@ cmd_up() {
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
   done
   [ ${#missing[@]} -eq 0 ] || die "Missing prerequisites: ${missing[*]}"
-  mkdir -p "$DEV_TMPDIR"
-  if [ "${TMPDIR:-}" != "$DEV_TMPDIR" ]; then
-    info "TMPDIR pinned to $DEV_TMPDIR (was ${TMPDIR:-<unset>}) so builds outlive the run that made them."
-    export TMPDIR="$DEV_TMPDIR" TMP="$DEV_TMPDIR" TEMP="$DEV_TMPDIR"
-  fi
   ok "node, go, curl found"
 
   step "Environment"
@@ -1932,6 +1997,7 @@ cmd_up() {
   # The manifest is the source of truth from here on; re-export so every child
   # sees the same values the registry recorded.
   export PORT="$BACKEND_PORT" FRONTEND_PORT DATABASE_URL POSTGRES_DB="$DB_NAME"
+  pin_env_tmpdir
 
   if [ ! -d "$REPO_ROOT/node_modules" ] && { component_selected web || component_selected desktop || component_selected collab; }; then
     step "Dependencies"
@@ -2098,6 +2164,17 @@ cmd_destroy() {
     fi
   fi
 
+  # Everything is stopped by now, so nothing can still be using it. A slot
+  # that is not a number names no directory of ours.
+  if valid_offset "$OFFSET" && [ -d "$(env_tmp_dir "$OFFSET")" ]; then
+    if rm -rf "$(env_tmp_dir "$OFFSET")"; then
+      ok "removed temp directory $(env_tmp_dir "$OFFSET")"
+    else
+      warn "failed to remove temp directory $(env_tmp_dir "$OFFSET")"
+      failures=$((failures + 1))
+    fi
+  fi
+
   if [ -f "$DESKTOP_ENV_FILE" ] \
     && grep -Fqx "# Managed by scripts/dev-env.sh for environment ${NAME}." "$DESKTOP_ENV_FILE"; then
     if rm -f "$DESKTOP_ENV_FILE"; then
@@ -2215,6 +2292,7 @@ cmd_gc() {
   done <<EOF
 $(list_env_names)
 EOF
+  sweep_dev_tmp "$dry_run"
 }
 
 # Runs a command with this environment's variables, without the agent runtime's
@@ -2227,11 +2305,10 @@ cmd_exec() {
   [ $# -gt 0 ] || die "Usage: dev-env.sh exec [name] -- <command> [args...]"
 
   resolve_env_for_read "$name"
-  mkdir -p "$DEV_TMPDIR"
   cd "$DIR"
   load_env_file "$ENV_FILE" "$DIR"
   export PORT="$BACKEND_PORT" FRONTEND_PORT DATABASE_URL POSTGRES_DB="$DB_NAME"
-  export TMPDIR="$DEV_TMPDIR" TMP="$DEV_TMPDIR" TEMP="$DEV_TMPDIR"
+  pin_env_tmpdir >/dev/null
   export MULTICA_DEV_PROFILE="$PROFILE"
   # Read by scripts/desktop-cdp.mjs to find this environment's Desktop.
   export MULTICA_DEV_DESKTOP_RENDERER_URL="http://localhost:${DESKTOP_RENDERER_PORT}"

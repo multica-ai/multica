@@ -18,8 +18,12 @@ func TestDaemonWSCollectorSeparatesRuntimeGoneDelivery(t *testing.T) {
 	m.RuntimeGonePublishedTotal.Store(7)
 	m.RuntimeGonePublishErrors.Store(8)
 	m.RuntimeGoneReceivedTotal.Store(9)
+	m.HeartbeatDroppedTotal.Store(10)
 
 	err := testutil.CollectAndCompare(NewDaemonWSCollector(m), strings.NewReader(`
+# HELP multica_daemonws_heartbeat_dropped_total Total daemon WebSocket heartbeats dropped because the connection's heartbeat queue was full.
+# TYPE multica_daemonws_heartbeat_dropped_total counter
+multica_daemonws_heartbeat_dropped_total 10
 # HELP multica_daemonws_runtime_gone_delivered_total Total runtime-gone local delivery attempts.
 # TYPE multica_daemonws_runtime_gone_delivered_total counter
 multica_daemonws_runtime_gone_delivered_total{result="hit"} 5
@@ -38,6 +42,7 @@ multica_daemonws_runtime_gone_received_total 9
 multica_daemonws_wakeup_delivered_total{result="hit"} 3
 multica_daemonws_wakeup_delivered_total{result="miss"} 4
 `),
+		"multica_daemonws_heartbeat_dropped_total",
 		"multica_daemonws_runtime_gone_delivered_total",
 		"multica_daemonws_runtime_gone_publish_errors_total",
 		"multica_daemonws_runtime_gone_published_total",

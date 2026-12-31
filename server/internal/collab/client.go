@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,7 +84,9 @@ const (
 	StatusStale      = "stale"
 	StatusEditFailed = "edit_failed"
 	StatusGone       = "gone"
-	// StatusTooLarge: the write would make the doc larger than the API stores.
+	// StatusSolo asks the API to apply the change outside the live session.
+	StatusSolo = "solo"
+	// StatusTooLarge: the write exceeds the live service's limit.
 	// The live document is left as it was.
 	StatusTooLarge = "too_large"
 )
@@ -119,6 +122,20 @@ func (c *Client) Flush(ctx context.Context, document string) (loaded bool, err e
 	return result.Loaded, err
 }
 
+// Detach flushes pending changes and closes a doc before it grows past the
+// live limit. Require an explicit acknowledgement, including during rollout
+// when older services return 404 for this operation.
+func (c *Client) Detach(ctx context.Context, document string) error {
+	result, err := c.call(ctx, document, "detach", struct{}{})
+	if err != nil {
+		return err
+	}
+	if result.Status != "detached" {
+		return fmt.Errorf("detach returned %q", result.Status)
+	}
+	return nil
+}
+
 // RevalidateRequest names the editors a revocation may affect. WorkspaceID
 // is required; the other fields narrow it down.
 type RevalidateRequest struct {
@@ -129,6 +146,15 @@ type RevalidateRequest struct {
 	Document string `json:"document,omitempty"`
 	// Type limits it to documents of a type: "doc" or "issue".
 	Type string `json:"type,omitempty"`
+	// NotBefore (Unix ms) is when access was revoked: tickets under req
+	// issued earlier are refused from then on, so a client cannot keep its
+	// access by showing the ticket it already holds. Zero means now.
+	NotBefore int64 `json:"not_before,omitempty"`
+	// Close drops the matching connections at once instead of asking them
+	// for fresh tickets within a grace period: for access that is gone for
+	// good, such as a deleted account's. A service that predates the field
+	// ignores it and falls back to the grace period.
+	Close bool `json:"close,omitempty"`
 }
 
 // Revalidate asks the editors connected under req for fresh tickets, which
@@ -200,8 +226,12 @@ func (c *Client) call(ctx context.Context, document, op string, body any) (Resul
 }
 
 // Proxy forwards editor WebSockets to the service. The ticket in the first
-// message authenticates them, so the route needs no session.
-func (c *Client) Proxy() http.Handler {
+// message authenticates them, so the route needs no session. Each client
+// (clientIP) holds at most maxPerClient sockets at once through this API
+// instance: they are open before anyone authenticates, and every one costs
+// the single service instance memory. A tab shares one socket across all its
+// docs, so the cap is about tabs, not docs.
+func (c *Client) Proxy(maxPerClient int, clientIP func(*http.Request) string) http.Handler {
 	target := *c.baseURL
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -217,11 +247,29 @@ func (c *Client) Proxy() http.Handler {
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
+	var mu sync.Mutex
+	open := map[string]int{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			http.Error(w, "websocket upgrade required", http.StatusBadRequest)
 			return
 		}
+		key := clientIP(r)
+		mu.Lock()
+		if open[key] >= maxPerClient {
+			mu.Unlock()
+			http.Error(w, "too many live editing connections", http.StatusTooManyRequests)
+			return
+		}
+		open[key]++
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			if open[key]--; open[key] <= 0 {
+				delete(open, key)
+			}
+			mu.Unlock()
+		}()
 		proxy.ServeHTTP(w, r)
 	})
 }
