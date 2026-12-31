@@ -121,9 +121,13 @@ vi.mock("@multica/views/layout", () => ({
   V1Sidebar: ({
     flushTop,
     showCollapseButton,
+    footerSlot,
+    railFooterSlot,
   }: {
     flushTop?: boolean;
     showCollapseButton?: boolean;
+    footerSlot?: ReactNode;
+    railFooterSlot?: ReactNode;
   }) => {
     const { open } = useSidebar();
     return (
@@ -132,10 +136,15 @@ vi.mock("@multica/views/layout", () => ({
         data-state={open ? "expanded" : "collapsed"}
         data-flush-top={flushTop ? "true" : "false"}
         data-show-collapse-button={showCollapseButton === false ? "false" : "true"}
-      />
+      >
+        <div data-testid="v1-footer">{footerSlot}</div>
+        <div data-testid="v1-rail-footer">{railFooterSlot}</div>
+      </aside>
     );
   },
-  V1CompactNavSheet: () => null,
+  V1CompactNavSheet: ({ footerSlot }: { footerSlot?: ReactNode }) => (
+    <div data-testid="v1-compact-footer">{footerSlot}</div>
+  ),
   useAppShell: () => ({ toggleNav: useSidebar().toggleSidebar, v1Enabled: state.v1Enabled }),
   useTabPresentation: () => ({ visual: { kind: "icon", icon: "Inbox" }, title: "" }),
   ResourceLeadingVisual: () => null,
@@ -185,7 +194,9 @@ vi.mock("./daemon-panel", () => ({ DaemonPanel: () => null }));
 vi.mock("./update-notification", () => ({
   UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   UpdatePromptCornerCard: () => null,
-  UpdateRailEntry: () => null,
+  UpdateRailEntry: ({ variant }: { variant?: string }) => (
+    <span data-testid="update-entry" data-variant={variant} />
+  ),
   useUpdatePromptSafe: () => ({ isDeferred: false }),
 }));
 
@@ -286,6 +297,15 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(topLeft.style.width).toBe("188px");
     expect(container.querySelector('[data-slot="main-top-bar"]')).not.toBeNull();
     expect(container.querySelector('[data-slot="main-canvas"]')?.className).toContain("mb-2");
+  });
+
+  it("shows the deferred update as a row in the sidebar and drawer, and as an icon on the collapsed rail", () => {
+    const { getByTestId } = renderDesktopShell();
+    const variantIn = (slot: string) =>
+      getByTestId(slot).querySelector('[data-testid="update-entry"]')?.getAttribute("data-variant");
+    expect(variantIn("v1-footer")).toBe("v1-row");
+    expect(variantIn("v1-compact-footer")).toBe("v1-row");
+    expect(variantIn("v1-rail-footer")).toBe("v1-rail");
   });
 
   it("reserves top-right caption clearance on the top TabBar on Windows titleBarOverlay and adapts leading inset on Linux/fullscreen", () => {

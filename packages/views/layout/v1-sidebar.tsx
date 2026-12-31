@@ -2716,13 +2716,17 @@ export function V1Sidebar({
   flushTop = false,
   showCollapseButton = true,
   footerSlot,
+  railFooterSlot,
   className,
 }: {
   /** Omit extra top inset when sitting beneath Desktop's 40px tab bar. */
   flushTop?: boolean;
   /** Hide the in-sidebar SidebarTrigger when Desktop's top bar hosts it. */
   showCollapseButton?: boolean;
+  /** Full-width platform row above the dock while the sidebar is expanded. */
   footerSlot?: ReactNode;
+  /** Icon-sized counterpart for the collapsed 52px rail. */
+  railFooterSlot?: ReactNode;
   className?: string;
 }) {
   const { open, isCompact, toggleSidebar } = useSidebar();
@@ -2777,7 +2781,7 @@ export function V1Sidebar({
           <V1CollapsedRailContent
             flushTop={flushTop}
             showCollapseButton={showCollapseButton}
-            footerSlot={footerSlot}
+            footerSlot={railFooterSlot}
           />
         </div>
       </aside>

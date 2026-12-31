@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -637,13 +637,13 @@ vi.mock("../settings/components/use-settings-tabs", () => ({
   },
 }));
 
-function renderV1Sidebar(defaultOpen = true) {
+function renderV1Sidebar(defaultOpen = true, props: ComponentProps<typeof V1Sidebar> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={RESOURCES}>
         <SidebarProvider defaultOpen={defaultOpen}>
-          <V1Sidebar />
+          <V1Sidebar {...props} />
         </SidebarProvider>
       </I18nProvider>
     </QueryClientProvider>,
@@ -993,6 +993,20 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     );
     const railHiddenPin = collapsedHiddenPin.container.querySelector('[data-slot="v1-sidebar-rail"]')!;
     expect(railHiddenPin.querySelector('[data-slot="v1-rail-section-pinned"]')).toBeNull();
+  });
+
+  it("gives the expanded footer and the collapsed rail their own platform slot", async () => {
+    const { container } = renderV1Sidebar(true, {
+      footerSlot: <span data-testid="footer-row" />,
+      railFooterSlot: <span data-testid="footer-icon" />,
+    });
+    await screen.findByText("Multica 1.0");
+    const expanded = container.querySelector('[data-slot="v1-sidebar-content"]')!;
+    const rail = container.querySelector('[data-slot="v1-sidebar-rail"]')!;
+    expect(expanded.querySelectorAll('[data-testid="footer-row"]')).toHaveLength(1);
+    expect(expanded.querySelector('[data-testid="footer-icon"]')).toBeNull();
+    expect(rail.querySelectorAll('[data-testid="footer-icon"]')).toHaveLength(1);
+    expect(rail.querySelector('[data-testid="footer-row"]')).toBeNull();
   });
 
   it("leads with Inbox and Chat, and puts agents & squads first in the bottom toolbar", async () => {

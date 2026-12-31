@@ -46,7 +46,11 @@ import {
   QUIET_TYPING_WINDOW_MS,
 } from "@multica/views/common/quiet-moment";
 import { useT } from "@multica/views/i18n";
-import { RAIL_ICON_BUTTON_CLASS } from "@multica/views/layout";
+import {
+  RAIL_ICON_BUTTON_CLASS,
+  V1_RAIL_DOT_CLASS,
+  V1_UNREAD_DOT_SLOT_CLASS,
+} from "@multica/views/layout";
 import { useNavigation } from "@multica/views/navigation";
 import type { UpdatePromptState } from "../../../shared/updater-types";
 
@@ -714,7 +718,16 @@ export function UpdatePromptCornerCard() {
   );
 }
 
+/**
+ * - `rail`: icon on the classic AppRail.
+ * - `v1-rail`: icon on the collapsed Multica 1.0 rail, with its smaller dot.
+ * - `v1-row`: labelled row aligned with the expanded Multica 1.0 sidebar. The
+ *   bottom dock has no spare width for another icon at the 200px minimum.
+ */
+type UpdateRailEntryVariant = "rail" | "v1-rail" | "v1-row";
+
 function UpdateRailEntryButton({
+  variant,
   version,
   open,
   prefersReducedMotion,
@@ -723,6 +736,7 @@ function UpdateRailEntryButton({
   onLater,
   onInstall,
 }: {
+  variant: UpdateRailEntryVariant;
   version: string;
   open: boolean;
   prefersReducedMotion: boolean;
@@ -734,12 +748,15 @@ function UpdateRailEntryButton({
   const { t } = useT("settings");
   const isPresent = useIsPresent();
   const label = t(($) => $.desktop.updates.banner_title);
+  const isRow = variant === "v1-row";
+  // A full-width row only fades; scaling it would shift its edges.
+  const hiddenScale = isRow ? 1 : 0.9;
 
   return (
     <motion.div
       data-slot="update-notification-entry"
       inert={!isPresent}
-      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.9 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, scale: hiddenScale }}
       animate={{
         opacity: 1,
         scale: 1,
@@ -750,32 +767,52 @@ function UpdateRailEntryButton({
       }}
       exit={{
         opacity: 0,
-        scale: prefersReducedMotion ? 1 : 0.9,
+        scale: prefersReducedMotion ? 1 : hiddenScale,
         transition: {
           duration: prefersReducedMotion ? 0 : UI_MOTION_DURATION.micro,
           ease: UI_EASE_IN,
         },
       }}
       className={cn(
-        "flex items-center justify-center",
+        !isRow && "flex items-center justify-center",
         !isPresent && "pointer-events-none",
       )}
     >
       <Popover open={open} onOpenChange={onOpenChange} modal={false}>
-        <TooltipHint label={label} side="right">
+        {isRow ? (
           <PopoverTrigger
-            aria-label={label}
             data-slot="update-notification-trigger"
-            className={cn(RAIL_ICON_BUTTON_CLASS, "group/update text-foreground")}
+            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left text-label text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground"
           >
-            <ArrowDownToLine aria-hidden="true" />
-            <span
-              aria-hidden="true"
-              data-slot="update-ready-dot"
-              className="pointer-events-none absolute top-1.5 right-1.5 size-2 rounded-full bg-success ring-2 ring-app-shell group-data-popup-open/update:ring-sidebar-accent"
-            />
+            <span className="flex size-4 shrink-0 items-center justify-center">
+              <ArrowDownToLine aria-hidden="true" className="size-[15px] text-muted-foreground" />
+            </span>
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span aria-hidden="true" className={V1_UNREAD_DOT_SLOT_CLASS}>
+              <span data-slot="update-ready-dot" className="size-1.5 rounded-full bg-success" />
+            </span>
           </PopoverTrigger>
-        </TooltipHint>
+        ) : (
+          <TooltipHint label={label} side="right">
+            <PopoverTrigger
+              aria-label={label}
+              data-slot="update-notification-trigger"
+              className={cn(RAIL_ICON_BUTTON_CLASS, "group/update text-foreground")}
+            >
+              <ArrowDownToLine aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                data-slot="update-ready-dot"
+                className={cn(
+                  variant === "v1-rail"
+                    ? V1_RAIL_DOT_CLASS
+                    : "absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-app-shell",
+                  "pointer-events-none bg-success group-data-popup-open/update:ring-sidebar-accent",
+                )}
+              />
+            </PopoverTrigger>
+          </TooltipHint>
+        )}
         <PopoverContent
           side="right"
           align="end"
@@ -802,7 +839,7 @@ function UpdateRailEntryButton({
  * the proactive bottom-right card (keeping Stage 1 free of duplicate cues), and
  * opens a local confirmation popover right beside the rail icon on click.
  */
-export function UpdateRailEntry() {
+export function UpdateRailEntry({ variant = "rail" }: { variant?: UpdateRailEntryVariant }) {
   const prefersReducedMotion = useReducedMotion();
   const { version, isDeferred, dismiss, install } = useUpdatePromptSafe();
   const [open, setOpen] = useState(false);
@@ -827,6 +864,7 @@ export function UpdateRailEntry() {
       {version !== null && isDeferred && (
         <UpdateRailEntryButton
           key="update-notification-rail"
+          variant={variant}
           version={version}
           open={open}
           prefersReducedMotion={prefersReducedMotion}
