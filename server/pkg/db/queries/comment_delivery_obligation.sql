@@ -27,7 +27,11 @@ INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
     actor_type, actor_id, originator_user_id, authoring_task_id
 )
-SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
+-- Pinning changes the locked row's revision and timestamp. An interrupted
+-- POST still delivers the original input, including any cancellation of it.
+SELECT c.workspace_id, c.issue_id, c.id, a.id,
+       COALESCE(sqlc.narg(post_revision)::bigint, c.revision), c.content,
+       CASE WHEN sqlc.narg(post_revision)::bigint IS NULL THEN c.updated_at ELSE c.created_at END,
        @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id

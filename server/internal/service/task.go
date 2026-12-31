@@ -9502,6 +9502,9 @@ func (s *TaskService) saveAgentComment(ctx context.Context, params db.CreateComm
 	}
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
+	if comment.ActorSource.Valid {
+		commentFields["actor_source"] = comment.ActorSource.String
+	}
 	commentFields["revision"] = comment.Revision
 	payload := map[string]any{
 		"comment":        commentFields,

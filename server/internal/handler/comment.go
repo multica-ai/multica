@@ -2676,11 +2676,11 @@ func isNoteComment(content string) bool {
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
 	source := commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}
-	outcomes, unrouted, _ := h.dispatchComment(ctx, issue, source, parentComment, suppressAgentIDs, steer, false)
+	outcomes, unrouted, _ := h.dispatchComment(ctx, issue, source, parentComment, suppressAgentIDs, steer)
 	return outcomes, unrouted
 }
 
-func (h *Handler) dispatchComment(ctx context.Context, issue db.Issue, source commentDeliverySource, parentComment *db.Comment, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, durable bool) ([]CommentTriggerOutcome, bool, error) {
+func (h *Handler) dispatchComment(ctx context.Context, issue db.Issue, source commentDeliverySource, parentComment *db.Comment, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool, error) {
 	comment := source.Comment
 	actorType, actorID, originatorUserID := source.ActorType, source.ActorID, source.OriginatorUserID
 	if isNoteComment(comment.Content) {
@@ -2690,7 +2690,7 @@ func (h *Handler) dispatchComment(ctx context.Context, issue db.Issue, source co
 	// handoff those errors must retain the marker and never pick a fallback.
 	reader := h
 	var reads *commentDeliveryReads
-	if durable {
+	if source.PostRevision.Valid {
 		reader, reads = h.commentDeliveryReader()
 	}
 	handoffPlan := &squadHandoffPlan{}
@@ -2887,7 +2887,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	}
 	obligation, err := h.Queries.UpsertCommentDeliveryObligation(ctx, db.UpsertCommentDeliveryObligationParams{
 		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
-		SourceRevision: comment.Revision, SourceContent: comment.Content,
+		SourceRevision: comment.Revision, SourceContent: comment.Content, PostRevision: source.PostRevision,
 		ActorType: source.ActorType, ActorID: actorID, OriginatorUserID: originatorID, AuthoringTaskID: comment.SourceTaskID,
 	})
 	if err != nil {
@@ -5034,11 +5034,6 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		return out, err
 	}
 	if err := service.SettleTerminalTaskState(ctx, qtx, out.CancelledTasks...); err != nil {
-		return out, err
-	}
-	if err := qtx.PurgeTaskCommentDrafts(ctx, db.PurgeTaskCommentDraftsParams{
-		WorkspaceID: target.WorkspaceID, IssueID: target.IssueID, ParentID: target.ID,
-	}); err != nil {
 		return out, err
 	}
 	// Separate statement on purpose: its snapshot postdates the locks above,

@@ -36,7 +36,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		`CREATE INDEX idx_attachment_issue ON attachment (issue_id) WHERE issue_id IS NOT NULL`,
 		`CREATE INDEX idx_attachment_comment ON attachment (comment_id) WHERE comment_id IS NOT NULL`,
 		// The tables the migrations index, with the keys they had before.
-		`CREATE TABLE task_comment_delivery (comment_id UUID PRIMARY KEY, workspace_id UUID NOT NULL, issue_id UUID NOT NULL)`,
+		`CREATE TABLE task_comment_delivery (comment_id UUID PRIMARY KEY, workspace_id UUID NOT NULL, issue_id UUID NOT NULL, parent_id UUID)`,
 		`CREATE TABLE task_supplement_capability (task_id UUID NOT NULL, workspace_id UUID NOT NULL, issue_id UUID NOT NULL)`,
 		`CREATE UNIQUE INDEX task_supplement_capability_task_uidx ON task_supplement_capability (task_id)`,
 		`CREATE TABLE task_supplement (task_id UUID NOT NULL, workspace_id UUID NOT NULL, issue_id UUID NOT NULL, comment_id UUID NOT NULL, PRIMARY KEY (comment_id, task_id))`,
@@ -72,7 +72,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		 FROM generate_series(1, 2000) i, generate_series(1, 5) c`,
 		`INSERT INTO task_supplement_capability
 		 SELECT gen_random_uuid(), md5('ws-' || i % 20)::uuid, md5('issue-' || i)::uuid FROM generate_series(1, 2000) i, generate_series(1, 10)`,
-		`INSERT INTO task_comment_delivery
+		`INSERT INTO task_comment_delivery (comment_id, workspace_id, issue_id)
 		 SELECT gen_random_uuid(), workspace_id, id FROM issue`,
 		`INSERT INTO task_supplement
 		 SELECT gen_random_uuid(), md5('ws-' || i % 20)::uuid, md5('issue-' || i)::uuid, gen_random_uuid() FROM generate_series(1, 2000) i, generate_series(1, 3)`,

@@ -2438,6 +2438,7 @@ type TaskCommentDelivery struct {
 	ParentID        pgtype.UUID        `json:"parent_id"`
 	Draft           pgtype.Text        `json:"draft"`
 	CommentRevision pgtype.Int8        `json:"comment_revision"`
+	ContentHash     []byte             `json:"content_hash"`
 	Confirmed       bool               `json:"confirmed"`
 	NextAttemptAt   pgtype.Timestamptz `json:"next_attempt_at"`
 }

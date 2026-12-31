@@ -11,11 +11,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const claimTaskCommentHandoffs = `-- name: ClaimTaskCommentHandoffs :many
+const claimTaskCommentHandoff = `-- name: ClaimTaskCommentHandoff :one
 WITH due AS (
     SELECT comment_id FROM task_comment_delivery
-    WHERE comment_revision IS NOT NULL AND next_attempt_at <= now()
-    ORDER BY next_attempt_at, comment_id LIMIT $1::int
+    -- Match the false side of the due index's draft predicate.
+    WHERE (comment_revision IS NULL) IS FALSE AND next_attempt_at <= now()
+    ORDER BY next_attempt_at, comment_id LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
 UPDATE task_comment_delivery d SET next_attempt_at = now() + interval '30 seconds'
@@ -23,52 +24,75 @@ FROM due WHERE due.comment_id = d.comment_id
 RETURNING d.workspace_id, d.issue_id, d.comment_id, d.comment_revision::bigint AS revision
 `
 
-type ClaimTaskCommentHandoffsRow struct {
+type ClaimTaskCommentHandoffRow struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
 	CommentID   pgtype.UUID `json:"comment_id"`
 	Revision    int64       `json:"revision"`
 }
 
-// The per-recipient obligation owns the dispatch lease. Space out scans of
-// unfinished handoffs so a stopped replica cannot starve other comments.
-func (q *Queries) ClaimTaskCommentHandoffs(ctx context.Context, batchSize int32) ([]ClaimTaskCommentHandoffsRow, error) {
-	rows, err := q.db.Query(ctx, claimTaskCommentHandoffs, batchSize)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ClaimTaskCommentHandoffsRow{}
-	for rows.Next() {
-		var i ClaimTaskCommentHandoffsRow
-		if err := rows.Scan(
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.CommentID,
-			&i.Revision,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// Claim only the next attempt. If a slow handoff runs the sweep out of
+// time, every unstarted item keeps its place ahead of that retry.
+func (q *Queries) ClaimTaskCommentHandoff(ctx context.Context) (ClaimTaskCommentHandoffRow, error) {
+	row := q.db.QueryRow(ctx, claimTaskCommentHandoff)
+	var i ClaimTaskCommentHandoffRow
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.CommentID,
+		&i.Revision,
+	)
+	return i, err
+}
+
+const claimUnreservedTaskCommentDraft = `-- name: ClaimUnreservedTaskCommentDraft :one
+WITH due AS (
+    SELECT d.comment_id FROM task_comment_delivery d
+    WHERE d.comment_revision IS NULL AND d.next_attempt_at <= now()
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_pending_report p
+          WHERE p.workspace_id = d.workspace_id AND p.issue_id = d.issue_id AND p.comment_id = d.comment_id
+      )
+    ORDER BY d.next_attempt_at, d.comment_id LIMIT 1
+    FOR UPDATE OF d SKIP LOCKED
+)
+UPDATE task_comment_delivery d SET next_attempt_at = now() + interval '30 seconds'
+FROM due WHERE due.comment_id = d.comment_id
+RETURNING d.comment_id, d.workspace_id, d.issue_id, d.task_id, d.parent_id, d.draft, d.comment_revision, d.content_hash, d.confirmed, d.next_attempt_at
+`
+
+// An older sweep may have retired the reservation after a progress post.
+// As for handoffs, back off only the draft about to be attempted.
+func (q *Queries) ClaimUnreservedTaskCommentDraft(ctx context.Context) (TaskCommentDelivery, error) {
+	row := q.db.QueryRow(ctx, claimUnreservedTaskCommentDraft)
+	var i TaskCommentDelivery
+	err := row.Scan(
+		&i.CommentID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.ParentID,
+		&i.Draft,
+		&i.CommentRevision,
+		&i.ContentHash,
+		&i.Confirmed,
+		&i.NextAttemptAt,
+	)
+	return i, err
 }
 
 const confirmTaskCommentHandoff = `-- name: ConfirmTaskCommentHandoff :exec
-INSERT INTO task_comment_delivery AS d (workspace_id, issue_id, task_id, comment_id, comment_revision, confirmed)
-SELECT c.workspace_id, c.issue_id, c.source_task_id, c.id, c.revision, TRUE
+INSERT INTO task_comment_delivery AS d (workspace_id, issue_id, task_id, comment_id, comment_revision, content_hash, confirmed)
+SELECT c.workspace_id, c.issue_id, c.source_task_id, c.id, 1, sha256(convert_to(c.content, 'UTF8')), TRUE
 FROM comment_idempotency_receipt r
 JOIN comment c ON c.id = r.comment_id AND c.workspace_id = r.workspace_id AND c.issue_id = r.issue_id
 WHERE r.workspace_id = $1 AND r.actor_type = 'agent' AND r.actor_id = $2
   AND r.idempotency_key = $3 AND r.issue_id = $4
   AND c.source_task_id = $5 AND c.author_type = r.actor_type AND c.author_id = r.actor_id
-  AND c.type = 'comment' AND c.revision = 1 AND c.parent_id IS NOT DISTINCT FROM $6::uuid
+  AND c.type = 'comment' AND c.parent_id IS NOT DISTINCT FROM $6::uuid
   AND c.content = $7 AND c.deleted_at IS NULL
 ON CONFLICT (comment_id) DO UPDATE SET confirmed = TRUE
-WHERE d.task_id = EXCLUDED.task_id AND d.comment_revision = EXCLUDED.comment_revision
+WHERE d.task_id = EXCLUDED.task_id AND d.content_hash = EXCLUDED.content_hash
 `
 
 type ConfirmTaskCommentHandoffParams struct {
@@ -83,6 +107,7 @@ type ConfirmTaskCommentHandoffParams struct {
 
 // Only the winning completion can extend authority to this exact POST.
 // A replica from before reply recovery may have saved just the receipt.
+// A receipt for the original POST covers revision 1, even after a pin.
 func (q *Queries) ConfirmTaskCommentHandoff(ctx context.Context, arg ConfirmTaskCommentHandoffParams) error {
 	_, err := q.db.Exec(ctx, confirmTaskCommentHandoff,
 		arg.WorkspaceID,
@@ -98,7 +123,8 @@ func (q *Queries) ConfirmTaskCommentHandoff(ctx context.Context, arg ConfirmTask
 
 const finishTaskCommentDraft = `-- name: FinishTaskCommentDraft :execrows
 UPDATE task_comment_delivery
-SET draft = NULL, parent_id = NULL, comment_revision = $1::bigint
+SET draft = NULL, parent_id = NULL, comment_revision = $1::bigint,
+    content_hash = sha256(convert_to(draft, 'UTF8')), next_attempt_at = now()
 WHERE workspace_id = $2 AND task_id = $3 AND comment_id = $4
   AND draft IS NOT NULL
 `
@@ -140,7 +166,7 @@ func (q *Queries) FinishTaskCommentHandoff(ctx context.Context, arg FinishTaskCo
 }
 
 const getTaskCommentDelivery = `-- name: GetTaskCommentDelivery :one
-SELECT comment_id, workspace_id, issue_id, task_id, parent_id, draft, comment_revision, confirmed, next_attempt_at FROM task_comment_delivery
+SELECT comment_id, workspace_id, issue_id, task_id, parent_id, draft, comment_revision, content_hash, confirmed, next_attempt_at FROM task_comment_delivery
 WHERE workspace_id = $1 AND issue_id = $2
   AND task_id = $3 AND comment_id = $4
 `
@@ -168,6 +194,7 @@ func (q *Queries) GetTaskCommentDelivery(ctx context.Context, arg GetTaskComment
 		&i.ParentID,
 		&i.Draft,
 		&i.CommentRevision,
+		&i.ContentHash,
 		&i.Confirmed,
 		&i.NextAttemptAt,
 	)
@@ -175,18 +202,22 @@ func (q *Queries) GetTaskCommentDelivery(ctx context.Context, arg GetTaskComment
 }
 
 const getTaskCommentHandoff = `-- name: GetTaskCommentHandoff :one
-SELECT d.comment_revision::bigint AS revision, t.status, t.originator_user_id, d.confirmed
-FROM task_comment_delivery d JOIN agent_task_queue t ON t.id = d.task_id AND t.issue_id = d.issue_id
-WHERE d.workspace_id = $1 AND d.issue_id = $2 AND d.comment_id = $3
-  AND d.task_id = $4 AND t.agent_id = $5 AND d.comment_revision IS NOT NULL
+SELECT d.comment_revision::bigint AS revision, COALESCE(t.status, '')::text AS status, t.originator_user_id, d.confirmed,
+       (d.content_hash = sha256(convert_to($1::text, 'UTF8')))::boolean AS input_matches
+FROM task_comment_delivery d
+LEFT JOIN agent_task_queue t ON t.id = d.task_id AND t.issue_id = d.issue_id
+    AND t.id = $2 AND t.agent_id = $3
+WHERE d.workspace_id = $4 AND d.issue_id = $5 AND d.comment_id = $6
+  AND d.comment_revision IS NOT NULL
 `
 
 type GetTaskCommentHandoffParams struct {
+	Content     string      `json:"content"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
 	CommentID   pgtype.UUID `json:"comment_id"`
-	TaskID      pgtype.UUID `json:"task_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
 type GetTaskCommentHandoffRow struct {
@@ -194,17 +225,21 @@ type GetTaskCommentHandoffRow struct {
 	Status           string      `json:"status"`
 	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
 	Confirmed        bool        `json:"confirmed"`
+	InputMatches     bool        `json:"input_matches"`
 }
 
 // Read the run and confirmation in the same snapshot. Completion can race
 // the original POST immediately after the receipt commits.
+// Return the marker even if the run was collected or a new edit changed
+// its source task. Neither can dispatch the POST, so retire it.
 func (q *Queries) GetTaskCommentHandoff(ctx context.Context, arg GetTaskCommentHandoffParams) (GetTaskCommentHandoffRow, error) {
 	row := q.db.QueryRow(ctx, getTaskCommentHandoff,
+		arg.Content,
+		arg.TaskID,
+		arg.AgentID,
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.CommentID,
-		arg.TaskID,
-		arg.AgentID,
 	)
 	var i GetTaskCommentHandoffRow
 	err := row.Scan(
@@ -212,6 +247,7 @@ func (q *Queries) GetTaskCommentHandoff(ctx context.Context, arg GetTaskCommentH
 		&i.Status,
 		&i.OriginatorUserID,
 		&i.Confirmed,
+		&i.InputMatches,
 	)
 	return i, err
 }
@@ -237,83 +273,9 @@ func (q *Queries) IsTaskCommentPending(ctx context.Context, arg IsTaskCommentPen
 	return exists, err
 }
 
-const listUnreservedTaskCommentDrafts = `-- name: ListUnreservedTaskCommentDrafts :many
-SELECT d.comment_id, d.workspace_id, d.issue_id, d.task_id, d.parent_id, d.draft, d.comment_revision, d.confirmed, d.next_attempt_at FROM task_comment_delivery d
-WHERE d.draft IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM issue_pending_report p WHERE p.issue_id = d.issue_id AND p.comment_id = d.comment_id
-)
-ORDER BY d.next_attempt_at, d.comment_id
-LIMIT $1
-`
-
-// A pre-upgrade sweeper can retire the report after seeing a progress
-// update. Only a successful write or explicit purge consumes the draft.
-func (q *Queries) ListUnreservedTaskCommentDrafts(ctx context.Context, rowLimit int32) ([]TaskCommentDelivery, error) {
-	rows, err := q.db.Query(ctx, listUnreservedTaskCommentDrafts, rowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []TaskCommentDelivery{}
-	for rows.Next() {
-		var i TaskCommentDelivery
-		if err := rows.Scan(
-			&i.CommentID,
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.TaskID,
-			&i.ParentID,
-			&i.Draft,
-			&i.CommentRevision,
-			&i.Confirmed,
-			&i.NextAttemptAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const purgeTaskCommentDrafts = `-- name: PurgeTaskCommentDrafts :exec
-WITH withdrawn AS (
-    DELETE FROM task_comment_delivery
-    WHERE workspace_id = $1 AND draft IS NOT NULL
-      AND (task_id = $2::uuid
-           OR (issue_id = $3::uuid AND parent_id = $4::uuid))
-    RETURNING issue_id, comment_id, task_id
-)
-DELETE FROM issue_pending_report p USING withdrawn w
-WHERE p.issue_id = w.issue_id AND p.comment_id = w.comment_id
-  AND p.workspace_id = $1 AND p.owed_by_task_id = w.task_id AND NOT p.reply_posted
-`
-
-type PurgeTaskCommentDraftsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	TaskID      pgtype.UUID `json:"task_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	ParentID    pgtype.UUID `json:"parent_id"`
-}
-
-// A concurrent poster must still own this draft in the transaction that
-// writes the comment. A log purge or parent deletion that gets here first
-// withdraws only the affected drafts and their notification reservations.
-func (q *Queries) PurgeTaskCommentDrafts(ctx context.Context, arg PurgeTaskCommentDraftsParams) error {
-	_, err := q.db.Exec(ctx, purgeTaskCommentDrafts,
-		arg.WorkspaceID,
-		arg.TaskID,
-		arg.IssueID,
-		arg.ParentID,
-	)
-	return err
-}
-
 const recordTaskCommentHandoff = `-- name: RecordTaskCommentHandoff :exec
-INSERT INTO task_comment_delivery (workspace_id, issue_id, task_id, comment_id, comment_revision)
-SELECT c.workspace_id, c.issue_id, t.id, c.id, c.revision
+INSERT INTO task_comment_delivery (workspace_id, issue_id, task_id, comment_id, comment_revision, content_hash)
+SELECT c.workspace_id, c.issue_id, t.id, c.id, c.revision, sha256(convert_to(c.content, 'UTF8'))
 FROM comment c
 JOIN agent_task_queue t ON t.id = c.source_task_id AND t.agent_id = c.author_id AND t.issue_id = c.issue_id
 WHERE c.workspace_id = $1 AND c.id = $2 AND t.status = 'running'
@@ -331,9 +293,15 @@ func (q *Queries) RecordTaskCommentHandoff(ctx context.Context, arg RecordTaskCo
 	return err
 }
 
-const reserveTaskComment = `-- name: ReserveTaskComment :exec
+const reserveTaskComment = `-- name: ReserveTaskComment :execrows
 INSERT INTO task_comment_delivery (workspace_id, issue_id, task_id, comment_id, parent_id, draft, confirmed)
-VALUES ($1, $2, $3, $4, $5, $6::text, TRUE)
+SELECT $1, $2, $3, $4, $5::uuid, $6::text, TRUE
+WHERE $5::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment c
+    WHERE c.id = $5::uuid AND c.issue_id = $2
+      AND c.workspace_id = $1 AND c.deleted_at IS NULL
+    FOR SHARE NOWAIT
+)
 `
 
 type ReserveTaskCommentParams struct {
@@ -345,8 +313,12 @@ type ReserveTaskCommentParams struct {
 	Draft       string      `json:"draft"`
 }
 
-func (q *Queries) ReserveTaskComment(ctx context.Context, arg ReserveTaskCommentParams) error {
-	_, err := q.db.Exec(ctx, reserveTaskComment,
+// A parent deleted before completion has already withdrawn the reply.
+// Hold a live parent until the reservation commits, so a later deletion
+// sees it. Completion owns the task: retry instead of waiting on a delete
+// that may in turn need that task.
+func (q *Queries) ReserveTaskComment(ctx context.Context, arg ReserveTaskCommentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveTaskComment,
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.TaskID,
@@ -354,5 +326,8 @@ func (q *Queries) ReserveTaskComment(ctx context.Context, arg ReserveTaskComment
 		arg.ParentID,
 		arg.Draft,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

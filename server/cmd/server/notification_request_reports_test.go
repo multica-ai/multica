@@ -1323,7 +1323,7 @@ func (f dispatchFunc) DispatchSynthesizedCommentTriggers(_ context.Context, _ db
 func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 	// A run posts its final reply. listed is its reservation as a sweep saw it
 	// before that. announce lets its server go on.
-	write := func(t *testing.T, fx *requestFixture, run, output string) (reply string, listed db.IssuePendingReport, announce func()) {
+	write := func(t *testing.T, fx *requestFixture, run, output string, pending ...protocol.PendingIssueReply) (reply string, listed db.IssuePendingReport, announce func()) {
 		t.Helper()
 		var held []events.Event
 		bus := events.New()
@@ -1340,8 +1340,8 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 			}
 			listed = rows[0]
 		}}
-		if _, err := service.NewTaskService(db.New(testPool), list, nil, bus).
-			CompleteTask(t.Context(), parseUUID(run), result, "", "", "", false, "", ""); err != nil {
+		if _, _, err := service.NewTaskService(db.New(testPool), list, nil, bus).
+			CompleteTaskWithTransition(t.Context(), parseUUID(run), result, "", "", "", false, "", "", pending...); err != nil {
 			t.Fatal(err)
 		}
 		if err := testPool.QueryRow(t.Context(), `SELECT id FROM comment WHERE source_task_id = $1`, run).Scan(&reply); err != nil {
@@ -1453,6 +1453,52 @@ func TestRequestReports_FinalReplyTakenOver(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// A recovered CLI reply uses its own comment ID. Hold the original
+	// notification until a second replica has seen the posted reservation.
+	for _, first := range []string{"the sweep", "both at once", "the task was deleted", "the first notification failed"} {
+		t.Run("recovered CLI mention/"+first, func(t *testing.T) {
+			fx, p := setup(t)
+			fx.f.Cleanup(t, "DELETE FROM task_comment_delivery WHERE issue_id=$1", fx.issueID)
+			fx.f.Cleanup(t, "DELETE FROM comment_idempotency_receipt WHERE issue_id=$1", fx.issueID)
+			parent, runs := fx.ask(t, p.me, "", fx.workerA)
+			reply, _, announce := write(t, fx, runs[0], "done", protocol.PendingIssueReply{
+				IssueID: fx.issueID, ParentID: parent, Content: memberMention(p.outsider) + " please review",
+				IdempotencyKey: protocol.TaskCommentKeyPrefix + strings.Repeat(strings.ReplaceAll(runs[0], "-", ""), 2),
+			})
+			if first == "the task was deleted" {
+				fx.f.Exec(t, "DELETE FROM agent_task_queue WHERE id=$1", runs[0])
+			}
+			if first == "the first notification failed" {
+				restore := fx.failInbox(t, p.follower)
+				announce()
+				restore()
+				wantInbox(t, fx, "transaction rolled back", reply)
+			}
+			fx.age(t, "5 minutes")
+			if first == "the sweep" {
+				wantHiddenFromLegacySweep(t, fx)
+			}
+			if first != "both at once" {
+				sweepReports(t, fx.bus)
+				announce()
+			} else {
+				done := make(chan struct{})
+				go func() { defer close(done); announce() }()
+				sweepReports(t, fx.bus)
+				<-done
+			}
+			sweepReports(t, fx.bus)
+			if first == "the task was deleted" {
+				wantInbox(t, fx, "after the run is gone", reply, "outsider: mentioned", "follower: new_comment")
+			} else {
+				wantInbox(t, fx, "after both replicas", reply, "me: new_comment", "outsider: mentioned", "follower: new_comment")
+			}
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
 	}
 
 	// A handoff is not the result, unless nobody took over. The agent is started
@@ -1953,6 +1999,47 @@ func settleRecoveries(t *testing.T, run string) {
 	}
 }
 
+// A legacy sweeper that has already listed a CLI reply cannot recheck its
+// reservation under the issue lock. It must never see it in the first place.
+func wantHiddenFromLegacySweep(t *testing.T, fx *requestFixture) {
+	t.Helper()
+	if n := fx.f.Count(t, `SELECT count(*) FROM issue_pending_report
+		WHERE issue_id=$1 AND owed_by_task_id IS NOT NULL
+		AND created_at < now() - interval '1 minute'`, fx.issueID); n != 0 {
+		t.Fatalf("legacy sweep can take over %d recovered replies", n)
+	}
+}
+
+// During an upgrade an old server can retire the notification reservations.
+// A full batch of drafts that cannot post must still let the next one through.
+func TestRequestReports_UnreservedDraftsYieldToReadyReply(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	fx.f.Cleanup(t, "DELETE FROM task_comment_delivery WHERE issue_id=$1", fx.issueID)
+	fx.f.Cleanup(t, "DELETE FROM issue_pending_report WHERE issue_id=$1", fx.issueID)
+	reserve := func(agent, body, due string) string {
+		run := fx.run(t, agent, testutil.Cols{"status": "completed", "completed_at": testutil.Raw("now()")})
+		fx.f.Exec(t, `INSERT INTO task_comment_delivery
+			(comment_id, workspace_id, issue_id, task_id, draft, confirmed, next_attempt_at)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, TRUE, $5::timestamptz)`,
+			fx.f.WorkspaceID, fx.issueID, run, body, due)
+		return run
+	}
+	for range issueNotifySweepBatch {
+		reserve(fx.workerA, "Blocked", "-infinity")
+	}
+	ready := reserve(fx.workerB, "Ready", "2000-01-01")
+	fx.failWrites(t, "comment", "NEW.author_id = '"+fx.workerA+"'::uuid")
+	for range 2 {
+		sweepReports(t, fx.bus)
+	}
+	if n := fx.f.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1 AND content='Ready'", ready); n != 1 {
+		t.Fatalf("ready replies = %d, want 1 after two sweeps", n)
+	}
+	if n := fx.f.Count(t, "SELECT count(*) FROM task_comment_delivery WHERE issue_id=$1 AND draft='Blocked'", fx.issueID); n != issueNotifySweepBatch {
+		t.Fatalf("kept %d failed drafts, want %d", n, issueNotifySweepBatch)
+	}
+}
+
 // A progress update is not the final review. If the server stops after it
 // commits the completion, the sweep must deliver the CLI reply it reserved.
 func TestRequestReports_InterruptedCLIReplyAfterProgress(t *testing.T) {
@@ -1976,11 +2063,12 @@ func interruptedCLIReply(t *testing.T, legacySweep bool) {
 		t.Fatal(err)
 	}
 	restore()
+	fx.age(t, "5 minutes")
+	wantHiddenFromLegacySweep(t, fx)
 	if legacySweep {
-		// The old sweep mistook the progress comment for the final reply.
+		// A missing reservation still must not strand a saved draft.
 		fx.f.Exec(t, "DELETE FROM issue_pending_report WHERE owed_by_task_id=$1", run)
 	}
-	fx.age(t, "5 minutes")
 	sweepReports(t, fx.bus)
 	sweepReports(t, fx.bus)
 	var id string

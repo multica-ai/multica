@@ -6089,7 +6089,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			"task_id", taskID,
 			"failure_reason", taskfailure.ReasonAgentContextOverflow,
 		)
-		h.failTask(w, r, taskID, workspaceID, protocol.TaskFailRequest{
+		task := h.failTask(w, r, run.ID, protocol.TaskFailRequest{
 			Error:          req.Output,
 			FailureReason:  string(taskfailure.ReasonAgentContextOverflow),
 			SessionID:      req.SessionID,
@@ -6102,6 +6102,11 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			SessionRolloutMissing: req.SessionRolloutMissing,
 			RetiredSessionID:      req.RetiredSessionID,
 		})
+		if task != nil {
+			// Withdraw all drafts on failure, including a replay after a
+			// lost response. A prior successful completion keeps its receipts.
+			h.finishCompletion(w, r, workspaceID, task, callback, false)
+		}
 		return
 	}
 
@@ -6121,6 +6126,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to complete task")
 		return
 	}
+	h.finishCompletion(w, r, workspaceID, task, callback, transitioned)
+}
+
+func (h *Handler) finishCompletion(w http.ResponseWriter, r *http.Request, workspaceID string, task *db.AgentTaskQueue, callback completionWithReplies, transitioned bool) {
 	receipt, handoffErr := h.confirmIssueReplies(r.Context(), parseUUID(workspaceID), *task, callback, transitioned)
 	if transitioned {
 		h.afterTaskCompletion(r, task)
@@ -6128,8 +6137,15 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	if handoffErr != nil {
 		// Keep the callback in the daemon's outbox on a temporary read
 		// failure. The next attempt checks for an existing handoff first.
-		slog.Warn("finish pending issue reply failed", "task_id", taskID, "error", handoffErr)
+		slog.Warn("finish pending issue reply failed", "task_id", uuidToString(task.ID), "error", handoffErr)
 		writeError(w, http.StatusInternalServerError, "failed to confirm issue reply")
+		return
+	}
+	if isTerminalTaskStatus(task.Status) && len(receipt.SettledIssueReplyKeys) != len(callback.Replies) {
+		// A committed completion cannot claim another receipt. Returning a
+		// partial 200 here would keep the entire batch in the outbox forever.
+		// The daemon quarantines a persistently rejected report intact.
+		writeError(w, http.StatusBadRequest, "completed task has no matching receipt for a pending issue reply")
 		return
 	}
 	if len(receipt.SettledIssueReplyKeys) != 0 {
@@ -6848,7 +6864,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 
 	// Verify the caller owns this task's workspace.
-	_, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+	run, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
 	if !ok {
 		return
 	}
@@ -6863,21 +6879,23 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	// same transaction (GH #7098).
 	sanitizeTaskFailRequest(&req)
 
-	h.failTask(w, r, taskID, workspaceID, req)
+	if task := h.failTask(w, r, run.ID, req); task != nil {
+		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	}
 }
 
-// failTask records a terminal failure and writes the response. Shared by the
+// failTask returns the terminal task or writes an error. Shared by the
 // /fail endpoint and by CompleteTask's context-exhaustion normalization so a
 // run re-classified at the /complete boundary lands through exactly the same
 // transaction, token revocation and runtime wake-up as one the daemon reported
 // as failed itself.
-func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, workspaceID string, req protocol.TaskFailRequest) {
+func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, req protocol.TaskFailRequest) *db.AgentTaskQueue {
 	// MUL-5305: SessionRolloutMissing is applied inside FailTask's terminal
 	// transaction — forcing session_id NULL (overriding the COALESCE that would
 	// keep a stale mid-flight pin) and flagging the row in the same commit that
 	// creates and wakes the auto-retry, so the retry can never claim the withheld
 	// pointer or miss the continuity gap.
-	task, transitioned, err := h.TaskService.FailTaskWithTransition(r.Context(), parseUUID(taskID), req)
+	task, transitioned, err := h.TaskService.FailTaskWithTransition(r.Context(), taskID, req)
 	if err != nil {
 		// A FailTask error is an infrastructure failure (the terminal
 		// transaction that also clears the withheld session, writes the
@@ -6886,13 +6904,12 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		// 400 as permanent and bails without retrying (postJSONWithRetry /
 		// isTransientError) — retries and the fail, gap flag, and retry land
 		// exactly once (MUL-5305). An invalid request body still returns 400 above.
-		slog.Warn("fail task failed", "task_id", taskID, "error", err)
+		slog.Warn("fail task failed", "task_id", uuidToString(taskID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to fail task")
-		return
+		return nil
 	}
 	if !transitioned {
-		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
-		return
+		return task
 	}
 	h.TaskService.NotifyTaskFinished(*task)
 
@@ -6904,8 +6921,8 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
-	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
-	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
+	slog.Info("task failed", "task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
+	return task
 }
 
 // Task Messages (live agent output)

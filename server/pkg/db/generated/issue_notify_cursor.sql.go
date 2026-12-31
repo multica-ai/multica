@@ -28,16 +28,17 @@ func (q *Queries) ClearPendingIssueNotify(ctx context.Context, issueID pgtype.UU
 
 const deletePendingReport = `-- name: DeletePendingReport :exec
 DELETE FROM issue_pending_report
-WHERE issue_id = $1 AND comment_id = $2
+WHERE workspace_id = $1 AND issue_id = $2 AND comment_id = $3
 `
 
 type DeletePendingReportParams struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	CommentID pgtype.UUID `json:"comment_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
 func (q *Queries) DeletePendingReport(ctx context.Context, arg DeletePendingReportParams) error {
-	_, err := q.db.Exec(ctx, deletePendingReport, arg.IssueID, arg.CommentID)
+	_, err := q.db.Exec(ctx, deletePendingReport, arg.WorkspaceID, arg.IssueID, arg.CommentID)
 	return err
 }
 
@@ -180,9 +181,10 @@ func (q *Queries) GetTaskRequest(ctx context.Context, taskID pgtype.UUID) (pgtyp
 
 const insertOwedReply = `-- name: InsertOwedReply :exec
 INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at)
-SELECT issue.id, $1, issue.workspace_id, $2, $3::uuid, $4
+SELECT issue.id, $1, issue.workspace_id, $2, $3::uuid,
+       CASE WHEN $4::boolean THEN 'infinity'::timestamptz ELSE $5::timestamptz END
 FROM issue
-WHERE issue.id = $5
+WHERE issue.id = $6
 ON CONFLICT (issue_id, comment_id) DO NOTHING
 `
 
@@ -190,17 +192,21 @@ type InsertOwedReplyParams struct {
 	CommentID     pgtype.UUID        `json:"comment_id"`
 	RequestTaskID pgtype.UUID        `json:"request_task_id"`
 	TaskID        pgtype.UUID        `json:"task_id"`
+	Recovered     bool               `json:"recovered"`
 	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
 	IssueID       pgtype.UUID        `json:"issue_id"`
 }
 
-// Reserves the comment for a completed run's final reply. Its id is derived from
-// the run, so a run is only ever reserved once.
+// Legacy sweepers only understand the one summary named after the run.
+// Keep a recovered post out of their age-based scan while it is owed.
+// InsertPendingReport replaces infinity with the real comment timestamp
+// as soon as its notifications commit.
 func (q *Queries) InsertOwedReply(ctx context.Context, arg InsertOwedReplyParams) error {
 	_, err := q.db.Exec(ctx, insertOwedReply,
 		arg.CommentID,
 		arg.RequestTaskID,
 		arg.TaskID,
+		arg.Recovered,
 		arg.CompletedAt,
 		arg.IssueID,
 	)
@@ -291,18 +297,20 @@ func (q *Queries) IsDelegatedRecoveryStranded(ctx context.Context, taskID pgtype
 const isReplyOwed = `-- name: IsReplyOwed :one
 SELECT EXISTS (
     SELECT 1 FROM issue_pending_report
-    WHERE issue_id = $1 AND comment_id = $2 AND owed_by_task_id IS NOT NULL
+    WHERE workspace_id = $1 AND issue_id = $2
+      AND comment_id = $3 AND owed_by_task_id IS NOT NULL
 )
 `
 
 type IsReplyOwedParams struct {
-	IssueID   pgtype.UUID `json:"issue_id"`
-	CommentID pgtype.UUID `json:"comment_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
-// Whether a final reply is still to be posted, or to be handled once posted.
+// Whether a final or recovered reply is still to be posted or handled.
 func (q *Queries) IsReplyOwed(ctx context.Context, arg IsReplyOwedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isReplyOwed, arg.IssueID, arg.CommentID)
+	row := q.db.QueryRow(ctx, isReplyOwed, arg.WorkspaceID, arg.IssueID, arg.CommentID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -528,15 +536,19 @@ func (q *Queries) ListOnlineRuntimeIDs(ctx context.Context, ids []pgtype.UUID) (
 }
 
 const listOverdueReplies = `-- name: ListOverdueReplies :many
-SELECT issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, reply_posted, created_at FROM issue_pending_report
-WHERE owed_by_task_id IS NOT NULL
-  AND created_at < now() - interval '1 minute'
-ORDER BY created_at, comment_id
+SELECT p.issue_id, p.comment_id, p.workspace_id, p.request_task_id, p.owed_by_task_id, p.reply_posted, p.created_at FROM issue_pending_report p
+LEFT JOIN agent_task_queue t ON p.created_at = 'infinity'
+    AND t.id = p.owed_by_task_id AND t.issue_id = p.issue_id
+WHERE p.owed_by_task_id IS NOT NULL
+  AND COALESCE(NULLIF(p.created_at, 'infinity'), t.completed_at, '-infinity') < now() - interval '1 minute'
+ORDER BY COALESCE(NULLIF(p.created_at, 'infinity'), t.completed_at) NULLS FIRST, p.comment_id
 LIMIT $1
 `
 
 // The server posts and handles a final reply right after the run is marked
 // completed. One still here after a minute failed, or its server stopped.
+// For recovered posts use the run's completion time. If the task has
+// since been collected, handle the posted comment without waiting.
 func (q *Queries) ListOverdueReplies(ctx context.Context, rowLimit int32) ([]IssuePendingReport, error) {
 	rows, err := q.db.Query(ctx, listOverdueReplies, rowLimit)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 
 type commentDeliverySource struct {
 	Comment          db.Comment
+	PostRevision     pgtype.Int8 // Set only for a task's durable POST handoff.
 	ActorType        string
 	ActorID          string
 	OriginatorUserID string
@@ -59,20 +60,6 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 		return fmt.Errorf("claim comment obligations: %w", err)
 	}
 	var failures []error
-	// A saved task comment can still be between its commit and the first
-	// recipient, or between recipients. Replay that admission separately.
-	handoffs, err := h.Queries.ClaimTaskCommentHandoffs(ctx, maxPerTick)
-	if err != nil {
-		failures = append(failures, fmt.Errorf("claim task comment handoffs: %w", err))
-	}
-	for _, item := range handoffs {
-		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
-		err := h.retryTaskCommentHandoff(attempt, item)
-		stop()
-		if err != nil {
-			failures = append(failures, fmt.Errorf("handoff comment %s: %w", uuidToString(item.CommentID), err))
-		}
-	}
 	for _, obligation := range pending {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(append(failures, err)...)
@@ -82,6 +69,33 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 		stop()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("replay comment %s for agent %s: %w", uuidToString(obligation.CommentID), uuidToString(obligation.AgentID), err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// DrainTaskCommentHandoffs resumes a saved comment interrupted before
+// admission of the first recipient or between two recipients.
+func (h *Handler) DrainTaskCommentHandoffs(ctx context.Context, maxPerTick int32) error {
+	if maxPerTick <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	var failures []error
+	for range min(maxPerTick, 50) {
+		item, err := h.Queries.ClaimTaskCommentHandoff(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return errors.Join(append(failures, fmt.Errorf("claim task comment handoff: %w", err))...)
+		}
+		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+		err = h.retryTaskCommentHandoff(attempt, item)
+		stop()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("handoff comment %s: %w", uuidToString(item.CommentID), err))
 		}
 	}
 	return errors.Join(failures...)

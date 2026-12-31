@@ -113,10 +113,14 @@ func reserveCompletionReplies(ctx context.Context, q *db.Queries, task db.AgentT
 			}
 			continue
 		}
-		if err := q.ReserveTaskComment(ctx, db.ReserveTaskCommentParams{
+		reserved, err := q.ReserveTaskComment(ctx, db.ReserveTaskCommentParams{
 			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, TaskID: task.ID, CommentID: id, ParentID: parent, Draft: draft.Content,
-		}); err != nil {
+		})
+		if err != nil {
 			return nil, err
+		}
+		if reserved == 0 {
+			continue // Deleted parent. Keep the receipt, never the draft.
 		}
 		if err := reserveReply(ctx, q, task, id); err != nil {
 			return nil, err
@@ -209,7 +213,8 @@ func reserveReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, id
 		return fmt.Errorf("find the run's request: %w", err)
 	}
 	if err := q.InsertOwedReply(ctx, db.InsertOwedReplyParams{
-		IssueID: task.IssueID, CommentID: id, RequestTaskID: request, TaskID: task.ID, CompletedAt: task.CompletedAt,
+		IssueID: task.IssueID, CommentID: id, RequestTaskID: request, TaskID: task.ID,
+		CompletedAt: task.CompletedAt, Recovered: id != FinalReplyID(task.ID),
 	}); err != nil {
 		return fmt.Errorf("reserve final reply: %w", err)
 	}
@@ -292,7 +297,7 @@ func (s *TaskService) StartFinalReplyMentions(ctx context.Context, issue db.Issu
 	if s.CommentTriggers == nil {
 		return
 	}
-	owed, err := s.Queries.IsReplyOwed(ctx, db.IsReplyOwedParams{IssueID: issue.ID, CommentID: reply.ID})
+	owed, err := s.Queries.IsReplyOwed(ctx, db.IsReplyOwedParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, CommentID: reply.ID})
 	if err != nil {
 		slog.Warn("final reply: check reservation failed", "comment_id", util.UUIDToString(reply.ID), "error", err)
 	}

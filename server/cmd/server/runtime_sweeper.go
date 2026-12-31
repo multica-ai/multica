@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -171,17 +172,25 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 
 type commentDeliveryDrainer interface {
 	DrainCommentDeliveryObligations(context.Context, int32) error
+	DrainTaskCommentHandoffs(context.Context, int32) error
 }
 
 func runCommentDeliveryObligationSweeper(ctx context.Context, drainer commentDeliveryDrainer) {
-	sweep := func() {
-		if err := drainer.DrainCommentDeliveryObligations(ctx, 50); err != nil && ctx.Err() == nil {
-			slog.Warn("comment delivery obligation replay failed", "error", err)
+	// Each queue owns its tick and deadline. Slow handoffs cannot run
+	// down the leases of obligations another loop has already claimed.
+	run := func(message string, drain func(context.Context, int32) error) {
+		sweep := func() {
+			if err := drain(ctx, 50); err != nil && ctx.Err() == nil {
+				slog.Warn(message, "error", err)
+			}
 		}
+		sweep()
+		runPeriodicSweep(ctx, 5*time.Second, sweep)
 	}
-	// Recover durable input at startup, before waiting for the first tick.
-	sweep()
-	runPeriodicSweep(ctx, 5*time.Second, sweep)
+	var wg sync.WaitGroup
+	wg.Go(func() { run("task comment handoff replay failed", drainer.DrainTaskCommentHandoffs) })
+	run("comment delivery obligation replay failed", drainer.DrainCommentDeliveryObligations)
+	wg.Wait()
 }
 
 func runRuntimeGCSweeper(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Queries, metrics *obsmetrics.BusinessMetrics, publisher runtimeGCEventPublisher) {

@@ -3405,7 +3405,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 			if updatePendingIssueReply(client, protocol.PendingIssueReply{
 				IssueID: issueID, ParentID: parentID, Content: content, IdempotencyKey: idempotencyKey,
 			}, replace) {
-				fmt.Fprintln(os.Stderr, "The daemon accepted this reply for recovery if the run completes. Delivery is still unconfirmed.")
+				fmt.Fprintln(os.Stderr, "The daemon accepted this reply for recovery if the run completes. Delivery is still unconfirmed. To replace earlier drafts in this thread, send your revision with --replace-pending.")
 			}
 		}
 		return fmt.Errorf("add comment: %w", err)

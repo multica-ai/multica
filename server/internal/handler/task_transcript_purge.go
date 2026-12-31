@@ -57,13 +57,6 @@ func (h *Handler) PurgeTaskTranscript(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to clear run log")
 		return
 	}
-	if err := qtx.PurgeTaskCommentDrafts(r.Context(), db.PurgeTaskCommentDraftsParams{
-		WorkspaceID: member.WorkspaceID, TaskID: task.ID,
-	}); err != nil {
-		slog.Error("purge task reply draft failed", "task_id", uuidToString(task.ID), "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to clear run log")
-		return
-	}
 	deleted, err := qtx.DeleteTaskMessages(r.Context(), task.ID)
 	if err != nil {
 		slog.Error("purge task transcript: delete failed", "task_id", uuidToString(task.ID), "error", err)

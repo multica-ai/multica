@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -88,8 +89,12 @@ func (h *Handler) finishPendingIssueReply(ctx context.Context, workspaceID pgtyp
 		// A stale completion cannot confirm a key it never reserved.
 		return service.HasSquadLeaderNoActionEvaluationForTask(ctx, h.Queries, task)
 	}
-	if err != nil || receipt.IssueID != task.IssueID {
+	if err != nil {
 		return false, err
+	}
+	// The original target survives even if the comment has been removed.
+	if receipt.IssueID != task.IssueID || !bytes.Equal(receipt.RequestFingerprint, service.CommentTargetFingerprint(task.IssueID, parent, "comment")) {
+		return false, nil
 	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: receipt.CommentID, WorkspaceID: workspaceID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -123,7 +128,7 @@ func (h *Handler) finishPendingIssueReply(ctx context.Context, workspaceID pgtyp
 func (h *Handler) dispatchTaskComment(ctx context.Context, issue db.Issue, comment db.Comment, parent *db.Comment) ([]CommentTriggerOutcome, bool, error) {
 	row, err := h.Queries.GetTaskCommentHandoff(ctx, db.GetTaskCommentHandoffParams{
 		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, CommentID: comment.ID,
-		TaskID: comment.SourceTaskID, AgentID: comment.AuthorID,
+		TaskID: comment.SourceTaskID, AgentID: comment.AuthorID, Content: comment.Content,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
@@ -134,12 +139,13 @@ func (h *Handler) dispatchTaskComment(ctx context.Context, issue db.Issue, comme
 	var outcomes []CommentTriggerOutcome
 	var unrouted bool
 	allowed := row.Status == "running" || (row.Status == "completed" && row.Confirmed)
-	if allowed && !comment.DeletedAt.Valid && row.Revision == comment.Revision {
+	if allowed && !comment.DeletedAt.Valid && comment.Revision >= row.Revision && row.InputMatches {
 		source := commentDeliverySource{
 			Comment: comment, ActorType: "agent", ActorID: uuidToString(comment.AuthorID),
 			OriginatorUserID: uuidToString(row.OriginatorUserID),
+			PostRevision:     pgtype.Int8{Int64: row.Revision, Valid: true},
 		}
-		outcomes, unrouted, err = h.dispatchComment(ctx, issue, source, parent, comment.SuppressedAgentIds, commentSteerRequest{}, true)
+		outcomes, unrouted, err = h.dispatchComment(ctx, issue, source, parent, comment.SuppressedAgentIds, commentSteerRequest{})
 		if err != nil {
 			return outcomes, unrouted, err
 		}
@@ -153,11 +159,11 @@ func (h *Handler) finishTaskCommentHandoff(ctx context.Context, workspaceID, com
 	})
 }
 
-func (h *Handler) retryTaskCommentHandoff(ctx context.Context, item db.ClaimTaskCommentHandoffsRow) error {
+func (h *Handler) retryTaskCommentHandoff(ctx context.Context, item db.ClaimTaskCommentHandoffRow) error {
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 		WorkspaceID: item.WorkspaceID, ID: item.CommentID,
 	})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (comment.DeletedAt.Valid || comment.Revision != item.Revision || comment.IssueID != item.IssueID)) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (comment.DeletedAt.Valid || comment.IssueID != item.IssueID)) {
 		return h.finishTaskCommentHandoff(ctx, item.WorkspaceID, item.CommentID, item.Revision)
 	}
 	if err != nil {

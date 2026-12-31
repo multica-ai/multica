@@ -66,7 +66,7 @@ func TestRunIssueCommentAddHandsUnconfirmedReplyToDaemon(t *testing.T) {
 	if err := runIssueCommentAdd(cmd, []string{"TST-123"}); err == nil {
 		t.Fatal("expected comment error")
 	}
-	if report := output.read(); !strings.Contains(report, "daemon accepted") || !strings.Contains(report, "Rerunning this exact command") {
+	if report := output.read(); !strings.Contains(report, "daemon accepted") || !strings.Contains(report, "--replace-pending") || !strings.Contains(report, "Rerunning this exact command") {
 		t.Fatalf("missing delivery status on stderr: %q", report)
 	}
 	if len(keys) != 1 || len(replies) != 1 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -228,7 +229,7 @@ func TestPendingIssueReplyResumesCommittedCompletion(t *testing.T) {
 	}
 	unrelated := f
 	unrelated.reply.IdempotencyKey = protocol.TaskCommentKeyPrefix + strings.Repeat("a", 64)
-	testutil.Call(t, testHandler.CompleteTask, unrelated.complete(t)).Want(http.StatusOK)
+	testutil.Call(t, testHandler.CompleteTask, unrelated.complete(t)).Want(http.StatusBadRequest)
 	if n := countQueuedLeaderTasksForIssue(t, f.reply.IssueID, f.leader); n != 0 {
 		t.Fatal("unrelated callback dispatched a review")
 	}
@@ -240,11 +241,19 @@ func TestPendingIssueReplyResumesCommittedCompletion(t *testing.T) {
 
 func TestPendingIssueReplyHonorsCancelledHandoff(t *testing.T) {
 	f := newPendingReview(t)
-	testutil.Call(t, testHandler.CreateComment, f.post()).Want(http.StatusCreated)
+	var posted CommentResponse
+	testutil.Call(t, testHandler.CreateComment, f.post()).Want(http.StatusCreated).JSON(&posted)
 	f.checkHandoff(t)
 	var id string
 	dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status='queued'", f.reply.IssueID, f.leader).Scan(&id)
 	testutil.Call(t, testHandler.CancelTaskByUser, cancelTaskByUserRequest(t, testUserID, id)).Want(http.StatusOK)
+	// Let the sweep retire the cancelled recipient's obligation before the
+	// completion arrives. Pinning must not make that input look new.
+	dbfx.Exec(t, "UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1", posted.ID)
+	if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+		t.Fatal(err)
+	}
+	pinCommentCall(t, testHandler, http.MethodPost, posted.ID).Want(http.StatusOK)
 	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
 	if n := countQueuedLeaderTasksForIssue(t, f.reply.IssueID, f.leader); n != 0 {
 		t.Fatal("started another run for a cancelled handoff")
@@ -268,7 +277,11 @@ func TestPendingIssueReplyDoesNotReviveTerminalTasks(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			f := newPendingReview(t)
 			dbfx.Exec(t, "UPDATE agent_task_queue SET status=$2, completed_at=now() WHERE id=$1", f.task, status)
-			testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
+			want := http.StatusOK
+			if status == "completed" {
+				want = http.StatusBadRequest // Completion never accepted this key.
+			}
+			testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(want)
 			if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", f.task); n != 0 {
 				t.Fatal("late completion wrote a comment")
 			}
@@ -484,7 +497,7 @@ func TestPendingIssueReplyDrainAfterPostCommit(t *testing.T) {
 	f := newPendingReview(t)
 	f.interruptPost(t)
 	for range 2 {
-		if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+		if err := testHandler.DrainTaskCommentHandoffs(t.Context(), 50); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -558,6 +571,69 @@ func (f pendingReview) recoverTogether(t *testing.T, agent string) {
 		if w := <-done; w.Code != http.StatusOK {
 			t.Errorf("replay = %d %s", w.Code, w.Body)
 		}
+	}
+}
+
+func TestPendingIssueReplyReceiptForAnotherThread(t *testing.T) {
+	f := newPendingReview(t)
+	var posted CommentResponse
+	testutil.Call(t, testHandler.CreateComment, f.post()).Want(http.StatusCreated).JSON(&posted)
+	dbfx.Exec(t, "DELETE FROM comment WHERE id=$1", posted.ID)
+
+	// The receipt outlives the comment. Its target must still match.
+	f.reply.ParentID = dbfx.Comment(t, f.reply.IssueID, "Different thread", nil)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1", f.task, f.reply.ParentID)
+	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusBadRequest)
+	if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", f.task); n != 0 {
+		t.Fatal("recovered a reply under another parent")
+	}
+}
+
+func TestPendingIssueReplyContextExhaustion(t *testing.T) {
+	f := newPendingReview(t)
+	other := f.reply
+	other.Content = "More findings"
+	other.IdempotencyKey = protocol.TaskCommentKeyPrefix + strings.Repeat("fe", 32)
+	// The provider notice is normalized to a failure by /complete. Even
+	// a replay of that failure must withdraw every key in the batch.
+	for range 2 {
+		req := daemonTaskRequest(t, "/api/daemon/tasks/"+f.task+"/complete-with-replies", f.task, map[string]any{
+			"output":                "Prompt is too long. This conversation cannot be compacted.",
+			"pending_issue_replies": []protocol.PendingIssueReply{f.reply, other},
+		})
+		var result struct {
+			Status string `json:"status"`
+			protocol.TaskReplyReceipt
+		}
+		testutil.Call(t, testHandler.CompleteTask, req).Want(http.StatusOK).JSON(&result)
+		if result.Status != "failed" || !slices.Equal(result.SettledIssueReplyKeys, []string{f.reply.IdempotencyKey, other.IdempotencyKey}) {
+			t.Fatalf("context exhaustion returned %s with %d keys, want failed with both keys", result.Status, len(result.SettledIssueReplyKeys))
+		}
+	}
+	// The failure can leave a system diagnostic, never an answer or a
+	// draft disguised as that diagnostic.
+	if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1 AND (type='comment' OR content IN ($2,$3))", f.task, f.reply.Content, other.Content); n != 0 {
+		t.Fatal("posted a failed run's reply")
+	}
+}
+
+func TestPendingIssueReplyExpiredReceipt(t *testing.T) {
+	f := newPendingReview(t)
+	// Lose the acknowledgement for a batch. Only the first receipt expires
+	// before the daemon reconnects. The other reply must not be repeated.
+	second := f.reply
+	second.Content = "One other finding"
+	second.IdempotencyKey = protocol.TaskCommentKeyPrefix + strings.Repeat("aa", 32)
+	complete := func() *http.Request {
+		return daemonTaskRequest(t, "/api/daemon/tasks/"+f.task+"/complete-with-replies", f.task, map[string]any{
+			"output": "done", "pending_issue_replies": []protocol.PendingIssueReply{f.reply, second},
+		})
+	}
+	testutil.Call(t, testHandler.CompleteTask, complete()).Want(http.StatusOK)
+	dbfx.Exec(t, "DELETE FROM comment_idempotency_receipt WHERE issue_id=$1 AND idempotency_key=$2", f.reply.IssueID, f.reply.IdempotencyKey)
+	testutil.Call(t, testHandler.CompleteTask, complete()).Want(http.StatusBadRequest)
+	if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", f.task); n != 2 {
+		t.Fatalf("comments after expiry = %d, want 2", n)
 	}
 }
 
@@ -635,6 +711,120 @@ func (f pendingReview) blockInsert(t *testing.T, table, condition string) func()
 	return unblock
 }
 
+// During an upgrade a replica that predates reply recovery can clear the
+// log or delete the task or parent after another replica reads its draft.
+func TestPendingIssueReplyLegacyCleanupDuringPost(t *testing.T) {
+	for _, action := range []string{"clear log", "delete task", "delete parent", "tombstone parent"} {
+		t.Run(action, func(t *testing.T) {
+			f := newPendingReview(t)
+			f.reply.ParentID = dbfx.Comment(t, f.reply.IssueID, "Please review", nil)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1", f.task, f.reply.ParentID)
+			unblock := f.blockInsert(t, "comment", "NEW.source_task_id = '"+f.task+"'::uuid")
+			testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
+			unblock()
+			ctx := t.Context()
+			reports, err := testHandler.Queries.ListPendingReports(ctx, parseUUID(f.reply.IssueID))
+			if err != nil || len(reports) != 1 || reports[0].ReplyPosted {
+				t.Fatalf("want one unposted reply, got %d reports, err=%v", len(reports), err)
+			}
+
+			// Block the poster on the issue after it read the draft and its task.
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			var holder int
+			if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM issue WHERE id=$1 FOR NO KEY UPDATE", f.reply.IssueID).Scan(&holder); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := testHandler.TaskService.RetryPendingIssueReply(ctx, reports[0])
+				done <- err
+			}()
+			if waitForWaiterPIDBlockedBy(t, holder, 2*time.Minute) == 0 {
+				t.Fatal("poster never reached the issue lock")
+			}
+			// Replicate the old cleanup without touching the new table.
+			stmt, id := "DELETE FROM agent_task_queue WHERE id=$1", f.task
+			switch action {
+			case "clear log":
+				stmt = "UPDATE agent_task_queue SET transcript_purged_at=now(), result=result-'output' WHERE id=$1"
+			case "delete parent":
+				stmt, id = "DELETE FROM comment WHERE id=$1", f.reply.ParentID
+			case "tombstone parent":
+				stmt, id = "UPDATE comment SET deleted_at=now(), content='' WHERE id=$1", f.reply.ParentID
+			}
+			if _, err := tx.Exec(ctx, stmt, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", f.task); n != 0 {
+				t.Error("published a withdrawn draft")
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM task_comment_delivery WHERE task_id=$1", f.task); n != 0 {
+				t.Error("retained a withdrawn draft")
+			}
+			if reports, err := testHandler.Queries.ListPendingReports(ctx, parseUUID(f.reply.IssueID)); err != nil || len(reports) != 0 {
+				t.Errorf("reports after withdrawal = %d, err=%v", len(reports), err)
+			}
+		})
+	}
+}
+
+func TestPendingIssueReplyBusyParentRetriesCompletion(t *testing.T) {
+	f := newPendingReview(t)
+	f.reply.ParentID = dbfx.Comment(t, f.reply.IssueID, "Review this", nil)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1", f.task, f.reply.ParentID)
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), "SELECT id FROM comment WHERE id=$1 FOR UPDATE", f.reply.ParentID); err != nil {
+		t.Fatal(err)
+	}
+	// The delete holds the parent and may need the task. Completion must
+	// release the task instead of waiting in the opposite order.
+	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusInternalServerError)
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
+	f.checkHandoff(t)
+}
+
+func TestPendingIssueReplyDeletedParentBeforeCompletion(t *testing.T) {
+	for _, action := range []string{"delete", "tombstone"} {
+		t.Run(action, func(t *testing.T) {
+			tombstone := action == "tombstone"
+			f := newPendingReview(t)
+			f.reply.ParentID = dbfx.Comment(t, f.reply.IssueID, "Review this", nil)
+			dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1", f.task, f.reply.ParentID)
+			if tombstone {
+				dbfx.Exec(t, "UPDATE comment SET deleted_at=now(), content='' WHERE id=$1", f.reply.ParentID)
+			} else {
+				dbfx.Exec(t, "DELETE FROM comment WHERE id=$1", f.reply.ParentID)
+			}
+			for range 2 {
+				testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM comment WHERE source_task_id=$1", f.task); n != 0 {
+				t.Error("posted under deleted parent")
+			}
+			if n := dbfx.Count(t, "SELECT count(*) FROM task_comment_delivery WHERE task_id=$1", f.task); n != 0 {
+				t.Error("kept a draft after parent deletion")
+			}
+		})
+	}
+}
+
 func TestPendingIssueReplyPurgeWithdrawsUnpostedDraft(t *testing.T) {
 	f := newPendingReview(t)
 	restore := f.blockInsert(t, "comment", "NEW.source_task_id = '"+f.task+"'::uuid")
@@ -657,6 +847,20 @@ func TestPendingIssueReplyPurgeWithdrawsUnpostedDraft(t *testing.T) {
 	}
 }
 
+func TestPendingIssueReplyPinnedBeforeHandoff(t *testing.T) {
+	f := newPendingReview(t)
+	f.interruptPost(t)
+	var comment CommentResponse
+	testutil.Call(t, testHandler.CreateComment, f.post()).Want(http.StatusOK).JSON(&comment)
+	pinCommentCall(t, testHandler, http.MethodPost, comment.ID).Want(http.StatusOK)
+
+	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
+	if err := testHandler.DrainTaskCommentHandoffs(t.Context(), 50); err != nil {
+		t.Fatal(err)
+	}
+	f.checkHandoff(t)
+}
+
 func TestPendingIssueReplyEditedBeforeHandoff(t *testing.T) {
 	f := newPendingReview(t)
 	f.interruptPost(t)
@@ -665,11 +869,39 @@ func TestPendingIssueReplyEditedBeforeHandoff(t *testing.T) {
 	edit := agentRequest(http.MethodPatch, "/api/comments/"+comment.ID, map[string]any{"content": "/note withdrawn"}, f.worker, f.task)
 	testutil.Call(t, testHandler.UpdateComment, withURLParam(edit, "commentId", comment.ID)).Want(http.StatusOK)
 	testutil.Call(t, testHandler.CompleteTask, f.complete(t)).Want(http.StatusOK)
-	if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+	if err := testHandler.DrainTaskCommentHandoffs(t.Context(), 50); err != nil {
 		t.Fatal(err)
 	}
 	if countQueuedLeaderTasksForIssue(t, f.reply.IssueID, f.leader) != 0 {
 		t.Fatal("dispatched an obsolete comment revision")
+	}
+}
+
+func TestPendingIssueReplySupersededSource(t *testing.T) {
+	for _, by := range []string{"new edit", "task removal"} {
+		t.Run(by, func(t *testing.T) {
+			f := newPendingReview(t)
+			f.interruptPost(t)
+			var comment CommentResponse
+			testutil.Call(t, testHandler.CreateComment, f.post()).Want(http.StatusOK).JSON(&comment)
+			if by == "new edit" {
+				dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", f.task)
+				next := dbfx.Task(t, f.worker, testutil.Cols{"runtime_id": testRuntimeID, "issue_id": f.reply.IssueID, "status": "running"})
+				edit := agentRequest(http.MethodPatch, "/api/comments/"+comment.ID, map[string]any{"content": "/note withdrawn"}, f.worker, next)
+				testutil.Call(t, testHandler.UpdateComment, withURLParam(edit, "commentId", comment.ID)).Want(http.StatusOK)
+			} else {
+				dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE id=$1", f.task)
+			}
+			if err := testHandler.DrainTaskCommentHandoffs(t.Context(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if countQueuedLeaderTasksForIssue(t, f.reply.IssueID, f.leader) != 0 {
+				t.Fatal("dispatched a post that no longer belongs to its task")
+			}
+			if dbfx.Count(t, "SELECT count(*) FROM task_comment_delivery WHERE comment_id=$1", comment.ID) != 0 {
+				t.Fatal("retained an obsolete handoff")
+			}
+		})
 	}
 }
 
@@ -725,10 +957,38 @@ type beforeRecipientAdmission struct {
 }
 
 func (r beforeRecipientAdmission) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.HasPrefix(sql, "-- name: UpsertCommentDeliveryObligation ") && args[4] == r.agent {
+	if strings.HasPrefix(sql, "-- name: UpsertCommentDeliveryObligation ") && slices.Contains(args, any(r.agent)) {
 		r.before()
 	}
 	return r.dbExecutor.QueryRow(ctx, sql, args...)
+}
+
+func TestPendingIssueReplyInterruptedSweepLeavesNextHandoffDue(t *testing.T) {
+	f := newPendingReview(t)
+	for range 2 {
+		id := dbfx.Comment(t, f.reply.IssueID, f.reply.Content, testutil.Cols{
+			"author_type": "agent", "author_id": f.worker, "source_task_id": f.task,
+		})
+		if err := testHandler.Queries.RecordTaskCommentHandoff(t.Context(), db.RecordTaskCommentHandoffParams{
+			WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(id),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dbfx.Exec(t, "UPDATE task_comment_delivery SET next_attempt_at='-infinity' WHERE task_id=$1", f.task)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := oneConnectionHandler(t)
+	h.DB = beforeRecipientAdmission{h.DB, parseUUID(f.leader), cancel}
+	h.Queries = db.New(h.DB)
+	// Exhaust the sweep's budget during its first attempt. Only that row
+	// should be backed off, even when both fit in a single batch.
+	if err := h.DrainTaskCommentHandoffs(ctx, 50); err == nil || ctx.Err() == nil {
+		t.Fatal("the drain did not stop at the first admission")
+	}
+	if got := dbfx.Count(t, "SELECT count(*) FROM task_comment_delivery WHERE task_id=$1 AND next_attempt_at='-infinity'", f.task); got != 1 {
+		t.Fatalf("untouched handoffs still due = %d, want 1", got)
+	}
 }
 
 func TestPendingIssueReplyCancelledDuringAdmission(t *testing.T) {
@@ -748,7 +1008,7 @@ func TestPendingIssueReplyCancelledDuringAdmission(t *testing.T) {
 	if !cancelled {
 		t.Fatal("the POST never reached admission")
 	}
-	if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+	if err := testHandler.DrainTaskCommentHandoffs(t.Context(), 50); err != nil {
 		t.Fatal(err)
 	}
 	if queuedTaskCountForAgentIssue(t, f.reply.IssueID, a) != 0 || countQueuedLeaderTasksForIssue(t, f.reply.IssueID, f.leader) != 0 {

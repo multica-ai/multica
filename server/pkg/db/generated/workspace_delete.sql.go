@@ -44,7 +44,9 @@ deleted_draft_restores AS (
     DELETE FROM chat_draft_restore WHERE task_id IN (SELECT id FROM batch)
 ),
 deleted_task_reply_deliveries AS (
-    DELETE FROM task_comment_delivery WHERE task_id IN (SELECT id FROM batch)
+    -- Removing the task withdraws unposted drafts and their reservations.
+    -- Delete only the already posted handoffs before the task goes.
+    DELETE FROM task_comment_delivery WHERE draft IS NULL AND task_id IN (SELECT id FROM batch)
 ),
 deleted_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
