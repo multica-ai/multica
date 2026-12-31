@@ -9,10 +9,10 @@
  *
  * Two render paths:
  *
- *   1. Known language + Shiki ready: token runs from `codeToTokensBase`
- *      rendered as nested `<Text>` children, each carrying its theme color
- *      via inline `style.color`. Per-line wrapping is preserved by giving
- *      each line its own outer `<Text>`.
+ *   1. Known language + Shiki ready: token runs from `codeToTokensBase`,
+ *      each token as its own `<Text>` with theme color via inline
+ *      `style.color`. Tokens sit in a non-wrapping row so a horizontal
+ *      scroll on iOS keeps the glyphs painted through the line end.
  *
  *   2. Unknown language, engine unavailable, or first frame before init
  *      finishes: plain `<Text>` of the raw source. Visually identical to
@@ -27,11 +27,8 @@
  * write, so we own the feedback.
  */
 import { useEffect, useRef, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  View,
-} from "react-native";
+import { Platform, Pressable, Text as RNText, View } from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import Svg, { Path, Rect } from "react-native-svg";
@@ -99,12 +96,14 @@ export function CodeBlock({ code, lang, selectable = true }: Props) {
   return (
     <View className={CODE_BLOCK_CONTAINER_CLASS}>
       <CodeBlockHeader code={code} lang={lang} />
-      {/* RN's horizontal ScrollView defaults to flexGrow: 1. In a recycled,
-          self-sized chat bubble that lets the child outgrow the FlashList
-          cell instead of sizing to its code. */}
+      {/* RNGH ScrollView so horizontal drags still win inside FlashList +
+          Pressable on iOS. RN's horizontal ScrollView defaults to flexGrow: 1;
+          in a recycled, self-sized chat bubble that lets the child outgrow
+          the FlashList cell instead of sizing to its code. */}
       <ScrollView
         horizontal
-        style={{ flexGrow: 0 }}
+        nestedScrollEnabled
+        style={{ flexGrow: 0, width: "100%" }}
       >
         {lines ? (
           <HighlightedCode lines={lines} selectable={selectable} />
@@ -130,6 +129,15 @@ function PlainCode({
   );
 }
 
+const CODE_FONT_FAMILY = Platform.select({
+  ios: "Menlo",
+  default: "monospace",
+});
+
+function expandTabs(content: string): string {
+  return content.replace(/\t/g, "    ");
+}
+
 function HighlightedCode({
   lines,
   selectable,
@@ -137,28 +145,53 @@ function HighlightedCode({
   lines: HighlightedLine[];
   selectable: boolean;
 }) {
-  // One outer <Text> per line so RN treats each line as its own typographic
-  // run. An empty line gets a single space so it still occupies a row's
-  // height — otherwise blank lines collapse to zero pixels.
+  const { isDarkColorScheme } = useColorScheme();
+  const foreground = isDarkColorScheme
+    ? THEME.dark.foreground
+    : THEME.light.foreground;
+  // Nested <Text> runs lose their glyph layer after a horizontal scroll on
+  // iOS, so each token is its own un-nested Text in a non-wrapping row.
+  // Tabs are expanded first: a tab inside a standalone Text uses that
+  // node's origin, which opens large gaps between tokens.
+  // An empty line gets a single space so it still occupies a row's height.
   return (
     <View>
       {lines.map((line, i) => (
-        <Text
+        <View
           key={i}
-          className={CODE_BLOCK_TEXT_CLASS}
-          selectable={selectable}
+          style={{ flexDirection: "row", alignItems: "flex-start" }}
         >
-          {line.tokens.length === 0
-            ? " "
-            : line.tokens.map((t, j) => (
-                <Text
-                  key={j}
-                  style={t.color ? { color: t.color } : undefined}
-                >
-                  {t.content}
-                </Text>
-              ))}
-        </Text>
+          {line.tokens.length === 0 ? (
+            <RNText
+              selectable={selectable}
+              style={{
+                flexShrink: 0,
+                fontFamily: CODE_FONT_FAMILY,
+                fontSize: 13,
+                lineHeight: 20,
+                color: foreground,
+              }}
+            >
+              {" "}
+            </RNText>
+          ) : (
+            line.tokens.map((t, j) => (
+              <RNText
+                key={j}
+                selectable={selectable}
+                style={{
+                  flexShrink: 0,
+                  fontFamily: CODE_FONT_FAMILY,
+                  fontSize: 13,
+                  lineHeight: 20,
+                  color: t.color ?? foreground,
+                }}
+              >
+                {expandTabs(t.content)}
+              </RNText>
+            ))
+          )}
+        </View>
       ))}
     </View>
   );
