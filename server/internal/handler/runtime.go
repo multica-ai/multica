@@ -810,7 +810,7 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	if !actsAsMember || !lockedRuntime.OwnerID.Valid || lockedRuntime.OwnerID != member.UserID {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeOwnerChanged
 	}
-	managed, err := h.qoderManagesRuntime(ctx, lockedRuntime)
+	managed, err := qoderManagesRuntime(ctx, tx, lockedRuntime)
 	if err != nil {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, err
 	}
@@ -820,7 +820,9 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	var admission featureAdmission
 	if runtimeMemberSharingAdds(lockedRuntime, next) {
 		var ok bool
-		if admission, ok = sharing.addition(ctx, runtimeSharingOpAddMembers); !ok {
+		if admission, ok = sharing.decide(runtimeSharingOpAddMembers); !ok {
+			_ = tx.Rollback(ctx)
+			admission.rejected(ctx)
 			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeFeatureLocked
 		}
 	}
@@ -1270,7 +1272,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		}
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), lockedRuntime, "the Qoder runtime is always shared with the workspace") {
+	if refuseQoderManagedRuntime(w, r.Context(), tx, lockedRuntime, "the Qoder runtime is always shared with the workspace") {
 		return
 	}
 	if sameRuntimeAccess(lockedRuntime, next) {
@@ -1282,7 +1284,9 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 	}
 	var admission featureAdmission
 	if runtimeMemberSharingAdds(lockedRuntime, next) {
-		if admission, ok = sharing.addition(r.Context(), runtimeSharingOpAddMembers); !ok {
+		if admission, ok = sharing.decide(runtimeSharingOpAddMembers); !ok {
+			_ = tx.Rollback(r.Context())
+			admission.rejected(r.Context())
 			writeFeatureLocked(w, entitlement.FeatureRuntimeMemberSharing)
 			return
 		}
@@ -1425,6 +1429,17 @@ func (h *Handler) PublishRuntimeTeardown(ctx context.Context, res service.Runtim
 	}
 }
 
+func writeRuntimeTeardownBusy(w http.ResponseWriter, err error) bool {
+	if !isRetryableLockFailure(err) {
+		return false
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"code":  "runtime_delete_busy",
+		"error": "the runtime is busy with another operation. Please try again.",
+	})
+	return true
+}
+
 // PublishRuntimeRefresh asks connected clients to refetch runtime state.
 func (h *Handler) PublishRuntimeRefresh(wsID, actorType, actorID, action string) {
 	h.publish(protocol.EventDaemonRegister, wsID, actorType, actorID, map[string]any{"action": action})
@@ -1460,7 +1475,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if refuseQoderManagedRuntime(w, r.Context(), h.DB, rt, "disconnect Qoder to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)
@@ -1522,17 +1537,25 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	// Revalidate under the runtime row lock. Agent/task inserts take a
-	// KEY SHARE lock through their runtime FK, so no active agent can appear
-	// after this check and then be silently unbound by the teardown.
-	locked, err := qtx.LockAgentRuntime(r.Context(), rt.ID)
+	var target service.RuntimeTeardown
+	var locked db.AgentRuntime
+	if hasLiveProfile {
+		// Retirement keeps the immediate NOWAIT drain gate below.
+		locked, err = qtx.LockAgentRuntime(r.Context(), rt.ID)
+	} else {
+		// Explicit deletion lets existing enqueues finish before fencing
+		// new references and validating the final dependency set.
+		target, err = service.LockRuntimeTeardown(r.Context(), qtx, rt.ID)
+		locked = target.Runtime
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Another delete or the sweeper removed it after the preflight.
 			writeError(w, http.StatusNotFound, "runtime not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
+		if !writeRuntimeTeardownBusy(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+		}
 		return
 	}
 	if locked.WorkspaceID != rt.WorkspaceID || locked.ProfileID != rt.ProfileID || locked.OwnerID != rt.OwnerID || locked.Provider != rt.Provider {
@@ -1565,6 +1588,16 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
 			return
 		}
+		agents, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), locked.ID)
+		if err != nil {
+			if isRetryableLockFailure(err) {
+				writeError(w, http.StatusConflict, "retry when runtime work is idle")
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			}
+			return
+		}
+		target = service.RuntimeTeardown{Runtime: locked, UserAgents: agents}
 	} else {
 		if locked.ProfileID.Valid {
 			_, nowLive, err := runtimeLiveProfile(r.Context(), qtx, locked)
@@ -1577,11 +1610,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
-			return
-		}
-		activeAgents, err := qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
+		activeAgents, err := qtx.ListActiveAgentsByRuntime(r.Context(), rt.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
 			return
@@ -1592,7 +1621,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	teardown, err := service.TeardownRuntime(r.Context(), qtx, locked.ID, service.RuntimeTeardownOptions{
+	teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
 		CancelNonTerminalTasks:   !hasLiveProfile,
 		KeepBuilderConversations: hasLiveProfile,
 	})
@@ -1743,7 +1772,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if refuseQoderManagedRuntime(w, r.Context(), h.DB, rt, "disconnect Qoder to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)
@@ -1779,23 +1808,16 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	// UPDATE that would point a new/moved agent at this runtime now
 	// blocks until our tx finishes. This is the "兜底" lock that keeps
 	// new actives from appearing between our snapshot and our unbind.
-	if _, err := qtx.LockAgentRuntime(r.Context(), rt.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
-		return
-	}
-	if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+	target, err := service.LockRuntimeTeardown(r.Context(), qtx, rt.ID)
+	if err != nil {
+		if !writeRuntimeTeardownBusy(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+		}
 		return
 	}
 
-	// Re-list active agents inside the transaction, with FOR UPDATE on
-	// each row so a concurrent archive/move of one of those existing
-	// agents also blocks until we commit. Comparing against the expected
-	// set here closes the dialog-open / user-confirm race: even if a
-	// teammate creates or archives an agent on this runtime while the
-	// dialog was open, the user is approving exactly the set the server
-	// is about to unbind.
-	currentActive, err := qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
+	// Compare the confirmed plan after freezing the active agent set.
+	currentActive, err := qtx.ListActiveAgentsByRuntime(r.Context(), rt.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to enumerate active agents")
 		return
@@ -1817,7 +1839,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	// agent (active and archived) plus their task history, cancel what was
 	// running or queued, and hard-delete only the system agents. Nothing the
 	// user configured is destroyed — the agents just need a new runtime.
-	teardown, err := service.TeardownRuntime(r.Context(), qtx, rt.ID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+	teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			slog.Error("runtime delete aborted: tasks not drained",

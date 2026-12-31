@@ -4,6 +4,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { projectSidebarSource } from "@multica/core/issues/sidebar-list";
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
@@ -61,21 +62,26 @@ let listIssueStatuses: ReturnType<typeof vi.fn>;
 
 function renderSection() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // The drag-move mutation resolves the workspace from the URL slug + list,
+  // like it does in the app; seed the list so the first render has it.
+  qc.setQueryData(["workspaces", "list"], [{ id: "ws-1", slug: "acme", name: "Acme" }]);
   renderWithI18n(
     <QueryClientProvider client={qc}>
-      <NavigationProvider value={adapter}>
-        <ProjectsSection
-          wsId="ws-1"
-          userId="u1"
-          pathname="/acme/issues"
-          projects={[PROJECT]}
-          totalProjects={1}
-          plainRowsLit
-          activeIssueId={null}
-          litSource={null}
-          locatedSource={null}
-        />
-      </NavigationProvider>
+      <WorkspaceSlugProvider slug="acme">
+        <NavigationProvider value={adapter}>
+          <ProjectsSection
+            wsId="ws-1"
+            userId="u1"
+            pathname="/acme/issues"
+            projects={[PROJECT]}
+            totalProjects={1}
+            plainRowsLit
+            activeIssueId={null}
+            litSource={null}
+            locatedSource={null}
+          />
+        </NavigationProvider>
+      </WorkspaceSlugProvider>
     </QueryClientProvider>,
   );
 }

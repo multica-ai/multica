@@ -785,7 +785,9 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	}()
 
 	d.logger.Info("health server listening", "addr", ln.Addr().String())
-	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+	// net.ErrClosed is a shutdown too: when startup fails, run closes the
+	// listener on return, before the context is cancelled.
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		d.logger.Warn("health server error", "error", err)
 	}
 }

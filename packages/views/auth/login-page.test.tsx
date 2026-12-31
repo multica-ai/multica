@@ -270,7 +270,7 @@ describe("LoginPage", () => {
     expect(screen.getByText(/sending code/i)).toBeInTheDocument();
   });
 
-  it("transitions to code step after successful sendCode", async () => {
+  it("shows the email address and focuses the code input after sending", async () => {
     mockSendCode.mockResolvedValueOnce(undefined);
     renderWithI18n(<LoginPage onSuccess={onSuccess} />);
 
@@ -284,22 +284,6 @@ describe("LoginPage", () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByText(/test@example.com/)).toBeInTheDocument();
-  });
-
-  it("autofocuses the OTP input when the code step opens", async () => {
-    mockSendCode.mockResolvedValueOnce(undefined);
-    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
-
-    const user = userEvent.setup();
-    await user.type(screen.getByLabelText(/email/i), "test@example.com");
-    await user.click(screen.getByRole("button", { name: /continue/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/check your email/i)).toBeInTheDocument();
-    });
-
-    // The OTP field should be focused on mount so the user can type the code
-    // without clicking it first — important when repeatedly switching accounts.
     expect(getOTPInput()).toHaveFocus();
   });
 
@@ -1443,7 +1427,6 @@ describe("LoginPage", () => {
       expect(onSuccess).not.toHaveBeenCalled();
     });
   });
-
 
   // -------------------------------------------------------------------------
   // Signing in with a passkey alone

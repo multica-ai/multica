@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { SUPPORTED_LOCALES } from "../packages/core/i18n/types";
 import { RAIL_SPACES as SPACES, type RailSpaceId } from "../packages/core/paths/spaces";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 // Wide viewports render the app rail as icon-only buttons whose localized full
 // names live in sr-only text and instant hover tooltips (with bound shortcuts).
@@ -77,10 +78,7 @@ test("app rail exposes localized tooltips on wide screens and shows every compac
   try {
     // loginAsDefault waits for the English "New Issue" label, which never
     // appears once the language changes.
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken()!);
+    await signIn(page, api.getToken()!);
 
     const wideTile = (space: string) => page.locator(`[data-slot="app-rail"] a[data-space="${space}"]`);
     const sheetTile = (space: string) =>

@@ -1,6 +1,5 @@
 "use client";
 
-import { Sparkles } from "@multica/ui/icons";
 import type { WorkspaceTrialView } from "@multica/core/billing/trial";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { Alert, AlertDescription, AlertTitle } from "@multica/ui/components/ui/alert";
@@ -43,7 +42,6 @@ export function BillingTrialNotice({
     const date = formatDate(trial.endsAt, locale);
     return (
       <Alert data-slot="billing-trial-ended">
-        <Sparkles />
         <AlertTitle>{t(($) => $.trial.card.ended_title)}</AlertTitle>
         <AlertDescription>
           {canChoosePlan
@@ -73,21 +71,15 @@ function StartTrialCard() {
           className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5"
           data-slot="billing-start-trial"
         >
-          <div className="flex min-w-0 items-start gap-3">
-            <Sparkles
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-brand"
-            />
-            <div className="min-w-0 space-y-1">
-              <h3 className="text-title-sm font-semibold">
-                {t(($) => $.launch.card_title)}
-              </h3>
-              <p className="max-w-[65ch] text-body text-muted-foreground">
-                {t(($) => $.launch.card_description, {
-                  count: LAUNCH_TRIAL_DAYS,
-                })}
-              </p>
-            </div>
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-title-sm font-semibold">
+              {t(($) => $.launch.card_title)}
+            </h3>
+            <p className="max-w-[65ch] text-body text-muted-foreground">
+              {t(($) => $.launch.card_description, {
+                count: LAUNCH_TRIAL_DAYS,
+              })}
+            </p>
           </div>
           <Button
             size="sm"

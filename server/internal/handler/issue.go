@@ -388,6 +388,38 @@ func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.Up
 	return issue, cancelled, nil
 }
 
+var errIssueParentCycle = errors.New("circular parent relationship detected")
+
+// lockAndCheckIssueGraph takes the workspace's blocker graph lock for a write
+// that names a field it guards, then checks a new parent under it: two parent
+// changes can each look fine against the committed tree and still close a loop
+// together, so the second one has to see what the first wrote. The database
+// takes the same lock when a row's parent or stage changes, so callers run this
+// before any issue row lock.
+func lockAndCheckIssueGraph(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage) error {
+	if !issueBlockerGraphTouched(rawFields) {
+		return nil
+	}
+	if err := q.LockIssueBlockerGraph(ctx, workspaceID); err != nil {
+		return fmt.Errorf("lock issue blocker graph: %w", err)
+	}
+	if _, touched := rawFields["parent_issue_id"]; !touched || !params.ParentIssueID.Valid {
+		return nil
+	}
+	cycle, err := q.IssueParentWouldCycle(ctx, db.IssueParentWouldCycleParams{
+		WorkspaceID: workspaceID,
+		IssueID:     params.ID,
+		ParentID:    params.ParentIssueID,
+	})
+	if err != nil {
+		return fmt.Errorf("check issue parent cycle: %w", err)
+	}
+	if cycle {
+		return errIssueParentCycle
+	}
+	return nil
+}
+
 func (h *Handler) broadcastCancelledWakeups(ctx context.Context, workspaceID pgtype.UUID, cancelled []db.AgentTaskQueue) {
 	if len(cancelled) > 0 {
 		h.TaskService.BroadcastCancelledTasks(ctx, uuidToString(workspaceID), cancelled)
@@ -1097,10 +1129,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	commentWhere := "c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
 		// Prune comments for ineligible issues before LOWER(c.content) and
-		// aggregation. Repeating the workspace predicate lets the planner drive
-		// comment index lookups from eligible issues.
+		// aggregation. ARRAY(...) collects the eligible issue IDs once, so
+		// comment is scanned once. Do not turn it into a correlated EXISTS or a
+		// join: the planner can then loop over the issues and AND a full
+		// idx_comment_workspace scan into every iteration (MUL-12502). Keep the
+		// workspace predicate plain, so a long ID list can still use that index
+		// instead of scanning the whole comment table.
 		commentWhere += fmt.Sprintf(
-			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
+			" AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE %s))",
 			issueWhere,
 		)
 	}
@@ -3931,7 +3967,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		// squad-leader trigger) then lost the top-of-chain human originator,
 		// so A2A @-mentions from those runs failed the canInvokeAgent gate
 		// against private agents. Stamp the acting task as the issue's origin
-		// so resolveOriginatorForIssueTask can inherit its originator — the
+		// so attributionForIssueTask can inherit its originator — the
 		// same trick CreateComment uses with comment.source_task_id (MUL-4015).
 		//
 		// The task id is taken from the SERVER-trusted X-Task-ID: the auth
@@ -4318,10 +4354,8 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if err := assertIssueStatusStillActive(ctx, qtx, workspaceID, statusKey); err != nil {
 		return db.Issue{}, db.Issue{}, false, err
 	}
-	if issueBlockerGraphTouched(rawFields) {
-		if err := qtx.LockIssueBlockerGraph(ctx, workspaceID); err != nil {
-			return db.Issue{}, db.Issue{}, false, err
-		}
+	if err := lockAndCheckIssueGraph(ctx, qtx, workspaceID, params, rawFields); err != nil {
+		return db.Issue{}, db.Issue{}, false, err
 	}
 	if len(attachmentIDs) > 0 {
 		if _, err := qtx.LockAttachmentsForIssueLink(ctx, db.LockAttachmentsForIssueLinkParams{
@@ -4329,6 +4363,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			AttachmentIds: attachmentIDs,
 		}); err != nil {
 			return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue attachments: %w", err)
+		}
+	}
+	if params.DuplicateOfIssueID.Valid {
+		if err := lockAndCheckDuplicateMark(ctx, qtx, workspaceID, params.ID, params.DuplicateOfIssueID); err != nil {
+			return db.Issue{}, db.Issue{}, false, err
 		}
 	}
 	current, err := qtx.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{
@@ -4548,7 +4587,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		ParentIssueID: prevIssue.ParentIssueID,
 		ProjectID:     prevIssue.ProjectID,
 		Stage:         prevIssue.Stage,
-		// Checked against the locked rows in updateIssueWithStatusGuard.
+		// Checked against the locked rows before the update.
 		DuplicateOfIssueID: duplicateOfID,
 	}
 	if req.ExpectedRevision != nil {
@@ -4659,19 +4698,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			if !h.requireProjectVisible(w, r, uuidToString(prevIssue.WorkspaceID), newParent.ProjectID, http.StatusBadRequest, "parent issue not found in this workspace") {
 				return
 			}
-			// Cycle detection: walk up from the new parent to ensure we don't reach this issue.
-			cursor := newParentID
-			for depth := 0; depth < 10; depth++ {
-				ancestor, err := h.Queries.GetIssue(r.Context(), cursor)
-				if err != nil || !ancestor.ParentIssueID.Valid {
-					break
-				}
-				if ancestor.ParentIssueID == prevIssue.ID {
-					writeError(w, http.StatusBadRequest, "circular parent relationship detected")
-					return
-				}
-				cursor = ancestor.ParentIssueID
-			}
+			// lockAndCheckIssueGraph rejects a cycle when the write runs.
 			params.ParentIssueID = newParentID
 		} else {
 			params.ParentIssueID = pgtype.UUID{Valid: false} // explicit null = remove parent
@@ -4829,6 +4856,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		if writeDuplicateMarkError(w, err) {
 			return
 		}
+		if errors.Is(err, errIssueParentCycle) {
+			writeError(w, http.StatusBadRequest, errIssueParentCycle.Error())
+			return
+		}
 		if errors.Is(err, errIssueFieldConflict) {
 			writeEditConflict(w, "issue", prevIssue.ID)
 			return
@@ -4891,7 +4922,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// move has overwritten the cached value (MUL-3669 / #4548).
 	_, projectFieldTouched := rawFields["project_id"]
 	projectChanged := projectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
-	descriptionChanged := req.Description != nil && textToPtr(prevIssue.Description) != resp.Description
+	descriptionChanged := req.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
 	titleChanged := req.Title != nil && prevIssue.Title != issue.Title
 	prevStartDate := dateToPtr(prevIssue.StartDate)
 	startDateChanged := prevStartDate != resp.StartDate && (prevStartDate == nil) != (resp.StartDate == nil) ||
@@ -4915,6 +4946,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if afterUnclaimedRunsReconciledHook != nil {
 		afterUnclaimedRunsReconciledHook(r.Context())
 	}
+	runActor := h.issueRunActor(r, actorType, actorID)
 	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
@@ -4923,7 +4955,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			StatusChanged:      statusChanged,
 			EnteredHandoffStep: handoff != nil,
 		},
-		h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+		h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 	)
 	logDeclinedIssueRun(r.Context(), issue, trigger)
 	runDecided := willRun
@@ -5006,7 +5038,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, runActor, workspaceID, handoffNote)
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
@@ -5048,6 +5080,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 // callers should treat any non-zero status as a rejection and surface it back
 // to the client.
 func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, workspaceID string, assigneeType pgtype.Text, assigneeID pgtype.UUID) (int, string) {
+	return h.validateAssigneePairWithQueries(ctx, r, h.Queries, workspaceID, assigneeType, assigneeID)
+}
+
+// validateAssigneePairWithQueries is validateAssigneePair on q, for a caller
+// that holds a transaction.
+func (h *Handler) validateAssigneePairWithQueries(ctx context.Context, r *http.Request, q *db.Queries, workspaceID string, assigneeType pgtype.Text, assigneeID pgtype.UUID) (int, string) {
 	// Both unset → unassigned issue, valid.
 	if !assigneeType.Valid && !assigneeID.Valid {
 		return 0, ""
@@ -5062,7 +5100,7 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 	}
 	switch assigneeType.String {
 	case "member":
-		if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      assigneeID,
 			WorkspaceID: wsUUID,
 		}); err != nil {
@@ -5070,7 +5108,7 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 		}
 		return 0, ""
 	case "agent":
-		agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
 			ID:          assigneeID,
 			WorkspaceID: wsUUID,
 		})
@@ -5081,8 +5119,8 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 			return http.StatusBadRequest, "cannot assign to archived agent"
 		}
 		actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-		effectiveInvoker := h.invokeOriginatorFromRequest(r, actorType, actorID)
-		if !h.canInvokeAgent(ctx, agent, actorType, actorID, effectiveInvoker, workspaceID) {
+		effectiveInvoker := invokeOriginatorWithQueries(r, q, actorType, actorID)
+		if !canInvokeAgentWithQueries(ctx, q, agent, actorType, actorID, effectiveInvoker, workspaceID) {
 			// Names the missing permission, not the target's configuration: the
 			// old "private agent" wording both disclosed the agent's permission
 			// mode and was simply wrong for a `public_to` agent scoped to
@@ -5095,7 +5133,7 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 		}
 		return 0, ""
 	case "squad":
-		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 			ID:          assigneeID,
 			WorkspaceID: wsUUID,
 		})
@@ -5105,13 +5143,13 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 		if squad.ArchivedAt.Valid {
 			return http.StatusBadRequest, "cannot assign to an archived squad"
 		}
-		leader, err := h.Queries.GetAgent(ctx, squad.LeaderID)
+		leader, err := q.GetAgent(ctx, squad.LeaderID)
 		if err != nil || leader.ArchivedAt.Valid {
 			return http.StatusBadRequest, "squad leader is archived; cannot assign to this squad"
 		}
 		actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-		effectiveInvoker := h.invokeOriginatorFromRequest(r, actorType, actorID)
-		if !h.canInvokeAgent(ctx, leader, actorType, actorID, effectiveInvoker, workspaceID) {
+		effectiveInvoker := invokeOriginatorWithQueries(r, q, actorType, actorID)
+		if !canInvokeAgentWithQueries(ctx, q, leader, actorType, actorID, effectiveInvoker, workspaceID) {
 			// Same wording rule as the agent branch above; "this squad"
 			// avoids disclosing the leader agent's permission mode.
 			return http.StatusForbidden, "you do not have permission to assign work to this squad"
@@ -5133,28 +5171,31 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 // who can view it. Without this check any of those members could dispatch a new
 // task to the private agent simply by commenting (#3300).
 func (h *Handler) shouldEnqueueAssigneeFallback(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) bool {
-	_, hasPending, ok := h.assigneeFallbackAgent(ctx, issue, actorType, actorID, opts)
+	_, hasPending, ok, _ := h.assigneeFallbackAgent(ctx, issue, actorType, actorID, opts)
 	return ok && !hasPending
 }
 
-func (h *Handler) assigneeFallbackAgent(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) (db.Agent, bool, bool) {
+// assigneeFallbackAgent resolves the issue's assigned agent as a comment's
+// implicit target. refused means the actor's missing invoke permission is what
+// stopped it.
+func (h *Handler) assigneeFallbackAgent(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) (agent db.Agent, hasPending, ok, refused bool) {
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
 	agent, err := h.Queries.GetAgent(ctx, issue.AssigneeID)
 	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
 	if !h.canInvokeAgent(ctx, agent, actorType, actorID, opts.OriginatorUserID, uuidToString(issue.WorkspaceID)) {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, true
 	}
 	// Coalescing queue: pending is still a valid route target, but callers
 	// that actually enqueue tasks use this flag to avoid piling on duplicates.
-	hasPending, err := h.hasPendingTaskForIssueAndAgent(ctx, issue.ID, issue.AssigneeID, opts)
+	hasPending, err = h.hasPendingTaskForIssueAndAgent(ctx, issue.ID, issue.AssigneeID, opts)
 	if err != nil {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
-	return agent, hasPending, true
+	return agent, hasPending, true, false
 }
 
 // isAgentRunningOnIssue reports whether the calling agent's current task
@@ -5752,21 +5793,19 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					skip(issueID, identifier, "parent_not_found", "parent issue not found in this workspace")
 					continue
 				}
-				// Cycle detection: walk up from the new parent to ensure we don't reach this issue.
-				cycleDetected := false
-				cursor := newParentID
-				for depth := 0; depth < 10; depth++ {
-					ancestor, err := h.Queries.GetIssue(r.Context(), cursor)
-					if err != nil || !ancestor.ParentIssueID.Valid {
-						break
-					}
-					if ancestor.ParentIssueID == prevIssue.ID {
-						cycleDetected = true
-						break
-					}
-					cursor = ancestor.ParentIssueID
+				// Checked again under the graph lock when the write runs; here it
+				// covers a dry run and names the parent in the message.
+				cycle, err := h.Queries.IssueParentWouldCycle(r.Context(), db.IssueParentWouldCycleParams{
+					WorkspaceID: prevIssue.WorkspaceID,
+					IssueID:     prevIssue.ID,
+					ParentID:    newParentID,
+				})
+				if err != nil {
+					slog.Warn("batch update issues: check parent cycle", append(logger.RequestAttrs(r), "issue_id", issueID, "error", err)...)
+					skip(issueID, identifier, "write_failed", "failed to write this issue")
+					continue
 				}
-				if cycleDetected {
+				if cycle {
 					skip(issueID, identifier, "parent_cycle", fmt.Sprintf("%s is a descendant of this issue, so making it the parent would create a cycle", identifierOf(newParent)))
 					continue
 				}
@@ -5894,6 +5933,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				skip(issueID, identifier, skipErr.code, skipErr.message)
 				continue
 			}
+			if errors.Is(err, errIssueParentCycle) {
+				skip(issueID, identifier, "parent_cycle", "the new parent is a descendant of this issue, so making it the parent would create a cycle")
+				continue
+			}
 			if errors.Is(err, errIssueParentGone) {
 				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
 				continue
@@ -5919,7 +5962,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			_, batchProjectFieldTouched := rawUpdates["project_id"]
 			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
-			descriptionChanged := req.Updates.Description != nil && textToPtr(prevIssue.Description) != resp.Description
+			descriptionChanged := req.Updates.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
 			prevStartDate := dateToPtr(prevIssue.StartDate)
 			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
 				(prevStartDate != nil && resp.StartDate != nil && *prevStartDate != *resp.StartDate)
@@ -5932,6 +5975,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if assigneeChanged || statusChanged {
 				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 			}
+			runActor := h.issueRunActor(r, actorType, actorID)
 			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
@@ -5940,7 +5984,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					StatusChanged:      statusChanged,
 					EnteredHandoffStep: handoff != nil,
 				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 			)
 			logDeclinedIssueRun(r.Context(), issue, trigger)
 			runDecided := willRun
@@ -5992,7 +6036,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
 			if handoff != nil {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}

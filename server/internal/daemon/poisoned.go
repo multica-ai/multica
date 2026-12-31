@@ -64,13 +64,14 @@ func classifyOpenCodeClockSkew(provider, errMsg string) (string, bool) {
 // comment.
 const poisonedOutputMaxLen = 320
 
-// poisonedMarkers maps a substring fingerprint of a known agent fallback
-// terminal message to its failure_reason classifier. Match is case-
-// insensitive and substring-based; the cap above prevents long outputs
-// that quote a marker from being misclassified.
+// poisonedMarkers maps the opening words of a known agent fallback terminal
+// message to its failure_reason classifier. Match is case-insensitive and
+// anchored to the start of the output: the fallback replaces the answer, so
+// nothing precedes it, while an answer that quotes a marker has its own words or
+// a quotation mark first. The cap above cannot tell a short answer apart.
 var poisonedMarkers = []struct {
-	Substring string
-	Reason    string
+	Prefix string
+	Reason string
 }{
 	{"i reached the iteration limit", FailureReasonIterationLimit},
 	{"put your final update inside the content string", FailureReasonAgentFallbackMsg},
@@ -81,7 +82,7 @@ var poisonedMarkers = []struct {
 // should be persisted on the task row. Long outputs are never
 // classified: a real fallback is the agent's only utterance for the
 // turn, so anything beyond ~one paragraph is treated as a real result
-// even if it contains a marker substring.
+// even if it opens with a marker.
 func classifyPoisonedOutput(output string) (string, bool) {
 	// GH #6402: the provider's "this session's context window is full" notice,
 	// reported as the run's successful answer. Same poisoning shape as the
@@ -105,7 +106,7 @@ func classifyPoisonedOutput(output string) (string, bool) {
 	}
 	lowered := strings.ToLower(trimmed)
 	for _, m := range poisonedMarkers {
-		if strings.Contains(lowered, m.Substring) {
+		if strings.HasPrefix(lowered, m.Prefix) {
 			return m.Reason, true
 		}
 	}

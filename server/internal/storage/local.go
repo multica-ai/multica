@@ -91,15 +91,12 @@ func (s *LocalStorage) KeyFromURL(rawURL string) string {
 // components) and refuses the sidecar suffix so /content can't be coaxed
 // into leaking the .meta.json blob.
 func (s *LocalStorage) GetReader(ctx context.Context, key string) (io.ReadCloser, error) {
-	if key == "" {
-		return nil, fmt.Errorf("local GetReader: empty key")
+	filePath, err := s.resolveObjectPath("GetReader", key)
+	if err != nil {
+		return nil, err
 	}
 	if isInternalLocalPath(key) {
 		return nil, fmt.Errorf("local GetReader: refusing to serve internal key %q", key)
-	}
-	filePath := filepath.Join(s.uploadDir, key)
-	if !isUnder(s.uploadDir, filePath) {
-		return nil, fmt.Errorf("local GetReader: key escapes upload dir: %q", key)
 	}
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -124,7 +121,10 @@ func (s *LocalStorage) DeleteObject(_ context.Context, key string) error {
 	if key == "" {
 		return nil
 	}
-	filePath := filepath.Join(s.uploadDir, key)
+	filePath, err := s.resolveObjectPath("DeleteObject", key)
+	if err != nil {
+		return err
+	}
 	for _, p := range []string{filePath, filePath + metaSuffix, tempPath(filePath)} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
@@ -209,9 +209,12 @@ func (s *LocalStorage) ListObjects(ctx context.Context, prefix string, fn func([
 func (s *LocalStorage) DeleteObjects(ctx context.Context, keys []string) error {
 	dirs := map[string]struct{}{}
 	for _, key := range keys {
-		filePath := filepath.Join(s.uploadDir, filepath.FromSlash(key))
-		if !isUnder(s.uploadDir, filePath) {
-			return fmt.Errorf("local DeleteObjects: key escapes upload dir: %q", key)
+		if key == "" {
+			continue
+		}
+		filePath, err := s.resolveObjectPath("DeleteObjects", key)
+		if err != nil {
+			return err
 		}
 		if err := s.DeleteObject(ctx, key); err != nil {
 			return err
@@ -230,7 +233,10 @@ func (s *LocalStorage) DeleteObjects(ctx context.Context, keys []string) error {
 }
 
 func (s *LocalStorage) Upload(ctx context.Context, key string, data []byte, contentType string, filename string) (string, error) {
-	dest := filepath.Join(s.uploadDir, key)
+	dest, err := s.resolveObjectPath("Upload", key)
+	if err != nil {
+		return "", err
+	}
 	if err := writeAtomic(dest, bytes.NewReader(data)); err != nil {
 		return "", err
 	}
@@ -249,7 +255,10 @@ func (s *LocalStorage) Upload(ctx context.Context, key string, data []byte, cont
 }
 
 func (s *LocalStorage) UploadStream(ctx context.Context, key string, data io.Reader, _ int64, contentType string, filename string) (string, error) {
-	dest := filepath.Join(s.uploadDir, key)
+	dest, err := s.resolveObjectPath("UploadStream", key)
+	if err != nil {
+		return "", err
+	}
 	if err := writeAtomic(dest, data); err != nil {
 		return "", err
 	}
@@ -345,6 +354,31 @@ func isUnder(dir, target string) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolveObjectPath resolves key to a path strictly inside s.uploadDir.
+// Rejecting paths equal to s.uploadDir itself (e.g. ".", "/", "a/..") ensures
+// object operations cannot target the upload root directory or touch sibling
+// sidecar (.meta.json) and staging (.<name>.tmp) files in its parent directory.
+func (s *LocalStorage) resolveObjectPath(op, key string) (string, error) {
+	if key == "" {
+		return "", fmt.Errorf("local %s: empty key", op)
+	}
+	filePath := filepath.Join(s.uploadDir, filepath.FromSlash(key))
+	if !isStrictSubpath(s.uploadDir, filePath) {
+		return "", fmt.Errorf("local %s: key escapes upload dir: %q", op, key)
+	}
+	return filePath, nil
+}
+
+// isStrictSubpath reports whether target resolves to a path strictly inside
+// dir (neither equal to dir nor escaping above it).
+func isStrictSubpath(dir, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (s *LocalStorage) UploadFromReader(ctx context.Context, key string, reader io.Reader, contentType string, filename string) (string, error) {

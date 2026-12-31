@@ -40,6 +40,8 @@
   "join": {
     "no_code": "没有找到邀请码，请使用有效的分享链接。",
     "invalid": "这个邀请链接无效或已过期。",
+    "dead_link_title": "邀请链接已失效",
+    "dead_link_description": "请联系邀请你的人，重新发一个链接。",
     "joined_title": "已加入",
     "redirecting": "正在进入工作区...",
     "error_title": "出错了",

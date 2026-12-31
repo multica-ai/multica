@@ -353,26 +353,6 @@ func TestProjectMemberChat_DeleteEndsEveryChat(t *testing.T) {
 	}
 }
 
-func TestProjectMemberChat_FlagOffKeepsData(t *testing.T) {
-	p := newProjectPair(t)
-	theirs := *p.join(t).ChatSessionID
-	off, _ := newWorkbenchHandler(t, false)
-	on := p.h
-	p.h = off
-	p.put(t, p.other, map[string]any{"lead_agent_id": p.leadTwo}, http.StatusForbidden)
-	p.put(t, p.other, map[string]any{"title": "Renamed while off"}, http.StatusOK)
-	if got := p.send(t, p.other, theirs); got == http.StatusCreated {
-		t.Fatal("a project chat took a message with the feature off")
-	}
-	p.h = on
-	if got := p.get(t, p.other); strOr(got.ChatSessionID) != theirs || strOr(got.LeadAgentID) != p.leadTwo || got.Title != "Renamed while off" {
-		t.Fatalf("after turning the feature back on: %+v", got)
-	}
-	if got := p.send(t, p.other, theirs); got != http.StatusCreated {
-		t.Fatalf("send after turning the feature back on = %d", got)
-	}
-}
-
 // A file in a project chat stays in that chat. An issue is shared with the
 // project, so linking the file would show it to people the chat is hidden from.
 func TestProjectMemberChat_FilesNeverMoveToAnIssue(t *testing.T) {

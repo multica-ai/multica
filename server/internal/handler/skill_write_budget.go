@@ -19,8 +19,12 @@ func validateSkillWriteBudget(content string, files []CreateSkillFileRequest) er
 	}
 	total := 0
 	for path, body := range contents {
-		if len(body) > maxImportFileSize {
-			return fmt.Errorf("skill file %q is %d bytes, exceeding the %d byte per-file limit", path, len(body), maxImportFileSize)
+		maxSize := maxImportFileSize
+		if path == "SKILL.md" {
+			maxSize = maxImportSkillMdSize
+		}
+		if len(body) > maxSize {
+			return fmt.Errorf("skill file %q is %d bytes, exceeding the %d byte per-file limit", path, len(body), maxSize)
 		}
 		if path != "SKILL.md" {
 			total += len(body)

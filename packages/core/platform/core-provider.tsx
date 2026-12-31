@@ -151,6 +151,7 @@ export function CoreProvider({
   resources,
   localeAdapter,
   syncUserLocale = true,
+  posthogProxyPath,
 }: CoreProviderProps) {
   // Initialize singletons on first render only. Dependencies are read-once:
   // apiBaseUrl, storage, and callbacks are set at app boot and never change at runtime.
@@ -202,6 +203,7 @@ export function CoreProvider({
         storage={storage}
         cookieAuth={cookieAuth}
         identity={identity}
+        posthogProxyPath={posthogProxyPath}
       >
         {/* Desktop's reporter owns both activity and runtime state so it must
             be the only writer for that installation. */}

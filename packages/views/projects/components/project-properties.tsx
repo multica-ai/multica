@@ -72,7 +72,7 @@ export function ProjectPropertiesPanel({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_STATUS_ORDER.map((s) => (
                   <DropdownMenuItem key={s} onClick={() => onStatusChange(s as ProjectStatus)}>
                     <span className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)} />
@@ -95,7 +95,7 @@ export function ProjectPropertiesPanel({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_PRIORITY_ORDER.map((p) => (
                   <DropdownMenuItem key={p} onClick={() => onUpdate({ priority: p as ProjectPriority })}>
                     <PriorityIcon priority={p} />
