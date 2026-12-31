@@ -193,6 +193,12 @@ func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err e
 		return "aborted", "execution cancelled", false
 	}
 	errText = fmt.Sprintf("%s %s failed: %v", backend, rpc, err)
+	// Some backends also route initialize, session/new and model selection
+	// through here for the cancel and timeout wording. No resume is in flight
+	// there, so none of those errors can reject one.
+	if rpc != "session/resume" && rpc != "session/load" {
+		return "failed", errText, false
+	}
 	if !isACPResumeRejected(err) && !isHermesResumeNotFound(backend, rpc, err) {
 		return "failed", errText, false
 	}

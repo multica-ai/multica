@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -320,6 +322,16 @@ func TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections(t *testing.T) 
 		}
 	})
 
+	t.Run("only a resume RPC can reject a resume", func(t *testing.T) {
+		t.Parallel()
+		missing := &acpRPCError{Method: "session/new", Code: -32601, Message: "Method not found"}
+		for _, rpc := range []string{"initialize", "authenticate", "session/new", "model selection"} {
+			if _, _, rejected := classifyACPResumeFailure(context.Background(), "devin", rpc, missing, time.Minute, nil); rejected {
+				t.Errorf("%s failure reported a rejected resume", rpc)
+			}
+		}
+	})
+
 	t.Run("non-rejection keeps the pointer", func(t *testing.T) {
 		t.Parallel()
 		netErr := &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: "upstream provider returned HTTP 429"}
@@ -347,7 +359,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"authMethods":[{"id":"xai.api_key","name":"API key"}],"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"authMethods":[{"id":"xai.api_key","name":"API key"}],"agentInfo":{"name":"fake","version":"1.0.0"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}}\n' "$id"
       ;;
     *'"method":"authenticate"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -409,6 +421,10 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
 		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
 		{agentType: "qwenpaw", binary: "qwenpaw", rpc: "session/load"},
+		{agentType: "dim", binary: "dim", rpc: "session/load"},
+		{agentType: "mcode", binary: "mcode", rpc: "session/load"},
+		{agentType: "zeroclaw", binary: "zeroclaw", rpc: "session/resume"},
+		{agentType: "devin", binary: "devin", rpc: "session/load"},
 		{agentType: "grok", binary: "grok", rpc: "session/load", env: grokEnv},
 	} {
 		tc.frame, tc.variant = `{"code":-32601,"message":"Method not found"}`, "method-not-found"
@@ -465,5 +481,68 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 				t.Fatal("timeout waiting for result")
 			}
 		})
+	}
+}
+
+// TestACPBackendsKeepSessionWhenResumeIsInterrupted holds the resume RPC open
+// until the run is cancelled or times out. Neither says anything about the
+// recorded session, and a "failed" status would let the daemon start the task
+// again after a cancel.
+func TestACPBackendsKeepSessionWhenResumeIsInterrupted(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ agentType, rpc string }{
+		{"qwenpaw", "session/load"},
+		{"dim", "session/load"},
+		{"mcode", "session/load"},
+		{"zeroclaw", "session/resume"},
+		{"reasonix", "session/resume"},
+	} {
+		for _, want := range []string{"aborted", "timeout"} {
+			t.Run(tc.agentType+"/"+want, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				reached := filepath.Join(dir, "reached")
+				fakePath := filepath.Join(dir, tc.agentType)
+				script := strings.Replace(fakeACPRejectedResumeScript(tc.rpc, "{}"),
+					`*'"method":"`+tc.rpc+`"'*)`, `*'"method":"`+tc.rpc+`"'*) : > "$RESUME_REACHED"; continue`, 1)
+				writeTestExecutable(t, fakePath, []byte(script))
+				backend, err := New(tc.agentType, Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Env: map[string]string{"RESUME_REACHED": reached}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				timeout := time.Minute
+				if want == "timeout" {
+					timeout = 8 * time.Second
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Cwd: dir, Timeout: timeout, ResumeSessionID: "ses_live"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() {
+					for range session.Messages {
+					}
+				}()
+				for {
+					if _, err := os.Stat(reached); err == nil {
+						break
+					}
+					select {
+					case result := <-session.Result:
+						t.Fatalf("run ended before %s: %+v", tc.rpc, result)
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+				if want == "aborted" {
+					cancel()
+				}
+				if result := <-session.Result; result.Status != want || result.ResumeRejected {
+					t.Fatalf("status=%q rejected=%v error=%q, want %s and the session kept", result.Status, result.ResumeRejected, result.Error, want)
+				}
+			})
+		}
 	}
 }
