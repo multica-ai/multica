@@ -154,8 +154,9 @@ func TestCursorExecuteParsesRecordedStream(t *testing.T) {
 		}
 	}
 
-	const wantText = "I'll read `notes.txt`, run `wc -l`, then write the line count to `count.txt`." +
-		"`notes.txt` has 3 lines (`alpha`, `beta`, `gamma`). Wrote `3` to `count.txt`."
+	// The stream opens with "I'll read `notes.txt`, …" before its tool calls:
+	// narration, which stays in the transcript and out of the result.
+	const wantText = "`notes.txt` has 3 lines (`alpha`, `beta`, `gamma`). Wrote `3` to `count.txt`."
 	if result.Output != wantText {
 		t.Errorf("result output = %q, want %q", result.Output, wantText)
 	}

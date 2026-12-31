@@ -97,7 +97,6 @@ function renderList(selectedKey: string, onSelect = vi.fn()) {
       view="inbox"
       selectedKey={selectedKey}
       onSelect={onSelect}
-      onAction={vi.fn()}
     />,
   );
   // The scroll container owns the key handler; it is the row's closest
@@ -128,7 +127,6 @@ describe("InboxList keyboard navigation", () => {
         view="inbox"
         selectedKey=""
         onSelect={vi.fn()}
-        onAction={vi.fn()}
       />,
     );
     reportRange!({ startIndex: 0, endIndex: 20 });
@@ -244,7 +242,7 @@ describe("InboxList keyboard navigation", () => {
 describe("InboxList archive pagination", () => {
   it("loads at the end, suppresses automatic retries, and provides a retry button", () => {
     const onLoadMore = vi.fn();
-    const props = { items, view: "archived" as const, selectedKey: "", onSelect: vi.fn(), onAction: vi.fn(), onLoadMore };
+    const props = { items, view: "archived" as const, selectedKey: "", onSelect: vi.fn(), onLoadMore };
     const { rerender } = render(<InboxList {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Reach list end" }));
     expect(onLoadMore).toHaveBeenCalledOnce();
@@ -259,7 +257,7 @@ describe("InboxList archive pagination", () => {
 
   it("loads the next page when restored rows drain the loaded window", () => {
     const onLoadMore = vi.fn();
-    render(<InboxList items={[]} view="archived" selectedKey="" onSelect={vi.fn()} onAction={vi.fn()} onLoadMore={onLoadMore} />);
+    render(<InboxList items={[]} view="archived" selectedKey="" onSelect={vi.fn()} onLoadMore={onLoadMore} />);
     expect(onLoadMore).toHaveBeenCalledOnce();
     expect(screen.queryByText("No archived notifications")).toBeNull();
   });

@@ -148,6 +148,7 @@ export const DocTaskRunSchema = z
     cancelled_by: cancelledBy.optional().catch(undefined),
     created_at: z.string().default(""),
     completed_at: z.string().nullable().catch(null).default(null),
+    needs_verification_from: z.string().optional().catch(undefined),
     can_cancel: z.boolean().catch(false).default(false),
   })
   .transform((r) => ({
@@ -160,6 +161,7 @@ export const DocTaskRunSchema = z
     cancelledBy: r.cancelled_by,
     createdAt: r.created_at,
     completedAt: r.completed_at,
+    needsVerificationFrom: r.needs_verification_from,
     canCancel: r.can_cancel,
   }));
 // One unreadable run is dropped instead of hiding every discussion's status.

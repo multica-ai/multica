@@ -841,6 +841,14 @@ func finishBareCloneContext(ctx context.Context, dest string) error {
 		os.RemoveAll(dest)
 		return err
 	}
+	// Local bare caches never serve remote upload-pack clients. Git defaults
+	// repack.writeBitmaps=true in bare repos, which makes both `git gc --auto`
+	// and manual/daemon `git gc` fail with "fatal: failed to write bitmap index"
+	// once a partial-clone cache holds local commits from linked worktrees.
+	if out, err := runGitCombinedOutputContext(ctx, "-C", dest, "config", "repack.writeBitmaps", "false"); err != nil {
+		os.RemoveAll(dest)
+		return fmt.Errorf("configure repack.writeBitmaps: %s: %w", strings.TrimSpace(string(out)), err)
+	}
 	// `git clone --bare` populates refs/heads/* as a snapshot and defaults to
 	// a mirror-style fetch refspec. Convert the bare repo to the standard
 	// remote-tracking layout immediately so subsequent fetches write to
@@ -913,7 +921,9 @@ func runGitFetch(barePath string) error {
 }
 
 func runGitFetchContext(ctx context.Context, barePath string) error {
-	if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "fetch", "--prune", "origin"); err != nil {
+	// Disable bitmap writes for fetch's own `gc --auto` on pre-existing bare
+	// caches that predate finishBareCloneContext setting repack.writeBitmaps=false.
+	if out, err := runGitCombinedOutputContext(ctx, "-C", barePath, "-c", "repack.writeBitmaps=false", "fetch", "--prune", "origin"); err != nil {
 		return fmt.Errorf("git fetch: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil

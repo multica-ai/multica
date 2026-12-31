@@ -32,7 +32,7 @@ func buildOmpArgs(sessionPath, sessionDir string, opts ExecOptions, logger *slog
 }
 
 // Each fresh execution owns a private directory. OMP chooses the filename;
-// discover it after exit instead of depending on its timestamp/ID naming
+// discover it during the run and after exit instead of depending on its timestamp/ID naming
 // convention or moving a transcript away from its companion artifacts.
 func findOmpSessionFile(dir string) (string, error) {
 	entries, err := os.ReadDir(dir)

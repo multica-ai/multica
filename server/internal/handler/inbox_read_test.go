@@ -228,7 +228,7 @@ func TestInboxReadCallerCancellationKeepsDatabaseBudget(t *testing.T) {
 
 func TestAllInboxReadHandlersShareCapacity(t *testing.T) {
 	h := *testHandler
-	h.InboxReads = inboxread.New(inboxread.Config{Concurrency: 1})
+	h.InboxReads = inboxread.New(inboxread.Config{Concurrency: 1, QueueWait: 200 * time.Millisecond})
 	started, finish, result := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		result <- h.InboxReads.Run(context.Background(), "summary", testPool, func(context.Context, pgx.Tx) error { close(started); <-finish; return nil })
@@ -292,20 +292,23 @@ func TestInboxReadErrorContract(t *testing.T) {
 	}
 }
 
-// This local database stress test verifies connection isolation with three
-// independent API budgets. It does not measure staging CPU or daemon API SLOs.
-func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
-	const instances, requestsPerInstance = 3, 30 // 10x a list/summary/snoozed refresh.
-	var pools [instances]*pgxpool.Pool
-	var guards [instances]*inboxread.Guard
-	var active, peak [instances]atomic.Int32
-	var accepted, refused atomic.Int32
-	started := make(chan struct{}, instances*2)
-	results := make(chan error, instances*requestsPerInstance)
-	for instance := range instances {
-		cfg := testPool.Config().Copy()
-		cfg.MaxConns, cfg.MinConns = 25, 0
-		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+const inboxStressInstances = 3
+
+// inboxStressInstance stands in for one API process: its own pool and guard,
+// and the number of inbox queries it runs at once.
+type inboxStressInstance struct {
+	pool         *pgxpool.Pool
+	guard        *inboxread.Guard
+	active, peak atomic.Int32
+}
+
+func newInboxStressInstances(t *testing.T, cfg inboxread.Config) []*inboxStressInstance {
+	t.Helper()
+	instances := make([]*inboxStressInstance, inboxStressInstances)
+	for i := range instances {
+		poolCfg := testPool.Config().Copy()
+		poolCfg.MaxConns, poolCfg.MinConns = 25, 0
+		pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,9 +316,35 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		if err := pool.Ping(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		pools[instance] = pool
-		guards[instance] = inboxread.New(inboxread.Config{Concurrency: 2})
+		instances[i] = &inboxStressInstance{pool: pool, guard: inboxread.New(cfg)}
 	}
+	return instances
+}
+
+// read runs one guarded inbox read whose SQL is the given statement.
+func (i *inboxStressInstance) read(onStart func(), sql string, args ...any) error {
+	return i.guard.Run(context.Background(), "list", i.pool, func(ctx context.Context, tx pgx.Tx) error {
+		n := i.active.Add(1)
+		defer i.active.Add(-1)
+		for previous := i.peak.Load(); n > previous; previous = i.peak.Load() {
+			if i.peak.CompareAndSwap(previous, n) {
+				break
+			}
+		}
+		onStart()
+		_, err := tx.Exec(ctx, sql, args...)
+		return err
+	})
+}
+
+// This local database stress test verifies connection isolation with three
+// independent API budgets. It does not measure staging CPU or daemon API SLOs.
+func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
+	const requestsPerInstance = 30 // 10x a list/summary/snoozed refresh.
+	var accepted, refused atomic.Int32
+	started := make(chan struct{}, inboxStressInstances*2)
+	results := make(chan error, inboxStressInstances*requestsPerInstance)
+	instances := newInboxStressInstances(t, inboxread.Config{Concurrency: 2, QueueLimit: 20})
 	// Slow reads wait on an advisory lock this test holds until the control
 	// reads finish, so they stay in flight for the whole control window
 	// however long a loaded runner takes.
@@ -335,24 +364,16 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		holder.Release()
 	})
 	t.Cleanup(releaseSlowReads)
-	for instance := range instances {
+	onStart := func() {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
+	for _, instance := range instances {
 		for range requestsPerInstance {
 			go func() {
-				err := guards[instance].Run(context.Background(), "list", pools[instance], func(ctx context.Context, tx pgx.Tx) error {
-					n := active[instance].Add(1)
-					defer active[instance].Add(-1)
-					for previous := peak[instance].Load(); n > previous; previous = peak[instance].Load() {
-						if peak[instance].CompareAndSwap(previous, n) {
-							break
-						}
-					}
-					select {
-					case started <- struct{}{}:
-					default:
-					}
-					_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", lockKey)
-					return err
-				})
+				err := instance.read(onStart, "SELECT pg_advisory_xact_lock_shared($1)", lockKey)
 				if err == nil {
 					accepted.Add(1)
 				} else if inboxread.IsUnavailable(err) {
@@ -363,7 +384,7 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 			}()
 		}
 	}
-	for range instances * 2 {
+	for range inboxStressInstances * 2 {
 		select {
 		case <-started:
 		case <-time.After(time.Second):
@@ -371,17 +392,17 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		}
 	}
 	var controls sync.WaitGroup
-	controlResults := make(chan error, instances)
-	var maxControlLatency [instances]time.Duration
-	for instance := range instances {
+	controlResults := make(chan error, inboxStressInstances)
+	var maxControlLatency [inboxStressInstances]time.Duration
+	for index, instance := range instances {
 		controls.Go(func() {
 			for range 50 {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				start := time.Now()
 				var value int
-				err := pools[instance].QueryRow(ctx, "SELECT 1").Scan(&value)
+				err := instance.pool.QueryRow(ctx, "SELECT 1").Scan(&value)
 				cancel()
-				maxControlLatency[instance] = max(maxControlLatency[instance], time.Since(start))
+				maxControlLatency[index] = max(maxControlLatency[index], time.Since(start))
 				if err != nil {
 					controlResults <- err
 					return
@@ -398,19 +419,78 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 			t.Errorf("unrelated database read failed: %v", err)
 		}
 	}
-	for range instances * requestsPerInstance {
+	for range inboxStressInstances * requestsPerInstance {
 		if err := <-results; err != nil {
 			t.Error(err)
 		}
 	}
-	for instance := range instances {
-		if n := peak[instance].Load(); n > 2 {
-			t.Errorf("instance %d ran %d inbox queries", instance, n)
+	for index, instance := range instances {
+		if n := instance.peak.Load(); n > 2 {
+			t.Errorf("instance %d ran %d inbox queries", index, n)
 		}
-		t.Logf("instance=%d peak_inbox_queries=%d max_control_latency=%s", instance, peak[instance].Load(), maxControlLatency[instance])
+		t.Logf("instance=%d peak_inbox_queries=%d max_control_latency=%s", index, instance.peak.Load(), maxControlLatency[index])
 	}
 	if refused.Load() == 0 {
 		t.Error("burst did not exercise overload rejection")
 	}
-	t.Logf("inbox_requests=%d accepted=%d unavailable=%d control_reads=%d", instances*requestsPerInstance, accepted.Load(), refused.Load(), instances*50)
+	t.Logf("inbox_requests=%d accepted=%d unavailable=%d control_reads=%d", inboxStressInstances*requestsPerInstance, accepted.Load(), refused.Load(), inboxStressInstances*50)
+}
+
+// Clients that reconnect together send each instance about 170 inbox reads per
+// second for 5 seconds, more than its 10 permits serve at this query time.
+// Every read must succeed, and other reads must still get connections from the
+// same pool. The wall-clock limits are far above the expected waits, so a
+// stalled runner does not fail the test; the inboxread package checks the
+// default limits against the same burst on a fake clock.
+func TestInboxReadReconnectBurstServesEveryRead(t *testing.T) {
+	const reads, perSecond, permits = 850, 170, 10
+	instances := newInboxStressInstances(t, inboxread.Config{
+		Concurrency: permits, StatementTimeout: time.Minute, RequestTimeout: 3 * time.Minute, QueueWait: 3 * time.Minute,
+	})
+	var burst, controls sync.WaitGroup
+	burstDone := make(chan struct{})
+	for index, instance := range instances {
+		burst.Go(func() {
+			ticker := time.NewTicker(time.Second / perSecond)
+			defer ticker.Stop()
+			for range reads {
+				<-ticker.C
+				burst.Go(func() {
+					if err := instance.read(func() {}, "SELECT pg_sleep(0.08)"); err != nil {
+						t.Errorf("instance %d: inbox read failed: %v", index, err)
+					}
+				})
+			}
+		})
+		controls.Go(func() {
+			var count int
+			var slowest time.Duration
+			for {
+				select {
+				case <-burstDone:
+					t.Logf("instance=%d peak_inbox_queries=%d control_reads=%d max_control_latency=%s", index, instance.peak.Load(), count, slowest)
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+				start := time.Now()
+				if _, err := instance.pool.Exec(t.Context(), "SELECT 1"); err != nil {
+					t.Errorf("instance %d: unrelated database read failed: %v", index, err)
+				}
+				count++
+				slowest = max(slowest, time.Since(start))
+				// The rest of the pool stays free for other endpoints.
+				if used := instance.pool.Stat().AcquiredConns(); used > permits+1 {
+					t.Errorf("instance %d: inbox burst holds %d connections", index, used)
+				}
+			}
+		})
+	}
+	burst.Wait()
+	close(burstDone)
+	controls.Wait()
+	for index, instance := range instances {
+		if n := instance.peak.Load(); n != permits {
+			t.Errorf("instance %d ran %d inbox queries at once, want %d", index, n, permits)
+		}
+	}
 }

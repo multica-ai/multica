@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -847,7 +849,7 @@ func init() {
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
-	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
+	issueCommentListCmd.Flags().Bool("full", false, "Do not fold resolved threads. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. --full only turns folding off: the default list still returns one --limit page, so read a folded discussion with --thread <id> --full. If truncated, use --tail and follow the reply cursors. No effect on --since/--tail/--roots-only reads, which are never folded.")
 	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). On the default list or --roots-only (without --since): comment cursor (created_at). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr; must be paired with --before-id.")
 	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. On the default list or --roots-only (without --since): oldest comment UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
 
@@ -1787,6 +1789,9 @@ func collectLocalAttachments(cmd *cobra.Command, attachments []string) ([]pendin
 	return pending, nil
 }
 
+// issueAttachmentPaths returns the --attachment values. When there are any, it
+// also makes the process survive a closed output pipe, so every caller must
+// read them before it prints anything.
 func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	flag := cmd.Flags().Lookup("attachment")
 	if flag == nil {
@@ -1798,7 +1803,19 @@ func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	}
 	// GetStringArray round-trips through CSV and loses a single empty string.
 	// Read the stored values so an explicit empty path reaches file validation.
-	return paths.GetSlice(), nil
+	attachments := paths.GetSlice()
+	if len(attachments) > 0 {
+		ignoreClosedOutputPipe()
+	}
+	return attachments, nil
+}
+
+// ignoreClosedOutputPipe ignores SIGPIPE for the rest of the process. Commands
+// with attachments print warnings and upload progress before they send the
+// issue or comment. With `2>&1 | head`, the reader can be gone by then, and
+// SIGPIPE would end the command with nothing posted.
+func ignoreClosedOutputPipe() {
+	signal.Ignore(syscall.SIGPIPE)
 }
 
 // appendAttachmentReferences appends the markdown snippet of every uploaded
@@ -3392,8 +3409,8 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
-		reportBlockedMentions(os.Stderr, steerTargets, result)
-		if result["no_agent_route"] == true {
+		implicitRefusal := reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true && !implicitRefusal {
 			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}

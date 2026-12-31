@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import pg from "pg";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 test("issue loads compact runs until Runs requests full own or subtree history", async ({ page }) => {
   const api = await createTestApi();
@@ -35,10 +35,7 @@ test("issue loads compact runs until Runs requests full own or subtree history",
     }
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     const isIssueTasks = (url: URL) => url.pathname.endsWith(`/issues/${issue.id}/task-runs`);
     const requests: URL[] = [];
     page.on("request", (request) => {

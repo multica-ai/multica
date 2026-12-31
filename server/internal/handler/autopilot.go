@@ -34,19 +34,19 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return service.ComputeNextRun(cronExpr, timezone)
 }
 
-// nextRunTimestamp maps a computed next run onto the nullable next_run_at
-// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
-// the cron library reports "no next occurrence" as the zero time: that is
-// stored as NULL, not as a next run in year 0001.
-func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+func computeNextRunForAutopilot(ctx context.Context, q *db.Queries, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
 	var wsQuiet *service.CheckinQuietHours
-	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+	if ws, err := q.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
 		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 	}
 	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
 	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
 }
 
+// nextRunTimestamp maps a computed next run onto the nullable next_run_at
+// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
+// the cron library reports "no next occurrence" as the zero time: that is
+// stored as NULL, not as a next run in year 0001.
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
@@ -1589,9 +1589,6 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 	projectID pgtype.UUID,
 	targetChatSessionID pgtype.UUID,
 ) (pgtype.UUID, bool) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return pgtype.UUID{}, false
-	}
 	if !projectID.Valid {
 		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
 		return pgtype.UUID{}, false
@@ -1665,7 +1662,7 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		return pgtype.UUID{}, false
 	}
 	actorID := uuidToString(actor.UserID)
-	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+	if !canInvokeAgentWithQueries(r.Context(), qtx, leadAgent, "member", actorID, actorID, workspaceID) {
 		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
 		return pgtype.UUID{}, false
 	}
@@ -2061,7 +2058,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), h.Queries, ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2306,7 +2303,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 		// Private-leader gate: the member configuring the autopilot must have
 		// access to the private leader, same as validateAssigneePair.
 		actorType, actorID := h.resolveActor(r, requestUserID(r), util.UUIDToString(workspaceID))
-		if !h.canInvokeAgent(r.Context(), leader, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), util.UUIDToString(workspaceID)) {
+		if !canInvokeAgentWithQueries(r.Context(), q, leader, actorType, actorID, invokeOriginatorWithQueries(r, q, actorType, actorID), util.UUIDToString(workspaceID)) {
 			writeError(w, http.StatusForbidden, "cannot assign autopilot to squad with private leader")
 			return false
 		}
@@ -2444,7 +2441,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), qtx, ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

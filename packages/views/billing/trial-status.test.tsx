@@ -72,6 +72,7 @@ describe("TrialStatus", () => {
     const link = screen.getByRole("link", { name: "Business trial, 9 days left. Open Billing." });
     expect(link).toHaveAttribute("href", "/acme/settings?tab=billing");
     expect(link).toHaveTextContent("Business trial9 days left");
+    expect(link.querySelector(".icon-clock")).toBeInTheDocument();
     expect(link).not.toHaveAttribute("data-warning");
   });
 
@@ -81,12 +82,14 @@ describe("TrialStatus", () => {
 
     const link = screen.getByRole("link", { name: "Business trial, 1 day left. Open Billing." });
     expect(link).toHaveAttribute("data-warning");
+    expect(link.querySelector(".icon-hourglass")).toBeInTheDocument();
   });
 
   it("offers an upgrade for a week after the trial, then disappears", () => {
     h.trial = { kind: "ended", plan: "business", endsAt: 0, recent: true, confirmed: true, settledAt: 70_000, settled: true };
     const { unmount } = renderStatus();
     expect(screen.getByRole("link")).toHaveTextContent("FreeUpgrade");
+    expect(screen.getByRole("link").querySelector("svg")).toBeNull();
     unmount();
 
     h.trial = { kind: "ended", plan: "business", endsAt: 0, recent: false, confirmed: true, settledAt: 70_000, settled: true };

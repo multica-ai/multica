@@ -24,7 +24,7 @@ export function RuntimeRequiredBanner({
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-warning/25",
+          "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-inset ring-warning/25",
         )}
       >
         <Server className="size-3.5 shrink-0 text-warning" />

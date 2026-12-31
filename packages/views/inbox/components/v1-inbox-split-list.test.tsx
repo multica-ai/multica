@@ -224,7 +224,6 @@ describe("V1InboxSplitList", () => {
         selectedKey=""
         onSelect={vi.fn()}
         onSelectIssue={vi.fn()}
-        onAction={vi.fn()}
       />,
       qc,
     );
@@ -262,7 +261,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qc1,
       ),
@@ -306,7 +304,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qcReload,
       ),
@@ -331,7 +328,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qcOtherUser,
       ),
@@ -378,7 +374,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-2"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -413,7 +408,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-queued"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -454,7 +448,6 @@ describe("V1InboxSplitList", () => {
             selectedKey="iss-2"
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={vi.fn()}
           />
           <textarea data-testid="detail-input" />
         </div>,
@@ -480,7 +473,6 @@ describe("V1InboxSplitList", () => {
             selectedKey="iss-3"
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={vi.fn()}
           />
           <textarea data-testid="detail-input" />
         </div>,
@@ -520,7 +512,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-1"
           onSelect={onSelect}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       );
     const { container, rerender } = render(list([mention]));
@@ -557,7 +548,6 @@ describe("V1InboxSplitList", () => {
         selectedKey="issue-1"
         onSelect={onSelect}
         onSelectIssue={vi.fn()}
-        onAction={vi.fn()}
       />,
     );
     const { rerender } = render(list(true));
@@ -597,7 +587,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -621,7 +610,6 @@ describe("V1InboxSplitList", () => {
           workingOnlyFilter
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -642,7 +630,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -669,7 +656,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -688,7 +674,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -718,7 +703,6 @@ describe("V1InboxSplitList", () => {
           }
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -752,7 +736,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-1"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -780,7 +763,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-1"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -802,7 +784,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-2"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -823,7 +804,6 @@ describe("V1InboxSplitList", () => {
           isHydrating
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qcDeepLink,
       ),
@@ -843,7 +823,6 @@ describe("V1InboxSplitList", () => {
           isHydrating={false}
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qcDeepLink,
       ),
@@ -875,7 +854,6 @@ describe("V1InboxSplitList", () => {
           isHydrating
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -891,7 +869,6 @@ describe("V1InboxSplitList", () => {
           isHydrating={false}
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -999,7 +976,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1088,7 +1064,6 @@ describe("V1InboxSplitList", () => {
           isGuest
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1183,7 +1158,6 @@ describe("V1InboxSplitList", () => {
             selectedKey=""
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={onAction}
           />
         </InboxContextMenuProvider>,
       ),
@@ -1286,7 +1260,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-mine"
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1326,7 +1299,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-other-1"
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1345,7 +1317,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-mine"
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1389,7 +1360,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -1458,7 +1428,6 @@ describe("V1InboxSplitList", () => {
             }}
             onSelect={vi.fn()}
             onSelectIssue={vi.fn()}
-            onAction={vi.fn()}
           />
         </InboxContextMenuProvider>,
       ),

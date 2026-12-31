@@ -912,13 +912,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// here and the prompt response is still covered: this send happens first.
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
+		turnPrompt, _ := opts.promptForSession(prompt, resumeLanded)
 		streamingCurrentTurn.Store(true)
 		// Steering opens only once the prompt is on the wire and closes as soon
 		// as it answers; see hermesSupplementSession.
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnTextWithFallback(prompt, opts.FreshFallbackPrompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
+				{"type": "text", "text": opts.turnText(turnPrompt+mcpDropNotice, resumeLanded)},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -1808,8 +1809,7 @@ func isACPSessionErrorCode(code int) bool {
 
 // isACPSessionNotFound reports whether err is the agent rejecting a
 // session id it no longer knows. Runtimes signal this with codes and
-// wording that vary — Hermes says "Session not found" under -32603
-// (Internal error), Kiro puts "No session found with id ..." in
+// wording that vary — Kiro puts "No session found with id ..." in
 // `data` under -32603, and kimi-cli raises invalid_params (-32602)
 // with {"session_id": "Session not found"} in `data` for every
 // unknown-session path (src/kimi_cli/acp/server.py), Reasonix says
@@ -1819,6 +1819,11 @@ func isACPSessionErrorCode(code int) bool {
 // wording is discriminating and all of them are matched. The wording check
 // still carries the decision: -32000 is a generic server-error code, and a
 // transient failure reported under it must not read as a lost session.
+// Hermes no longer reports a lost session in words: at resume time see
+// isHermesResumeNotFound, at prompt time hermesResumeSessionLost. Its
+// structured not_found is deliberately not matched here, because this predicate
+// also serves set_model and prompt for every ACP backend, and at prompt time
+// that token does not prove the turn never started.
 func isACPSessionNotFound(err error) bool {
 	var rpcErr *acpRPCError
 	if !errors.As(err, &rpcErr) {
@@ -2811,26 +2816,6 @@ func extractACPProvenanceSessionID(result json.RawMessage) string {
 		return ""
 	}
 	return strings.TrimSpace(r.Meta.Hermes.SessionProvenance.ACPSessionID)
-}
-
-// hermesTurnText prepends the caller's continuity notice when this task meant
-// to continue a conversation but the resume landed on a fresh session. Same
-// contract as the codex backend's codexTurnInput: the notice is empty whenever
-// the daemon's own prompt already carries it, so a turn can never pay for the
-// paragraph twice.
-func hermesTurnText(prompt string, resumeExpected, resumeLanded bool, notice string) string {
-	return hermesTurnTextWithFallback(prompt, "", resumeExpected, resumeLanded, notice)
-}
-
-func hermesTurnTextWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumeLanded bool, notice string) string {
-	if resumeExpected && !resumeLanded {
-		base := prompt
-		if freshFallbackPrompt != "" {
-			base = freshFallbackPrompt
-		}
-		return notice + base
-	}
-	return prompt
 }
 
 // buildHermesSessionParams constructs the params map for the ACP `session/new`

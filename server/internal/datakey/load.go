@@ -204,6 +204,8 @@ func (l *loader) nextPoll(k *Keyring, err error) time.Duration {
 // reload lock: concurrent callers that hit the same new key wait for the
 // first caller's reload and then find the key loaded, so a burst of misses
 // costs one key table read and one kms:Decrypt per new key.
+//
+//txconn:ignore the server gives the key table its own pool (newDataKeyDBPool)
 func (l *loader) reloadForMiss(k *Keyring, keyID uint32) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

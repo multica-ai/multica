@@ -124,7 +124,7 @@ RETURNING o.*;
 -- was overtaken by an edit is judged by its own revision; settling it is
 -- harmless because DeleteCommentDeliveryObligation matches that revision.
 WITH runs AS MATERIALIZED (
-    SELECT t.id, t.status, t.created_at, t.dispatched_at, t.cancelled_by_type, t.cancelled_by_id,
+    SELECT t.id, t.status, t.created_at, t.dispatched_at, t.cancelled_by_type, t.cancelled_by_id, t.failure_reason,
            (t.trigger_comment_id = @comment_id OR @comment_id = ANY(t.coalesced_comment_ids)) AS assigned,
            @comment_id = ANY(t.delivered_comment_ids) AS delivered,
            t.context -> 'delivered_comment_revisions' -> (sqlc.arg(comment_id)::uuid)::text AS delivered_revision,
@@ -158,6 +158,10 @@ SELECT
                AND jsonb_typeof(t.cancelled_revision) = 'number'
                AND t.cancelled_revision >= to_jsonb(@comment_revision::bigint)
                AND t.assigned)
+           -- Two-step verification turned this input away for good. Another
+           -- run would only be turned away again.
+           OR (t.assigned AND t.created_at >= @input_updated_at
+               AND t.failure_reason IN ('verification_expired', 'verification_unattributed'))
     ) OR EXISTS (
         -- Stop after two system-terminated tasks created for this input.
         -- Earlier coalesced tasks do not consume a new text version's budget.
@@ -176,6 +180,8 @@ SELECT
         JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
         WHERE s.workspace_id = @workspace_id AND s.comment_id = @comment_id AND t.agent_id = @agent_id
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
+          -- A confirmed miss is what this obligation was accepted for.
+          AND s.failure_reason IS DISTINCT FROM 'turn_missed'
     ) AS settled,
     EXISTS (
         SELECT 1 FROM runs t

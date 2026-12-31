@@ -80,6 +80,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		return db.AgentTaskQueue{}, false, err
 	}
 
+	verification := s.MergeVerification(ctx, attr, agent.RuntimeID)
 	err = s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Agent row first, as on every enqueue path; holding it also
 		// serializes two comments racing to start the same agent's run.
@@ -88,6 +89,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		}
 		queued, err := qtx.GetQueuedDocThreadTaskForUpdate(ctx, db.GetQueuedDocThreadTaskForUpdateParams{
 			DocID: doc.ID, DocThreadID: threadID, AgentID: agent.ID,
+			Verification: verification, OriginatorUserID: attr.UserID,
 		})
 		if err == nil {
 			task, err = qtx.MergeDocCommentIntoQueuedTask(ctx, db.MergeDocCommentIntoQueuedTaskParams{
@@ -146,6 +148,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		"doc_id", util.UUIDToString(doc.ID),
 		"doc_thread_id", util.UUIDToString(threadID),
 	)
+	s.releaseOwnRun(ctx, attr, task)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, false, nil

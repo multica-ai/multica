@@ -230,7 +230,7 @@ export function HealthCell({
     return (
       <DeferredTooltip
         content={detail}
-        contentClassName="max-w-xs break-words"
+        contentClassName="max-w-xs"
         trigger={
           <span className="inline-flex min-w-0 items-center gap-1.5 text-destructive">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />

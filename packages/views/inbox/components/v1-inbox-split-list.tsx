@@ -42,7 +42,7 @@ import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
-import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
+import { getInboxDisplayTitle, inboxIssueRef, isTitledByType } from "./inbox-display";
 import {
   InboxList,
   type InboxListHandle,
@@ -203,7 +203,7 @@ function V1CompactWorkingRow({
   const isInbox = entry.kind === "inbox";
   const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
-    ? isQuotaNotice(entry.item.type)
+    ? isTitledByType(entry.item)
       ? typeLabels[entry.item.type]
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
@@ -350,7 +350,7 @@ function V1WorkingIssueRow({
   });
   const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
-    ? isQuotaNotice(entry.item.type)
+    ? isTitledByType(entry.item)
       ? typeLabels[entry.item.type]
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
@@ -574,9 +574,9 @@ export function V1InboxSplitList({
   workingEntries,
   selectedKey,
   keptRow,
+  openQuestions,
   onSelect,
   onSelectIssue,
-  onAction,
   emptyLabel,
   emptyAction,
   workingOnlyFilter = false,
@@ -593,9 +593,10 @@ export function V1InboxSplitList({
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
   keptRow?: InboxListKeptRow | null;
+  /** Open questions to mark a row with, by notification id (`v1OpenQuestionMarks`). */
+  openQuestions?: ReadonlyMap<string, number>;
   onSelect: (item: InboxItem) => void;
   onSelectIssue: (issueId: string) => void;
-  onAction: (id: string) => void;
   emptyLabel?: string;
   emptyAction?: ReactNode;
   /** True when the user explicitly filtered the Inbox to agent=running. */
@@ -889,7 +890,7 @@ export function V1InboxSplitList({
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const latestTitle = latest && (
-    isQuotaNotice(latest.type) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
+    isTitledByType(latest) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
   );
   const showUpdatesJump = updatesBelow && !!latest && needsMeItems.length > 0;
   const updatesSection: InboxListSection | undefined =
@@ -965,8 +966,8 @@ export function V1InboxSplitList({
             view="inbox"
             selectedKey={selectedKey}
             keptRow={keptRow}
+            openQuestions={openQuestions}
             onSelect={onSelect}
-            onAction={onAction}
             emptyLabel={emptyLabel}
             emptyAction={emptyAction}
             emptyContent={caughtUpEmptyContent}

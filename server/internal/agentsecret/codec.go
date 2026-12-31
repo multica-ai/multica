@@ -1,9 +1,10 @@
 // Package agentsecret encrypts the agent configuration columns that carry
 // user-supplied credentials: agent.custom_env, agent.custom_args,
 // agent.mcp_config, workspace_mcp_server.config and the per-task
-// agent_task_queue.runtime_mcp_overlay.
+// agent_task_queue.runtime_mcp_overlay. It also keeps the invite code of a
+// share link (workspace_share_link.code) under the same contract.
 //
-// Storage contract. Each agent / workspace MCP column has a BYTEA `*_sealed`
+// Storage contract. Each of these columns has a BYTEA `*_sealed`
 // sibling. When a sealed value is present it is authoritative and the
 // plaintext column holds an inert placeholder ('{}', '[]' or NULL); when it
 // is NULL the plaintext column is the value. Keeping ciphertext out of the
@@ -50,6 +51,7 @@ const (
 	FieldAgentMcpConfig           Field = "agent.mcp_config"
 	FieldWorkspaceMcpServerConfig Field = "workspace_mcp_server.config"
 	FieldTaskRuntimeMcpOverlay    Field = "agent_task_queue.runtime_mcp_overlay"
+	FieldShareLinkCode            Field = "workspace_share_link.code"
 )
 
 // envelopePrefix marks a JSONB string that holds a sealed value.

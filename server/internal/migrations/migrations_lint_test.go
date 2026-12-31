@@ -215,6 +215,9 @@ func checkConcurrentIndexSingleStatement(sqlText string) string {
 	if n := countSQLStatements(clean); n > 1 {
 		return fmt.Sprintf("combines CONCURRENTLY index DDL with %d statements; each concurrent index operation must live in its own single-statement migration file", n)
 	}
+	if !IsConcurrentIndexSQL(sqlText) {
+		return "mentions CONCURRENTLY index DDL that IsConcurrentIndexSQL does not recognize, so the migration runner would not lift session timeouts for it; start the file with the statement, preceded only by comments"
+	}
 	return ""
 }
 
@@ -323,6 +326,7 @@ func TestMigrationSQLLintHelpers(t *testing.T) {
 		bad := []string{
 			"CREATE TABLE foo (id UUID PRIMARY KEY);\nCREATE INDEX CONCURRENTLY idx_foo ON foo (id);",
 			"DROP INDEX CONCURRENTLY IF EXISTS idx_a;\nDROP INDEX CONCURRENTLY IF EXISTS idx_b;",
+			"DO $$ BEGIN EXECUTE 'CREATE INDEX CONCURRENTLY idx_foo ON foo (id)'; END $$;",
 		}
 		for _, sql := range bad {
 			if checkConcurrentIndexSingleStatement(sql) == "" {
@@ -339,4 +343,30 @@ func TestMigrationSQLLintHelpers(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestIsConcurrentIndexSQL(t *testing.T) {
+	for _, sql := range []string{
+		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_foo ON foo (id);",
+		"create unique\n  index concurrently idx_foo on foo (id);",
+		"DROP INDEX CONCURRENTLY IF EXISTS idx_foo;",
+		"\n-- It's a note; see below.\n/* block * note **/\n\nDROP INDEX CONCURRENTLY idx_foo;",
+	} {
+		if !IsConcurrentIndexSQL(sql) {
+			t.Errorf("expected %q to be concurrent index DDL", sql)
+		}
+	}
+	for _, sql := range []string{
+		"",
+		"CREATE INDEX idx_foo ON foo (id);",
+		`CREATE INDEX "concurrently" ON foo (id);`,
+		"-- CREATE INDEX CONCURRENTLY idx_foo ON foo (id);",
+		"-- CREATE INDEX CONCURRENTLY idx_foo ON foo (id);\nALTER TABLE foo ADD COLUMN note TEXT;",
+		"/* a */ ALTER TABLE foo ADD COLUMN note TEXT; /* b */ DROP INDEX CONCURRENTLY idx_foo;",
+		"INSERT INTO note (body) VALUES ('CREATE INDEX CONCURRENTLY idx_foo ON foo (id)');",
+	} {
+		if IsConcurrentIndexSQL(sql) {
+			t.Errorf("expected %q not to be concurrent index DDL", sql)
+		}
+	}
 }
