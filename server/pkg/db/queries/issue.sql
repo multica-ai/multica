@@ -508,7 +508,11 @@ WHERE workspace_id = $1
   AND triage_state IS NULL
   AND project_id IS NOT DISTINCT FROM sqlc.arg('project_id')::uuid
   AND parent_issue_id IS NOT DISTINCT FROM sqlc.arg('parent_issue_id')::uuid
-  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')
+  -- The hash is the key of idx_issue_workspace_normalized_title and must match
+  -- its expression; without it this reads every issue in the workspace. The
+  -- title comparison still decides, so a hash collision is never a duplicate.
+  AND md5(lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))))::uuid = md5(sqlc.arg('normalized_title')::text)::uuid
+  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')::text
 ORDER BY created_at ASC
 LIMIT 1;
 

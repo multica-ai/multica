@@ -42,7 +42,7 @@ import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
-import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
+import { getInboxDisplayTitle, inboxIssueRef, isTitledByType } from "./inbox-display";
 import {
   InboxList,
   type InboxListHandle,
@@ -203,7 +203,7 @@ function V1CompactWorkingRow({
   const isInbox = entry.kind === "inbox";
   const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
-    ? isQuotaNotice(entry.item.type)
+    ? isTitledByType(entry.item)
       ? typeLabels[entry.item.type]
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
@@ -350,7 +350,7 @@ function V1WorkingIssueRow({
   });
   const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
-    ? isQuotaNotice(entry.item.type)
+    ? isTitledByType(entry.item)
       ? typeLabels[entry.item.type]
       : getInboxDisplayTitle(entry.item)
     : (issue?.title ?? entry.issueTitle);
@@ -890,7 +890,7 @@ export function V1InboxSplitList({
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const latestTitle = latest && (
-    isQuotaNotice(latest.type) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
+    isTitledByType(latest) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
   );
   const showUpdatesJump = updatesBelow && !!latest && needsMeItems.length > 0;
   const updatesSection: InboxListSection | undefined =

@@ -19,7 +19,7 @@ import {
   getInboxDisplayTitle,
   inboxIssueRef,
   inboxItemIssueHref,
-  isQuotaNotice,
+  isTitledByType,
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -76,7 +76,7 @@ export function InboxListItem({
       : null;
   const menuOptions = { settled, issueHref: issueHref ?? undefined };
   const intentNavigate = useIntentNavigate();
-  const displayTitle = isQuotaNotice(item.type)
+  const displayTitle = isTitledByType(item)
     ? typeLabels[item.type]
     : getInboxDisplayTitle(item);
   const isArchivedView = view === "archived";

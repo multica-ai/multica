@@ -36,3 +36,16 @@ export interface RunVerification {
   machines: RunVerificationMachine[];
   held_runs: HeldRun[];
 }
+
+/** New instructions an agent run submitted, which wait for the viewer to confirm. */
+export interface InstructionChange {
+  id: string;
+  /** The agent whose instructions they are. */
+  agent_id: string;
+  agent_name: string;
+  submitted_by_agent_id: string;
+  before: string;
+  after: string;
+  /** The agent's instructions are no longer `before`: it can only be rejected. */
+  outdated: boolean;
+}

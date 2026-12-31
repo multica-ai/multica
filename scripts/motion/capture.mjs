@@ -101,6 +101,7 @@ async function api(method, path, body) {
   return response.status === 204 ? null : response.json();
 }
 
+const me = await api("GET", "/api/me");
 const SCALE = 2;
 const browser = await chromium.launch();
 const contexts = [];
@@ -115,13 +116,15 @@ async function open(path, { reducedMotion = false, locale = "en-US", theme = "li
   });
   contexts.push(context);
   await context.addInitScript(
-    ([token, theme, storage]) => {
+    ([token, theme, userId, storage]) => {
       localStorage.setItem("multica_token", token);
       localStorage.setItem("theme", theme);
       localStorage.setItem("multica:chat:isOpen", "false");
+      // The one-time Projects introduction would open over the page.
+      localStorage.setItem("multica_projects_feature_intro_seen", JSON.stringify({ state: { seenByUserId: { [userId]: true } }, version: 0 }));
       for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
     },
-    [profile.token, theme, storage],
+    [profile.token, theme, me.id, storage],
   );
   const page = await context.newPage();
   await page.goto(`${base}/${slug}${path}`, { waitUntil: "domcontentloaded" });

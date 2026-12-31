@@ -136,11 +136,25 @@
     "app_connect_requested": "앱 연결 요청",
     "run_verification_required": "2단계 인증이 필요합니다",
     "run_verification_expired": "실행 취소됨: 제때 인증되지 않음",
+    "instruction_change_requested": "새 지침 확인",
     "app_action_result": "앱 작업 결과",
     "doc_comment": "문서에 새 댓글",
     "doc_mentioned": "문서에서 멘션됨",
     "blockers_done": "대기 중인 작업 종료",
     "issue_snoozed": "다시 알림"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}}이(가) {{agent}}의 지침을 변경하려고 합니다.",
+    "asks_self": "{{agent}}이(가) 자신의 지침을 변경하려고 합니다.",
+    "until": "확인하기 전까지는 현재 지침이 사용됩니다. 24시간 안에 응답하지 않으면 이 변경은 취소됩니다.",
+    "confirm": "확인",
+    "reject": "거부",
+    "confirmed": "확인했습니다. {{agent}}의 다음 실행부터 새 지침이 사용됩니다.",
+    "rejected": "거부했습니다. {{agent}}의 현재 지침이 유지됩니다.",
+    "outdated": "제출된 뒤 지침이 바뀌어 이 변경은 더 이상 확인할 수 없습니다. {{submitter}}에 다시 제출하도록 요청하세요.",
+    "gone": "이 변경은 더 이상 확인을 기다리지 않습니다. 이미 응답했거나, 더 새로운 변경으로 대체되었거나, 24시간이 지나 취소되었습니다.",
+    "load_failed": "변경 내용을 불러오지 못했습니다.",
+    "failed": "응답을 저장하지 못했습니다. 다시 시도하세요."
   },
   "labels": {
     "set_status_to": "상태 변경:",

@@ -13,13 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -702,16 +700,6 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		!daemonRuntimeBindingAllowed(r, state.RuntimeDaemonID, state.RuntimeOwnerID) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
-	}
-	if state.ChatSessionIsProjectMain {
-		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
-			WorkspaceID: workspaceID,
-		})
-		if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
-			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
-			writeJSON(w, http.StatusOK, map[string]any{})
-			return
-		}
 	}
 	if !state.HasClaimable {
 		// Only a running task's empty queue is worth remembering. Before the

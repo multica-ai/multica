@@ -14,11 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -63,19 +61,8 @@ func IsValidProjectCheckinInterval(seconds int32) bool {
 // the conversation owner. Only the scheduler sleeps on idle projects and
 // skips unchanged input. Both paths support a silent completion.
 type ProjectCheckinService struct {
-	Tasks        *TaskService
-	FeatureFlags *featureflag.Service
-	now          func() time.Time
-}
-
-func (s *ProjectCheckinService) featureFlags() *featureflag.Service {
-	if s.FeatureFlags != nil {
-		return s.FeatureFlags
-	}
-	if s.Tasks != nil {
-		return s.Tasks.FeatureFlags
-	}
-	return nil
+	Tasks *TaskService
+	now   func() time.Time
 }
 
 func (s *ProjectCheckinService) clock() time.Time {
@@ -358,13 +345,6 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 			result.CheckinPausedReason = pgtype.Text{String: reason, Valid: true}
 			result.CheckinNextAt = pgtype.Timestamptz{}
 			return record(outcome, note)
-		}
-		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: util.UUIDToString(proj.WorkspaceID)})
-		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
-			if manual {
-				return ErrCheckinForbidden
-			}
-			return record("", "")
 		}
 		if proj.ArchivedAt.Valid || proj.Status == "completed" || proj.Status == "cancelled" || !proj.LeadAgentID.Valid || !proj.ChatSessionID.Valid {
 			return pause("project_closed", "paused_closed", "Project archived or closed")
@@ -938,12 +918,6 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	}
 	if session.AgentID != task.AgentID {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent must be called by the project's current Lead Agent", ErrProjectCheckinInput)
-	}
-	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: util.UUIDToString(proj.WorkspaceID),
-	})
-	if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
-		return db.Project{}, fmt.Errorf("%w: project workbench is not enabled for this workspace", ErrProjectCheckinInput)
 	}
 	if !proj.CheckinLastTaskID.Valid || (proj.CheckinLastTaskID != task.ID && proj.CheckinLastTaskID != chatInputOwnerID(task)) {
 		return db.Project{}, fmt.Errorf("%w: checkin-silent can only be called from the turn started by a project check-in", ErrProjectCheckinInput)

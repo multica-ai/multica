@@ -758,15 +758,19 @@ type ActingRun struct {
 // a human are not a match: who answers for them can differ.
 func (s *TaskService) attributionForIssueActor(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actor RunActor) attribution.Result {
 	attr := s.attributionForIssueTask(ctx, issue, triggerCommentID, agentAuthoredSource, actor.UserID)
-	if actor.Run == nil || (attr.UserID.Valid && attr.UserID == actor.Run.OriginatorUserID) {
+	if actor.Run == nil {
 		return attr
 	}
-	return attribution.ClassifyActingRun(attribution.ActingRunFacts{
-		IssueID:     issue.ID,
-		TaskID:      actor.Run.TaskID,
-		Originator:  actor.Run.OriginatorUserID,
-		Accountable: actor.Run.AccountableUserID,
-	})
+	if !attr.UserID.Valid || attr.UserID != actor.Run.OriginatorUserID {
+		attr = attribution.ClassifyActingRun(attribution.ActingRunFacts{
+			IssueID:     issue.ID,
+			TaskID:      actor.Run.TaskID,
+			Originator:  actor.Run.OriginatorUserID,
+			Accountable: actor.Run.AccountableUserID,
+		})
+	}
+	attr.ActingTaskID = actor.Run.TaskID
+	return attr
 }
 
 // ruleOwnerAttribution resolves the rule_owner attribution for an autopilot run
@@ -7545,9 +7549,9 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 
 // chatSessionAllowsAgentRetry reports whether a failed chat task may schedule
 // an automatic retry under task.AgentID. When a Project Lead swap, Lead clear,
-// session archive, or workbench flag disable moved the session away from
-// task.AgentID, retrying on the old Lead would strand the task at claim time
-// and swallow undelivered supplements via RetainChatTaskSupplementsForRetry.
+// or session archive moved the session away from task.AgentID, retrying on the
+// old Lead would strand the task at claim time and swallow undelivered
+// supplements via RetainChatTaskSupplementsForRetry.
 func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
 	if !task.ChatSessionID.Valid {
 		return true, nil
@@ -7562,7 +7566,7 @@ func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Que
 	if sess.Status != "active" || sess.AgentID != task.AgentID {
 		return false, nil
 	}
-	active, _, _ := checkActiveChatSessionForSupplement(ctx, s, q, sess)
+	active, _, _ := checkActiveChatSessionForSupplement(ctx, q, sess)
 	return active, nil
 }
 
@@ -9315,7 +9319,7 @@ func (s *TaskService) resolveTaskScopeWithQueries(ctx context.Context, q *db.Que
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.ProjectWorkbenchEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

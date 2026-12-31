@@ -170,7 +170,7 @@ func TestGroupDiscussionCheckinDoesNotFallBackToPrivateChat(t *testing.T) {
 	}
 	channel, private := create("Shared schedule"), create("Private schedule")
 	dbfx.Exec(t, "UPDATE project SET channel_checkin_user_id=$2, checkin_instructions='Channel only', checkin_last_note='Shared note' WHERE id=$1", channel.ID, other)
-	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+	svc := service.ProjectCheckinService{Tasks: h.TaskService}
 	if err := svc.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}

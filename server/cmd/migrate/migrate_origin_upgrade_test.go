@@ -479,6 +479,9 @@ var migrationsAfter742 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -794,6 +797,9 @@ var migrationsAfter753 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1106,6 +1112,9 @@ var migrationsAfter755 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1418,6 +1427,9 @@ var migrationsAfter756 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1724,6 +1736,9 @@ var migrationsAfter761 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -2028,6 +2043,9 @@ var migrationsAfter762 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -2334,6 +2352,9 @@ var migrationsAfter763 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -4625,6 +4646,9 @@ var migrationsAfter778 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -4971,6 +4995,9 @@ var migrationsAfter780 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -5318,6 +5345,9 @@ var migrationsAfter781 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -5665,6 +5695,9 @@ var migrationsAfter782 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6010,6 +6043,9 @@ var migrationsAfter785 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6349,6 +6385,9 @@ var migrationsAfter790 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6681,6 +6720,9 @@ var migrationsAfter794 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7004,6 +7046,9 @@ var migrationsAfter806 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7325,6 +7370,9 @@ var migrationsAfter807 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7639,6 +7687,9 @@ var migrationsAfter813 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7952,6 +8003,9 @@ var migrationsAfter815 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8265,6 +8319,9 @@ var migrationsAfter818 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8581,6 +8638,9 @@ var migrationsAfter819 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8896,6 +8956,9 @@ var migrationsAfter823 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9206,6 +9269,9 @@ var migrationsAfter832 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9513,6 +9579,9 @@ var migrationsAfter838 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9816,6 +9885,9 @@ var migrationsAfter842 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10062,6 +10134,9 @@ var migrationsAfter857 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10235,6 +10310,9 @@ var migrationsAfter950 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10371,6 +10449,9 @@ var migrationsAfter983 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10503,6 +10584,9 @@ var migrationsAfter988 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10630,6 +10714,9 @@ var migrationsAfter992 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10714,6 +10801,9 @@ var migrationsAfter1035 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10790,6 +10880,9 @@ var migrationsAfter1045 = []string{
 	"1079_verification_code_send",
 	"1080_channel_binding_token_user_name",
 	"1081_verification_code_send_window_started_at_idx",
+	"1082_agent_instruction_change",
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1084_issue_normalized_title_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }

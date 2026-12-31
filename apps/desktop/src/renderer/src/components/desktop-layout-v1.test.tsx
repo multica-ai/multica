@@ -148,7 +148,6 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 }));
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
-vi.mock("@multica/views/run-verification", () => ({ HeldRunsNotice: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
 vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
 vi.mock("@multica/views/projects/components/projects-feature-intro-modal", () => ({
@@ -407,7 +406,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
   });
 
-  it("keeps the classic desktop shell when only new_project is enabled", () => {
+  it("keeps the classic desktop shell for the new Projects without multica_v1", () => {
     state.v1Enabled = false;
     state.newProjectEnabled = true;
     const { queryByTestId, getByTestId } = renderDesktopShell();

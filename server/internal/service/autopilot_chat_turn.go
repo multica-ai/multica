@@ -10,10 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -24,14 +22,13 @@ type resolvedChatTurnTarget struct {
 	principal pgtype.UUID
 }
 
-// resolveChatTurnTarget verifies every rollout, target-binding, readiness,
-// invocation, and private-project invariant for an autopilot whose
-// execution_mode is "chat_turn":
-//  1. Project workbench must be enabled (`new_project` or `multica_v1`).
-//  2. The autopilot must target a non-archived project with an active main chat
+// resolveChatTurnTarget verifies every target-binding, readiness, invocation,
+// and private-project invariant for an autopilot whose execution_mode is
+// "chat_turn":
+//  1. The autopilot must target a non-archived project with an active main chat
 //     session (`is_project_main = true`, matching `project.chat_session_id` and
 //     `session.project_id = project.id`); ordinary chat sessions are rejected.
-//  3. Readiness, invocation authorization, and private-project visibility are
+//  2. Readiness, invocation authorization, and private-project visibility are
 //     checked against the project's ACTUAL current Lead Agent (`session.agent_id`)
 //     and the resolved human principal (never falling back to session.creator_id).
 func (s *AutopilotService) resolveChatTurnTarget(
@@ -41,20 +38,6 @@ func (s *AutopilotService) resolveChatTurnTarget(
 	triggerID pgtype.UUID,
 ) (resolvedChatTurnTarget, *errDispatchSkipped, error) {
 	var out resolvedChatTurnTarget
-
-	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: util.UUIDToString(ap.WorkspaceID),
-	})
-	var ff *featureflag.Service
-	if s.TaskSvc != nil {
-		ff = s.TaskSvc.FeatureFlags
-	}
-	if !featureflags.ProjectWorkbenchEnabled(wsCtx, ff) {
-		return out, &errDispatchSkipped{
-			reason: "project workbench is not enabled for this workspace",
-			code:   dispatch.ReasonTargetUnavailable,
-		}, nil
-	}
 
 	if !ap.ProjectID.Valid {
 		return out, &errDispatchSkipped{

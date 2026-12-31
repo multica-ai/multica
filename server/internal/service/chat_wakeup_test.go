@@ -13,10 +13,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -1151,7 +1153,7 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 	}
 
 	// With Multica 1.0 flag ON for this workspace, turnInput injects both.
-	f.svc.Tasks.FeatureFlags = projectWorkbenchFlags(util.UUIDToString(w.WorkspaceID))
+	f.svc.Tasks.FeatureFlags = multicaV1Flags(util.UUIDToString(w.WorkspaceID))
 	v1CondPrompt := f.svc.turnInput(ctx, w, ChatWakeupReasonCondition, nil, false)
 	if !strings.Contains(v1CondPrompt, "Self-handled signals") || !strings.Contains(v1CondPrompt, "--silent") {
 		t.Fatalf("V1 condition prompt missing self-handled or silent hint:\n%s", v1CondPrompt)
@@ -1160,4 +1162,13 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 	if !strings.Contains(v1CheckPrompt, "--silent") {
 		t.Fatalf("V1 check prompt missing silent hint:\n%s", v1CheckPrompt)
 	}
+}
+
+func multicaV1Flags(workspaceID string) *featureflag.Service {
+	p := featureflag.NewStaticProvider()
+	p.Set(featureflags.MulticaV1, featureflag.Rule{
+		AllowBy: "workspace_id",
+		Allow:   []string{workspaceID},
+	})
+	return featureflag.NewService(p)
 }
