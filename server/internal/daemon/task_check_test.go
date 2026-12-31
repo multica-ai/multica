@@ -122,9 +122,10 @@ func (f *taskCheckFixture) watch(t *testing.T, taskID string) <-chan struct{} {
 	return f.d.watchTaskCancellation(ctx, taskID, 5*time.Millisecond, slog.Default())
 }
 
-func (f *taskCheckFixture) waitForStatusGet(t *testing.T, taskID string) {
+// Take the baseline before triggering the check. The watcher may confirm
+// the hint immediately and skip all further HTTP polls.
+func (f *taskCheckFixture) waitForStatusGet(t *testing.T, taskID string, before int32) {
 	t.Helper()
-	before := f.statusCounter(taskID).Load()
 	deadline := time.Now().Add(2 * time.Second)
 	for f.statusCounter(taskID).Load() == before {
 		if time.Now().After(deadline) {
@@ -213,8 +214,9 @@ func TestCheckRunningTasks_WrongAnswerDoesNotInterrupt(t *testing.T) {
 				return protocol.RPCResponsePayload{Status: http.StatusOK, Body: marshalRaw(protocol.TaskCheckResponse{Tasks: tasks})}, true
 			}
 			interrupted := f.watch(t, "task-1")
+			before := f.statusCounter("task-1").Load()
 			f.d.checkRunningTasks(context.Background())
-			f.waitForStatusGet(t, "task-1")
+			f.waitForStatusGet(t, "task-1", before)
 			select {
 			case <-interrupted:
 				t.Fatal("the run was interrupted without the status endpoint confirming it")
@@ -256,8 +258,9 @@ func TestCheckRunningTasks_FailureFallsBackToHTTPPolls(t *testing.T) {
 			default:
 			}
 
+			before := f.statusCounter("task-1").Load()
 			f.d.checkRunningTasks(context.Background())
-			f.waitForStatusGet(t, "task-1")
+			f.waitForStatusGet(t, "task-1", before)
 			waitClosed(t, claimDue, "no claim was due after the check failed")
 
 			// The push for this cancellation is lost too; only the poll can see it.
@@ -280,6 +283,7 @@ func TestCheckRunningTasks_FollowsTheConnection(t *testing.T) {
 	}
 	stale := f.d.wsRPC.currentGeneration()
 
+	before := f.statusCounter("task-1").Load()
 	f.attach(protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1)
 	f.d.wsRPC.recordTaskCheck(stale, true)
 	f.d.checkRunningTasks(context.Background())
@@ -289,7 +293,7 @@ func TestCheckRunningTasks_FollowsTheConnection(t *testing.T) {
 	if f.d.wsRPC.tasksChecked() {
 		t.Fatal("a check on the previous connection counts for its replacement")
 	}
-	f.waitForStatusGet(t, "task-1")
+	f.waitForStatusGet(t, "task-1", before)
 }
 
 // A status request that fails after a check reported the task terminal is

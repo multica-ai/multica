@@ -1271,16 +1271,16 @@ func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
+	// Finish the detached ingest callback before firing the debounce timer.
+	// The fake records this silent callback as well as the flush notice.
+	h.router.replyWg.Wait()
 	timers.fireArmed()
-	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
-		t.Fatal("the sender was not told")
-	}
 	replies := h.replier.calls()
-	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
-		t.Fatalf("replies = %+v, want one needs_verification", replies)
+	if len(replies) != 2 || replies[0].Outcome != OutcomeIngested || replies[0].IssueID.Valid || replies[1].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("replies = %+v, want an ingest callback followed by one needs_verification notice", replies)
 	}
-	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
-		t.Fatalf("verify URL = %q", replies[0].VerifyURL)
+	if url := replies[1].VerifyURL; !strings.Contains(url, "https://app.example/") || !strings.Contains(url, "/chat?session=") {
+		t.Fatalf("verify URL = %q", url)
 	}
 }
 
