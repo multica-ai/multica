@@ -289,7 +289,7 @@ func (d *Daemon) enrichStorageReportGitAndOrphans(
 						return
 					}
 					t := &report.Tasks[idx]
-					gitState, protReason, safe := classifyTaskStorageSafety(ctx, t.Path)
+					gitState, protReason, safe := classifyTaskStorageSafety(ctx, t.Path, d.mergedPRHeadsFor(t.Path))
 					if ctx.Err() != nil {
 						return
 					}
@@ -842,21 +842,11 @@ func (d *Daemon) invalidateStorageCache() {
 	}
 }
 
-func classifyTaskStorageSafety(ctx context.Context, taskDir string) (gitState string, protectionReason string, safeToDelete bool) {
-	repos := inspectTaskWorkdir(ctx, taskDir)
+func classifyTaskStorageSafety(ctx context.Context, taskDir string, merged mergedPRHeads) (gitState string, protectionReason string, safeToDelete bool) {
+	repos := inspectTaskWorkdir(ctx, taskDir, merged)
 	checkouts := append(repos.checkouts, repos.others...)
 	if repos.incomplete {
 		checkouts = append(checkouts, workdirCheckoutInfo{State: checkoutStateUnknown})
-	}
-	// Also inspect local_directory worktree if present.
-	wtPath := filepath.Join(taskDir, "worktree")
-	if info, err := os.Lstat(wtPath); err == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
-		if _, gitErr := os.Lstat(filepath.Join(wtPath, ".git")); gitErr == nil {
-			checkouts = append(checkouts, workdirCheckoutInfo{
-				Path:  wtPath,
-				State: inspectCheckoutGitState(ctx, wtPath),
-			})
-		}
 	}
 
 	if len(checkouts) == 0 {
@@ -1101,7 +1091,7 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 		return res
 	}
 	if dryRun {
-		gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
+		gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
 		if !safe && !force {
 			return refuseUnsafe(gitState, protReason)
 		}
@@ -1128,14 +1118,25 @@ func (d *Daemon) cleanSingleTaskPath(ctx context.Context, rawPath, mode string, 
 		res.Error = "refusing to clean directory without valid task ownership: " + ownerErr.Error()
 		return res
 	}
-	// Classify once, under the reservation, so no task can start writing here
-	// between this decision and the removal.
-	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir)
+	// The reservation keeps tasks from writing here between this decision and
+	// the removal. Files a person saves meanwhile are caught by the second look
+	// after measuring, unless they asked to delete whatever is there.
+	ask, known := splitMergedPRHeads(d.mergedPRHeadsFor(taskDir))
+	gitState, protReason, safe := classifyTaskStorageSafety(ctx, taskDir, ask)
 	if !safe && !force {
 		return refuseUnsafe(gitState, protReason)
 	}
 
-	bytesReclaimed, removed := d.cleanTaskDir(taskDir)
+	bytesReclaimed, removed := d.cleanTaskDirIf(taskDir, func() bool {
+		if force {
+			return true
+		}
+		gitState, protReason, safe = classifyTaskStorageSafety(ctx, taskDir, known)
+		return safe
+	})
+	if !safe && !force {
+		return refuseUnsafe(gitState, protReason)
+	}
 	res.BytesReclaimed = bytesReclaimed
 	res.Removed = removed
 	res.Reason = gitState
