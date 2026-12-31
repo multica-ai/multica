@@ -179,6 +179,7 @@ func (c *slackChannel) handleSocketEvent(ctx context.Context, sm *socketmode.Cli
 // infrastructure failure; it propagates so the supervisor reconnects. A
 // legitimate product drop returns nil.
 func (c *slackChannel) dispatchEventsAPI(ctx context.Context, e slackevents.EventsAPIEvent, mentionRe *regexp.Regexp) error {
+	defer channel.RecoverPanic(c.logger, "slack: dispatch event", "app_id", c.appID, "event_type", e.InnerEvent.Type)
 	var (
 		msg channel.InboundMessage
 		ok  bool
@@ -208,6 +209,7 @@ func (c *slackChannel) dispatchSlashCommand(cmd slack.SlashCommand, envelopeID s
 		return
 	}
 	go func() {
+		defer channel.RecoverPanic(c.logger, "slack: slash command", "app_id", c.appID, "command", cmd.Command)
 		ctx, cancel := context.WithTimeout(context.Background(), slashCommandTimeout)
 		defer cancel()
 		c.slash.HandleEnvelope(ctx, cmd, envelopeID)
