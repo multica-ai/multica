@@ -2543,6 +2543,14 @@ describe("ChatInput send disabled reason", () => {
     expect(sendButton()).toBeDisabled();
     expect(sendButton()).not.toHaveAttribute("aria-disabled");
   });
+
+  it("marks the composer surface read-only when disabled without blocking draft selection", () => {
+    const { container } = renderInput({ disabled: true, agentArchived: true });
+    const surface = container.querySelector('[data-slot="chat-input-surface"]');
+    expect(surface).toHaveAttribute("aria-disabled", "true");
+    expect(surface?.className).toContain("bg-muted/40");
+    expect(surface?.className).not.toContain("pointer-events-none");
+  });
 });
 
 describe("ChatInput draft insert request", () => {

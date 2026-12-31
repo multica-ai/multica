@@ -311,10 +311,12 @@
   },
   "no_agent_banner": "Vous avez besoin d'un agent pour commencer à discuter.",
   "archived_agent_banner": "{{name}} est archivé, cette discussion est donc en lecture seule.",
-  "agent_access_revoked_banner": "Vous n'avez plus l'autorisation d'exécuter {{name}} — cette conversation est en lecture seule.",
+  "archived_session_banner": "Cette conversation est archivée et en lecture seule.",
+  "agent_access_revoked_banner": "Vous n'avez plus l'autorisation d'exécuter {{name}} — cette conversation est en lecture seule. Demandez au propriétaire de l'agent ou à un administrateur de l'espace de travail de rétablir l'accès.",
   "runtime_required_banner": {
     "fallback_name": "L'agent",
     "message": "{{name}} a besoin d'un runtime pour pouvoir répondre.",
+    "message_no_permission": "{{name}} a besoin d'un runtime pour pouvoir répondre. Demandez au propriétaire de l'agent ou à un administrateur de l'espace de travail d'en associer un.",
     "action": "Associer un runtime"
   },
   "offline_banner": {

@@ -159,12 +159,13 @@ function renderConversation(qc: QueryClient, initialProps: UseChatConversationOp
 }
 
 describe("resolveChatStatusBannerKind", () => {
-  it("enforces access_revoked > no_agent > agent_archived > runtime_required > offline/unstable", () => {
+  it("enforces access_revoked > no_agent > agent_archived > session_archived > runtime_required > offline/unstable", () => {
     expect(
       resolveChatStatusBannerKind({
         isAgentAccessRevoked: true,
         noAgent: true,
         isAgentArchived: true,
+        isReadOnly: true,
         hasAgent: true,
         isAgentRuntimeBound: false,
         availability: "offline",
@@ -176,6 +177,7 @@ describe("resolveChatStatusBannerKind", () => {
         isAgentAccessRevoked: false,
         noAgent: true,
         isAgentArchived: true,
+        isReadOnly: true,
         hasAgent: true,
         isAgentRuntimeBound: false,
         availability: "offline",
@@ -187,6 +189,7 @@ describe("resolveChatStatusBannerKind", () => {
         isAgentAccessRevoked: false,
         noAgent: false,
         isAgentArchived: true,
+        isReadOnly: true,
         hasAgent: true,
         isAgentRuntimeBound: false,
         availability: "offline",
@@ -198,6 +201,19 @@ describe("resolveChatStatusBannerKind", () => {
         isAgentAccessRevoked: false,
         noAgent: false,
         isAgentArchived: false,
+        isReadOnly: true,
+        hasAgent: true,
+        isAgentRuntimeBound: false,
+        availability: "offline",
+      }),
+    ).toBe("session_archived");
+
+    expect(
+      resolveChatStatusBannerKind({
+        isAgentAccessRevoked: false,
+        noAgent: false,
+        isAgentArchived: false,
+        isReadOnly: false,
         hasAgent: true,
         isAgentRuntimeBound: false,
         availability: "offline",
@@ -209,6 +225,7 @@ describe("resolveChatStatusBannerKind", () => {
         isAgentAccessRevoked: false,
         noAgent: false,
         isAgentArchived: false,
+        isReadOnly: false,
         hasAgent: true,
         isAgentRuntimeBound: true,
         availability: "unstable",
@@ -264,6 +281,44 @@ describe("useChatConversation shared engine", () => {
     });
     expect(accepted).toBe(false);
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("surfaces session_archived banner for read-only chats and derives canEditAgent from ownership/role", () => {
+    const qc = makeQueryClient();
+    const sharedUnboundAgent = {
+      ...ownedAgent,
+      id: "agent-shared-unbound",
+      owner_id: "other-user",
+      runtime_id: null,
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace", target_id: "ws-1" }],
+    } as unknown as Agent;
+
+    const { result: archivedResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: ownedAgent,
+      isReadOnly: true,
+    });
+    expect(archivedResult.current.statusBannerKind).toBe("session_archived");
+    expect(archivedResult.current.canSend).toBe(false);
+    expect(archivedResult.current.inputDisabled).toBe(true);
+    expect(archivedResult.current.canEditAgent).toBe(true);
+
+    const { result: memberResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedUnboundAgent,
+      memberRole: "member",
+    });
+    expect(memberResult.current.statusBannerKind).toBe("runtime_required");
+    expect(memberResult.current.canEditAgent).toBe(false);
+
+    const { result: adminResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedUnboundAgent,
+      memberRole: "admin",
+    });
+    expect(adminResult.current.statusBannerKind).toBe("runtime_required");
+    expect(adminResult.current.canEditAgent).toBe(true);
   });
 
   it("defers Stop pressed while a send is in flight and restores the draft to draftKeyOverride", async () => {

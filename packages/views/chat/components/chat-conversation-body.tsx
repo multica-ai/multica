@@ -15,6 +15,7 @@ import { ChatAppRequests } from "../../common/app-requests";
 import { useAppShell } from "../../layout/app-shell-context";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
+import { ArchivedSessionBanner } from "./archived-session-banner";
 import { ChatInput } from "./chat-input";
 import { ChatQuoteContext, useChatQuote } from "./chat-quote";
 import {
@@ -50,10 +51,12 @@ function ChatStatusBanner({
   kind,
   agentId,
   agentName,
+  canEditAgent,
 }: {
   kind: ChatStatusBannerKind;
   agentId?: string;
   agentName?: string;
+  canEditAgent?: boolean;
 }) {
   switch (kind) {
     case "access_revoked":
@@ -62,9 +65,15 @@ function ChatStatusBanner({
       return <NoAgentBanner />;
     case "agent_archived":
       return <ArchivedAgentBanner agentName={agentName} />;
+    case "session_archived":
+      return <ArchivedSessionBanner />;
     case "runtime_required":
       return agentId ? (
-        <RuntimeRequiredBanner agentId={agentId} agentName={agentName} />
+        <RuntimeRequiredBanner
+          agentId={agentId}
+          agentName={agentName}
+          canEditAgent={canEditAgent}
+        />
       ) : null;
     case "offline":
     case "unstable":
@@ -376,6 +385,7 @@ export function ChatConversationBody({
       kind={statusBannerKind}
       agentId={agent?.id}
       agentName={agent?.name}
+      canEditAgent={conversation.canEditAgent}
     />
   );
 

@@ -1317,8 +1317,12 @@ export function ChatInput({
           // the editor entirely, and dim the surface so it reads as
           // "disabled" rather than "broken".
           noAgent && "pointer-events-none opacity-60",
+          // Distinct muted surface when sending is disabled (archived chat/agent,
+          // revoked access, unbound runtime) without blocking text selection so
+          // users can still copy an unsent draft out of the composer.
+          disabled && !noAgent && "bg-muted/40",
         )}
-        aria-disabled={noAgent || undefined}
+        aria-disabled={noAgent || disabled || undefined}
         ref={voice.rootRef}
         onFocusCapture={voice.onFocusCapture}
         onKeyDown={(event) => {

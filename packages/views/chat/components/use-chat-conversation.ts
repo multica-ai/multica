@@ -11,6 +11,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
 import { memberListOptions } from "@multica/core/workspace/queries";
+import { canEditAgent as canEditAgentPermission } from "@multica/core/permissions";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { api, dispatchReasonCode } from "@multica/core/api";
 import {
@@ -55,6 +56,7 @@ import type {
   ChatQuotedMessage,
   ChatSendOptions,
   ChatWakeup,
+  MemberRole,
 } from "@multica/core/types";
 import { storageLimitReachedFromError } from "@multica/core/billing";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
@@ -208,6 +210,7 @@ export type ChatStatusBannerKind =
   | "access_revoked"
   | "no_agent"
   | "agent_archived"
+  | "session_archived"
   | "runtime_required"
   | "offline"
   | "unstable"
@@ -215,12 +218,13 @@ export type ChatStatusBannerKind =
 
 /**
  * Single priority rule for conversation status banners across all chat surfaces:
- * access_revoked > no_agent > agent_archived > runtime_required > offline/unstable.
+ * access_revoked > no_agent > agent_archived > session_archived > runtime_required > offline/unstable.
  */
 export function resolveChatStatusBannerKind(input: {
   isAgentAccessRevoked: boolean;
   noAgent: boolean;
   isAgentArchived: boolean;
+  isReadOnly?: boolean;
   hasAgent: boolean;
   isAgentRuntimeBound: boolean;
   availability: AgentAvailability | undefined;
@@ -228,6 +232,7 @@ export function resolveChatStatusBannerKind(input: {
   if (input.isAgentAccessRevoked) return "access_revoked";
   if (input.noAgent) return "no_agent";
   if (input.isAgentArchived) return "agent_archived";
+  if (input.isReadOnly) return "session_archived";
   if (input.hasAgent && !input.isAgentRuntimeBound) return "runtime_required";
   if (input.availability === "offline" || input.availability === "unstable") {
     return input.availability;
@@ -484,6 +489,13 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const isAgentAccessRevoked = Boolean(
     agent && !canAssignAgent(agent, user?.id, memberRole),
   );
+  const canEditAgent = Boolean(
+    agent &&
+      canEditAgentPermission(agent, {
+        userId: user?.id ?? null,
+        role: (memberRole as MemberRole | undefined) ?? null,
+      }).allowed,
+  );
 
   const resolvedSlashSkillAgent =
     slashSkillAgentProp !== undefined
@@ -504,6 +516,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isAgentAccessRevoked,
     noAgent,
     isAgentArchived,
+    isReadOnly,
     hasAgent: Boolean(agent),
     isAgentRuntimeBound,
     availability,
@@ -1502,6 +1515,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isAgentAccessRevoked,
     isAgentRuntimeBound,
     isAgentRuntimeRequired,
+    canEditAgent,
     availability,
     statusBannerKind,
     slashSkills,

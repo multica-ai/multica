@@ -303,10 +303,12 @@
   },
   "no_agent_banner": "채팅을 시작하려면 에이전트가 필요합니다.",
   "archived_agent_banner": "{{name}}이(가) 보관되어 이 채팅은 읽기 전용입니다.",
-  "agent_access_revoked_banner": "{{name}}을(를) 실행할 권한이 없습니다. 이 대화는 읽기 전용입니다.",
+  "archived_session_banner": "이 대화는 보관되어 읽기 전용입니다.",
+  "agent_access_revoked_banner": "{{name}}을(를) 실행할 권한이 없습니다. 이 대화는 읽기 전용입니다. 에이전트 소유자나 워크스페이스 관리자에게 접근 복구를 요청하세요.",
   "runtime_required_banner": {
     "fallback_name": "이 에이전트",
     "message": "{{name}} 에이전트가 응답하려면 런타임을 연결해야 합니다.",
+    "message_no_permission": "{{name}} 에이전트가 응답하려면 런타임을 연결해야 합니다. 에이전트 소유자나 워크스페이스 관리자에게 런타임 연결을 요청하세요.",
     "action": "런타임 연결"
   },
   "offline_banner": {

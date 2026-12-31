@@ -311,10 +311,12 @@
   },
   "no_agent_banner": "You need an agent to start chatting.",
   "archived_agent_banner": "{{name}} is archived, so this chat is read-only.",
-  "agent_access_revoked_banner": "You no longer have permission to run {{name}} — this conversation is read-only.",
+  "archived_session_banner": "This conversation is archived and read-only.",
+  "agent_access_revoked_banner": "You no longer have permission to run {{name}} — this conversation is read-only. Ask the agent owner or a workspace admin to restore access.",
   "runtime_required_banner": {
     "fallback_name": "The agent",
     "message": "{{name}} needs a runtime before it can reply.",
+    "message_no_permission": "{{name}} needs a runtime before it can reply. Ask the agent owner or a workspace admin to bind one.",
     "action": "Bind runtime"
   },
   "offline_banner": {

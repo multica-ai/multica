@@ -311,10 +311,12 @@
   },
   "no_agent_banner": "Você precisa de um agente para começar a conversar.",
   "archived_agent_banner": "{{name}} está arquivado, então este chat é somente leitura.",
-  "agent_access_revoked_banner": "Você não tem mais permissão para executar {{name}} — esta conversa é somente leitura.",
+  "archived_session_banner": "Esta conversa está arquivada e é somente leitura.",
+  "agent_access_revoked_banner": "Você não tem mais permissão para executar {{name}} — esta conversa é somente leitura. Peça ao proprietário do agente ou a um administrador do espaço de trabalho para restaurar o acesso.",
   "runtime_required_banner": {
     "fallback_name": "O agente",
     "message": "{{name}} precisa de um runtime antes de poder responder.",
+    "message_no_permission": "{{name}} precisa de um runtime antes de poder responder. Peça ao proprietário do agente ou a um administrador do espaço de trabalho para vincular um.",
     "action": "Vincular runtime"
   },
   "offline_banner": {

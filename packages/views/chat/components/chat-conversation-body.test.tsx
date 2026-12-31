@@ -68,8 +68,16 @@ vi.mock("./no-agent-banner", () => ({
 vi.mock("./archived-agent-banner", () => ({
   ArchivedAgentBanner: () => <div data-testid="banner-archived" />,
 }));
+vi.mock("./archived-session-banner", () => ({
+  ArchivedSessionBanner: () => <div data-testid="banner-session-archived" />,
+}));
 vi.mock("./runtime-required-banner", () => ({
-  RuntimeRequiredBanner: () => <div data-testid="banner-runtime" />,
+  RuntimeRequiredBanner: ({ canEditAgent }: { canEditAgent?: boolean }) => (
+    <div
+      data-testid="banner-runtime"
+      data-can-edit-agent={String(canEditAgent ?? true)}
+    />
+  ),
 }));
 vi.mock("./offline-banner", () => ({
   OfflineBanner: () => <div data-testid="banner-offline" />,
@@ -98,6 +106,7 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     isAgentAccessRevoked: false,
     isAgentRuntimeBound: true,
     isAgentRuntimeRequired: false,
+    canEditAgent: true,
     availability: "online",
     statusBannerKind: null,
     slashSkills: [],
@@ -204,6 +213,32 @@ describe("ChatConversationBody", () => {
     expect(captured.imageReplyAgent).toBeNull();
     expect((captured.chatMessageListProps?.queue as Record<string, unknown> | undefined)?.sendNowDisabled).toBe(true);
     expect(captured.chatInputProps?.agentAccessRevoked).toBe(true);
+  });
+
+  it("renders session_archived banner and passes canEditAgent to runtime_required banner", () => {
+    const archivedConv = makeConversation({
+      isReadOnly: true,
+      canSend: false,
+      inputDisabled: true,
+      statusBannerKind: "session_archived",
+    });
+    const { unmount } = renderStage(archivedConv);
+    expect(screen.getByTestId("banner-session-archived")).toBeInTheDocument();
+    unmount();
+
+    const runtimeConv = makeConversation({
+      isAgentRuntimeBound: false,
+      isAgentRuntimeRequired: true,
+      canEditAgent: false,
+      canSend: false,
+      inputDisabled: true,
+      statusBannerKind: "runtime_required",
+    });
+    renderStage(runtimeConv);
+    expect(screen.getByTestId("banner-runtime")).toHaveAttribute(
+      "data-can-edit-agent",
+      "false",
+    );
   });
 
   it("supports floating Chat unmountMessagesWhenInactive and enables ImageReplyContext while open", () => {

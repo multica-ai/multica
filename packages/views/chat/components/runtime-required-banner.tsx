@@ -11,9 +11,11 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 export function RuntimeRequiredBanner({
   agentId,
   agentName,
+  canEditAgent = true,
 }: {
   agentId: string;
   agentName?: string;
+  canEditAgent?: boolean;
 }) {
   const { t } = useT("chat");
   const paths = useWorkspacePaths();
@@ -22,26 +24,31 @@ export function RuntimeRequiredBanner({
   return (
     <div className={cn(CHAT_GUTTER, "mb-2")}>
       <div
+        role="status"
         className={cn(
           CHAT_COLUMN,
           "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-inset ring-warning/25",
         )}
       >
-        <Server className="size-3.5 shrink-0 text-warning" />
+        <Server className="size-3.5 shrink-0 text-warning" aria-hidden />
         <span className="min-w-0 flex-1 leading-snug">
-          {t(($) => $.runtime_required_banner.message, { name })}
+          {canEditAgent
+            ? t(($) => $.runtime_required_banner.message, { name })
+            : t(($) => $.runtime_required_banner.message_no_permission, { name })}
         </span>
-        <Button
-          variant="outline"
-          size="xs"
-          className="h-6 shrink-0 bg-surface px-2 text-caption"
-          render={
-            <AppLink href={`${paths.agentDetail(agentId)}?view=general`} />
-          }
-          nativeButton={false}
-        >
-          {t(($) => $.runtime_required_banner.action)}
-        </Button>
+        {canEditAgent && (
+          <Button
+            variant="outline"
+            size="xs"
+            className="h-6 shrink-0 bg-surface px-2 text-caption"
+            render={
+              <AppLink href={`${paths.agentDetail(agentId)}?view=general`} />
+            }
+            nativeButton={false}
+          >
+            {t(($) => $.runtime_required_banner.action)}
+          </Button>
+        )}
       </div>
     </div>
   );
