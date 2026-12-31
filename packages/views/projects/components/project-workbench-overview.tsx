@@ -33,6 +33,7 @@ import { ContentEditor, type ContentEditorRef } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import { ProjectWorkflowControl } from "../../workflows/project-workflow-row";
 import { useT } from "../../i18n";
+import { LinksSection } from "../../links/components/links-section";
 import {
   useFormatRelativeDate,
   useProjectPriorityLabels,
@@ -386,6 +387,7 @@ export function ProjectWorkbenchOverview({
             defaultOpen={false}
           />
         </div>
+        <LinksSection projectId={project.id} className="p-0" />
       </div>
     </div>
   );

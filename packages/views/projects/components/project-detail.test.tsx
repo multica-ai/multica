@@ -40,6 +40,8 @@ vi.mock("../../links/components/links-section", () => ({
   ),
 }));
 
+vi.mock("../../links/components/links-bar", () => ({ LinksBar: () => null }));
+
 vi.mock("@multica/ui/lib/clipboard", () => ({
   copyText: mocks.copyText,
   copyTextAndHtml: mocks.copyTextAndHtml,

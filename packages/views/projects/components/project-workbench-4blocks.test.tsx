@@ -57,6 +57,9 @@ vi.mock("../../editor", () => ({
 vi.mock("./project-resources-section", () => ({
   ProjectResourcesSection: () => <div data-testid="mock-resources-section" />,
 }));
+vi.mock("../../links/components/links-section", () => ({
+  LinksSection: ({ projectId }: { projectId: string }) => <div data-testid="project-quick-links">{projectId}</div>,
+}));
 vi.mock("./project-lead-picker", () => ({
   ProjectLeadPicker: ({ renderTrigger }: { renderTrigger: (name: string) => React.ReactNode }) => (
     <>{renderTrigger("Alice")}</>
@@ -302,6 +305,8 @@ describe("Project Workbench 4-block redesign", () => {
     );
 
     expect(screen.getByTestId("project-overview-core-properties")).toBeTruthy();
+    expect(screen.getByTestId("project-quick-links")).toHaveTextContent(project.id);
+    expect(screen.getByTestId("mock-resources-section")).toBeInTheDocument();
     expect(screen.queryByTestId("project-overview-more-properties-panel")).toBeNull();
     expect(screen.queryByText(/Recent activity/i)).toBeNull();
     expect(screen.queryByTestId("project-overview-progress-section")).toBeNull();

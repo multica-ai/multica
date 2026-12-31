@@ -179,6 +179,7 @@ interface ProjectWorkbenchProps {
   openTasks?: boolean;
   /** Open Overview or Activity in-place on the active surface (Chat right pane or Tasks drawer). */
   openPanel?: WorkbenchPanel;
+  quickLinks?: ReactNode;
   linkedStore?: ReturnType<typeof createScopedIssueViewStore>;
 }
 
@@ -348,6 +349,7 @@ export function ProjectWorkbench({
   initialTasks,
   openTasks,
   openPanel,
+  quickLinks,
   linkedStore,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
@@ -1391,6 +1393,7 @@ export function ProjectWorkbench({
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
+        {!showingTasks && quickLinks}
         {/* Keep chat actions in layout under the board toolbar so the title
             has the same intrinsic space in both views, even after a resize. */}
         <div className={compact ? "contents" : "relative flex flex-1 items-center"}>

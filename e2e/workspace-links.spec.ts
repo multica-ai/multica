@@ -70,12 +70,13 @@ test("configures workspace and project quick links and opens the embedded page",
     await expect(page.getByText("Team documentation", { exact: true })).toBeVisible();
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/workspace-links.png` });
     await page.goto(`/${workspace.slug}/issues`);
-    await page.getByRole("link", { name: "Team documentation" }).click();
     const iconOnly = page
       .getByRole("navigation", { name: "Quick links" })
       .getByRole("link", { name: "Team documentation" });
     await expect(iconOnly).toHaveAccessibleName("Team documentation");
     await expect(iconOnly).toHaveText("");
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/header-icon-only.png` });
+    await iconOnly.click();
     await expect(page.locator("iframe")).toHaveAttribute(
       "src",
       `https://example.com/${workspace.slug}?workspace=${workspace.id}`,
@@ -86,19 +87,20 @@ test("configures workspace and project quick links and opens the embedded page",
       page.frameLocator("iframe").getByRole("heading", { name: "Team documentation", exact: true }),
     ).toBeVisible();
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/embedded-link.png` });
-    await page.goto(`/${workspace.slug}/projects/${project.id}`);
-    await page.getByRole("button", { name: "Add link", exact: true }).last().click();
+    await page.goto(`/${workspace.slug}/projects/${project.id}?tab=overview`);
+    const overview = page.getByTestId("project-workbench-overview");
+    await overview.getByRole("button", { name: "Add link", exact: true }).click();
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Project dashboard");
     await page.getByRole("textbox", { name: "URL", exact: true }).fill("https://example.com/projects/{project_id}");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Project dashboard" })).toBeVisible();
-    const header = page.getByRole("navigation", { name: "Quick links" });
-    await expect(header.getByRole("link", { name: "Team documentation" })).toHaveText("");
-    await expect(header.getByRole("link", { name: "Project dashboard" })).toHaveText("Project dashboard");
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/header-icon-only.png` });
+    await expect(overview.getByText("Project dashboard", { exact: true })).toBeVisible();
+    const header = page.getByRole("banner").getByRole("navigation", { name: "Quick links" });
+    await header.getByRole("button", { name: "Quick links", exact: true }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toHaveText(["Project dashboard", "Team documentation"]);
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/project-links.png` });
-    await page.getByRole("link", { name: "Project dashboard" }).click();
+    await menu.getByRole("menuitem", { name: "Project dashboard" }).click();
     await expect(page.locator("iframe")).toHaveAttribute("src", `https://example.com/projects/${project.id}`);
     await page.goto(`/${workspace.slug}/issues`);
     await page.setViewportSize({ width: 480, height: 900 });

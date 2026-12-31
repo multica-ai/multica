@@ -28,6 +28,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentContextStore } from "@multica/core/chat";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { isProjectWorkbenchEnabled } from "@multica/core/feature-flags";
+import { LinksBar } from "../../links/components/links-bar";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
@@ -704,7 +705,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             tabs={projectTabs}
             menu={projectMenu}
             badge={archived ? <ArchivedProjectTag /> : undefined}
-            trailing={sidebarToggle}
+            trailing={
+              <>
+                {!guest && <LinksBar projectId={project.id} menuOnly />}
+                {sidebarToggle}
+              </>
+            }
           />
           {archived && (
             <div className={cn("shrink-0 pt-2", PAGE_GUTTER)}>
@@ -784,6 +790,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}
+        quickLinks={<LinksBar projectId={project.id} menuOnly />}
       />
     </Suspense>
   ) : !breakpointReady ? (

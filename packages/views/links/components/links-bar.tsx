@@ -22,7 +22,7 @@ import { useT } from "../../i18n";
 import { LinkIcon } from "./link-icon";
 import { LinkEditor } from "./link-editor";
 
-export function LinksBar({ projectId }: { projectId?: string }) {
+export function LinksBar({ projectId, menuOnly = false }: { projectId?: string; menuOnly?: boolean }) {
   const wsId = useWorkspaceId();
   const ws = useCurrentWorkspace();
   const paths = useWorkspacePaths();
@@ -92,14 +92,16 @@ export function LinksBar({ projectId }: { projectId?: string }) {
 
   return (
     <nav aria-label={t(($) => $.links.title)} className="flex min-w-0 items-center gap-1">
-      <div className="hidden items-center gap-1 sm:flex">
-        {links.slice(0, 3).map((link, index) => (
-          <div key={link.id} className="flex items-center gap-1">
-            {index > 0 && links[index - 1]?.projectId && !link.projectId && <span className="h-4 border-l" />}
-            {item(link, true)}
-          </div>
-        ))}
-      </div>
+      {!menuOnly && (
+        <div className="hidden items-center gap-1 sm:flex">
+          {links.slice(0, 3).map((link, index) => (
+            <div key={link.id} className="flex items-center gap-1">
+              {index > 0 && links[index - 1]?.projectId && !link.projectId && <span className="h-4 border-l" />}
+              {item(link, true)}
+            </div>
+          ))}
+        </div>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -107,7 +109,7 @@ export function LinksBar({ projectId }: { projectId?: string }) {
               variant="ghost"
               size="icon-sm"
               aria-label={t(($) => $.links.title)}
-              className={links.length <= 3 ? "sm:hidden" : ""}
+              className={!menuOnly && links.length <= 3 ? "sm:hidden" : undefined}
             />
           }
         >

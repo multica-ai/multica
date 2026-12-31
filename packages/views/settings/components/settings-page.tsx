@@ -25,6 +25,7 @@ import { NotificationsTab } from "./notifications-tab";
 import { TaxonomyTab } from "./taxonomy-tab";
 import { WorkflowsTab } from "../../workflows/workflows-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
+import { LinksSection } from "../../links/components/links-section";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
@@ -108,6 +109,8 @@ function renderTabContent(
       return <TaxonomyTab />;
     case "quick-actions":
       return <QuickActionsTab />;
+    case "links":
+      return <LinksSection />;
     case "code":
       return <CodeTab />;
     case "channels":
