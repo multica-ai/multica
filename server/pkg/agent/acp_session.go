@@ -39,6 +39,12 @@ func isACPResumeRejected(err error) bool {
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
+	// The runtime does not implement the resume RPC, so no recorded id can ever
+	// be restored there (GH #14435). JSON-RPC reserves this code for exactly
+	// that, which makes it the one code that decides without any wording.
+	if isACPMethodNotFound(err) {
+		return true
+	}
 	// No isACPSessionErrorCode gate here, unlike isACPSessionNotFound, and that
 	// is a deliberate narrowing of what this fix depends on. The reported
 	// qodercli frame is invalid_params (-32602) — inside the accepted set — but

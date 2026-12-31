@@ -184,6 +184,20 @@ func TestIsACPResumeRejected(t *testing.T) {
 			want: true,
 		},
 		{
+			// GH #14435: a runtime without the RPC can never restore any id, so
+			// the code decides on its own.
+			name: "resume method not implemented",
+			err:  &acpRPCError{Method: "session/resume", Code: -32601, Message: "Method not found"},
+			want: true,
+		},
+		{
+			// The words alone prove nothing: only the code says that the RPC
+			// itself is missing.
+			name: "method not found wording under another code",
+			err:  &acpRPCError{Method: "session/load", Code: -32603, Message: "Internal error", Data: "Method not found"},
+			want: false,
+		},
+		{
 			name: "plain error is never a rejection",
 			err:  fmt.Errorf("session/resume: Invalid session identifier (code=-32602)"),
 			want: false,
@@ -361,31 +375,50 @@ done
 func TestACPBackendsReportRejectedResume(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
+	type resumeCase struct {
 		agentType string
 		binary    string
 		rpc       string
 		env       map[string]string
-		// frame overrides the JSON-RPC error object the fake runtime returns.
-		frame string
-	}{
+		// frame overrides the JSON-RPC error object the fake runtime returns;
+		// variant names the subtest when it is set.
+		frame   string
+		variant string
+	}
+	// Grok refuses to reach session/load without a credential; supply one
+	// through Config so the test does not depend on ambient env.
+	grokEnv := map[string]string{"XAI_API_KEY": "test-only-key"}
+	cases := []resumeCase{
 		{agentType: "qoder", binary: "qodercli", rpc: "session/resume"},
 		{agentType: "hermes", binary: "hermes", rpc: "session/resume"},
 		// Hermes' gateway adapter: the only evidence is the structured token in
 		// `data`, which must survive handleResponse's object-to-JSON rendering.
-		{agentType: "hermes", binary: "hermes", rpc: "session/resume", frame: `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`},
+		{agentType: "hermes", binary: "hermes", rpc: "session/resume", frame: `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`, variant: "structured-data"},
 		{agentType: "kimi", binary: "kimi", rpc: "session/resume"},
 		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
 		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
-		// Grok refuses to reach session/load without a credential; supply one
-		// through Config so the test does not depend on ambient env.
-		{agentType: "grok", binary: "grok", rpc: "session/load", env: map[string]string{"XAI_API_KEY": "test-only-key"}},
+		{agentType: "grok", binary: "grok", rpc: "session/load", env: grokEnv},
+	}
+	// GH #14435: a custom runtime can put any ACP agent behind these backends,
+	// including one that does not implement the resume RPC at all.
+	for _, tc := range []resumeCase{
+		{agentType: "qoder", binary: "qodercli", rpc: "session/resume"},
+		{agentType: "hermes", binary: "hermes", rpc: "session/resume"},
+		{agentType: "kimi", binary: "kimi", rpc: "session/resume"},
+		{agentType: "reasonix", binary: "reasonix", rpc: "session/resume"},
+		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
+		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
+		{agentType: "qwenpaw", binary: "qwenpaw", rpc: "session/load"},
+		{agentType: "grok", binary: "grok", rpc: "session/load", env: grokEnv},
+	} {
+		tc.frame, tc.variant = `{"code":-32601,"message":"Method not found"}`, "method-not-found"
+		cases = append(cases, tc)
 	}
 
 	for _, tc := range cases {
 		name := tc.agentType
-		if tc.frame != "" {
-			name += "/structured-data"
+		if tc.variant != "" {
+			name += "/" + tc.variant
 		}
 		frame := tc.frame
 		if frame == "" {

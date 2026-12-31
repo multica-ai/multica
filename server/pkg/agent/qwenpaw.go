@@ -233,7 +233,7 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			if err != nil {
 				finalStatus = "failed"
 				finalError = fmt.Sprintf("qwenpaw session/load failed: %v", err)
-				if isACPSessionNotFound(err) {
+				if isACPSessionNotFound(err) || isACPMethodNotFound(err) {
 					sessionID = ""
 					resumeRejected = true
 				}
