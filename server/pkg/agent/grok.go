@@ -333,11 +333,11 @@ func (b *grokBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 	}()
 
 	go func() {
-		defer cancel()
 		defer msgStream.close()
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
+			cancel()
 			_ = waitOwnedProcessTree(cmd)
 		}()
 

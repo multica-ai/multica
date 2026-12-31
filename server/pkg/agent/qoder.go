@@ -210,11 +210,11 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	}()
 
 	go func() {
-		defer cancel()
 		defer msgStream.close()
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
+			cancel()
 			_ = waitOwnedProcessTree(cmd)
 		}()
 
