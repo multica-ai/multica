@@ -94,9 +94,13 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		root = resolved
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
+	manager, detector := localenv.NewManager(stateDir, logger), localenv.NewDetector(ignoreCommands)
+	if cfg.EnvPublicHost != "" {
+		manager.PublicHost, detector.PublicHost = cfg.EnvPublicHost, cfg.EnvPublicHost
+	}
 	return &environmentService{
-		manager:        localenv.NewManager(stateDir, logger),
-		detector:       localenv.NewDetector(ignoreCommands),
+		manager:        manager,
+		detector:       detector,
 		client:         client,
 		logger:         logger,
 		workspacesRoot: root,
@@ -285,6 +289,14 @@ func (s *environmentService) nudge() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// LoadLocalEnvironmentsReadOnly loads live persisted environments without disk writes or goroutines.
+func (d *Daemon) LoadLocalEnvironmentsReadOnly() error {
+	if d == nil || d.environments == nil || d.environments.manager == nil {
+		return nil
+	}
+	return d.environments.manager.LoadReadOnly()
 }
 
 func (s *environmentService) run(ctx context.Context) {

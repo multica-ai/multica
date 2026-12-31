@@ -798,7 +798,9 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 				writeSkillAccessDisabled(w)
 				return
 			}
-			if admission, ok = feature.addition(r.Context(), skillAccessOperation(before)); !ok {
+			if admission, ok = feature.decide(skillAccessOperation(before)); !ok {
+				_ = tx.Rollback(r.Context())
+				admission.rejected(r.Context())
 				writeFeatureLocked(w, entitlement.FeatureSkillAccessMembers)
 				return
 			}

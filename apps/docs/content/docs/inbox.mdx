@@ -41,7 +41,8 @@ These participants subscribe to an issue automatically:
 - a new assignee;
 - anyone who comments;
 - anyone newly @-mentioned in the issue description or a comment;
-- subscribers preconfigured in an autopilot.
+- subscribers preconfigured in an autopilot;
+- the member whose request an agent is working on when it creates the issue, including after a [wakeup](/issue-wakeups) that triggers once. Issues created from a repeating wakeup or an autopilot run do not subscribe the person who set it up.
 
 Changing the assignee does not remove existing subscriptions. Subscribe or unsubscribe anytime on the issue page; after unsubscribing, ordinary updates stop reaching your inbox, while direct @-mentions still notify you individually.
 
@@ -101,13 +102,13 @@ Click a row to open the notification on the Inbox page, at the comment it is abo
 The issue header stays dedicated to settling the notification, without covering the thread or the comment box, while **Status**, **Assignee**, **Quick actions** (when configured) and **Project** appear inline directly below the issue title whenever the right properties sidebar is closed. Except on a phone, all but the project move into the header once the title scrolls out of view:
 
 - **Snooze** (`H`), the clock icon, takes the issue out of your inbox until a time you pick, and opens the next one. See [Snooze an issue](#snooze-an-issue) below.
-- **Mark as done & archive** (`D`), the check-circle icon, marks the issue as Done, archives the notification, and opens the next one. Available on open, non-terminal issues when you can edit them (also in **⋯**, right-click, and `⌘K`). **Undo** (`Z`) restores both the previous issue status (without starting an agent run) and the notification.
-- **Archive** (`E`), the archive icon, archives the notification and opens the next one. Archiving doesn't modify or delete the issue. To finish the issue without leaving it right away, change its status inline below the title (or in the properties sidebar); by default that archives its notification too (see [When a notification leaves the inbox](#when-a-notification-leaves-the-inbox)).
-- **⋯** holds the less frequent notification actions at the top of the menu, above the issue's own actions:
+- **Archive** (`E`), the labeled secondary button, archives the notification and opens the next one. Archiving doesn't modify or delete the issue. To finish the issue without leaving it right away, change its status inline below the title (or in the properties sidebar); by default that archives its notification too (see [When a notification leaves the inbox](#when-a-notification-leaves-the-inbox)).
+- **⋯** holds the less frequent and side-effecting notification actions at the top of the menu, above the issue's own actions:
   - **Mark as unread / Mark as read** (`U`) toggles the open notification's read state in place without closing it.
-  - **Unsubscribe & archive** (`⇧E`) is offered on issues that aren't yours: not assigned to you or to an agent you own. It unsubscribes you from the issue, archives the notification and opens the next one. Ordinary updates stop reaching your inbox, while @mentions still do. On an issue with sub-issues the menu lists two choices, this issue only or this issue with all its sub-issues, and `⇧E` opens it on them. For this issue only, the confirmation offers **Undo**, which restores the subscription as it was. Leaving the sub-issues as well can't be undone there; subscribe again on the issue page instead. The same action is on the hover card and in a row's right-click menu.
+  - **Mark as done & archive** (`D`) marks the issue as Done, archives the notification, and opens the next one. Available on open, non-terminal issues when you can edit them (separated from read-state toggling in **⋯** and right-click, and also in `⌘K`). **Undo** (`Z`) restores both the previous issue status (without starting an agent run) and the notification.
+  - **Unsubscribe & archive** (`⇧E`) is offered on issues that aren't yours: not assigned to you or to an agent you own. It unsubscribes you from the issue, archives the notification and opens the next one. Ordinary updates stop reaching your inbox, while @mentions still do. On an issue with sub-issues the menu lists two choices, this issue only or this issue with all its sub-issues, and `⇧E` opens it on them. For this issue only, the confirmation offers **Undo**, which restores the subscription as it was. Leaving the sub-issues as well can't be undone there; subscribe again on the issue page instead. The same action is in a row's right-click menu.
 
-All three open triage buttons sit as compact monochrome icons matching the rest of the header, while the identifier truncates cleanly on narrow headers; hover any button to see its name and shortcut.
+Snooze stays a quiet icon button while Archive carries its label (collapsing to icon-only on narrow phones), keeping the two distinct at a glance and keeping issue-mutating actions out of the header button row; hover any button to see its name and shortcut.
 
 The next one is the next row the section lists under its current filters, so you can work through the inbox without going back to the list. Press `J` and `K` to step to the next or previous notification in the current tab without archiving.
 
@@ -120,11 +121,11 @@ On the **Inbox** tab, the section's ⋯ menu holds the bulk actions:
 - **Archive completed**, for issues in the `done` or `closed` category;
 - **Archive all** (asks for confirmation before archiving all active notifications; snoozed issues are left alone).
 
-The **Archived** tab lists the archived notifications. More records load as you scroll, and filters apply to the entire archive, including records that have not loaded yet. Archived notifications keep their read state, so **Move back to Inbox**, on the row or in the header of an open one (or `E`), brings one back exactly as you left it.
+The **Archived** tab lists the archived notifications. More records load as you scroll, and filters apply to the entire archive, including records that have not loaded yet. Archived notifications keep their read state, so **Unarchive** in a row's right-click menu or **Move back to Inbox** in the header of an open one (or `E`) brings one back exactly as you left it.
 
 ## Snooze an issue
 
-Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread — and works on any visible issue even when it has no active inbox notification. Snooze from **Snooze** in the inbox issue header (or press `H`), from the **⋯** menu on an issue page, from the right-click menu in lists, boards, or the sidebar, from `⌘K`, from the button beside Archive when you hover an inbox row, or from a row's hover card.
+Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread — and works on any visible issue even when it has no active inbox notification. Snooze from **Snooze** in the inbox issue header (or press `H`), from the **⋯** menu on an issue page, from the right-click menu in lists, boards, or the sidebar, from `⌘K`, or from a row's hover card.
 
 Pick **An hour from now** or **In 3 hours**, or choose a local date and time. Morning, tomorrow, next Monday and a month from now default to 9:00 AM. This evening is 6:00 PM. The menu hides past and duplicate times. On Sundays, **Next week** skips the Monday already offered as **Tomorrow**. If next month is shorter, the monthly option uses its last day.
 
@@ -139,7 +140,7 @@ While an issue is snoozed:
 - **Mark all as read**, **Archive all read**, and **Archive all** skip snoozed issues. **Archive completed** includes snoozed issues in the `done` or `closed` category. Archiving an issue ends its snooze. Completing it yourself does too if **Archive issues you handle** includes completion (the default);
 - opening the issue's own page doesn't read it or end the snooze; while snoozed, the header shows a pill with when it comes back. Click that time to reschedule, bring it back now (`H`), or **Cancel snooze** (on a standalone reminder with no real notifications, which removes it without moving it into the inbox).
 
-Snooze is personal: it only changes your own inbox. Everything you've snoozed is on the **Snoozed** tab, where the button on each row brings it back now.
+Snooze is personal: it only changes your own inbox. Everything you've snoozed is on the **Snoozed** tab; open an issue and click the return time in the header to bring it back now (or press `H`).
 
 If the **Snoozed** tab can't load, choose **Retry**. Previously loaded items stay visible if a refresh fails.
 

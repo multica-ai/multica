@@ -87,6 +87,13 @@ describe("useScrollFade", () => {
     expect(String(styles.at(-1)?.maskImage)).toContain("transparent 100%");
   });
 
+  it("contains layout with the mask, so Chromium 124-136 does not paint it black", () => {
+    const styles: (CSSProperties | undefined)[] = [];
+    render(<Host box={{ client: 100, scroll: 400 }} onStyle={(s) => styles.push(s)} />);
+    act(() => flushRaf());
+    expect(styles.at(-1)?.contain).toBe("layout");
+  });
+
   it("keeps the fade value when the box overflows and position does not change", () => {
     // Mount and resize storms used to dispatch an identical setState per
     // observer hit — hundreds per second across the shell's fade hosts.

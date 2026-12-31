@@ -44,6 +44,20 @@ func newGCTestDaemon(t *testing.T, handler http.Handler) *Daemon {
 	return d
 }
 
+// ownedTaskDir creates an empty task directory that d may clean.
+func ownedTaskDir(t *testing.T, d *Daemon) string {
+	t.Helper()
+	wsDir := filepath.Join(d.cfg.WorkspacesRoot, "ws1")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(wsDir, "t-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", filepath.Base(dir), nil)
+}
+
 // createTaskDir creates a task directory with optional GC metadata.
 func createTaskDir(t *testing.T, root, wsID, dirName string, meta *execenv.GCMeta) string {
 	t.Helper()
@@ -1683,7 +1697,7 @@ func TestCleanTaskArtifacts_RemovesOnlyMatchedDirs(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 
 	// Create a synthetic project layout.
 	mustMkdir := func(rel string) string {
@@ -1762,7 +1776,7 @@ func TestCleanTaskArtifacts_PreservesTrackedArtifactDirectory(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	repoDir := filepath.Join(taskDir, "workdir", "repo")
 	tracked := filepath.Join(repoDir, ".next", "server", "page.js")
 	untracked := filepath.Join(repoDir, "node_modules", "dependency", "index.js")
@@ -1801,7 +1815,7 @@ func TestCleanTaskArtifacts_RejectsPatternsWithSeparators(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	if err := os.MkdirAll(filepath.Join(taskDir, "workdir", "node_modules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1819,7 +1833,7 @@ func TestCleanTaskArtifacts_DoesNotFollowSymlinks(t *testing.T) {
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	outside := t.TempDir()
 	keepFile := filepath.Join(outside, "keep.txt")
 	if err := os.WriteFile(keepFile, []byte("safe"), 0o644); err != nil {
@@ -1849,7 +1863,7 @@ func TestCleanTaskArtifacts_ManagedPathIsExactAndDeduplicated(t *testing.T) {
 	d := newGCTestDaemon(t, http.NewServeMux())
 
 	t.Run("managed only", func(t *testing.T) {
-		taskDir := t.TempDir()
+		taskDir := ownedTaskDir(t, d)
 		writeFile(t, filepath.Join(taskDir, "codex-home/.sandbox-bin/codex.exe"), 300)
 		writeFile(t, filepath.Join(taskDir, "workdir/repo/.sandbox-bin/keep"), 400)
 		writeFile(t, filepath.Join(taskDir, "codex-home/auth.json"), 10)
@@ -1869,7 +1883,7 @@ func TestCleanTaskArtifacts_ManagedPathIsExactAndDeduplicated(t *testing.T) {
 	})
 
 	t.Run("explicit broad basename", func(t *testing.T) {
-		taskDir := t.TempDir()
+		taskDir := ownedTaskDir(t, d)
 		writeFile(t, filepath.Join(taskDir, "codex-home/.sandbox-bin/codex.exe"), 300)
 		writeFile(t, filepath.Join(taskDir, "workdir/repo/.sandbox-bin/cache"), 400)
 
@@ -1896,7 +1910,7 @@ func TestCleanTaskArtifacts_ManagedPathDoesNotFollowSymlinks(t *testing.T) {
 		{name: "parent", linkPath: "codex-home"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			taskDir := t.TempDir()
+			taskDir := ownedTaskDir(t, d)
 			outside := t.TempDir()
 			keepFile := filepath.Join(outside, "keep")
 			writeFile(t, keepFile, 10)

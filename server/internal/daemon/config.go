@@ -18,6 +18,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -182,6 +183,7 @@ type Config struct {
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
+	EnvPublicHost                  string                // host in issue environment URLs, as localenv.ParsePublicHost returns it (default: localhost, which opens only on this machine)
 	PollInterval                   time.Duration
 	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
@@ -739,6 +741,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		autoReloadEnabled = false
 	}
 
+	envPublicHost, err := localenv.ParsePublicHost(os.Getenv("MULTICA_ENV_PUBLIC_HOST"))
+	if err != nil {
+		return Config{}, fmt.Errorf("MULTICA_ENV_PUBLIC_HOST: %w", err)
+	}
+
 	inheritHooks, hooksOverride := lookupBoolEnv("MULTICA_CODEX_INHERIT_USER_HOOKS")
 	if !hooksOverride {
 		inheritHooks = overrides.CodexInheritUserHooks
@@ -778,6 +785,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		AutoReloadEnabled:               autoReloadEnabled,
+		EnvPublicHost:                   envPublicHost,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
 		CodexInheritUserHooks:           inheritHooks,
@@ -994,8 +1002,9 @@ func agentExecutablePresent(path string) bool {
 
 // reresolveAgentCommand re-runs the startup resolution for a single agent
 // command name, returning the freshly resolved absolute path. It mirrors the
-// probe() order in LoadConfig: exec.LookPath (with the ~/.multica/hooks
-// exclusion preserved via resolveAgentExecutablePath) first, then the login
+// probe() order in LoadConfig: directories newly added to the Windows PATH are
+// adopted, then exec.LookPath runs (with the ~/.multica/hooks
+// exclusion preserved via resolveAgentExecutablePath), then the login
 // shell fallback for a bare command name a GUI-launched daemon can't see on
 // its own PATH. It is only called on the miss path — when a previously pinned
 // path has disappeared — so the login-shell cost is paid rarely, never on a
@@ -1004,6 +1013,7 @@ func reresolveAgentCommand(cmd string) (string, bool) {
 	if cmd == "" {
 		return "", false
 	}
+	adoptPersistedPath()
 	if path, err := resolveAgentExecutablePath(cmd); err == nil {
 		return path, true
 	}
@@ -1120,18 +1130,45 @@ var defaultAgentCommandNames = append([]string{
 
 // zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
 var zcodeDesktopAppBundlePaths = func() []string {
-	if runtime.GOOS == "linux" {
-		return []string{"/opt/ZCode/zcode"}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
 	}
-	if runtime.GOOS != "darwin" {
+	return zcodeDesktopBundlePathsFor(runtime.GOOS, os.Getenv, home)
+}
+
+// zcodeDesktopBundlePathsFor builds the candidate list for one platform. Like
+// codexDesktopBundlePathsFor, it takes goos/env/home so every layout is testable
+// from any host. On Windows the candidate is the Electron executable, which the
+// agent package runs headlessly against its bundled CLI: the per-user install
+// first, then the all-users one.
+func zcodeDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
+	switch goos {
+	case "linux":
+		return []string{"/opt/ZCode/zcode"}
+	case "darwin":
+		const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
+		paths := []string{filepath.Join("/Applications", bundle)}
+		if home != "" {
+			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		}
+		return paths
+	case "windows":
+		var paths []string
+		localAppData := env("LOCALAPPDATA")
+		if localAppData == "" && home != "" {
+			localAppData = filepath.Join(home, "AppData", "Local")
+		}
+		if localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "Programs", "ZCode", "ZCode.exe"))
+		}
+		for _, programFiles := range windowsProgramFilesDirs(env) {
+			paths = append(paths, filepath.Join(programFiles, "ZCode", "ZCode.exe"))
+		}
+		return paths
+	default:
 		return nil
 	}
-	const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
-	paths := []string{filepath.Join("/Applications", bundle)}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, "Applications", bundle))
-	}
-	return paths
 }
 
 // codexDesktopAppBundlePaths returns candidate locations for the Codex CLI
@@ -1363,10 +1400,12 @@ func compareVersion4(a, b [4]int) int {
 	return 0
 }
 
-// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that
-// DeepSeek Harness Desktop manages. The app never installs `dsh` onto PATH, so
-// a GUI-launched daemon misses it on exec.LookPath and the login-shell fallback
-// cannot rescue it either — a user's rc files have no reason to know that path.
+// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that a
+// desktop app manages: the community DSH Desktop, or the official DeepSeek
+// Harness. The community app never installs `dsh` onto PATH and the official one
+// only does when the user opts in, so a GUI-launched daemon misses it on
+// exec.LookPath and the login-shell fallback cannot rescue it either — a user's
+// rc files have no reason to know that path.
 //
 // Only DEFAULT locations are covered, and nothing here reads an install receipt
 // or the registry, so an install put somewhere else still needs
@@ -1391,17 +1430,26 @@ var dshDesktopAppBundlePaths = func() []string {
 // shim runs the Desktop app's own Electron binary as node, by absolute path, so
 // it needs nothing on PATH. The macOS app-bundle script below is the same CLI
 // entered through `#!/usr/bin/env node`, so it only works on a machine that
-// happens to have node installed — a last resort, not a first choice.
+// happens to have node installed.
+//
+// The official app's launcher comes after every community candidate, so
+// installing it next to a working community app does not switch the CLI under an
+// existing `multica` profile whose bridge may not support the other DSH version.
+// MULTICA_DSH_PATH selects the official launcher explicitly.
 func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
 	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
 	if goos == "darwin" {
-		// The CLI entry point inside the app bundle, tried last. System-wide
+		// The CLI entry points inside the app bundles. System-wide
 		// /Applications before the per-user ~/Applications, matching
 		// codexDesktopAppBundlePaths.
-		const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-		paths = append(paths, filepath.Join("/Applications", bundle))
-		if home != "" {
-			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		for _, bundle := range []string{
+			"DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js",
+			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+		} {
+			paths = append(paths, filepath.Join("/Applications", bundle))
+			if home != "" {
+				paths = append(paths, filepath.Join(home, "Applications", bundle))
+			}
 		}
 	}
 	return paths

@@ -101,13 +101,15 @@ issue dates). On `project update`, pass an empty string (`--start-date ""`) to
 clear a date; an unset flag leaves it untouched.
 
 `--lead-agent` is distinct from legacy `--lead` (project lead metadata):
-`--lead-agent` binds the Project's canonical Lead Agent and main chat session
-(requires the workspace's `new_project` or `multica_v1` workbench feature flag). Opening kickoff
-turns are off by default in the CLI; pass `--kickoff` to trigger one on creation
-or first-time binding. Unbinding requires `--clear-lead-agent`, which archives
-the main chat, cancels queued tasks, and disables proactive check-in. Proactive
-check-in presets are `30m`, `1h`, `4h`, and `1d`; `project checkin get` and
-`project checkin run` require a human credential.
+`--lead-agent` binds a Lead Agent and its private project chat. Every member
+has their own Lead Agent, chat and check-in in a project; these flags and
+`project checkin` touch only those of the member the CLI runs as. Opening
+kickoff turns are off by default in the CLI; `--kickoff` triggers one only for
+the project's first such chat, on creation or later, and does nothing for a
+member who joins after that. Unbinding requires `--clear-lead-agent`, which
+archives that member's chat, cancels its queued tasks, and disables their
+check-in. Proactive check-in presets are `30m`, `1h`, `4h`, and `1d`;
+`project checkin get` and `project checkin run` require a human credential.
 
 ## local_directory execution modes
 

@@ -27,6 +27,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui
 import { Download, Loader2 } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import {
   TWO_FACTOR_METHOD_ICONS,
   TwoFactorCodeEntry,
@@ -62,13 +63,25 @@ export const SPINNER = (
 export function TwoFactorDialogShell({
   open,
   onOpenChange,
+  className,
+  ownCloseButton = false,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  children: (dialog: { setLocked: (locked: boolean) => void; close: () => void }) => ReactNode;
+  className?: string;
+  /** The content draws the close button itself; see `locked` for when to. */
+  ownCloseButton?: boolean;
+  children: (dialog: {
+    setLocked: (locked: boolean) => void;
+    locked: boolean;
+    close: () => void;
+  }) => ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
+  // A step that wants focus takes it. Otherwise it stays on the dialog: on the
+  // first control, it would mark the other sign-in method as the one to use.
+  const popupRef = useRef<HTMLDivElement>(null);
   return (
     <Dialog
       open={open}
@@ -77,8 +90,13 @@ export function TwoFactorDialogShell({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!locked}>
-        {children({ setLocked, close: () => onOpenChange(false) })}
+      <DialogContent
+        ref={popupRef}
+        initialFocus={popupRef}
+        className={cn("sm:max-w-md", className)}
+        showCloseButton={!ownCloseButton && !locked}
+      >
+        {children({ setLocked, locked, close: () => onOpenChange(false) })}
       </DialogContent>
     </Dialog>
   );
@@ -270,46 +288,59 @@ export function useBeginPasskeyProof() {
   return () => begin.mutateAsync({ userId });
 }
 
+/** What to do for `method`, in one sentence. */
+export function ProofInstruction({ method }: { method: TwoFactorMethod }) {
+  const { t } = useT("settings");
+  const { t: tAuth } = useT("auth");
+  return method === "passkey"
+    ? t(($) => $.account.two_factor.confirm.passkey_description)
+    : method === "totp"
+      ? tAuth(($) => $.two_factor.totp_description)
+      : tAuth(($) => $.two_factor.recovery_description);
+}
+
 /**
  * A second-step prompt inside a dialog: what to do for the method in use,
  * marked with that method's icon, the code input when it takes one, what
- * went wrong, and the other methods. The dialog's own button submits it.
+ * went wrong, and the other methods. It lines up with the dialog's title, and
+ * the dialog's own button submits it.
  */
 export function ProofFields({ entry }: { entry: TwoFactorProofEntry }) {
-  const { t } = useT("settings");
-  const { t: tAuth } = useT("auth");
   const { method } = entry;
   if (method === null) return null;
   const Icon = TWO_FACTOR_METHOD_ICONS[method];
   return (
-    <>
-      <p className="text-center text-body text-pretty text-muted-foreground">
-        <Icon className="mr-1.5 inline size-4 align-text-bottom" aria-hidden="true" />
-        {method === "passkey"
-          ? t(($) => $.account.two_factor.confirm.passkey_description)
-          : method === "totp"
-            ? tAuth(($) => $.two_factor.totp_description)
-            : tAuth(($) => $.two_factor.recovery_description)}
+    <div className="flex w-full flex-col gap-3">
+      <p className="flex gap-3 text-body text-pretty text-muted-foreground">
+        <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          <ProofInstruction method={method} />
+        </span>
       </p>
       {method === "passkey" ? null : (
-        <TwoFactorCodeEntry
-          method={method}
-          code={entry.code}
-          onCodeChange={entry.setCode}
-          disabled={entry.busy}
-          invalid={Boolean(entry.error)}
-          shakeKey={entry.shakeKey}
-          autoFocus
-        />
+        <div className={method === "totp" ? "self-start" : undefined}>
+          <TwoFactorCodeEntry
+            method={method}
+            code={entry.code}
+            onCodeChange={entry.setCode}
+            disabled={entry.busy}
+            invalid={Boolean(entry.error)}
+            shakeKey={entry.shakeKey}
+            autoFocus
+          />
+        </div>
       )}
-      {entry.error ? <FormError>{entry.error}</FormError> : null}
-      <TwoFactorMethodSwitch
-        methods={entry.methods}
-        method={method}
-        onMethodChange={entry.setMethod}
-        disabled={entry.busy}
-      />
-    </>
+      {entry.error ? <FormError className="text-left">{entry.error}</FormError> : null}
+      {/* Pulled out by the rows' own padding, so their icons meet the text's edge. */}
+      <div className="-mx-3 empty:hidden">
+        <TwoFactorMethodSwitch
+          methods={entry.methods}
+          method={method}
+          onMethodChange={entry.setMethod}
+          disabled={entry.busy}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -425,7 +456,7 @@ export function useSetupAuthorization({
       fields: (
         <>
           <ProofFields entry={proof} />
-          {notice && !proof.error ? <FormError>{notice}</FormError> : null}
+          {notice && !proof.error ? <FormError className="w-full text-left">{notice}</FormError> : null}
         </>
       ),
       canSubmit: proof.canSubmit,

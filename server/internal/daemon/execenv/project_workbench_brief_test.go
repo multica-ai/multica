@@ -41,7 +41,8 @@ func TestWriteWorkflowChatIncludesProjectLeadContractOnlyForProjectMainChat(t *t
 		"label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope)",
 		"handling routine implementation details normally",
 		"Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills",
-		"Never paste private chat excerpts, private chat attachments/links, or private-chat lookup pointers",
+		"Never paste private chat excerpts, links, attachment IDs, or private-chat lookup pointers",
+		"only when this member asks for it, as a downloaded copy with `--attachment <path>`",
 		"**Language**:",
 		"explicit reply-language instruction and its scope",
 		"fall back to their UI language only when there is no conversation language basis yet",
@@ -70,7 +71,7 @@ func TestBuildProjectChatMemberLanguageBlock(t *testing.T) {
 		"pt-BR":   "Brazilian Portuguese (pt-BR)",
 	} {
 		got := BuildProjectChatMemberLanguageBlock(locale)
-		if !strings.Contains(got, "## Member UI Language") || !strings.Contains(got, wantLabel) {
+		if !strings.Contains(got, "## Member UI Language") || !strings.Contains(got, wantLabel) || !strings.Contains(got, "only the fallback in the **Language** rules") {
 			t.Fatalf("locale %q block missing %q:\n%s", locale, wantLabel, got)
 		}
 	}

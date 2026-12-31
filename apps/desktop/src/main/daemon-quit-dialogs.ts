@@ -1,5 +1,6 @@
 import { isIdle, type QuitActivity } from "./daemon-quit";
 import type { MessageBoxOptions } from "electron";
+import { confirmationButtons } from "./confirm-dialog";
 import { type DialogLocale, resolveDialogLocale } from "./dialog-locale";
 
 interface QuitLabels {
@@ -193,6 +194,7 @@ export function quitConfirmationOptions(
   preferredLanguage: string,
   activity: QuitActivity,
   stopping: boolean,
+  platform?: NodeJS.Platform,
 ): MessageBoxOptions {
   const copy = labels[resolveDialogLocale(preferredLanguage)];
   const idle = isIdle(activity);
@@ -207,16 +209,14 @@ export function quitConfirmationOptions(
     message: copy.question,
     ...(activity.absent ? {} : { detail }),
     ...(idle ? { checkboxLabel: copy.skip, checkboxChecked: false } : {}),
-    buttons: [copy.cancel, copy.quit],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
+    ...confirmationButtons(copy.quit, copy.cancel, platform),
   };
 }
 
 export function quitFailureOptions(
   preferredLanguage: string,
   daemonStopped: boolean,
+  platform?: NodeJS.Platform,
 ): MessageBoxOptions {
   const copy = labels[resolveDialogLocale(preferredLanguage)];
   return {
@@ -224,9 +224,6 @@ export function quitFailureOptions(
     title: copy.failureTitle,
     message: daemonStopped ? copy.daemonStopped : copy.shutdownUnknown,
     detail: daemonStopped ? copy.cancelAfterStop : copy.cancelUnconfirmed,
-    buttons: [copy.cancelQuit, copy.ignoreAndQuit],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
+    ...confirmationButtons(copy.ignoreAndQuit, copy.cancelQuit, platform),
   };
 }

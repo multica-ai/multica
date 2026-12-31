@@ -44,6 +44,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { GitHubConnectConfirm } from "./github-connect-confirm";
 import { GitHubMark } from "./github-mark";
 import { VCSConnectionRows } from "./code-vcs";
 import { HostMark, HostStatus } from "./code-host";
@@ -495,7 +496,7 @@ export function CodeTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <RepositoriesSection connection={githubConnection} />
+      <RepositoriesSection key={wsId} connection={githubConnection} vcsAvailable={vcsAvailable} />
 
       <SettingsSection
         title={t(($) => $.code.pr_linking_title)}
@@ -558,6 +559,12 @@ export function CodeTab() {
           <PRMergeStatusRow canManage={isManager} />
         </SettingsCard>
       </SettingsSection>
+
+      <GitHubConnectConfirm
+        workspace={workspace}
+        canManage={installationData?.can_manage}
+        onInstallNew={handleConnectNewInstall}
+      />
 
       <AlertDialog
         open={disconnectOpen}

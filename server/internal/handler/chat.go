@@ -298,9 +298,6 @@ func (h *Handler) requireActiveProjectMainChat(
 	if !session.IsProjectMain {
 		return true
 	}
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return false
-	}
 	if !session.ProjectID.Valid {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		return false
@@ -445,9 +442,6 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 	}
 	// loadChatSessionForUser already required access to the project. A chat whose
 	// lead changed is not a notification target, but its owner still reads it.
-	if session.IsProjectMain && !h.requireProjectWorkbenchEnabled(w, r) {
-		return db.ChatSession{}, false
-	}
 	return session, true
 }
 
@@ -1139,7 +1133,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+	if session.IsProjectMain {
 		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
 			h.Bus.Publish(events.Event{
 				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
@@ -1431,10 +1425,13 @@ type PendingChatTaskResponse struct {
 	// the last hold's text, which would read as a live explanation for a task
 	// that is running fine. Absent on older servers, which the client renders
 	// as today's bare "Waiting for local directory".
-	WaitReason    string                   `json:"wait_reason,omitempty"`
-	SupportsQueue bool                     `json:"supports_queue"`
-	CanSupplement bool                     `json:"can_supplement"`
-	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
+	WaitReason string `json:"wait_reason,omitempty"`
+	// NeedsVerificationFrom is the user whose two-step verification the task
+	// waits for (status "deferred"); empty when it waits for none.
+	NeedsVerificationFrom string                   `json:"needs_verification_from,omitempty"`
+	SupportsQueue         bool                     `json:"supports_queue"`
+	CanSupplement         bool                     `json:"can_supplement"`
+	QueuedTasks           []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
 // waitReasonForStatus gates the stored hold text on the status it describes.
@@ -1485,7 +1482,7 @@ type UpdateQueuedChatTaskRequest struct {
 func (h *Handler) ProjectChatActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	workspaceID := ctxWorkspaceID(r.Context())
-	if !ok || !h.requireProjectWorkbenchEnabled(w, r) || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+	if !ok || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return
 	}
 	workspace, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -1868,14 +1865,19 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	needsVerificationFrom := ""
+	if head.NeedsVerification {
+		needsVerificationFrom = uuidToString(head.OriginatorUserID)
+	}
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
-		TaskID:        uuidToString(head.ID),
-		Status:        head.Status,
-		CreatedAt:     timestampToString(head.CreatedAt),
-		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
-		SupportsQueue: true,
-		CanSupplement: activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
-		QueuedTasks:   queued,
+		NeedsVerificationFrom: needsVerificationFrom,
+		TaskID:                uuidToString(head.ID),
+		Status:                head.Status,
+		CreatedAt:             timestampToString(head.CreatedAt),
+		WaitReason:            waitReasonForStatus(head.Status, head.WaitReason),
+		SupportsQueue:         true,
+		CanSupplement:         activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
+		QueuedTasks:           queued,
 	})
 }
 
@@ -1896,7 +1898,8 @@ func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession,
 		return false
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
-	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
+	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID)) &&
+		h.TaskService.MayReachTask(r.Context(), parseUUID(userID), taskID)
 }
 
 // System kickoff and automated project check-in turns are never user-editable

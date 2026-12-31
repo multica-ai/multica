@@ -131,7 +131,7 @@ function FileCard({
         size={20}
         color={theme.mutedForeground}
       />
-      <View className="flex-1">
+      <View className="flex-1 min-w-0">
         <Text
           className="text-sm text-foreground"
           numberOfLines={1}
@@ -139,7 +139,9 @@ function FileCard({
           {attachment.filename}
         </Text>
         {sizeLabel ? (
-          <Text className="text-xs text-muted-foreground">{sizeLabel}</Text>
+          <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+            {sizeLabel}
+          </Text>
         ) : null}
       </View>
       <View className="h-[18px] w-[18px] items-center justify-center">

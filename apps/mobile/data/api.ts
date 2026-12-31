@@ -15,6 +15,7 @@
  */
 import type {
   Agent,
+  AgentName,
   AgentTask,
   Attachment,
   ChatMessage,
@@ -62,6 +63,7 @@ import type {
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
 import {
+  AgentNameListSchema,
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
@@ -608,6 +610,20 @@ class ApiClient {
     });
   }
 
+  // Agents this member meets in content but cannot list, to name them. A server
+  // from before the endpoint answers 404: nothing more to name.
+  async listAgentNames(opts?: { signal?: AbortSignal }): Promise<AgentName[]> {
+    try {
+      return await this.fetchValidated<AgentName[]>("/api/agent-names", AgentNameListSchema, [], {
+        ...opts,
+        endpoint: "listAgentNames",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
+  }
+
   // Workspace runtimes — feeds the presence dot's availability dimension
   // (runtime.status + last_seen_at). Backend route registered in
   // server/cmd/server/router.go:514 (GET /api/runtimes).
@@ -790,8 +806,11 @@ class ApiClient {
     issueId: string,
     opts?: { signal?: AbortSignal },
   ): Promise<AgentTask[]> {
+    // The timeline projection drops provider output the mobile run rows do not
+    // read, while keeping result.comment for the timeline's quiet-checkin
+    // classification.
     return this.fetchValidated(
-      `/api/issues/${issueId}/task-runs`,
+      `/api/issues/${issueId}/task-runs?view=timeline`,
       AgentTaskListSchema,
       EMPTY_AGENT_TASK_LIST,
       { ...opts, endpoint: "GET /api/issues/:id/task-runs" },
@@ -801,7 +820,12 @@ class ApiClient {
   async createComment(
     issueId: string,
     content: string,
-    opts?: { parentId?: string; type?: string; attachmentIds?: string[] },
+    opts?: {
+      parentId?: string;
+      type?: string;
+      attachmentIds?: string[];
+      idempotencyKey?: string;
+    },
   ): Promise<Comment> {
     // Body shape mirrors backend `CreateCommentRequest`
     // (server/internal/handler/comment.go:165). `parent_id` is sent only
@@ -813,6 +837,9 @@ class ApiClient {
       EMPTY_COMMENT,
       {
         method: "POST",
+        ...(opts?.idempotencyKey
+          ? { headers: { "Idempotency-Key": opts.idempotencyKey } }
+          : {}),
         body: JSON.stringify({
           content,
           type: opts?.type ?? "comment",

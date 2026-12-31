@@ -3087,6 +3087,11 @@ describe("TaskMessageListSchema", () => {
     expect(parsed.every((m) => m.output === "ok")).toBe(true);
   });
 
+  it("keeps a runtime notice and reads an unknown type as text", () => {
+    const parsed = TaskMessageListSchema.parse([{ type: "notice" }, { type: "future_type" }]);
+    expect(parsed.map((m) => m.type)).toEqual(["notice", "text"]);
+  });
+
   const row = { task_id: "task-1", issue_id: "issue-1", seq: 1, type: "tool_result", output: "log line" };
 
   // The whole point of the field: a server that never sends it is saying

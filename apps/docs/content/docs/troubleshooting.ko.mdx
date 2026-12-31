@@ -274,6 +274,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 전체 reverse proxy 예시는 [자체 호스팅 빠른 시작](/self-host-quickstart#remote-access)을 참고하세요.
 
 </Accordion>
+<Accordion title="다른 사이트의 페이지에 Multica가 표시되지 않음" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+포털이 `<iframe>`으로 Multica를 삽입했는데 브라우저에 연결 거부가 표시된다면 정상적인 동작입니다. Multica 페이지는 `X-Frame-Options: SAMEORIGIN`을 보내므로 출처가 같은 페이지에만 삽입할 수 있습니다. 대신 별도 탭에서 Multica를 직접 여세요.
+
+자체 호스팅 인스턴스는 [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site)를 참고하세요.
+
+</Accordion>
 <Accordion title="인증 코드 및 초대 이메일이 도착하지 않음" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 먼저 backend 시작 로그를 확인합니다. 로그에는 현재 `SMTP relay`, `Resend API`, `DEV mode` 중 무엇을 사용하는지 표시됩니다.

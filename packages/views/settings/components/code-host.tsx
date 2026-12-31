@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
+import type { VCSProvider } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
+
+export const VCS_PROVIDER_LABELS: Record<VCSProvider, string> = {
+  forgejo: "Forgejo",
+  gitea: "Gitea",
+  gitlab: "GitLab",
+};
 
 /** The square logo tile code hosts share on this page. */
 export function HostMark({ children }: { children: ReactNode }) {

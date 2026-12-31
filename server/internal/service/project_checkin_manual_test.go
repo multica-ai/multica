@@ -45,8 +45,7 @@ func newManualCheckin(t *testing.T) manualCheckinFixture {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id=$1`, sid)
 		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id=$1`), sid)
 	})
-	flags := projectWorkbenchFlags(ws)
-	svc := &ProjectCheckinService{Tasks: &TaskService{Queries: db.New(pool), TxStarter: pool, Bus: events.New(), FeatureFlags: flags}, FeatureFlags: flags}
+	svc := &ProjectCheckinService{Tasks: &TaskService{Queries: db.New(pool), TxStarter: pool, Bus: events.New()}}
 	return manualCheckinFixture{svc, fx, util.MustParseUUID(ws), util.MustParseUUID(owner), util.MustParseUUID(p), util.MustParseUUID(sid), rt}
 }
 

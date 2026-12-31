@@ -3,7 +3,7 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, errorCode } from "@multica/core/api";
+import { api, ApiError, errorCode } from "@multica/core/api";
 import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -12,6 +12,11 @@ import { isGuestLimitReachedError, isMemberLimitReachedError } from "@multica/co
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import type { ShareLinkInfo, Workspace } from "@multica/core/types";
 import { useT } from "@multica/views/i18n";
+
+/** The link expired, was used up or was replaced or revoked. */
+function isDeadLinkError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 404;
+}
 
 function JoinInner() {
   const { t } = useT("invite");
@@ -23,6 +28,7 @@ function JoinInner() {
 
   const [info, setInfo] = useState<ShareLinkInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
+  const [linkDead, setLinkDead] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joined, setJoined] = useState(false);
@@ -43,8 +49,10 @@ function JoinInner() {
       .then((data) => {
         if (!cancelled) setInfo(data);
       })
-      .catch(() => {
-        if (!cancelled) setInfoError(t(($) => $.join.invalid));
+      .catch((e) => {
+        if (cancelled) return;
+        if (isDeadLinkError(e)) setLinkDead(true);
+        else setInfoError(t(($) => $.join.invalid));
       });
     return () => {
       cancelled = true;
@@ -108,6 +116,10 @@ function JoinInner() {
           return;
         }
         setJoining(false);
+        if (isDeadLinkError(e)) {
+          setLinkDead(true);
+          return;
+        }
         if (isMemberLimitReachedError(e)) {
           setWorkspaceFull(true);
           return;
@@ -137,10 +149,14 @@ function JoinInner() {
               <h1 className="text-title-lg font-semibold text-center">{t(($) => $.join.joined_title)}</h1>
               <p className="text-center text-muted-foreground">{t(($) => $.join.redirecting)}</p>
             </>
-          ) : infoError ? (
+          ) : linkDead || infoError ? (
             <>
-              <h1 className="text-title-lg font-semibold text-center">{t(($) => $.join.error_title)}</h1>
-              <p className="text-center text-muted-foreground">{infoError}</p>
+              <h1 className="text-title-lg font-semibold text-center">
+                {linkDead ? t(($) => $.join.dead_link_title) : t(($) => $.join.error_title)}
+              </h1>
+              <p className="text-center text-muted-foreground">
+                {linkDead ? t(($) => $.join.dead_link_description) : infoError}
+              </p>
               <div className="flex justify-center pt-2">
                 <Button variant="outline" onClick={() => router.push("/")}>
                   {t(($) => $.join.go_home)}

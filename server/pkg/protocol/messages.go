@@ -138,6 +138,7 @@ const (
 	TaskSupplementFailureProviderRejected = "provider_rejected"
 	TaskSupplementFailureTimeout          = "timeout"
 	TaskSupplementFailureTurnEnded        = "turn_ended"
+	TaskSupplementFailureTurnMissed       = "turn_missed"
 
 	// AppCapabilityChatDraftRestoreV1 is advertised (X-Client-Capabilities) by
 	// app clients that understand the durable draft-restore recovery path:
@@ -154,6 +155,12 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// ClientCapabilityInstructionChangesV1 is advertised (X-Client-Capabilities)
+	// by CLIs that tell an agent update that was stored for a person to confirm
+	// (202) from one that took effect. A run's update from any other CLI is
+	// refused instead: it would report the agent as updated.
+	ClientCapabilityInstructionChangesV1 = "instruction-changes-v1"
 
 	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
 	// web and desktop builds that read an agent's instructions and skill
@@ -403,7 +410,7 @@ type TaskMessagePayload struct {
 	TaskID  string         `json:"task_id"`
 	IssueID string         `json:"issue_id,omitempty"`
 	Seq     int            `json:"seq"`
-	Type    string         `json:"type"`              // "text", "tool_use", "tool_result", "error"
+	Type    string         `json:"type"`              // "text", "thinking", "tool_use", "tool_result", "error", "notice"
 	Tool    string         `json:"tool,omitempty"`    // tool name for tool_use/tool_result
 	Content string         `json:"content,omitempty"` // text content
 	Input   map[string]any `json:"input,omitempty"`   // tool input (tool_use only)
@@ -504,11 +511,12 @@ const (
 	// tripped).
 	ChatMessageKindProjectNotice = "project_notice"
 	// ChatContextCompactedNoticeText is the canonical English body written on
-	// a project_notice row when a long chat session rolls over to a fresh
-	// underlying model session (auto idle rollover or manual organize-context).
+	// a project_notice row when the user triggers manual "Organize context" to
+	// rotate to a fresh underlying model session (and retained for historical
+	// notices from earlier auto-rollovers).
 	// Updated clients localize this canonical notice into a subtle hairline
 	// divider, while older web/desktop/mobile clients still render it cleanly
-	// as a centered project_notice without schema breakage (MUL-11913).
+	// as a centered project_notice without schema breakage (MUL-11913, MUL-12506).
 	ChatContextCompactedNoticeText = "Earlier context organized"
 	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
 	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out

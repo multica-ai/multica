@@ -15,27 +15,27 @@ describe("isProjectWorkbenchEnabled", () => {
     { name: "null workspace", workspace: null, expected: false },
     { name: "missing feature_flags", workspace: {}, expected: false },
     {
-      name: "both flags off",
+      name: "server up to v0.19.1 with both flags off",
       workspace: { feature_flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: false } },
       expected: false,
     },
     {
-      name: "new_project on, multica_v1 off",
+      name: "current server, classic layout",
       workspace: { feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: false } },
       expected: true,
     },
     {
-      name: "new_project off, multica_v1 on",
+      name: "server up to v0.19.1 with multica_v1 on",
       workspace: { feature_flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: true } },
       expected: true,
     },
     {
-      name: "new_project absent, multica_v1 on",
+      name: "server before v0.18.0 with multica_v1 on",
       workspace: { feature_flags: { [MULTICA_V1_FLAG]: true } },
       expected: true,
     },
     {
-      name: "both flags on",
+      name: "current server, 1.0 layout",
       workspace: { feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: true } },
       expected: true,
     },

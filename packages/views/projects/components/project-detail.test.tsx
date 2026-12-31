@@ -4,6 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { recentProjectIds, recordProjectUse } from "@multica/core/projects";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import userEvent from "@testing-library/user-event";
@@ -417,6 +418,18 @@ afterEach(() => {
   onlineManager.setOnline(true);
   qc.clear();
   useModalStore.getState().close();
+});
+
+it("records a project visit, but not background edits to the open project", async () => {
+  recordProjectUse("user-1", "workspace-1", "another");
+  renderProjectDetail();
+  expect(recentProjectIds("user-1", "workspace-1")[0]).toBe(PROJECT.id);
+  recordProjectUse("user-1", "workspace-1", "another");
+  qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, title: "Renamed" });
+  await waitFor(() => expect(mocks.recordVisit).toHaveBeenCalledWith(
+    "workspace-1", expect.objectContaining({ label: "Renamed" }),
+  ));
+  expect(recentProjectIds("user-1", "workspace-1")[0]).toBe("another");
 });
 
 describe("ProjectDetail tabs", () => {
@@ -1181,7 +1194,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(Boolean(screen.queryByTestId("project-guest-chat-note"))).toBe(role === "guest");
   });
 
-  it("renders ProjectWorkbench and verifies ?chat= deep link when only new_project is enabled, then falls back cleanly when turned off", async () => {
+  it("renders ProjectWorkbench and verifies ?chat= deep link on the classic layout, and shows the classic page on a server without the new Projects", async () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { new_project: true, multica_v1: false } },
     ]);
@@ -1199,7 +1212,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
     view.unmount();
 
-    // Turning new_project back off falls back to classic tabs on a normal route.
+    // A server up to v0.19.1 answers 403 to the project chat, so keep classic tabs.
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { new_project: false, multica_v1: false } },
     ]);

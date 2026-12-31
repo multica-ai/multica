@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { recentProjectIds } from "@multica/core/projects";
 import { useModalStore } from "@multica/core/modals";
 import { configStore } from "@multica/core/config";
 import type { Issue } from "@multica/core/types";
@@ -565,10 +566,11 @@ vi.mock("../issues/components/pickers/custom-property-picker", () => ({
 }));
 
 vi.mock("../projects/components/project-picker", () => ({
-  ProjectPicker: ({ projectId, onUpdate }: any) => (
+  ProjectPicker: ({ projectId, onUpdate, recordPicks }: any) => (
     <button
       type="button"
       data-testid="project-picker"
+      data-record-picks={recordPicks}
       data-project-id={projectId ?? "none"}
       onClick={() => onUpdate({ project_id: "proj-1" })}
     >
@@ -1217,6 +1219,21 @@ describe("CreateIssueModal", () => {
       issueId: "issue-123",
       labelId: "bbbbbbbb-1111-2222-3333-444444444444",
     });
+  });
+
+  it("records the submitted project only once creation succeeds", async () => {
+    const user = userEvent.setup();
+    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-1" }] });
+    mockCreateIssue.mockRejectedValueOnce(new Error("offline"));
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-record-picks", "false");
+    await user.click(screen.getByTestId("project-picker"));
+    await user.type(screen.getByPlaceholderText("Issue title"), "Project retry");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledOnce();
+    expect(recentProjectIds("user-1", "ws-test")).not.toContain("proj-1");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(recentProjectIds("user-1", "ws-test")[0]).toBe("proj-1"));
   });
 
   it("carries the current project through consecutive creates, including a mid-batch switch", async () => {
@@ -1976,7 +1993,11 @@ describe("CreateIssueModal", () => {
     );
     expect(sourceContext).toHaveClass("shrink-0");
     expect(description?.parentElement).toBe(sourceContext?.parentElement);
-    expect(description?.nextElementSibling).toBe(sourceContext);
+    // Only the formatting toolbar's mount point sits between them, so Tab
+    // reaches the toolbar before the preview.
+    const toolbarContainer = description?.nextElementSibling;
+    expect(toolbarContainer).toHaveClass("contents");
+    expect(toolbarContainer?.nextElementSibling).toBe(sourceContext);
     expect(description).not.toContainElement(sourceContext);
   });
 

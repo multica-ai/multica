@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/datakey"
+	"github.com/multica-ai/multica/server/internal/dbstartup"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -92,6 +97,93 @@ func TestLoadAgentSecretsConfigured(t *testing.T) {
 	state = &fakeAgentSecretState{sealed: true}
 	if _, err := loadAgentSecretsWith(ctx, agentSecretOptions(kmsEnv, state), state); err == nil {
 		t.Fatal("sealed data with an empty key table must refuse to start")
+	}
+}
+
+// A value sealed with a key this process has not loaded yet must open while
+// transactions hold every connection of the request pool.
+func TestDataKeyReloadDoesNotNeedTheRequestPool(t *testing.T) {
+	ctx := t.Context()
+	// The real key table is append-only and shared, so use one in a schema of
+	// its own.
+	schema := "data_key_pool_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := testPool.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := testPool.Exec(context.Background(), `DROP SCHEMA `+schema+` CASCADE`); err != nil {
+			t.Errorf("drop schema: %v", err)
+		}
+	})
+	keyTable := schema + ".data_encryption_key"
+	if _, err := testPool.Exec(ctx, `CREATE TABLE `+keyTable+` (id INTEGER PRIMARY KEY, wrapped_key BYTEA NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	addKey := func(id int) {
+		t.Helper()
+		if _, err := testPool.Exec(ctx, `INSERT INTO `+keyTable+` (id, wrapped_key) VALUES ($1, 'w')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addKey(1)
+
+	dsn, err := url.Parse(testPool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := dsn.Query()
+	q.Set("search_path", schema+",public")
+	// Sizing for the request pool must not grow the key pool.
+	q.Set("pool_max_conns", "2")
+	q.Set("pool_min_conns", "2")
+	q.Set("pool_min_idle_conns", "2")
+	dsn.RawQuery = q.Encode()
+
+	t.Setenv(primaryPoolSizing.maxConnsEnv, "")
+	t.Setenv(primaryPoolSizing.minConnsEnv, "")
+	requestPool, err := newDBPool(ctx, dsn.String(), dbstartup.DefaultConnectTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(requestPool.Close)
+	keyPool, err := newDataKeyDBPool(ctx, dsn.String(), dbstartup.DefaultConnectTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(keyPool.Close)
+	if cfg := keyPool.Config(); cfg.MaxConns != 1 || cfg.MinConns != 0 || cfg.MinIdleConns != 0 {
+		t.Fatalf("key pool max=%d min=%d min idle=%d, want 1, 0, 0", cfg.MaxConns, cfg.MinConns, cfg.MinIdleConns)
+	}
+
+	opts := agentSecretOptions(kmsEnv, nil)
+	opts.Store = db.New(keyPool)
+	codec, err := loadAgentSecretsWith(ctx, opts, queriesAgentSecretState{db.New(requestPool)})
+	if err != nil || codec.LatestKeyID() != 1 {
+		t.Fatalf("load codec: %v, latest key %d", err, codec.LatestKeyID())
+	}
+
+	// Another replica rotates to key 2 and seals a value with it.
+	addKey(2)
+	rotated, err := agentsecret.NewStaticCodec(map[uint32][]byte{2: bytes.Repeat([]byte{7}, 32)}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceID := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	sealed, err := rotated.Seal(agentsecret.FieldAgentCustomEnv, workspaceID, []byte(`{"COLOR":"green"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range requestPool.Config().MaxConns {
+		tx, err := requestPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+	}
+	plain, err := codec.Open(agentsecret.FieldAgentCustomEnv, workspaceID, sealed)
+	if err != nil || string(plain) != `{"COLOR":"green"}` {
+		t.Fatalf("open under the new key: %q, %v", plain, err)
 	}
 }
 

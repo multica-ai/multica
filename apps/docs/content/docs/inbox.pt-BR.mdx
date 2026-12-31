@@ -41,7 +41,8 @@ Estes participantes passam a acompanhar uma tarefa automaticamente:
 - um novo responsável;
 - qualquer pessoa que comentar;
 - qualquer pessoa recém-@-mencionada na descrição ou em um comentário da tarefa;
-- assinantes pré-configurados em uma automação.
+- assinantes pré-configurados em uma automação;
+- o membro cujo pedido um agente está atendendo quando cria a tarefa, inclusive depois de um [despertar](/issue-wakeups) que dispara uma vez. Tarefas criadas por um despertar repetido ou pela execução de uma automação não inscrevem quem o configurou.
 
 Alterar o responsável não remove assinaturas existentes. Você pode acompanhar ou deixar de acompanhar a qualquer momento na página da tarefa; depois de deixar de acompanhar, atualizações comuns param de chegar à sua caixa de entrada, mas @-menções diretas continuam notificando você individualmente.
 
@@ -101,13 +102,13 @@ Clique em uma linha para abrir a notificação na página Caixa de entrada, dire
 O cabeçalho da tarefa fica dedicado às ações que resolvem a notificação, sem cobrir a discussão nem a caixa de comentários, enquanto **Status**, **Responsável**, **Ações rápidas** (quando configuradas) e **Projeto** aparecem em linha logo abaixo do título sempre que o painel de propriedades estiver fechado. Exceto no celular, quando o título sai da tela, todos, menos o projeto, passam para o cabeçalho:
 
 - **Adiar** (`H`, ícone de relógio) tira a tarefa da sua caixa de entrada até um horário escolhido por você e abre a próxima. Consulte [Adiar uma tarefa](#snooze-an-issue) abaixo.
-- **Marcar como concluído e arquivar** (`D`, ícone de marca de verificação) marca a tarefa como concluída, arquiva a notificação e abre a próxima. Disponível em tarefas não finalizadas que você pode editar (também em **⋯**, clique direito e `⌘K`). **Desfazer** (`Z`) restaura tanto o status anterior da tarefa (sem iniciar agentes) quanto a notificação.
-- **Arquivar** (`E`, ícone de arquivo) arquiva a notificação e abre a próxima. Arquivar não modifica nem exclui a tarefa. Para concluir a tarefa permanecendo nela, altere o status abaixo do título (ou no painel de propriedades); por padrão isso também arquiva a notificação (veja [Quando uma notificação sai da caixa de entrada](#when-a-notification-leaves-the-inbox)).
-- **⋯** concentra no topo do menu as ações menos frequentes da notificação, acima das ações da tarefa:
+- **Arquivar** (`E`, botão secundário com rótulo) arquiva a notificação e abre a próxima. Arquivar não modifica nem exclui a tarefa. Para concluir a tarefa permanecendo nela, altere o status abaixo do título (ou no painel de propriedades); por padrão isso também arquiva a notificação (veja [Quando uma notificação sai da caixa de entrada](#when-a-notification-leaves-the-inbox)).
+- **⋯** concentra no topo do menu as ações menos frequentes ou que alteram a tarefa/assinatura, acima das ações da tarefa:
   - **Marcar como não lida / Marcar como lida** (`U`) alterna o estado de leitura da notificação aberta sem fechá-la.
-  - **Cancelar assinatura e arquivar** (`⇧E`) aparece em tarefas que não são suas: não atribuídas a você nem a um agente seu. Ela cancela sua assinatura da tarefa, arquiva a notificação e abre a próxima. Atualizações comuns param de chegar à sua caixa de entrada, mas @-menções continuam chegando. Em uma tarefa com subtarefas, o menu exibe duas escolhas — apenas esta tarefa ou esta tarefa e todas as subtarefas — e `⇧E` abre esse menu. Para apenas esta tarefa, a confirmação oferece **Desfazer**, que restaura a assinatura como estava. Sair também das subtarefas não pode ser desfeito ali; volte a acompanhar na página da tarefa. A mesma ação está disponível no cartão ao passar o mouse e no menu de clique com o botão direito da linha.
+  - **Marcar como concluído e arquivar** (`D`) marca a tarefa como concluída, arquiva a notificação e abre a próxima. Disponível em tarefas não finalizadas que você pode editar (separado da alternância de leitura em **⋯** e no menu de clique direito, e também em `⌘K`). **Desfazer** (`Z`) restaura tanto o status anterior da tarefa (sem iniciar agentes) quanto a notificação.
+  - **Cancelar assinatura e arquivar** (`⇧E`) aparece em tarefas que não são suas: não atribuídas a você nem a um agente seu. Ela cancela sua assinatura da tarefa, arquiva a notificação e abre a próxima. Atualizações comuns param de chegar à sua caixa de entrada, mas @-menções continuam chegando. Em uma tarefa com subtarefas, o menu exibe duas escolhas — apenas esta tarefa ou esta tarefa e todas as subtarefas — e `⇧E` abre esse menu. Para apenas esta tarefa, a confirmação oferece **Desfazer**, que restaura a assinatura como estava. Sair também das subtarefas não pode ser desfeito ali; volte a acompanhar na página da tarefa. A mesma ação está disponível no menu de clique com o botão direito da linha.
 
-Os três botões de triagem aparecem como ícones monocromáticos consistentes com o restante do cabeçalho, enquanto o identificador é truncado sem sobrepor os botões em telas estreitas; passe o mouse sobre qualquer botão para ver o nome e o atalho.
+Adiar permanece um botão discreto de ícone enquanto Arquivar exibe seu rótulo (recolhido em telas estreitas de celular), distinguindo ambos de relance e evitando cliques acidentais que alterem a tarefa; passe o mouse sobre qualquer botão para ver o nome e o atalho.
 
 A próxima notificação é a linha seguinte que a seção lista com os filtros atuais, permitindo avançar pela caixa de entrada sem voltar à lista. Pressione `J` e `K` para passar para a notificação seguinte ou anterior na aba atual sem arquivar.
 
@@ -120,11 +121,11 @@ Na aba **Caixa de entrada**, o menu ⋯ da seção concentra as ações em lote:
 - **Arquivar concluídas**, para tarefas na categoria `done` (Concluído) ou `closed` (Fechado);
 - **Arquivar tudo** (pede confirmação antes de arquivar todas as notificações ativas; tarefas adiadas permanecem intactas).
 
-A aba **Arquivadas** lista as notificações arquivadas. Mais registros são carregados conforme você rola, e os filtros se aplicam ao arquivo inteiro, incluindo registros ainda não carregados. Notificações arquivadas preservam seu estado de leitura, portanto **Mover de volta para a Caixa de entrada**, na linha ou no cabeçalho de uma notificação aberta (ou `E`), traz o item de volta exatamente como você o deixou.
+A aba **Arquivadas** lista as notificações arquivadas. Mais registros são carregados conforme você rola, e os filtros se aplicam ao arquivo inteiro, incluindo registros ainda não carregados. Notificações arquivadas preservam seu estado de leitura, portanto **Desarquivar** no menu de clique direito da linha ou **Mover de volta para a Caixa de entrada** no cabeçalho de uma notificação aberta (ou `E`) traz o item de volta exatamente como você o deixou.
 
 ## Adiar uma tarefa [#snooze-an-issue]
 
-Você pode adiar qualquer tarefa visível, mesmo sem uma notificação ativa na caixa de entrada. No horário escolhido, a tarefa aparece no topo da caixa de entrada como não lida. Use **Adiar** no cabeçalho da tarefa aberta na caixa de entrada ou pressione `H`. Você também pode adiar pelo menu **⋯** da página da tarefa, pelo menu de contexto em listas, quadros ou na barra lateral, ou pelo menu de comandos (`⌘K`). Na caixa de entrada, passe o mouse sobre uma linha para usar o botão ao lado de **Arquivar** ou a ação no cartão de pré-visualização.
+Você pode adiar qualquer tarefa visível, mesmo sem uma notificação ativa na caixa de entrada. No horário escolhido, a tarefa aparece no topo da caixa de entrada como não lida. Use **Adiar** no cabeçalho da tarefa aberta na caixa de entrada ou pressione `H`. Você também pode adiar pelo menu **⋯** da página da tarefa, pelo menu de contexto em listas, quadros ou na barra lateral, pelo menu de comandos (`⌘K`), ou pela ação no cartão de pré-visualização ao passar o mouse sobre uma linha.
 
 Cada opção mostra a data e a hora locais de retorno. Escolha **Em 1 hora**, **Em 3 horas**, hoje às 9h ou às 18h, ou amanhã, na próxima segunda-feira ou daqui a um mês às 9h. O menu omite horários passados e repetidos. Aos domingos, **Próxima semana** pula a segunda-feira já oferecida em **Amanhã**. Se o próximo mês não tiver o mesmo dia, vale o último dia do mês.
 
@@ -139,7 +140,7 @@ Enquanto uma tarefa estiver adiada:
 - **Marcar tudo como lido**, **Arquivar todas as lidas** e **Arquivar tudo** ignoram tarefas adiadas. **Arquivar concluídas** inclui tarefas adiadas nas categorias `done` ou `closed`. Arquivar uma tarefa encerra o adiamento. Concluí-la por conta própria também encerra o adiamento se **Arquivar tarefas que você trata** incluir essa ação (padrão);
 - abrir a página da tarefa mantém o estado de leitura e o adiamento. O cabeçalho mostra quando a tarefa volta. Clique no horário para escolher outra data e hora ou **Trazer de volta agora** (`H`). Quando houver apenas um lembrete avulso, use **Cancelar adiamento** para removê-lo sem movê-lo para a caixa de entrada.
 
-O adiamento é pessoal: ele afeta apenas a sua própria caixa de entrada. Tudo o que você adiou fica na aba **Adiadas**, onde o botão de cada linha permite trazê-la de volta imediatamente.
+O adiamento é pessoal: ele afeta apenas a sua própria caixa de entrada. Tudo o que você adiou fica na aba **Adiadas**; abra a tarefa e clique no horário de retorno no cabeçalho para trazê-la de volta agora (ou pressione `H`).
 
 Se a aba **Adiadas** não carregar, escolha **Tentar novamente**. Os itens já carregados continuam visíveis se uma atualização falhar.
 
@@ -183,7 +184,7 @@ Abaixo delas, **Notificar-me sobre** liga ou desliga cada tipo de notificação.
 
 **Mudanças de status** e **Incluir repasses de squad** começam desativadas; todos os outros tipos começam ativados. Um tipo desativado não cria notificações, e reativá-lo não traz o que você perdeu; as mudanças continuam registradas na tarefa. Alguns tipos, como resultados de criação rápida e pausas de automação, ficam fora desses grupos e são sempre entregues. As notificações do sistema e do navegador não alteram o conteúdo da caixa de entrada.
 
-Em **Configurações → Notificações**, ative o push para cada site e navegador. No iPhone e no iPad (16.4 ou superior), adicione o Multica à tela de início e abra por lá. Com o push ativo, os alertas chegam mesmo após fechar a página. A tela bloqueada mostra o site sem o texto da mensagem. Toque para abrir o item ou a conversa original. Com o push desativado ou indisponível, você recebe alertas apenas enquanto a página estiver conectada, até fechar ou suspender a página. Se o navegador bloquear as notificações, permita-as nas configurações do site.
+Em **Configurações → Notificações → Notificações do navegador**, quando a opção estiver disponível, selecione **Ativar push** em cada site e navegador em que quiser receber alertas. No iPhone e no iPad (16.4 ou posterior), adicione o Multica à Tela de Início e abra o aplicativo por lá. Com o push ativo, os alertas chegam mesmo após fechar a página. A tela bloqueada mostra o site sem o texto da mensagem. Selecione o alerta para abrir o item original da caixa de entrada ou o chat correspondente. Ao selecionar **Desativar push**, você continua recebendo alertas enquanto a página estiver conectada. Se o site ou o navegador não oferecer suporte a push, você só receberá alertas enquanto a página estiver conectada. Se o navegador bloquear as notificações, permita-as nas configurações do site.
 
 Em **Comentários**, **Incluir repasses de squad** controla se comentários intermediários de agentes e repasses internos (assim como falhas de agentes delegados já assumidas automaticamente pelo líder) chegam em tempo real enquanto o trabalho está em andamento. Ela começa desativada para manter a tarefa silenciosa durante repasses e novas tentativas automáticas; ative-a para acompanhar cada etapa intermediária ao vivo. Comentários que @-mencionam você (ou `@all`), perguntas de agentes direcionadas a você, comentários de agentes publicados fora de uma tarefa, falhas não recuperadas e o relatório final de cada pedido continuam chegando por padrão. Mudanças de status seguem o interruptor **Mudanças de status**.
 

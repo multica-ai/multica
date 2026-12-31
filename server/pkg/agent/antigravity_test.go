@@ -23,7 +23,6 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work"},
@@ -31,7 +30,7 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--print-timeout", "20m0s",
@@ -50,7 +49,6 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	// parens), not a slug. It must ride as a single argv element so no shell
 	// quoting is required, and it must sit before the user's custom args.
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work", Model: "Claude Opus 4.6 (Thinking)"},
@@ -58,7 +56,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--model", "Claude Opus 4.6 (Thinking)",
@@ -71,7 +69,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	}
 
 	// Empty model must omit the flag entirely so agy resolves its own default.
-	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
+	bare := buildAntigravityArgs("/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
 	if slices.Contains(bare, "--model") {
 		t.Fatalf("--model must be omitted when opts.Model is empty; got %v", bare)
 	}
@@ -86,7 +84,6 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 	// must therefore be expressed by passing a value large enough to defer to the
 	// daemon's idle/tool watchdogs — NOT by omitting the flag.
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		0,
 		ExecOptions{Cwd: "/work"},
@@ -94,7 +91,7 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--print-timeout", antigravityFormatTimeout(antigravityNoCapPrintTimeout),
@@ -199,7 +196,6 @@ func TestBuildAntigravityArgsResume(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"continue",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{ResumeSessionID: "b8b263a4-4b2f-4339-acc9-78b248e2b606"},
@@ -216,7 +212,6 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"go",
 		"/tmp/agy.log",
 		time.Minute,
 		ExecOptions{
@@ -236,6 +231,8 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 				"--conversation", "bad-id",
 				"--model", "sneaky-model", // managed via ExecOptions.Model
 				"--output-format", "text",
+				"--input-format", "text",
+				"--input-format=stream-json",
 				"--dangerously-skip-permissions",
 				"--print-timeout", "1h",
 				"--log-file", "/elsewhere.log",
@@ -247,21 +244,18 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	)
 
 	joined := strings.Join(args, " ")
-	// Prompt argument should appear exactly once — the daemon's, not the
-	// user's hijacked copy.
-	pCount := 0
-	for _, a := range args {
-		if a == "-p" {
-			pCount++
-		}
+	// The prompt rides stdin, so no -p may survive, and the daemon's own
+	// stream-json input flag must be the only --input-format.
+	if slices.Contains(args, "-p") {
+		t.Errorf("custom -p flag leaked through filter: %v", args)
 	}
-	if pCount != 1 {
-		t.Errorf("expected exactly one -p flag, got args=%v", args)
+	if strings.Count(joined, "--input-format") != 1 {
+		t.Errorf("expected exactly one --input-format flag, got args=%v", args)
 	}
 	if strings.Contains(joined, "hijacked-prompt") {
 		t.Errorf("custom -p value leaked through filter: %v", args)
 	}
-	if strings.Contains(joined, "-i") || strings.Contains(joined, "--prompt-interactive") {
+	if slices.Contains(args, "-i") || slices.Contains(args, "--prompt-interactive") {
 		t.Errorf("interactive-mode flags leaked through filter: %v", args)
 	}
 	if strings.Contains(joined, "bad-id") {
@@ -676,6 +670,7 @@ if [ -n "$log" ]; then
   printf 'I0630 14:19:40.582492 1 common.go:156] CLI app data directory: ` + appDataDir + `\n' >> "$log"
   printf 'I0630 14:19:46.755801 1 printmode.go:179] Print mode: conversation=` + conversationID + `, sending message\n' >> "$log"
 fi
+cat > /dev/null
 exit 0
 `
 }
@@ -755,6 +750,7 @@ func TestAntigravityBackendRecoversEmptyStdoutFromTranscript(t *testing.T) {
 // `###`/`-` in chat when the streamed text loses its newlines (#6149).
 func fakeAgyMarkdownReplyScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 cat <<'AGYREPLY'
 Intro line.
 
@@ -830,6 +826,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$log" ] || printf '%s\n' 'I0903 12:00:00.000000 1 model_config_manager.go:311] Propagating selected model override to backend: label="Gemini 3.8 Flash (High)"' >> "$log"
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"07a6d8f2-8523-46fc-8fc9-87e630cbe295","init":{}}
 {"event":"step_update","step_update":{"conversation_id":"07a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hello"}}
@@ -854,6 +851,7 @@ func fakeAgyTrailingNetworkErrorScript(responseDone bool) string {
 		state = "DONE"
 	}
 	return fmt.Sprintf(`#!/bin/sh
+cat > /dev/null
 printf '%%s\n' '{"event":"step_update","step_update":{"conversation_id":"37a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"%s","step_type":"agent_response","text_delta":"Complete answer."}}'
 printf '%%s\n' '{"event":"result","result":{"conversation_id":"37a6d8f2-8523-46fc-8fc9-87e630cbe295","status":"ERROR","response":"Complete answer.","error":"There was a network issue connecting to the server, please try again."}}'
 exit 1
@@ -867,6 +865,7 @@ exit 1
 // before the exact trailing network error.
 func fakeAgyTrailingNetworkErrorWithStaleActiveStepScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"ACTIVE","step_type":"tool"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"DONE","step_type":"tool"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"Complete answer after cancelling the background task."}}'
@@ -884,6 +883,7 @@ exit 1
 // transport failure — spelled differently, so it must be preserved too.
 func fakeAgyTrailingTransportErrorScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"67a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Complete answer before the transport failure."}}'
 printf '%s\n' '{"event":"result","result":{"conversation_id":"67a6d8f2-8523-46fc-8fc9-87e630cbe295","status":"ERROR","response":"Complete answer before the transport failure.","error":"API error (attempt 3): request failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse\": EOF"}}'
 exit 1
@@ -930,6 +930,7 @@ func TestAntigravityBackendManagedWakeup(t *testing.T) {
 	// Trimmed agy 1.5.12 capture with one repeated final usage snapshot.
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":8975,"output_tokens":84,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":9059}}}
@@ -986,6 +987,7 @@ func TestAntigravityBackendDropsPreToolNarrationFromResultOutput(t *testing.T) {
 	t.Run("pre-tool reasoning and narration excluded while final reply kept", func(t *testing.T) {
 		fakePath := filepath.Join(t.TempDir(), "agy")
 		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"WAIT — let me check the tool first.\n"}}
@@ -1023,6 +1025,7 @@ JSONL
 	t.Run("tool-terminated turn drops pre-tool narration instead of promoting it", func(t *testing.T) {
 		fakePath := filepath.Join(t.TempDir(), "agy")
 		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Let me post that comment now.\n"}}
@@ -1065,6 +1068,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$log" ] || printf '%%s\n' 'I0630 14:19:40.582492 1 common.go:156] CLI app data directory: %s' >> "$log"
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"%s","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -1108,6 +1112,7 @@ JSONL
 			{
 				name: "separate step indices",
 				script: `#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"retry-step-1","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -1120,6 +1125,7 @@ JSONL
 			{
 				name: "same step index",
 				script: `#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"retry-step-2","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -1396,6 +1402,9 @@ func TestAntigravityTrailingTransportErrorClassification(t *testing.T) {
 			want: true,
 		},
 		{name: "recovered stream interruption", err: "The stream was interrupted. Please continue the task you were working on.", want: true},
+		// The reply may be cut off, so it must not pass for a complete answer.
+		{name: "provider sentence with truncation warning", err: antigravityNetworkIssueError + " (response may be truncated)", want: false},
+		{name: "stream interruption with truncation warning", err: antigravityStreamInterruptedError + " (response may be truncated)", want: false},
 		{name: "unexpected EOF", err: `Post "https://host/v1": unexpected EOF`, want: true},
 		{name: "connection reset", err: `read tcp 1.2.3.4:443: connection reset by peer`, want: true},
 		{name: "broken pipe", err: `write tcp 1.2.3.4:443: broken pipe`, want: true},
@@ -1768,6 +1777,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
+cat > /dev/null
 cat <<'JSONL'
 ` + tc.steps + fmt.Sprintf("{\"event\":\"result\",\"result\":{\"status\":%q,\"response\":%q,\"error\":%q}}\nJSONL\nexit %d\n", tc.status, tc.response, tc.cause, tc.exit)
 			fakePath := filepath.Join(t.TempDir(), "agy")
@@ -2006,6 +2016,7 @@ func runFakeAgy(t *testing.T, script string, opts ExecOptions) Result {
 func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 	t.Parallel()
 
+	const truncated = antigravityNetworkIssueError + " (response may be truncated)"
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
 	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
 	for _, tc := range []struct {
@@ -2029,6 +2040,15 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 		{name: "upstream request EOF before any tool", conversation: true, err: eof, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "upstream request EOF before any tool or conversation", conversation: false, err: eof, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "network issue sentence", conversation: true, err: antigravityNetworkIssueError, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "network issue with truncation warning", conversation: true, err: truncated, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "truncation warning after a tool without a conversation", conversation: false, err: truncated, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "stream interrupted with truncation warning", conversation: true, err: antigravityStreamInterruptedError + " (response may be truncated)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "404 with truncation warning after a tool", conversation: true, err: notFound + " (response may be truncated)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "404 with truncation warning before any tool", conversation: true, err: notFound + " (response may be truncated)", steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 with truncation warning and no conversation", conversation: false, err: notFound + " (response may be truncated)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 naming a missing model with truncation warning", conversation: true, err: "NOT_FOUND (code 404): Model gemini-x not found. (response may be truncated)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentModelNotFoundOrUnavailable},
+		{name: "truncation warning on another provider error", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request (response may be truncated)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "network issue with unrelated suffix", conversation: true, err: antigravityNetworkIssueError + " (local tool failed)", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
@@ -2080,6 +2100,7 @@ func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fakePath := filepath.Join(t.TempDir(), "agy")
 			writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","init":{"cwd":"/work"}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
