@@ -1,0 +1,87 @@
+{
+  "manifest_version": 1,
+  "key": "ai.multica.demo-showcase",
+  "name": "Acceptance Assistant",
+  "description": "One plugin that exercises every shipped extension point at once, as an acceptance assistant: an acceptance card on each issue, an acceptance console page with a host-managed checklist, per-member notes and shared discussion counters, a signed summary hook with a callback, and a comment.created event hook.",
+  "version": "0.1.0",
+  "author": { "name": "multica", "url": "https://multica.ai" },
+  "scopes": [
+    "issues:read",
+    "comments:read",
+    "comments:write",
+    "storage:user",
+    "storage:workspace",
+    "data:read",
+    "data:write",
+    "net:127.0.0.1.sslip.io"
+  ],
+  "config": {
+    "summary_template": {
+      "type": "string",
+      "label": "Summary template",
+      "description": "Template for the acceptance summary comment. The hook server fills {note} and {issue}.",
+      "required": true,
+      "multiline": true,
+      "placeholder": "Acceptance summary for {issue}: {note}"
+    },
+    "notify_key": {
+      "type": "secret",
+      "label": "Notify key",
+      "description": "A pretend credential for the assistant's notification channel. Stored write-only: never echoed back, never rendered in a surface, never sent to a hook endpoint."
+    }
+  },
+  "contributes": {
+    "surfaces": [
+      {
+        "key": "panel",
+        "type": "issue_panel",
+        "name": "Acceptance Assistant",
+        "entry": "ui/dist/panel.js",
+        "platforms": ["web", "desktop"]
+      },
+      {
+        "key": "console",
+        "type": "page",
+        "name": "Acceptance Console",
+        "entry": "ui/dist/page.js",
+        "platforms": ["web", "desktop"]
+      }
+    ],
+    "hooks": [
+      {
+        "key": "generate_summary",
+        "name": "Generate the acceptance summary",
+        "description": "Builds an acceptance summary comment for this issue from the configured template and posts it with the per-invocation callback token. Runs as a signed host-to-plugin round trip, from the panel button (ui) or the issue actions menu (manual).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": { "type": "string", "description": "Acceptance note to fold into the template." }
+          }
+        },
+        "triggers": ["ui", "manual"],
+        "transport": { "type": "http", "url": "https://127.0.0.1.sslip.io:8443/hooks/generate_summary" },
+        "timeout_ms": 8000
+      },
+      {
+        "key": "comment_watch",
+        "name": "Acceptance discussion counter",
+        "description": "Fires when a comment is created anywhere in the workspace. Counts discussions per issue into workspace storage before answering; delivered asynchronously with bounded retries and a circuit breaker, and the handler ships a failure switch so that behaviour is observable. The response is discarded.",
+        "triggers": ["event"],
+        "events": ["comment.created"],
+        "transport": { "type": "http", "url": "https://127.0.0.1.sslip.io:8443/hooks/comment_watch" },
+        "timeout_ms": 8000
+      }
+    ],
+    "entities": [
+      {
+        "key": "checklist_item",
+        "name": "Checklist Item",
+        "fields": [
+          { "key": "name", "type": "string", "required": true, "index": true },
+          { "key": "required_check", "type": "bool" },
+          { "key": "ref_kind", "type": "string" }
+        ]
+      }
+    ]
+  }
+}

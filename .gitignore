@@ -19,6 +19,14 @@ storybook-static
 # config files (entitlements, icons) — not build output.
 !apps/desktop/build/
 !apps/desktop/build/**
+# ...except the demo-showcase example's committed classic-script bundles and
+# the bundler that produces them: local plugin publishing must work from a
+# fresh clone with nothing but node, and the plugin contract test reads the
+# committed manifest's entry paths.
+!examples/plugins/demo-showcase/build/
+!examples/plugins/demo-showcase/build/**
+!examples/plugins/demo-showcase/ui/dist/
+!examples/plugins/demo-showcase/ui/dist/**
 
 # env
 .env*
