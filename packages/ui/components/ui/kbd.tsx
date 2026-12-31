@@ -183,7 +183,7 @@ function Kbd({
       data-slot="kbd"
       style={style ? { ...KBD_CASE_STYLE, ...style } : KBD_CASE_STYLE}
       className={cn(
-        "pointer-events-none inline-flex w-fit items-center justify-center font-sans leading-none font-medium tracking-[-0.01em] select-none [&_svg:not([data-kbd-glyph]):not([class*='size-'])]:size-[1.1em]",
+        "pointer-events-none inline-flex w-fit shrink-0 items-center justify-center whitespace-nowrap font-sans leading-none font-medium tracking-[-0.01em] select-none [&_svg:not([data-kbd-glyph]):not([class*='size-'])]:size-[1.1em]",
         "border border-input bg-card text-muted-foreground shadow-[0_1px_0_0_color-mix(in_oklab,var(--input)_85%,transparent)]",
         "dark:border-white/12 dark:bg-surface-raised dark:shadow-[0_1px_0_0_rgb(0_0_0/0.5)]",
         // Tooltips use a dark surface in both themes; override both light and
@@ -217,7 +217,7 @@ function KbdGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <kbd
       data-slot="kbd-group"
-      className={cn("inline-flex items-center gap-1", className)}
+      className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap", className)}
       {...props}
     />
   );

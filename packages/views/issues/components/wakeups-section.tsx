@@ -166,6 +166,7 @@ function WakeupRow({
   agentAssumed: boolean;
 }) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const workspaceId = useCurrentWorkspace()?.id ?? "";
   const text = useWakeupText();
   const viewTZ = useViewingTimezone();
@@ -299,7 +300,7 @@ function WakeupRow({
           {/* On an event rule this is when the platform next checks its condition. */}
           {wakeup.kind !== "event" && wakeup.next_fire_at && (
             <p className="text-caption text-muted-foreground">
-              {new Date(wakeup.next_fire_at).toLocaleString(undefined, {
+              {new Date(wakeup.next_fire_at).toLocaleString(locale, {
                 timeZone: viewTZ,
               })}{" "}
               · {viewTZ}

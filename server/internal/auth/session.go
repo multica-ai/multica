@@ -241,7 +241,9 @@ func RenewBearerSessionToken(claims jwt.MapClaims) (string, time.Time, error) {
 // Only `exp` and `iat` move. `sub`, `email`, `name`, `sid` and `client` are copied
 // forward verbatim, which is what makes renewal free of any database read:
 // the claims were signed by this server, so they are already authoritative
-// for exactly the fields the auth middleware reads back out.
+// for exactly the fields the auth middleware reads back out. That middleware
+// has also just refused a deleted or suspended account, so callers must sit
+// behind it.
 //
 // A pre-MUL-7436 token carries no `sid`. Renewal mints one, which is the
 // migration path for sessions that predate this code — and the one moment
@@ -254,13 +256,6 @@ func RenewSessionToken(claims jwt.MapClaims) (string, time.Time, error) {
 		return "", time.Time{}, ErrNotSessionToken
 	}
 	email, _ := claims["email"].(string)
-
-	// A user disabled since their token was signed must not have that token
-	// extended — renewal is the one place a live session's lifetime is
-	// decided after login, so the check belongs here as much as at issuance.
-	if IsTemporarilyDisabledUser(sub, email) {
-		return "", time.Time{}, ErrTemporarilyDisabledUser
-	}
 
 	sid, _ := claims[sessionIDClaim].(string)
 	if sid == "" {

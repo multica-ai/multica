@@ -28,6 +28,9 @@ type Listener struct {
 // declared, so a repository with no environments file still shows what its
 // agent started.
 type Detector struct {
+	// PublicHost is the host in a server's URL, as ParsePublicHost returns it.
+	PublicHost string
+
 	// ignore holds command names that are never an environment: the agent
 	// CLIs themselves and the multica binary.
 	ignore  map[string]bool
@@ -79,7 +82,8 @@ func NewDetector(ignoreCommands []string) *Detector {
 		}
 	}
 	return &Detector{
-		ignore: ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, now: time.Now,
+		PublicHost: DefaultHost,
+		ignore:     ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, now: time.Now,
 		seen: make(map[string]*sighting), procs: make(map[int]Process), cdp: make(map[[2]int]bool),
 		procChecks: make(map[int]*recheck), probeChecks: make(map[[2]int]*recheck),
 	}
@@ -165,7 +169,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		}
 		found[key] = Environment{
 			Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected, Kind: KindServer,
-			Name: truncateName(c.Command), URL: fmt.Sprintf("http://localhost:%d", c.Port), Port: c.Port, State: StateRunning,
+			Name: truncateName(c.Command), URL: fmt.Sprintf("http://%s:%d", d.PublicHost, c.Port), Port: c.Port, State: StateRunning,
 			Dir: c.task.RootDir, pid: c.PID,
 		}
 	}

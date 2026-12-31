@@ -190,12 +190,12 @@ func (p *SlashCommandProcessor) processControl(ctx context.Context, cmd slack.Sl
 	if err != nil {
 		switch {
 		case errors.Is(err, engine.ErrSenderUnbound):
-			return p.bindingText(ctx, inst, cmd.UserID)
+			return p.bindingText(ctx, inst, cmd)
 		case errors.Is(err, engine.ErrSenderNotMember):
 			return slashNotMemberText
 		case errors.Is(err, auth.ErrAccessNotAllowed):
 			return slashAccessNotAllowedText
-		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+		case errors.Is(err, auth.ErrAccountSuspended), errors.Is(err, auth.ErrAccountDeleted):
 			return slashAccountDisabledText
 		default:
 			return slashInternalErrorText
@@ -267,12 +267,12 @@ func (p *SlashCommandProcessor) process(ctx context.Context, cmd slack.SlashComm
 	if err != nil {
 		switch {
 		case errors.Is(err, engine.ErrSenderUnbound):
-			return p.bindingText(ctx, inst, cmd.UserID)
+			return p.bindingText(ctx, inst, cmd)
 		case errors.Is(err, engine.ErrSenderNotMember):
 			return slashNotMemberText
 		case errors.Is(err, auth.ErrAccessNotAllowed):
 			return slashAccessNotAllowedText
-		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
+		case errors.Is(err, auth.ErrAccountSuspended), errors.Is(err, auth.ErrAccountDeleted):
 			return slashAccountDisabledText
 		default:
 			p.logger.WarnContext(ctx, "slack slash command: resolve user failed",
@@ -364,11 +364,11 @@ func (p *SlashCommandProcessor) resolveUser(ctx context.Context, inst engine.Res
 // bindingText mints a single-use binding token and returns a "link your account"
 // prompt, mirroring the outbound replier's NeedsBinding message. Falls back to a
 // plain instruction when the binding service / app URL are not configured.
-func (p *SlashCommandProcessor) bindingText(ctx context.Context, inst engine.ResolvedInstallation, slackUserID string) string {
+func (p *SlashCommandProcessor) bindingText(ctx context.Context, inst engine.ResolvedInstallation, cmd slack.SlashCommand) string {
 	if p.binding == nil || p.appURL == "" {
 		return slashLinkAccountFallback
 	}
-	token, err := p.binding.Mint(ctx, inst.WorkspaceID, inst.ID, slackUserID)
+	token, err := p.binding.Mint(ctx, inst.WorkspaceID, inst.ID, cmd.UserID, cmd.UserName)
 	if err != nil {
 		p.logger.WarnContext(ctx, "slack slash command: mint binding token failed",
 			"installation_id", inst.ID, "error", err)

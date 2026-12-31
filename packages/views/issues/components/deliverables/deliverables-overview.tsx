@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { LayoutGrid, Link2, MessageSquareText, X } from "@multica/ui/icons";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import type { DeliverableFile } from "@multica/core/attachments/deliverables";
 import type { TimelineEntry } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -157,6 +158,8 @@ function OverviewBody({
   const { t } = useT("issues");
   const files = useMemo(() => displayDeliverableFiles(groupedFiles), [groupedFiles]);
   const [filter, setFilter] = useState<Filter>("all");
+  const filterScrollRef = useRef<HTMLDivElement>(null);
+  const filterFadeStyle = useScrollFade(filterScrollRef, 20, "horizontal");
   const count = files.length;
 
   const categoryByKey = useMemo(
@@ -239,10 +242,16 @@ function OverviewBody({
           </div>
         </div>
         <div
-          className="col-span-2 row-start-2 justify-self-center sm:col-span-1 sm:row-start-auto"
-          style={NO_DRAG}
+          ref={filterScrollRef}
+          className="col-span-2 row-start-2 max-w-full justify-self-center overflow-x-auto no-scrollbar sm:col-span-1 sm:row-start-auto"
+          style={{ ...NO_DRAG, ...filterFadeStyle }}
         >
-          <SegmentedToggle value={filter} options={filterOptions} onChange={setFilter} />
+          <SegmentedToggle
+            value={filter}
+            options={filterOptions}
+            onChange={setFilter}
+            equalWidth={false}
+          />
         </div>
         <div className="flex items-center justify-self-end" style={NO_DRAG}>
           <TooltipHint label={t(($) => $.deliverables.overview_close)} side="bottom">
@@ -287,7 +296,7 @@ function OverviewBody({
 
 function FilterLabel({ label, count }: { label: string; count: number }) {
   return (
-    <span className="inline-flex items-center gap-1.5 px-1">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap px-1">
       {label}
       <span className="tabular-nums text-muted-foreground">{count}</span>
     </span>
@@ -339,7 +348,7 @@ function CommentGroup({
         {onLocate && (
           <button
             type="button"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-caption text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
             onClick={onLocate}
           >
             <MessageSquareText className="size-3.5" />

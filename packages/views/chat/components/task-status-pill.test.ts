@@ -21,6 +21,12 @@ describe("pickStageKeys", () => {
     ).toBe("deferred");
   });
 
+  it("reads the stage off the agent's own events, not a runtime notice", () => {
+    expect(
+      pickStageKeys("running", [{ seq: 1, type: "text" }, { seq: 2, type: "notice" }], "online"),
+    ).toEqual({ stageKey: "typing" });
+  });
+
   it("returns queued when status is queued and agent is online", () => {
     expect(pickStageKeys("queued", [], "online")).toEqual({ stageKey: "queued" });
   });

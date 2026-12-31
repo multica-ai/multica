@@ -60,7 +60,12 @@ const EventSchemaVersion = 2
 var metricsOnlyEvents = map[string]struct{}{
 	// Product-behaviour events — DB + Grafana are the source of truth
 	// (MUL-4127); the PostHog copy was redundant.
-	EventSignup:                        {},
+	//
+	// EventSignup is deliberately NOT in this set (MUL-12581): alongside the
+	// 3 commercialization events above, server-side `signup` ships to BOTH
+	// PostHog and Prometheus so PostHog can connect anonymous marketing
+	// `$pageview` → `signup` → `paywall_seen` → `checkout_started` →
+	// `checkout_completed` and reconcile ad-blocker loss against the DB.
 	EventWorkspaceCreated:              {},
 	EventIssueCreated:                  {},
 	EventIssueExecuted:                 {},
@@ -147,15 +152,21 @@ const (
 )
 
 // Signup builds the signup event. signupSource is populated from the
-// frontend's stored UTM/referrer cookie if present; leave empty otherwise.
+// frontend's stored UTM/referrer/landing-path payload if present; leave empty
+// otherwise. $insert_id pins the user ID so retries never double-count in
+// PostHog.
 func Signup(userID, email, signupSource string) Event {
+	props := map[string]any{
+		"email_domain":  emailDomain(email),
+		"signup_source": signupSource,
+	}
+	if userID != "" {
+		props["$insert_id"] = "signup:" + userID
+	}
 	return Event{
 		Name:       EventSignup,
 		DistinctID: userID,
-		Properties: map[string]any{
-			"email_domain":  emailDomain(email),
-			"signup_source": signupSource,
-		},
+		Properties: props,
 		SetOnce: map[string]any{
 			"email":         email,
 			"signup_source": signupSource,

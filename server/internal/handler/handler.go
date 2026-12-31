@@ -198,6 +198,12 @@ type WorkspaceSetRefreshNotifier interface {
 	NotifyWorkspacesChanged(userID string)
 }
 
+// LocalPRsChangedNotifier tells a user's daemons that their local-prs list for
+// a workspace may have gone from empty to non-empty (MUL-12420).
+type LocalPRsChangedNotifier interface {
+	NotifyLocalPRsChanged(userID, workspaceID string)
+}
+
 // DaemonPendingWorkNotifier pushes a runtime-scoped "heartbeat now" hint to the
 // daemon so a queued heartbeat-carried request (model discovery, capability
 // discovery, or local-skill import) is picked up immediately instead of on the
@@ -229,6 +235,7 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
 	InboxTrimmer           *inbox.Trimmer // nil leaves inboxes untrimmed
 	Queries                *db.Queries
@@ -239,6 +246,7 @@ type Handler struct {
 	DaemonHub              *daemonws.Hub
 	DaemonProfileRefresh   RuntimeProfileRefreshNotifier
 	DaemonWorkspaceRefresh WorkspaceSetRefreshNotifier
+	DaemonLocalPRs         LocalPRsChangedNotifier
 	DaemonRuntimeGone      RuntimeGoneNotifier
 	Bus                    *events.Bus
 	TaskService            *service.TaskService
@@ -540,10 +548,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	var daemonProfileRefresh RuntimeProfileRefreshNotifier
 	var daemonWorkspaceRefresh WorkspaceSetRefreshNotifier
+	var daemonLocalPRs LocalPRsChangedNotifier
 	var daemonRuntimeGone RuntimeGoneNotifier
 	if daemonHub != nil {
 		daemonProfileRefresh = daemonHub
 		daemonWorkspaceRefresh = daemonHub
+		daemonLocalPRs = daemonHub
 		daemonRuntimeGone = daemonHub
 	}
 
@@ -593,6 +603,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		DaemonHub:                    daemonHub,
 		DaemonProfileRefresh:         daemonProfileRefresh,
 		DaemonWorkspaceRefresh:       daemonWorkspaceRefresh,
+		DaemonLocalPRs:               daemonLocalPRs,
 		DaemonRuntimeGone:            daemonRuntimeGone,
 		Bus:                          bus,
 		TaskService:                  taskSvc,
@@ -629,6 +640,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// Assigned after construction: the Handler that dispatches is itself built
 	// from this TaskService.
 	taskSvc.CommentTriggers = h
+	taskSvc.PublishCommentReceipts = h.publishCommentSupplementUpdate
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.
@@ -970,6 +982,8 @@ func requestUserID(r *http.Request) string {
 // unit tests, which set the headers directly.
 //
 // Returns ("agent", agentID) on success, ("member", userID) otherwise.
+//
+//txconn:ignore only in-process callers and unit tests reach the queries; Auth strips both headers or has already resolved them
 func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (actorType, actorID string) {
 	if r.Header.Get("X-Actor-Source") == "task_token" {
 		// Server-set header — the auth middleware stripped whatever the
@@ -1053,6 +1067,8 @@ func workspaceIDFromURL(r *http.Request, param string) string {
 
 // workspaceMember returns the member from middleware context, or falls back to a DB
 // lookup when the handler is called directly (e.g. in tests).
+//
+//txconn:ignore the routes that call this inside a transaction all run RequireWorkspaceMember
 func (h *Handler) workspaceMember(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	if m, ok := ctxMember(r.Context()); ok {
 		return m, true

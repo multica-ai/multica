@@ -138,13 +138,34 @@ func newProcessCleanupLedger(cfg Config, client *Client, logger *slog.Logger) *p
 
 // daemonStateDir is where this daemon identity keeps the named state between
 // runs. It is empty, which disables persistence, without a workspaces root.
+//
+// A daemon that was set up with the hosted cloud's website address kept its
+// state under that address. It keeps using that directory, so undelivered
+// results and running agents recorded before the upgrade are still found, also
+// if the CLI is downgraded again.
 func daemonStateDir(cfg Config, name string) string {
 	if strings.TrimSpace(cfg.WorkspacesRoot) == "" {
 		return ""
 	}
-	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
+	root := filepath.Join(cfg.WorkspacesRoot, name, "v1")
+	dir := filepath.Join(root, daemonStateNamespace(cfg, cfg.ServerBaseURL))
+	if isOfficialCloudServer(cfg.ServerBaseURL) && !isDir(dir) {
+		if earlier := filepath.Join(root, daemonStateNamespace(cfg, officialCloudWebURL)); isDir(earlier) {
+			return earlier
+		}
+	}
+	return dir
+}
+
+func daemonStateNamespace(cfg Config, serverURL string) string {
+	identity := strings.TrimRight(serverURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
 	sum := sha256.Sum256([]byte(identity))
-	return filepath.Join(cfg.WorkspacesRoot, name, "v1", hex.EncodeToString(sum[:16]))
+	return hex.EncodeToString(sum[:16])
+}
+
+func isDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
 }
 
 // start resumes watches persisted by an earlier daemon process.

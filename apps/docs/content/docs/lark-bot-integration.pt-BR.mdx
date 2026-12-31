@@ -44,7 +44,7 @@ Na primeira vez que um membro enviar mensagem ao bot, ele receberá um link de v
 Abra o link e entre no Multica.
 </Step>
 <Step>
-Confirme a conta do espaço de trabalho que deseja vincular.
+Confira a conta de chat, o espaço de trabalho, o agente e a conta do Multica exibidos e clique em **Vincular conta**.
 </Step>
 <Step>
 Volte ao Feishu e envie a mensagem novamente.
@@ -116,7 +116,7 @@ Se o handshake WebSocket da conexão longa do bot precisar passar por um proxy H
 
 - **Sem botão de vínculo**: confirme se a conta atual é a proprietária do agente ou proprietária/administradora do espaço de trabalho e verifique se a chave de auto-hospedagem está configurada.
 - **QR code expirado**: feche o diálogo e inicie a conexão novamente.
-- **O bot pede vínculo de conta**: abra o link de vínculo e entre com a conta do Multica correspondente àquele espaço de trabalho.
+- **O bot pede vínculo de conta**: abra o link de vínculo, entre com a conta do Multica correspondente àquele espaço de trabalho e clique em **Vincular conta**.
 - **O bot não executa**: verifique se o agente está arquivado e se o [runtime](/daemon-runtimes) usado por ele está online.
 - **O bot nunca responde**: o app precisa enviar eventos por conexão longa; o Multica não possui endpoint de webhook. No console de desenvolvedor do Feishu/Lark, abra **Events & Callbacks → Event Configuration** e confirme se o método de assinatura é a conexão longa em vez de uma URL de solicitação, se `im.message.receive_v1` está assinado e se a versão do app com essa configuração foi publicada (e aprovada, quando o tenant revisa publicações). Um app configurado com URL de solicitação ainda completa o vínculo, exibe **Aguardando a primeira mensagem** e silenciosamente não recebe nada.
 

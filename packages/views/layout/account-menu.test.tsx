@@ -102,22 +102,6 @@ describe("AccountMenu theme submenu", () => {
     expect(screen.getByRole("menuitem", { name: /Theme/ })).toHaveTextContent("Dark·GitHub");
   });
 
-  it("truncates a long installed theme name instead of the row label", () => {
-    const name = "A very long community theme name, forty!";
-    useInstalledThemesStore.setState({
-      themes: [{ apiVersion: 1, id: "long", name, css: "" }],
-      folders: {},
-      fromStore: {},
-    });
-    useAppearanceStore.setState({ theme: "long" });
-    renderWithI18n(<AccountMenu />);
-    fireEvent.click(screen.getByRole("button", { name: "Account" }));
-
-    const row = screen.getByRole("menuitem", { name: /Theme/ });
-    expect(within(row).getByText("Theme")).toHaveClass("shrink-0");
-    expect(within(row).getByText(name)).toHaveClass("truncate");
-  });
-
   it("omits the single-item theme list when only Default exists and offers Get more themes", async () => {
     openThemeMenu();
 

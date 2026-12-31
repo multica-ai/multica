@@ -24,7 +24,7 @@ type telegramRawEvent struct {
 	// EventType is a coarse label for drop audits ("message").
 	EventType string `json:"event_type"`
 	// SenderName is the sender's Telegram display name, carried for
-	// group-context attribution.
+	// group-context attribution and the account-link confirmation page.
 	SenderName string `json:"sender_name,omitempty"`
 	// Media lists the files this message carries for the media resolver to
 	// fetch off the ACK path, in the order their placeholders appear in the
@@ -639,8 +639,8 @@ func messageEntityText(text string, entity MessageEntity) (string, bool) {
 }
 
 func containsBotMention(text, botUsername string) bool {
-	token := "@" + strings.ToLower(botUsername)
-	lower := strings.ToLower(text)
+	token := "@" + lowerUsernameASCII(botUsername)
+	lower := lowerUsernameASCII(text)
 	for start := 0; ; {
 		i := strings.Index(lower[start:], token)
 		if i < 0 {
@@ -656,8 +656,8 @@ func containsBotMention(text, botUsername string) bool {
 }
 
 func removeBotMentions(text, botUsername string) string {
-	token := "@" + strings.ToLower(botUsername)
-	lower := strings.ToLower(text)
+	token := "@" + lowerUsernameASCII(botUsername)
+	lower := lowerUsernameASCII(text)
 	var out strings.Builder
 	for start := 0; start < len(text); {
 		i := strings.Index(lower[start:], token)
@@ -676,6 +676,18 @@ func removeBotMentions(text, botUsername string) string {
 		start = end
 	}
 	return out.String()
+}
+
+// Telegram usernames use ASCII. Folding only ASCII keeps offsets into the
+// original message valid when surrounding Unicode letters change UTF-8 width
+// under Unicode case conversion.
+func lowerUsernameASCII(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
 }
 
 func isTelegramUsernameByte(b byte) bool {

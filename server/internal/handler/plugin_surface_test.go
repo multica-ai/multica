@@ -207,6 +207,23 @@ func TestPluginSurfaceHostExposesOnlySurfaceDocuments(t *testing.T) {
 	}
 }
 
+// The app frames the surface from another origin. The request fails the token
+// check, so the header is gone on every response, not only on success.
+func TestServePluginSurfaceStripsInheritedFrameOptions(t *testing.T) {
+	h := &Handler{cfg: Config{PluginSurfaceOrigin: "https://plugin-content.example.test"}}
+
+	req := httptest.NewRequest(http.MethodGet, "https://plugin-content.example.test/plugin-surfaces/token", nil)
+	req.Host = "plugin-content.example.test"
+	rec := httptest.NewRecorder()
+	rec.Header().Set("X-Frame-Options", "SAMEORIGIN")
+
+	h.ServePluginSurface(rec, req)
+
+	if got := rec.Header().Get("X-Frame-Options"); got != "" {
+		t.Fatalf("plugin surface must not send X-Frame-Options, got %q", got)
+	}
+}
+
 func TestPluginSurfaceCSPComesOnlyFromGrantedNetScopes(t *testing.T) {
 	csp := pluginSurfaceCSP([]string{"issues:read", "net:api.example.test", "storage:user", "net:evil.test; script-src *"})
 	for _, directive := range []string{

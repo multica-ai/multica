@@ -280,4 +280,17 @@ describe("buildThinkingEntries", () => {
       ],
     });
   });
+
+  it("lists a runtime notice as its own entry without counting it as a step", () => {
+    const { entries, stepCount } = buildThinkingEntries(
+      [
+        { seq: 1, type: "notice", content: "Warning: MCP server docs failed to start.\n\n" },
+        { seq: 2, type: "thinking", content: "Looking" },
+      ],
+      LABELS,
+    );
+
+    expect(entries[0]).toMatchObject({ kind: "notice", seq: 1 });
+    expect(stepCount).toBe(1);
+  });
 });

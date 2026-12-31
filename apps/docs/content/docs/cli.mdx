@@ -41,6 +41,8 @@ Confirm the install:
 multica version
 ```
 
+Without Homebrew, a new install goes to `/usr/local/bin` if your user can write to it, and to `~/.local/bin` otherwise, so the CLI can update itself without `sudo`. If the terminal cannot find `multica`, run the `export PATH` command the script printed, or open a new terminal. To choose another directory, set `MULTICA_BIN_DIR` for the script, for example `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Running the script again upgrades the CLI where it already is.
+
 ## First connection
 
 Pick the service you are connecting to:
@@ -385,9 +387,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts. In this case, `daemon stop` exits with an error.
 
 ```bash
 multica daemon autostart enable
@@ -604,7 +609,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `usage <issue-id>` | View aggregated token usage | |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |
-| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is). On Multica Cloud, making a project private or adding members requires the Business or Scale plan |
+| `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--lead-agent` (binds your Lead Agent), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--lead-agent` (binds or switches it), `--clear-lead-agent`, `--visibility`, `--member` (adds the members whether the project is becoming private or already is). On Multica Cloud, making a project private or adding members requires the Business or Scale plan |
 | | `list` | List and filter projects | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Return the project, its progress, resources, running agents, and recent activity in one read | `--output` (`json` by default, or `table`) |
 | | `progress <id>` | Show project progress, weekly history, forecast, and breakdown | `--history`, `--by` (`assignee` or `label`), `--output` (`table` or `json`) |
@@ -614,6 +619,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `resource list/add/update/remove` | Manage project resources | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths` (`github_repo`), `--clear-sparse-paths` (`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` for a local directory) |
 | | `member list/add/remove` | List, add, or remove the members of a private project. Only `owner`/`admin` members on the list and the project's access manager can add or remove; agents cannot change access | `add <project-id> <member>...`, `remove <project-id> <member>`; a member is a name, email, or user ID |
 | | `workflow get/set <project-id>` | Show the project's effective workflow, or switch it | `set <project-id> <workflow\|default>`: `--map old=new` (repeatable), `--dry-run` prints the status migration plan; the switch neither reassigns issues nor starts runs. Admins and the project lead only |
+| | `checkin get/run/set/silent` | Show, start, or configure your own Lead Agent check-in in a project; `get` and `run` are for people only | `set <project-id>`: `--enabled` / `--disabled`, `--every` (`30m`, `1h`, `4h`, `1d`), `--quiet-hours HH:MM-HH:MM` / `--no-quiet-hours`, `--timezone`; `silent`: ends a check-in run without a message, `--note` (required) |
 | `workflow` | `list/get/create/update/delete` | Manage workflows; `get` and other commands accept an ID, ID prefix, exact name, or `default`. Statuses a workflow declares are workspace catalog entries, edited with `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` (JSON array of steps; replaces all steps); `update`: `--map old=new` (repeatable), `--dry-run`. Edits and deletes are limited to the workflow owner and workspace admins; a workflow still used by a project cannot be deleted |
 | | `handoff set <workflow> <status-key>` | Update a step's handler, instructions or routing. Specifying `--next` or `--back` without `--route-by-instructions` restores fixed routes | `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad name or UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` (agent and squad handlers only, clears both routes so the handler chooses the next status), `--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | Manage the workspace status catalog — the statuses every workflow picks from. To change an issue's current status, use `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon` (empty resets to the category default), `--position`; `list`: `--include-archived`. Mutations require workspace owner/admin |
@@ -627,7 +633,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `history/restore <doc-id>` | List versions or show one; restore an earlier version as a new version | `history`: `--version`; `restore`: `--version`, `--base-revision` (both required) |
 | | `comment list/add <doc-id>` | Read a doc's discussions and reply in one. Starting, resolving, and deleting discussions are left to people. For a root comment on the whole doc, `QUOTE` shows `-` and `anchor_quote` is empty in JSON. | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (required), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Manage doc folders; `update` renames | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` or `private`); `update`: `--title`; `move`: `--parent` (folder ID or `root`), `--visibility` (`workspace` or `private`, human-only) |
-| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` · `--project-concurrency PROJECT_UUID=N` (`update`) |
+| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` · `--project-concurrency PROJECT_UUID=N` (`update`) |
 | | `copy <agent-id>` | Copy into a new agent; the original is untouched | `--name` (defaults to the original name plus ` (copy)`), `--runtime-id` (copying to another runtime also requires `--model`), `--no-skills`; secret configuration such as `custom_env`, `mcp_config`, and `runtime_config` is not copied — re-provide it with the same flags as `create` |
 | | `tasks <id>` | View an agent's runs | |
 | | `avatar <id>` | Upload an avatar | |
@@ -640,10 +646,11 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Manage schedule and webhook triggers | `trigger-add`: `--kind` (`schedule` or `webhook`), `--cron`, `--timezone` (default UTC), `--label` |
 | `workspace` | `list/get/create/update/switch` | Manage workspaces; `switch` sets the current profile's default workspace; in an agent run, `list` shows only its own workspace | `create`: `--name`, `--slug` (both required), `--issue-prefix`, `--description`, `--context` / `--context-stdin`; `update` changes the same fields except the slug |
 | | `mcp list/add/update/remove` | Manage the workspace's MCP server library | Writes are owner/admin. A server added here is assigned to no agent — give it to one with `multica agent mcp add`. `list` shows names and transports only; the stored entry is write-only and never returned. `--server-config-file` / `--server-config-stdin` keep tokens out of shell history |
-| | `member list/invite <email>` | View members, send invites | `invite`: `--role` (member or admin, default member) |
+| | `member list/invitations/invite <email>` | View members, send invites, list pending invitations | `invite`: `--role` (member or admin, default member) |
 | `repo` | `list/add/remove/checkout` | Manage workspace repositories. `checkout <url>` runs inside an agent task | `add` / `remove` accept repeated `--url`. For one URL, `add` also accepts `--description` and `--sparse-paths` or `--clear-sparse-paths`. `checkout` accepts `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
-| `skill` | `list/get/create/update/delete` | Manage skills | `get`: `--with-content` (returns metadata and `revision` by default); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
+| `skill` | `list/get/create/update/delete` | Manage skills | `create` / `update`: `--visibility` (`workspace` or `members`), `--visible-to` (user IDs, with `--visibility members`); `get`: `--with-content` (returns metadata and `revision` by default); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
 | | `import` | Import a skill from a URL, local file, or directory | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
+| | `refresh <skill-id>` | Download an imported skill again from its source and replace it in place, keeping its ID and agent assignments | |
 | | `search <query>` | Search skills | |
 | | `files list/upsert/delete <skill-id>` | Manage the files inside a skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejects stale overwrites with HTTP 409) |
 | | `label list/add/remove <skill-id>` | Manage labels on a skill | `add` / `remove`: `<label-id>` accepts a full UUID or short prefix |
@@ -675,7 +682,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `rename`: `--machine` (in the current workspace, applies the name to your own runtimes on the same machine; workspace owners and admins rename every runtime on it); `concurrency <runtime-id> <limit\|none>`: set (1–50) or clear (`none`) a runtime-wide concurrency cap across all agents bound to it; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs (`--cascade` is unavailable for instances of an existing custom profile). |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | `set-path` requires `--path` with an absolute path |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
@@ -687,11 +694,11 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Check auth status; `logout` only deletes the locally saved token and does not revoke it on the server | |
 | `user` | `profile get/update` | View or update the current user's profile | |
-| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
-| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device); `--callback-host` (override the browser callback host: `localhost` or `127.0.0.1` by default, or an RFC 1918 IPv4 when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`; over SSH on that self-hosted server with a private-IP app URL, the server's LAN IPv4 is selected automatically) |
+| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download a file or attach a local file to a chat reply | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
-| `update` | — | Update the CLI to the latest version | |
+| `update` | — | Update the CLI to the latest version | `--download-timeout` (default `2m`; raise it on a slow connection) |
 | `version` | — | Print version information | `--output` (`text` or `json`) |
 
 ## Driving Multica from another coding agent

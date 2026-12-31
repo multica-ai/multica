@@ -190,6 +190,15 @@ describe("Wakeups sidebar", () => {
       );
     });
 
+    it("formats the exact fire time in the UI language", async () => {
+      wakeup.next_fire_at = "2026-09-23T14:05:00Z";
+      renderWithI18n(<WakeupsSection issueId="issue" />, { locale: "fr" });
+      fireEvent.click(screen.getByRole("button", { name: /Emacs/ }));
+      await waitFor(() =>
+        expect(screen.getByText(/^23\/09\/2026 22:05:00 · Asia\/Shanghai$/)).toBeVisible(),
+      );
+    });
+
     it("moves the fire time to the viewer's next day", () => {
       wakeup.next_fire_at = "2026-09-23T17:00:00Z";
       renderWithI18n(<WakeupsSection issueId="issue" />);

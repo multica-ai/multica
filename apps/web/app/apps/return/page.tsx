@@ -18,21 +18,31 @@ import {
 import { detectWebOS } from "@/platform/client-os";
 import {
   buildDesktopAppConnectCallbackUrl,
+  buildGitHubConfirmDeepLink,
+  buildGitHubConfirmPath,
   OPEN_DESKTOP_FALLBACK_URL,
 } from "./desktop-handoff";
 
 /**
- * `/apps/return` — browser landing page after an app OAuth flow started from
- * Desktop finishes. Automatically hands control back via `multica://apps/callback`
- * without requiring a web session, and keeps a manual button if the browser
- * blocks or dismisses the automatic protocol prompt.
+ * `/apps/return` — browser landing page after an app OAuth or GitHub flow
+ * started from Desktop finishes. Automatically hands control back via a
+ * `multica://` link without requiring a web session, and keeps a manual button
+ * if the browser blocks or dismisses the automatic protocol prompt. A GitHub
+ * connection can also be confirmed in the browser instead.
  */
 function AppConnectReturnContent() {
   const { t } = useT("auth");
   const searchParams = useSearchParams();
-  const deepLink = useMemo(
-    () => buildDesktopAppConnectCallbackUrl(searchParams),
+  const githubConfirmPath = useMemo(
+    () => buildGitHubConfirmPath(searchParams),
     [searchParams],
+  );
+  const deepLink = useMemo(
+    () =>
+      githubConfirmPath
+        ? buildGitHubConfirmDeepLink(githubConfirmPath)
+        : buildDesktopAppConnectCallbackUrl(searchParams),
+    [githubConfirmPath, searchParams],
   );
   const launchedRef = useRef<string | null>(null);
 
@@ -57,7 +67,7 @@ function AppConnectReturnContent() {
             {t(($) => $.web.desktop_handoff.opening_description)}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex justify-center">
+        <CardContent className="flex flex-wrap justify-center gap-2">
           <Button
             variant="outline"
             onClick={() => {
@@ -66,6 +76,16 @@ function AppConnectReturnContent() {
           >
             {t(($) => $.web.desktop_handoff.open_button)}
           </Button>
+          {githubConfirmPath ? (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                window.location.href = githubConfirmPath;
+              }}
+            >
+              {t(($) => $.web.desktop_handoff.continue_in_browser)}
+            </Button>
+          ) : null}
         </CardContent>
       </Card>
     </div>

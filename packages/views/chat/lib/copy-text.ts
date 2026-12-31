@@ -5,7 +5,7 @@ import { stripChatQuickActionsProtocol } from "./quick-actions";
 
 /**
  * Split an assistant timeline into three regions for the conductor-style fold:
- *   preface — text items before the first thinking/tool/error item
+ *   preface — text items before the first thinking/tool/error/notice item
  *   middle  — everything from the first to the last non-text item (inclusive),
  *             including any text items sandwiched between them
  *   final   — text items after the last non-text item

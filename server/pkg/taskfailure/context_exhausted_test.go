@@ -74,6 +74,23 @@ func TestContextExhaustedCompletion(t *testing.T) {
 			want:   false,
 		},
 		{
+			// Short answers that quote a complete notice: under the length cap
+			// and carrying both halves, but not the notice itself (GH #14304).
+			name:   "a short answer quoting the conversation-too-long notice",
+			output: `Fixed: "Conversation too long. Press esc twice to go up a few messages and try again." no longer appears.`,
+			want:   false,
+		},
+		{
+			name:   "a short answer quoting the single-exchange notice",
+			output: `The log says "Prompt is too long · this conversation is a single exchange and cannot be compacted".`,
+			want:   false,
+		},
+		{
+			name:   "a short answer quoting the compaction notice",
+			output: "Handled `Compaction failed · conversation could not be reduced below the context limit` in the retry path.",
+			want:   false,
+		},
+		{
 			name:   "a compaction failure with a different cause",
 			output: "Compaction failed · attached media exceeds size limits",
 			want:   false,

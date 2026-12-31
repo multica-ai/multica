@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlarmClock, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
-import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger, type PopoverHandle } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
@@ -532,7 +532,7 @@ export function ChatWakeupStrip({
         <div
           className={cn(
             CHAT_COLUMN,
-            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
+            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border",
           )}
         >
           <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-success" />
@@ -560,11 +560,11 @@ export function ChatWakeupStrip({
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1",
+          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1 ring-inset",
           urgent
             ? "bg-warning/10 text-foreground ring-warning/30"
             : v1
-              ? "bg-brand/10 text-foreground ring-inset ring-brand/30"
+              ? "bg-brand/10 text-foreground ring-brand/30"
               : "bg-surface text-muted-foreground ring-surface-border",
         )}
       >
@@ -672,6 +672,11 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
   );
 }
 
+/** The project's check-in card. Where one is given, each check-in divider opens it. */
+export const CheckinCardContext = createContext<CheckinCard | null>(null);
+/** The payload aligns the card with the trigger that opened it. */
+export type CheckinCard = PopoverHandle<"start" | "center">;
+
 /**
  * The input row of a wakeup turn: a divider saying why the agent came back,
  * in place of a message the person never wrote.
@@ -679,6 +684,15 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
 export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; wakeup: ChatWakeup | undefined }) {
   const { t } = useT("chat");
   const { t: projects } = useT("projects");
+  const card = useContext(CheckinCardContext);
+  // The virtualized list drops this row once it is scrolled away. An open card
+  // would be left without an anchor, so it closes with the row.
+  const trigger = useCallback(
+    (node: HTMLElement | null) => () => {
+      if (node?.hasAttribute("data-popup-open")) card?.close();
+    },
+    [card],
+  );
   const isProjectCheckin = message.message_kind === "project_checkin";
   let reason = isProjectCheckin ? projects(($) => $.wakeup.project) : t(($) => $.wakeup.divider.generic);
   let suffix = "";
@@ -691,13 +705,28 @@ export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; w
   } else if (isProjectCheckin) {
     suffix = formatDeadlineClock(message.created_at);
   }
-  return (
-    <div data-slot="chat-wakeup-divider" className="flex items-center gap-2 py-1 text-caption text-muted-foreground">
-      <span aria-hidden className="h-px flex-1 bg-surface-border" />
+  const label = (
+    <>
       <AlarmClock aria-hidden className="size-3.5 shrink-0 text-brand" />
       <span className="min-w-0 truncate">
         {suffix ? `${reason} · ${suffix}` : reason}
       </span>
+    </>
+  );
+  return (
+    <div data-slot="chat-wakeup-divider" className="flex items-center gap-2 py-1 text-caption text-muted-foreground">
+      <span aria-hidden className="h-px flex-1 bg-surface-border" />
+      {isProjectCheckin && card ? (
+        <PopoverTrigger
+          ref={trigger}
+          handle={card}
+          payload="center"
+          className="-my-0.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
+        >
+          {label}
+          <ChevronDown aria-hidden className="-ml-1 size-3 shrink-0 text-faint-foreground" />
+        </PopoverTrigger>
+      ) : label}
       <span aria-hidden className="h-px flex-1 bg-surface-border" />
     </div>
   );

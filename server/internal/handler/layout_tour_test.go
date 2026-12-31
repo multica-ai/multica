@@ -108,7 +108,7 @@ func TestJoiningAloneSettlesTheTourOnlyForNewAccounts(t *testing.T) {
 		"share link": func(t *testing.T, h *Handler, userID, _ string) {
 			clearShareLinksForTestWorkspace(t)
 			link := createTestShareLink(t, testWorkspaceID, "member", 5, 0)
-			req := tourRequestAs(newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code}), userID)
+			req := tourRequestAs(newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code.String}), userID)
 			testutil.Call(t, h.JoinByShareLink, req).Want(http.StatusOK)
 		},
 	}

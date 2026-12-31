@@ -610,11 +610,12 @@ func (s *wsSender) awaitAck(ctx context.Context, reqID string, finish, rewrite b
 // turn in which it happens, long enough not to spin.
 const ackOwedPoll = 10 * time.Millisecond
 
-// cancelAck retires a waiter whose caller has stopped waiting, for either of
-// the two reasons a caller stops: its own budget ran out, or the full ack
-// timeout elapsed with nothing on the wire.
+// cancelAck retires a waiter whose caller has stopped waiting: the frame was
+// not written, the caller's own budget ran out, or the full ack timeout elapsed
+// with nothing on the wire. After a delivered verdict it does nothing, since
+// deliverAck has already removed the waiter.
 //
-// Both leave the count alone, and that is the whole attribution rule: acked
+// None of them touches the count, and that is the whole attribution rule: acked
 // counts verdicts that ARRIVED, never verdicts we gave up on. Advancing it to
 // cover a frame nobody is waiting for would hand that frame's real verdict —
 // which lands a moment later, because the server does answer every frame — to
@@ -890,12 +891,14 @@ func (s *wsSender) respondStreamFrame(ctx context.Context, reqID, streamID, cont
 	if err != nil {
 		return err
 	}
+	// Deferred so that a panic below retires the waiter too: one left behind
+	// holds up every later frame of the turn, the answer included.
+	defer s.cancelAck(reqID, w)
 	if err := s.writeStreamFrame(ctx, reqID, streamID, w, finish, map[string]any{
 		"cmd":     cmdRespondMsg,
 		"headers": frameHeaders{ReqID: reqID},
 		"body":    body,
 	}); err != nil {
-		s.cancelAck(reqID, w)
 		return err
 	}
 
@@ -908,10 +911,8 @@ func (s *wsSender) respondStreamFrame(ctx context.Context, reqID, streamID, cont
 		}
 		return nil
 	case <-timer.C:
-		s.cancelAck(reqID, w)
 		return errStreamAckTimeout
 	case <-ctx.Done():
-		s.cancelAck(reqID, w)
 		return errStreamAckTimeout
 	}
 }

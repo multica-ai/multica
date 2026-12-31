@@ -76,7 +76,7 @@ export function revealTimelineList(
 
 /** Reveal a nested anchor before aligning it against measured reply content. */
 export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, selector, align = "center", offset, onMounted, onComplete, onUserCancel,
+  container, virtualizer, index, commentId, selector, align = "center", offset, settleMs = 0, onMounted, onComplete, onUserCancel,
 }: {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
@@ -88,6 +88,8 @@ export function scrollToTimelineComment({
   align?: "center" | "start";
   /** Target top relative to the viewport; omitted to use `align`. */
   offset?: number;
+  /** Minimum time the target must hold its position before the landing ends. */
+  settleMs?: number;
   onMounted?: () => void;
   onComplete?: () => void;
   /** Called if the user scrolls or interacts before the landing settles. */
@@ -97,6 +99,7 @@ export function scrollToTimelineComment({
   let mountFrames = 0;
   let frames = 0;
   let settledFrames = 0;
+  let stableSince = 0;
   let last = -1;
   let cancelled = false;
   let mounted = false;
@@ -187,11 +190,12 @@ export function scrollToTimelineComment({
       }
       const target = alignTarget(current);
       if (Math.abs(target - last) <= 1) {
-        if (++settledFrames >= 3 || ++frames >= 30) { finish(); return; }
+        settledFrames++;
       } else {
         settledFrames = 0;
-        if (++frames >= 30) { finish(); return; }
+        stableSince = performance.now();
       }
+      if (++frames >= 30 || (settledFrames >= 3 && performance.now() - stableSince >= settleMs)) { finish(); return; }
       last = target;
       rafId = requestAnimationFrame(align);
     };

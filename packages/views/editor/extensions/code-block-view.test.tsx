@@ -363,7 +363,9 @@ describe("CodeBlockView — other languages", () => {
   it("keeps plain code as an editable block with a copy button", async () => {
     await mount(codeBlock("typescript", "const x = 1;"));
     expect(document.querySelector("[data-dynamic-block]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    const copy = screen.getByRole("button", { name: "Copy code" });
+    // An inline NodeView anchors the toolbar to the left of the code in WebKit.
+    expect(copy.closest("[data-node-view-wrapper]")).toHaveClass("relative", "!block");
     expect(document.querySelector("pre code")?.textContent).toBe("const x = 1;");
   });
 
