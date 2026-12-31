@@ -1,7 +1,7 @@
 "use client";
 
-import { forwardRef, memo, useLayoutEffect, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { forwardRef, memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import { Bell, ChevronDown, ChevronRight, ChevronUp, Clock3, Lock } from "@multica/ui/icons";
@@ -9,11 +9,16 @@ import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { ProgressRing } from "@multica/ui/components/ui/progress-ring";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueStatusCategory } from "@multica/core/issues";
-import { issueDetailOptions, sidebarIssuesOptions } from "@multica/core/issues/queries";
+import {
+  childIssueProgressOptions,
+  issueDetailOptions,
+  sidebarIssuesOptions,
+} from "@multica/core/issues/queries";
 import { SIDEBAR_FIRST_PAGE, SIDEBAR_PAGE_STEP, type SidebarIssuesRequest } from "@multica/core/issues/sidebar-list";
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
@@ -34,6 +39,7 @@ import { DeferredPopup } from "../../common/deferred-popup";
 import { useT, useTimeAgo } from "../../i18n";
 import {
   PANEL_ROW_CLASS,
+  PanelDisclosure,
   PanelStickyCollapse,
   keepCollapsedTargetInView,
   panelRowAnchor,
@@ -294,6 +300,55 @@ const EMPTY_PARAMS: SidebarIssuesRequest = {
 };
 const EMPTY_ISSUES: Issue[] = [];
 
+export const sidebarSubIssueExpansionKey = (issueId: string) => `subissues:${issueId}`;
+
+/**
+ * Resolve every ancestor of an open issue and reveal its branches. Detail
+ * queries are reused from the cache, and the walk stops before a malformed
+ * parent cycle can mount an unbounded tree.
+ */
+function useSidebarOpenIssueAncestors(
+  wsId: string,
+  openIssue: Issue | undefined,
+): readonly string[] {
+  const qc = useQueryClient();
+  const [ancestorIds, setAncestorIds] = useState<readonly string[]>([]);
+  const openIssueId = openIssue?.id;
+  const firstParentId = openIssue?.parent_issue_id;
+
+  useEffect(() => {
+    setAncestorIds([]);
+    if (!openIssueId || !firstParentId) return;
+    let cancelled = false;
+    void (async () => {
+      const seen = new Set([openIssueId]);
+      const ids: string[] = [];
+      let parentId: string | null | undefined = firstParentId;
+      while (parentId && !seen.has(parentId)) {
+        seen.add(parentId);
+        let parent: Issue;
+        try {
+          parent = await qc.fetchQuery(issueDetailOptions(wsId, parentId));
+        } catch {
+          return;
+        }
+        if (cancelled) return;
+        ids.push(parent.id);
+        setAncestorIds([...ids]);
+        useSidebarTreeStore
+          .getState()
+          .setExpanded(sidebarSubIssueExpansionKey(parent.id), true);
+        parentId = parent.parent_issue_id;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [firstParentId, openIssueId, qc, wsId]);
+
+  return ancestorIds;
+}
+
 /**
  * `items` with the open item put back at its last place in `list` once it
  * drops out, until another item opens: an edit on its page (marking it done,
@@ -326,18 +381,40 @@ export function useKeptActiveItem<T extends { id: string }>(
  * `ownsOpen` claims it and no loaded page has it, lit or not.
  */
 export function SidebarIssueList({
-  id,
-  wsId,
-  source,
-  params,
-  paramsError = false,
-  onRetry,
-  activeIssueId,
-  openIssueId = activeIssueId,
-  ownsOpen,
-  onCollapse,
-  issueDragEnabled = false,
-}: {
+  ...props
+}: SidebarIssueListProps) {
+  const { wsId, params, activeIssueId, openIssueId = activeIssueId, ownsOpen } = props;
+  const openId = activeIssueId ?? openIssueId;
+  const { data: openIssue } = useQuery({
+    ...issueDetailOptions(wsId, openId ?? ""),
+    enabled: false,
+  });
+  const { data: childProgress } = useQuery({
+    ...childIssueProgressOptions(wsId),
+    enabled: !!params && params.table.filters.include_sub_issues !== false,
+  });
+  const canRevealOpenIssue =
+    params?.table.filters.include_sub_issues !== false &&
+    !!openIssue &&
+    !!ownsOpen?.(openIssue);
+  const openAncestorIds = useSidebarOpenIssueAncestors(
+    wsId,
+    canRevealOpenIssue ? openIssue : undefined,
+  );
+  return (
+    <SidebarIssueBranch
+      {...props}
+      parentId={null}
+      depth={0}
+      openId={openId}
+      openIssue={openIssue}
+      openAncestorIds={openAncestorIds}
+      childProgress={childProgress}
+    />
+  );
+}
+
+interface SidebarIssueListProps {
   id: string;
   wsId: string;
   source: string;
@@ -352,32 +429,69 @@ export function SidebarIssueList({
    *  row (or "No project") to move it there. Only the projects section's
    *  DndContext can catch those drops. */
   issueDragEnabled?: boolean;
-}) {
+}
+
+interface SidebarIssueBranchProps extends SidebarIssueListProps {
+  parentId: string | null;
+  depth: number;
+  openId: string | null;
+  openIssue: Issue | undefined;
+  openAncestorIds: readonly string[];
+  childProgress: ReadonlyMap<string, { done: number; total: number }> | undefined;
+}
+
+function SidebarIssueBranch({
+  id,
+  wsId,
+  source,
+  params,
+  paramsError = false,
+  onRetry,
+  activeIssueId,
+  ownsOpen,
+  onCollapse,
+  issueDragEnabled = false,
+  parentId,
+  depth,
+  openId,
+  openIssue,
+  openAncestorIds,
+  childProgress,
+}: SidebarIssueBranchProps) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const [limit, setLimit] = useState(SIDEBAR_FIRST_PAGE);
   const query = useQuery({
-    ...sidebarIssuesOptions(wsId, source, params ?? EMPTY_PARAMS, limit),
+    ...sidebarIssuesOptions(wsId, source, params ?? EMPTY_PARAMS, limit, parentId),
     enabled: !!params,
     placeholderData: keepPreviousData,
   });
   const listed = params ? (query.data?.issues ?? EMPTY_ISSUES) : EMPTY_ISSUES;
   useWarmRoute("issue", listed[0] ? p.issueDetail(issueRouteRef(listed[0])) : null);
   const total = params ? (query.data?.total ?? 0) : 0;
+  const directChildCounts = query.data?.directChildCounts;
   // The list no longer carries a kept issue; the detail cache follows its
   // edits, and dropping it on delete ends the keep.
-  const openId = activeIssueId ?? openIssueId;
-  const { data: openIssue } = useQuery({
-    ...issueDetailOptions(wsId, openId ?? ""),
-    enabled: false,
-  });
-  const kept = useKeptActiveItem(source, listed, activeIssueId, openIssue);
-  const issues =
-    openIssue &&
+  const branchListKey = parentId ? `${source}:sub-issues:${parentId}` : source;
+  const held = useKeptActiveItem(branchListKey, listed, activeIssueId, openIssue);
+  const openAncestorInList =
+    !parentId &&
+    !!openIssue?.parent_issue_id &&
+    listed.some((issue) => openAncestorIds.includes(issue.id));
+  const kept = openAncestorInList ? held.filter((issue) => issue.id !== openIssue.id) : held;
+  const openBelongsHere =
+    !!openIssue &&
     openIssue.id === openId &&
     ownsOpen?.(openIssue) &&
+    (parentId
+      ? openIssue.parent_issue_id === parentId
+      : !openIssue.parent_issue_id ||
+        (!openAncestorInList && !kept.some((issue) => issue.id === openIssue.parent_issue_id)));
+  const issues =
+    openIssue &&
+    openBelongsHere &&
     !kept.some((issue) => issue.id === openIssue.id)
       ? [...kept, openIssue]
       : kept;
@@ -406,12 +520,22 @@ export function SidebarIssueList({
   };
 
   const tailClass = cn(TREE_CHILD_ROW_CLASS, panelRowStateClass(false), "gap-1.5 min-h-6 text-caption text-faint-foreground");
+  const hierarchy = parentId !== null || params?.table.filters.include_sub_issues !== false;
+  const hasMore = query.data?.hasMore ?? total > listed.length;
 
   // The connector sits on the parent icon's centre line (`ml-5`), and the
   // child icons on the parent's label column: 1px border + 9px + the child
   // row's 8px reaches the parent row's 12px + 16px icon + 10px gap.
   return (
-    <ul ref={listRef} id={id} data-sidebar-list={source} className="mb-2 ml-5 border-l border-surface-border pl-[9px]">
+    <ul
+      ref={listRef}
+      id={id}
+      data-sidebar-list={source}
+      className={cn(
+        "border-l border-surface-border",
+        depth === 0 ? "mb-2 ml-5 pl-[9px]" : "mb-1 ml-2 pl-2",
+      )}
+    >
       {params === undefined && paramsError ? (
         <li className="flex h-[26px] items-center gap-2 px-2 text-caption text-faint-foreground">
           <span className="min-w-0 truncate">{t(($) => $.panels.work.project_issues_error)}</span>
@@ -428,7 +552,7 @@ export function SidebarIssueList({
         </li>
       ) : params === undefined || (params && query.isPending) ? (
         <>
-          {["w-28", "w-20", "w-24"].map((widthClass, i) => (
+          {(depth === 0 ? ["w-28", "w-20", "w-24"] : ["w-24"]).map((widthClass, i) => (
             <li key={i} className="flex h-[26px] items-center gap-2 px-2">
               <Skeleton className="size-3 shrink-0 rounded-full" />
               <Skeleton className={cn("h-3", widthClass)} />
@@ -443,37 +567,35 @@ export function SidebarIssueList({
         </li>
       ) : (
         <>
-          {issues.map((issue) =>
-            issueDragEnabled ? (
-              <SidebarDraggableIssueRow
-                key={issue.id}
-                wsId={wsId}
-                issue={issue}
-                href={p.issueDetail(issueRouteRef(issue))}
-                active={issue.id === activeIssueId}
-                locating={locating && settled && issue.id === activeIssueId}
-                statusColor={statusCatalog.colorOf(issue.status)}
-                statusIcon={statusCatalog.iconOf(issue.status)}
-                statusLabel={statusLabel(issue.status)}
-                onKeyDown={onKeyDown}
-              />
-            ) : (
-              <li key={issue.id}>
-                <SidebarIssueRow
-                  wsId={wsId}
-                  issue={issue}
-                  href={p.issueDetail(issueRouteRef(issue))}
-                  active={issue.id === activeIssueId}
-                  locating={locating && settled && issue.id === activeIssueId}
-                  statusColor={statusCatalog.colorOf(issue.status)}
-                  statusIcon={statusCatalog.iconOf(issue.status)}
-                  statusLabel={statusLabel(issue.status)}
-                  onKeyDown={onKeyDown}
-                />
-              </li>
-            ),
-          )}
-          {total > listed.length ? (
+          {issues.map((issue) => (
+            <SidebarIssueTreeItem
+              key={issue.id}
+              wsId={wsId}
+              source={source}
+              params={params}
+              paramsError={paramsError}
+              onRetry={onRetry}
+              issue={issue}
+              href={p.issueDetail(issueRouteRef(issue))}
+              activeIssueId={activeIssueId}
+              openId={openId}
+              openIssue={openIssue}
+              openAncestorIds={openAncestorIds}
+              ownsOpen={ownsOpen}
+              issueDragEnabled={issueDragEnabled}
+              hierarchy={hierarchy}
+              depth={depth}
+              directChildCount={directChildCounts?.[issue.id] ?? 0}
+              childProgressMap={childProgress}
+              progress={childProgress?.get(issue.id)}
+              statusColor={statusCatalog.colorOf(issue.status)}
+              statusIcon={statusCatalog.iconOf(issue.status)}
+              statusLabel={statusLabel(issue.status)}
+              locating={locating && settled && issue.id === activeIssueId}
+              onKeyDown={onKeyDown}
+            />
+          ))}
+          {hasMore ? (
             <li>
               <button
                 type="button"
@@ -483,8 +605,13 @@ export function SidebarIssueList({
                 onClick={() => setLimit(listed.length + SIDEBAR_PAGE_STEP)}
               >
                 <ChevronDown className="size-3.5" />
-                {t(($) => $.panels.work.load_more)}{" "}
-                <span className="tabular-nums">{total - listed.length}</span>
+                {t(($) => $.panels.work.load_more)}
+                {!hierarchy && total > listed.length && (
+                  <>
+                    {" "}
+                    <span className="tabular-nums">{total - listed.length}</span>
+                  </>
+                )}
               </button>
             </li>
           ) : (
@@ -509,6 +636,140 @@ export function SidebarIssueList({
         </>
       )}
     </ul>
+  );
+}
+
+function SidebarIssueTreeItem({
+  wsId,
+  source,
+  params,
+  paramsError,
+  onRetry,
+  issue,
+  href,
+  activeIssueId,
+  openId,
+  openIssue,
+  openAncestorIds,
+  ownsOpen,
+  issueDragEnabled,
+  hierarchy,
+  depth,
+  directChildCount,
+  childProgressMap,
+  progress,
+  statusColor,
+  statusIcon,
+  statusLabel,
+  locating,
+  onKeyDown,
+}: {
+  wsId: string;
+  source: string;
+  params: SidebarIssuesRequest | null | undefined;
+  paramsError?: boolean;
+  onRetry?: () => void;
+  issue: Issue;
+  href: string;
+  activeIssueId: string | null;
+  openId: string | null;
+  openIssue: Issue | undefined;
+  openAncestorIds: readonly string[];
+  ownsOpen?: (issue: Issue) => boolean;
+  issueDragEnabled: boolean;
+  hierarchy: boolean;
+  depth: number;
+  directChildCount: number;
+  childProgressMap:
+    | ReadonlyMap<string, { done: number; total: number }>
+    | undefined;
+  progress: { done: number; total: number } | undefined;
+  statusColor: string | null;
+  statusIcon: string | null;
+  statusLabel: string;
+  locating: boolean;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+}) {
+  const { t: tIssues } = useT("issues");
+  const listId = useId();
+  const branchKey = sidebarSubIssueExpansionKey(issue.id);
+  const expanded = useSidebarTreeStore((state) => state.expanded.includes(branchKey));
+  const setExpanded = useSidebarTreeStore((state) => state.setExpanded);
+  const opensHere = openIssue?.parent_issue_id === issue.id;
+  const onOpenPath = openAncestorIds.includes(issue.id);
+  const hasBranch = directChildCount > 0 || opensHere || onOpenPath;
+
+  const count = directChildCount > 0 ? directChildCount : (progress?.total ?? 0);
+  const toggleLabel = tIssues(
+    ($) => (expanded ? $.detail.task_tree_collapse : $.detail.task_tree_expand),
+    { identifier: issue.identifier, count },
+  );
+  const progressLabel = progress
+    ? tIssues(($) => $.detail.sub_issues_nav_progress, {
+        done: progress.done,
+        total: progress.total,
+      })
+    : undefined;
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (hasBranch && event.key === "ArrowRight" && !expanded) {
+      event.preventDefault();
+      setExpanded(branchKey, true);
+      return;
+    }
+    if (hasBranch && event.key === "ArrowLeft" && expanded) {
+      event.preventDefault();
+      setExpanded(branchKey, false);
+      return;
+    }
+    onKeyDown(event);
+  };
+  const rowProps = {
+    wsId,
+    issue,
+    href,
+    active: issue.id === activeIssueId,
+    locating,
+    statusColor,
+    statusIcon,
+    statusLabel,
+    hierarchy,
+    expandable: hasBranch,
+    expanded,
+    childrenId: listId,
+    toggleLabel,
+    onToggle: hasBranch ? () => setExpanded(branchKey, !expanded) : undefined,
+    progress,
+    progressLabel,
+    onKeyDown: handleKeyDown,
+  };
+
+  return (
+    <li>
+      {issueDragEnabled ? <SidebarDraggableIssueRow {...rowProps} /> : <SidebarIssueRow {...rowProps} />}
+      {hasBranch && (
+        <PanelDisclosure open={expanded}>
+          <SidebarIssueBranch
+            id={listId}
+            wsId={wsId}
+            source={source}
+            params={params}
+            paramsError={paramsError}
+            onRetry={onRetry}
+            activeIssueId={activeIssueId}
+            openIssueId={openId}
+            ownsOpen={ownsOpen}
+            issueDragEnabled={issueDragEnabled}
+            onCollapse={() => setExpanded(branchKey, false)}
+            parentId={issue.id}
+            depth={depth + 1}
+            openId={openId}
+            openIssue={openIssue}
+            openAncestorIds={openAncestorIds}
+            childProgress={childProgressMap}
+          />
+        </PanelDisclosure>
+      )}
+    </li>
   );
 }
 
@@ -719,13 +980,12 @@ export function IssueRowSignals({
 }
 
 /**
- * An issue row the projects section can drag: the whole row picks the row up
- * (a 5px press, the section's PointerSensor), while a plain click still
- * opens the issue and the status icon stops the press from lifting the row.
- * The drag data carries the issue so the section's drop handler can file it
- * without a cache round-trip.
+ * The row the projects section can drag: the row itself picks it up (a 5px
+ * press, the section's PointerSensor), while a plain click still opens the
+ * issue and its controls stop the press from lifting it. Nested sub-issue
+ * branches sit outside this wrapper, so dragging a parent never drags a tree.
  */
-export function SidebarDraggableIssueRow(props: {
+interface SidebarIssueRowProps {
   wsId: string;
   issue: Issue;
   href: string;
@@ -734,9 +994,19 @@ export function SidebarDraggableIssueRow(props: {
   statusColor: string | null;
   statusIcon: string | null;
   statusLabel: string;
+  hierarchy?: boolean;
+  expandable?: boolean;
+  expanded?: boolean;
+  childrenId?: string;
+  toggleLabel?: string;
+  onToggle?: () => void;
+  progress?: { done: number; total: number };
+  progressLabel?: string;
   onKeyDown: (event: React.KeyboardEvent) => void;
-}) {
-  // The pointer listeners ride the li; useDraggable's attributes stay off —
+}
+
+export function SidebarDraggableIssueRow(props: SidebarIssueRowProps) {
+  // The pointer listeners ride the row wrapper; useDraggable's attributes stay off —
   // they make the row a focusable button around its link and status button
   // while only a pointer sensor is registered, so keyboard focus would land
   // on a control that can do nothing.
@@ -745,14 +1015,76 @@ export function SidebarDraggableIssueRow(props: {
     data: { issue: props.issue } satisfies SidebarIssueDragData,
   });
   return (
-    <li
+    <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform) }}
       className={cn(isDragging && "opacity-30")}
       {...listeners}
     >
       <SidebarIssueRow {...props} />
-    </li>
+    </div>
+  );
+}
+
+function SidebarIssueDisclosure({
+  hierarchy,
+  expandable,
+  expanded,
+  childrenId,
+  toggleLabel,
+  onToggle,
+}: Pick<
+  SidebarIssueRowProps,
+  "hierarchy" | "expandable" | "expanded" | "childrenId" | "toggleLabel" | "onToggle"
+>) {
+  if (!hierarchy) return null;
+  if (!expandable || !onToggle) return <span aria-hidden="true" className="size-3.5 shrink-0" />;
+  return (
+    <button
+      type="button"
+      aria-label={toggleLabel}
+      aria-expanded={expanded}
+      aria-controls={expanded ? childrenId : undefined}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={onToggle}
+      className={cn(TREE_ROW_BUTTON_CLASS, "-m-1 text-muted-foreground hover:text-foreground")}
+    >
+      <ChevronRight
+        aria-hidden="true"
+        className={cn(
+          "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+          expanded && "rotate-90",
+        )}
+      />
+    </button>
+  );
+}
+
+function SidebarChildProgress({
+  progress,
+  label,
+}: {
+  progress: { done: number; total: number };
+  label: string;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            className="relative z-10 inline-flex shrink-0 items-center gap-1 text-micro font-medium text-muted-foreground tabular-nums"
+          >
+            <ProgressRing done={progress.done} total={progress.total} size={12} />
+            <span>
+              {progress.done}/{progress.total}
+            </span>
+          </span>
+        }
+      />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -767,19 +1099,16 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
   statusColor,
   statusIcon,
   statusLabel,
+  hierarchy = false,
+  expandable = false,
+  expanded = false,
+  childrenId = "",
+  toggleLabel = "",
+  onToggle,
+  progress,
+  progressLabel,
   onKeyDown,
-}: {
-  wsId: string;
-  issue: Issue;
-  href: string;
-  active: boolean;
-  /** "Show in sidebar" asked for this row: scroll to it once. */
-  locating: boolean;
-  statusColor: string | null;
-  statusIcon: string | null;
-  statusLabel: string;
-  onKeyDown: (event: React.KeyboardEvent) => void;
-}) {
+}: SidebarIssueRowProps) {
   const agents = useIssueAgentState(wsId, issue.id);
   const unread = useIssueUnread(wsId, issue.id);
   const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
@@ -797,6 +1126,14 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
         ref={rowRef}
         className={cn(TREE_CHILD_ROW_CLASS, panelRowStateClass(active), issueRowMenuOpenClass(active), "relative")}
       >
+        <SidebarIssueDisclosure
+          hierarchy={hierarchy}
+          expandable={expandable}
+          expanded={expanded}
+          childrenId={childrenId}
+          toggleLabel={toggleLabel}
+          onToggle={onToggle}
+        />
         <SidebarIssueStatus
           issue={issue}
           color={statusColor}
@@ -818,6 +1155,9 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
           >
             {issue.title}
           </ShimmerText>
+          {progress && progress.total > 0 && progressLabel && (
+            <SidebarChildProgress progress={progress} label={progressLabel} />
+          )}
           {/* Above the link's stretched ::after, or their tooltips never open. */}
           <IssueRowSignals
             wsId={wsId}

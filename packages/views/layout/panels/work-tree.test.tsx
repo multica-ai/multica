@@ -111,17 +111,19 @@ vi.mock("./sidebar-tree", async (importOriginal) => {
       if (!issue) return <ul data-sidebar-list={props.source} />;
       return (
         <ul data-sidebar-list={props.source}>
-          <actual.SidebarDraggableIssueRow
-            wsId="ws-1"
-            issue={issue}
-            href="#"
-            active={false}
-            locating={false}
-            statusColor={null}
-            statusIcon={null}
-            statusLabel="Todo"
-            onKeyDown={() => {}}
-          />
+          <li>
+            <actual.SidebarDraggableIssueRow
+              wsId="ws-1"
+              issue={issue}
+              href="#"
+              active={false}
+              locating={false}
+              statusColor={null}
+              statusIcon={null}
+              statusLabel="Todo"
+              onKeyDown={() => {}}
+            />
+          </li>
         </ul>
       );
     },
@@ -558,7 +560,10 @@ describe("ProjectsSection", () => {
     const measureBlocks = (panel = rect(0, 400)) =>
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
         if (this.classList.contains("overflow-y-auto")) return panel;
-        const isRow = this.tagName === "LI" && this.textContent?.includes("Drag me") && !this.querySelector('a[href*="/projects/"]');
+        const isRow =
+          this.parentElement?.tagName === "LI" &&
+          this.textContent?.includes("Drag me") &&
+          !this.querySelector('a[href*="/projects/"]');
         if (isRow) return rect(150, 28);
         if (this.querySelector?.('a[href*="/projects/p1"]')) return rect(0, 100);
         if (this.querySelector?.('a[href*="/projects/p2"]')) return rect(100, 100);
@@ -567,7 +572,7 @@ describe("ProjectsSection", () => {
       });
 
     const dragFromTo = async (fromY: number, toY: number) => {
-      const row = screen.getByText("Drag me").closest("li")!;
+      const row = screen.getByText("Drag me").closest("li")!.querySelector(":scope > div")!;
       const pointer = { isPrimary: true, button: 0, clientX: 30, clientY: fromY };
       fireEvent.pointerDown(row, pointer);
       fireEvent.pointerMove(document, { ...pointer, clientY: fromY + 10 });

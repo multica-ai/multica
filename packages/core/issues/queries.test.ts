@@ -878,7 +878,10 @@ describe("sidebarIssuesOptions", () => {
         group_key: null,
         parent_id: null,
         total: issues.length,
-        rows: issues.slice(start, end).map((issue) => ({ issue, direct_child_count: 0 })),
+        rows: issues.slice(start, end).map((issue, index) => ({
+          issue,
+          direct_child_count: start === 0 && index === 0 ? 1 : 0,
+        })),
         branch_total: issues.length,
         next_cursor: end < issues.length ? String(end) : null,
       };
@@ -890,10 +893,47 @@ describe("sidebarIssuesOptions", () => {
 
     expect(result.issues).toHaveLength(120);
     expect(result.total).toBe(120);
+    expect(result.directChildCounts[issues[0]!.id]).toBe(1);
+    expect(result.hasMore).toBe(false);
+    expect(listIssueTableRows.mock.calls[0]![0]).toMatchObject({
+      hierarchy: { enabled: true },
+      parent_id: null,
+    });
     expect(listIssueTableRows.mock.calls.map(([params]) => params.page)).toEqual([
       { limit: 100, cursor: null },
       { limit: 20, cursor: "100" },
     ]);
+  });
+
+  it("loads one expanded child branch and keeps it distinct from its root query", async () => {
+    const parentId = "parent-1";
+    const child = makeIssue(7);
+    const listIssueTableRows = vi.fn(async (): Promise<IssueTableRowsResponse> => ({
+      query_fingerprint: "fp",
+      group_key: null,
+      parent_id: parentId,
+      total: 0,
+      rows: [{ issue: child, direct_child_count: 2 }],
+      branch_total: 1,
+      next_cursor: null,
+    }));
+    setApiInstance({ listIssueTableRows } as unknown as ApiClient);
+    const table = { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } } as const;
+
+    const result = await new QueryClient().fetchQuery(
+      sidebarIssuesOptions(WS_ID, "view:a", { table }, 5, parentId),
+    );
+
+    expect(result.issues).toEqual([child]);
+    expect(result.directChildCounts[child.id]).toBe(2);
+    expect(listIssueTableRows).toHaveBeenCalledWith(expect.objectContaining({
+      hierarchy: { enabled: true },
+      parent_id: parentId,
+      page: { limit: 5, cursor: null },
+    }));
+    expect(issueKeys.sidebar(WS_ID, "view:a", { table }, 5, parentId)).not.toEqual(
+      issueKeys.sidebar(WS_ID, "view:a", { table }, 5),
+    );
   });
 });
 
