@@ -430,7 +430,7 @@ func createIssueInForeignWorkspace(t *testing.T) string {
 		t.Fatalf("seed foreign issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
+		testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1`, workspaceID)
 		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID)
 		testPool.Exec(context.Background(), testutil.DeleteUserByID, ownerID)

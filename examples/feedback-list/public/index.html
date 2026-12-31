@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Beacon Feedback — Customer Feedback List</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">B</span>
+          <div>
+            <h1>Beacon Feedback</h1>
+            <p class="subtitle">Customer feedback triage</p>
+          </div>
+        </div>
+        <span class="env-pill">Local demo</span>
+      </header>
+
+      <main class="card">
+        <section class="toolbar" aria-label="Filter feedback">
+          <div class="controls">
+            <label class="control">
+              <span>Status</span>
+              <select id="statusFilter" aria-label="Filter by status">
+                <option value="all">All statuses</option>
+                <option value="Open">Open</option>
+                <option value="In Review">In Review</option>
+                <option value="Planned">Planned</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </label>
+
+            <label class="control">
+              <span>Category</span>
+              <select id="categoryFilter" aria-label="Filter by category">
+                <option value="all">All categories</option>
+                <option value="Billing">Billing</option>
+                <option value="Permissions">Permissions</option>
+                <option value="API">API</option>
+                <option value="Mobile">Mobile</option>
+              </select>
+            </label>
+
+            <label class="control search-control">
+              <span>Search</span>
+              <input
+                id="searchInput"
+                type="search"
+                placeholder="Search title, customer, or ID..."
+                autocomplete="off"
+              />
+            </label>
+
+            <button id="resetBtn" type="button" class="btn-ghost" hidden>
+              Reset
+            </button>
+          </div>
+
+          <div class="toolbar-right">
+            <span id="resultCount" class="count-pill" aria-live="polite">
+              Showing 0 of 0 items
+            </span>
+          </div>
+        </section>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="col-id">ID</th>
+                <th class="col-title">Feedback</th>
+                <th class="col-customer">Customer</th>
+                <th class="col-category">Category</th>
+                <th class="col-status">Status</th>
+                <th class="col-priority">Priority</th>
+                <th class="col-votes">Votes</th>
+                <th class="col-date">Created</th>
+              </tr>
+            </thead>
+            <tbody id="feedbackRows"></tbody>
+          </table>
+          <div id="emptyState" class="empty" hidden>
+            No feedback matches the current filters.
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

@@ -38,11 +38,38 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
       .filter(Boolean)
   : undefined;
 
+// Paths that proxy.ts forwards (see config/runtime-urls.ts
+// `runtimeRewriteDestination`): the API server and the docs app set their own
+// headers. `/oauth`, `/auth` and `/w` are not here because they also hold pages
+// of this app; a proxied path below them may get these headers twice with the
+// same value, which is harmless.
+const proxiedPrefixes = ["api", "v1", "docs", "\\.well-known"];
+// Forwarded only as the exact path. `mcp` is a valid workspace slug, so
+// /mcp/issues is a page.
+const proxiedPaths = ["ws", "collab", "health", "mcp"];
+
+// Whole segments only, so a workspace named /apiary still matches.
+const pageSource = `/((?!(?:${proxiedPrefixes.join("|")})(?:/|$)|(?:${proxiedPaths.join("|")})$).*)`;
+
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=()" },
+];
+
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
+  // Opt-in for CI jobs where `turbo typecheck` (TypeScript 7) already checks
+  // @multica/web after `next typegen`, avoiding a duplicate TypeScript 6 pass
+  // inside `next build`. Local and release builds keep typechecking enabled.
+  ...(process.env.NEXT_SKIP_TYPECHECK === "1"
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
   agentRules: false,
+  poweredByHeader: false,
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
@@ -61,6 +88,24 @@ const nextConfig: NextConfig = {
       { pathname: "/images/**", search: "" },
       { pathname: "/usecases/**", search: "" },
     ],
+  },
+  async headers() {
+    return [{ source: pageSource, headers: securityHeaders }];
+  },
+  async redirects() {
+    return [
+      {
+        // Some daemons were set up with the website as their server URL. Send
+        // them to the API origin at the edge instead of proxying every
+        // heartbeat and poll. Only the hosted production site matches; other
+        // deployments keep the rewrites below, with their own API origin.
+        // Temporary, so clients never cache it.
+        source: "/api/daemon/:path*",
+        has: [{ type: "host", value: "multica\\.ai" }],
+        destination: "https://api.multica.ai/api/daemon/:path*",
+        permanent: false,
+      },
+    ];
   },
   async rewrites() {
     return {
@@ -85,8 +130,14 @@ const nextConfig: NextConfig = {
               destination: `${remoteApiUrl}/v1/:path*`,
             },
             {
-              source: "/api/:path*",
-              destination: `${remoteApiUrl}/api/:path*`,
+              source: "/api",
+              destination: `${remoteApiUrl}/api`,
+            },
+            {
+              // Exclude `/api/relay` so the first-party PostHog reverse proxy
+              // App Router catch-all runs even when REMOTE_API_URL is set at build time.
+              source: "/api/:path((?!relay(?:/|$)).*)",
+              destination: `${remoteApiUrl}/api/:path`,
             },
             {
               source: "/ws",

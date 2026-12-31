@@ -37,7 +37,7 @@ func seedQueuedIssueTask(t *testing.T, ctx context.Context, agentID, runtimeID, 
 	`, agentID, runtimeID, issueID).Scan(&id); err != nil {
 		t.Fatalf("seed queued task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, id) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, id) })
 	return id
 }
 
@@ -303,7 +303,7 @@ func TestClaimTasksByRuntime_CancelsTaskWhenRuntimeOwnerMissing(t *testing.T) {
 		RETURNING id`, testWorkspaceID, batchClaimTestDaemonID).Scan(&rtNull); err != nil {
 		t.Fatalf("ownerless runtime: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, rtNull) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, rtNull) })
 
 	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, rtNull, "Ownerless agent")
 	taskID := seedQueuedIssueTask(t, ctx, agentID, rtNull, issueID)

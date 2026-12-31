@@ -67,6 +67,7 @@ var (
 	_ Provider        = (*Client)(nil)
 	_ Refresher       = (*Client)(nil)
 	_ FreshRefresher  = (*Client)(nil)
+	_ PolicyRefresher = (*Client)(nil)
 	_ FeatureProvider = (*Client)(nil)
 )
 
@@ -165,6 +166,17 @@ func (c *Client) RefreshGateNow(ctx context.Context, workspaceID uuid.UUID, name
 		reason = ReasonRefreshed
 	}
 	return c.recordDecision(name, decisionFromEntry(entry, name, reason, false))
+}
+
+// RefreshPolicy fetches the workspace's policy from Cloud now and caches it,
+// sharing the fetch with concurrent RefreshGateNow callers. It records no gate
+// decision: nothing is being admitted or refused.
+func (c *Client) RefreshPolicy(ctx context.Context, workspaceID uuid.UUID) {
+	if !c.Enabled() || workspaceID == uuid.Nil {
+		return
+	}
+	_, _, _ = c.refreshShared(ctx, workspaceID, "now:"+workspaceID.String(),
+		func(cacheEntry, time.Time) bool { return false })
 }
 
 // Feature resolves one paid feature from the same cached policy as Gate, so

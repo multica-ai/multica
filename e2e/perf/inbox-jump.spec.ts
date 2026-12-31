@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import pg from "pg";
-import { createTestApi } from "../helpers";
+import { createTestApi, signIn } from "../helpers";
 
 interface Manifest {
   version: number;
@@ -250,10 +250,7 @@ async function measureJump(page: Page, m: Manifest, label: string, settleMs: num
 
 async function openContext(browser: Browser, m: Manifest) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await context.addInitScript((token) => {
-    localStorage.setItem("multica_token", token);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, m.token);
+  await signIn(context, m.token);
   await context.addInitScript(PAGE_INSTRUMENTATION);
   const page = await context.newPage();
   if (process.env.PERF_LATENCY_MS) {

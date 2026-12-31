@@ -200,7 +200,9 @@ func TestRefreshGateWithoutCloudIsOff(t *testing.T) {
 
 func TestStorageBytesGateIsAPeriodlessCeiling(t *testing.T) {
 	server := httptest.NewServer(policyHandler(func(p *wirePolicy) {
-		p.Gates[string(GateStorageBytes)] = membersGate(ActionEnforce, 1_000_000_000)
+		gate := membersGate(ActionEnforce, 1_000_000_000)
+		gate.Notifications = &wireNotificationPolicy{OnRejection: NotificationFirstRejectionPerLimit}
+		p.Gates[string(GateStorageBytes)] = gate
 	}))
 	defer server.Close()
 	client := newTestClient(t, server.URL, nil)
@@ -209,6 +211,9 @@ func TestStorageBytesGateIsAPeriodlessCeiling(t *testing.T) {
 	if decision.Gate.Action != ActionEnforce || decision.Gate.Limit == nil ||
 		*decision.Gate.Limit != 1_000_000_000 || decision.Gate.PeriodStart != nil {
 		t.Fatalf("decision = %+v, want enforce 1e9 without a period", decision)
+	}
+	if notices := decision.Gate.Notifications; notices == nil || notices.OnRejection != NotificationFirstRejectionPerLimit {
+		t.Fatalf("notifications = %+v, want one per limit", notices)
 	}
 }
 
@@ -280,4 +285,48 @@ func TestRefreshGateNowSkipsTheReuseWindow(t *testing.T) {
 	if cached := client.Gate(context.Background(), workspaceID, GateAutopilotRuns); *cached.Gate.Limit != 1010 || calls.Load() != 2 {
 		t.Fatalf("Gate after refresh = %+v, calls = %d", cached, calls.Load())
 	}
+}
+
+func TestRefreshPolicyReplacesARecentCacheWithoutADecision(t *testing.T) {
+	clock := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	var calls atomic.Int64
+	var action atomic.Value
+	action.Store(ActionEnforce)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		policy := samplePolicy(5, calls.Load(), 60, ActionEnforce)
+		policy.Gates[string(GateMembers)] = membersGate(action.Load().(Action), 2)
+		writePolicy(t, w, policy)
+	}))
+	defer server.Close()
+	observer := &recordingObserver{}
+	client := newTestClient(t, server.URL, func(cfg *Config) { cfg.Observer = observer })
+	client.now = func() time.Time { return clock }
+	workspaceID := uuid.New()
+
+	if first := client.RefreshGate(context.Background(), workspaceID, GateMembers); first.Gate.Action != ActionEnforce {
+		t.Fatalf("first = %+v", first)
+	}
+
+	// A trial starts a second later, inside RefreshGate's reuse window.
+	action.Store(ActionOff)
+	clock = clock.Add(time.Second)
+	client.RefreshPolicy(context.Background(), workspaceID)
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d; RefreshPolicy must fetch past a policy this young", calls.Load())
+	}
+	if _, _, decisions, _ := observer.snapshot(); len(decisions) != 1 {
+		t.Fatalf("decisions = %v; RefreshPolicy records none of its own", decisions)
+	}
+	if reused := client.RefreshGate(context.Background(), workspaceID, GateMembers); reused.Gate.Action != ActionOff || calls.Load() != 2 {
+		t.Fatalf("RefreshGate after RefreshPolicy = %+v, calls = %d; want the trial's policy from cache", reused, calls.Load())
+	}
+}
+
+func TestRefreshPolicyWithoutCloudDoesNothing(t *testing.T) {
+	client, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.RefreshPolicy(context.Background(), uuid.New())
 }

@@ -31,6 +31,13 @@ const (
 	OutcomeIssueUsage    Outcome = "issue_usage"
 	OutcomeAgentOffline  Outcome = "agent_offline"
 	OutcomeAgentArchived Outcome = "agent_archived"
+	// OutcomeAgentWaiting — the run is queued, but the agent's runtime is
+	// offline, so nothing answers until it returns. AgentOffline is the other
+	// case: no runtime is bound and no run was created.
+	OutcomeAgentWaiting Outcome = "agent_waiting"
+	// OutcomeNeedsVerification — the run waits for the sender's two-step
+	// verification, which they do in Multica. Result.VerifyURL leads there.
+	OutcomeNeedsVerification Outcome = "needs_verification"
 	// OutcomeInvokeDenied — the sender may not run this agent. The web chat
 	// refuses the same person at the same point; this is that verdict on the
 	// channel side.
@@ -80,6 +87,9 @@ type Result struct {
 	// message also carried downloadable media. Repliers use it to tell the
 	// sender to include that media again with the corrected command.
 	IssueUsageHadMedia bool
+	// VerifyURL opens the chat of a run that waits for two-step verification;
+	// empty when the server does not know its web address.
+	VerifyURL string
 	// runScheduled reports whether this ingest scheduled a normal chat run.
 	// It is Router-internal state: repliers must continue to use Outcome.
 	runScheduled bool
@@ -486,6 +496,12 @@ type TaskEnqueuer interface {
 	FinalizeChatTaskEnqueue(ctx context.Context, task db.AgentTaskQueue)
 	PromoteChannelChatTasksIfMediaReady(ctx context.Context, sessionID pgtype.UUID) error
 	PromoteDeferredChannelIssueTask(ctx context.Context, taskID pgtype.UUID) error
+	// TaskAwaitsRuntime reports whether a queued run has to wait for its
+	// runtime to come back online.
+	TaskAwaitsRuntime(ctx context.Context, task db.AgentTaskQueue) (bool, error)
+	// TaskAwaitsVerification reports whether a run that was just queued cannot
+	// start before its person's two-step verification.
+	TaskAwaitsVerification(ctx context.Context, taskID pgtype.UUID) (bool, error)
 	// MemberMayInvokeAgent applies the invocation policy by agent id: the
 	// Router has the installation's agent id, not the loaded row.
 	//

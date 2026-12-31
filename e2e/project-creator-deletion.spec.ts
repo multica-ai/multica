@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test("members can delete their own shared project while keeping its issues", async ({ page }, testInfo) => {
   const owner = new TestApiClient();
@@ -22,13 +23,11 @@ test("members can delete their own shared project while keeping its issues", asy
     const issue = await owner.createIssue("Keep this team's issue", { project_id: ownProject.id });
     const token = member.getToken();
     expect(token).toBeTruthy();
-    await page.addInitScript((value) => {
-      localStorage.setItem("multica_token", value!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, token);
+    await signIn(page, token);
 
     await page.goto(`/${workspace.slug}/projects/${otherProject.id}`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: otherProject.title, exact: true }).click({ timeout: 30000 });
+    await expect(page.getByRole("textbox", { name: "Rename project" }).first()).toHaveValue(otherProject.title, { timeout: 30000 });
+    await page.getByRole("button", { name: "Project actions", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Copy link", exact: true })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Delete project", exact: true })).toHaveCount(0);
 
@@ -37,7 +36,8 @@ test("members can delete their own shared project while keeping its issues", asy
     expect(denied.status()).toBe(403);
 
     await page.goto(`/${workspace.slug}/projects/${ownProject.id}`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: ownProject.title, exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "Rename project" }).first()).toHaveValue(ownProject.title, { timeout: 30000 });
+    await page.getByRole("button", { name: "Project actions", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Delete project", exact: true })).toBeVisible();
     const screenshot = testInfo.outputPath("creator-delete-menu.png");
     await page.screenshot({ path: screenshot });

@@ -23,7 +23,8 @@ import { useT } from "../i18n";
 
 const SUGGESTION_LIMIT = 6;
 
-const notDuplicate = (candidate: Issue) => !isDuplicateIssue(candidate);
+const notDuplicate = (candidate: Pick<Issue, "status" | "duplicate_of">) =>
+  !isDuplicateIssue(candidate);
 
 /**
  * Marks an issue as a duplicate of the picked one (MUL-7349). A duplicate is a
@@ -65,7 +66,9 @@ export function MarkDuplicateIssueModal({
   const title = issue?.title.trim() ?? "";
   const { data: sameTitle } = useQuery({
     queryKey: [...issueKeys.all(wsId), "duplicate-candidates", issueId, title],
-    queryFn: () => searchIssues({ q: title, limit: SUGGESTION_LIMIT, include_closed: true }),
+    // The suggestions are issues with a similar title; comment matches are extra.
+    queryFn: () =>
+      searchIssues({ q: title, limit: SUGGESTION_LIMIT, include_closed: true, allow_partial: true }),
     enabled: title !== "",
     staleTime: 60_000,
   });

@@ -35,6 +35,8 @@ import {
   DYNAMIC_BLOCK_COLLAPSE_AT_PX,
   DYNAMIC_BLOCK_GENERATING_BODY_PX,
   DYNAMIC_BLOCK_MIN_BODY_PX,
+  HTML_BLOCK_COLLAPSE_AT_PX,
+  HTML_BLOCK_CLIP_PX,
   DynamicBlock,
   DynamicBlockSkeleton,
   useValueWhileVisible,
@@ -105,7 +107,7 @@ export function reservedHtmlBlockHeightPx(html: string): number {
   const cached = readCachedHeight(html);
   if (cached == null) return HTML_BLOCK_DEFAULT_RESERVED_PX;
   return (
-    DYNAMIC_BLOCK_CHROME_PX + Math.min(bodyHeightPx(cached), DYNAMIC_BLOCK_COLLAPSE_AT_PX)
+    DYNAMIC_BLOCK_CHROME_PX + Math.min(bodyHeightPx(cached), HTML_BLOCK_COLLAPSE_AT_PX)
   );
 }
 
@@ -290,7 +292,7 @@ function HtmlBlockBody({
       // height. It reports again once it is shown and resized back.
       if (activeRef.current) {
         setMeasured((previous) =>
-          nextHtmlBlockHeight(message.interaction ? INITIAL_HTML_BLOCK_HEIGHT : previous, message.height),
+          nextHtmlBlockHeight(message.reset ? INITIAL_HTML_BLOCK_HEIGHT : previous, message.height),
         );
       }
     };
@@ -346,9 +348,7 @@ function HtmlBlockBody({
       // dialog is open, the same total-height jump this file exists to
       // prevent. The dialog itself is fixed-position: it fills its own box
       // and is untouched by the inline clip.
-      inlineHeight={
-        active ? (collapsed ? Math.min(bodyHeight, DYNAMIC_BLOCK_COLLAPSE_AT_PX) : bodyHeight) : 0
-      }
+      inlineHeight={active ? (collapsed ? HTML_BLOCK_CLIP_PX : bodyHeight) : 0}
       onOpenChange={onFullscreenChange}
       onReload={onReload}
       title={title}

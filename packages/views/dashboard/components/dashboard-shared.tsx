@@ -99,7 +99,7 @@ export function Segmented<T extends string | number>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+      className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
     >
       {options.map((o) => {
         const active = o.value === value;
@@ -109,7 +109,7 @@ export function Segmented<T extends string | number>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(o.value)}
-            className={`relative rounded-sm px-2.5 py-1 text-caption font-medium transition-colors ${
+            className={`relative rounded-md px-2.5 py-1 text-caption font-medium transition-colors ${
               active
                 ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -121,7 +121,7 @@ export function Segmented<T extends string | number>({
                 transition={transition}
                 aria-hidden="true"
                 data-slot="segmented-indicator"
-                className="pointer-events-none absolute inset-0 rounded-sm bg-background shadow-surface"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
               />
             )}
             <span className="relative z-10">{o.label}</span>
