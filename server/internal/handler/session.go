@@ -96,8 +96,8 @@ func (h *Handler) RefreshSession(w http.ResponseWriter, r *http.Request) {
 	}
 	newToken, newExpiresAt, err := renew(claims)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return
 		}
 		slog.Warn("session refresh: failed to re-sign token",

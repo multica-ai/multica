@@ -19,6 +19,7 @@
     "project": "Bilan du projet",
     "description": "Passe le projet en revue et vous envoie un bilan s’il y a quelque chose à dire.",
     "settings": "Réglages du bilan",
+    "more_settings": "Autres réglages du bilan",
     "back": "Retour",
     "off": "Désactivé",
     "archived": "Projet archivé. Plus de bilans.",
@@ -452,5 +453,32 @@
     "compact_context_busy": "Attendez la fin de la réponse en cours avant d’organiser le contexte.",
     "compact_context_failed": "Impossible d’organiser le contexte. Réessayez.",
     "close_panel": "Fermer"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "Nouveauté",
+    "close": "Fermer",
+    "sr_description": "Présentation des nouveautés de Multica Projects avec discussion privée et tâches partagées.",
+    "confirm": "Compris",
+    "explore_cta": "Explorer les projets",
+    "create_cta": "Créer un projet",
+    "later": "Plus tard",
+    "preview": {
+      "chat_title": "Discussion",
+      "user_message": "Rends le site bilingue en chinois et en anglais.",
+      "agent_reply": "Découpé en 3 tâches. La page d'accueil est traduite, ajout du sélecteur de langue en cours.",
+      "issues_title": "Tâches",
+      "issue_1": "Traduire l'accueil",
+      "issue_2": "Sélecteur de langue",
+      "issue_3": "Vérifier l'affichage"
+    },
+    "highlights": {
+      "start_title": "Commencez par une phrase",
+      "start_body": "Choisissez un Lead Agent pour le projet et indiquez-lui votre objectif.",
+      "delegate_title": "Laissez le responsable découper et suivre",
+      "delegate_body": "Il répartit les tâches aux agents et revient vers vous quand une décision est requise.",
+      "private_title": "Discussion privée, suivi partagé",
+      "private_body": "Chaque membre choisit son responsable pour discuter en privé, tout en partageant tâches et aperçu."
+    }
   }
 }

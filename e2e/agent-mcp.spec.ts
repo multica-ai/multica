@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
-import { waitForPageText } from "./helpers";
+import { waitForPageText, signIn } from "./helpers";
 
 // Agent Apps section and Advanced Settings Apps management (MUL-8990):
 //
@@ -40,10 +40,7 @@ async function loginCapturingUser(page: Page): Promise<SetupResult> {
   await api.markUserOnboarded();
   const token = api.getToken();
   if (!token) throw new Error("login did not return a token");
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, token);
   return { slug: workspace.slug, userId };
 }
 

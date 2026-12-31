@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, isMissingRouteError } from "@multica/core/api/errors";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
 import {
@@ -498,6 +498,8 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
     if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
     const closed = closedFirst(err);
     if (closed) return closedMessage(closed, t);
+    // Servers before v0.17.2 cannot dismiss, so retrying never helps.
+    if (isMissingRouteError(err)) return t(($) => $.comment.question.dismiss_unsupported);
   }
   return t(($) => $.comment.question.dismiss_failed);
 }
@@ -632,7 +634,7 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
       >
         {icon}
-        <span className="truncate">
+        <span className="min-w-0 truncate">
           {summary}
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
@@ -640,17 +642,17 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
       </button>
       <PanelDisclosure open={open} id={contentId}>
-        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
+        <dl className="space-y-2 border-t border-border/60 px-3 py-2">
           {question.questions.map((q) => (
-            <div key={q.id} className="contents">
-              <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">{value(q)}</dd>
+            <div key={q.id} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{q.title}</dt>
+              <dd className="text-label text-foreground wrap-anywhere">{value(q)}</dd>
             </div>
           ))}
           {extraRows?.map((row) => (
-            <div key={row.label} className="contents">
-              <dt className="text-label text-muted-foreground">{row.label}</dt>
-              <dd className="whitespace-pre-wrap text-label text-foreground">{row.value}</dd>
+            <div key={row.label} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-label text-foreground wrap-anywhere">{row.value}</dd>
             </div>
           ))}
         </dl>

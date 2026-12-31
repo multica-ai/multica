@@ -169,6 +169,7 @@ wait
 		t.Fatalf("records = %v, want the Agent's own", records())
 	}
 
+	recordDaemonPID(t, stopAgentsProfile, child.Process.Pid)
 	health := map[string]any{
 		"status": "running", "profile": stopAgentsProfile, "pid": float64(child.Process.Pid),
 		"server_url": api.URL, "daemon_id": stopAgentsDaemonID,

@@ -7,9 +7,11 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   WORKSPACE_GUESTS_FLAG,
 } from "@multica/core/feature-flags";
+import { formatExpectedDate } from "../../test/expected-date";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
+const mockCreateShareLink = vi.hoisted(() => vi.fn());
 const refetchMembers = vi.hoisted(() => vi.fn());
 const refetchInvitations = vi.hoisted(() => vi.fn());
 const refetchShareLinks = vi.hoisted(() => vi.fn());
@@ -124,6 +126,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     createMember: mockCreateMember,
+    createShareLink: mockCreateShareLink,
     revokeInvitation: mockRevokeInvitation,
     updateMember: mockUpdateMember,
   },
@@ -178,6 +181,7 @@ beforeEach(() => {
   // clearAllMocks keeps implementations; a rejection set by one test must not
   // leak into the next.
   mockCreateMember.mockReset();
+  mockCreateShareLink.mockReset();
   mockRevokeInvitation.mockReset();
   mockUpdateMember.mockReset();
   mockStartTrial.mockReset();
@@ -392,6 +396,33 @@ describe("MembersTab", () => {
     expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
   });
 
+  it("creates general links with the limits the dialog shows", async () => {
+    url.set("tab=members&section=links");
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Create general link" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create general link" });
+    expect(dialog).toHaveTextContent("until it expires, 100 people have joined, or you revoke it");
+
+    const expiry = within(dialog).getByRole("combobox", { name: "Expires after" });
+    expect(expiry).toHaveTextContent("7 days");
+    await user.click(expiry);
+    // Every link ends, so there is no "never" to pick.
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "24 hours",
+      "7 days",
+      "30 days",
+    ]);
+    await user.click(screen.getByRole("option", { name: "7 days" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Generate" }));
+    expect(mockCreateShareLink).toHaveBeenCalledWith("ws-1", {
+      role: "member",
+      expires_in: 168,
+      max_uses: 100,
+    });
+  });
+
   it("keeps the invite dialog open when sending fails", async () => {
     mockCreateMember.mockRejectedValue(new Error("nope"));
     const user = userEvent.setup();
@@ -424,8 +455,9 @@ describe("MembersTab", () => {
     configStore
       .getState()
       .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    const currentPeriodEnd = "2027-01-04T00:00:00Z";
     data.summary = {
-      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      entitlement: { currentPeriodEnd },
       seatCapacity: { used: 3, reserved: 1, purchased: 5 },
     };
     const user = userEvent.setup();
@@ -435,7 +467,7 @@ describe("MembersTab", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
+      `Their paid seat stays available to someone else until ${formatExpectedDate(currentPeriodEnd)} and is no longer billed after that.`,
     );
   });
 

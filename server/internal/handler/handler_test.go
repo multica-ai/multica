@@ -2362,6 +2362,7 @@ func TestSendCode(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM verification_code WHERE email = $1`, "sendcode-test@multica.ai")
+		testPool.Exec(context.Background(), `DELETE FROM verification_code_send WHERE email = $1`, "sendcode-test@multica.ai")
 	})
 }
 
@@ -2402,6 +2403,7 @@ func TestSendCodeRateLimit(t *testing.T) {
 	const email = "ratelimit-test@multica.ai"
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(context.Background(), `DELETE FROM verification_code_send WHERE email = $1`, email)
 	})
 
 	// First request should succeed
@@ -2434,6 +2436,7 @@ func TestVerifyCode(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		user, err := testHandler.Queries.GetUserByEmail(ctx, email)
 		if err == nil {
@@ -2515,6 +2518,7 @@ func TestVerifyCodeRejectsDevCodeUnlessExplicitlyConfigured(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
 			t.Errorf("cleanup verification code lockout: %v", err)
 		}
@@ -2542,6 +2546,7 @@ func TestVerifyCodeAcceptsConfiguredDevCodeOutsideProduction(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
@@ -2567,6 +2572,7 @@ func TestVerifyCodeRejectsConfiguredDevCodeInProduction(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
 			t.Errorf("cleanup verification code lockout: %v", err)
 		}
@@ -2593,6 +2599,7 @@ func TestVerifyCodeWrongCode(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		if err := testHandler.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
 			t.Errorf("cleanup verification code lockout: %v", err)
 		}
@@ -2626,6 +2633,7 @@ func TestVerifyCodeBruteForceProtection(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	})
 
@@ -2674,6 +2682,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
+		testPool.Exec(ctx, `DELETE FROM verification_code_send WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})

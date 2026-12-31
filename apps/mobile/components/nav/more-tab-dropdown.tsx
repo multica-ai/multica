@@ -157,7 +157,7 @@ export function MoreTabDropdownAnchor({
               onPress={() => slug && router.push(`/${slug}${item.path}`)}
               accessibilityLabel={t(item.labelKey)}
               className={cn(
-                "h-9 gap-3",
+                "min-h-9 gap-3",
                 isActive(item.path) && "bg-secondary",
               )}
             >
@@ -166,7 +166,9 @@ export function MoreTabDropdownAnchor({
                 tintColor={theme.foreground}
                 style={{ width: 18, height: 18 }}
               />
-              <Text className="text-sm text-foreground">{t(item.labelKey)}</Text>
+              <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                {t(item.labelKey)}
+              </Text>
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -196,7 +198,7 @@ function UserCard({
   return (
     <DropdownMenuItem
       onPress={onPress}
-      className="h-12 gap-3"
+      className="min-h-12 py-1.5 gap-3"
       accessibilityLabel={t("more_menu.account_settings")}
     >
       {avatarUrl ? (
@@ -270,7 +272,7 @@ function WorkspaceCard({
     <DropdownMenuItem
       onPress={onPress}
       disabled={!canSwitch}
-      className="h-12 gap-3"
+      className="min-h-12 py-1.5 gap-3"
       accessibilityLabel={
         canSwitch
           ? t("settings:workspace.switch")

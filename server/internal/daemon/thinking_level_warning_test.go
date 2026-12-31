@@ -63,7 +63,7 @@ func TestResolveTaskModelSelectionThinkingLevelWarning(t *testing.T) {
 				}
 				return
 			}
-			if len(rows) != 1 || rows[0].Type != "text" || rows[0].Content != tc.want+"\n\n" || rows[0].Seq != 1 || rows[0].CreatedAt.IsZero() {
+			if len(rows) != 1 || rows[0].Type != "notice" || rows[0].Content != tc.want+"\n\n" || rows[0].Seq != 1 || rows[0].CreatedAt.IsZero() {
 				t.Fatalf("persisted warning = %+v, want a timestamped text message before runtime output", rows)
 			}
 		})

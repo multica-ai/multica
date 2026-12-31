@@ -78,6 +78,11 @@ const contextExhaustedOutputMaxLen = 320
 //	"Conversation too long. Press esc twice to go up a few messages and try again."
 //	"Compaction failed · conversation could not be reduced below the context limit"
 //
+// The wording must also OPEN the output. The CLI emits the notice instead of an
+// answer, so nothing precedes it; an agent quoting it writes its own words or a
+// quotation mark first. The length cap cannot make that distinction, because the
+// answer after a long run of tool calls can itself be one short sentence.
+//
 // The CLI's bare "Prompt is too long" is deliberately NOT matched here, even
 // though it is a real terminal result — matching it would mean declaring a
 // task failed because its whole answer was one common English sentence, which
@@ -99,13 +104,13 @@ func ContextExhaustedCompletion(output string) bool {
 	}
 	lowered := strings.ToLower(trimmed)
 	switch {
-	case strings.Contains(lowered, "prompt is too long") &&
+	case strings.HasPrefix(lowered, "prompt is too long") &&
 		strings.Contains(lowered, "cannot be compacted"):
 		return true
-	case strings.Contains(lowered, "conversation too long") &&
+	case strings.HasPrefix(lowered, "conversation too long") &&
 		strings.Contains(lowered, "press esc twice"):
 		return true
-	case strings.Contains(lowered, "compaction failed") &&
+	case strings.HasPrefix(lowered, "compaction failed") &&
 		strings.Contains(lowered, "reduced below the context limit"):
 		return true
 	}

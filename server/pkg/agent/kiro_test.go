@@ -160,6 +160,96 @@ func TestKiroBackendSetModelFailureFailsTask(t *testing.T) {
 	}
 }
 
+// The daemon persists the resume pointer when a backend reports it on a
+// MessageStatus (PinTaskSession). Kiro only returned the id in the final
+// Result, so a daemon shutdown mid-run left nothing to resume and the
+// runtime_recovery retry started the whole task over.
+func TestKiroBackendReportsSessionIDBeforePromptCompletes(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, resumeID, want string
+	}{
+		{name: "fresh", want: "ses_new"},
+		{name: "resumed", resumeID: "ses_loaded", want: "ses_loaded"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// session/prompt is received but never answered: the turn is still in
+			// flight when the run is interrupted.
+			script := strings.Replace(fakeKiroACPScript(),
+				`*'"method":"session/prompt"'*)`,
+				`*'"method":"session/prompt"'*)
+      continue
+      ;;
+    *'"method":"unused"'*)`, 1)
+			fakePath := filepath.Join(t.TempDir(), "kiro-cli")
+			writeTestExecutable(t, fakePath, []byte(script))
+
+			backend, err := New("kiro", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new kiro backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "long task", ExecOptions{
+				ResumeSessionID: tt.resumeID,
+				Timeout:         10 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+
+			for {
+				select {
+				case msg, ok := <-session.Messages:
+					if !ok {
+						t.Fatal("messages closed before the session id was reported")
+					}
+					if msg.Type != MessageStatus {
+						continue
+					}
+					if msg.Status != "running" || msg.SessionID != tt.want {
+						t.Fatalf("status message = %+v, want running with session %q", msg, tt.want)
+					}
+					return
+				case result := <-session.Result:
+					t.Fatalf("run ended before the session id was reported: %+v", result)
+				}
+			}
+		})
+	}
+}
+
+// A session whose model could not be set never ran a prompt, so its id must not
+// be pinned either: FailAgentTask keeps a pinned id (GH #8116).
+func TestKiroBackendDoesNotReportSessionIDWhenSetModelFails(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "kiro-cli")
+	writeTestExecutable(t, fakePath, []byte(fakeKiroACPScript()))
+	backend, err := New("kiro", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("new kiro backend: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Model: "bogus-model", Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for msg := range session.Messages {
+		if msg.SessionID != "" {
+			t.Errorf("reported session id %q for a session that never ran a prompt", msg.SessionID)
+		}
+	}
+	if result := <-session.Result; result.Status != "failed" {
+		t.Fatalf("expected status=failed, got %q", result.Status)
+	}
+}
+
 func TestKiroBackendAttributesUsageToCurrentModel(t *testing.T) {
 	t.Parallel()
 
@@ -1051,9 +1141,13 @@ func TestKiroBackendUsesSessionLoadForResume(t *testing.T) {
 	if usage := result.Usage["unknown"]; usage != (TokenUsage{InputTokens: 2, OutputTokens: 1, CacheReadTokens: 7, CacheWriteTokens: 3, CostUSDTicks: 900}) {
 		t.Fatalf("usage = %+v, want all prompt-result fields", usage)
 	}
-	if len(messages) != 3 {
-		t.Fatalf("messages = %+v, want current tool use, tool result, and text only", messages)
+	if len(messages) != 4 {
+		t.Fatalf("messages = %+v, want session status, current tool use, tool result, and text only", messages)
 	}
+	if messages[0].Type != MessageStatus || messages[0].SessionID != "ses_existing" {
+		t.Fatalf("messages[0] = %+v, want status with session ses_existing", messages[0])
+	}
+	messages = messages[1:]
 	if messages[0].Type != MessageToolUse {
 		t.Fatalf("messages[0].Type = %v, want MessageToolUse", messages[0].Type)
 	}

@@ -148,6 +148,7 @@ func (n *TypingNotifier) keepalive(ctx context.Context, sessionID pgtype.UUID, i
 		}
 		n.mu.Unlock()
 	}()
+	defer channel.RecoverPanic(n.logger, "weixin: typing keepalive", "session_id", sessionID)
 	api := newAPI(creds.BaseURL, creds.Token, n.client)
 	ticket := ""
 	started := false

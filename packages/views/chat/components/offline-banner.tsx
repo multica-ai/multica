@@ -32,7 +32,7 @@ export function OfflineBanner({ agentName, availability }: Props) {
         <div
           className={cn(
             CHAT_COLUMN,
-            "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-warning/25",
+            "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-inset ring-warning/25",
           )}
         >
           <AlertCircle className="size-3.5 shrink-0 text-warning" />
@@ -48,7 +48,7 @@ export function OfflineBanner({ agentName, availability }: Props) {
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-surface-border",
+          "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border",
         )}
       >
         <WifiOff className="size-3.5 shrink-0" />

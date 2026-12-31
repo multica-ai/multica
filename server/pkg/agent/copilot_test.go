@@ -1154,3 +1154,75 @@ func TestBuildCopilotArgsBlocksPromptFlag(t *testing.T) {
 		}
 	}
 }
+
+// The daemon persists the resume pointer when a backend reports it on a
+// MessageStatus (PinTaskSession). Copilot only returned the id in the final
+// Result, so a daemon shutdown mid-run left nothing to resume and the
+// runtime_recovery retry started the whole task over. A resumed session opens
+// with session.resume, which carries no session id.
+func TestCopilotBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	for _, tt := range []struct {
+		name, resumeID, opening, want string
+	}{
+		{
+			name:    "fresh",
+			opening: `{"type":"session.start","data":{"sessionId":"ses-new","selectedModel":"m"},"id":"e1"}`,
+			want:    "ses-new",
+		},
+		{
+			name:     "resumed",
+			resumeID: "ses-old",
+			opening:  `{"type":"session.resume","data":{"eventCount":25,"selectedModel":"m"},"id":"e1"}`,
+			want:     "ses-old",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The CLI starts a turn and never finishes it.
+			script := "#!/bin/sh\n" +
+				"echo '" + tt.opening + "'\n" +
+				"echo '" + `{"type":"assistant.turn_start","data":{"turnId":"0"},"id":"e2"}` + "'\n" +
+				"exec sleep 30\n"
+			fakePath := filepath.Join(t.TempDir(), "copilot")
+			writeTestExecutable(t, fakePath, []byte(script))
+
+			backend, err := New("copilot", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new copilot backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "long task", ExecOptions{
+				ResumeSessionID: tt.resumeID,
+				Timeout:         20 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+
+			reported := false
+			for msg := range session.Messages {
+				if msg.Type == MessageStatus {
+					reported = true
+					if msg.SessionID != tt.want {
+						t.Errorf("status reported session %q, want %q", msg.SessionID, tt.want)
+					}
+					cancel() // the daemon shuts down with the turn in flight
+				}
+			}
+			if !reported {
+				t.Fatal("messages closed before a status was reported")
+			}
+			if result := <-session.Result; result.SessionID != tt.want {
+				t.Errorf("result session %q, want %q", result.SessionID, tt.want)
+			}
+		})
+	}
+}

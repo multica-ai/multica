@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -93,18 +92,11 @@ func TestHermesTurnTextPrependsNoticeOnlyWhenResumeMissed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hermesTurnText("do the thing", tt.resumeExpected, tt.resumeLanded, notice); got != tt.want {
-				t.Fatalf("hermesTurnText() = %q, want %q", got, tt.want)
+			opts := ExecOptions{ResumeExpected: tt.resumeExpected, ResumeContinuityNotice: notice}
+			if got := opts.turnText("do the thing", tt.resumeLanded); got != tt.want {
+				t.Fatalf("turnText() = %q, want %q", got, tt.want)
 			}
 		})
-	}
-
-	const fullBaseline = "do the thing\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
-	if got := hermesTurnTextWithFallback("do the thing", fullBaseline, true, false, notice); got != notice+fullBaseline {
-		t.Fatalf("hermesTurnTextWithFallback(missed) = %q, want %q", got, notice+fullBaseline)
-	}
-	if got := hermesTurnTextWithFallback("do the thing", fullBaseline, true, true, notice); got != "do the thing" {
-		t.Fatalf("hermesTurnTextWithFallback(landed) = %q, want slim prompt", got)
 	}
 }
 
@@ -179,11 +171,17 @@ done
 
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
+			const full = "previously delivered guidance\ndo the thing"
+			var rendered int
 			session, err := backend.Execute(ctx, "do the thing", ExecOptions{
 				ResumeSessionID:        "ses_old",
 				ResumeExpected:         true,
 				ResumeContinuityNotice: notice,
-				Timeout:                10 * time.Second,
+				FreshFallbackPrompt: func() (string, *SkillInvocation) {
+					rendered++
+					return full, nil
+				},
+				Timeout: 10 * time.Second,
 			})
 			if err != nil {
 				t.Fatalf("execute: %v", err)
@@ -218,11 +216,12 @@ done
 				t.Fatalf("prompt blocks = %d, want 1", len(frame.Params.Prompt))
 			}
 			text := frame.Params.Prompt[0].Text
-			if gotNotice := strings.HasPrefix(text, notice); gotNotice != tt.wantNotice {
-				t.Fatalf("prompt carries notice = %v, want %v (prompt %q)", gotNotice, tt.wantNotice, text)
+			want, wantRendered := "do the thing", 0
+			if tt.wantNotice {
+				want, wantRendered = notice+full, 1
 			}
-			if !strings.HasSuffix(text, "do the thing") {
-				t.Fatalf("prompt %q lost the original task text", text)
+			if text != want || rendered != wantRendered {
+				t.Fatalf("prompt=%q cold renders=%d, want %q %d", text, rendered, want, wantRendered)
 			}
 		})
 	}
