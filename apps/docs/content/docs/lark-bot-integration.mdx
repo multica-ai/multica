@@ -78,6 +78,8 @@ Safari stays on the login page after a successful sign-in.
 
 The first line becomes the title and the rest becomes the description. Sending `/issue` alone creates nothing; the Bot replies with the required format instead.
 
+When you reply to a text report in a group and mention the Bot, it automatically includes up to five nearby images from the report author. This works in chat and with `/issue`. The Bot checks recent history in the same group or topic, looking up to two minutes before and after the report. It stops at another message type or sender and only considers images sent before your request. If history or a selected image cannot be fetched, the request continues and the Bot warns you. You can also reply directly to an image. An image that replies directly to the report can still be included after someone else speaks.
+
 ## Images and files from the agent
 
 When file delivery is enabled, the agent’s reply and supported images usually appear in one Feishu message. Images appear as they finish uploading. Files arrive separately in the same conversation.

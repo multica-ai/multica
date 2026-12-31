@@ -43,8 +43,10 @@ type InboundMessage struct {
 	// event.message.content. Text/post decoding consumes it immediately; media
 	// ingestion keeps it so the adapter can extract image_key/file_key before
 	// translating to channel.InboundMessage.
-	Content      string
-	ContextMedia []ContextMedia
+	Content               string
+	ContextMedia          []ContextMedia
+	ScreenshotIDs         []string `json:",omitempty"`
+	ScreenshotUnavailable bool     `json:",omitempty"`
 	// ForceFreshSession marks this dispatch as a one-off fresh start: the
 	// daemon should skip prior session resume when it claims the resulting
 	// chat task.

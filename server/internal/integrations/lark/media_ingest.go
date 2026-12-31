@@ -10,8 +10,10 @@ import (
 	"log/slog"
 	"mime"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -42,6 +44,7 @@ type feishuMediaResolver struct {
 	storage mediaStorage
 	ledger  engine.MediaIntentLedger
 	logger  *slog.Logger
+	notices sync.WaitGroup
 }
 
 func NewFeishuMediaResolver(api APIClient, creds CredentialsResolver, storage mediaStorage, ledger engine.MediaIntentLedger, logger *slog.Logger) engine.MediaResolver {
@@ -72,6 +75,19 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 	resources := mediaResourcesFromMessage(lm)
 	if len(resources) == 0 {
 		return msg
+	}
+	missing := len(lm.ScreenshotIDs)
+	if missing > 0 && !lm.ScreenshotUnavailable {
+		defer func() {
+			if missing == 0 || (ctx.Err() != nil && len(msg.MediaRefs) > 0) {
+				return
+			}
+			r.notices.Go(func() {
+				noticeCtx, cancel := context.WithTimeout(context.Background(), attachmentNoticeBudget)
+				defer cancel()
+				r.reportScreenshotFailure(noticeCtx, inst, lm)
+			})
+		}()
 	}
 	if r.api == nil || r.creds == nil || r.storage == nil || r.ledger == nil {
 		r.logMediaWarn("lark media ingest skipped: missing dependency", lm, nil)
@@ -136,6 +152,9 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 		if sizeBytes == 0 {
 			sizeBytes = uploadedBytes
 		}
+		if slices.Contains(lm.ScreenshotIDs, res.messageID) {
+			missing--
+		}
 		msg.MediaRefs = append(msg.MediaRefs, channel.MediaRef{
 			Type:              res.kind,
 			StorageKey:        key,
@@ -150,6 +169,33 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 		})
 	}
 	return msg
+}
+
+func (r *feishuMediaResolver) DrainMediaNotices() { r.notices.Wait() }
+
+func (r *feishuMediaResolver) NotifyMediaAbandoned(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, a engine.MediaAbandonment) {
+	if a.Started && len(a.Dropped) == 0 {
+		return
+	}
+	lm, err := larkMsgFromRaw(msg)
+	if err == nil && len(lm.ScreenshotIDs) > 0 && !lm.ScreenshotUnavailable {
+		r.reportScreenshotFailure(ctx, inst, lm)
+	}
+}
+
+func (r *feishuMediaResolver) reportScreenshotFailure(ctx context.Context, inst engine.ResolvedInstallation, lm InboundMessage) {
+	installation, ok := inst.Platform.(Installation)
+	if !ok || r.api == nil || r.creds == nil || lm.ChatID == "" || lm.MessageID == "" {
+		return
+	}
+	creds, err := installationCredentialsFor(installation, r.creds)
+	if err != nil {
+		return
+	}
+	_, err = r.api.SendTextMessage(ctx, SendTextParams{InstallationID: creds, ChatID: lm.ChatID, ReplyTarget: inboundReplyTarget(lm), Text: screenshotNotice})
+	if err != nil {
+		r.logMediaWarn("lark screenshot notice failed", lm, err)
+	}
 }
 
 // mediaObjectKey derives the object key from the CHAT message the object will
