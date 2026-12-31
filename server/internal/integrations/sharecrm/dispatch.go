@@ -120,7 +120,10 @@ func (d *dispatcher) drain(convID string) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(d.ctx, dispatchJobTimeout)
-		d.handle(ctx, msg)
+		func() {
+			defer channel.RecoverPanic(d.logger, "sharecrm: dispatch job", "conversation_id", convID, "msg_id", msg.MessageID)
+			d.handle(ctx, msg)
+		}()
 		cancel()
 		<-d.sem
 		d.mu.Lock()

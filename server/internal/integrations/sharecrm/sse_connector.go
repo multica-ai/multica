@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // sse_connector runs one installation's SSE session against the ShareCRM IM
@@ -435,6 +437,7 @@ func readBoundedSSELine(reader *bufio.Reader, maxBytes int) (string, error) {
 }
 
 func (c *sseConnector) handleEvent(ctx context.Context, name, id, data string, setMaxLifetime func(ms int64)) error {
+	defer channel.RecoverPanic(c.logger, "sharecrm: sse event", "app_id", c.appID, "event_id", id)
 	var envelope struct {
 		Type   string          `json:"type"`
 		Reason string          `json:"reason"`
