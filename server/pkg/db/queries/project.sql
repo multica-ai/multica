@@ -26,12 +26,14 @@ WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
 RETURNING *;
 
 -- name: RestoreProject :one
+-- Restore only the archive whose timestamp the caller uses to retire old
+-- member check-ins. A concurrent restore and re-archive changes that cutoff.
 UPDATE project SET
     archived_at = NULL,
     archived_by_type = NULL,
     archived_by_id = NULL,
     updated_at = now()
-WHERE id = $1 AND workspace_id = $2 AND archived_at IS NOT NULL
+WHERE id = $1 AND workspace_id = $2 AND archived_at = @archived_at
 RETURNING *;
 
 -- name: GetProjectInWorkspace :one

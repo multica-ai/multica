@@ -81,16 +81,19 @@ UPDATE project_member_chat SET
     updated_at = now()
 WHERE project_id = $1 AND workspace_id = $2
   AND (checkin_enabled OR checkin_next_at IS NOT NULL)
+  AND ($3::timestamptz IS NULL OR updated_at <= $3::timestamptz)
 `
 
 type DisableArchivedProjectMemberCheckinsParams struct {
-	ProjectID   pgtype.UUID `json:"project_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID      pgtype.UUID        `json:"project_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	UpdatedThrough pgtype.Timestamptz `json:"updated_through"`
 }
 
-// ArchiveProject handles the original chat on the project row.
+// Archive disables every member schedule. Restore only retires schedules
+// left by older versions, preserving changes made while archived.
 func (q *Queries) DisableArchivedProjectMemberCheckins(ctx context.Context, arg DisableArchivedProjectMemberCheckinsParams) error {
-	_, err := q.db.Exec(ctx, disableArchivedProjectMemberCheckins, arg.ProjectID, arg.WorkspaceID)
+	_, err := q.db.Exec(ctx, disableArchivedProjectMemberCheckins, arg.ProjectID, arg.WorkspaceID, arg.UpdatedThrough)
 	return err
 }
 
