@@ -591,8 +591,7 @@ func (b *museBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			_ = stderr.Close()
 			<-drained
 		}
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 	})
 
 	go func() {
@@ -702,12 +701,10 @@ func (b *museBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 				fail("failed", "muse session/start returned no session id")
 				return
 			}
-			// Publish the session id early so a cancelled run still hands the
-			// daemon a usable resume pointer.
-			if sid := sessionID; sid != "" {
-				msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sid})
-			}
 		}
+		// Publish the session id early so an interrupted run still hands the
+		// daemon a usable resume pointer, including when a resume switched ids.
+		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
 		if opts.SystemPrompt != "" {
 			b.cfg.Logger.Debug("muse ignoring ExecOptions.SystemPrompt; using cwd-scoped AGENTS.md", "cwd", opts.Cwd)

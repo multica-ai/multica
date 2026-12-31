@@ -30,6 +30,50 @@ export function statusLabel(
   return status;
 }
 
+export interface ActivityLabelItem {
+  id?: string;
+  name: string;
+  color?: string;
+}
+
+/** Extract label items from a single or coalesced `label_added` / `label_removed` entry. */
+export function activityLabels(entry: Pick<ActivityTextEntry, "details">): ActivityLabelItem[] {
+  const details = (entry.details ?? {}) as Record<string, unknown>;
+  if (Array.isArray(details.labels)) {
+    const items: ActivityLabelItem[] = [];
+    for (const raw of details.labels) {
+      if (!raw || typeof raw !== "object") continue;
+      const obj = raw as Record<string, unknown>;
+      if (typeof obj.name === "string" && obj.name) {
+        items.push({
+          id: typeof obj.id === "string" ? obj.id : undefined,
+          name: obj.name,
+          color: typeof obj.color === "string" ? obj.color : undefined,
+        });
+      }
+    }
+    if (items.length > 0) return items;
+  }
+  if (typeof details.label_name === "string" && details.label_name) {
+    return [
+      {
+        id: typeof details.label_id === "string" ? details.label_id : undefined,
+        name: details.label_name,
+        color: typeof details.label_color === "string" ? details.label_color : undefined,
+      },
+    ];
+  }
+  return [];
+}
+
+/** Format a PR reference (`#123`) from `pr_linked` / `pr_unlinked` details. */
+export function activityPRRef(details: Record<string, unknown>): string {
+  const num = typeof details.pr_number === "string" || typeof details.pr_number === "number"
+    ? String(details.pr_number).trim()
+    : "";
+  return num ? `#${num}` : "?";
+}
+
 export function formatActivity(
   entry: ActivityTextEntry,
   t: ActivityT,
@@ -38,7 +82,8 @@ export function formatActivity(
   resolveStatusLabel?: (statusKey: string) => string,
   requesterName?: string,
 ): string {
-  const details = (entry.details ?? {}) as Record<string, string>;
+  const rawDetails = (entry.details ?? {}) as Record<string, unknown>;
+  const details = rawDetails as Record<string, string>;
   switch (entry.action) {
     case "created":
       if (requesterName && entry.actor_type === "agent") {
@@ -59,7 +104,7 @@ export function formatActivity(
         to: statusLabel(details.to ?? "?", t, resolveStatusLabel),
       });
     case "pr_auto_complete_changed":
-      return (entry.details as { disabled?: unknown } | undefined)?.disabled === true
+      return rawDetails.disabled === true
         ? t(($) => $.activity.pr_auto_complete_disabled)
         : t(($) => $.activity.pr_auto_complete_enabled);
     case "priority_changed":
@@ -94,6 +139,73 @@ export function formatActivity(
       });
     case "description_updated":
       return t(($) => $.activity.description_updated);
+    case "project_changed": {
+      if (details.to_name) return t(($) => $.activity.project_moved, { name: details.to_name });
+      if (details.from_name && !details.to_id) return t(($) => $.activity.project_removed_from, { name: details.from_name });
+      if (!details.to_id && !details.to_name && !details.from_id && !details.from_name) {
+        return t(($) => $.activity.project_changed);
+      }
+      if (!details.to_id) return t(($) => $.activity.project_removed);
+      return t(($) => $.activity.project_changed);
+    }
+    case "label_added": {
+      const labels = activityLabels(entry);
+      const names = labels.map((l) => l.name).join(", ");
+      return names ? t(($) => $.activity.label_added, { name: names }) : t(($) => $.activity.label_added_generic);
+    }
+    case "label_removed": {
+      const labels = activityLabels(entry);
+      const names = labels.map((l) => l.name).join(", ");
+      return names ? t(($) => $.activity.label_removed, { name: names }) : t(($) => $.activity.label_removed_generic);
+    }
+    case "parent_changed": {
+      if (details.to_identifier) return t(($) => $.activity.parent_set, { identifier: details.to_identifier });
+      if (details.from_identifier && !details.to_id) {
+        return t(($) => $.activity.parent_removed_from, { identifier: details.from_identifier });
+      }
+      if (!details.to_id && !details.from_id) return t(($) => $.activity.parent_changed);
+      if (!details.to_id) return t(($) => $.activity.parent_removed);
+      return t(($) => $.activity.parent_changed);
+    }
+    case "stage_changed": {
+      if (details.to) return t(($) => $.activity.stage_set, { stage: details.to });
+      return t(($) => $.activity.stage_removed);
+    }
+    case "blocker_added":
+      return details.blocker_identifier
+        ? t(($) => $.activity.blocker_added, { identifier: details.blocker_identifier })
+        : t(($) => $.activity.blocker_added_hidden);
+    case "blocker_removed":
+      return details.blocker_identifier
+        ? t(($) => $.activity.blocker_removed, { identifier: details.blocker_identifier })
+        : t(($) => $.activity.blocker_removed_hidden);
+    case "pr_linked":
+      return t(($) => $.activity.pr_linked, { pr: activityPRRef(rawDetails) });
+    case "pr_unlinked":
+      return t(($) => $.activity.pr_unlinked, { pr: activityPRRef(rawDetails) });
+    case "property_changed": {
+      const name = details.property_name || "?";
+      if (details.op === "cleared") {
+        return t(($) => $.activity.property_cleared, { name });
+      }
+      let displayValue = typeof rawDetails.value === "string" ? rawDetails.value : "";
+      if (details.property_type === "checkbox") {
+        displayValue = displayValue === "true"
+          ? t(($) => $.activity.property_value_checked)
+          : t(($) => $.activity.property_value_unchecked);
+      } else if (Array.isArray(rawDetails.actor_refs) && resolveActorName) {
+        const names = rawDetails.actor_refs
+          .filter((r): r is { type: string; id: string } =>
+            !!r && typeof r === "object" && typeof (r as { type?: unknown }).type === "string" && typeof (r as { id?: unknown }).id === "string")
+          .map((r) => resolveActorName(r.type, r.id))
+          .filter(Boolean);
+        if (names.length > 0) displayValue = names.join(", ");
+      }
+      if (displayValue) {
+        return t(($) => $.activity.property_set, { name, value: displayValue });
+      }
+      return t(($) => $.activity.property_updated, { name });
+    }
     case "duplicate_marked":
       return t(($) => $.activity.duplicate_marked, {
         identifier: details.original_identifier || "?",
@@ -132,6 +244,31 @@ export function formatActivity(
       return count === 1
         ? t(($) => $.activity.task_failed_single)
         : t(($) => $.activity.task_failed, { count });
+    }
+    case "task_cancelled": {
+      const agentName = details.agent_id && resolveActorName
+        ? resolveActorName("agent", details.agent_id)
+        : null;
+      return agentName
+        ? t(($) => $.activity.task_cancelled_agent, { name: agentName })
+        : t(($) => $.activity.task_cancelled);
+    }
+    case "task_rerun": {
+      const agentName = details.agent_id && resolveActorName
+        ? resolveActorName("agent", details.agent_id)
+        : null;
+      return agentName
+        ? t(($) => $.activity.task_rerun_agent, { name: agentName })
+        : t(($) => $.activity.task_rerun);
+    }
+    case "task_reassigned": {
+      const fromName = details.from_agent_id && resolveActorName
+        ? resolveActorName("agent", details.from_agent_id)
+        : "?";
+      const toName = details.to_agent_id && resolveActorName
+        ? resolveActorName("agent", details.to_agent_id)
+        : "?";
+      return t(($) => $.activity.task_reassigned, { from: fromName, to: toName });
     }
     case "squad_leader_evaluated": {
       const reason = details.reason?.trim();

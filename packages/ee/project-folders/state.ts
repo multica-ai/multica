@@ -35,7 +35,7 @@ export function useProjectFoldersState(wsId: string): ProjectFolders {
       group: t("group_label"),
       noFolder: t("no_folder"),
       empty: t("empty"),
-      newProjectIn: (name) => t("new_project_in_folder", { name }),
+      addTo: (name) => t("add_to_folder", { name }),
     }),
     [t],
   );
@@ -48,7 +48,7 @@ export function useProjectFoldersState(wsId: string): ProjectFolders {
 }
 
 export type FolderDialog =
-  | { kind: "create"; fileProjectId?: string }
+  | { kind: "create"; fileProjectId?: string; parent?: ProjectFolder }
   | { kind: "rename"; folder: ProjectFolder }
   | { kind: "delete"; folder: ProjectFolder };
 

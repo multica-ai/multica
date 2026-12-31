@@ -14,6 +14,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
 const relationMocks = vi.hoisted(() => ({
   removeBlocker: vi.fn(),
   removeBlocking: vi.fn(),
+  updateIssue: vi.fn(),
   openModal: vi.fn(),
   duplicates: [] as unknown[],
 }));
@@ -33,7 +34,12 @@ vi.mock("../../navigation", () => ({
   AppLink: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => <a href={href} className={className}>{children}</a>,
 }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
-  useIssueStatuses: () => ({ categoryOf: () => "unstarted", colorOf: () => null, iconOf: () => null }),
+  useIssueStatuses: () => ({
+    categoryOf: () => "unstarted",
+    colorOf: () => null,
+    iconOf: () => null,
+    isParked: (status: string) => status === "backlog" || status === "icebox",
+  }),
 }));
 const directory = vi.hoisted(() => ({
   agents: [
@@ -60,21 +66,24 @@ afterEach(() => {
   cleanup();
   relationMocks.removeBlocker.mockReset();
   relationMocks.removeBlocking.mockReset();
+  relationMocks.updateIssue.mockReset();
   relationMocks.openModal.mockReset();
   relationMocks.duplicates = [];
 });
 
-function renderSection(issue: Issue) {
-  return renderWithI18n(<QueryClientProvider client={new QueryClient()}><IssueRelationsSection issue={issue} /></QueryClientProvider>);
+function renderSection(issue: Issue, siblings: Issue[] = []) {
+  return renderWithI18n(<QueryClientProvider client={new QueryClient()}>
+    <IssueRelationsSection issue={issue} siblings={siblings} onUpdate={relationMocks.updateIssue} />
+  </QueryClientProvider>);
 }
 
-function waitingIssue(status: string): Issue {
+function waitingIssue(status: string, via = "manual"): Issue {
   return {
     id: "issue-1",
     status,
     parent_issue_id: null,
     blocked_count: 1,
-    blocked_by: [{ id: "b-1", identifier: "TEST-1", title: "Prerequisite", status: "todo", via: "manual", closed: false }],
+    blocked_by: [{ id: "b-1", identifier: "TEST-1", title: "Prerequisite", status: "todo", via, closed: false }],
   } as unknown as Issue;
 }
 
@@ -119,9 +128,9 @@ describe("IssueRelationsSection", () => {
     expect(screen.getByText("1/3 ended")).toBeInTheDocument();
     expect(screen.getByText("Open prerequisite")).toBeInTheDocument();
     expect(screen.queryByText("Finished prerequisite")).not.toBeInTheDocument();
-    // A stage edge belongs to the parent's stages: tagged, and not removable here.
-    expect(screen.getByText("Stage")).toBeInTheDocument();
+    // A stage edge has no edge to delete: its row changes the stage instead.
     expect(screen.queryByRole("button", { name: "Remove T-3" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change stage" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove T-1" }));
     expect(relationMocks.removeBlocker).toHaveBeenCalledWith({ remove_blocked_by: ["t-1"] });
   });
@@ -139,6 +148,24 @@ describe("IssueRelationsSection", () => {
     expect(screen.queryByText("Finished dependent")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove D-1" }));
     expect(relationMocks.removeBlocking).toHaveBeenCalledWith({ dependentId: "d-1", remove: true });
+  });
+
+  it("ends a stage relation by changing this issue's stage", async () => {
+    const issue = {
+      id: "issue-1",
+      status: "todo",
+      parent_issue_id: "parent-1",
+      stage: 1,
+      blocked_count: 0,
+      blocked_by: [],
+      blocking: [ref("d-1", "Later stage", { via: "stage" })],
+    } as unknown as Issue;
+    renderSection(issue, [issue, { id: "d-1", stage: 2 } as unknown as Issue]);
+    fireEvent.click(screen.getByRole("button", { name: "Change stage" }));
+    // The header names the other issue's stage, so the reader knows where to move.
+    expect(await screen.findByText("D-1 is in Stage 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Stage 2"));
+    expect(relationMocks.updateIssue).toHaveBeenCalledWith({ stage: 2 });
   });
 
   it("lists duplicates", async () => {
@@ -170,11 +197,25 @@ describe("IssueRelationsSection", () => {
 });
 
 describe("IssueBlockedMarker", () => {
-  it("flags a waiting issue and stays hidden once the issue is finished", () => {
-    const { rerender } = renderWithI18n(<IssueBlockedMarker issue={waitingIssue("todo")} />);
-    expect(screen.getByLabelText(/Waiting for 1 task/i)).toBeInTheDocument();
-    rerender(<IssueBlockedMarker issue={waitingIssue("done")} />);
-    expect(screen.queryByLabelText(/Waiting for/i)).not.toBeInTheDocument();
+  it("shows the reason, keeps the count accessible and clears with the last blocker", () => {
+    const issue = waitingIssue("todo");
+    const { rerender } = renderWithI18n(<IssueBlockedMarker issue={issue} />);
+    const marker = screen.getByLabelText("Waiting for 1 task");
+    expect(marker.textContent).toBe("Waiting on issues");
+    expect(marker.querySelector("svg")).toBeNull();
+    rerender(<IssueBlockedMarker issue={{ ...issue, blocked_count: 0, blocked_by: [] }} />);
+    expect(screen.queryByText("Waiting on issues")).toBeNull();
+  });
+
+  it.each(["backlog", "icebox", "done", "cancelled"])("hides the marker in %s", (status) => {
+    const { container } = renderWithI18n(<IssueBlockedMarker issue={waitingIssue(status)} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("treats earlier stages like manual blockers", () => {
+    const issue = waitingIssue("todo", "stage");
+    renderWithI18n(<IssueBlockedMarker issue={issue} />);
+    expect(screen.getByText("Waiting on issues")).toBeInTheDocument();
   });
 });
 
@@ -224,12 +265,9 @@ describe("IssueBlockedMarker hover card", () => {
     expect(screen.getByText("Lambda is notified once these end.")).toBeInTheDocument();
   });
 
-  it("says nothing starts without an assignee, and Backlog stays parked", async () => {
+  it("says nothing starts without an assignee", async () => {
     await hover(blockedIssue({ assignee_type: null, assignee_id: null }));
     expect(screen.getByText("No assignee, so nothing starts when these end.")).toBeInTheDocument();
-    cleanup();
-    await hover(blockedIssue({ status: "backlog" }));
-    expect(screen.getByText(/Won't auto-start while in Backlog/)).toBeInTheDocument();
   });
 
   it("counts blockers the viewer cannot see", async () => {

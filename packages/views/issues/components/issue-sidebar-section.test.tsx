@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { IssueSidebarCollapsible, IssueSidebarPropertyGrid, IssueSidebarSectionHeader } from "./issue-sidebar-section";
+import { IssueSidebarCollapsible, IssueSidebarPropertyGrid, IssueSidebarPropertySkeleton, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,16 +58,13 @@ describe("issue sidebar disclosure", () => {
     expect(screen.getByRole("button", { name: "Runs 9" })).toBeInTheDocument();
   });
 
-  it("sizes the property label column by the labels it is given, not the rows present", () => {
+  it("holds the place of rows that are still loading", () => {
     const { container } = render(
-      <IssueSidebarPropertyGrid sizerLabels={["Status", "Fecha de entrega"]}>
-        <div className="col-span-2">row</div>
+      <IssueSidebarPropertyGrid>
+        <IssueSidebarPropertySkeleton rows={3} />
       </IssueSidebarPropertyGrid>,
     );
-    const sizer = container.querySelector("[aria-hidden='true']");
-    expect([...sizer!.children].map((label) => label.getAttribute("data-label"))).toEqual(["Status", "Fecha de entrega"]);
-    expect(sizer!.textContent).toBe("");
-    expect(sizer).toHaveClass("invisible", "col-start-1", "h-0");
+    expect(container.firstElementChild!.childElementCount).toBe(3);
   });
 
   it("toggles IssueSidebarCollapsible content and honors reduced motion", () => {

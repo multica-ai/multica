@@ -165,7 +165,7 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
         data-testid="dev-toolbar-restore"
         onClick={() => setMinimized(false)}
         aria-label="Show dev toolbar"
-        className="fixed bottom-0 left-1/2 z-[100] flex h-4 -translate-x-1/2 items-center gap-1 rounded-t-md border border-b-0 border-border bg-background px-2 font-mono text-micro text-muted-foreground hover:text-foreground"
+        className="fixed bottom-0 left-1/2 z-devtools flex h-4 -translate-x-1/2 items-center gap-1 rounded-t-md border border-b-0 border-border bg-background px-2 font-mono text-micro text-muted-foreground hover:text-foreground"
       >
         {syncDot}
         <span>{build}</span>
@@ -179,7 +179,7 @@ export function DevToolbar({ build, apiUrl, route, onNavigate }: DevToolbarProps
     <div
       data-testid="dev-toolbar"
       style={{ height: BAR_HEIGHT_PX }}
-      className="fixed inset-x-0 bottom-0 z-[100] flex items-center gap-3 border-t border-border bg-background pl-2 pr-0.5 font-mono text-micro text-muted-foreground select-none"
+      className="fixed inset-x-0 bottom-0 z-devtools flex items-center gap-3 border-t border-border bg-background pl-2 pr-0.5 font-mono text-micro text-muted-foreground select-none"
     >
       <style>{RESERVE_BAR_SPACE_CSS}</style>
       <div className="flex min-w-0 items-center gap-3">

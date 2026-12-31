@@ -29,7 +29,7 @@ export function ProjectStatusBadge({ project, handleUpdate, triggerClassName, al
       <DropdownMenuTrigger
         render={
           <button type="button" className={cn(
-            "inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-caption font-medium cursor-pointer hover:opacity-80 transition-opacity",
+            "inline-flex items-center gap-1 whitespace-nowrap rounded-xs px-1.5 py-0.5 text-caption font-medium cursor-pointer hover:opacity-80 transition-opacity",
             statusCfg.badgeBg, statusCfg.badgeText,
             triggerClassName
           )}>
@@ -37,7 +37,7 @@ export function ProjectStatusBadge({ project, handleUpdate, triggerClassName, al
           </button>
         }
       />
-      <DropdownMenuContent align={align} className="w-44">
+      <DropdownMenuContent align={align} className="w-auto min-w-44">
         {PROJECT_STATUS_ORDER.map((s) => (
           <DropdownMenuItem
             key={s}
@@ -70,7 +70,7 @@ export function ProjectPriorityBadge({ project, handleUpdate, triggerClassName, 
             aria-label={iconOnly ? label : undefined}
             title={iconOnly ? label : undefined}
             className={cn(
-              "inline-flex items-center gap-1 rounded-xs px-1.5 py-0.5 text-caption font-medium hover:bg-accent/60 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1 whitespace-nowrap rounded-xs px-1.5 py-0.5 text-caption font-medium hover:bg-accent/60 transition-colors cursor-pointer",
               triggerClassName
             )}
           >
@@ -79,7 +79,7 @@ export function ProjectPriorityBadge({ project, handleUpdate, triggerClassName, 
           </button>
         }
       />
-      <DropdownMenuContent align={align} className="w-44">
+      <DropdownMenuContent align={align} className="w-auto min-w-44">
         {PROJECT_PRIORITY_ORDER.map((p) => (
           <DropdownMenuItem key={p} onClick={() => handleUpdate({ priority: p as ProjectPriority })}>
             <PriorityIcon priority={p} />

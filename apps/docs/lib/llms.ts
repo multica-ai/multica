@@ -99,7 +99,7 @@ export async function docsIndexMarkdown(lang: Lang): Promise<string> {
   return [
     "# Multica Docs",
     "",
-    "> Multica is a source-available workspace where people assign issues to AI coding agents the way they would to a teammate. Agents run on runtimes you control, with the coding tools you already use, and report progress back on the issue. Use Multica Cloud, the desktop app, or self-host it.",
+    "> Multica is the team workspace for coding agents. Connect Antigravity, Claude Code, Codex, and more to one shared board — run bug fixes, PR reviews, and scheduled checks on your own machines or in Multica Cloud, with human review built in. Source-available and self-hostable.",
     "",
     `Every page below is Markdown. On the site, append \`.md\` to a page URL or request it with \`Accept: text/markdown\`. The whole documentation is in [one file](${DOCS_URL}${langPrefix(lang)}/llms-full.txt). Other languages: ${otherLanguages}.`,
     "",

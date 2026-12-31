@@ -4,6 +4,8 @@ type ImmersiveCapableAPI = {
   setImmersiveMode?: (immersive: boolean) => Promise<void> | void;
 };
 
+let activeHolders = 0;
+
 function getDesktopAPI(): ImmersiveCapableAPI | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as unknown as { desktopAPI?: ImmersiveCapableAPI }).desktopAPI;
@@ -14,8 +16,9 @@ function getDesktopAPI(): ImmersiveCapableAPI | undefined {
  *
  * On macOS desktop this hides the traffic-light window controls so full-screen
  * modals (e.g. create-workspace) can place UI in the top-left corner without
- * fighting the native controls' hit-test. On web or non-macOS desktop this
- * is a no-op.
+ * fighting the native controls' hit-test. Elsewhere this is a no-op: Windows
+ * caption buttons cannot be hidden, so overlays start below them with
+ * `--window-controls-inset-top`.
  *
  * `enabled=false` skips the IPC call (and cleanup) entirely, so a caller that
  * conditionally wants traffic lights visible — like onboarding, which has no
@@ -26,9 +29,13 @@ export function useImmersiveMode(enabled: boolean = true): void {
   useEffect(() => {
     if (!enabled) return;
     const api = getDesktopAPI();
-    api?.setImmersiveMode?.(true);
+    // Overlays nest (the attachment viewer opens on top of the deliverables
+    // overview), so only the first holder enters and the last one leaves.
+    activeHolders += 1;
+    if (activeHolders === 1) api?.setImmersiveMode?.(true);
     return () => {
-      api?.setImmersiveMode?.(false);
+      activeHolders -= 1;
+      if (activeHolders === 0) api?.setImmersiveMode?.(false);
     };
   }, [enabled]);
 }

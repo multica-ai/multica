@@ -1,14 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { GitPullRequest, Inbox, Megaphone, UserRound, Zap } from "@multica/ui/icons";
+import { Bug, Clock, GitPullRequest, UserRound, Zap } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale } from "../../i18n";
 import type { DemoDict } from "../../i18n/types";
 import { focusRing } from "../primitives";
-import { BarList, Checklist, DocPreview, LoadChart, PullRequest, Replies, ReportCluster, TimeoutChart } from "./hero-blocks";
+import { BarList, Checklist, LoadChart, PullRequest, Replies, ReportCluster, TimeoutChart } from "./hero-blocks";
 import { HeroBoard, type Card, type Priority, type Status, type Workflow } from "./hero-board";
-import { BACKEND, CONTENT, FRONTEND, LEAD, LEO, MIA, QA, RESEARCH, SAM, TRIAGE, formatAge, type Actor, type Age } from "./mock-kit";
+import { BACKEND, FRONTEND, LEAD, LEO, MIA, QA, TRIAGE, formatAge, type Actor, type Age } from "./mock-kit";
 
 /*
  * The hero demo: three workflows, each with its own custom statuses and
@@ -65,48 +65,48 @@ const SHIP_CARDS: Record<string, CardShape[]> = {
   ],
 };
 
-const LAUNCH_STATUSES: StatusShape[] = [
-  { key: "brief", category: "unstarted", icon: "circle", color: "#64748b", handler: SAM },
-  { key: "research", category: "started", icon: "half", color: "#06b6d4", handler: RESEARCH },
-  { key: "draft", category: "started", icon: "half", color: "#8b5cf6", handler: CONTENT },
-  { key: "edit", category: "started", icon: "three_quarters", color: "#ec4899", handler: SAM },
-  { key: "published", category: "done", icon: "check", color: "#22c55e" },
+const CHECKS_STATUSES: StatusShape[] = [
+  { key: "scheduled", category: "unstarted", icon: "dotted", color: "#64748b", handler: LEAD },
+  { key: "investigate", category: "started", icon: "half", color: "#06b6d4", handler: QA },
+  { key: "fix", category: "started", icon: "half", color: "#8b5cf6", handler: BACKEND },
+  { key: "review", category: "started", icon: "three_quarters", color: "#ec4899", handler: MIA },
+  { key: "merged", category: "done", icon: "check", color: "#22c55e" },
 ];
 
-const LAUNCH_CARDS: Record<string, CardShape[]> = {
-  brief: [
-    { id: "ACM-213", priority: "low", assignee: SAM, age: "2h" },
-    { id: "ACM-211", priority: "medium", assignee: SAM, age: "5h" },
-    { id: "ACM-210", priority: "medium", assignee: SAM, age: "6h" },
-    { id: "ACM-208", priority: "low", assignee: MIA, age: "1d" },
-    { id: "ACM-207", priority: "medium", assignee: SAM, age: "1d" },
+const CHECKS_CARDS: Record<string, CardShape[]> = {
+  scheduled: [
+    { id: "ACM-213", priority: "low", assignee: LEAD, age: "2h" },
+    { id: "ACM-211", priority: "medium", assignee: LEAD, age: "5h" },
+    { id: "ACM-210", priority: "medium", assignee: LEAD, age: "6h" },
+    { id: "ACM-208", priority: "low", assignee: QA, age: "1d" },
+    { id: "ACM-207", priority: "medium", assignee: BACKEND, age: "1d" },
   ],
-  research: [
-    { id: "ACM-209", priority: "medium", assignee: RESEARCH, working: true, age: "3m" },
-    { id: "ACM-203", priority: "high", assignee: RESEARCH, age: "1h" },
-    { id: "ACM-202", priority: "medium", assignee: RESEARCH, age: "2h" },
-    { id: "ACM-201", priority: "low", assignee: RESEARCH, age: "4h" },
+  investigate: [
+    { id: "ACM-209", priority: "medium", assignee: QA, working: true, age: "3m" },
+    { id: "ACM-203", priority: "high", assignee: QA, age: "1h" },
+    { id: "ACM-202", priority: "medium", assignee: QA, age: "2h" },
+    { id: "ACM-201", priority: "low", assignee: LEAD, age: "4h" },
   ],
-  draft: [
-    { id: "ACM-204", priority: "high", assignee: CONTENT, working: true, age: "now" },
-    { id: "ACM-199", priority: "medium", assignee: CONTENT, age: "1h" },
-    { id: "ACM-195", priority: "medium", assignee: CONTENT, age: "2h" },
-    { id: "ACM-194", priority: "medium", assignee: CONTENT, age: "3h" },
-    { id: "ACM-192", priority: "low", assignee: CONTENT, age: "5h" },
+  fix: [
+    { id: "ACM-204", priority: "high", assignee: BACKEND, working: true, age: "now" },
+    { id: "ACM-199", priority: "medium", assignee: FRONTEND, age: "1h" },
+    { id: "ACM-195", priority: "medium", assignee: BACKEND, age: "2h" },
+    { id: "ACM-194", priority: "medium", assignee: BACKEND, age: "3h" },
+    { id: "ACM-192", priority: "low", assignee: FRONTEND, age: "5h" },
   ],
-  edit: [
-    { id: "ACM-198", priority: "medium", assignee: SAM, age: "20m" },
-    { id: "ACM-196", priority: "medium", assignee: SAM, age: "3h" },
-    { id: "ACM-188", priority: "low", assignee: SAM, age: "4h" },
-    { id: "ACM-186", priority: "medium", assignee: SAM, age: "5h" },
+  review: [
+    { id: "ACM-198", priority: "medium", assignee: MIA, age: "20m" },
+    { id: "ACM-196", priority: "medium", assignee: MIA, age: "3h" },
+    { id: "ACM-188", priority: "low", assignee: LEO, age: "4h" },
+    { id: "ACM-186", priority: "medium", assignee: MIA, age: "5h" },
   ],
-  published: [
-    { id: "ACM-193", priority: "medium", assignee: SAM, age: "1h" },
-    { id: "ACM-190", priority: "high", assignee: MIA, age: "4h" },
-    { id: "ACM-187", priority: "medium", assignee: SAM, age: "1d" },
-    { id: "ACM-182", priority: "medium", assignee: CONTENT, age: "2d" },
-    { id: "ACM-181", priority: "medium", assignee: SAM, age: "3d" },
-    { id: "ACM-180", priority: "low", assignee: CONTENT, age: "4d" },
+  merged: [
+    { id: "ACM-193", priority: "medium", assignee: MIA, age: "1h" },
+    { id: "ACM-190", priority: "high", assignee: LEO, age: "4h" },
+    { id: "ACM-187", priority: "medium", assignee: MIA, age: "1d" },
+    { id: "ACM-182", priority: "medium", assignee: LEO, age: "2d" },
+    { id: "ACM-181", priority: "medium", assignee: MIA, age: "3d" },
+    { id: "ACM-180", priority: "low", assignee: LEO, age: "4d" },
   ],
 };
 
@@ -158,8 +158,8 @@ const TRIAGE_CARDS: Record<string, CardShape[]> = {
 /** Every card the board shows, by workflow, so the dictionaries can be checked for a title per card. */
 export const HERO_CARD_IDS = {
   ship: Object.values(SHIP_CARDS).flat().map((card) => card.id),
-  launch: Object.values(LAUNCH_CARDS).flat().map((card) => card.id),
   triage: Object.values(TRIAGE_CARDS).flat().map((card) => card.id),
+  checks: Object.values(CHECKS_CARDS).flat().map((card) => card.id),
 };
 
 function named(shapes: StatusShape[], names: Record<string, string>): Status[] {
@@ -183,8 +183,8 @@ function columns(
 }
 
 function buildWorkflows({ app, hero }: DemoDict, due: (month: number, day: number) => string) {
-  const { ship, launch, triage, blocks } = hero;
-  const checks = (tests: number) => [blocks.checks.build, blocks.tests.replace("{count}", String(tests)), blocks.checks.lint];
+  const { ship, checks: nightly, triage, blocks } = hero;
+  const prChecks = (tests: number) => [blocks.checks.build, blocks.tests.replace("{count}", String(tests)), blocks.checks.lint];
 
   const SHIP: Workflow = {
     id: "ship",
@@ -211,7 +211,7 @@ function buildWorkflows({ app, hero }: DemoDict, due: (month: number, day: numbe
         body: (
           <>
             {ship.built.comment}
-            <PullRequest number={318} title={ship.built.pr} added={184} removed={12} checks={checks(212)} />
+            <PullRequest number={318} title={ship.built.pr} added={184} removed={12} checks={prChecks(212)} />
           </>
         ),
       },
@@ -246,55 +246,55 @@ function buildWorkflows({ app, hero }: DemoDict, due: (month: number, day: numbe
     still: 6,
   };
 
-  const LAUNCH: Workflow = {
-    id: "launch",
-    project: launch.project,
-    statuses: named(LAUNCH_STATUSES, launch.statuses),
-    cards: columns(LAUNCH_CARDS, launch.cards, app.ago),
-    focus: { id: "ACM-212", priority: "high", due: due(6, 18), ...launch.focus },
+  const CHECKS: Workflow = {
+    id: "checks",
+    project: nightly.project,
+    statuses: named(CHECKS_STATUSES, nightly.statuses),
+    cards: columns(CHECKS_CARDS, nightly.cards, app.ago),
+    focus: { id: "ACM-212", priority: "high", due: due(6, 18), ...nightly.focus },
     timeline: [
-      { kind: "created", by: "Sam Rivera", icon: <UserRound className="size-3.5" /> },
-      { kind: "status", actor: SAM, from: "brief", to: "research", handoff: RESEARCH },
+      { kind: "created", by: nightly.autopilot, icon: <Zap className="size-3.5" />, handoff: LEAD },
+      { kind: "status", actor: LEAD, from: "scheduled", to: "investigate", handoff: QA },
       {
         kind: "comment",
-        actor: RESEARCH,
+        actor: QA,
         body: (
           <>
-            {launch.research.comment}
+            {nightly.scan.comment}
             <BarList
-              title={launch.research.title}
-              aside={launch.research.aside}
-              bars={[18, 12, 9].map((value, index) => ({ label: launch.research.bars[index] ?? "", value }))}
+              title={nightly.scan.title}
+              aside={nightly.scan.aside}
+              bars={[18, 12, 7].map((value, index) => ({ label: nightly.scan.bars[index] ?? "", value }))}
             />
           </>
         ),
       },
-      { kind: "status", actor: RESEARCH, from: "research", to: "draft", handoff: CONTENT },
+      { kind: "status", actor: QA, from: "investigate", to: "fix", handoff: BACKEND },
       {
         kind: "comment",
-        actor: CONTENT,
+        actor: BACKEND,
         body: (
           <>
-            {launch.draft.comment}
-            <DocPreview title="autopilots-launch.md" meta={launch.draft.meta} />
+            {nightly.fixed.comment}
+            <PullRequest number={341} title={nightly.fixed.pr} added={64} removed={19} checks={prChecks(186)} />
           </>
         ),
       },
-      { kind: "status", actor: CONTENT, from: "draft", to: "edit", handoff: SAM },
-      { kind: "comment", actor: SAM, body: launch.edited },
-      { kind: "status", actor: SAM, from: "edit", to: "published" },
+      { kind: "status", actor: BACKEND, from: "fix", to: "review", handoff: MIA },
+      { kind: "comment", actor: MIA, body: nightly.approved },
+      { kind: "status", actor: MIA, from: "review", to: "merged" },
     ],
     stages: [
-      { status: "brief", panel: false, entries: 1, working: false, hold: 2400 },
-      { status: "brief", panel: true, entries: 1, working: false, hold: 1600 },
-      { status: "research", panel: true, entries: 2, working: true, hold: 2000 },
-      { status: "research", panel: true, entries: 3, working: true, hold: 2700 },
-      { status: "draft", panel: true, entries: 4, working: true, hold: 2000 },
-      { status: "draft", panel: true, entries: 5, working: true, hold: 2700 },
-      { status: "edit", panel: true, entries: 6, working: false, hold: 2000 },
-      { status: "edit", panel: true, entries: 7, working: false, hold: 2000 },
-      { status: "published", panel: true, entries: 8, working: false, hold: 2600 },
-      { status: "published", panel: false, entries: 8, working: false, hold: 3000 },
+      { status: "scheduled", panel: false, entries: 1, working: true, hold: 2400 },
+      { status: "scheduled", panel: true, entries: 1, working: true, hold: 1600 },
+      { status: "investigate", panel: true, entries: 2, working: true, hold: 2000 },
+      { status: "investigate", panel: true, entries: 3, working: true, hold: 2700 },
+      { status: "fix", panel: true, entries: 4, working: true, hold: 2000 },
+      { status: "fix", panel: true, entries: 5, working: true, hold: 2700 },
+      { status: "review", panel: true, entries: 6, working: false, hold: 2000 },
+      { status: "review", panel: true, entries: 7, working: false, hold: 2000 },
+      { status: "merged", panel: true, entries: 8, working: false, hold: 2600 },
+      { status: "merged", panel: false, entries: 8, working: false, hold: 3000 },
     ],
     still: 5,
   };
@@ -342,7 +342,7 @@ function buildWorkflows({ app, hero }: DemoDict, due: (month: number, day: numbe
         body: (
           <>
             {triage.fixed.comment}
-            <PullRequest number={326} title={triage.fixed.pr} added={96} removed={31} checks={checks(148)} />
+            <PullRequest number={326} title={triage.fixed.pr} added={96} removed={31} checks={prChecks(148)} />
           </>
         ),
       },
@@ -383,8 +383,8 @@ function buildWorkflows({ app, hero }: DemoDict, due: (month: number, day: numbe
 
   return [
     { key: "ship", workflow: SHIP, icon: GitPullRequest },
-    { key: "launch", workflow: LAUNCH, icon: Megaphone },
-    { key: "triage", workflow: FEEDBACK, icon: Inbox },
+    { key: "triage", workflow: FEEDBACK, icon: Bug },
+    { key: "checks", workflow: CHECKS, icon: Clock },
   ] as const;
 }
 

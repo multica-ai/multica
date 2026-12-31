@@ -14,7 +14,9 @@ const ROUTE_META: Readonly<Record<string, MetaPage>> = {
   "/contact-sales": "contactSales",
   "/download": "download",
   "/licensing": "licensing",
+  "/pricing": "pricing",
   "/privacy": "privacy",
+  "/terms": "terms",
 };
 
 /** Dictionary copy as Markdown, with root-relative links made absolute. */

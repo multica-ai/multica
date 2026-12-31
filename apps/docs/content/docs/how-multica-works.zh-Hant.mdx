@@ -28,10 +28,10 @@ import { RunPathDemo } from "@/components/demos/run-path-demo";
 | AI 代理配置與 skill | 程式碼目錄和本地檔案 |
 | 執行狀態、執行記錄和結果 | 實際的檔案修改與命令執行 |
 
-這條邊界在 Multica Cloud 和自託管中相同。
+這條邊界在 Multica Cloud 和自託管中相同。工具輸入、輸出預覽和 AI 代理回覆中的程式碼片段都可能儲存在伺服器的[執行記錄](/daemon-runtimes)中。
 
 <Callout type="warning">
-有一個例外：儲存到 AI 代理 `custom_env` 的內容會存放在 Multica 伺服器端，執行時傳給執行時。不希望離開你電腦的 secret，不要寫進 `custom_env`。
+儲存到 AI 代理 `custom_env` 的內容會存放在 Multica 伺服器端，執行時傳給執行時。不希望離開你電腦的 secret，不要寫進 `custom_env`。
 </Callout>
 
 ## AI 代理的觸發方式

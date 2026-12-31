@@ -28,6 +28,10 @@ func TestRuntimePendingRedisKeysShareClusterHashTag(t *testing.T) {
 			updateKey("req-1"),
 			updatePendingKey("runtime-1"),
 		},
+		"github star claim": {
+			githubStarRelayPendingKey("runtime-1"),
+			githubStarRelayKey("req-1"),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			want := redisClusterHashTag(keys[0])

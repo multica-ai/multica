@@ -3,10 +3,11 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
+import { COALESCED_REFRESH_WINDOW_MS, flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread } from "../types";
 import { useMarkInboxRead } from "./mutations";
 import {
@@ -37,15 +38,25 @@ import {
  */
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-afterEach(cleanup);
+// A write refetches on a timer (`scheduleInboxRefresh`). On the real clock,
+// where it fires among the steps depends on how fast the machine is.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const WS = "ws-1";
-// Deterministic, so the range is a fixed set of interleavings. Seeds 4, 16 and
-// 21 fail against the pre-fix code (a list refresh swallowed by the list's
-// first load) — the range keeps them so this guard has proven teeth, at a
-// fraction of the cost of a wider sweep. The mechanism itself is pinned
-// directly in ws-updaters.test.ts; this covers the interleavings around it.
-const SEEDS = 25;
+// Deterministic, so this is a fixed set of interleavings. Seed 244 fails when
+// a list refresh does not cancel first (it is swallowed by the list's first
+// load), so this guard has proven teeth at a fraction of the cost of a wider
+// sweep. The mechanism itself is pinned directly in ws-updaters.test.ts; this
+// covers the interleavings around it.
+const SEEDS = [...Array.from({ length: 25 }, (_, i) => i + 1), 242, 244, 343];
+// Long enough for a write's debounced refresh to land among the steps.
+const STEP_MS = 20;
 
 // Deterministic PRNG, so a failing interleaving replays exactly by seed.
 function mulberry32(seed: number) {
@@ -117,9 +128,9 @@ class FakeServer {
   }
 }
 
-async function tick() {
+async function tick(ms = STEP_MS) {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.advanceTimersByTimeAsync(ms);
   });
 }
 
@@ -127,7 +138,7 @@ function unreadIn(list: InboxItem[] | undefined) {
   return deduplicateInboxItems(list ?? []).filter((r) => r.read !== true);
 }
 
-it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))(
+it.each(SEEDS)(
   "badge converges on the listed unread rows (seed %i)",
   async (seed) => {
     const rand = mulberry32(seed);
@@ -211,6 +222,8 @@ it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))(
           const event = events.shift()!;
           await act(async () => event(qc));
         }
+        // The coalescing window of a new notification closes now and then.
+        if (step % 10 === 9) void flushCoalescedRefresh(qc, WS);
         await tick();
       }
 
@@ -226,7 +239,11 @@ it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))(
         }
         for (let i = 0; i < 4; i++) await tick();
       }
-      for (let i = 0; i < 6; i++) await tick();
+      // Then close the refresh windows until one passes without a new request.
+      do {
+        while (pending.length) await act(async () => pending.shift()!());
+        await tick(COALESCED_REFRESH_WINDOW_MS);
+      } while (pending.length);
 
       const truth = server.unread();
       expect({

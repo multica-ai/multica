@@ -18,7 +18,7 @@ func TestAntigravityToolsWithSlowConsumer(t *testing.T) {
 			t.Parallel()
 			const calls = 400 // More lifecycle events than the message buffer holds.
 			var script strings.Builder
-			script.WriteString("#!/bin/sh\n")
+			script.WriteString("#!/bin/sh\ncat >/dev/null\n")
 			for i := 0; i < calls; i++ {
 				fmt.Fprintf(&script, "printf '%%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":%d,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"read_file\",\"tool_info\":{\"output\":\"ok\"}}}'\n", i)
 			}
@@ -96,6 +96,12 @@ func TestAntigravityToolInputNormalization(t *testing.T) {
 		{"shell command", "run_command", map[string]any{"CommandLine": "echo hello", "Cwd": "/workspace"}, map[string]any{"Cwd": "/workspace", "command": "echo hello"}},
 		{"file read", "view_file", map[string]any{"AbsolutePath": "/workspace/a.go"}, map[string]any{"file_path": "/workspace/a.go"}},
 		{
+			name: "file read by path", tool: "read_file",
+			input: map[string]any{"Path": "/workspace/a.go", "StartLine": 1, "EndLine": 20},
+			want:  map[string]any{"file_path": "/workspace/a.go", "StartLine": 1, "EndLine": 20},
+		},
+		{"file edit by path", "edit_file", map[string]any{"Path": "/workspace/a.go"}, map[string]any{"file_path": "/workspace/a.go"}},
+		{
 			name: "file write", tool: "write_to_file",
 			input: map[string]any{"TargetFile": "/workspace/a.go", "CodeContent": "package main\n"},
 			want:  map[string]any{"file_path": "/workspace/a.go", "content": "package main\n"},
@@ -139,12 +145,12 @@ func TestAntigravityToolInputNormalization(t *testing.T) {
 		{"empty path retained", "view_file", map[string]any{"AbsolutePath": ""}, map[string]any{"AbsolutePath": ""}},
 		{"canonical fields win", "run_command", map[string]any{"CommandLine": "other", "command": "original", "AbsolutePath": "other", "file_path": "original"}, map[string]any{"CommandLine": "other", "command": "original", "AbsolutePath": "other", "file_path": "original"}},
 		{"explicit canonical null retained", "run_command", map[string]any{"CommandLine": "other", "command": nil}, map[string]any{"CommandLine": "other", "command": nil}},
-		{"invalid aliases ignored", "custom", map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": ""}, map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": ""}},
+		{"invalid aliases ignored", "custom", map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": "", "Path": ""}, map[string]any{"CommandLine": 123, "AbsolutePath": nil, "TargetFile": "", "Path": ""}},
 		{"unknown parameters retained", "custom", map[string]any{"custom": true}, map[string]any{"custom": true}},
 		{"missing parameters", "run_command", nil, nil},
 	}
 	for _, tt := range tests {
-		for _, state := range []string{"ACTIVE", "DONE"} {
+		for _, state := range []string{"ACTIVE", "DONE", "ERROR"} {
 			t.Run(tt.name+"/"+state, func(t *testing.T) {
 				before, err := json.Marshal(tt.input)
 				if err != nil {
@@ -209,6 +215,24 @@ func TestAntigravityToolMessages(t *testing.T) {
 			},
 		},
 		{
+			name: "active to error closes once and ignores later snapshots",
+			steps: []string{
+				`{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}`, `{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","error":{"type":"TOOL_ERROR","message":"file does not exist"}}}`,
+				`{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"message":"repeated"}}}`, `{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file"}`,
+			},
+			want: []Message{{Type: MessageToolUse, CallID: "agy-step-2", Tool: "read_file"}, {Type: MessageToolResult, CallID: "agy-step-2", Tool: "read_file", Output: "Tool error: TOOL_ERROR: file does not exist"}},
+		},
+		{
+			name:  "single error snapshot closes once with a fallback detail",
+			steps: []string{`{"step_index":2,"state":"error","step_type":"tool","tool_info":{"name":"run_command"}}`, `{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"error":{"message":"late detail"}}}`},
+			want:  []Message{{Type: MessageToolUse, CallID: "agy-step-2", Tool: "run_command"}, {Type: MessageToolResult, CallID: "agy-step-2", Tool: "run_command", Output: "Tool error: tool failed"}},
+		},
+		{
+			name:  "error with output and no details",
+			steps: []string{`{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"output":{"reason":"failed"}}}`},
+			want:  []Message{{Type: MessageToolUse, CallID: "agy-step-2", Tool: "run_command"}, {Type: MessageToolResult, CallID: "agy-step-2", Tool: "run_command", Output: "Tool error: tool failed\n" + `{"reason":"failed"}`}},
+		},
+		{
 			name:  "failure detail survives prefix truncation of verbose output",
 			steps: []string{fmt.Sprintf(`{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":%q,"error":{"message":"exit 1"}}}`, verboseOutput)},
 			want: []Message{
@@ -260,6 +284,54 @@ func TestAntigravityToolMessages(t *testing.T) {
 	}
 }
 
+func TestAntigravitySubagentToolLifecycle(t *testing.T) {
+	t.Parallel()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
+cat <<'EOF'
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"send_message","tool_info":{"output":"sent"}}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"tool","tool_name":"send_message","tool_info":{"output":"sent"}}}
+{"event":"result","result":{"status":"SUCCESS","response":"Finished"}}
+EOF
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(t.Context(), "ignored", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Message
+	for msg := range session.Messages {
+		if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+			got = append(got, msg)
+		}
+	}
+	want := []Message{
+		{Type: MessageToolUse, Tool: "invoke_subagent", CallID: "agy-step-1"},
+		{Type: MessageToolUse, Tool: "send_message", CallID: "agy-step-2"},
+		{Type: MessageToolResult, Tool: "send_message", CallID: "agy-step-2", Output: "sent"},
+		{Type: MessageToolResult, Tool: "invoke_subagent", CallID: "agy-step-1"},
+		{Type: MessageToolUse, Tool: "invoke_subagent", CallID: "agy-step-3"},
+		{Type: MessageToolResult, Tool: "invoke_subagent", CallID: "agy-step-3", Output: "Tool error: tool failed"},
+		{Type: MessageToolUse, Tool: "send_message", CallID: "agy-step-4"},
+		{Type: MessageToolResult, Tool: "send_message", CallID: "agy-step-4", Output: "sent"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tool lifecycle messages = %+v, want %+v", got, want)
+	}
+	if result := <-session.Result; result.Status != "completed" || result.Output != "Finished" {
+		t.Fatalf("unexpected execution result: %+v", result)
+	}
+}
+
 // The fake stays alive until the test receives its tool event. This proves
 // delivery is live, rather than reconstructed after process completion.
 func TestAntigravityToolsStreamBeforeProcessExit(t *testing.T) {
@@ -268,6 +340,7 @@ func TestAntigravityToolsStreamBeforeProcessExit(t *testing.T) {
 	release := filepath.Join(dir, "release")
 	fakePath := filepath.Join(dir, "agy")
 	writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat >/dev/null
 printf '%%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hello"}}}}'
 while [ ! -f %q ]; do sleep 0.01; done
 printf '%%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":"hello\n"}}}'

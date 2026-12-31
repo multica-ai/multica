@@ -27,6 +27,22 @@ CHAT_LIST_BASELINE=1 PLAYWRIGHT_BASE_URL=http://localhost:3001 pnpm exec playwri
 its report format and comparisons are unchanged. Session data is still fetched
 in full: these checks measure rendering, not API pagination or network savings.
 
+## Chat compose focus
+
+`chat-compose-focus.spec.ts` checks where the cursor lands after each way of
+switching to a chat: a Chat list row (click and Enter), a new chat, the command
+palette (search and Recent), the sidebar's Chat peek, and the floating window's
+history, bottom-bar chips, bottom-bar history and Ask Multica. In each case
+`document.activeElement` must be the compose editor, and typing must land in it.
+A page load, a reload and Back/Forward must leave focus alone, and so must a
+switch on a touch screen (`hasTouch`, `pointer: coarse`), where focusing would
+raise the keyboard over the conversation. Same synthetic boundaries as the
+chat session lists; only unanswered chat calls fail it.
+
+```bash
+PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test --config=playwright.perf.config.ts chat-compose-focus.spec.ts
+```
+
 ## Agent recent work
 
 `agent-recent-work.spec.ts` opens the real agent detail page, reveals 1,000
@@ -50,6 +66,23 @@ build with `AGENT_WORK_BASELINE=1`. Both sides keep API pagination; the baseline
 asserts that all 1,000 revealed rows stay mounted while the new renderer keeps
 fewer than 50. JSON attachments report the observed row counts and cursors;
 these are rendering checks, not backend or network-throughput benchmarks.
+
+## Switching between chats
+
+`chat-switch.spec.ts` opens the top ten of fourteen synthetic chats, one of them
+long, on the Chat page (by click and by keyboard), on a phone and in the floating
+window, with 80 ms of added latency on every API response. For each switch it
+samples painted frames and reports the time until the newest message is on
+screen, frames that showed a skeleton, how far that message moved afterwards and
+the longest task. The Chat page run also reports the chat requests made after
+load, the most in flight at once, and the heap before and after. A last scenario
+reconnects the socket and finishes a turn in a chat that isn't open, and checks
+that neither requests anything for an unopened chat until it is opened.
+
+A skeleton, a shift or an extra request fails the run; the timings are samples,
+not thresholds. Run it like the other scenarios, against a build with
+`NEXT_PUBLIC_API_URL=''`. Set `CHAT_SWITCH_BASELINE=1` to measure an older build
+without those assertions.
 
 ## What it runs against
 
@@ -219,7 +252,8 @@ UI against a real local API, with a seeded "large workspace":
   two issues: `large` (300 comments, 80 images, 70 runs, 40 sub-issues) and
   `p99` (54 / 54 / 36 / 38, the non-zero p99 of a production sample).
 - **inbox**: click through twenty rows of the Work panel's Inbox, then go back
-  and forth between the first five. `PERF_INBOX_ROWS=20` (default) uses the
+  and forth between the first five. `PERF_LAYOUT=v1` does the same on the
+  Multica 1.0 Inbox page (below). `PERF_INBOX_ROWS=20` (default) uses the
   largest section limit; `PERF_INBOX_ROWS=all` first presses "Show N more".
   A switch ends when the notified comment is in view; `PERF_INBOX_UNTIL=title`
   ends it at the issue title instead, for refs older than #10872 that do not
@@ -272,6 +306,27 @@ settings above pass through. It writes `base.json`, `head.json` and
 it to the PR. The **UI performance report** workflow does not offer these
 scenarios, because a GitHub runner has no local API to run them against.
 
+### Inbox in the Multica 1.0 layout
+
+The Inbox scenarios (`core-inbox`, `desktop-inbox`, `desktop-memory` and
+`inbox-heap`) run in the classic layout unless `PERF_LAYOUT=v1` is set. The
+1.0 layout needs its flag on in the API, which reads it only at startup:
+
+```bash
+make up C=api ARGS="--ephemeral"      # creates the env file
+echo FF_MULTICA_V1=true >> .env.worktree   # .env in a primary checkout
+make down C=api && make up C=api ARGS="--ephemeral"
+```
+
+Leave the flag on for both layouts: classic samples pick the classic layout
+through the app's own per-user switch, so they measure the same thing either
+way. With the flag off, `PERF_LAYOUT=v1` fails instead of measuring the
+classic layout. The 1.0 list is virtualized and always holds the whole Inbox,
+so `PERF_INBOX_ROWS=all` does not apply, and a row is scrolled into view before
+its click is timed. `desktop-idle` follows `PERF_LAYOUT` too; `core-issue` and
+`desktop-tabs` always use the classic layout. Refs from before the 1.0 layout
+can only be measured in classic.
+
 ## Desktop: tab switches and Inbox clicks
 
 `desktop-tabs.spec.ts` measures what only Desktop has, in the real Electron
@@ -282,15 +337,18 @@ unmounts the outgoing page and mounts the incoming one from the Query cache.
 - **tabs**: open six tabs (issue list, Inbox, the `large` issue read down to
   its notified comment, `p99`, a 120-comment and a small issue), then click
   through the tab strip twice.
-- **inbox**: the core-path Inbox scenario inside Desktop: click twenty Work
-  panel Inbox rows, then go back and forth between the first five.
+- **inbox**: the core-path Inbox scenario inside Desktop: click twenty Inbox
+  rows, then go back and forth between the first five. `@v1` after a build's
+  path in `PERF_DESKTOP_TARGETS` measures it in the Multica 1.0 layout, so one
+  run can alternate both: `classic=<dir>,v1=<dir>@v1`.
 
 Each step reports the time from the click until the content is in view, the
 next paint (Event Timing), main-thread task time and Long Animation Frames,
 plus mounted DOM nodes. Every launch gets a fresh app-data directory and a
 temporary HOME with daemon auto-start off, so it never touches an installed
 Multica, its CLI profiles or its daemon, and hands the `multica://` handler
-back on exit.
+back on exit. It exits the app directly, because Desktop's own quit asks for
+confirmation in a native dialog.
 
 ```bash
 make up C=api ARGS="--ephemeral"
@@ -308,6 +366,23 @@ checkout's `apps/desktop/out`); `PERF_REPEATS`, `PERF_WARMUP` and
 `PERF_CPU_THROTTLE` work as in the core-path benchmark. `PERF_TRACE_DIR`
 writes a Chrome trace and CPU profile of the last round's last tab cycle.
 The renderer bundle is not minified, so profiles carry real function names.
+
+For a network comparison run both builds together twice, once with
+`PERF_LATENCY_MS=0` and once with `PERF_LATENCY_MS=150`. CDP applies the
+delay to renderer traffic before loading the benchmark workspace, including
+prefetch. The API is real. Bandwidth is unlimited. Each round reports median
+API header time. Each issue open also reports the timeline request start
+and end relative to navigation when observed in Resource Timing. A null
+entry alone cannot distinguish a warm cache from an unfinished request.
+
+Inbox and the long tab restore require the specific target comment to be
+visible, including opacity. Older reports accepting any body use a different
+endpoint. Use `PERF_TAB_PAIR=1` for just the issue list and the long issue.
+`PERF_DWELL_MS` sets the post-visibility observation window (default 1000).
+Keep it identical across builds. `PERF_SCREENSHOT_DIR` optionally captures
+the settled long-issue Inbox landing in the first measured round.
+The final renderer JS heap sample follows a forced GC after the last timed
+interaction in each round. Use the resource scenarios below for RSS growth.
 
 ## Core paths on Desktop, idle CPU and memory growth
 
@@ -351,15 +426,16 @@ app's output) and `report.md`. `--scenarios` picks a subset (`core-issue`,
 
 CPU and memory come from `ps` (`lib/process-tree.ts`): cumulative CPU time
 and RSS of the Electron main process and its descendants, read from outside
-the app. Processes without an Electron `--type` under it (the local daemon
-Desktop starts, and its agents) are reported as `other` and left out of the
+the app. Processes without an Electron `--type` under it (with `--attach`, the
+local daemon Desktop starts, and its agents) are reported as `other` and left out of the
 app total. Memory is RSS, not macOS's "memory footprint" in Activity Monitor;
 compare it run to run, not with that number.
 
 The app runs unpackaged from `apps/desktop/out` with a production renderer
 bundle; packaging, signing and auto-update are not part of it. It gets its own
-userData directory (`Multica Canary Perf <env>`) and starts signed out; the
-specs sign in as the dataset's user. Keep its window visible: Chromium
+userData directory (`Multica Canary Perf <env>`) and a temporary HOME with
+daemon auto-start off, so no daemon outlives the run. It starts signed out;
+the specs sign in as the dataset's user. Keep its window visible: Chromium
 throttles a hidden window, so `desktop-idle` fails rather than report one.
 
 `--attach` measures the development Desktop of `make up C=desktop
@@ -445,7 +521,7 @@ opens a doc; `--from`, `--link` and `--until` time any other link.
 the length of one command, then starts the dev server again:
 
 ```bash
-make up ARGS="--ephemeral"    # docs also need FF_DOCS_V1=true in the env file
+make up ARGS="--ephemeral"
 make env-exec ARGS="-- node scripts/web-nav-timing.mjs --label dev"
 make web-prod ARGS="-- node scripts/web-nav-timing.mjs --label prod"
 make destroy ARGS="--yes"

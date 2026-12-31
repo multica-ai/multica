@@ -66,17 +66,87 @@ func TestClientIPForRateLimit_IgnoresXFFFromUntrustedSource(t *testing.T) {
 	}
 }
 
-func TestClientIPForRateLimit_MultiHopXFFFirstEntryWins(t *testing.T) {
+func TestClientIPForRateLimit_MultiHopXFFRightmostUntrustedWins(t *testing.T) {
 	h := newClientIPHandler(t, "10.0.0.0/8")
 
-	req := httptest.NewRequest("POST", "/", nil)
-	req.RemoteAddr = "10.1.2.3:9999"
-	// Convention: leftmost entry is the original client; the proxy
-	// appends its own IP as the next hop.
-	req.Header.Set("X-Forwarded-For", "5.5.5.5, 10.0.0.7")
+	cases := []struct {
+		name string
+		xff  []string
+		want string
+	}{
+		{
+			name: "client followed by trusted proxy",
+			xff:  []string{"5.5.5.5, 10.0.0.7"},
+			want: "5.5.5.5",
+		},
+		{
+			name: "spoofed leftmost entry behind single trusted proxy",
+			xff:  []string{"1.2.3.4, 203.0.113.5"},
+			want: "203.0.113.5",
+		},
+		{
+			name: "spoofed leftmost entry behind multi-hop trusted proxies",
+			xff:  []string{"1.2.3.4, 203.0.113.5, 10.0.0.7"},
+			want: "203.0.113.5",
+		},
+		{
+			name: "multiple X-Forwarded-For header lines",
+			xff:  []string{"1.2.3.4", "203.0.113.5, 10.0.0.7"},
+			want: "203.0.113.5",
+		},
+		{
+			name: "ipv4-mapped trusted proxy skipped and client canonicalized",
+			xff:  []string{"1.2.3.4, ::ffff:203.0.113.5, ::ffff:10.0.0.7"},
+			want: "203.0.113.5",
+		},
+		{
+			name: "non-canonical ipv6 canonicalized",
+			xff:  []string{"1.2.3.4, 2001:0db8:0000::0001"},
+			want: "2001:db8::1",
+		},
+		{
+			name: "malformed leftmost entry ignored when rightmost is valid",
+			xff:  []string{"not-an-ip, 203.0.113.5"},
+			want: "203.0.113.5",
+		},
+		{
+			name: "malformed entry stops walk instead of trusting leftmost",
+			xff:  []string{"1.2.3.4, not-an-ip, 10.0.0.7"},
+			want: "10.1.2.3",
+		},
+		{
+			name: "zoned ipv6 entry rejected",
+			xff:  []string{"2001:db8::1%eth0"},
+			want: "10.1.2.3",
+		},
+		{
+			name: "zoned ipv4-mapped entry rejected",
+			xff:  []string{"::ffff:203.0.113.5%eth0"},
+			want: "10.1.2.3",
+		},
+		{
+			name: "zoned ipv4-mapped entry is not treated as trusted proxy",
+			xff:  []string{"1.2.3.4, ::ffff:10.0.0.7%eth0"},
+			want: "10.1.2.3",
+		},
+		{
+			name: "all trusted proxies falls back to RemoteAddr",
+			xff:  []string{"10.0.0.8, 10.0.0.7"},
+			want: "10.1.2.3",
+		},
+	}
 
-	if got := h.clientIPForRateLimit(req); got != "5.5.5.5" {
-		t.Fatalf("multi-hop XFF: got %q, want 5.5.5.5 (leftmost)", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/", nil)
+			req.RemoteAddr = "10.1.2.3:9999"
+			for _, v := range tc.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			if got := h.clientIPForRateLimit(req); got != tc.want {
+				t.Fatalf("XFF=%v: got %q, want %q", tc.xff, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -89,6 +159,33 @@ func TestClientIPForRateLimit_FallsBackToXRealIPWhenXFFEmpty(t *testing.T) {
 
 	if got := h.clientIPForRateLimit(req); got != "7.7.7.7" {
 		t.Fatalf("X-Real-IP fallback: got %q, want 7.7.7.7", got)
+	}
+}
+
+func TestClientIPForRateLimit_RejectsInvalidXRealIP(t *testing.T) {
+	h := newClientIPHandler(t, "10.0.0.0/8")
+
+	for _, val := range []string{"not-an-ip", "2001:db8::1%eth0", "::ffff:203.0.113.5%eth0"} {
+		req := httptest.NewRequest("POST", "/", nil)
+		req.RemoteAddr = "10.1.2.3:9999"
+		req.Header.Set("X-Real-IP", val)
+
+		if got := h.clientIPForRateLimit(req); got != "10.1.2.3" {
+			t.Fatalf("X-Real-IP=%q: got %q, want 10.1.2.3", val, got)
+		}
+	}
+}
+
+func TestClientIPForRateLimit_MalformedXFFDoesNotFallBackToXRealIP(t *testing.T) {
+	h := newClientIPHandler(t, "10.0.0.0/8")
+
+	req := httptest.NewRequest("POST", "/", nil)
+	req.RemoteAddr = "10.1.2.3:9999"
+	req.Header.Set("X-Forwarded-For", "not-an-ip")
+	req.Header.Set("X-Real-IP", "203.0.113.5")
+
+	if got := h.clientIPForRateLimit(req); got != "10.1.2.3" {
+		t.Fatalf("malformed XFF with valid X-Real-IP: got %q, want 10.1.2.3", got)
 	}
 }
 
@@ -118,20 +215,16 @@ func TestClientIPForRateLimit_IPv6UntrustedKeepsRemoteAddr(t *testing.T) {
 	}
 }
 
-func TestRemoteAddrHost(t *testing.T) {
-	cases := []struct {
-		in, want string
-	}{
-		{"203.0.113.5:1234", "203.0.113.5"},
-		{"[::1]:8080", "::1"},
-		{"[2001:db8::1]:443", "2001:db8::1"},
-		{"203.0.113.5", "203.0.113.5"}, // bare, no port
-		{"2001:db8::1", "2001:db8::1"}, // bare IPv6
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := remoteAddrHost(tc.in); got != tc.want {
-			t.Errorf("remoteAddrHost(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+func TestClientIPForRateLimit_ForgedLeadingXFFIgnored(t *testing.T) {
+	// A client can write anything to the left of what our proxy appends.
+	// The key must be the address the trusted proxy saw, not the forgery.
+	h := newClientIPHandler(t, "10.0.0.0/8")
+
+	req := httptest.NewRequest("POST", "/", nil)
+	req.RemoteAddr = "10.1.2.3:9999"
+	req.Header.Set("X-Forwarded-For", "1.1.1.1, 5.5.5.5")
+
+	if got := h.clientIPForRateLimit(req); got != "5.5.5.5" {
+		t.Fatalf("forged XFF: got %q, want 5.5.5.5 (address the trusted proxy appended)", got)
 	}
 }

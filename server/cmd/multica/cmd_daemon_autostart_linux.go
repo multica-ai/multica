@@ -30,35 +30,58 @@ func platformAutostartRefreshAllowed(profile string) bool {
 	return runningUnderOwnSystemdUnit(profile)
 }
 
-// platformDaemonUnderOwnSystemdUnit reports whether THIS process was started
-// by the user unit Multica itself generates. Used by the foreground daemon's
-// binary-update handoff: under our unit it exits with
-// daemonSystemdHandoffExitStatus instead of spawning a successor, because
-// systemd's cgroup cleanup would kill a successor spawned before a clean
-// exit 0 (see runDaemonForeground).
-func platformDaemonUnderOwnSystemdUnit(profile string) bool {
+// platformDaemonUnderOwnSupervisor reports whether THIS process was started
+// by the user unit Multica itself generates. A daemon from an older CLI lets
+// that unit start its successor (see daemonHandoffExitStatus), which then has
+// no MULTICA_DAEMON_HANDOFF and learns here that it may consume the receipt.
+func platformDaemonUnderOwnSupervisor(profile string) bool {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return false
 	}
 	return runningUnderOwnSystemdUnit(profile)
 }
 
+// platformPreventSupervisorRestart leaves systemd alone: a forced stop on
+// Linux keeps its existing behavior.
+func platformPreventSupervisorRestart(string) {}
+
 // runningUnderOwnSystemdUnit matches the unit name against this process's
 // cgroup path — systemd puts the unit name there for user services, so a
 // daemon started by the user's own differently-named unit (INVOCATION_ID set,
-// unit not ours) reads false and keeps the portable spawn handoff.
+// unit not ours) reads false.
 func runningUnderOwnSystemdUnit(profile string) bool {
 	data, err := os.ReadFile(procSelfCgroupPath)
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(data), systemdUnitName(profile))
+	unit := systemdUnitName(profile)
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 || (parts[1] != "" && parts[1] != "name=systemd") {
+			continue
+		}
+		for _, component := range strings.Split(parts[2], "/") {
+			if component == unit {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // systemdAvailable reports whether registration should target a systemd user
 // unit. It is the preferred mechanism: it supervises restarts (bounded — see
 // systemdUnitContent) and is what headless servers actually have, since a
 // desktop autostart entry never fires on a machine nobody logs into.
+// systemctlUser runs `systemctl --user <args>` and returns its combined
+// output. It is a variable so tests never reach the real user manager: over
+// the session bus, `systemctl --user` acts on the manager's own unit paths,
+// not on a test's XDG_CONFIG_HOME, so a test calling the real command would
+// enable or disable the developer's actual multica-daemon unit.
+var systemctlUser = func(args ...string) ([]byte, error) {
+	return exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+}
+
 func systemdAvailable() bool {
 	_, err := exec.LookPath("systemctl")
 	return err == nil
@@ -144,10 +167,10 @@ func writeSystemdAutostart(profile string, spec autostartSpec) (autostartState, 
 	// link exists. daemon-reload is best-effort: without it systemd still
 	// picks the unit up at the next login, and a user manager that is not
 	// running yet has nothing to reload.
-	if out, err := exec.Command("systemctl", "--user", "enable", systemdUnitName(profile)).CombinedOutput(); err != nil {
+	if out, err := systemctlUser("enable", systemdUnitName(profile)); err != nil {
 		return autostartState{}, false, systemdCommandError("enable", err, out)
 	}
-	_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+	_, _ = systemctlUser("daemon-reload")
 
 	// Removing a stale XDG entry keeps one registration authoritative after
 	// a systemd-capable environment replaced an earlier fallback.
@@ -255,20 +278,20 @@ func platformRemoveAutostart(profile string) (autostartState, bool, error) {
 			// Remove the enablement but KEEP the managed unit file. The
 			// running daemon is still supervised by this unit, and its
 			// restart configuration (Restart=, RestartForceExitStatus=) is
-			// what lets the exit-42 binary-update handoff come back in this
-			// session: deleting the file (as disable used to) leaves the
-			// live service at LoadState=not-found / Restart=no, so the next
-			// handoff exits into failure and stays down until someone
-			// starts it manually. Unlinked, the unit never starts at the
+			// what brings it back after a crash, or after the exit-42 handoff
+			// of an older daemon, in this session: deleting the file (as
+			// disable used to) leaves the live service at
+			// LoadState=not-found / Restart=no, so it stays down until
+			// someone starts it manually. Unlinked, the unit never starts at the
 			// next login — boot autostart is off — while the current
 			// session keeps its restart policy.
 			if systemdUnitLinkedAnywhere(path) {
-				if _, err := exec.Command("systemctl", "--user", "disable", systemdUnitName(profile)).CombinedOutput(); err != nil {
+				if _, err := systemctlUser("disable", systemdUnitName(profile)); err != nil {
 					// A missing user bus must not strand the links: unlink
 					// every wants entry directly.
 					removeSystemdWantsLinks(path)
 				}
-				_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+				_, _ = systemctlUser("daemon-reload")
 				changed = true
 			}
 		} else if !errors.Is(statErr, fs.ErrNotExist) {

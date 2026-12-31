@@ -5,6 +5,7 @@ import type { AppAccountScope } from "../types";
 /** Query keys for Connected Apps (MUL-8516). Everything sits under the
  * workspace id: team accounts, activity, and requests are workspace data. */
 export const connectedAppsKeys = {
+  root: () => ["connected-apps"] as const,
   all: (wsId: string) => ["connected-apps", wsId] as const,
   overview: (wsId: string) => [...connectedAppsKeys.all(wsId), "overview"] as const,
   catalog: (wsId: string) => [...connectedAppsKeys.all(wsId), "catalog"] as const,

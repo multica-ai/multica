@@ -19,7 +19,7 @@ import {
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Agent, UpdateAgentRequest } from "@multica/core/types";
+import type { Agent, AgentDetail, UpdateAgentRequest } from "@multica/core/types";
 import {
   type AgentPresenceDetail,
   isAgentRuntimeBound,
@@ -81,6 +81,7 @@ import {
   ObjectIdentity,
   ObjectPage,
 } from "../../layout/object-page";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 import { usePaidFeatureErrorMessage } from "../../billing";
@@ -145,14 +146,12 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
 
   const listAgent = agents.find((a) => a.id === agentId) ?? null;
 
-  // The list remains the zero-request common path. When it has settled
-  // without the requested agent, use the canonical detail query to resolve
-  // direct links and distinguish 403/404 from transient failures. Creation
-  // hydrates this same key, so a newly-created agent renders immediately.
-  const detailQuery = useQuery({
-    ...agentDetailOptions(wsId, agentId),
-    enabled: !agentsLoading && !listAgent && !!agentId,
-  });
+  // The list row draws the page without waiting. The agent's own record is
+  // read alongside it: it carries what the list leaves out (the instructions),
+  // and it resolves a direct link to an agent the list doesn't have, telling
+  // 403/404 apart from a transient failure. Creation hydrates this same key,
+  // so a newly-created agent renders immediately.
+  const detailQuery = useQuery(agentDetailOptions(wsId, agentId));
   const detailError = detailQuery.error;
   const isForbidden =
     detailError instanceof ApiError && detailError.status === 403;
@@ -162,8 +161,9 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   // let that stale snapshot mask a later 403/404 after access is revoked or the
   // agent is deleted, but preserve it through transient network failures. A
   // still-visible list response remains authoritative in either case.
-  const agent =
-    listAgent ?? (isForbidden || isNotFound ? null : detailQuery.data) ?? null;
+  const detailAgent =
+    isForbidden || isNotFound ? null : detailQuery.data ?? null;
+  const agent: Agent | null = listAgent ?? detailAgent;
   const presence: AgentPresenceDetail | null =
     agent ? presenceMap.get(agent.id) ?? null : null;
   useRegisterCommandBarContext(
@@ -253,7 +253,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
       const detailQueryKey = workspaceKeys.agent(wsId, id);
       const prevAgents = qc.getQueryData<Agent[]>(queryKey);
       const prevListAgent = prevAgents?.find((a) => a.id === id);
-      const prevDetailAgent = qc.getQueryData<Agent>(detailQueryKey);
+      const prevDetailAgent = qc.getQueryData<AgentDetail>(detailQueryKey);
       const previousFields = (previousAgent: Agent | undefined) => {
         const fields: Record<string, unknown> = {};
         if (!previousAgent) return fields;
@@ -271,8 +271,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           a.id === id ? ({ ...a, ...optimisticData } as Agent) : a,
         ),
       );
-      qc.setQueryData<Agent>(detailQueryKey, (old) =>
-        old ? ({ ...old, ...optimisticData } as Agent) : old,
+      qc.setQueryData<AgentDetail>(detailQueryKey, (old) =>
+        old ? ({ ...old, ...optimisticData } as AgentDetail) : old,
       );
       try {
         const updatedAgent = await api.updateAgent(
@@ -291,8 +291,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           );
         }
         if (prevDetailAgent) {
-          qc.setQueryData<Agent>(detailQueryKey, (old) =>
-            old ? ({ ...old, ...prevDetailFields } as Agent) : old,
+          qc.setQueryData<AgentDetail>(detailQueryKey, (old) =>
+            old ? ({ ...old, ...prevDetailFields } as AgentDetail) : old,
           );
         }
         void qc.invalidateQueries({ queryKey });
@@ -483,7 +483,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     }
     useModalStore
       .getState()
-      .open("quick-create-issue", { agent_id: agent.id });
+      .open("create-issue", { assignee_type: "agent", assignee_id: agent.id });
   };
   const handleCopy = (text: string, toastText: string) => {
     void copyText(text).then((ok) => {
@@ -495,7 +495,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     <>
       {!isArchived && (
         <IconButton
-          label={t(($) => $.detail.dm)}
+          label={t(($) => $.detail.dm, { name: agent.name })}
           tooltipSide="bottom"
           className="text-muted-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           disabled={permissionsLoading}
@@ -539,6 +539,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             {t(($) => $.detail.settings)}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          <V1AgentSidebarMenuItem entry={{ kind: "agent", agent }} />
           <DropdownMenuItem
             onClick={() =>
               handleCopy(
@@ -680,7 +681,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="space-y-4">
             <ObjectIdentity
               media={<AgentMark agent={agent} presence={presence} />}
@@ -703,33 +704,35 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             agent={agent}
             scrollParent={scrollParent}
             onViewAll={() => openWork(true)}
-          />
+          >
+            <AgentChannelsSection agent={agent} />
 
-          <AgentChannelsSection agent={agent} />
+            <AgentInstructionsSection
+              agent={detailAgent}
+              loadFailed={!detailAgent && detailQuery.isError}
+              onRetry={() => void detailQuery.refetch()}
+              canEdit={canEdit.allowed}
+              onUpdate={handleUpdate}
+            />
 
-          <AgentInstructionsSection
-            agent={agent}
-            canEdit={canEdit.allowed}
-            onUpdate={handleUpdate}
-          />
-
-          {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
-          {runtime?.provider === "qoder_cloud" ? null : (
-            <>
-              {composioAppsEnabled && (
-                <AgentAppsSection
+            {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
+            {!detailQuery.isLoading && runtime?.provider !== "qoder_cloud" && (
+              <>
+                {composioAppsEnabled && (
+                  <AgentAppsSection
+                    agent={agent}
+                    canEdit={canEdit.allowed}
+                    onManage={() => openAdvanced("composio_mcp")}
+                  />
+                )}
+                <AgentSkillsSection
                   agent={agent}
                   canEdit={canEdit.allowed}
-                  onManage={() => openAdvanced("composio_mcp")}
+                  onManage={() => openAdvanced("skills")}
                 />
-              )}
-              <AgentSkillsSection
-                agent={agent}
-                canEdit={canEdit.allowed}
-                onManage={() => openAdvanced("skills")}
-              />
-            </>
-          )}
+              </>
+            )}
+          </AgentWorkSections>
         </div>
       </ObjectPage>
 
@@ -900,7 +903,7 @@ function Notice({
 
 function DetailLoadingSkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-full" />
         <div className="flex-1 space-y-2">

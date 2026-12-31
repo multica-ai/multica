@@ -19,8 +19,7 @@
  * (MUL-6243)
  *
  * Behavioral parity:
- *   - Same `Issue` type, same `assignee_type`/`assignee_id` semantics
- *     (root CLAUDE.md "Data identity must agree").
+ *   - Same `Issue` type and `assignee_type`/`assignee_id` semantics.
  *   - Mirrors web `packages/views/issues/components/list-row.tsx:52`:
  *     render the assignee whenever `assignee_type && assignee_id` are both
  *     truthy — `ActorAvatar` itself handles member / agent / squad rendering
@@ -38,6 +37,7 @@ import { PriorityIcon } from "@/components/ui/priority-icon";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { CustomStatusChip } from "@/components/issue/custom-status-chip";
 import { issueColumnCategory } from "@/lib/issue-status";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 
 interface Props {
@@ -66,7 +66,11 @@ export function IssueRow({ issue, onPress, showStatus = false }: Props) {
           />
         ) : null}
         <PriorityIcon priority={issue.priority} size={14} />
-        <Text className="text-xs text-muted-foreground shrink-0 w-16">
+        <Text
+          className="text-xs text-muted-foreground shrink-0 min-w-16"
+          numberOfLines={1}
+          style={TABULAR_NUMS}
+        >
           {issue.identifier}
         </Text>
         <View className="flex-1 flex-row items-center gap-1.5 min-w-0">

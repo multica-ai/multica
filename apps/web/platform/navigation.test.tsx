@@ -22,13 +22,20 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+const launchDesktopDeepLink = vi.hoisted(() => vi.fn());
+vi.mock("@multica/core/desktop-handoff", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/desktop-handoff")>()),
+  launchDesktopDeepLink,
+}));
+
 const ORIGINAL_BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH;
 
 import { WebNavigationProvider } from "./navigation";
 import { useNavigation, type NavigationAdapter } from "@multica/views/navigation";
 
 afterEach(() => {
-  process.env.NEXT_PUBLIC_BASE_PATH = ORIGINAL_BASE_PATH;
+  if (ORIGINAL_BASE_PATH === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
+  else process.env.NEXT_PUBLIC_BASE_PATH = ORIGINAL_BASE_PATH;
 });
 
 function navigate(path: string) {
@@ -164,6 +171,74 @@ describe("WebNavigationProvider hash", () => {
   });
 });
 
+/**
+ * MUL-12122 — a page's route payload does not depend on its query, so moving
+ * between queries of the page on screen must not ask the server for one.
+ */
+describe("WebNavigationProvider query-only navigation", () => {
+  beforeEach(() => {
+    router.replace.mockReset();
+    router.prefetch.mockReset();
+    window.history.replaceState(null, "", "/acme/inbox?issue=a");
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("replaces the query in place, without the router or a history entry", () => {
+    const entries = window.history.length;
+
+    renderAdapter()().replace("/acme/inbox?view=archived&issue=b");
+
+    expect(window.location.search).toBe("?view=archived&issue=b");
+    expect(window.history.length).toBe(entries);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("pushes a history entry for the new query, without the router", () => {
+    const entries = window.history.length;
+
+    renderAdapter()().push("/acme/inbox?issue=b");
+
+    expect(window.location.search).toBe("?issue=b");
+    expect(window.history.length).toBe(entries + 1);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("clears the query in place", () => {
+    renderAdapter()().replace("/acme/inbox");
+
+    expect(window.location.pathname + window.location.search).toBe("/acme/inbox");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with another query", "/acme/inbox?issue=b"],
+    ["at the URL already shown", "/acme/inbox?issue=a"],
+    ["with a fragment", "/acme/inbox?issue=a#comment-c1"],
+  ])("does not prefetch the page on screen %s", (_, path) => {
+    renderAdapter()().prefetch?.(path);
+
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another page", "/acme/issues?issue=b"],
+    ["a fragment to scroll to", "/acme/inbox?issue=b#comment-c1"],
+    ["the URL already shown", "/acme/inbox?issue=a"],
+  ])("leaves %s to the router", (_, path) => {
+    const adapter = renderAdapter()();
+
+    adapter.push(path);
+    adapter.replace(path);
+
+    expect(router.push).toHaveBeenCalledWith(path);
+    expect(router.replace).toHaveBeenCalledWith(path);
+    expect(window.location.search).toBe("?issue=a");
+  });
+});
+
 describe("WebNavigationProvider prefetch", () => {
   it("prefetches a route's full payload, not just its loading shell (MUL-9538)", () => {
     const adapter = renderAdapter();
@@ -258,5 +333,62 @@ describe("WebNavigationProvider resolveHref with basePath", () => {
 
     expect(resolved).toBe("/multica/acme/issues/MUL-1");
     expect(shareable).toBe(`${window.location.origin}/multica/acme/issues/MUL-1`);
+  });
+});
+
+describe("WebNavigationProvider history and Desktop links with basePath", () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    router.push.mockReset();
+    router.prefetch.mockReset();
+    launchDesktopDeepLink.mockReset();
+    window.history.replaceState(null, "", "/multica/acme/chat?session=a");
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("changes only the query in place, under the base path", () => {
+    const adapter = renderAdapter()();
+
+    adapter.push("/acme/chat?session=b");
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat?session=b");
+
+    adapter.replace("/acme/chat");
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("does not prefetch the page on screen", () => {
+    renderAdapter()().prefetch?.("/acme/chat?session=b");
+
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps return-path entries under the base path and reports app paths", () => {
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    const adapter = renderAdapter()();
+
+    adapter.pushWithReturnPath!("/acme/chat");
+    expect(window.location.pathname).toBe("/multica/acme/chat");
+    expect(adapter.returnEntryPath!("/acme/chat")).toBe("/acme/chat");
+
+    expect(adapter.replaceReturnEntry!("/acme/chat?session=c")).toBe(true);
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat?session=c");
+
+    expect(adapter.backToReturnPath!("/acme/chat")).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    back.mockRestore();
+  });
+
+  it("includes the base path in the Desktop deep link", () => {
+    renderAdapter()().openInDesktop!("/acme/issues/MUL-1");
+
+    const url = `${window.location.origin}/multica/acme/issues/MUL-1`;
+    expect(launchDesktopDeepLink).toHaveBeenCalledWith(
+      `multica://open/issue?url=${encodeURIComponent(url)}`,
+    );
   });
 });

@@ -184,7 +184,7 @@ function FlowRow({
   const step = workflow.steps.find((s) => s.status_key === statusKey);
   const label = handlerLabel(step);
   const actor = stepHandlerActor(step, project);
-  const accepts = statusAcceptsHandoff(statusKey);
+  const accepts = statusAcceptsHandoff(statusKey, catalog);
 
   return (
     <li className={cn("rounded-lg border border-surface-border", expanded && "bg-card")}>
@@ -209,7 +209,7 @@ function FlowRow({
             <span className="truncate">{label}</span>
           </span>
         ) : (
-          <span className="text-caption text-muted-foreground">
+          <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
             {accepts ? t(($) => $.workflows.handler.none) : t(($) => $.workflows.flow.no_handoff_here)}
           </span>
         )}

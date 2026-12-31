@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/sha1"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"log/slog"
@@ -138,20 +140,54 @@ func parseRSAPrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	return rsaKey, nil
 }
 
+// cfPolicy is a CloudFront custom policy. Field order is the serialized order.
+type cfPolicy struct {
+	Statement []cfStatement
+}
+
+type cfStatement struct {
+	Resource  string
+	Condition cfCondition
+}
+
+type cfCondition struct {
+	DateLessThan cfEpochTime
+}
+
+type cfEpochTime struct {
+	EpochTime int64 `json:"AWS:EpochTime"`
+}
+
+// signPolicy builds the policy granting resource until expiry and returns it
+// with its signature, both in CloudFront's base64 encoding.
+func (s *CloudFrontSigner) signPolicy(resource string, expiry time.Time) (policy, signature string, err error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// Keep "&" as is, so the policy text matches the URL it describes.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(cfPolicy{Statement: []cfStatement{{
+		Resource:  resource,
+		Condition: cfCondition{DateLessThan: cfEpochTime{EpochTime: expiry.Unix()}},
+	}}}); err != nil {
+		return "", "", err
+	}
+	doc := bytes.TrimSpace(buf.Bytes())
+
+	sum := sha1.Sum(doc)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, s.privateKey, crypto.SHA1, sum[:])
+	if err != nil {
+		return "", "", err
+	}
+	return cfBase64Encode(doc), cfBase64Encode(sig), nil
+}
+
 // SignedCookies generates the three CloudFront signed cookies with the given expiry.
 func (s *CloudFrontSigner) SignedCookies(expiry time.Time) []*http.Cookie {
-	policy := fmt.Sprintf(`{"Statement":[{"Resource":"https://%s/*","Condition":{"DateLessThan":{"AWS:EpochTime":%d}}}]}`, s.domain, expiry.Unix())
-
-	encodedPolicy := cfBase64Encode([]byte(policy))
-
-	h := sha1.New()
-	h.Write([]byte(policy))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, s.privateKey, crypto.SHA1, h.Sum(nil))
+	policy, signature, err := s.signPolicy("https://"+s.domain+"/*", expiry)
 	if err != nil {
 		slog.Error("failed to sign CloudFront policy", "error", err)
 		return nil
 	}
-	encodedSig := cfBase64Encode(sig)
 
 	cookieAttrs := func(name, value string) *http.Cookie {
 		return &http.Cookie{
@@ -167,47 +203,46 @@ func (s *CloudFrontSigner) SignedCookies(expiry time.Time) []*http.Cookie {
 	}
 
 	return []*http.Cookie{
-		cookieAttrs("CloudFront-Policy", encodedPolicy),
-		cookieAttrs("CloudFront-Signature", encodedSig),
+		cookieAttrs("CloudFront-Policy", policy),
+		cookieAttrs("CloudFront-Signature", signature),
 		cookieAttrs("CloudFront-Key-Pair-Id", s.keyPairID),
 	}
 }
 
-// SignedURL generates a CloudFront signed URL for the given resource URL.
+// SignedURL generates a CloudFront signed URL for a storage object URL.
 // Used by CLI/API clients that don't have browser cookies.
-func (s *CloudFrontSigner) SignedURL(rawURL string, expiry time.Time) string {
-	policy := fmt.Sprintf(`{"Statement":[{"Resource":"%s","Condition":{"DateLessThan":{"AWS:EpochTime":%d}}}]}`, rawURL, expiry.Unix())
-
-	encodedPolicy := cfBase64Encode([]byte(policy))
-
-	h := sha1.New()
-	h.Write([]byte(policy))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, s.privateKey, crypto.SHA1, h.Sum(nil))
-	if err != nil {
-		slog.Error("failed to sign CloudFront URL", "error", err)
-		return rawURL
-	}
-	encodedSig := cfBase64Encode(sig)
-
-	separator := "?"
-	if strings.Contains(rawURL, "?") {
-		separator = "&"
-	}
-	return fmt.Sprintf("%s%sPolicy=%s&Signature=%s&Key-Pair-Id=%s", rawURL, separator, encodedPolicy, encodedSig, s.keyPairID)
+func (s *CloudFrontSigner) SignedURL(objectURL string, expiry time.Time) string {
+	return s.SignedURLWithContentDisposition(objectURL, "", expiry)
 }
 
-func (s *CloudFrontSigner) SignedURLWithContentDisposition(rawURL string, contentDisposition string, expiry time.Time) string {
-	if contentDisposition == "" {
-		return s.SignedURL(rawURL, expiry)
+// SignedURLWithContentDisposition is SignedURL with a response
+// Content-Disposition override, which is part of the signed resource.
+func (s *CloudFrontSigner) SignedURLWithContentDisposition(objectURL string, contentDisposition string, expiry time.Time) string {
+	resource, separator := encodeObjectURL(objectURL), "?"
+	if contentDisposition != "" {
+		resource += "?response-content-disposition=" + url.QueryEscape(contentDisposition)
+		separator = "&"
 	}
-	u, err := url.Parse(rawURL)
+	policy, signature, err := s.signPolicy(resource, expiry)
 	if err != nil {
-		return s.SignedURL(rawURL, expiry)
+		slog.Error("failed to sign CloudFront URL", "error", err)
+		return resource
 	}
-	q := u.Query()
-	q.Set("response-content-disposition", contentDisposition)
-	u.RawQuery = q.Encode()
-	return s.SignedURL(u.String(), expiry)
+	return fmt.Sprintf("%s%sPolicy=%s&Signature=%s&Key-Pair-Id=%s", resource, separator, policy, signature, s.keyPairID)
+}
+
+// encodeObjectURL percent-encodes the key in a storage object URL. Storage
+// builds these URLs as "https://<host>/" plus the literal object key, so
+// everything after the host is key text, never a query or existing encoding.
+// The result serves as both the URL clients request and the policy Resource,
+// so the two always match and name exactly that object.
+func encodeObjectURL(objectURL string) string {
+	origin, key := "", objectURL
+	if scheme, rest, ok := strings.Cut(objectURL, "://"); ok {
+		host, path, _ := strings.Cut(rest, "/")
+		origin, key = scheme+"://"+host, "/"+path
+	}
+	return origin + (&url.URL{Path: key}).EscapedPath()
 }
 
 // cfBase64Encode applies CloudFront's URL-safe base64 encoding.

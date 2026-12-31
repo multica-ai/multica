@@ -14,3 +14,9 @@ export function withBasePath(path: string, basePath = process.env.NEXT_PUBLIC_BA
   if (path === prefix || path.startsWith(`${prefix}/`)) return path;
   return `${prefix}${path}`;
 }
+
+/** The app-relative path for a browser path under the base path. */
+export function withoutBasePath(path: string, basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ""): string {
+  const prefix = basePath.replace(/\/+$/, "");
+  return prefix && path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : path;
+}

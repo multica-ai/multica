@@ -43,12 +43,21 @@ describe("CollectionBatchBar", () => {
         }))),
     ],
   ])("with %s", (_name, reduce) => {
+    it("marks the exiting bar inert while it animates out", async () => {
+      const view = renderWithI18n(bar(2));
+      await nextFrame();
+      expect(toolbar()).not.toHaveAttribute("inert");
+
+      view.rerender(bar(0));
+      expect(toolbar()).toHaveAttribute("inert");
+    });
+
     it("shows the bar fully in the first frame and removes it in the first frame", async () => {
       reduce();
       const view = renderWithI18n(bar(0));
       view.rerender(bar(2));
       await nextFrame();
-      expect(toolbar()).toHaveStyle({ opacity: "1", transform: "translateY(0)" });
+      expect(toolbar()).toHaveStyle({ opacity: "1", transform: "none" });
 
       view.rerender(bar(0));
       await nextFrame();

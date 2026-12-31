@@ -24,7 +24,7 @@ import { ProjectLeadPicker } from "./project-lead-picker";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
 const PROPERTY_TRIGGER =
-  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50";
+  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The project's editable properties, as the panel section every object page opens with. */
 export function ProjectPropertiesPanel({
@@ -72,7 +72,7 @@ export function ProjectPropertiesPanel({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_STATUS_ORDER.map((s) => (
                   <DropdownMenuItem key={s} onClick={() => onStatusChange(s as ProjectStatus)}>
                     <span className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)} />
@@ -95,7 +95,7 @@ export function ProjectPropertiesPanel({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_PRIORITY_ORDER.map((p) => (
                   <DropdownMenuItem key={p} onClick={() => onUpdate({ priority: p as ProjectPriority })}>
                     <PriorityIcon priority={p} />

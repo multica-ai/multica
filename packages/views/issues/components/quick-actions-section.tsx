@@ -226,7 +226,7 @@ function QuickActionRow({
         )}
       >
         {running ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+          <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground" />
         ) : (
           <Zap className="size-3.5 shrink-0 text-muted-foreground" />
         )}
@@ -296,7 +296,7 @@ export function QuickActionsMenu({
           <DropdownMenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label={label} className="shrink-0" disabled={running} />}
           >
-            {running ? <Loader2 className="animate-spin text-muted-foreground" /> : <Zap className="text-muted-foreground" />}
+            {running ? <Loader2 className="animate-spin motion-reduce:animate-none text-muted-foreground" /> : <Zap className="text-muted-foreground" />}
           </DropdownMenuTrigger>
         </TooltipHint>
         <DropdownMenuContent side={side} align="start" className="w-auto min-w-56 max-w-80">

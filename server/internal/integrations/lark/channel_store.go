@@ -235,7 +235,7 @@ func (s *ChannelStore) GetLarkUserBindingByOpenID(ctx context.Context, arg GetUs
 }
 
 func (s *ChannelStore) CreateLarkUserBinding(ctx context.Context, arg CreateUserBindingParams) (UserBinding, error) {
-	cfg, err := encodeBindingConfig(UserBinding{UnionID: arg.UnionID})
+	cfg, err := encodeBindingConfig(UserBinding{UnionID: arg.UnionID, DisplayName: arg.DisplayName})
 	if err != nil {
 		return UserBinding{}, err
 	}
@@ -341,12 +341,13 @@ func (s *ChannelStore) RecordLarkInboundDrop(ctx context.Context, arg RecordInbo
 
 func (s *ChannelStore) CreateLarkBindingToken(ctx context.Context, arg CreateBindingTokenParams) (BindingTokenRow, error) {
 	row, err := s.Queries.CreateChannelBindingToken(ctx, db.CreateChannelBindingTokenParams{
-		TokenHash:      arg.TokenHash,
-		WorkspaceID:    arg.WorkspaceID,
-		InstallationID: arg.InstallationID,
-		ChannelType:    channelTypeFeishu,
-		ChannelUserID:  arg.ChannelUserID,
-		ExpiresAt:      arg.ExpiresAt,
+		TokenHash:       arg.TokenHash,
+		WorkspaceID:     arg.WorkspaceID,
+		InstallationID:  arg.InstallationID,
+		ChannelType:     channelTypeFeishu,
+		ChannelUserID:   arg.ChannelUserID,
+		ChannelUserName: arg.DisplayName,
+		ExpiresAt:       arg.ExpiresAt,
 	})
 	if err != nil {
 		return BindingTokenRow{}, err

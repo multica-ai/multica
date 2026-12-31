@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,5 +191,193 @@ func TestEmptyClaimCache_RuntimeIsolation(t *testing.T) {
 	c.MarkEmpty(ctx, "rt-B", vB)
 	if c.IsEmpty(ctx, "rt-A") {
 		t.Fatal("marking rt-B must not affect rt-A")
+	}
+}
+
+// emptyClaimRoundTripRecorder is a go-redis hook that records every round
+// trip touching an empty-claim key (a verdict or a version): one entry per
+// standalone command, and one per pipeline listing its commands.
+type emptyClaimRoundTripRecorder struct {
+	mu        sync.Mutex
+	singles   []string
+	pipelines [][]string
+}
+
+func isEmptyClaimRedisKey(cmd redis.Cmder) bool {
+	args := cmd.Args()
+	if len(args) < 2 {
+		return false
+	}
+	key := fmt.Sprint(args[1])
+	return strings.HasPrefix(key, emptyClaimCachePrefix) || strings.HasPrefix(key, emptyClaimVersionPrefix)
+}
+
+func (r *emptyClaimRoundTripRecorder) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (r *emptyClaimRoundTripRecorder) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if isEmptyClaimRedisKey(cmd) {
+			r.mu.Lock()
+			r.singles = append(r.singles, cmd.Name())
+			r.mu.Unlock()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (r *emptyClaimRoundTripRecorder) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		names := make([]string, 0, len(cmds))
+		for _, cmd := range cmds {
+			if isEmptyClaimRedisKey(cmd) {
+				names = append(names, cmd.Name())
+			}
+		}
+		if len(names) > 0 {
+			r.mu.Lock()
+			r.pipelines = append(r.pipelines, names)
+			r.mu.Unlock()
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func (r *emptyClaimRoundTripRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.singles = nil
+	r.pipelines = nil
+}
+
+func (r *emptyClaimRoundTripRecorder) snapshot() (singles []string, pipelines [][]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.singles...), append([][]string(nil), r.pipelines...)
+}
+
+func newRecordedRedisTestClient(t *testing.T) (*redis.Client, *emptyClaimRoundTripRecorder) {
+	t.Helper()
+	rdb := newRedisTestClient(t)
+	recorder := &emptyClaimRoundTripRecorder{}
+	rdb.AddHook(recorder)
+	return rdb, recorder
+}
+
+// TestEmptyClaimCache_ProbeReadsManyRuntimesInOneRoundTrip pins the batch
+// probe: every runtime's verdict and version come back from one pipeline,
+// with the same per-runtime answers IsEmpty and CurrentVersion give.
+func TestEmptyClaimCache_ProbeReadsManyRuntimesInOneRoundTrip(t *testing.T) {
+	rdb, recorder := newRecordedRedisTestClient(t)
+	c := NewEmptyClaimCache(rdb)
+	ctx := context.Background()
+
+	// rt-hit: bumped once, then marked empty under the current version.
+	c.Bump(ctx, "rt-hit")
+	c.MarkEmpty(ctx, "rt-hit", 1)
+	// rt-stale: marked empty under v0, then bumped to v1.
+	c.MarkEmpty(ctx, "rt-stale", 0)
+	c.Bump(ctx, "rt-stale")
+	// rt-fresh: never bumped, marked empty under v0.
+	c.MarkEmpty(ctx, "rt-fresh", 0)
+	// rt-unknown: no keys at all.
+	recorder.reset()
+
+	ids := []string{"rt-hit", "", "rt-stale", "rt-fresh", "rt-unknown"}
+	got := c.Probe(ctx, ids)
+	want := []EmptyClaimProbe{
+		{Empty: true, Version: 1},
+		{},
+		{Empty: false, Version: 1},
+		{Empty: true, Version: 0},
+		{Empty: false, Version: 0},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("Probe returned %d results, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("Probe(%q) = %+v, want %+v", ids[i], got[i], want[i])
+		}
+	}
+
+	singles, pipelines := recorder.snapshot()
+	if len(singles) != 0 {
+		t.Fatalf("Probe issued standalone commands %v, want none", singles)
+	}
+	if len(pipelines) != 1 || len(pipelines[0]) != 8 {
+		t.Fatalf("Probe round trips = %v, want one pipeline of 8 GETs", pipelines)
+	}
+	for _, name := range pipelines[0] {
+		if name != "get" {
+			t.Fatalf("Probe pipeline = %v, want only GETs", pipelines[0])
+		}
+	}
+}
+
+// TestEmptyClaimCache_MarkEmptyManyWritesInOneRoundTrip pins the batch write:
+// every idle runtime's verdict and version TTL renewal go out on one pipeline,
+// and the verdicts read back as empty.
+func TestEmptyClaimCache_MarkEmptyManyWritesInOneRoundTrip(t *testing.T) {
+	rdb, recorder := newRecordedRedisTestClient(t)
+	c := NewEmptyClaimCache(rdb)
+	ctx := context.Background()
+
+	c.Bump(ctx, "rt-a")
+	// Age rt-a's version so the renewal is observable.
+	if err := rdb.Expire(ctx, emptyClaimVersion("rt-a"), time.Minute).Err(); err != nil {
+		t.Fatalf("shorten version TTL: %v", err)
+	}
+	probes := c.Probe(ctx, []string{"rt-a", "rt-b"})
+	recorder.reset()
+
+	c.MarkEmptyMany(ctx, map[string]int64{
+		"rt-a": probes[0].Version,
+		"rt-b": probes[1].Version,
+		"":     7,
+	})
+
+	singles, pipelines := recorder.snapshot()
+	if len(singles) != 0 {
+		t.Fatalf("MarkEmptyMany issued standalone commands %v, want none", singles)
+	}
+	if len(pipelines) != 1 || len(pipelines[0]) != 4 {
+		t.Fatalf("MarkEmptyMany round trips = %v, want one pipeline of SET+EXPIRE per runtime", pipelines)
+	}
+	if !c.IsEmpty(ctx, "rt-a") || !c.IsEmpty(ctx, "rt-b") {
+		t.Fatal("verdicts written by MarkEmptyMany must read back as empty")
+	}
+	ttl, err := rdb.TTL(ctx, emptyClaimVersion("rt-a")).Result()
+	if err != nil {
+		t.Fatalf("version TTL: %v", err)
+	}
+	if ttl <= time.Hour {
+		t.Fatalf("version TTL after MarkEmptyMany = %v, want it renewed to ~%v", ttl, emptyClaimVersionTTL)
+	}
+	if exists, err := rdb.Exists(ctx, emptyClaimVersion("rt-b")).Result(); err != nil || exists != 0 {
+		t.Fatalf("renewal must not create a version key for a never-bumped runtime (exists=%d, err=%v)", exists, err)
+	}
+}
+
+// TestEmptyClaimCache_ProbeRedisErrorMisses pins the fallback: a failed
+// pipeline reads as a miss with version 0 for every runtime, which sends
+// the claim to the DB.
+func TestEmptyClaimCache_ProbeRedisErrorMisses(t *testing.T) {
+	rdb, mock := redismock.NewClientMock()
+	t.Cleanup(func() { _ = rdb.Close() })
+	c := NewEmptyClaimCache(rdb)
+
+	mock.ExpectGet(emptyClaimKey("runtime-a")).SetVal("3")
+	mock.ExpectGet(emptyClaimVersion("runtime-a")).SetErr(errors.New("connection reset"))
+	mock.ExpectGet(emptyClaimKey("runtime-b")).SetErr(errors.New("connection reset"))
+	mock.ExpectGet(emptyClaimVersion("runtime-b")).SetVal("3")
+
+	got := c.Probe(context.Background(), []string{"runtime-a", "runtime-b"})
+	for i, probe := range got {
+		if probe.Empty {
+			t.Errorf("probe %d hit the cache despite a Redis error: %+v", i, probe)
+		}
+	}
+	if got[0].Version != 0 {
+		t.Errorf("runtime-a version = %d, want 0 when its version read failed", got[0].Version)
 	}
 }

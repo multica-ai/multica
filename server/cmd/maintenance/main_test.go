@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,6 +19,22 @@ import (
 )
 
 const testID = "00000000-0000-4000-8000-000000000001"
+
+const testToken = "test-token"
+
+// loopbackPort publishes srv as the listener the CLI should find.
+func loopbackPort(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(maintenance.TokenPath(u.Port()), []byte(testToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return u.Port()
+}
 
 func testJob(revision int64, status string) *maintenance.Job {
 	return &maintenance.Job{ID: testID, Revision: revision, Status: status, NextAllowedAt: time.Now().Add(-time.Second)}
@@ -43,9 +60,9 @@ func TestRunThousandsOfBatchesAndCompletion(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(response{Job: testJob(advances, status)})
 	}))
 	defer srv.Close()
-	u, _ := url.Parse(srv.URL)
+	port := loopbackPort(t, srv)
 	var out bytes.Buffer
-	err := run(context.Background(), []string{"run", "--job", testID, "--max-batches", "3000", "--max-seconds", "30"}, u.Port(), &out, io.Discard)
+	err := run(context.Background(), []string{"run", "--job", testID, "--max-batches", "3000", "--max-seconds", "30"}, port, &out, io.Discard)
 	if err != nil || advances != 2402 || exitCode(err) != 0 {
 		t.Fatalf("advances=%d err=%v", advances, err)
 	}
@@ -75,8 +92,8 @@ func TestRunBudgetsAreIncomplete(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(response{Job: j})
 			}))
 			defer srv.Close()
-			u, _ := url.Parse(srv.URL)
-			err := run(context.Background(), []string{"run", "--job", testID, "--max-batches", tc.batches, "--max-seconds", "1"}, u.Port(), io.Discard, io.Discard)
+			port := loopbackPort(t, srv)
+			err := run(context.Background(), []string{"run", "--job", testID, "--max-batches", tc.batches, "--max-seconds", "1"}, port, io.Discard, io.Discard)
 			if !errors.Is(err, errIncomplete) || exitCode(err) != 2 || posts != tc.wantPosts {
 				t.Fatalf("posts=%d err=%v", posts, err)
 			}
@@ -179,7 +196,7 @@ func TestCommandsAndExplicitLimits(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(response{Job: testJob(4, "paused")})
 	}))
 	defer srv.Close()
-	u, _ := url.Parse(srv.URL)
+	port := loopbackPort(t, srv)
 	opts := []string{"--batch-size", "500", "--delay-ms", "100", "--lock-timeout-ms", "500", "--statement-timeout-ms", "3000"}
 	for _, cmd := range []string{"create", "status", "pause", "resume", "cancel", "configure"} {
 		args := []string{cmd}
@@ -195,7 +212,7 @@ func TestCommandsAndExplicitLimits(t *testing.T) {
 		if cmd == "create" || cmd == "configure" {
 			args = append(args, opts...)
 		}
-		if err := run(context.Background(), args, u.Port(), io.Discard, io.Discard); err != nil {
+		if err := run(context.Background(), args, port, io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -212,11 +229,73 @@ func TestCommandsAndExplicitLimits(t *testing.T) {
 		{"status", "--job", "not-a-uuid"},
 		{"status", "--job", testID, "--port", "0.0.0.0:6061"},
 	} {
-		if err := run(context.Background(), args, u.Port(), io.Discard, io.Discard); err == nil {
+		if err := run(context.Background(), args, port, io.Discard, io.Discard); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
 	if len(paths) != 6 {
 		t.Fatal("invalid arguments reached API")
+	}
+}
+
+func TestAccountCommands(t *testing.T) {
+	var got []maintenance.AccountRequest
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			t.Errorf("authorization = %q, want the listener's token", r.Header.Get("Authorization"))
+		}
+		var body maintenance.AccountRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		paths, got = append(paths, r.Method+" "+r.URL.Path), append(got, body)
+		if body.Email == "missing@example.test" {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(response{Error: "account not found"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(response{Account: &maintenance.Account{UserID: testID, State: "suspended"}})
+	}))
+	defer srv.Close()
+	port := loopbackPort(t, srv)
+
+	var out bytes.Buffer
+	for _, args := range [][]string{
+		{"account", "suspend", "--email", "a@example.test", "--actor", "op", "--reason", "abuse", "--revoke-credentials"},
+		{"account", "unsuspend", "--user-id", testID, "--actor", "op", "--reason", "resolved"},
+		{"account", "status", "--user-id", testID},
+	} {
+		if err := run(context.Background(), args, port, &out, io.Discard); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	wantPaths := []string{"POST /maintenance/accounts/suspend", "POST /maintenance/accounts/unsuspend", "POST /maintenance/accounts/status"}
+	want := []maintenance.AccountRequest{
+		{Email: "a@example.test", Actor: "op", Reason: "abuse", RevokeCredentials: true},
+		{UserID: testID, Actor: "op", Reason: "resolved"},
+		{UserID: testID},
+	}
+	if !reflect.DeepEqual(paths, wantPaths) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("paths=%v requests=%+v", paths, got)
+	}
+	if !strings.Contains(out.String(), `"state":"suspended"`) {
+		t.Fatalf("output = %s, want the account's state", out.String())
+	}
+
+	for _, args := range [][]string{
+		{"account"},
+		{"account", "delete", "--user-id", testID},
+		{"account", "unsuspend", "--user-id", testID, "--revoke-credentials"},
+		{"account", "status", "--email", "missing@example.test"},
+	} {
+		if err := run(context.Background(), args, port, io.Discard, io.Discard); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+
+	t.Setenv("TMPDIR", t.TempDir())
+	if err := run(context.Background(), []string{"account", "status", "--user-id", testID}, port, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "maintenance token") {
+		t.Fatalf("without a readable token err = %v", err)
 	}
 }
