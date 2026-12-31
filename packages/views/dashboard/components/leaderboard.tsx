@@ -21,7 +21,7 @@ import {
   type AgentDashboardRow,
   type SquadDashboardRow,
 } from "../utils";
-import { Segmented } from "./dashboard-shared";
+import { ProviderCredits, Segmented } from "./dashboard-shared";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // Which metric ranks the leaderboard. Drives row order, progress bar
@@ -51,6 +51,10 @@ const LEADERBOARD_GRID_STYLE = {
 } satisfies CSSProperties;
 
 const LEADERBOARD_GRID = "grid items-center gap-3";
+
+function hasTokenOrCostFigures(row: AgentDashboardRow | SquadDashboardRow) {
+  return row.hasUsageTotals && (!row.creditsMicros || row.tokens > 0 || row.cost > 0);
+}
 
 type LeaderboardSquad = {
   id: string;
@@ -185,7 +189,7 @@ export function Leaderboard({
     const value = SORT_METRIC[sortBy](row);
     const denom = opts?.parentMaxValue ?? maxValue;
     const pct = denom > 0 ? Math.min(100, (value / denom) * 100) : 0;
-    const usageUnavailable = !row.hasUsageTotals;
+    const usageUnavailable = !hasTokenOrCostFigures(row);
     const usageIncomplete = row.unreportedTaskCount > 0;
     const usageTotalsPending = row.hasReportedUsage && !row.hasUsageTotals;
     const tokenText = usageUnavailable
@@ -226,6 +230,7 @@ export function Leaderboard({
                     ? t(($) => $.leaderboard.deleted_agents)
                     : t(($) => $.leaderboard.other_agents)}
                 </span>
+                {row.creditsMicros && <ProviderCredits micros={row.creditsMicros} />}
                 {coverageText ? (
                   <TruncatedTooltip content={coverageText}>
                     <span className="block truncate text-caption text-muted-foreground">
@@ -256,6 +261,7 @@ export function Leaderboard({
                     </span>
                   ) : null}
                 </span>
+                {row.creditsMicros && <ProviderCredits micros={row.creditsMicros} />}
                 {coverageText ? (
                   <TruncatedTooltip content={coverageText}>
                     <span className="block truncate text-caption text-muted-foreground">
@@ -417,7 +423,7 @@ export function Leaderboard({
                       : squad?.name ?? row.squadId;
                     const value = SORT_METRIC[sortBy](row);
                     const pct = maxValue > 0 ? (value / maxValue) * 100 : 0;
-                    const usageUnavailable = !row.hasUsageTotals;
+                    const usageUnavailable = !hasTokenOrCostFigures(row);
                     const usageIncomplete = row.unreportedTaskCount > 0;
                     const usageTotalsPending =
                       row.hasReportedUsage && !row.hasUsageTotals;
@@ -502,6 +508,7 @@ export function Leaderboard({
                               >
                                 {squadName}
                               </button>
+                              {row.creditsMicros && <ProviderCredits micros={row.creditsMicros} />}
                               <TruncatedTooltip content={subtitleText}>
                                 <span className="block truncate text-caption text-muted-foreground">
                                   {subtitleText}

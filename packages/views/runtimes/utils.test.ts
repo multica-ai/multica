@@ -2411,6 +2411,13 @@ describe("credits usage", () => {
     expect(formatSpend({ cost: 0, credits: new Map([["qoder_cloud", 0]]) }, label)).toBe("0 qoder_cloud credits");
   });
 
+  it("retains microcredit precision for Qoder CN in mixed spend", () => {
+    const credits = new Map([["qoderclicn", 0.000001], ["qoder_cloud", 0.125]]);
+    expect(formatSpend({ cost: 1, credits }, label)).toBe(
+      "$1.00 + 0.000001 qoderclicn credits + 0.13 qoder_cloud credits",
+    );
+  });
+
   it("formats credits by magnitude", () => {
     expect(formatCredits(0.125)).toBe("0.13");
     expect(formatCredits(250.4)).toBe("250");

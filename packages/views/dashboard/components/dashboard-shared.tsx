@@ -9,6 +9,27 @@ import {
   NumberFlowGroup,
 } from "@multica/ui/components/ui/number-flow";
 import { formatDuration } from "../utils";
+import { useFormatSpend } from "../../issues/components/task-run-labels";
+
+export function ProviderCredits({
+  micros,
+  primary = false,
+}: {
+  micros: ReadonlyMap<string, number>;
+  primary?: boolean;
+}) {
+  const formatSpend = useFormatSpend();
+  const credits = new Map<string, number>();
+  for (const [provider, amount] of micros) credits.set(provider, amount / 1e6);
+  return (
+    <span className={primary
+      ? "block text-title font-semibold tabular-nums"
+      : "block text-caption tracking-normal text-muted-foreground tabular-nums"
+    }>
+      {formatSpend({ cost: 0, credits })}
+    </span>
+  );
+}
 
 // Period selector — mirrors the runtime detail page so users see the same
 // option set across both dashboards. `dims` declares which chart dimensions

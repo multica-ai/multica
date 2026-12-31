@@ -144,7 +144,18 @@ export function aggregateDailyTokens(usage: DashboardUsageDaily[]): DailyTokenDa
     }));
 }
 
-export interface DashboardTokenTotals {
+// Keep integer millionths until display. Credit units are provider-specific.
+interface CreditTotals {
+  creditsMicros?: Map<string, number>;
+}
+
+function addCredits(target: CreditTotals, provider: string, micros?: number) {
+  if (micros == null) return;
+  const credits = (target.creditsMicros ??= new Map());
+  credits.set(provider, (credits.get(provider) ?? 0) + micros);
+}
+
+export interface DashboardTokenTotals extends CreditTotals {
   input: number;
   output: number;
   cacheRead: number;
@@ -159,20 +170,22 @@ export interface DashboardTokenTotals {
 // acceptable for a KPI ("rough volume") and the per-agent run-time card
 // gives the precise figure.
 export function computeDailyTotals(usage: DashboardUsageDaily[]): DashboardTokenTotals {
-  return usage.reduce<DashboardTokenTotals>(
-    (acc, u) => ({
-      input: acc.input + u.input_tokens,
-      output: acc.output + u.output_tokens,
-      cacheRead: acc.cacheRead + u.cache_read_tokens,
-      cacheWrite: acc.cacheWrite + u.cache_write_tokens,
-      cost: acc.cost + estimateCost(u),
-      taskCount: acc.taskCount + u.task_count,
-    }),
-    { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, taskCount: 0 },
-  );
+  const totals: DashboardTokenTotals = {
+    input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, taskCount: 0,
+  };
+  for (const u of usage) {
+    totals.input += u.input_tokens;
+    totals.output += u.output_tokens;
+    totals.cacheRead += u.cache_read_tokens;
+    totals.cacheWrite += u.cache_write_tokens;
+    totals.cost += estimateCost(u);
+    totals.taskCount += u.task_count;
+    addCredits(totals, u.provider, u.credits_micros);
+  }
+  return totals;
 }
 
-export interface AgentCostRow {
+export interface AgentCostRow extends CreditTotals {
   agentId: string;
   tokens: number;
   cost: number;
@@ -194,13 +207,14 @@ export function aggregateAgentTokens(rows: DashboardUsageByAgent[]): AgentCostRo
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     entry.cost += estimateCost(r);
+    addCredits(entry, r.provider, r.credits_micros);
     entry.taskCount += r.task_count;
     map.set(r.agent_id, entry);
   }
   return Array.from(map.values()).toSorted((a, b) => b.cost - a.cost);
 }
 
-export interface AgentDashboardRow {
+export interface AgentDashboardRow extends CreditTotals {
   agentId: string;
   tokens: number;
   cost: number;
@@ -244,6 +258,7 @@ export function mergeAgentDashboardRows(
       agentId: r.agentId,
       tokens: r.tokens,
       cost: r.cost,
+      creditsMicros: r.creditsMicros,
       seconds: rt?.total_seconds ?? 0,
       taskCount,
       unreportedTaskCount: Math.max(0, taskCount - meteredTaskCount),
@@ -346,6 +361,7 @@ export function bucketUnknownAgentRows(
     hasDeleted = true;
     bucket.tokens += r.tokens;
     bucket.cost += r.cost;
+    r.creditsMicros?.forEach((micros, provider) => addCredits(bucket, provider, micros));
     bucket.unreportedTaskCount += r.unreportedTaskCount;
     bucket.hasReportedUsage ||= r.hasReportedUsage;
     bucket.hasUsageTotals ||= r.hasUsageTotals;
@@ -848,7 +864,7 @@ export function isSyntheticSquadRow(squadId: string): boolean {
   return squadId === DELETED_SQUADS_ROW_ID;
 }
 
-export interface SquadDashboardRow {
+export interface SquadDashboardRow extends CreditTotals {
   squadId: string;
   tokens: number;
   cost: number;
@@ -941,6 +957,7 @@ export function aggregateSquadDashboardRows(
 
     let tokens = 0;
     let cost = 0;
+    const credits: CreditTotals = {};
     let seconds = 0;
     let taskCount = 0;
     let unreportedTaskCount = 0;
@@ -949,6 +966,7 @@ export function aggregateSquadDashboardRows(
     for (const m of members) {
       tokens += m.tokens;
       cost += m.cost;
+      m.creditsMicros?.forEach((micros, provider) => addCredits(credits, provider, micros));
       seconds += m.seconds;
       taskCount += m.taskCount;
       unreportedTaskCount += m.unreportedTaskCount;
@@ -960,6 +978,7 @@ export function aggregateSquadDashboardRows(
       squadId,
       tokens,
       cost,
+      ...credits,
       seconds,
       taskCount,
       unreportedTaskCount,

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -161,5 +162,21 @@ func TestRunTaskPreservesProviderCostWithoutTokens(t *testing.T) {
 				t.Fatalf("usage = %+v, want %+v", result.Usage, tc.want)
 			}
 		})
+	}
+}
+
+func TestQoderCNCreditEntries(t *testing.T) {
+	usage := mergeUsage(
+		map[string]agent.TokenUsage{"dfmodel": {CreditsMicros: 1_001_397}},
+		map[string]agent.TokenUsage{"dfmodel": {CreditsMicros: 1}, "empty": {}},
+	)
+	entries := taskUsageEntries("qoderclicn", usage)
+	want := TaskUsageEntry{Provider: "qoderclicn", Model: "dfmodel", CreditsMicros: 1_001_398}
+	if len(entries) != 1 || entries[0] != want {
+		t.Fatalf("usage = %+v, want %+v", entries, want)
+	}
+	payload, err := json.Marshal(entries[0])
+	if err != nil || !strings.Contains(string(payload), `"credits_micros":1001398`) || strings.Contains(string(payload), "cost_usd_ticks") {
+		t.Fatalf("credit-only report = %s, err = %v", payload, err)
 	}
 }

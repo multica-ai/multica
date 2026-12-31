@@ -43,7 +43,9 @@ Le **Classement** liste les tokens, le coût, le temps et les exécutions, trié
 - Par **Squads**, chaque squad regroupe les exécutions de son leader et de ses membres délégués ; dépliez une ligne pour voir la répartition par membre (avec le leader indiqué). Deux lignes supplémentaires complètent les totaux : **Agents autonomes (hors Squad)** — épinglée en bas pour les `@`-mentions et assignations directes — et **Squads supprimés**.
 - Lorsque **Attribution** est filtré sur un squad, le classement affiche directement la répartition des membres de ce squad.
 
-Quand une partie des exécutions d'un agent ou d'un squad n'a pas transmis de tokens, ses Tokens et son Coût sont précédés de `≥`, et une ligne sous son nom indique combien d'exécutions n'ont pas transmis leur consommation.
+Quand une partie des exécutions d'un agent ou d'un squad n'a pas transmis sa consommation, ses Tokens et son Coût sont précédés de `≥`, et une ligne sous son nom indique combien d'exécutions n'ont pas transmis leur consommation.
+
+La carte Coût et le classement affichent les crédits par fournisseur, séparément des montants en dollars. Une exécution Qoder CN qui ne transmet que des crédits est comptée comme mesurée, même si tous les compteurs de tokens sont à zéro.
 
 La séquence ci-dessous présente un espace de travail avec trois agents (Engineer, Reviewer et Docs) : elle parcourt les tokens quotidiens et le classement, bascule vers le coût, puis examine les échecs dans l'onglet Errors.
 
