@@ -17,7 +17,7 @@ func TestGC_PluginCachesAreExactReclaimablePaths(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			d := newGCTestDaemon(t, http.NewServeMux())
-			taskDir := t.TempDir()
+			taskDir := ownedTaskDir(t, d)
 			for _, rel := range []string{"codex-home/.tmp/plugins", "codex-home/.tmp/marketplaces", "codex-home/cache/remote_plugin_catalog"} {
 				writeFile(t, filepath.Join(taskDir, rel, "cache.json"), 64)
 			}
@@ -48,7 +48,7 @@ func TestGC_PluginCachesDoNotFollowLinks(t *testing.T) {
 	for _, rel := range []string{"codex-home", "codex-home/.tmp", "codex-home/.tmp/plugins", "codex-home/.tmp/marketplaces", "codex-home/cache", "codex-home/cache/remote_plugin_catalog"} {
 		t.Run(rel, func(t *testing.T) {
 			d := newGCTestDaemon(t, http.NewServeMux())
-			taskDir, outside := t.TempDir(), t.TempDir()
+			taskDir, outside := ownedTaskDir(t, d), t.TempDir()
 			for _, keep := range []string{"keep", ".tmp/plugins/keep", ".tmp/marketplaces/keep", "plugins/keep", "marketplaces/keep", "cache/remote_plugin_catalog/keep", "remote_plugin_catalog/keep"} {
 				writeFile(t, filepath.Join(outside, keep), 8)
 			}

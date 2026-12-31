@@ -227,25 +227,28 @@ The per-run `MODE` column marks in-place runs with `in place`. JSON reports thes
 
 Each run gets a directory under the workspaces root (default `~/multica_workspaces`) holding the checked-out code, output, and logs; later runs on the same issue reuse it.
 
+Whatever started the run, its code is removed in one of two ways:
+
+- **Expiry**: once the retention time in the table passes, the whole directory is removed, **including uncommitted changes and commits that were never pushed**. Push your commits and copy any other files you need out of the directory before then.
+- **Early cleanup**: before that time, or to free disk space, the daemon removes a checkout only when it has no uncommitted changes and every commit was pushed. A commit counts as pushed when it is on a branch that still exists on the remote, or when it is part of a pull request merged in the last 90 days that Multica knows from a connected Git integration or from your own local `gh`. This also covers squash merges and deleted branches. Nested repositories and initialized submodules are checked too. If the daemon cannot confirm all of this, the code stays until it expires.
+
 The table covers whole-directory cleanup for directories managed by Multica. Runs that work in place in a project's local directory retain their separate record directory, as described below.
 
-| Run source | When it is removed |
-|---|---|
-| Issue | 24 hours after the last update for issues in the `done` or `closed` category. For open issues, 24 hours after the last run if at least one checkout has merged into the remote default branch, all others are merged or unchanged, and `workdir/` has no other visible entries |
-| Chat | For an archived session, 24 hours after its last update; on the next cleanup after the session is deleted. While active, the record directory stays, and clean pushed `workdir/<repo>` checkouts are reclaimed after 7 days idle (re-checked out on demand) |
-| Doc discussion | 24 hours after the last run ends |
-| Autopilot (Run Only), quick create | On the next cleanup after the run ends |
-| No owner found (missing metadata, or the server no longer has the record) | After 72 hours without changes to the directory |
+| Run source | Expiry | Early cleanup |
+|---|---|---|
+| Issue | 24 hours after the last update for issues in the `done` or `closed` category; 14 days after the last run for open issues | For open issues, 24 hours after the last run: checkouts without changes, or the whole directory if at least one checkout is merged, all others are merged or unchanged, and `workdir/` has no other visible entries |
+| Chat | 24 hours after the last update for an archived session; on the next cleanup after the session is deleted. An active session does not expire, so code that was not pushed stays | For an active session, after 7 days idle: pushed `workdir/<repo>` checkouts only (checked out again on demand) |
+| Doc discussion | 24 hours after the last run ends | Only to free disk space |
+| Autopilot (Run Only), quick create | On the next cleanup after the run ends | — |
+| No owner found (missing metadata, or the server no longer has the record) | After 72 hours without changes to the directory | — |
 
-While the issue is still open, 12 hours after a run completes only regenerable content is removed: matching build and dependency cache directories under `workdir/` (such as `node_modules`, `.next`, `.turbo`, `target`, `.venv`, `dist`, `build`, `Pods`, `.gradle`, etc.; tracked files, nested Git repositories, and links are preserved, and generic names require `.gitignore` confirmation inside a Git checkout), plus these exact paths under `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, and `cache/remote_plugin_catalog`. Other files, including SQLite databases and their WAL files, stay. After 24 hours idle (`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`), clean read-only `workdir/<repo>` checkouts on open issues are removed while keeping `logs/` and `output/`. Managed issue-run directories are also removed 14 days after completion by default, whether or not the issue is closed.
+While the issue is still open, 12 hours after a run completes only regenerable content is removed: matching build and dependency cache directories under `workdir/` (such as `node_modules`, `.next`, `.turbo`, `target`, `.venv`, `dist`, `build`, `Pods`, `.gradle`, etc.; tracked files, nested Git repositories, and links are preserved, and generic names require `.gitignore` confirmation inside a Git checkout), plus these exact paths under `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces`, and `cache/remote_plugin_catalog`. Other files, including SQLite databases and their WAL files, stay. After 24 hours idle (`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`), clean read-only `workdir/<repo>` checkouts on open issues are removed while keeping `logs/` and `output/`.
 
 For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a project's local directory, only the exact Codex cache paths above are cleaned.
 
 When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
 
 The daemon also reads the free space of the volume holding the workspaces root every minute. Below `MULTICA_GC_DISK_LOW_WATERMARK` (`30GiB` by default, capped at 15% of the volume but never below the critical watermark; `0` disables), it runs cleanup right away instead of waiting for the next pass: the Go build cache that runs share is trimmed first, then the quota tiers above reclaim what is still missing. Below `MULTICA_GC_DISK_CRITICAL_WATERMARK` (`5GiB` by default, or 10% of the volume if that is less; a value you set applies as is; `0` disables), it stops claiming new tasks until space is back; running tasks continue, and `multica daemon status` shows the reason.
-
-Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
 
 When a run works in place, its working directory is your project directory. The daemon leaves it alone during cleanup. Its record directory keeps daemon logs and `output/`. After `MULTICA_GC_COMPLETED_TASK_TTL` (14 days by default), the daemon removes its entire `codex-home` if session history is stored outside the record directory. Homes with task-local session history are retained. Set the variable to `0` to disable home expiry. A later run rebuilds the home and reconnects the conversation store; that store still follows its own session retention policy below.
 

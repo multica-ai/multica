@@ -314,6 +314,32 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.19.2",
+        date: "2026-12-31",
+        title: "The new project page on self-hosted servers, unread counts for every workspace, and CLI updates without GitHub rate limits",
+        changes: [],
+        features: [
+          "Self-hosted servers switch to the new project page when they upgrade: chat with your Lead Agent beside the project's Issues.",
+          "The workspace switcher shows how many unread Inbox items each workspace has, including the one you're in.",
+        ],
+        improvements: [
+          "Creating an Issue is faster in workspaces with many Issues.",
+          "Updating hourly usage totals puts much less load on the database.",
+        ],
+        fixes: [
+          "The daemon frees disk space early once a pull request is squash-merged, even if its branch was deleted.",
+          "multica update, daemon auto-updates, and the Windows installer no longer fail when GitHub limits anonymous requests from a shared network.",
+          "The Windows installer no longer says you're up to date when it couldn't check for a new version.",
+          "After you sign in to OpenCode or another tool, refreshing the model list shows new models without a daemon restart.",
+          "OpenCode, Cursor, CodeArts, DevEco Code, and QwenPaw replies contain only the final answer, so fewer are too long to post.",
+          "Telegram messages and photo captions keep the text around an @bot mention intact, including non-English letters.",
+          "Typing a project's full name in the project picker on web and desktop now puts that project first.",
+          "In narrow lists, batch actions that don't fit move into the ⋯ menu instead of overlapping.",
+          "Clicking the blank space around a chat draft puts the cursor in the message box.",
+          "On iOS, the title and text of an Inbox notification no longer overlap.",
+        ],
+      },
+      {
         version: "0.19.1",
         date: "2026-12-30",
         title: "Recent projects first, bulk repository import, chat accounts you can unlink, and more agents that resume after an interruption",

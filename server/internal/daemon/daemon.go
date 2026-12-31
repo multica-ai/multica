@@ -695,6 +695,10 @@ type Daemon struct {
 	// queries do not rescan WorkspacesRoot back-to-back.
 	storageCache storageReportCache
 
+	// mergedPRHeads caches which commits the server knows were merged through
+	// a pull request, per workspace.
+	mergedPRHeads mergedPRHeadsCache
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
