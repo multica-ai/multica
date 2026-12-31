@@ -260,7 +260,10 @@ export function ChatMessageList({
       // matches iMessage's behavior where scrolling implicitly commits /
       // dismisses the selection caret. Hooks both drag-start and the
       // momentum kick after a flick so a fast scroll can't escape.
-      onScrollBeginDrag={() => useChatSelectStore.getState().clear()}
+      onScrollBeginDrag={() => {
+        useChatSelectStore.getState().clear();
+        jump.cancelJump();
+      }}
       onMomentumScrollBegin={() => useChatSelectStore.getState().clear()}
       // iMessage-style keyboard dismissal: dragging the list pulls the
       // keyboard down with the finger (iOS); tapping empty space between
@@ -275,7 +278,11 @@ export function ChatMessageList({
       <JumpToLatestButton
         hasNewReply={jump.hasNewReply}
         isReplying={showLiveSection}
-        onPress={() => listRef.current?.scrollToEnd({ animated: true })}
+        onPress={() =>
+          // Typed as void, but FlashList returns a promise: reaching an
+          // unrendered end takes it several steps.
+          jump.jumpToEnd(() => listRef.current?.scrollToEnd({ animated: true }))
+        }
       />
     ) : null}
     </View>

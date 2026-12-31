@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@multica/core/types";
-import { latestReplyId, shouldShowJump } from "./chat-jump";
+import {
+  createJumpTracker,
+  JUMP_HIDDEN,
+  JUMP_SETTLE_MS,
+  JUMP_SHOW_DELAY_MS,
+  latestReplyId,
+  shouldShowJump,
+  type JumpState,
+} from "./chat-jump";
 
 const VIEWPORT = 600;
 
@@ -41,6 +49,12 @@ describe("shouldShowJump", () => {
     expect(shouldShowJump(at(48), true)).toBe(false);
   });
 
+  it("does not toggle at one position in a very short viewport", () => {
+    expect(shouldShowJump(at(45, 200), false)).toBe(true);
+    expect(shouldShowJump(at(45, 200), true)).toBe(true);
+    expect(shouldShowJump(at(40, 200), true)).toBe(false);
+  });
+
   it("stays hidden for short, overscrolled, or unmeasured lists", () => {
     expect(
       shouldShowJump(
@@ -55,6 +69,148 @@ describe("shouldShowJump", () => {
         false,
       ),
     ).toBe(false);
+  });
+});
+
+describe("createJumpTracker", () => {
+  let state: JumpState;
+  let scrollToEnd: ReturnType<typeof vi.fn<() => Promise<void> | void>>;
+  let tracker: ReturnType<typeof createJumpTracker>;
+  let contentHeight: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    contentHeight = at(0).contentHeight;
+    state = JUMP_HIDDEN;
+    scrollToEnd = vi.fn<() => Promise<void> | void>();
+    tracker = createJumpTracker((next) => {
+      state = next;
+    });
+    tracker.setLatestReply("r1");
+    tracker.measure(at(0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Grow the content by `height` without moving the reader. */
+  function grow(height: number) {
+    contentHeight += height;
+    tracker.measure({ contentHeight });
+  }
+
+  async function tapFrom(distance: number) {
+    tracker.measure(at(distance));
+    vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+    tracker.jumpToEnd(scrollToEnd);
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  describe("new reply", () => {
+    it("records one that lands during the show delay", () => {
+      tracker.measure(at(500));
+      tracker.setLatestReply("r2");
+      expect(state.visible).toBe(false);
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual({ visible: true, hasNewReply: true });
+    });
+
+    it("records one that lands while the delay re-arms", () => {
+      tracker.measure(at(900));
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS - 1);
+      tracker.measure(at(500));
+      vi.advanceTimersByTime(1);
+      expect(state.visible).toBe(false);
+      tracker.setLatestReply("r2");
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual({ visible: true, hasNewReply: true });
+    });
+
+    it("forgets it when the reader returns before the delay ends", () => {
+      tracker.measure(at(500));
+      tracker.setLatestReply("r2");
+      tracker.measure(at(0));
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS * 2);
+      expect(state).toEqual(JUMP_HIDDEN);
+      tracker.measure(at(500));
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual({ visible: true, hasNewReply: false });
+    });
+
+    it("ignores one that lands while the list is still following", () => {
+      tracker.measure(at(100));
+      tracker.setLatestReply("r2");
+      tracker.measure(at(500));
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual({ visible: true, hasNewReply: false });
+    });
+
+    it("does not carry over to another chat", () => {
+      tracker.measure(at(500));
+      tracker.setLatestReply("r2");
+      tracker.reset();
+      tracker.setLatestReply("other");
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual(JUMP_HIDDEN);
+      tracker.measure(at(500));
+      vi.advanceTimersByTime(JUMP_SHOW_DELAY_MS);
+      expect(state).toEqual({ visible: true, hasNewReply: false });
+    });
+  });
+
+  describe("jump", () => {
+    it("scrolls again when content grows on the way or just after landing", async () => {
+      await tapFrom(500);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+      grow(40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+      tracker.measure({ offset: contentHeight - VIEWPORT });
+      await vi.advanceTimersByTimeAsync(JUMP_SETTLE_MS - 1);
+      grow(40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scrollToEnd).toHaveBeenCalledTimes(3);
+    });
+
+    it("leaves later growth to the list once settled", async () => {
+      await tapFrom(500);
+      tracker.measure({ offset: contentHeight - VIEWPORT });
+      expect(state).toEqual(JUMP_HIDDEN);
+      await vi.advanceTimersByTimeAsync(JUMP_SETTLE_MS);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the list's own scroll before issuing another", async () => {
+      let finish = () => {};
+      scrollToEnd.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await tapFrom(5000);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      grow(40);
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["the reader drags", () => tracker.cancelJump()],
+      ["the chat changes", () => tracker.reset()],
+    ])("stops when %s", async (_name, interrupt) => {
+      await tapFrom(500);
+      interrupt();
+      grow(40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
