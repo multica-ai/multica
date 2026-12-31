@@ -169,6 +169,7 @@ vi.mock("@multica/core/paths", () => ({
     issueDetail: (ref: string) => `/acme/issues/${ref}`,
     myIssues: () => "/acme/my-issues",
     views: () => "/acme/views",
+    workflows: () => "/acme/workflows",
     docs: () => "/acme/docs",
     autopilots: () => "/acme/autopilots",
     settings: () => "/acme/settings",
@@ -1951,5 +1952,27 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       railInboxWaitingOnly?.querySelector('[data-slot="v1-inbox-rail-unread-dot"]'),
     ).toBeNull();
     waitingOnly.unmount();
+  });
+
+  it("shows Workflows link inside the Issues section for members and hides it for guests", async () => {
+    const member = renderV1Sidebar(true);
+    const issuesSection = await waitFor(() => {
+      const section = member.container.querySelector('nav section[aria-label="Issues"]');
+      expect(section).not.toBeNull();
+      return section!;
+    });
+    const wfLink = issuesSection.querySelector('a[href="/acme/workflows"]');
+    expect(wfLink).not.toBeNull();
+    expect(wfLink?.textContent?.trim()).toBe("Workflows");
+    member.unmount();
+
+    navState.isGuest = true;
+    navState.role = "guest";
+    const guest = renderV1Sidebar(true);
+    await waitFor(() => {
+      expect(guest.container.querySelector('nav section[aria-label="Issues"]')).not.toBeNull();
+    });
+    expect(guest.container.querySelector('a[href="/acme/workflows"]')).toBeNull();
+    guest.unmount();
   });
 });

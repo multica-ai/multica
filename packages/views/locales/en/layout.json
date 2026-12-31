@@ -15,7 +15,8 @@
     "apps": "Apps",
     "settings": "Settings",
     "views": "Views",
-    "docs": "Docs"
+    "docs": "Docs",
+    "workflows": "Workflows"
   },
   "tab": {
     "issue": "Issue",

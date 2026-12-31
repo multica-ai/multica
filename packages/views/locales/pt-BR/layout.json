@@ -15,7 +15,8 @@
     "apps": "Apps",
     "settings": "Configurações",
     "views": "Visualizações",
-    "docs": "Documentos"
+    "docs": "Documentos",
+    "workflows": "Fluxos de trabalho"
   },
   "tab": {
     "issue": "Tarefa",

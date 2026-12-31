@@ -6,7 +6,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { Copy, EyeOff, Filter, Layers, Link2, MoreHorizontal, Pencil, Plus, Trash2 } from "@multica/ui/icons";
+import { Copy, EyeOff, Filter, Layers, Link2, MoreHorizontal, Pencil, Plus, Trash2, Workflow } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -210,6 +210,13 @@ export function ViewsSection({
           label={t(($) => $.panels.work.all_views)}
           active={pathname === p.views()}
           trailing={showCount && <PanelCount value={allViews.length + BUILTIN_VIEW_KEYS.length} />}
+          className="text-caption"
+        />
+        <PanelLink
+          href={p.workflows()}
+          icon={<Workflow className="size-4 shrink-0" />}
+          label={t(($) => $.nav.workflows)}
+          active={isPathWithin(pathname, p.workflows())}
           className="text-caption"
         />
       </PanelList>

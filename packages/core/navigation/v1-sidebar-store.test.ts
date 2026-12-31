@@ -146,11 +146,12 @@ describe("v1-sidebar-store route helpers", () => {
     expect(isV1SettingsPath("/acme/chat", p)).toBe(false);
   });
 
-  it("groups issues, my-issues, and views under the Issues section", () => {
+  it("groups issues, my-issues, views, and workflows under the Issues section", () => {
     expect(isV1IssuesPath("/acme/issues", p)).toBe(true);
     expect(isV1IssuesPath("/acme/issues/ACM-1", p)).toBe(true);
     expect(isV1IssuesPath("/acme/my-issues", p)).toBe(true);
     expect(isV1IssuesPath("/acme/views", p)).toBe(true);
+    expect(isV1IssuesPath("/acme/workflows", p)).toBe(true);
     expect(isV1IssuesPath("/acme/projects", p)).toBe(false);
   });
 

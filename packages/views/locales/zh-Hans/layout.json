@@ -15,7 +15,8 @@
     "apps": "应用",
     "settings": "设置",
     "views": "视图",
-    "docs": "知识库"
+    "docs": "知识库",
+    "workflows": "工作流"
   },
   "tab": {
     "issue": "任务",

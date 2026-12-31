@@ -28,6 +28,8 @@ const WORKSPACE_ROUTE_SEGMENTS = new Set([
   "docs",
   "usage",
   "issues",
+  "views",
+  "workflows",
   "projects",
   "autopilots",
   "agents",

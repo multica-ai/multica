@@ -15,7 +15,8 @@
     "apps": "應用程式",
     "settings": "設定",
     "views": "檢視",
-    "docs": "知識庫"
+    "docs": "知識庫",
+    "workflows": "工作流"
   },
   "tab": {
     "issue": "任務",

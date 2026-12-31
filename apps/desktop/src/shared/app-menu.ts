@@ -16,6 +16,7 @@ export const APP_MENU_COMMANDS = [
   "go-my-issues",
   "go-issues",
   "go-projects",
+  "go-workflows",
   "go-agents",
   "go-runtimes",
   "open-daemon-panel",

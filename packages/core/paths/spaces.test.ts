@@ -18,6 +18,7 @@ describe("spaceForPath", () => {
     [ws.inbox(), "work"],
     [ws.myIssues(), "work"],
     [ws.issues(), "work"],
+    [ws.workflows(), "work"],
     [ws.issueDetail("MUL-1" as IssueRouteRef), "work"],
     [ws.projectDetail("p-1"), "work"],
     [ws.agentDetail("a-1"), "team"],
