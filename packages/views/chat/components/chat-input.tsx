@@ -1216,7 +1216,7 @@ export function ChatInput({
     !isProjectUpdating;
   const selectedProject = projects.find((project) => project.id === projectId);
   const canSubmitNow = !disabled && !noAgent && (!isRunning || !!allowSubmitWhileRunning);
-  const hasSkillRef = hasActiveSkillRef(inputDraft);
+  const hasSkillRef = useMemo(() => hasActiveSkillRef(inputDraft), [inputDraft]);
   const sendsWhileRunning =
     !!isRunning &&
     !!allowSubmitWhileRunning &&

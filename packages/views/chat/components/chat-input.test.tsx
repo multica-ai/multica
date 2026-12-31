@@ -1575,6 +1575,21 @@ describe("ChatInput project context", () => {
     expect(screen.getByRole("button", { name: "Steer" })).toBeInTheDocument();
   });
 
+  it.each([
+    "Example\n\n    [$review](slash://skill/s1)",
+    "> Example\n[$review](slash://skill/s1)",
+    "`example `` [$review](slash://skill/s1) `",
+  ])("steers a quoted skill example instead of forcing a new turn (%s)", async (content) => {
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: content } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith(content, undefined, expect.any(Function), [], { queue: false, preserveOrder: true }),
+    );
+  });
+
   it("keeps Stop available while content is uploading", async () => {
     let resolveUpload!: (value: UploadResult) => void;
     mockApiUploadFile.mockImplementation(
