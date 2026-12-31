@@ -2,20 +2,19 @@
 
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { TelegramBindPage } from "@multica/views/telegram";
+import { ChannelBindPage } from "@multica/views/channel-binding";
 
-// /telegram/bind?token=<raw> is the bot's "link your account" destination.
-// Suspense wraps useSearchParams per Next.js 15's CSR-bailout rule.
-function TelegramBindPageContent() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get("token");
-  return <TelegramBindPage token={token} />;
+// /telegram/bind?token=<raw> is where the bot's "link your account" message leads.
+// Suspense wraps useSearchParams per Next.js's CSR-bailout rule.
+function BindPageContent() {
+  const token = useSearchParams().get("token");
+  return <ChannelBindPage platform="telegram" token={token} />;
 }
 
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <TelegramBindPageContent />
+      <BindPageContent />
     </Suspense>
   );
 }

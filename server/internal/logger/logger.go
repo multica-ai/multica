@@ -60,6 +60,30 @@ func NewWriterLoggerDefault(component string, w io.Writer, level string, noColor
 	return base.With("component", component)
 }
 
+// NewWriterLogger is NewWriterLoggerDefault without replacing the global slog
+// default, for a one-off sink.
+func NewWriterLogger(component string, w io.Writer, level string, noColor bool) *slog.Logger {
+	handler := tint.NewHandler(w, &tint.Options{
+		Level:      parseLevel(level),
+		TimeFormat: "15:04:05.000",
+		NoColor:    noColor,
+	})
+	return slog.New(handler).With("component", component)
+}
+
+// NewTeeLoggerDefault is NewWriterLoggerDefault writing to two sinks at once:
+// colored output on terminal and plain output on file. It also installs the
+// shared handler as the global slog default. The returned fileOnly logger
+// writes to file alone, for lines the terminal already shows another way.
+func NewTeeLoggerDefault(component string, terminal, file io.Writer, level string) (logger, fileOnly *slog.Logger) {
+	lvl := parseLevel(level)
+	termHandler := tint.NewHandler(terminal, &tint.Options{Level: lvl, TimeFormat: "15:04:05.000"})
+	fileHandler := tint.NewHandler(file, &tint.Options{Level: lvl, TimeFormat: "15:04:05.000", NoColor: true})
+	base := slog.New(slog.NewMultiHandler(termHandler, fileHandler))
+	slog.SetDefault(base)
+	return base.With("component", component), slog.New(fileHandler).With("component", component)
+}
+
 // RequestAttrs extracts request_id, user_id, and X-Client-* metadata from
 // an HTTP request for use in handler-level structured logging. Mirrors the
 // global request logger so handler logs end up with the same observability

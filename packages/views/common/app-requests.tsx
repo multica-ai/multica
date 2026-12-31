@@ -1,15 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { Building2, Loader2, Pencil, Plug, ShieldCheck } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError, api } from "@multica/core/api";
+import { useReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
@@ -29,6 +32,7 @@ import type { AppRequest } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
+import { CHAT_COLUMN, CHAT_GUTTER } from "../chat/components/chat-column";
 import { appAccountStatus } from "./app-status";
 import { ConnectAppDialog } from "./connect-app-dialog";
 
@@ -40,11 +44,12 @@ let lastConnectReturn = "";
 
 /**
  * Connecting from a card leaves the app and comes back to the page it started
- * on with `?app_connected=<slug>` (or `app_connect_error`). The server has
- * already let the waiting agent continue; say so once, then drop the param so
- * a refresh does not repeat it.
+ * on with `?app_connected=<slug>` (or `app_connect_error`). On resumable
+ * surfaces (issues and chats), the server has already let the waiting agent
+ * continue; on non-resumable Inbox items (such as run-only autopilots or team
+ * account asks), only confirm that the account is connected.
  */
-function useConnectReturn() {
+function useConnectReturn(resumes = true) {
   const { t } = useT("settings");
   const { t: tBilling } = useT("billing");
   const navigation = useNavigation();
@@ -61,7 +66,11 @@ function useConnectReturn() {
     if (lastConnectReturn === key) return;
     lastConnectReturn = key;
     if (connected) {
-      toast.success(t(($) => $.connected_apps.request.connected_resumed, { app }));
+      toast.success(
+        resumes
+          ? t(($) => $.connected_apps.request.connected_resumed, { app })
+          : t(($) => $.connected_apps.toast_connected),
+      );
       void qc.invalidateQueries({ queryKey: connectedAppsKeys.all(wsId) });
     } else if (failedReason === FEATURE_LOCKED_CODE) {
       toast.error(tBilling(($) => $.paid_feature.locked_error));
@@ -80,38 +89,106 @@ function useConnectReturn() {
 }
 
 /** Pending app confirmations of an issue, shown above its composer. The Inbox
- * passes the request it opened so that card scrolls into view; bumping
- * `highlightToken` replays it. */
+ * passes the request it opened so that card is marked and `onHighlight` lets the
+ * page scroll to it; bumping `highlightToken` replays both. */
 export function IssueAppRequests({
   issueId,
   highlightId,
   highlightToken,
+  onHighlight,
 }: {
   issueId: string;
   highlightId?: string;
   highlightToken?: number;
+  /** Must be stable: it runs again whenever it changes. */
+  onHighlight?: (requestId: string) => void;
 }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const { data } = useQuery({ ...issueAppRequestsOptions(wsId, issueId), enabled });
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
+  return (
+    <AppRequestList
+      requests={data ?? []}
+      highlightId={highlightId}
+      highlightToken={highlightToken}
+      onHighlight={onHighlight}
+    />
+  );
 }
 
-/** Pending app confirmations of a chat, shown above its input. */
+function ApprovalSettleMotion({
+  children,
+  className,
+  "data-slot": dataSlot,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  "data-slot"?: string;
+}) {
+  const isPresent = useIsPresent();
+  const reducedMotion = useReducedMotion();
+  const duration = reducedMotion ? 0 : UI_MOTION_DURATION.narrative;
+
+  return (
+    <motion.div
+      data-slot={dataSlot}
+      data-motion-tier="narrative"
+      inert={!isPresent}
+      initial={false}
+      animate={{
+        opacity: 1,
+        height: "auto",
+        scale: 1,
+        transition: { duration, ease: UI_EASE_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        height: 0,
+        scale: reducedMotion ? 1 : 0.98,
+        marginTop: 0,
+        marginBottom: 0,
+        transition: { duration, ease: UI_EASE_OUT },
+      }}
+      className={cn(!isPresent && "overflow-hidden", className)}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+/**
+ * Pending app confirmations of a chat, shown above its input. Sits in the same
+ * gutter + reading column as the messages and composer so its edges line up.
+ */
 export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !!sessionId;
   const { data } = useQuery({ ...chatAppRequestsOptions(wsId, sessionId ?? ""), enabled });
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} />;
+  const pending = (data ?? []).filter((r) => r.status === "pending");
+  return (
+    <AnimatePresence initial={false}>
+      {pending.length > 0 ? (
+        <ApprovalSettleMotion
+          key="chat-app-requests"
+          data-slot="chat-app-requests"
+          className={CHAT_GUTTER}
+        >
+          <div className={CHAT_COLUMN}>
+            <AppRequestList requests={pending} />
+          </div>
+        </ApprovalSettleMotion>
+      ) : null}
+    </AnimatePresence>
+  );
 }
 
 /** One request, looked up from its chat or the caller's pending list (Inbox). */
 export function InboxAppRequest({ requestId, chatSessionId }: { requestId: string; chatSessionId?: string | null }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
-  useConnectReturn();
+  useConnectReturn(!!chatSessionId);
   const { data } = useQuery({
     queryKey: [...chatAppRequestsOptions(wsId, chatSessionId ?? "").queryKey, "inbox", requestId],
     queryFn: () =>
@@ -188,9 +265,11 @@ function TeamAccountRequests({ slug, requests }: { slug: string; requests: AppRe
           );
         })}
       </ul>
-      <p className="text-caption text-muted-foreground">
-        {t(($) => $.connected_apps.team_requests.resumes)}
-      </p>
+      {requests.some((r) => !!r.agent_id && !!(r.issue_id || r.chat_session_id)) && (
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.connected_apps.team_requests.resumes)}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="xs" variant="ghost" nativeButton={false} render={<AppLink href={paths.appDetail(slug)} />}>
           {t(($) => $.connected_apps.team_requests.open_app)}
@@ -220,17 +299,18 @@ function AppRequestList({
   showDecided = false,
   highlightId,
   highlightToken,
+  onHighlight,
 }: {
   requests: AppRequest[];
   showDecided?: boolean;
   highlightId?: string;
   highlightToken?: number;
+  onHighlight?: (requestId: string) => void;
 }) {
   const { t } = useT("settings");
   const viewerId = useAuthStore((s) => s.user?.id);
   const decide = useDecideAppRequest();
   const visible = showDecided ? requests : requests.filter((r) => r.status === "pending");
-  if (visible.length === 0) return null;
 
   const batch = visible.filter(
     (r) => r.status === "pending" && r.kind === "action" && r.approver_user_id === viewerId,
@@ -246,30 +326,47 @@ function AppRequestList({
         else failed++;
       }
     }
+    const batchResumes = batch.some((r) => Boolean(r.issue_id || r.chat_session_id));
     if (limited) toast.error(t(($) => $.connected_apps.request.rate_limited_some, { count: limited }));
     else if (failed) toast.error(t(($) => $.connected_apps.request.toast_failed));
-    else toast.success(t(($) => $.connected_apps.request.toast_approved));
+    else {
+      toast.success(
+        batchResumes
+          ? t(($) => $.connected_apps.request.toast_approved)
+          : t(($) => $.connected_apps.request.status.approved),
+      );
+    }
   };
 
   return (
-    <section className="my-3 space-y-2" aria-label={t(($) => $.connected_apps.request.pending_count, { count: visible.length })}>
-      {batch.length > 1 && (
-        <div className="flex items-center justify-between gap-3 text-caption text-muted-foreground">
-          <span>{t(($) => $.connected_apps.request.pending_count, { count: batch.length })}</span>
-          <Button size="xs" variant="outline" disabled={decide.isPending} onClick={approveAll}>
-            {t(($) => $.connected_apps.request.approve_all)}
-          </Button>
-        </div>
-      )}
-      {visible.map((request) => (
-        <AppRequestCard
-          key={request.id}
-          request={request}
-          isApprover={request.approver_user_id === viewerId}
-          highlightToken={request.id === highlightId ? (highlightToken ?? 0) : undefined}
-        />
-      ))}
-    </section>
+    <AnimatePresence initial={false}>
+      {visible.length > 0 ? (
+        <ApprovalSettleMotion key="app-request-list">
+          <section className="my-3 space-y-2" aria-label={t(($) => $.connected_apps.request.pending_count, { count: visible.length })}>
+            {batch.length > 1 && (
+              <div className="flex items-center justify-between gap-3 text-caption text-muted-foreground">
+                <span>{t(($) => $.connected_apps.request.pending_count, { count: batch.length })}</span>
+                <Button size="xs" variant="outline" disabled={decide.isPending} onClick={approveAll}>
+                  {t(($) => $.connected_apps.request.approve_all)}
+                </Button>
+              </div>
+            )}
+            <AnimatePresence initial={false}>
+              {visible.map((request) => (
+                <ApprovalSettleMotion key={request.id}>
+                  <AppRequestCard
+                    request={request}
+                    isApprover={request.approver_user_id === viewerId}
+                    highlightToken={request.id === highlightId ? (highlightToken ?? 0) : undefined}
+                    onHighlight={onHighlight}
+                  />
+                </ApprovalSettleMotion>
+              ))}
+            </AnimatePresence>
+          </section>
+        </ApprovalSettleMotion>
+      ) : null}
+    </AnimatePresence>
   );
 }
 
@@ -297,24 +394,25 @@ function AppRequestCard({
   request,
   isApprover,
   highlightToken,
+  onHighlight,
 }: {
   request: AppRequest;
   isApprover: boolean;
   highlightToken?: number;
+  onHighlight?: (requestId: string) => void;
 }) {
   const { t } = useT("settings");
   const { t: ta } = useT("agents");
   const locale = useLocale();
   const wsId = useWorkspaceId();
-  const ref = useRef<HTMLDivElement>(null);
   const [highlighted, setHighlighted] = useState(false);
   useEffect(() => {
     if (highlightToken === undefined) return;
-    ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    onHighlight?.(request.id);
     setHighlighted(true);
     const timer = setTimeout(() => setHighlighted(false), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
-  }, [highlightToken]);
+  }, [highlightToken, onHighlight, request.id]);
   const { getActorName } = useActorName();
   const decide = useDecideAppRequest();
   const [editing, setEditing] = useState(false);
@@ -326,6 +424,7 @@ function AppRequestCard({
   const agent = getActorName("agent", request.agent_id);
   const approver = getActorName("member", request.approver_user_id);
   const pending = request.status === "pending";
+  const resumes = Boolean(request.issue_id || request.chat_session_id);
   const isConnect = request.kind === "connect";
   const team = isTeamConnect(request);
   // Older servers omit can_decide; the approver answered everything then.
@@ -358,7 +457,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "approve", arguments: args },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_approved)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_approved)
+              : t(($) => $.connected_apps.request.status.approved),
+          ),
         onError: (e) => toast.error(approveErrorMessage(e, t)),
       },
     );
@@ -367,7 +471,12 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "reject", reason: reason.trim() || undefined },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_rejected)),
+        onSuccess: () =>
+          toast.success(
+            resumes
+              ? t(($) => $.connected_apps.request.toast_rejected)
+              : t(($) => $.connected_apps.request.status.rejected),
+          ),
         onError: () => toast.error(t(($) => $.connected_apps.request.toast_failed)),
       },
     );
@@ -394,10 +503,9 @@ function AppRequestCard({
 
   return (
     <div
-      ref={ref}
       data-app-request={request.id}
       className={cn(
-        "rounded-lg border border-brand/40 bg-brand/5 p-3 transition-shadow duration-300",
+        "rounded-lg border border-brand/40 bg-brand/5 p-3 transition-shadow duration-260 ease-ui-out motion-reduce:transition-none",
         highlighted && "ring-2 ring-brand/60",
       )}
     >

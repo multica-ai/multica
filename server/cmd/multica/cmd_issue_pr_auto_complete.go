@@ -80,17 +80,24 @@ func printIssuePRAutoComplete(autoComplete map[string]any) {
 		strVal(autoComplete, "target_status"), strVal(autoComplete, "state"))
 }
 
-// printIssuePRAutoLink speaks only when PRs cannot link to the workspace's
-// issues, which the auto-complete line alone cannot show: it reports the rule,
-// not whether any PR event can arrive. Older servers omit auto_link and print
-// nothing here.
+// printIssuePRAutoLink surfaces when automatic PR linking is inactive or only
+// available opportunistically via owner-bound local gh sync (without continuous
+// GitHub App / VCS webhooks). Older servers omit auto_link and print nothing.
 func printIssuePRAutoLink(autoLink map[string]any) {
-	if active, ok := autoLink["active"].(bool); !ok || active {
+	active, ok := autoLink["active"].(bool)
+	if !ok {
 		return
 	}
-	switch reason := strVal(autoLink, "reason"); reason {
+	reason := strVal(autoLink, "reason")
+	if active {
+		if reason == "local_gh_only" {
+			fmt.Fprintln(os.Stdout, "Auto-link: active via local gh sync (no GitHub App or Git host connected; only PRs synced or polled by an online owner-bound local runtime will link and complete issues on merge).")
+		}
+		return
+	}
+	switch reason {
 	case "no_integration":
-		fmt.Fprintln(os.Stdout, "Auto-link: inactive (no GitHub App or Git host is connected to this workspace); PRs will not link to issues or complete them on merge.")
+		fmt.Fprintln(os.Stdout, "Auto-link: inactive (no GitHub App or Git host is connected to this workspace, and no local gh sync source is active); connect GitHub or use an online owner-bound local runtime with gh to auto-link PRs.")
 	case "disabled":
 		fmt.Fprintln(os.Stdout, "Auto-link: off in workspace settings; new PRs will not link to issues automatically. Link one with `multica issue pull-requests link`.")
 	case "":

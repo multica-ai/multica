@@ -14,6 +14,7 @@ import {
   chatKeys,
   chatMessagesOptions,
   pendingChatTaskOptions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
@@ -36,10 +37,11 @@ const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
  * server. Destroying one is now an explicit act, never a side effect of
  * navigation.
  *
- * There is no polling: the global realtime sync already invalidates
- * `chatKeys.messages` / `chatKeys.pendingTask` per session id on
- * `chat:message`, `chat:done` and the task lifecycle events, exactly as it does
- * for the main chat window — which has never polled.
+ * The global realtime sync invalidates `chatKeys.messages` /
+ * `chatKeys.pendingTask` per session id on `chat:message`, `chat:done` and the
+ * task lifecycle events, exactly as it does for the main chat window. Like the
+ * main chat window, this polls a running turn only while the socket is not
+ * connected (usePendingChatTurnPolling).
  */
 export function useBuilderSession(options: {
   /** The conversation to operate on. */
@@ -89,6 +91,7 @@ export function useBuilderSession(options: {
   const pendingQuery = useQuery(pendingChatTaskOptions(sessionId));
   const messages = messagesQuery.data ?? EMPTY_CHAT_MESSAGES;
   const pending = !!pendingQuery.data?.task_id;
+  usePendingChatTurnPolling(wsId, sessionId, pendingQuery.data?.task_id);
   // The conversation named by the URL is gone — discarded here, deleted from
   // another tab, or a link that outlived it. Read off the transcript fetch
   // rather than "absent from the drafts list", because a conversation is only

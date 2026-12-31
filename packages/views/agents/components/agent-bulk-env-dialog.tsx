@@ -31,7 +31,8 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Input } from "@multica/ui/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
-import { Clock, Eye, EyeOff, Loader2, Plus, Trash2 } from "@multica/ui/icons";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { Clock, Loader2, Plus, Trash2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useDebouncedValue } from "../../common/use-debounced-value";
@@ -326,11 +327,7 @@ export function AgentBulkEnvDialog({
                             : t(($) => $.tab_body.env.show_value_aria)
                         }
                       >
-                        {row.visible ? (
-                          <EyeOff className="size-3.5" />
-                        ) : (
-                          <Eye className="size-3.5" />
-                        )}
+                        <VisibilityToggleIcon visible={row.visible} className="size-3.5" />
                       </button>
                     </TooltipHint>
                   </div>

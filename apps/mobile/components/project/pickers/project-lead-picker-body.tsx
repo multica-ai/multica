@@ -139,7 +139,7 @@ export function ProjectLeadPickerBody({ value, query, onChange }: Props) {
             />
           )}
           <Text
-            className="flex-1 text-base text-foreground"
+            className="flex-1 min-w-0 text-base text-foreground"
             numberOfLines={1}
           >
             {item.kind === "unassigned"
@@ -150,7 +150,10 @@ export function ProjectLeadPickerBody({ value, query, onChange }: Props) {
           </Text>
           {/* Inline type tag — Apple UITableViewCellStyleValue1. */}
           {item.kind === "agent" ? (
-            <Text className="text-sm text-muted-foreground">
+            <Text
+              className="text-sm text-muted-foreground shrink-0"
+              numberOfLines={1}
+            >
               {t("picker.agent")}
             </Text>
           ) : null}

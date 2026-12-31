@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,18 +27,25 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Exercise the production notifier/relay. XADD honors the actual context the
-// relay supplies, including its independent two-second timeout.
+// Exercise the production notifier/relay. XADD stalls until the test has its
+// claim response, or until the context the relay supplies (its independent
+// two-second timeout) ends, so a response that waited for the cross-node
+// wakeup would miss its client deadline.
 type stalledWakeupRedis struct {
 	redis.UniversalClient
-	calls atomic.Int64
+	calls   atomic.Int64
+	release <-chan struct{}
 }
 
 func (r *stalledWakeupRedis) XAdd(ctx context.Context, _ *redis.XAddArgs) *redis.StringCmd {
 	r.calls.Add(1)
-	<-ctx.Done()
 	cmd := redis.NewStringCmd(ctx)
-	cmd.SetErr(ctx.Err())
+	select {
+	case <-ctx.Done():
+		cmd.SetErr(ctx.Err())
+	case <-r.release:
+		cmd.SetErr(errors.New("stalled XADD released after the claim response"))
+	}
 	return cmd
 }
 
@@ -221,10 +229,10 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			h := *testHandler
 			h.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 			hub := daemonws.NewHub()
-			rdb := &stalledWakeupRedis{}
+			eventEntered, eventRelease := make(chan struct{}), make(chan struct{})
+			rdb := &stalledWakeupRedis{release: eventRelease}
 			relay := realtime.NewShardedStreamRelay(testHandler.TaskService.Hub, rdb, rdb, realtime.DefaultShardedStreamRelayConfig())
 			bus := events.New()
-			eventEntered, eventRelease := make(chan struct{}), make(chan struct{})
 			releaseEvent := sync.OnceFunc(func() { close(eventRelease) })
 			bus.Subscribe(protocol.EventTaskQueued, func(events.Event) {
 				close(eventEntered)

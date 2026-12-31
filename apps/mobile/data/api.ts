@@ -15,6 +15,7 @@
  */
 import type {
   Agent,
+  AgentName,
   AgentTask,
   Attachment,
   ChatMessage,
@@ -57,13 +58,16 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
 import {
+  AgentNameListSchema,
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +76,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -134,8 +139,10 @@ import {
   WorkspaceListSchema,
 } from "./schemas";
 import type { ZodType } from "zod";
-import { getCurrentSlug } from "./workspace-store";
+import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
+import { getApiToken, setApiToken } from "./auth-token";
 import { parseWithFallback } from "@/lib/parse-response";
+import { encodeMultipartFormData } from "@/lib/multipart";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
 
@@ -166,7 +173,7 @@ export interface FileAsset {
 /** Mirrors `packages/core/constants/upload.ts` locally for mobile. */
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
-/** Hard ceiling for every HTTP request. Mobile-specific because iOS may
+/** Default ceiling for an HTTP request. Mobile-specific because iOS may
  *  suspend a backgrounded network task without ever resolving/rejecting
  *  the JS-side fetch promise (facebook/react-native#35384). Without this
  *  timeout, a refetch fired after returning to foreground can leave the
@@ -174,6 +181,11 @@ const MAX_FILE_SIZE = 100 * 1024 * 1024;
  *  pull-to-refresh spinner never going away). 30s is generous for any
  *  reasonable Multica payload size on cellular. */
 const FETCH_TIMEOUT_MS = 30_000;
+
+/** Ceiling for file uploads. It only exists to release a request iOS never
+ *  settles, so it is long enough for a MAX_FILE_SIZE file on a slow uplink
+ *  (100MB in 10 minutes is about 1.4 Mbps). */
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -194,18 +206,17 @@ export interface ApiClientOptions {
 }
 
 class ApiClient {
-  private token: string | null = null;
   private options: ApiClientOptions = {};
 
   setToken(token: string | null) {
-    this.token = token;
+    setApiToken(token);
   }
 
   /** The bearer token in use, or null when signed out. Session renewal reads
    *  it to confirm the session it started from is still the live one, and the
    *  WS client reads it so a reconnect uses the current credential. */
   getToken(): string | null {
-    return this.token;
+    return getApiToken();
   }
 
   setOptions(options: ApiClientOptions) {
@@ -215,6 +226,7 @@ class ApiClient {
   private async fetch<T>(
     path: string,
     init: RequestInit & { signal?: AbortSignal } = {},
+    timeoutMs = FETCH_TIMEOUT_MS,
   ): Promise<T> {
     const rid = createRequestId();
     const start = Date.now();
@@ -228,14 +240,19 @@ class ApiClient {
       "X-Request-ID": rid,
       ...((init.headers as Record<string, string>) ?? {}),
     };
-    if (this.token) {
-      headers["Authorization"] = `Bearer ${this.token}`;
+    const token = getApiToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
     }
     // Backend middleware (server/internal/middleware/workspace.go) resolves
     // slug → ws UUID and gates membership. Mirrors packages/core/api/client.ts.
     const slug = getCurrentSlug();
     if (slug && !headers["X-Workspace-Slug"]) {
       headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by its
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
     }
 
     // Timeout + caller-signal forwarding.
@@ -244,15 +261,17 @@ class ApiClient {
     // see facebook/react-native#42042 and livekit#4014. So we manually
     // compose a single controller that aborts on:
     //   (a) caller-side signal (TQ cancelling a stale/inactive query, etc),
-    //   (b) 30s timeout (defends against iOS suspending the network task
+    //   (b) `timeoutMs` (defends against iOS suspending the network task
     //       silently during background — fetch() then never resolves;
     //       facebook/react-native#35384). Without this, a refetch
     //       triggered by WS reconnect can leave the FlatList pull-to-refresh
     //       spinner stuck on the screen indefinitely.
     const controller = new AbortController();
+    let timedOut = false;
     const timeoutId = setTimeout(() => {
-      controller.abort(new Error(`request timed out after ${FETCH_TIMEOUT_MS}ms`));
-    }, FETCH_TIMEOUT_MS);
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     const callerSignal = init.signal;
     const onCallerAbort = () => controller.abort(callerSignal?.reason);
     if (callerSignal) {
@@ -273,18 +292,16 @@ class ApiClient {
       clearTimeout(timeoutId);
       callerSignal?.removeEventListener("abort", onCallerAbort);
       // Re-throw with a clearer message if this was our own timeout abort.
-      if (
-        err instanceof Error &&
-        err.name === "AbortError" &&
-        !callerSignal?.aborted
-      ) {
+      // Don't look for an "AbortError" here: expo/fetch rejects an aborted
+      // request with a plain FetchError.
+      if (timedOut) {
         const duration = Date.now() - start;
         console.warn(`[api] ← TIMEOUT ${path}`, {
           rid,
           duration: `${duration}ms`,
         });
         throw new ApiError(
-          `Request timed out after ${FETCH_TIMEOUT_MS}ms`,
+          `Request timed out after ${timeoutMs}ms`,
           0,
           undefined,
         );
@@ -593,6 +610,20 @@ class ApiClient {
     });
   }
 
+  // Agents this member meets in content but cannot list, to name them. A server
+  // from before the endpoint answers 404: nothing more to name.
+  async listAgentNames(opts?: { signal?: AbortSignal }): Promise<AgentName[]> {
+    try {
+      return await this.fetchValidated<AgentName[]>("/api/agent-names", AgentNameListSchema, [], {
+        ...opts,
+        endpoint: "listAgentNames",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
+  }
+
   // Workspace runtimes — feeds the presence dot's availability dimension
   // (runtime.status + last_seen_at). Backend route registered in
   // server/cmd/server/router.go:514 (GET /api/runtimes).
@@ -665,9 +696,19 @@ class ApiClient {
    *  workspace resolved by the `X-Workspace-Slug` middleware (same as
    *  `listIssues`). Caller passes its own `AbortController.signal` so the
    *  search modal can cancel an in-flight request when the user types
-   *  again — see app/(app)/[workspace]/search.tsx. */
+   *  again — see app/(app)/[workspace]/search.tsx.
+   *  `allow_partial` accepts title and description matches when the comments
+   *  cannot be searched in time; without it that search fails with a 503.
+   *  Only set it where `comments_incomplete` is shown, or where comment
+   *  matches do not matter. */
   async searchIssues(
-    params: { q: string; limit?: number; include_closed?: boolean; offset?: number },
+    params: {
+      q: string;
+      limit?: number;
+      include_closed?: boolean;
+      offset?: number;
+      allow_partial?: boolean;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams();
@@ -765,8 +806,11 @@ class ApiClient {
     issueId: string,
     opts?: { signal?: AbortSignal },
   ): Promise<AgentTask[]> {
+    // The timeline projection drops provider output the mobile run rows do not
+    // read, while keeping result.comment for the timeline's quiet-checkin
+    // classification.
     return this.fetchValidated(
-      `/api/issues/${issueId}/task-runs`,
+      `/api/issues/${issueId}/task-runs?view=timeline`,
       AgentTaskListSchema,
       EMPTY_AGENT_TASK_LIST,
       { ...opts, endpoint: "GET /api/issues/:id/task-runs" },
@@ -776,7 +820,12 @@ class ApiClient {
   async createComment(
     issueId: string,
     content: string,
-    opts?: { parentId?: string; type?: string; attachmentIds?: string[] },
+    opts?: {
+      parentId?: string;
+      type?: string;
+      attachmentIds?: string[];
+      idempotencyKey?: string;
+    },
   ): Promise<Comment> {
     // Body shape mirrors backend `CreateCommentRequest`
     // (server/internal/handler/comment.go:165). `parent_id` is sent only
@@ -788,6 +837,9 @@ class ApiClient {
       EMPTY_COMMENT,
       {
         method: "POST",
+        ...(opts?.idempotencyKey
+          ? { headers: { "Idempotency-Key": opts.idempotencyKey } }
+          : {}),
         body: JSON.stringify({
           content,
           type: opts?.type ?? "comment",
@@ -985,6 +1037,23 @@ class ApiClient {
       ListIssueStatusesResponseSchema,
       EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
       { ...opts, endpoint: "GET /api/issue-statuses" },
+    );
+  }
+
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
     );
   }
 
@@ -1309,99 +1378,93 @@ class ApiClient {
   // --- File Upload ---
 
   /**
-   * Multipart-stream a file to `/api/upload-file`. Mirrors the web
-   * implementation in `packages/core/api/client.ts:uploadFile` but with the
-   * RN-shaped `FileAsset` instead of a browser `File`. The fetch FormData
-   * polyfill recognises `{ uri, name, type }` and reads the file off disk.
+   * Multipart-upload a picked local file to `/api/upload-file`. Mirrors the
+   * web implementation in `packages/core/api/client.ts:uploadFile` for
+   * mobile `FileAsset` (`file://` URI from `expo-image-picker` or
+   * `expo-document-picker`).
    *
-   * `opts.issueId` / `opts.commentId` link the attachment record. Pass
-   * `issueId` when uploading from a comment composer / reply input; leave
-   * both empty when uploading from a not-yet-created issue (the attachment
-   * is hooked to the issue once it's created — same flow as web).
-   *
-   * Does NOT use `this.fetch` because:
-   *   - FormData must not have a `Content-Type` header preset (the browser /
-   *     RN fetch needs to set the multipart boundary itself).
-   *   - `this.fetch` hard-codes `application/json`.
-   *
-   * So we re-implement the auth + slug + logging shell inline.
+   * Reads the local file bytes via `fetch(fileUri)` (Expo 57's native
+   * `URLSession` handles `file://` URIs zero-copy via `arrayBuffer()`) and
+   * encodes an RFC 7578 `multipart/form-data` `Uint8Array` body directly.
+   * Expo 57's `expo/fetch` passes `Uint8Array` straight through to native
+   * `Data`, avoiding its `FormData` part-type restriction on `{ uri, name, type }`
+   * objects while keeping `chat_session_id` / `issue_id` / `comment_id` and
+   * UTF-8 filenames intact.
    */
   async uploadFile(
     asset: FileAsset,
-    opts?: { issueId?: string; commentId?: string },
+    opts?: { issueId?: string; commentId?: string; chatSessionId?: string },
   ): Promise<Attachment> {
-    const rid = createRequestId();
-    const start = Date.now();
-    const path = "/api/upload-file";
-
-    const headers: Record<string, string> = {
-      // No Content-Type — let fetch set the multipart boundary.
-      "X-Client-Platform": "mobile",
-      "X-Client-OS": "ios",
-      "X-Client-Version": "0.1.0",
-      "X-Request-ID": rid,
-    };
-    if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
-    const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
-
-    const formData = new FormData();
-    // RN's FormData accepts `{ uri, name, type }` as the file value.
-    // `as never` quiets TS (the global FormData type expects `Blob | string`).
-    formData.append(
-      "file",
-      { uri: asset.uri, name: asset.name, type: asset.type } as never,
-    );
-    if (opts?.issueId) formData.append("issue_id", opts.issueId);
-    if (opts?.commentId) formData.append("comment_id", opts.commentId);
-
-    console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
-
-    const res = await fetch(`${API_URL}${path}`, {
-      method: "POST",
-      headers,
-      body: formData,
-    });
-    const duration = Date.now() - start;
-
-    if (!res.ok) {
-      if (res.status === 401) this.options.onUnauthorized?.();
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
-        body = undefined;
-      }
-      const message =
-        (body && typeof body === "object" && "message" in body
-          ? String((body as { message: unknown }).message)
-          : null) ?? `Upload failed: ${res.status}`;
-      console.error(`[api] ← ${res.status} ${path}`, {
-        rid,
-        duration: `${duration}ms`,
-        error: message,
-      });
-      throw new ApiError(message, res.status, body);
+    if (!asset.uri) {
+      throw new ApiError("Missing local file URI", 0);
     }
 
-    console.log(`[api] ← ${res.status} ${path}`, {
-      rid,
-      duration: `${duration}ms`,
-    });
+    const localUrl = asset.uri.startsWith("/") ? `file://${asset.uri}` : asset.uri;
+    const localRes = await fetch(localUrl);
+    if (!localRes.ok) {
+      throw new ApiError(`Failed to read local file: ${localRes.status}`, localRes.status);
+    }
+    const bytes = new Uint8Array(await localRes.arrayBuffer());
+    if (bytes.byteLength > MAX_FILE_SIZE) {
+      throw new ApiError("File exceeds maximum upload size", 413);
+    }
+
+    const fields = [
+      ...(opts?.issueId ? [{ name: "issue_id", value: opts.issueId }] : []),
+      ...(opts?.commentId ? [{ name: "comment_id", value: opts.commentId }] : []),
+      ...(opts?.chatSessionId ? [{ name: "chat_session_id", value: opts.chatSessionId }] : []),
+    ];
+    const encoded = encodeMultipartFormData(
+      {
+        fieldName: "file",
+        filename: asset.name,
+        contentType: asset.type || "application/octet-stream",
+        bytes,
+      },
+      fields,
+    );
+
+    const json = await this.fetch<unknown>(
+      "/api/upload-file",
+      {
+        method: "POST",
+        headers: { "Content-Type": encoded.contentType },
+        body: encoded.body,
+      },
+      UPLOAD_TIMEOUT_MS,
+    );
 
     // Strict validation: parseWithFallback's silent-fallback pattern doesn't
     // fit here — an attachment without a `url` would be inserted into the
     // user's text as `![](undefined)`. Throw on shape mismatch so the
     // caller's Alert path fires instead of letting a broken link land in
     // the editor.
-    const json: unknown = await res.json();
     const parsed = AttachmentSchema.safeParse(json);
     if (!parsed.success) {
-      console.error(`[api] ← shape mismatch ${path}`, {
-        rid,
+      console.error("[api] ← shape mismatch /api/upload-file", {
         error: parsed.error.message,
       });
-      throw new ApiError("Upload response invalid", res.status, json);
+      throw new ApiError("Upload response invalid", 0, json);
+    }
+    return parsed.data;
+  }
+
+  /** Fetch fresh attachment download metadata (workspace-self-resolving).
+   *  Used when opening an auth-gated `/api/attachments/{id}/download` link in
+   *  the system browser, which cannot attach the app's Bearer token — the
+   *  server mints a short-lived, revocable capability URL on demand. */
+  async getAttachmentForDownload(
+    attachmentId: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<Attachment> {
+    const path = `/api/attachments/${encodeURIComponent(attachmentId)}/download-metadata`;
+    const raw = await this.fetch<unknown>(path, { signal: opts?.signal });
+    const parsed = AttachmentSchema.safeParse(raw);
+    if (!parsed.success) {
+      console.error(`[api] ← shape mismatch GET ${path}`, {
+        issues: parsed.error.issues,
+      });
+      throw new ApiError("Attachment download metadata invalid", 0, raw);
     }
     return parsed.data;
   }

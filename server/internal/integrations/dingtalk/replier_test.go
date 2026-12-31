@@ -67,6 +67,38 @@ func TestDroppedReplyText(t *testing.T) {
 	}
 }
 
+type fakeBindingMinter struct{ userID, displayName string }
+
+func (f *fakeBindingMinter) Mint(_ context.Context, _, _ pgtype.UUID, userID, displayName string) (BindingToken, error) {
+	f.userID, f.displayName = userID, displayName
+	return BindingToken{Raw: "tok"}, nil
+}
+
+func TestReplierBindingLinkCarriesTheSendersNickname(t *testing.T) {
+	var callback botCallbackData
+	if err := json.Unmarshal([]byte(`{"msgId":"m1","senderStaffId":"staff","senderNick":" Alice ","conversationId":"chat","conversationType":"1","msgtype":"text","text":{"content":"hi"}}`), &callback); err != nil {
+		t.Fatal(err)
+	}
+	msg, ok := inboundFromCallback(&callback, "app")
+	if !ok {
+		t.Fatal("callback was dropped")
+	}
+	config, err := json.Marshal(installConfig{AppID: "app", RobotCode: "robot", AppSecretEncrypted: base64.StdEncoding.EncodeToString([]byte("secret"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDingtalkSendServer(t)
+	minter := &fakeBindingMinter{}
+	r := NewOutboundReplier(OutboundReplierConfig{
+		Binding: minter, Client: NewClient(nil, d.srv.URL), AppURL: "https://multica.example",
+	})
+	r.Reply(context.Background(), engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: config}}, msg,
+		engine.Result{Outcome: engine.OutcomeNeedsBinding, Sender: "staff"})
+	if minter.userID != "staff" || minter.displayName != "Alice" || len(d.sendBodies) != 1 {
+		t.Fatalf("minted for %q named %q and sent %d prompts", minter.userID, minter.displayName, len(d.sendBodies))
+	}
+}
+
 func TestReplierCommandConfirmationsKeepSuccessMarker(t *testing.T) {
 	config, err := json.Marshal(installConfig{AppID: "app", RobotCode: "robot", AppSecretEncrypted: base64.StdEncoding.EncodeToString([]byte("secret"))})
 	if err != nil {

@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
-import type { IssueWorkflow, IssueWorkflowStep, Project } from "../types";
+import type { IssueWorkflow, IssueWorkflowStep, ListIssueWorkflowsResponse, Project } from "../types";
 
 /**
  * Workspace workflows (MUL-7420).
@@ -14,6 +14,8 @@ import type { IssueWorkflow, IssueWorkflowStep, Project } from "../types";
 export const issueWorkflowKeys = {
   all: (wsId: string) => ["issue-workflows", wsId] as const,
   list: (wsId: string) => [...issueWorkflowKeys.all(wsId), "list"] as const,
+  existence: (wsId: string, workflowId: string) =>
+    [...issueWorkflowKeys.all(wsId), "existence", workflowId] as const,
   handoffPreview: (wsId: string, issueId: string, status: string, projectId = "") =>
     [...issueWorkflowKeys.all(wsId), "handoff-preview", issueId, status, projectId] as const,
 };
@@ -35,11 +37,47 @@ export function workflowHandoffPreviewOptions(wsId: string, issueId: string, sta
 export function issueWorkflowListOptions(wsId: string) {
   return queryOptions({
     queryKey: issueWorkflowKeys.list(wsId),
-    queryFn: () => api.listIssueWorkflows(),
+    // Bound to the key's workspace: a refetch or retry can run after the user
+    // has switched to another one.
+    queryFn: () => api.listIssueWorkflows({ workspaceId: wsId }),
     select: (data) => data.workflows,
     // Workflows change only when an admin edits one; the
     // `issue_workflow:changed` event refreshes every client when that happens.
     staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * Whether the server still has a workflow the cached list lacks. Kept apart
+ * from that list, which local saves also write to. Under the same prefix, so a
+ * realtime event restarts it with the list. The answer is a full list, so it
+ * also updates the cached one.
+ */
+export function issueWorkflowExistenceOptions(wsId: string, workflowId: string) {
+  return queryOptions({
+    queryKey: issueWorkflowKeys.existence(wsId, workflowId),
+    queryFn: async ({ client, signal }): Promise<boolean | null> => {
+      const listKey = issueWorkflowKeys.list(wsId);
+      const listWrites = () => client.getQueryState(listKey)?.dataUpdateCount;
+      const writesBefore = listWrites();
+      const response = await api.listIssueWorkflows({ workspaceId: wsId, signal });
+      signal.throwIfAborted();
+      // The server always lists Default; an unreadable response parses as empty.
+      if (response.workflows.length === 0) throw new Error("workflow list response has no workflows");
+      const has = (list?: ListIssueWorkflowsResponse) => Boolean(list?.workflows.some((w) => w.id === workflowId));
+      const exists = has(response);
+      if (listWrites() === writesBefore) {
+        client.setQueryData<ListIssueWorkflowsResponse>(listKey, response);
+      } else if (exists && !has(client.getQueryData(listKey))) {
+        // Written meanwhile, so this response may be the older of the two.
+        await client.refetchQueries({ queryKey: listKey, exact: true });
+      }
+      return exists;
+    },
+    // Unknown. A refresh restarts a request in flight only when there is data.
+    initialData: null,
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 
@@ -55,7 +93,7 @@ export const WORKFLOW_TAIL_STATUSES = ["blocked", "done", "cancelled"] as const;
 export const WORKFLOW_OPTIONAL_STATUSES = ["backlog", "blocked"] as const;
 const FIXED_STATUSES = new Set<string>([...WORKFLOW_HEAD_STATUSES, ...WORKFLOW_TAIL_STATUSES]);
 const OPTIONAL_STATUSES = new Set<string>(WORKFLOW_OPTIONAL_STATUSES);
-const NO_HANDOFF_STATUSES = new Set(["backlog", "done", "cancelled"]);
+const TERMINAL_NO_HANDOFF_STATUSES = new Set(["done", "cancelled"]);
 
 /** Whether a status has a fixed place when a workflow lists it. */
 export function isFixedWorkflowStatus(statusKey: string): boolean {
@@ -67,9 +105,20 @@ export function isOptionalWorkflowStatus(statusKey: string): boolean {
   return OPTIONAL_STATUSES.has(statusKey);
 }
 
-/** Whether a column can have a handler: parking and closing columns cannot. */
-export function statusAcceptsHandoff(statusKey: string): boolean {
-  return !NO_HANDOFF_STATUSES.has(statusKey);
+/**
+ * Whether a column can have a workflow handoff handler: closing/done columns
+ * and parked statuses cannot (MUL-11419). When `isParked` is omitted, falls
+ * back to legacy `backlog`.
+ */
+export function statusAcceptsHandoff(
+  statusKey: string,
+  options?: { isParked?: (key: string) => boolean; categoryOf?: (key: string) => string },
+): boolean {
+  if (TERMINAL_NO_HANDOFF_STATUSES.has(statusKey)) return false;
+  const category = options?.categoryOf?.(statusKey);
+  if (category === "done" || category === "closed") return false;
+  const parked = options?.isParked ? options.isParked(statusKey) : statusKey === "backlog";
+  return !parked;
 }
 
 /** The columns between the fixed head and tail, in order. */

@@ -64,6 +64,7 @@ func TestSendCodeInvitationSignupGate(t *testing.T) {
 				changeSignupInvitation(t, id, state)
 			}
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			h := restrictSignupHandler(t)
 			want := http.StatusForbidden
 			if state == "pending" {
@@ -80,8 +81,9 @@ func TestVerifyCodeRechecksSignupInvitation(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			email := "invite-recheck-" + state + "@example.com"
 			id := signupInvitation(t, email)
-			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+			dbfx.Cleanup(t, testutil.DeleteUserByEmail, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+			dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 			dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 			h := restrictSignupHandler(t)
 			testutil.Call(t, h.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email})).Want(http.StatusOK)
@@ -123,7 +125,7 @@ func TestGoogleLoginInvitationSignup(t *testing.T) {
 			if invited {
 				signupInvitation(t, email)
 			}
-			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+			dbfx.Cleanup(t, testutil.DeleteUserByEmail, email)
 			h := *testHandler
 			h.cfg = Config{AllowSignup: true, AllowedEmailDomains: []string{"company.com"}}
 			h.googleOAuthHTTPClient = &http.Client{Transport: googleRoundTripper(func(req *http.Request) (*http.Response, error) {
@@ -201,7 +203,7 @@ func TestSignupInvitationLookupFailure(t *testing.T) {
 					}
 				})}
 			}
-			dbfx.Cleanup(t, `DELETE FROM "user" WHERE email = $1`, email)
+			dbfx.Cleanup(t, testutil.DeleteUserByEmail, email)
 			resp := testutil.Call(t, handler, testutil.JSONRequest(http.MethodPost, "/auth/"+path, body)).Want(http.StatusInternalServerError)
 			if len(resp.Result().Cookies()) != 0 || dbfx.Count(t, `SELECT count(*) FROM "user" WHERE email = $1`, email) != 0 {
 				t.Fatal("invitation lookup failure must not create an account or session")

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,9 +74,22 @@ func (s *stubDaemon) shutdownCount() int {
 	return s.shutdowns
 }
 
+// recordDaemonPID writes daemon.pid for profile, as every real daemon does.
+// Without a recorded PID the daemon counts as someone else's.
+func recordDaemonPID(t *testing.T, profile string, pid int) {
+	t.Helper()
+	if err := os.MkdirAll(daemonDirForProfile(profile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemonPIDPathForProfile(profile), []byte(strconv.Itoa(pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // serveHealthAs stands up a stub daemon on the health port that `profile`
 // hashes to, answering with the identity `reports` claims. A nil reports map
-// means a pre-#6694 daemon: alive, but unable to say who it is.
+// means a pre-#6694 daemon: alive, but unable to say who it is. The daemon is
+// recorded in the current test home, which makes it this account's.
 //
 // pid is what the stub advertises. Tests that reach the kill path must pass a
 // process they own; the identity tests never get that far, so they leave it at
@@ -93,6 +107,7 @@ func serveHealthAsPID(t *testing.T, profile string, reports map[string]any, pid 
 	if err != nil {
 		t.Skipf("health port %d for profile %q is busy on this machine: %v", port, profile, err)
 	}
+	recordDaemonPID(t, profile, pid)
 	return serveStubDaemon(t, ln, reports, pid)
 }
 
@@ -134,20 +149,35 @@ func serveStubDaemon(t *testing.T, ln net.Listener, reports map[string]any, pid 
 }
 
 func TestDaemonIdentityMismatch(t *testing.T) {
+	mkProfiles(t, "dev")
+	// The default profile's daemon recorded a port; dev's predates daemon.port.
+	if err := publishDaemonPort("", daemonPortRecord{Port: 30001, PID: 41}); err != nil {
+		t.Fatal(err)
+	}
+	recordDaemonPID(t, "dev", 42)
+	foreignOS := "linux"
+	if runtime.GOOS == foreignOS {
+		foreignOS = "windows"
+	}
 	cases := []struct {
 		name    string
 		health  map[string]any
 		profile string
 		wantErr bool
 	}{
-		{"same named profile", map[string]any{"profile": "dev"}, "dev", false},
-		{"default profile identifying itself", map[string]any{"profile": ""}, "", false},
+		{"same named profile", map[string]any{"profile": "dev", "pid": 42.0}, "dev", false},
+		{"default profile identifying itself", map[string]any{"profile": "", "pid": 41.0}, "", false},
 		{"different profile on our port", map[string]any{"profile": "dev-b"}, "dev-a", true},
 		{"our port serving the default daemon", map[string]any{"profile": ""}, "dev", true},
 		{"we asked for default, a named daemon answered", map[string]any{"profile": "dev"}, "", true},
-		// A daemon that predates the field cannot prove anything; refusing
+		// A daemon that predates the field is known by its PID; refusing it
 		// would break lifecycle commands against a merely older daemon.
-		{"older daemon omits the field", map[string]any{"pid": 1.0}, "dev", false},
+		{"older daemon omits the field", map[string]any{"pid": 42.0}, "dev", false},
+		{"another user's daemon for the same profile", map[string]any{"profile": "dev", "pid": 7.0}, "dev", true},
+		{"another user's older daemon", map[string]any{"pid": 7.0}, "dev", true},
+		{"another user's default daemon", map[string]any{"profile": "", "pid": 7.0, "os": runtime.GOOS}, "", true},
+		// Windows CLI, daemon in WSL2: its records are in the Linux home.
+		{"daemon on another OS", map[string]any{"profile": "dev", "pid": 7.0, "os": foreignOS}, "dev", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -208,6 +238,72 @@ func TestDaemonLifecycleRefusesForeignDaemon(t *testing.T) {
 			}
 		})
 	}
+}
+
+// serveAnotherUsersDaemon runs a daemon for profile out of one home directory,
+// then switches the test to a second one that has the same profile.
+func serveAnotherUsersDaemon(t *testing.T, profile string) *stubDaemon {
+	t.Helper()
+	clearDaemonTaskEnv(t)
+	mkProfiles(t, profile)
+	stub := serveHealthAs(t, profile, map[string]any{"profile": profile, "active_task_count": 4})
+	mkProfiles(t, profile)
+	return stub
+}
+
+// Profile names are per account but the health port is shared by the machine,
+// so another user's daemon for the same profile answers on ours.
+func TestDaemonCommandsLeaveAnotherUsersDaemonAlone(t *testing.T) {
+	const profile = "shared-name"
+	run := func(t *testing.T, command func(*cobra.Command, []string) error) error {
+		cmd := daemonStatusCmdFor(t, profile, "")
+		cmd.Flags().Bool("foreground", false, "")
+		return command(cmd, nil)
+	}
+	// The Desktop stops before it starts, so with nothing of ours running stop
+	// has to succeed here as it does on a free port.
+	t.Run("stop has nothing to do", func(t *testing.T) {
+		stub := serveAnotherUsersDaemon(t, profile)
+		if err := run(t, runDaemonStop); err != nil {
+			t.Fatalf("stop = %v, want nil", err)
+		}
+		if got := stub.shutdownCount(); got != 0 {
+			t.Fatalf("stop sent %d shutdown requests to another user's daemon", got)
+		}
+	})
+	// All reach the login check, which sits past the already-running one.
+	for name, command := range map[string]func(*cobra.Command, []string) error{
+		"start": runDaemonStart, "restart": runDaemonRestart, "setup": runDaemonAfterSetup,
+	} {
+		t.Run(name+" starts our own", func(t *testing.T) {
+			stub := serveAnotherUsersDaemon(t, profile)
+			if err := run(t, command); err == nil || !strings.Contains(err.Error(), "not logged in") {
+				t.Fatalf("%s = %v, want it to go on to start a daemon", name, err)
+			}
+			if got := stub.shutdownCount(); got != 0 {
+				t.Fatalf("%s sent %d shutdown requests to another user's daemon", name, got)
+			}
+		})
+	}
+	t.Run("status reports ours as stopped", func(t *testing.T) {
+		stub := serveAnotherUsersDaemon(t, profile)
+		out, err := captureStdout(t, func() error {
+			return runDaemonStatus(daemonStatusCmdFor(t, profile, "json"), nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Status       string         `json:"status"`
+			PortConflict map[string]any `json:"port_conflict"`
+		}
+		if err := json.Unmarshal([]byte(out), &payload); err != nil {
+			t.Fatalf("decode %q: %v", out, err)
+		}
+		if payload.Status != "stopped" || payload.PortConflict["port"] != float64(stub.port) {
+			t.Fatalf("status = %s, want stopped with a conflict on port %d", out, stub.port)
+		}
+	})
 }
 
 func TestDaemonStartCanFallBackFromForeignProfilePort(t *testing.T) {

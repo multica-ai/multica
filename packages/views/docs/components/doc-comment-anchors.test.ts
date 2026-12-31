@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DocComment } from "@multica/core/types";
-import { captureDocAnchor, docAnchorRange, locateDocAnchor } from "./doc-comment-anchors";
+import {
+  DOC_COMMENT_MAX_QUOTE,
+  captureDocAnchor,
+  docAnchorRange,
+  docAnchorTooLong,
+  locateDocAnchor,
+} from "./doc-comment-anchors";
 import { groupDocThreads } from "./doc-comments-panel";
 
 function editorWith(html: string) {
@@ -45,6 +51,20 @@ describe("captureDocAnchor and docAnchorRange", () => {
     expect(anchor).toEqual({ quote: "rehearse", prefix: "Before release\nMigrations must ", suffix: " a day ahead\n" });
     expect(docAnchorRange(root, anchor!)?.toString()).toBe("rehearse");
     root.remove();
+  });
+});
+
+describe("docAnchorTooLong", () => {
+  const anchor = (quote: string) => ({ quote, prefix: "", suffix: "" });
+
+  it("accepts a quote up to the server's limit and refuses one past it", () => {
+    expect(docAnchorTooLong(anchor("a".repeat(DOC_COMMENT_MAX_QUOTE)))).toBe(false);
+    expect(docAnchorTooLong(anchor("a".repeat(DOC_COMMENT_MAX_QUOTE + 1)))).toBe(true);
+  });
+
+  it("counts characters the way the server does, not UTF-16 units", () => {
+    // Each emoji is one character to the server but two UTF-16 units here.
+    expect(docAnchorTooLong(anchor("😀".repeat(DOC_COMMENT_MAX_QUOTE)))).toBe(false);
   });
 });
 

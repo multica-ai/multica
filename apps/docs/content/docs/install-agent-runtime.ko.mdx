@@ -68,7 +68,7 @@ Multica는 현재 다음 명령을 감지합니다.
 
 | 도구 | 최소 버전 |
 | --- | --- |
-| Antigravity | 1.1.10 |
+| Antigravity | 1.1.15 |
 | Claude Code | 2.0.0 |
 | Codex | 0.100.0 |
 | Copilot | 1.0.0 |
@@ -117,9 +117,19 @@ Droid를 찾을 수 없으면 데몬 머신에 설치하거나 `MULTICA_DROID_PA
 TUI만 확인하지 말고 `codearts run --model provider/model "OK만 응답하세요"`로 비대화형 모드도 확인하세요. 현재 CodeArts CLI에서는 사용자 지정 provider가 TUI에서 동작하더라도 `run`, `models`, `serve`에 여전히 [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html)가 필요할 수 있습니다. Multica는 `~/.codeartsdoer/codearts_cli.json` 또는 `.jsonc`에서 사용자 지정 모델을 찾을 수 있지만, 실행에는 `codearts run`을 사용하므로 해당 인증 요구 사항을 따릅니다.
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+`PATH`에 별도의 `codex` CLI를 설치하지 않고 Codex Desktop만 설치한 경우에도 데몬이 포함된 CLI를 자동으로 감지합니다.
+
+- **macOS**: `/Applications`, 그다음 `~/Applications`에서 `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex`, 구 `Codex.app/Contents/Resources/codex` 순서로 찾습니다.
+- **Windows**: `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe`의 사용자별 복사본(가장 최신 디렉터리 우선)을 먼저 찾고, 이어서 `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`의 MSIX 패키지 실행 파일(가장 높은 패키지 버전 우선)을 찾습니다.
+
+명시적으로 설정한 `MULTICA_CODEX_PATH`나 `PATH`의 `codex`가 데스크톱 앱 번들 경로보다 우선합니다.
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
-Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행한 뒤 Multica 런타임 프로필을 추가하세요. 이 번들이 Multica가 사용하는 `--stdio` 프로토콜을 제공하며, `dsh`만으로는 사용할 수 없는 이유이기도 합니다. 데몬을 시작하기 전에 `DEEPSEEK_API_KEY`를 설정(또는 dsh 자체 설정에 저장)하세요.
+DSH CLI는 Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행하거나, CLI가 포함된 아래의 데스크톱 앱을 설치해 준비합니다. 터미널의 `PATH`에 `dsh`가 없으면 아래 명령의 `dsh`를 앱에 포함된 실행 스크립트의 절대 경로로 바꾸세요. 그런 다음 Multica 런타임 프로필을 추가하세요. 이 번들이 Multica가 사용하는 `--stdio` 프로토콜을 제공하며, `dsh`만으로는 사용할 수 없는 이유이기도 합니다. 데몬을 시작하기 전에 `DEEPSEEK_API_KEY`를 설정(또는 dsh 자체 설정에 저장)하세요.
 
 **프로필 설치.** `MULTICA_DSH_PROFILE_BUNDLE`에 설치할 번들을 설정하면 데몬이 대신 추가합니다. 직접 하려면 `dsh plugin --profile multica add <bundle>`을 실행하세요. `<bundle>`은 `dsh plugin`이 받아들이는 형태(npm 패키지 이름, 디렉터리, 패키징된 tarball)이면 되고, Multica 자체 브리지는 [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime)에 있습니다. 아직 공개 npm 레지스트리에 게시되지 않았으므로([multica#6936](https://github.com/multica-ai/multica/issues/6936)), 현재 셀프호스트 팀은 해당 저장소에서 직접 빌드한 뒤 변수를 빌드 산출물 디렉터리로 지정합니다. 데몬을 실행하는 기기와 빌드한 기기가 다르면 `npm pack`이 만든 tarball을 지정하세요. 브리지가 게시되면 패키지 이름을 쓰는 것이 가장 간단합니다.
 
@@ -129,7 +139,15 @@ Node.js 20+를 설치하고 `npm install -g @deepseek-ai/dsh`를 실행한 뒤 M
 팀이 직접 게시하거나 빌드한 산출물을 우선하세요. 이 값은 추가 확인 없이 모든 데몬 호스트의 DSH 홈에 설치되므로, 검증되지 않은 서드파티 패키지를 지정하는 것은 공급망에 관한 결정입니다.
 </Callout>
 
-**DSH Desktop.** npm 패키지 대신 DeepSeek Harness Desktop을 설치했다면, 데몬은 그 앱이 생성하는 CLI 심(shim)도 앱 자체의 사용자 데이터 디렉터리에서 찾습니다. macOS는 `~/Library/Application Support/DSH Desktop`, Windows는 `%APPDATA%\DSH Desktop`입니다. Windows의 이 경로는 로밍 애플리케이션 데이터이지 설치 디렉터리가 아닙니다. 앱 자체는 Program Files 또는 `%LOCALAPPDATA%\Programs`에 설치되지만, 앱이 구동하는 CLI는 사용자별 다른 상태와 함께 저장됩니다. 이 경로의 버전 구간은 생성된 id이므로 데몬이 열거하여 가장 최신 것을 우선합니다. `PATH`에 다른 것이 필요하지 않습니다. 생성된 심은 앱에 포함된 런타임을 절대 경로로 실행합니다. DSH Desktop이 기본이 아닌 위치에 있다면 `MULTICA_DSH_PATH`로 그 심을 지정하세요.
+**공식 DeepSeek Harness Desktop.** macOS에서 데몬은 `/Applications`와 `~/Applications` 아래에서 앱에 포함된 CLI인 `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`를 찾으므로 앱에서 `dsh` 명령을 등록하지 않아도 됩니다. 등록하지 않았다면 프로필을 직접 설치, 마이그레이션 또는 프로브할 때 이 실행 스크립트의 절대 경로를 따옴표로 묶어 사용하세요. 예:
+
+```bash
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" --profile multica --probe
+```
+
+`PATH`에 있는 `dsh`와 커뮤니티 앱은 모두 이 실행 스크립트보다 우선합니다. 그래도 이 스크립트를 사용하려 하거나 앱을 다른 위치에 설치했다면 `MULTICA_DSH_PATH`에 절대 경로를 지정하세요.
+
+**커뮤니티 DSH Desktop.** 데몬은 이 앱이 생성하는 CLI 심(shim)도 앱 자체의 사용자 데이터 디렉터리에서 찾습니다. macOS는 `~/Library/Application Support/DSH Desktop`, Windows는 `%APPDATA%\DSH Desktop`입니다. Windows의 이 경로는 로밍 애플리케이션 데이터이지 설치 디렉터리가 아닙니다. 앱 자체는 Program Files 또는 `%LOCALAPPDATA%\Programs`에 설치되지만, 앱이 구동하는 CLI는 사용자별 다른 상태와 함께 저장됩니다. 이 경로의 버전 구간은 생성된 id이므로 데몬이 열거하여 가장 최신 것을 우선합니다. `PATH`에 다른 것이 필요하지 않습니다. 생성된 심은 앱에 포함된 런타임을 절대 경로로 실행합니다. DSH Desktop이 기본이 아닌 위치에 있다면 `MULTICA_DSH_PATH`로 그 심을 지정하세요.
 
 **DSH 업그레이드 후.** 프로브가 프로필 내부 코어 패키지의 비호환성을 보고하면 데몬 진단에 표시된 매니페스트를 백업하세요. `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-llm`의 재정의를 확인하고, 가능하면 앱에 포함된 코어 패키지를 사용하거나 설치된 DSH와 호환되는 버전으로 맞추세요. 필요한 독립 플러그인과 훅은 유지하고 모든 의존성을 삭제하지 마세요. 수정 후 `dsh --profile multica --probe`를 다시 실행하세요. Multica는 확인된 호환성 거부를 수동 프로필 복구가 필요한 상태로 보고하며 기존 프로필을 덮어쓰지 않습니다.
 
@@ -212,13 +230,13 @@ Get-Command <command>
 <Tabs items={["CLI", "Desktop"]}>
 <Tab value="CLI">
 
-데몬을 시작합니다.
+새 컴퓨터에서는 [CLI 설정](/cli)을 통해 로그인하고 데몬을 시작합니다. 이미 로그인했고 데몬이 중지된 상태라면 다음 명령을 실행합니다.
 
 ```bash
 multica daemon start
 ```
 
-데몬이 이미 실행 중이고 새 도구를 설치했다면 다시 시작합니다.
+실행 중인 데몬은 2분마다 새 도구를 확인합니다. 즉시 확인하려면 데몬을 다시 시작합니다.
 
 ```bash
 multica daemon restart
@@ -227,7 +245,7 @@ multica daemon restart
 </Tab>
 <Tab value="Desktop">
 
-Multica Desktop을 종료한 뒤 다시 엽니다.
+실행 중인 데몬은 2분마다 새 도구를 확인합니다. 즉시 확인하려면 Multica Desktop을 종료한 뒤 다시 엽니다.
 
 </Tab>
 </Tabs>
@@ -259,4 +277,4 @@ Multica Desktop을 종료한 뒤 다시 엽니다.
 - [데몬과 런타임](/daemon-runtimes) — 온라인 상태, 동시 실행, 사용자 지정 런타임을 알아봅니다.
 - [AI 코딩 도구 비교](/providers) — Multica에서 도구별 기능을 비교합니다.
 
-macOS의 ZCode Desktop은 앱 번들에서 자동으로 감지되며 Node.js가 설치되어 있어야 합니다. Linux에서는 데몬이 PATH의 `zcode` 또는 `/opt/ZCode/zcode`를 통해 ZCode Desktop을 자동으로 감지하고 데스크톱 창을 열지 않고 내장 CLI를 실행합니다. Linux에서는 Node.js를 별도로 설치하거나 환경 변수를 직접 설정할 필요가 없습니다. 데스크톱 앱에서 작동하는 API 연결을 활성화하세요. 모델과 추론 수준 선택지는 ZCode에서 제공합니다. [도구 비교](/providers#zcode)를 참고하세요.
+macOS의 ZCode Desktop은 앱 번들에서 자동으로 감지되며 Node.js가 설치되어 있어야 합니다. Linux에서는 데몬이 PATH의 `zcode` 또는 `/opt/ZCode/zcode`를 통해 ZCode Desktop을 자동으로 감지하고 데스크톱 창을 열지 않고 내장 CLI를 실행합니다. Linux에서는 Node.js를 별도로 설치하거나 환경 변수를 직접 설정할 필요가 없습니다. Windows에서는 데몬이 먼저 PATH의 `zcode`를 사용하고, 없으면 `%LOCALAPPDATA%\Programs\ZCode` 또는 `%ProgramFiles%\ZCode`에 있는 ZCode Desktop을 감지해 같은 방식으로 내장 CLI를 실행합니다. 이때도 Node.js를 별도로 설치할 필요가 없습니다. ZCode Desktop을 다른 위치에 설치했다면 `MULTICA_ZCODE_PATH`를 해당 `ZCode.exe`의 경로로 설정하세요. ZCode에서 작동하는 API 키 연결을 활성화하세요. ZCode 계정에 로그인해서 사용하는 모델은 Multica에서 실행할 수 없습니다. 모델과 추론 수준 선택지는 ZCode에서 제공합니다. [도구 비교](/providers#zcode)를 참고하세요.

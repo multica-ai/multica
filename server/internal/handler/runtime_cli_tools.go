@@ -318,16 +318,21 @@ func (h *Handler) markRuntimeCLIToolPending(ctx context.Context, rt db.AgentRunt
 
 // nudgeLarkCLIWarmupForRuntime best-effort nudges an online local runtime that
 // advertises lark-cli-auto-install-v1 to pre-install official lark-cli right
-// when an agent enables Feishu.
-func (h *Handler) nudgeLarkCLIWarmupForRuntime(ctx context.Context, workspaceID, runtimeID pgtype.UUID) {
-	if h.Queries == nil || !runtimeID.Valid {
+// when an agent enables Feishu, provided the caller can access and manage tools
+// on that runtime.
+func (h *Handler) nudgeLarkCLIWarmupForRuntime(r *http.Request, member db.Member, workspaceID, runtimeID pgtype.UUID) {
+	if h.Queries == nil || r == nil || !runtimeID.Valid || member.WorkspaceID != workspaceID {
 		return
 	}
+	ctx := r.Context()
 	rt, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
 		ID:          runtimeID,
 		WorkspaceID: workspaceID,
 	})
 	if err != nil || rt.RuntimeMode != "local" || rt.Status != "online" {
+		return
+	}
+	if !h.canUseRuntimeForAgent(r, member, rt) || !h.canManageRuntimeCLITool(r, member, rt) {
 		return
 	}
 	if runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) || !runtimeSupportsLarkCLIAutoInstall(rt.Metadata) {
@@ -338,12 +343,14 @@ func (h *Handler) nudgeLarkCLIWarmupForRuntime(ctx context.Context, workspaceID,
 }
 
 // nudgeLarkCLIWarmupForUser best-effort nudges every online local runtime
-// visible to userID in workspaceID that hosts an active agent with Feishu
-// enabled, right after the user finishes connecting their Feishu account.
-func (h *Handler) nudgeLarkCLIWarmupForUser(ctx context.Context, workspaceID, userID pgtype.UUID) {
-	if h.Queries == nil {
+// visible to and manageable by member in workspaceID that hosts an active agent
+// with Feishu enabled, right after the user finishes connecting their Feishu
+// account.
+func (h *Handler) nudgeLarkCLIWarmupForUser(r *http.Request, member db.Member, workspaceID pgtype.UUID) {
+	if h.Queries == nil || r == nil || member.WorkspaceID != workspaceID {
 		return
 	}
+	ctx := r.Context()
 	apps, err := h.Queries.ListAgentAppsInWorkspace(ctx, workspaceID)
 	if err != nil {
 		return
@@ -375,7 +382,7 @@ func (h *Handler) nudgeLarkCLIWarmupForUser(ctx context.Context, workspaceID, us
 	}
 	visible, err := h.Queries.ListVisibleAgentRuntimes(ctx, db.ListVisibleAgentRuntimesParams{
 		WorkspaceID: workspaceID,
-		OwnerID:     userID,
+		OwnerID:     member.UserID,
 	})
 	if err != nil {
 		return
@@ -383,6 +390,9 @@ func (h *Handler) nudgeLarkCLIWarmupForUser(ctx context.Context, workspaceID, us
 	nudgedDaemons := make(map[string]struct{})
 	for _, rt := range visible {
 		if _, ok := targetRuntimes[rt.ID]; !ok {
+			continue
+		}
+		if !h.canUseRuntimeForAgent(r, member, rt) || !h.canManageRuntimeCLITool(r, member, rt) {
 			continue
 		}
 		if rt.RuntimeMode != "local" || rt.Status != "online" || runtimeCLIToolReady(rt.Metadata, protocol.CLIToolLarkCLI) || !runtimeSupportsLarkCLIAutoInstall(rt.Metadata) {

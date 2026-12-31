@@ -65,6 +65,9 @@ type CLIConfig struct {
 	// MULTICA_DAEMON_MAX_CONCURRENT_TASKS env, this field, default.
 	MaxConcurrentTasks int `json:"max_concurrent_tasks,omitempty"`
 
+	// CodexInheritUserHooks is local to this daemon profile.
+	CodexInheritUserHooks bool `json:"codex_inherit_user_hooks,omitempty"`
+
 	// Daemon log rotation overrides. Zero means unset; valid environment values
 	// take precedence, followed by these fields, then the 20 MB / 5 / 30 defaults.
 	DaemonLogMaxSizeMB  int `json:"daemon_log_max_size_mb,omitempty"`

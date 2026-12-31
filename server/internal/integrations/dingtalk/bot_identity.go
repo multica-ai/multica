@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -170,40 +171,10 @@ func (r *BotNameResolver) resolveFlight(
 	credentials credentials,
 	conversationID string,
 ) (botNameFlightResult, error) {
-	result := r.group.DoChan(flightKey, func() (any, error) {
-		if cached, ok := r.cached(identityKey); ok {
-			return botNameFlightResult{name: cached.name}, cached.err
-		}
-		if cached, ok := r.cached(groupKey); ok {
-			return botNameFlightResult{
-				name:                 cached.name,
-				sourceConversationID: conversationID,
-			}, cached.err
-		}
-		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
-		defer cancel()
-		name, lookupErr := r.client.botNameInGroup(
-			lookupCtx,
-			credentials.AppKey,
-			credentials.AppSecret,
-			credentials.RobotCode,
-			conversationID,
-		)
-		ttl := botNameCacheTTL
-		if lookupErr != nil {
-			if errors.Is(lookupErr, errMissingChatManagePermission) {
-				r.store(identityKey, cachedBotName{
-					err:       lookupErr,
-					expiresAt: r.now().Add(botNamePermissionCacheTTL),
-				})
-				return botNameFlightResult{sourceConversationID: conversationID}, lookupErr
-			}
-			ttl = botNameErrorCacheTTL
-			r.store(groupKey, cachedBotName{name: "", err: lookupErr, expiresAt: r.now().Add(ttl)})
-			return botNameFlightResult{sourceConversationID: conversationID}, lookupErr
-		}
-		r.store(identityKey, cachedBotName{name: name, expiresAt: r.now().Add(ttl)})
-		return botNameFlightResult{name: name, sourceConversationID: conversationID}, nil
+	result := r.group.DoChan(flightKey, func() (resolved any, err error) {
+		defer channel.RecoverPanic(nil, "dingtalk: look up bot name", "conversation_id", conversationID)
+		resolved, err = botNameFlightResult{}, errPanicked
+		return r.lookUp(ctx, identityKey, groupKey, credentials, conversationID)
 	})
 	select {
 	case <-ctx.Done():
@@ -211,6 +182,50 @@ func (r *BotNameResolver) resolveFlight(
 	case resolved := <-result:
 		return resolved.Val.(botNameFlightResult), resolved.Err
 	}
+}
+
+// lookUp fetches and caches the Bot's name through one group. It is the body of
+// one flight, so it outlives the caller that started it.
+func (r *BotNameResolver) lookUp(
+	ctx context.Context,
+	identityKey string,
+	groupKey string,
+	credentials credentials,
+	conversationID string,
+) (botNameFlightResult, error) {
+	if cached, ok := r.cached(identityKey); ok {
+		return botNameFlightResult{name: cached.name}, cached.err
+	}
+	if cached, ok := r.cached(groupKey); ok {
+		return botNameFlightResult{
+			name:                 cached.name,
+			sourceConversationID: conversationID,
+		}, cached.err
+	}
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
+	defer cancel()
+	name, lookupErr := r.client.botNameInGroup(
+		lookupCtx,
+		credentials.AppKey,
+		credentials.AppSecret,
+		credentials.RobotCode,
+		conversationID,
+	)
+	ttl := botNameCacheTTL
+	if lookupErr != nil {
+		if errors.Is(lookupErr, errMissingChatManagePermission) {
+			r.store(identityKey, cachedBotName{
+				err:       lookupErr,
+				expiresAt: r.now().Add(botNamePermissionCacheTTL),
+			})
+			return botNameFlightResult{sourceConversationID: conversationID}, lookupErr
+		}
+		ttl = botNameErrorCacheTTL
+		r.store(groupKey, cachedBotName{name: "", err: lookupErr, expiresAt: r.now().Add(ttl)})
+		return botNameFlightResult{sourceConversationID: conversationID}, lookupErr
+	}
+	r.store(identityKey, cachedBotName{name: name, expiresAt: r.now().Add(ttl)})
+	return botNameFlightResult{name: name, sourceConversationID: conversationID}, nil
 }
 
 func (r *BotNameResolver) cached(key string) (cachedBotName, bool) {

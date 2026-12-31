@@ -9,8 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestStartHermesTaskGatewayLifecycle(t *testing.T) {
@@ -63,6 +66,62 @@ func TestStartHermesTaskGatewayLifecycle(t *testing.T) {
 	}
 }
 
+// A first-use home makes the gateway exit with Hermes's repair hint (#11605).
+// The daemon repairs once, without lazy installs disabled, and starts again.
+func TestStartHermesTaskGatewayRepair(t *testing.T) {
+	// The repair must not inherit a host-level flag; the fake records what it sees.
+	t.Setenv("HERMES_DISABLE_LAZY_INSTALLS", "")
+	const hint = "hermes: no dependency environment is committed for this install; run `hermes pm repair`"
+	const gateway = "wrapped --profile default gateway run --quiet --external-supervisor lazy=1\n"
+	const repair = "wrapped --profile default pm repair lazy=\n"
+	for _, tc := range []struct {
+		name, stderr, repair, want string
+		wantErr                    bool
+	}{
+		{name: "cold home", stderr: hint, repair: "commit", want: gateway + repair + gateway},
+		{name: "repair fails", stderr: hint, repair: "fail", wantErr: true, want: gateway + repair},
+		{name: "still cold after repair", stderr: hint, repair: "noop", wantErr: true, want: gateway + repair + gateway},
+		{name: "other failure", stderr: "hermes: config error", wantErr: true, want: gateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, tools := t.TempDir(), t.TempDir()
+			path, record := filepath.Join(tools, "hermes"), filepath.Join(tools, "invocation")
+			writeTestExecutable(t, path, []byte(`#!/bin/sh
+echo "$* lazy=${HERMES_DISABLE_LAZY_INSTALLS-}" >> "$RECORD"
+case "$*" in *" pm repair")
+	[ "$REPAIR" = fail ] && exit 9
+	[ "$REPAIR" = commit ] && : > "$HERMES_HOME/committed"
+	exit 0;;
+esac
+[ -e "$HERMES_HOME/committed" ] || { echo "$STDERR" >&2; exit 1; }
+: > "$HERMES_HOME/reserved"
+exec sleep 60
+`))
+			cfg := Config{ExecutablePath: path, LaunchPrefix: []string{"wrapped"}, Logger: slog.Default(),
+				Env: map[string]string{"HERMES_HOME": home, "RECORD": record, "REPAIR": tc.repair, "STDERR": tc.stderr}}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stop, err := startHermesTaskGateway(ctx, cfg, home, func(string) (bool, error) {
+				_, err := os.Stat(filepath.Join(home, "reserved"))
+				return err == nil, nil
+			})
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err == nil {
+				stop()
+			}
+			got, readErr := os.ReadFile(record)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("invocations = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStopHermesTaskGateway(t *testing.T) {
 	home, tools := t.TempDir(), t.TempDir()
 	record := filepath.Join(tools, "invocation")
@@ -88,6 +147,90 @@ func TestStopHermesTaskGateway(t *testing.T) {
 	}
 	if want := "wrapped\n--profile\ndefault\ngateway\nstop\n--yes\n" + home + "\n"; string(got) != want {
 		t.Fatalf("cleanup invocation = %q, want %q", got, want)
+	}
+}
+
+// A follow-up run claimed right after the previous one must wait for that run's
+// gateway instead of failing on Hermes's first answer (#11907).
+func TestStopHermesTaskGatewayWaitsForExit(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		wantCalls    int
+	}{
+		{"still in the process table", `[ "$n" -ge 3 ] || unconfirmed`, 3},
+		// The gateway removes its records before it exits, so their absence must
+		// not end the wait.
+		{"records already gone", `rm -f "$HERMES_HOME/gateway.lock"; [ "$n" -ge 2 ] || unconfirmed`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, home, calls := fakeHermesGatewayStop(t, tc.script)
+			if err := StopHermesTaskGateway(cfg, home); err != nil {
+				t.Fatal(err)
+			}
+			if got := calls(); got != tc.wantCalls {
+				t.Fatalf("stop ran %d times, want %d", got, tc.wantCalls)
+			}
+		})
+	}
+
+	// Hermes reports success after a bounded wait even if the gateway outlived it.
+	t.Run("success while the home is held", func(t *testing.T) {
+		cfg, home, calls := fakeHermesGatewayStop(t, "")
+		gateway, err := os.OpenFile(filepath.Join(home, "gateway.lock"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gateway.Close()
+		if err := unix.Flock(int(gateway.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+		var exited atomic.Bool
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for deadline := time.Now().Add(10 * time.Second); calls() < 2 && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			exited.Store(true)
+			_ = unix.Flock(int(gateway.Fd()), unix.LOCK_UN)
+		}()
+		err = StopHermesTaskGateway(cfg, home)
+		if err != nil || !exited.Load() {
+			t.Errorf("stop returned err=%v before the gateway exited", err)
+		}
+		<-done
+	})
+
+	t.Run("never exits", func(t *testing.T) {
+		cfg, home, _ := fakeHermesGatewayStop(t, "unconfirmed")
+		err := stopHermesTaskGateway(cfg, home, time.Second)
+		if err == nil || !strings.Contains(err.Error(), "still running after 1s") {
+			t.Fatalf("stop error = %v, want a timeout", err)
+		}
+	})
+}
+
+// fakeHermesGatewayStop installs a Hermes whose `gateway stop` runs script with
+// n set to the number of calls so far, and returns a counter of those calls.
+func fakeHermesGatewayStop(t *testing.T, script string) (Config, string, func() int) {
+	t.Helper()
+	home, tools := t.TempDir(), t.TempDir()
+	path, record := filepath.Join(tools, "hermes"), filepath.Join(tools, "calls")
+	writeTestExecutable(t, path, []byte(`#!/bin/sh
+unconfirmed() {
+	echo "Gateway stop was not confirmed; a gateway may still be running." >&2
+	exit 1
+}
+echo stop >> "$RECORD"
+n=$(($(wc -l < "$RECORD")))
+`+script+"\nexit 0\n"))
+	if err := os.WriteFile(filepath.Join(home, "gateway.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ExecutablePath: path, Logger: slog.Default(), Env: map[string]string{"HERMES_HOME": home, "RECORD": record}}
+	return cfg, home, func() int {
+		data, _ := os.ReadFile(record)
+		return strings.Count(string(data), "\n")
 	}
 }
 

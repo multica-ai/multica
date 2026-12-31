@@ -304,6 +304,7 @@ func (h *Handler) RedeemSlackBindingToken(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	h.notifyChannelAccountLinked(r.Context(), userUUID, redeemed.InstallationID, redeemed.SlackUserID)
 	writeJSON(w, http.StatusOK, RedeemSlackBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),

@@ -2,6 +2,7 @@ export {
   ACCESS_NOT_ALLOWED_CODE,
   ApiClient,
   ApiError,
+  SecondFactorCancelledError,
   BatchOpsUnsupportedError,
   clientErrorMessage,
   dispatchReasonCode,
@@ -13,14 +14,23 @@ export {
 } from "./client";
 export type {
   ApiClientOptions,
+  SecondFactorPrompt,
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,
+  RecentDesktopClient,
+  RecentDesktopClientsResponse,
 } from "./client";
 export { parseWithFallback, setSchemaLogger } from "./schema";
+export type { ProjectChatActivity } from "./schemas";
 export type { ParseOptions } from "./schema";
-export { DuplicateIssueErrorBodySchema, parseAccountDeletionBlockers, parseAccountDeletionChanged } from "./schemas";
-export type { DuplicateIssueErrorBody } from "./schemas";
+export {
+  DuplicateIssueErrorBodySchema,
+  parseAccountDeletionBlockers,
+  parseAccountDeletionChanged,
+  parseTwoFactorRequired,
+} from "./schemas";
+export type { RuntimeRestart, DuplicateIssueErrorBody } from "./schemas";
 export { WSClient } from "./ws-client";
 export { setApiRequestObserver } from "./request-observer";
 export type { ApiRequestObserver } from "./request-observer";

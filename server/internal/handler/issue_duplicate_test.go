@@ -261,7 +261,7 @@ func TestDuplicateReadsIgnoreLeftoverMarks(t *testing.T) {
 		other := dbfx.Issue(t, "dup-leftover-delete-other")
 		markDuplicate(t, duplicate, original).Want(http.StatusOK)
 
-		dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, original)
+		dbfx.Exec(t, testutil.DeleteIssueByID, original)
 
 		if relations := listDuplicates(t, duplicate); relations.DuplicateOf != nil {
 			t.Fatalf("issue reports a deleted original: %+v", relations.DuplicateOf)
@@ -321,7 +321,7 @@ func TestDuplicateOfSummaryFollowsTheOriginal(t *testing.T) {
 	}
 
 	// An older server deleting the original leaves the pointer behind.
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, original)
+	dbfx.Exec(t, testutil.DeleteIssueByID, original)
 
 	detail, listed, searched = read()
 	for name, resp := range map[string]*IssueResponse{"detail": &detail, "list": listed, "search": searched} {

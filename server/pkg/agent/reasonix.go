@@ -240,8 +240,7 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -276,7 +275,8 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		// advertise. See the matching comment in hermes.go for the why —
 		// shipping an http/sse entry to a stdio-only runtime tanks the
 		// whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "reasonix", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "reasonix", b.cfg)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -408,10 +408,13 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		// AGENTS.md from cwd, so the daemon deliberately does not duplicate the
 		// runtime brief in this user message.
 		streamingCurrentTurn.Store(true)
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt},
+				{"type": "text", "text": prompt + mcpDropNotice},
 			},
 		})
 		if err != nil {

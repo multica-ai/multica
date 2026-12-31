@@ -230,7 +230,7 @@ func writeMemberLimitReached(w http.ResponseWriter) {
 
 func writeGuestLimitReached(w http.ResponseWriter) {
 	writeErrorCode(w, http.StatusForbidden, guestLimitReachedCode,
-		"This workspace has reached its plan's guest limit. Add seats or upgrade the plan to add more guests.")
+		"This workspace has reached its plan's guest limit. Remove a guest or revoke a pending guest invitation to add another.")
 }
 
 // isLimitReached reports whether err refuses an admission over the member or

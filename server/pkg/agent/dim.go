@@ -315,7 +315,7 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 			cancel()
 			stdin.Close()
 			waitDone := make(chan struct{})
-			go func() { _ = cmd.Wait(); close(waitDone) }()
+			go func() { _ = waitOwnedProcessLeader(cmd); close(waitDone) }()
 			select {
 			case <-waitDone:
 			case <-time.After(dimProcessWaitTimeout):
@@ -375,7 +375,8 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 
 		// Drop MCP entries whose remote transport the runtime didn't advertise.
 		// See hermes.go for why sending an unsupported transport tanks session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "dim", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "dim", b.cfg)
 
 		cwd := opts.Cwd
 		if cwd == "" {
@@ -597,7 +598,7 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": userText},
+				{"type": "text", "text": userText + mcpDropNotice},
 			},
 		})
 		if err != nil {

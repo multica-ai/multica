@@ -102,6 +102,12 @@ function TranscriptEntry({ item: entry }: { item: RunTranscriptEntry }) {
           </Text>
         </EntryCard>
       );
+    case "notice":
+      return (
+        <EntryCard icon="warning-outline" labelKey="notice">
+          <Markdown content={item.content ?? ""} />
+        </EntryCard>
+      );
     case "text":
     default:
       return (
@@ -194,7 +200,7 @@ function EntryCard({
   children,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
-  labelKey: "thinking" | "error" | "output" | "tool_call" | "tool_output";
+  labelKey: "thinking" | "error" | "notice" | "output" | "tool_call" | "tool_output";
   detail?: string;
   destructive?: boolean;
   collapsible?: boolean;

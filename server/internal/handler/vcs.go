@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/vcs"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -27,14 +28,15 @@ import (
 // Secrets are never included; the webhook secret is returned exactly once at
 // create time via VCSConnectResponse.
 type VCSConnectionResponse struct {
-	ID           string `json:"id"`
-	WorkspaceID  string `json:"workspace_id"`
-	Provider     string `json:"provider"`
-	InstanceURL  string `json:"instance_url"`
-	AccountLogin string `json:"account_login"`
-	WebhookURL   string `json:"webhook_url"`
-	WebhookPath  string `json:"webhook_path"`
-	CreatedAt    string `json:"created_at"`
+	ID                         string `json:"id"`
+	WorkspaceID                string `json:"workspace_id"`
+	Provider                   string `json:"provider"`
+	InstanceURL                string `json:"instance_url"`
+	AccountLogin               string `json:"account_login"`
+	WebhookURL                 string `json:"webhook_url"`
+	WebhookPath                string `json:"webhook_path"`
+	CreatedAt                  string `json:"created_at"`
+	RepositoryBrowseConfigured bool   `json:"repository_browse_configured,omitempty"`
 }
 
 // VCSConnectResponse embeds the stored connection plus the one-time plaintext
@@ -68,15 +70,18 @@ func (h *Handler) vcsWebhookURL(connID string) string {
 
 func (h *Handler) vcsConnectionToResponse(c db.VcsConnection) VCSConnectionResponse {
 	id := uuidToString(c.ID)
+	provider, _ := vcs.For(c.Provider)
+	_, canBrowse := provider.(vcs.RepositoryLister)
 	return VCSConnectionResponse{
-		ID:           id,
-		WorkspaceID:  uuidToString(c.WorkspaceID),
-		Provider:     c.Provider,
-		InstanceURL:  c.InstanceUrl,
-		AccountLogin: c.AccountLogin,
-		WebhookURL:   h.vcsWebhookURL(id),
-		WebhookPath:  h.vcsWebhookPath(id),
-		CreatedAt:    timestampToString(c.CreatedAt),
+		ID:                         id,
+		WorkspaceID:                uuidToString(c.WorkspaceID),
+		Provider:                   c.Provider,
+		InstanceURL:                c.InstanceUrl,
+		AccountLogin:               c.AccountLogin,
+		WebhookURL:                 h.vcsWebhookURL(id),
+		WebhookPath:                h.vcsWebhookPath(id),
+		CreatedAt:                  timestampToString(c.CreatedAt),
+		RepositoryBrowseConfigured: canBrowse && h.isVCSConfigured(),
 	}
 }
 
@@ -147,6 +152,66 @@ func (h *Handler) ListVCSConnections(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ListVCSConnectionRepositories uses the connection's token, so the router
+// restricts this to human workspace owners and admins, like GitHub discovery.
+func (h *Handler) ListVCSConnectionRepositories(w http.ResponseWriter, r *http.Request) {
+	if !h.isVCSAvailable() {
+		writeError(w, http.StatusNotFound, "vcs integration is not available on this deployment")
+		return
+	}
+	if !h.isVCSConfigured() {
+		writeFeatureDisabled(w, "vcs_not_configured", "vcs integration not configured (MULTICA_VCS_SECRET_KEY unset)")
+		return
+	}
+	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
+	if !ok {
+		return
+	}
+	connID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "connectionId"), "connection id")
+	if !ok {
+		return
+	}
+	page, ok := parseRepositoryPageParam(w, r, "page", 1, 1, 100000)
+	if !ok {
+		return
+	}
+	conn, err := h.Queries.GetVCSConnectionByID(r.Context(), connID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to load vcs connection")
+		return
+	}
+	if err != nil || conn.WorkspaceID != wsID {
+		writeError(w, http.StatusNotFound, "vcs connection not found")
+		return
+	}
+	provider, _ := vcs.For(conn.Provider)
+	lister, ok := provider.(vcs.RepositoryLister)
+	if !ok {
+		writeError(w, http.StatusNotFound, "repository browsing is not available for this provider")
+		return
+	}
+	token, err := h.openVCSSecret(conn.AccessTokenEncrypted)
+	if err != nil || token == "" {
+		writeError(w, http.StatusInternalServerError, "failed to load vcs credential")
+		return
+	}
+	repositories, err := lister.ListRepositories(r.Context(), conn.InstanceUrl, token, page)
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		if errors.Is(err, vcs.ErrUnauthorized) {
+			writeErrorCode(w, http.StatusBadGateway, "vcs_repository_access_denied",
+				"the provider denied repository access. Check that the token has read:user and read:repository scopes.")
+			return
+		}
+		writeError(w, http.StatusBadGateway, "failed to list repositories from the provider")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, repositories)
+}
+
 type connectVCSRequest struct {
 	Provider    string `json:"provider"`
 	InstanceURL string `json:"instance_url"`
@@ -193,11 +258,31 @@ func (h *Handler) ConnectVCS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "instance_url must be an absolute http(s) URL")
 		return
 	}
+	if err := vcs.ValidateInstanceURL(r.Context(), instanceURL, nil); err != nil {
+		if errors.Is(err, vcs.ErrForbiddenInstance) {
+			writeError(w, http.StatusBadRequest, "instance_url is not a permitted provider address")
+			return
+		}
+		// The host did not resolve. Report it the way the token check reports
+		// an instance it cannot reach, instead of as a rejected address.
+		slog.Warn("vcs: connect instance host lookup failed",
+			"workspace_id", workspaceID,
+			"provider", provider.Kind(),
+			"host", parsed.Host,
+			"err", err)
+		writeError(w, http.StatusBadGateway, vcsValidationFailureMessage(err))
+		return
+	}
 
 	account, err := provider.ValidateToken(r.Context(), instanceURL, token)
 	if err != nil {
 		if errors.Is(err, vcs.ErrUnauthorized) {
 			writeError(w, http.StatusBadRequest, "the provider rejected the access token")
+			return
+		}
+		// The instance redirected to, or re-resolved to, a refused address.
+		if errors.Is(err, vcs.ErrForbiddenInstance) {
+			writeError(w, http.StatusBadRequest, "instance_url is not a permitted provider address")
 			return
 		}
 		slog.Warn("vcs: connect validation failed",

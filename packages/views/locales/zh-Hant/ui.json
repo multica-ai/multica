@@ -6,6 +6,8 @@
   "error_boundary": {
     "title": "此區域顯示時出現問題。",
     "description": "發生了意外錯誤。",
-    "try_again": "重試"
+    "try_again": "重試",
+    "chunk_description": "這部分頁面未能載入。請重新載入頁面後重試。",
+    "reload": "重新載入"
   }
 }

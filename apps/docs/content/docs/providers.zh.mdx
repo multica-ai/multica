@@ -21,7 +21,7 @@ Multica 支持 31 款 AI 编程工具。它不替代你在用的工具：运行�
 
 | 工具 | 检测命令 | 会话恢复 | Multica 管理 MCP | 在 Multica 选模型 | Skill 注入位置 |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -80,7 +80,7 @@ Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有�
    ```
 
    Windows 上第一行换成 `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`。自托管实例使用[自托管快速上手](/self-host-quickstart)里的命令。
-3. 在 **运行时** 页面这台电脑下确认工具已经出现，也可以运行 `multica runtime list`。之后再装新工具，运行 `multica daemon restart` 或重新打开桌面端。
+3. 在 **运行时** 页面这台电脑下确认工具已经出现，也可以运行 `multica runtime list`。守护进程运行期间每两分钟检查一次新工具。
 4. 在这个运行时上[创建智能体](/agents-create)，再给它分配任务。
 
 工具装在守护进程 `PATH` 找不到的位置时，用 `MULTICA_<PREFIX>_PATH` 指向它，见[环境变量](/environment-variables#守护进程配置)。一台电脑可以挂多款工具，一个工作区也可以接入多台电脑，所以团队可以在同一个看板上让一台机器跑 Claude Code，另一台跑 Codex 或 Kimi。
@@ -99,7 +99,10 @@ Amp 还需要在守护进程或智能体环境中设置 `AMP_API_KEY`，仅有�
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+OpenCode 需要使用支持插话的内置 ACP 通信方式；自定义命令、自定义运行参数和强制使用 `run` 的方式不支持插话。
 
 Antigravity 和 Cursor Agent 的插话依赖 Multica 放在运行工作目录中的钩子文件（`.agents/hooks.json` 或 `.cursor/hooks.json`），运行结束时会删除。它们还要求运行时不在 Windows 上，且工作目录是守护进程管理的目录，或 `worktree` 模式的本地目录（钩子文件不会进入运行交付的分支）。`in_place` 模式的本地目录、指向仓库子目录的本地目录，以及已有自己钩子文件的工作目录，都无法插话。
 
@@ -145,9 +148,13 @@ Multica 保存工具返回的会话标识。下次在同一任务中继续工作
 
 ## MCP 配置
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code 和 ZeroClaw 暂不读取智能体中的 MCP 配置，创建智能体时不显示这一项。
+Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code 和 ZeroClaw 暂不读取智能体中的 MCP 配置，创建智能体时不显示这一项。
 
 向 Pi 下发受管 MCP 配置需要 Pi 0.99.0 或更高版本。旧版 Pi 仍可运行未配置 MCP 的智能体。
+
+向 Antigravity 下发受管 MCP 配置需要 `agy` 1.5.31 或更高版本；更早的版本仍可运行未配置 MCP 的智能体。Antigravity 只连接本地（stdio）和 Streamable HTTP 的 MCP server。使用旧版 SSE 传输方式的 MCP server 不会加入这次运行，智能体会收到该 server 不可用的提示。
+
+对于 Claude Code，只写了 `url`、没有写 `type` 的 MCP server 会按 Streamable HTTP 处理。如果 server 使用旧版 SSE 传输方式，请写明 `"type": "sse"`。Claude Code 因配置问题跳过某个 server 时，运行记录会写明是哪个 server 以及原因。
 
 <Callout type="warning">
 MCP server 的命令、参数和环境变量会随智能体配置保存在服务器端。不要把不需要共享的本地凭据直接写入配置。
@@ -179,4 +186,8 @@ Codex、Hermes 和 OpenClaw 的处理稍有不同：
 
 ZCode 使用原生 NDJSON `app-server` 协议，支持会话创建、续接、取消、模型发现、思考强度和 MCP。任务通过 yolo 模式执行，无需等待交互式工具审批。每个模型的思考档位来自运行时目录，创建智能体时会保留对应默认值。
 
-macOS 可自动发现 ZCode Desktop 内置的 CLI；需要本机已安装 Node.js。Linux 也可自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。运行时读取桌面端已启用的 API-key/Coding Plan 连接，为当前进程生成独占临时配置，退出后删除，原配置不变。Start Plan 登录身份令牌不作为 API key 导入，目前不支持这条账号鉴权路径。若模型列表为空，请先在桌面端配置一个可用的 API 连接。
+macOS 可自动发现 ZCode Desktop 内置的 CLI；需要本机已安装 Node.js。Linux 和 Windows 也可自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。运行时读取桌面端已启用且填有 API key 的连接（包括 Coding Plan 的 API key），为当前进程生成独占临时配置，退出后删除，原配置不变。若模型列表为空，请先在桌面端配置一个可用的 API key 连接。
+
+**不支持账号登录。** 通过登录 ZCode 账号得到的模型（例如 Coding Plan 登录、Start Plan）无法在 Multica 中运行。ZCode 会加密保存这类凭据，并要求宿主应用解密，而 Multica 不提供这项能力。这些模型仍可能出现在模型选择器中，但使用它们的运行会在几秒后失败，并报出类似 `Select a model before continuing (code CONFIGURATION_ERROR)` 的错误。智能体的模型留空、ZCode 默认选中账号模型时也一样。Coding Plan 可以签发 API key：在 ZCode 中用它添加一个 API key 连接，再为智能体选择该连接下的模型。
+
+**Windows 与启动脚本。** 在 Windows 上，守护进程先使用 PATH 中的 `zcode`，再查找默认安装目录中的 ZCode Desktop。如果 ZCode Desktop 安装在其他位置，请将 `MULTICA_ZCODE_PATH` 设为其中 `ZCode.exe` 的路径。无论哪种系统，只要 `zcode` 是启动脚本（例如 npm 安装的 `zcode.cmd`），就不会导入 ZCode Desktop 中的连接（[#10412](https://github.com/multica-ai/multica/issues/10412)）。这时只在 ZCode Desktop 中添加连接还不够，`zcode` CLI 自身也需要有可用的 API key 连接。

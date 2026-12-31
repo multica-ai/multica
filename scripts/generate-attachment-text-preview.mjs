@@ -22,6 +22,7 @@ const fields = [
   ["content_types", "TEXT_PREVIEW_CONTENT_TYPES"],
   ["extensions", "TEXT_PREVIEW_EXTENSIONS"],
   ["basenames", "TEXT_PREVIEW_BASENAMES"],
+  ["basename_prefixes", "TEXT_PREVIEW_BASENAME_PREFIXES"],
 ];
 
 for (const [jsonName] of fields) {

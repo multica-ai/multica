@@ -144,6 +144,8 @@ const { apiMocks, copyTextMock, copyTextAndHtmlMock } = vi.hoisted(() => ({
     markIssueUnread: vi.fn(),
     listQuickActions: vi.fn(),
     runQuickAction: vi.fn(),
+    listSnoozedInbox: vi.fn(),
+    snoozeInboxIssue: vi.fn(),
   },
   copyTextMock: vi.fn(),
   copyTextAndHtmlMock: vi.fn(),
@@ -235,6 +237,10 @@ beforeEach(() => {
   apiMocks.listQuickActions.mockReset();
   apiMocks.listQuickActions.mockResolvedValue({ quick_actions: [] });
   apiMocks.runQuickAction.mockReset();
+  apiMocks.listSnoozedInbox.mockReset();
+  apiMocks.listSnoozedInbox.mockResolvedValue([]);
+  apiMocks.snoozeInboxIssue.mockReset();
+  apiMocks.snoozeInboxIssue.mockResolvedValue({ count: 1, item_id: "inbox-1" });
   listTasksByIssueMock.mockReset();
   listTasksByIssueMock.mockResolvedValue([]);
   apiMocks.listIssueWorkflows.mockReset();
@@ -614,7 +620,7 @@ describe("Open in new tab", () => {
     expect(windowOpen).toHaveBeenCalledWith(
       "https://app.example/test/issues/TES-1",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
 
     windowOpen.mockRestore();
@@ -980,5 +986,149 @@ describe("Status in a workflow project (MUL-7420)", () => {
       identifier: "TES-1",
       status: "in_progress",
     });
+  });
+});
+
+describe("Snooze submenu keyboard focus (MUL-11609)", () => {
+  it("keeps input focus after ArrowDown -> ArrowRight from the parent menu and submits 'monday' as tomorrow 09:00", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18)); // Sunday Dec 20, 02:18
+      const user = userEvent.setup();
+      render(
+        wrap(
+          <IssueActionsDropdown
+            issue={mockIssue}
+            trigger={<button data-testid="trigger">Menu</button>}
+          />,
+        ),
+      );
+
+      await user.click(screen.getByTestId("trigger"));
+      const snoozeTrigger = await screen.findByRole("menuitem", { name: "Snooze" });
+
+      // Navigate down from the parent menu via keyboard until Snooze is focused.
+      for (let i = 0; i < 20 && document.activeElement !== snoozeTrigger; i++) {
+        await user.keyboard("{ArrowDown}");
+      }
+      expect(snoozeTrigger).toHaveFocus();
+
+      // Expand the Snooze submenu via ArrowRight and immediately type without
+      // manually clicking/focusing the input.
+      await user.keyboard("{ArrowRight}");
+      const input = await screen.findByPlaceholderText("Try monday, fri 3pm, 2 days, dec 25...");
+      await waitFor(() => expect(input).toHaveFocus());
+
+      await user.keyboard("monday");
+      expect(input).toHaveValue("monday");
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(apiMocks.snoozeInboxIssue).toHaveBeenCalledWith(
+          "issue-1",
+          new Date(2026, 11, 21, 9, 0).toISOString(),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("supports ArrowDown + Enter on disambiguated 'next monday' from the parent menu", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 20, 2, 18)); // Sunday Dec 20, 02:18
+      const user = userEvent.setup();
+      render(
+        wrap(
+          <IssueActionsDropdown
+            issue={mockIssue}
+            trigger={<button data-testid="trigger">Menu</button>}
+          />,
+        ),
+      );
+
+      await user.click(screen.getByTestId("trigger"));
+      const snoozeTrigger = await screen.findByRole("menuitem", { name: "Snooze" });
+      for (let i = 0; i < 20 && document.activeElement !== snoozeTrigger; i++) {
+        await user.keyboard("{ArrowDown}");
+      }
+      await user.keyboard("{ArrowRight}");
+      const input = await screen.findByPlaceholderText("Try monday, fri 3pm, 2 days, dec 25...");
+      await waitFor(() => expect(input).toHaveFocus());
+
+      await user.keyboard("next monday{ArrowDown}{Enter}");
+      await waitFor(() =>
+        expect(apiMocks.snoozeInboxIssue).toHaveBeenCalledWith(
+          "issue-1",
+          new Date(2026, 11, 28, 9, 0).toISOString(),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes the issue actions menu and submenus cleanly on Shift+Tab", async () => {
+    const user = userEvent.setup();
+    render(
+      wrap(
+        <IssueActionsDropdown
+          issue={mockIssue}
+          trigger={<button data-testid="trigger">Menu</button>}
+        />,
+      ),
+    );
+
+    const trigger = screen.getByTestId("trigger");
+
+    // 1. Top-level menu: Shift+Tab on "Rename issue" closes the menu and restores focus to trigger.
+    await user.click(trigger);
+    const rename = await screen.findByRole("menuitem", { name: "Rename issue" });
+    rename.focus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitem", { name: "Rename issue" })).not.toBeInTheDocument(),
+    );
+    expect(trigger).toHaveFocus();
+
+    // 2. Due date submenu: Shift+Tab closes submenu back to parent trigger, then closes parent menu.
+    await user.click(trigger);
+    const dueTrigger = await screen.findByRole("menuitem", { name: "Due date" });
+    await user.click(dueTrigger);
+    const todayItem = await screen.findByRole("menuitem", { name: "Today" });
+    todayItem.focus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitem", { name: "Today" })).not.toBeInTheDocument(),
+    );
+    expect(dueTrigger).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitem", { name: "Due date" })).not.toBeInTheDocument(),
+    );
+    expect(trigger).toHaveFocus();
+
+    // 3. Snooze submenu (focus in input): Shift+Tab closes Snooze submenu, then closes parent menu.
+    await user.click(trigger);
+    const snoozeTrigger = await screen.findByRole("menuitem", { name: "Snooze" });
+    for (let i = 0; i < 20 && document.activeElement !== snoozeTrigger; i++) {
+      await user.keyboard("{ArrowDown}");
+    }
+    await user.keyboard("{ArrowRight}");
+    const snoozeInput = await screen.findByPlaceholderText("Try monday, fri 3pm, 2 days, dec 25...");
+    await waitFor(() => expect(snoozeInput).toHaveFocus());
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() =>
+      expect(
+        screen.queryByPlaceholderText("Try monday, fri 3pm, 2 days, dec 25..."),
+      ).not.toBeInTheDocument(),
+    );
+    expect(snoozeTrigger).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menuitem", { name: "Snooze" })).not.toBeInTheDocument(),
+    );
+    expect(trigger).toHaveFocus();
   });
 });

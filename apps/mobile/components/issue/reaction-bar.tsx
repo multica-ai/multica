@@ -11,6 +11,7 @@
  */
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/ui/text";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { cn } from "@/lib/utils";
 
 interface ReactionItem {
@@ -78,8 +79,10 @@ export function ReactionBar({
         >
           <Text className="text-xs">{g.emoji}</Text>
           <Text
+            numberOfLines={1}
+            style={TABULAR_NUMS}
             className={cn(
-              "text-xs tabular-nums",
+              "text-xs",
               g.reacted ? "text-brand" : "text-muted-foreground",
             )}
           >

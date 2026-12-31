@@ -2,86 +2,177 @@ package telegram
 
 import (
 	"html"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
-// This file converts the agent's standard Markdown to Telegram HTML parse
-// mode. HTML is chosen over MarkdownV2 deliberately: MarkdownV2 requires
-// escaping 18 punctuation characters in ALL text (one missed escape fails the
-// whole sendMessage), while HTML only needs &, <, > escaped and unknown tags
-// are the only failure mode. The conversion is line-oriented and intentionally
-// conservative — unrecognized markdown passes through as escaped plain text
-// rather than risking a rejected message.
+// This file converts the agent's standard Markdown to the HTML of Telegram's
+// rich messages. The agent's text is not passed on as rich Markdown: that
+// dialect also reads $…$, ==…==, ||…|| and raw HTML, which would change or hide
+// text the agent meant literally. HTML only needs &, <, > and quotes escaped.
+// The conversion is line-oriented and intentionally conservative: unrecognized
+// markdown passes through as escaped plain text rather than risking a rejected
+// message.
 
 var (
 	reHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
-	reBullet  = regexp.MustCompile(`^(\s*)[-*]\s+`)
+	reBullet  = regexp.MustCompile(`^[-*]\s+`)
 	// The marker needs a space after it, so "> 3" quotes but ">= 3" does not.
 	reQuote = regexp.MustCompile(`^ {0,3}>(?:[ \t]|$)`)
 )
 
-// formatHTML renders markdown text as Telegram HTML. Code blocks are handled
-// first (their content must stay verbatim, only entity-escaped), then block
-// quotes; the rest is converted line by line.
+const (
+	// maxRichBlocks is Telegram's limit of 500 blocks in a message, less the
+	// quote and the paragraph the list of steps takes under a streamed reply.
+	maxRichBlocks = 500 - 2
+	// maxRichBytes keeps the HTML, also with the list of steps, under the
+	// 35,000 bytes Telegram reads. It drops what is past them without an error.
+	maxRichBytes = 32000
+	// maxLabelBytes is what the headers repeated in tables sent as text may
+	// take of that.
+	maxLabelBytes = maxRichBytes / 2
+)
+
+// formatHTML renders markdown text as the HTML of a rich message.
 func formatHTML(md string) string {
-	md = strings.ReplaceAll(md, "\r\n", "\n")
-	return formatLines(strings.Split(md, "\n"), true)
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	w := richWriter{labelRoom: maxLabelBytes}
+	w.write(lines, true)
+	if w.blocks > maxRichBlocks || w.out.Len() > maxRichBytes {
+		// In practice only tables get a reply this far.
+		w = richWriter{labelRoom: maxLabelBytes, tablesAsText: true}
+		w.write(lines, true)
+	}
+	return w.out.String()
 }
 
-// formatLines renders lines. allowQuote is false inside a quote: Telegram does
-// not nest them, so an inner marker stays as text.
-func formatLines(lines []string, allowQuote bool) string {
-	var out strings.Builder
-	inCode := false
-	var fenceChar byte
-	var fenceLen int
-	var codeLang string
-	var codeBuf []string
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		trimmed := strings.TrimSpace(line)
-		if inCode {
-			if isFenceClose(trimmed, fenceChar, fenceLen) {
-				out.WriteString(renderCodeBlock(codeLang, codeBuf))
-				out.WriteString("\n")
-				inCode, fenceChar, fenceLen, codeLang, codeBuf = false, 0, 0, "", nil
+// richWriter collects the blocks of a rich message. Telegram reads a newline
+// in the HTML as a space, so lines of text are joined with <br> and a blank
+// line starts a new <p>.
+type richWriter struct {
+	out          strings.Builder
+	paragraph    []string
+	blocks       int
+	tablesAsText bool
+	labelRoom    int
+}
+
+// write renders lines. allowQuote is false inside a quote: an inner marker
+// stays as text.
+func (w *richWriter) write(lines []string, allowQuote bool) {
+	for i := 0; i < len(lines); {
+		b := nextBlock(lines[i:], allowQuote)
+		source := lines[i : i+b.lines]
+		i += b.lines
+		switch b.kind {
+		case codeBlock:
+			if code := strings.Join(b.inner, "\n"); strings.TrimSpace(code) != "" {
+				w.block(renderCodeBlock(b.lang, code), 1)
+			}
+		case quoteBlock:
+			quote := richWriter{tablesAsText: w.tablesAsText, labelRoom: w.labelRoom}
+			quote.write(b.inner, false)
+			w.labelRoom = quote.labelRoom
+			if inner := quote.out.String(); hasVisibleText(inner) {
+				w.block("<blockquote>"+inner+"</blockquote>", 1+quote.blocks)
 				continue
 			}
-			codeBuf = append(codeBuf, line)
-			continue
-		}
-		if ch, n, lang, ok := parseFenceOpen(trimmed); ok {
-			inCode = true
-			fenceChar = ch
-			fenceLen = n
-			codeLang = lang
-			continue
-		}
-		if allowQuote {
-			if quoted := quotedLines(lines[i:]); len(quoted) > 0 {
-				if inner := formatLines(quoted, false); hasVisibleText(inner) {
-					out.WriteString("<blockquote>" + inner + "</blockquote>\n")
-				} else {
-					out.WriteString(html.EscapeString(strings.Join(lines[i:i+len(quoted)], "\n")) + "\n")
-				}
-				i += len(quoted) - 1
+			for _, line := range source {
+				w.line(html.EscapeString(line))
+			}
+		case tableBlock:
+			table, align := parseTable(source)
+			// The table, its header and each row are a block: as many as it has
+			// lines, with the rule under the header.
+			if w.tablesAsText || b.columns > maxTableColumns || b.lines > maxRichBlocks {
+				w.endParagraph()
+				var used int
+				w.paragraph, used = tableText(table, w.labelRoom)
+				w.labelRoom -= used
+				w.endParagraph()
 				continue
 			}
+			w.block(renderTable(table, align), b.lines)
+		default:
+			w.line(formatLine(source[0]))
 		}
-		out.WriteString(formatLine(line))
-		out.WriteString("\n")
 	}
-	if inCode {
-		// Unterminated fence (mid-stream snapshot): render what we have so the
-		// throttled edit still shows the partial block.
-		out.WriteString(renderCodeBlock(codeLang, codeBuf))
-		out.WriteString("\n")
+	w.endParagraph()
+}
+
+func (w *richWriter) block(rendered string, blocks int) {
+	w.endParagraph()
+	w.out.WriteString(rendered)
+	w.blocks += blocks
+}
+
+// line adds a line of text; an empty one ends the paragraph.
+func (w *richWriter) line(rendered string) {
+	if rendered == "" {
+		w.endParagraph()
+		return
 	}
-	return strings.TrimRight(out.String(), "\n")
+	w.paragraph = append(w.paragraph, rendered)
+}
+
+func (w *richWriter) endParagraph() {
+	if len(w.paragraph) == 0 {
+		return
+	}
+	w.out.WriteString("<p>" + strings.Join(w.paragraph, "<br>") + "</p>")
+	w.paragraph = nil
+	w.blocks++
+}
+
+type blockKind int
+
+const (
+	textLine blockKind = iota
+	codeBlock
+	quoteBlock
+	tableBlock
+)
+
+// markdownBlock is what the first of some lines starts, and how many of them
+// it takes.
+type markdownBlock struct {
+	kind  blockKind
+	lines int
+	// inner is the content of a code block, or of a quote without its markers.
+	inner []string
+	lang  string
+	// columns is the width of a table.
+	columns int
+}
+
+func nextBlock(lines []string, allowQuote bool) markdownBlock {
+	if ch, n, lang, ok := parseFenceOpen(strings.TrimSpace(lines[0])); ok {
+		end := 1
+		for end < len(lines) && !isFenceClose(strings.TrimSpace(lines[end]), ch, n) {
+			end++
+		}
+		// An unterminated fence (mid-stream snapshot) takes what there is, so
+		// the throttled edit still shows the partial block.
+		return markdownBlock{kind: codeBlock, lines: min(end+1, len(lines)), inner: lines[1:end], lang: lang}
+	}
+	if allowQuote {
+		if quoted := quotedLines(lines); len(quoted) > 0 {
+			return markdownBlock{kind: quoteBlock, lines: len(quoted), inner: quoted}
+		}
+	}
+	if n, columns := tableSize(lines); n > 0 {
+		return markdownBlock{kind: tableBlock, lines: n, columns: columns}
+	}
+	return markdownBlock{kind: textLine, lines: 1}
 }
 
 // quotedLines returns the block quote lines starts with, without the markers.
@@ -98,10 +189,7 @@ func quotedLines(lines []string) []string {
 }
 
 // hasVisibleText reports whether rendered HTML shows any text outside its
-// tags. A quote that renders to nothing visible (blank lines, an empty code
-// block, an empty heading) would leave Telegram an empty message, which it
-// refuses with an error the plain text fallback does not cover. Text "<" and
-// ">" are already escaped, so every "<" opens a tag.
+// tags. Text "<" and ">" are already escaped, so every "<" opens a tag.
 func hasVisibleText(rendered string) bool {
 	inTag := false
 	for _, r := range rendered {
@@ -155,33 +243,46 @@ func isFenceClose(trimmed string, fenceChar byte, fenceLen int) bool {
 	return true
 }
 
-func renderCodeBlock(lang string, lines []string) string {
-	body := html.EscapeString(strings.Join(lines, "\n"))
+// renderCodeBlock expands tabs, which Telegram shows as one space.
+func renderCodeBlock(lang, code string) string {
+	body := html.EscapeString(strings.ReplaceAll(code, "\t", "    "))
 	if lang != "" {
 		return `<pre><code class="language-` + html.EscapeString(lang) + `">` + body + `</code></pre>`
 	}
 	return "<pre>" + body + "</pre>"
 }
 
+// indentSpaces keeps the indent of a line, such as a nested bullet, which
+// Telegram would otherwise trim.
+var indentSpaces = strings.NewReplacer(" ", "&nbsp;", "\t", "&nbsp;&nbsp;&nbsp;&nbsp;")
+
+// formatLine renders a line of text, or "" when it shows nothing.
 func formatLine(line string) string {
+	text := strings.TrimLeft(line, " \t")
+	indent := line[:len(line)-len(text)]
+	rendered := ""
 	if m := reHeading.FindStringSubmatch(line); m != nil {
-		return "<b>" + formatInline(m[1]) + "</b>"
+		rendered = "<b>" + formatInline(m[1]) + "</b>"
+	} else if marker := reBullet.FindString(text); marker != "" {
+		rendered = "• " + formatInline(text[len(marker):])
+	} else {
+		rendered = formatInline(text)
 	}
-	if m := reBullet.FindStringSubmatchIndex(line); m != nil {
-		return line[m[2]:m[3]] + "• " + formatInline(line[m[1]:])
+	if !hasVisibleText(rendered) {
+		return ""
 	}
-	return formatInline(line)
+	return indentSpaces.Replace(indent) + rendered
 }
 
 func formatInline(s string) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	return renderInline(s, true)
 }
 
 func renderInline(s string, allowLink bool) string {
-	if !strings.ContainsAny(s, "`[*~") {
+	if !strings.ContainsAny(s, "`[*~_") {
 		return html.EscapeString(s)
 	}
 	idx := newInlineIndex(s, allowLink)
@@ -405,6 +506,7 @@ type inlineIndex struct {
 	nextGT           []int
 	parenClose       map[int]int
 	strikeCloses     []int
+	underscoreClose  map[int]int
 	stars            []starRun
 	hasClose1        bool
 	hasClose2        bool
@@ -492,11 +594,33 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 		}
 	}
 
-	// 3. Collect emphasis star runs and closing strikethrough runs outside code
-	// spans (and outside valid links when allowLink is true).
-	if strings.IndexByte(s, '*') >= 0 || strings.IndexByte(s, '~') >= 0 {
+	// 3. Collect emphasis star runs, closing strikethrough runs and underscore
+	// pairs outside code spans (and outside valid links when allowLink is true).
+	if strings.ContainsAny(s, "*~_") {
+		// Single underscores are paired after the scan, once it is known
+		// which words have a slash: those are URLs or paths, and their
+		// underscores stay as typed wherever the slash sits in the word.
+		type underscore struct{ pos, word int }
+		var singles []underscore
+		word := 0
+		var pathWords map[int]bool
 		for i := 0; i < len(s); {
+			if s[i] >= utf8.RuneSelf {
+				r, size := utf8.DecodeRuneInString(s[i:])
+				if unicode.IsSpace(r) || isWidePunct(r) {
+					word++
+				}
+				i += size
+				continue
+			}
 			switch s[i] {
+			case ' ', '\t', '\n', '\v', '\f', '\r':
+				word++
+			case '/':
+				if pathWords == nil {
+					pathWords = make(map[int]bool)
+				}
+				pathWords[word] = true
 			case '`':
 				_, next, _ := idx.parseCodeSpan(i, len(s))
 				i = next
@@ -545,8 +669,35 @@ func newInlineIndex(s string, allowLink bool) *inlineIndex {
 				}
 				i = runEnd
 				continue
+			case '_':
+				runEnd := i + 1
+				for runEnd < len(s) && s[runEnd] == '_' {
+					runEnd++
+				}
+				// A longer run stays as text: `__x__` may be a name such as
+				// __init__, and agents write bold with stars.
+				if runEnd-i == 1 {
+					singles = append(singles, underscore{i, word})
+				}
+				i = runEnd
+				continue
 			}
 			i++
+		}
+		var opens []int
+		for _, u := range singles {
+			if pathWords[u.word] {
+				continue
+			}
+			if n := len(opens); n > 0 && underscoreCanClose(s, u.pos) {
+				if idx.underscoreClose == nil {
+					idx.underscoreClose = make(map[int]int)
+				}
+				idx.underscoreClose[opens[n-1]] = u.pos
+				opens = opens[:n-1]
+			} else if underscoreCanOpen(s, u.pos) {
+				opens = append(opens, u.pos)
+			}
 		}
 	}
 
@@ -577,22 +728,14 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 				open += len("file")
 			}
 			if name, dest, next, ok := idx.parseLink(open, end); ok {
-				out.WriteString(`<a href="`)
-				out.WriteString(html.EscapeString(dest))
-				out.WriteString(`">`)
-				out.WriteString(html.EscapeString(snippetNameUnescaper.Replace(name)))
-				out.WriteString("</a>")
+				out.WriteString(renderLink(dest, html.EscapeString(snippetNameUnescaper.Replace(name))))
 				i = next
 				continue
 			}
 		case '[':
 			if idx.allowLink {
 				if label, dest, next, ok := idx.parseLink(i, end); ok {
-					out.WriteString(`<a href="`)
-					out.WriteString(html.EscapeString(dest))
-					out.WriteString(`">`)
-					out.WriteString(renderInline(label, false))
-					out.WriteString("</a>")
+					out.WriteString(renderLink(dest, renderInline(label, false)))
 					i = next
 					continue
 				}
@@ -663,33 +806,26 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			}
 			if runEnd-i == 2 && !startsWithSpace(s[runEnd:end]) {
 				if closeIdx, ok := idx.findStrikeClose(runEnd, end); ok {
-					for starCur < endStarIdx && int(idx.stars[starCur].pos) < runEnd {
-						starCur++
-					}
-					subEndStarIdx := starCur
-					if starCur < endStarIdx {
-						subEndStarIdx = starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
-							r := idx.stars[starCur+k]
-							return int(r.pos)+int(r.k) > closeIdx
-						})
-					}
-					out.WriteString("<s>")
-					idx.render(out, runEnd, closeIdx, starCur, subEndStarIdx)
-					out.WriteString("</s>")
+					starCur = idx.renderTag(out, "s", runEnd, closeIdx, starCur, endStarIdx)
 					i = closeIdx + 2
-					starCur = subEndStarIdx
 					continue
 				}
 			}
 			out.WriteString(s[i:runEnd])
 			i = runEnd
 			continue
+		case '_':
+			if closeIdx, ok := idx.underscoreClose[i]; ok && closeIdx < end {
+				starCur = idx.renderTag(out, "i", i+1, closeIdx, starCur, endStarIdx)
+				i = closeIdx + 1
+				continue
+			}
 		}
 		plainStart := i
 		needsEscape := false
 		for i < end {
 			c := s[i]
-			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '!') {
+			if i > plainStart && (c == '`' || c == '[' || c == '*' || c == '~' || c == '_' || c == '!') {
 				break
 			}
 			if c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {
@@ -703,6 +839,83 @@ func (idx *inlineIndex) render(out *strings.Builder, start, end, startStarIdx, e
 			out.WriteString(s[plainStart:i])
 		}
 	}
+}
+
+// renderTag renders s[start:end] inside tag and returns the index of the first
+// star run after it.
+func (idx *inlineIndex) renderTag(out *strings.Builder, tag string, start, end, starCur, endStarIdx int) int {
+	for starCur < endStarIdx && int(idx.stars[starCur].pos) < start {
+		starCur++
+	}
+	subEndStarIdx := starCur + sort.Search(endStarIdx-starCur, func(k int) bool {
+		r := idx.stars[starCur+k]
+		return int(r.pos)+int(r.k) > end
+	})
+	out.WriteString("<" + tag + ">")
+	idx.render(out, start, end, starCur, subEndStarIdx)
+	out.WriteString("</" + tag + ">")
+	return subEndStarIdx
+}
+
+// renderLink links label to dest. An address Telegram cannot open, such as a
+// mention:// link in a streamed frame or a relative path, leaves the label. A
+// quote or a space in an address would make Telegram drop the link.
+func renderLink(dest, label string) string {
+	scheme, _, ok := strings.Cut(dest, ":")
+	switch strings.ToLower(scheme) {
+	case "http", "https", "mailto", "tel", "tg":
+	default:
+		ok = false
+	}
+	if !ok {
+		if !startsWithDomain(dest) {
+			return label
+		}
+		dest = "http://" + dest
+	}
+	var href strings.Builder
+	for _, r := range dest {
+		if r == '"' || r == '<' || r == '>' || r == '\u200b' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			href.WriteString(url.PathEscape(string(r)))
+		} else {
+			href.WriteRune(r)
+		}
+	}
+	return `<a href="` + html.EscapeString(href.String()) + `">` + label + "</a>"
+}
+
+// fileSuffixes are top-level domains that names in a repository end with far
+// more often than an agent leaves the scheme off a site: README.md, install.sh.
+var fileSuffixes = map[string]bool{
+	"cc": true, "java": true, "md": true, "mk": true, "mov": true, "pl": true,
+	"ps": true, "py": true, "rs": true, "sh": true, "so": true, "zip": true,
+}
+
+// startsWithDomain reports whether an address without a scheme is one of a web
+// site, such as example.com or example.com:8080/docs, and not a path.
+func startsWithDomain(dest string) bool {
+	host, path := dest, ""
+	if i := strings.IndexAny(dest, "/?#"); i >= 0 {
+		host, path = dest[:i], dest[i:]
+	}
+	if name, port, ok := strings.Cut(host, ":"); ok {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+		host = name
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	host, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return false
+	}
+	if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
+		return false
+	}
+	suffix, listed := publicsuffix.PublicSuffix(host)
+	return (listed || strings.Contains(suffix, ".")) && (!fileSuffixes[suffix] || strings.HasPrefix(path, "/"))
 }
 
 func (idx *inlineIndex) parseCodeSpan(start, end int) (string, int, bool) {
@@ -848,6 +1061,47 @@ func (idx *inlineIndex) findStrikeClose(from, end int) (int, bool) {
 		return idx.strikeCloses[pos], true
 	}
 	return 0, false
+}
+
+// underscoreCanOpen reports whether the underscore at i can start italics. It
+// must follow a space, an opening mark or the start of the line, so names and
+// paths such as snake_case and /_next/ keep theirs.
+func underscoreCanOpen(s string, i int) bool {
+	if startsWithSpace(s[i+1:]) {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return endsWithSpace(s[:i]) || strings.ContainsRune("([{\"'*~", r) || isWidePunct(r)
+}
+
+// underscoreCanClose reports whether the underscore at i can end italics: the
+// text after it, past any closing marks, must not continue a name or a path,
+// as in _x_.py, _x_/y or (_x_)/y.
+func underscoreCanClose(s string, i int) bool {
+	if endsWithSpace(s[:i]) || s[i-1] == '\\' {
+		return false
+	}
+	rest := s[i+1:]
+	j := 0
+	for j < len(rest) && strings.IndexByte(")]}\"'*~.,:;!?", rest[j]) >= 0 {
+		j++
+	}
+	if startsWithSpace(rest[j:]) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest[j:])
+	if isWidePunct(r) {
+		return true
+	}
+	if j == 0 {
+		return false
+	}
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '/' && r != '\\'
+}
+
+// isWidePunct reports punctuation outside ASCII, such as the Chinese comma.
+func isWidePunct(r rune) bool {
+	return r > unicode.MaxASCII && unicode.IsPunct(r)
 }
 
 func startsWithSpace(s string) bool {

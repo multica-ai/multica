@@ -39,6 +39,7 @@ import {
   runtimeListOptions,
 } from "@multica/core/runtimes";
 import { useConfigStore } from "@multica/core/config";
+import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
@@ -166,10 +167,13 @@ const chipClassName = cn(
 export function ProjectResourcesSection({
   projectId,
   readOnly = false,
+  defaultOpen = true,
 }: {
   projectId: string;
   /** Lists the resources without adding, editing or removing (a guest's view). */
   readOnly?: boolean;
+  /** Initial expanded state for the collapsible section header. */
+  defaultOpen?: boolean;
 }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -228,6 +232,7 @@ export function ProjectResourcesSection({
   return (
     <ObjectSection
       collapsible
+      defaultOpen={defaultOpen}
       title={t(($) => $.resources.section_header)}
       count={resources.length > 0 ? resources.length : undefined}
       action={
@@ -926,6 +931,7 @@ function AddRepositoryPanel({
           autoFocus
           onChange={(e) => handleQueryChange(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter" && isUrl) {
               e.preventDefault();
               void submitUrl();

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -49,24 +50,28 @@ func writeTestClaudePlugin(t *testing.T, home, id, name string, enabled bool) st
 	if err := os.MkdirAll(filepath.Join(installPath, ".claude-plugin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"` + name + `","skills":"./skills","mcpServers":"./mcp.json"}`
-	if err := os.WriteFile(filepath.Join(installPath, ".claude-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// JSON-encode every fixture: a Windows install path holds backslashes,
+	// which string concatenation would turn into invalid JSON.
+	writeTestJSON(t, filepath.Join(installPath, ".claude-plugin", "plugin.json"), map[string]any{
+		"name":       name,
+		"skills":     "./skills",
+		"mcpServers": "./mcp.json",
+	})
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "plugins"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	installed := `{"version":2,"plugins":{"` + id + `":[{"scope":"user","installPath":"` + installPath + `"}]}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), []byte(installed), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestJSON(t, filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), map[string]any{
+		"version": 2,
+		"plugins": map[string]any{
+			id: []any{map[string]any{"scope": "user", "installPath": installPath}},
+		},
+	})
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	settings := `{"enabledPlugins":{"` + id + `":` + map[bool]string{true: "true", false: "false"}[enabled] + `}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(settings), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestJSON(t, filepath.Join(home, ".claude", "settings.json"), map[string]any{
+		"enabledPlugins": map[string]any{id: enabled},
+	})
 	return installPath
 }
 
@@ -1447,6 +1452,29 @@ func TestCollectLocalSkillFiles_ValidUTF8TextPassesThroughUntouched(t *testing.T
 		if f.Path == "notes.txt" && f.Content != body {
 			t.Errorf("notes.txt content = %q, want %q", f.Content, body)
 		}
+	}
+}
+
+func TestLocalSkillSizeLimits(t *testing.T) {
+	root := t.TempDir()
+	data := strings.Repeat("x", 1100013)
+	skillDir := writeTestLocalSkill(t, root, "large-file", map[string]string{
+		"SKILL.md":        "---\nname: large-file\n---\nbody\n",
+		"data/index.json": data,
+	})
+	files, err := collectLocalSkillFiles(skillDir, true)
+	if err != nil {
+		t.Fatalf("collectLocalSkillFiles: %v", err)
+	}
+	if len(files) != 1 || files[0].Path != "data/index.json" || files[0].Content != data {
+		t.Fatalf("supporting file over 1 MiB was dropped or changed: %d files", len(files))
+	}
+
+	skillDir = writeTestLocalSkill(t, root, "large-main", map[string]string{
+		"SKILL.md": strings.Repeat("x", 1<<20+1),
+	})
+	if _, err := readLocalSkillMainFile(skillDir); err == nil {
+		t.Fatal("SKILL.md over 1 MiB must be rejected")
 	}
 }
 

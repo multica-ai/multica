@@ -4,7 +4,10 @@ import { useCallback, useMemo, useState } from "react";
 import {
   AlertCircle,
   Bot,
+  CircleSlash,
+  Clock,
   Lock,
+  PlugZap,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -19,7 +22,6 @@ import {
   isAgentRuntimeBound,
   useWorkspaceActivityMap,
   useWorkspacePresenceMap,
-  VISIBILITY_TOOLTIP,
   type AgentPresenceDetail,
 } from "@multica/core/agents";
 import {
@@ -31,13 +33,17 @@ import {
   type AgentSortField,
 } from "@multica/core/agents/stores";
 import { useAuthStore } from "@multica/core/auth";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { V1_SIDEBAR_AGENTS_ENABLED, getV1LatestChatByAgent } from "@multica/core/navigation";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
@@ -57,6 +63,9 @@ import {
   CollectionScopeItems,
   CollectionSearch,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import { V1AgentSidebarStarCell } from "../../layout/v1-agent-sidebar-toggle";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -66,7 +75,6 @@ import {
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
-import { availabilityConfig } from "../presence";
 import { AgentRowActions } from "./agent-row-actions";
 import { AgentSetupChecklist } from "./agent-setup-checklist";
 import {
@@ -219,7 +227,15 @@ function ListError({
 
 // Cells
 
-function NameCell({ row }: { row: AgentListRow }) {
+function NameCell({
+  row,
+  showStatusDot,
+  showYouTag,
+}: {
+  row: AgentListRow;
+  showStatusDot: boolean;
+  showYouTag: boolean;
+}) {
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
   const isArchived = !!agent.archived_at;
@@ -232,7 +248,7 @@ function NameCell({ row }: { row: AgentListRow }) {
           actorId={agent.id}
           size="sm"
           className={`shrink-0 ${isArchived ? "opacity-50 grayscale" : ""}`}
-          showStatusDot
+          showStatusDot={showStatusDot}
         />
       }
       title={agent.name}
@@ -242,12 +258,19 @@ function NameCell({ row }: { row: AgentListRow }) {
           {isPrivate && !isArchived && (
             <Tooltip>
               <TooltipTrigger
-                render={<Lock className="h-3 w-3 shrink-0 text-faint-foreground" />}
+                render={
+                  <Lock
+                    aria-label={t(($) => $.visibility.private.label)}
+                    className="h-3 w-3 shrink-0 text-faint-foreground"
+                  />
+                }
               />
-              <TooltipContent>{VISIBILITY_TOOLTIP.private}</TooltipContent>
+              <TooltipContent>{t(($) => $.visibility.private.tooltip)}</TooltipContent>
             </Tooltip>
           )}
-          {isOwnedByMe && <CollectionTag>{t(($) => $.row.you)}</CollectionTag>}
+          {isOwnedByMe && showYouTag && (
+            <CollectionTag>{t(($) => $.row.you)}</CollectionTag>
+          )}
         </>
       }
       description={agent.description || undefined}
@@ -255,37 +278,102 @@ function NameCell({ row }: { row: AgentListRow }) {
   );
 }
 
-// Availability dot + label, with the workload folded in as a suffix
-// ("Online · 2 tasks") — a 0-2 integer doesn't earn its own column.
+// Quiet routine status, prominent exception badges: online rows drop the
+// filled pill so unstable, unbound, offline-with-queued, and offline rows
+// stand out immediately without relying on color or hover alone.
 function StatusCell({ row }: { row: AgentListRow }) {
   const { t } = useT("agents");
   const { agent, presence } = row;
-  if (agent.archived_at) return <span>{t(($) => $.row.archived)}</span>;
+  if (agent.archived_at) {
+    return (
+      <span className="truncate text-muted-foreground">
+        {t(($) => $.row.archived)}
+      </span>
+    );
+  }
   if (!isAgentRuntimeBound(agent)) {
     return (
-      <>
-        <AlertCircle className="size-3.5 shrink-0 text-warning" />
-        <span className="truncate text-warning">
-          {t(($) => $.row.needs_runtime)}
-        </span>
-      </>
+      <Badge variant="warning" size="sm" className="max-w-full">
+        <AlertCircle />
+        <span className="truncate">{t(($) => $.row.needs_runtime)}</span>
+      </Badge>
     );
   }
   if (!presence) return <CollectionEmptyValue />;
-  const visual = availabilityConfig[presence.availability];
   const active = presence.runningCount + presence.queuedCount;
-  return (
-    <>
-      <span className={`size-1.5 shrink-0 rounded-full ${visual.dotClass}`} />
-      <span className={`truncate ${visual.textClass}`}>
-        {t(($) => $.availability[presence.availability])}
+  const isWorking = presence.runningCount > 0;
+  const queuedOnly = !isWorking && presence.queuedCount > 0;
+  const workloadLabel = queuedOnly
+    ? t(($) => $.row.queued_count, { count: presence.queuedCount })
+    : t(($) => $.row.task_count, { count: active });
+
+  if (presence.availability === "unstable") {
+    return (
+      <>
+        <Badge variant="warning" size="sm">
+          <PlugZap />
+          <span>{t(($) => $.availability.unstable)}</span>
+        </Badge>
         {active > 0 && (
-          <span className="text-muted-foreground">
-            {" · "}
-            {t(($) => $.row.task_count, { count: active })}
+          <span className="truncate font-medium text-warning tabular-nums">
+            {workloadLabel}
           </span>
         )}
+      </>
+    );
+  }
+
+  if (presence.availability === "offline") {
+    if (active > 0) {
+      return (
+        <Badge variant="warning" size="sm" className="max-w-full">
+          <Clock />
+          <span className="truncate">
+            {t(($) => $.availability.offline)} · {workloadLabel}
+          </span>
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="neutral" size="sm">
+        <CircleSlash />
+        <span>{t(($) => $.availability.offline)}</span>
+      </Badge>
+    );
+  }
+
+  return (
+    <>
+      <span className="inline-flex shrink-0 items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          data-live={isWorking ? "" : undefined}
+          className="relative inline-flex size-1.5 shrink-0 items-center justify-center text-success"
+        >
+          {isWorking ? (
+            <span className="animate-badge-live absolute inset-0 rounded-full bg-current" />
+          ) : null}
+          <span className="size-1.5 rounded-full bg-current" />
+        </span>
+        <span
+          className={
+            isWorking ? "font-medium text-foreground" : "text-muted-foreground"
+          }
+        >
+          {t(($) => $.availability[presence.availability])}
+        </span>
       </span>
+      {active > 0 && (
+        <span
+          className={
+            isWorking
+              ? "truncate font-medium text-brand tabular-nums"
+              : "truncate text-muted-foreground tabular-nums"
+          }
+        >
+          {workloadLabel}
+        </span>
+      )}
     </>
   );
 }
@@ -329,9 +417,16 @@ export function AccessCell({ row }: { row: AgentListRow }) {
   return <span className="min-w-0 truncate">{label}</span>;
 }
 
-function RuntimeCell({ row }: { row: AgentListRow }) {
+function RuntimeCell({
+  row,
+  showUnboundWarning,
+}: {
+  row: AgentListRow;
+  showUnboundWarning: boolean;
+}) {
   const { t } = useT("agents");
   if (!isAgentRuntimeBound(row.agent)) {
+    if (!showUnboundWarning) return <CollectionEmptyValue />;
     return (
       <span className="truncate text-warning">
         {t(($) => $.row.needs_runtime)}
@@ -378,6 +473,10 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const starsEnabled = V1_SIDEBAR_AGENTS_ENABLED && v1Enabled && !guest;
 
   const {
     data: agents = [],
@@ -392,6 +491,14 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const { data: runCountsRaw = [], isPending: runCountsPending } = useQuery(
     agentRunCounts30dOptions(wsId),
   );
+  const { data: chatSessions = [] } = useQuery({
+    ...chatSessionsOptions(wsId),
+    enabled: starsEnabled && !!wsId,
+  });
+  const latestChatByAgent = useMemo(
+    () => (starsEnabled ? getV1LatestChatByAgent(chatSessions) : new Map<string, number>()),
+    [starsEnabled, chatSessions],
+  );
   const { byAgent: presenceMap, loading: presenceLoading } =
     useWorkspacePresenceMap(wsId);
   const { byAgent: activityMap, loading: activityLoading } =
@@ -401,7 +508,10 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     new Set(),
   );
   const rawScope = useAgentsViewStore((s) => s.scope);
-  const scope = AGENT_SCOPES.includes(rawScope) ? rawScope : "mine";
+  // The Multica 1.0 sidebar opens this page as the directory of everyone's
+  // agents, so a new member must not land on an empty "My agents".
+  const scope: AgentsScope =
+    rawScope && AGENT_SCOPES.includes(rawScope) ? rawScope : v1Enabled ? "all" : "mine";
   const setScope = useAgentsViewStore((s) => s.setScope);
   const sortField = useAgentsViewStore((s) => s.sortField);
   const sortDirection = useAgentsViewStore((s) => s.sortDirection);
@@ -560,19 +670,27 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
 
   const selectedRows = rows.filter((row) => selectedIds.has(row.agent.id));
 
+  const statusColumnHidden = hiddenColumns.includes("status");
+
   const columns = useMemo<CollectionColumn<AgentListRow>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.columns.agent),
         sortKey: "name",
-        cell: (row) => <NameCell row={row} />,
+        cell: (row) => (
+          <NameCell
+            row={row}
+            showStatusDot={statusColumnHidden}
+            showYouTag={scope !== "mine"}
+          />
+        ),
       },
       {
         key: "status",
-        // Sized for the worst case "Online · 2 tasks".
+        // Sized for "Offline · 2 queued" / "Online · 2 runs" without clipping.
         header: t(($) => $.columns.status),
-        width: 132,
+        width: 156,
         core: true,
         hideable: true,
         cell: (row) => <StatusCell row={row} />,
@@ -596,7 +714,9 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         header: t(($) => $.columns.runtime),
         width: 152,
         hideable: true,
-        cell: (row) => <RuntimeCell row={row} />,
+        cell: (row) => (
+          <RuntimeCell row={row} showUnboundWarning={statusColumnHidden} />
+        ),
       },
       {
         key: "model",
@@ -639,8 +759,25 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           </span>
         ),
       },
+      ...(starsEnabled && scope !== "archived"
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (row: AgentListRow) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "agent", agent: row.agent }}
+                  lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale],
+    [t, locale, starsEnabled, scope, wsId, latestChatByAgent, statusColumnHidden],
   );
 
   const sort: CollectionSort = {
@@ -706,6 +843,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <AgentListFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}
@@ -766,6 +904,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               presence={row.presence}
               canManage={row.canManage}
               duplicateHref={duplicateHref(row.agent)}
+              lastChatAt={latestChatByAgent.get(row.agent.id) ?? 0}
             />
           )}
           sort={sort}

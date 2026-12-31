@@ -261,16 +261,24 @@ func TestStepCommandsLeaveRoutingToTheInstructions(t *testing.T) {
 }
 
 func TestNormalizeHandoffKeepsRoutingOnlyForAgents(t *testing.T) {
-	agent := NormalizeHandoff(Step{
-		StatusKey: "a", Handler: Handler{Type: HandlerSquad, ID: testAgentID},
-		NextStatusKey: "b", BackStatusKey: "c", RouteByInstructions: true,
-	})
-	if !agent.RouteByInstructions || agent.NextStatusKey != "" || agent.BackStatusKey != "" {
-		t.Fatalf("squad handoff = %+v, want routing kept and next/back cleared", agent)
+	for _, typ := range []string{HandlerAgent, HandlerSquad} {
+		got := NormalizeHandoff(Step{
+			StatusKey: "a", Handler: Handler{Type: typ, ID: testAgentID},
+			NextStatusKey: "b", BackStatusKey: "c", RouteByInstructions: true,
+		})
+		if !got.RouteByInstructions || got.NextStatusKey != "" || got.BackStatusKey != "" {
+			t.Fatalf("%s handoff = %+v, want routing kept and next/back cleared", typ, got)
+		}
 	}
+	agent := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: HandlerAgent, ID: testAgentID}, RouteByInstructions: true})
 	member := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: HandlerMember, ID: testAgentID}, RouteByInstructions: true})
 	if member.RouteByInstructions {
 		t.Fatalf("member handoff = %+v, want no routing", member)
+	}
+	for _, typ := range []string{HandlerProjectLead, HandlerCreator, HandlerNone} {
+		if got := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: typ}, RouteByInstructions: true}); got.RouteByInstructions {
+			t.Fatalf("%s handoff = %+v, want no routing", typ, got)
+		}
 	}
 	raw, err := EncodeSteps([]Step{agent, member})
 	if err != nil {

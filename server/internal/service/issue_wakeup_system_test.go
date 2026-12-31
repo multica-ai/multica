@@ -7,7 +7,7 @@ import (
 )
 
 func sub(stage int32, closed, cancelled bool) subIssue {
-	s := subIssue{Closed: closed, Cancelled: cancelled, Backlog: !closed}
+	s := subIssue{Closed: closed, Cancelled: cancelled, Parked: !closed, HasAssignee: true}
 	if stage > 0 {
 		s.Stage = pgtype.Int4{Int32: stage, Valid: true}
 	}
@@ -75,13 +75,13 @@ func TestChildDoneInstructionPrecedence(t *testing.T) {
 	if enabled, instruction := SystemWakeupDefault(settings); enabled || instruction != "Workspace way" {
 		t.Fatalf("default = %v %q", enabled, instruction)
 	}
-	if got := ChildDoneInstruction(" Issue way ", settings); got != "Issue way" {
+	if got := ChildDoneInstruction(" Issue way ", settings, ChildDoneTimingClosed); got != "Issue way" {
 		t.Fatalf("issue instruction = %q", got)
 	}
-	if got := ChildDoneInstruction("", settings); got != "Workspace way" {
+	if got := ChildDoneInstruction("", settings, ChildDoneTimingDelivered); got != "Workspace way" {
 		t.Fatalf("workspace instruction = %q", got)
 	}
-	if got := ChildDoneInstruction("", []byte(`{}`)); got != ChildDoneDefaultInstruction {
+	if got := ChildDoneInstruction("", []byte(`{}`), ChildDoneTimingClosed); got != ChildDoneDefaultInstruction {
 		t.Fatalf("built-in instruction = %q", got)
 	}
 	if enabled, _ := SystemWakeupDefault([]byte(`not json`)); !enabled {

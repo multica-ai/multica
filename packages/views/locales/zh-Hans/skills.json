@@ -49,7 +49,8 @@
     "source_runtime_unknown": "来自某个运行时",
     "source_clawhub": "来自 ClawHub",
     "source_skills_sh": "来自 Skills.sh",
-    "source_github": "来自 GitHub"
+    "source_github": "来自 GitHub",
+    "restricted_tooltip": "仅指定成员可以查看"
   },
   "actions": {
     "row_menu": "操作",
@@ -121,6 +122,10 @@
       "fallback": "这个 skill 可能已被删除，或你没有访问权限。",
       "back": "返回 Skills"
     },
+    "no_access": {
+      "title": "你没有访问该 skill 的权限",
+      "hint": "请联系它的创建者或工作区管理员添加你。"
+    },
     "toast_saved": "已保存 skill",
     "toast_save_failed": "保存 skill 失败",
     "toast_saved_version": "已保存为 v{{version}}",
@@ -189,7 +194,8 @@
       "mode_aria": "文件视图",
       "mode_preview": "预览",
       "mode_edit": "编辑",
-      "mode_raw": "纯文本"
+      "mode_raw": "纯文本",
+      "link_unavailable": "当前 skill 不包含该链接指向的文件。"
     },
     "versions": {
       "list_aria": "skill 版本",
@@ -236,6 +242,26 @@
       "add_description": "添加描述",
       "version": "版本",
       "no_versions": "暂无版本"
+    },
+    "access": {
+      "title": "访问权限",
+      "group_label": "谁可以查看该 skill",
+      "choice": {
+        "workspace": "所有人",
+        "members": "指定成员"
+      },
+      "label": {
+        "workspace": "工作区所有成员",
+        "members": "指定成员"
+      },
+      "picker_title": "谁可以查看",
+      "members_empty": "仅创建者和管理员",
+      "members_count_other": "{{count}} 位成员",
+      "edit": "编辑",
+      "members_note": "创建者和工作区管理员始终可以查看。智能体会继续使用它。",
+      "toast_updated": "访问权限已设为{{access}}",
+      "toast_failed": "更新访问权限失败",
+      "toast_disabled": "当前服务器不支持限制 skill 的查看范围。"
     }
   },
   "create": {
