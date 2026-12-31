@@ -206,14 +206,14 @@ func chunkMarkdownWithFirstBudget(body string, firstBudget, laterBudget int) []s
 		if cur.Len()+len(line) > contentByteBudget {
 			flush(true)
 		}
-		if isFenceLine(line) {
-			if fenceOpen {
+		if fenceOpen {
+			if isClosingFenceLine(line) {
 				fenceOpen = false
 				fenceInfo = ""
-			} else {
-				fenceOpen = true
-				fenceInfo = continuationFence(line)
 			}
+		} else if isFenceLine(line) {
+			fenceOpen = true
+			fenceInfo = continuationFence(line)
 		}
 		cur.WriteString(line)
 	}
@@ -240,21 +240,42 @@ func splitKeepNewline(s string) []string {
 	return lines
 }
 
-// isFenceLine reports whether a line opens or closes a fenced code block (its
+// isFenceLine reports whether a line opens a fenced code block (its
 // first non-space content is ```).
 func isFenceLine(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "```")
+}
+
+// A closing fence cannot carry a language or other text. Such a line inside
+// a code block is literal content, including examples of opening fences.
+func isClosingFenceLine(line string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		return false
+	}
+	line = strings.TrimRight(trimmed, " \t\r\n")
+	return strings.HasPrefix(line, "```") && strings.Trim(line, "`") == ""
 }
 
 // isBlankChunk reports whether text carries no renderable content — every line
 // is blank or a fence marker. Such a chunk would render as an empty code block,
 // so the chunker drops it instead of sending it.
 func isBlankChunk(text string) bool {
+	fenceOpen := false
 	for _, line := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(line)
-		if t != "" && !strings.HasPrefix(t, "```") {
-			return false
+		if t == "" {
+			continue
 		}
+		if fenceOpen && isClosingFenceLine(line) {
+			fenceOpen = false
+			continue
+		}
+		if !fenceOpen && isFenceLine(line) {
+			fenceOpen = true
+			continue
+		}
+		return false
 	}
 	return true
 }
