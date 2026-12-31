@@ -99,6 +99,17 @@ function resolveCssColor(
 
 const FALLBACK_BACKGROUND = "rgb(255, 255, 255)";
 
+/** Whether the host is drawn in the dark scheme, per its CSS `color-scheme`. */
+function isDarkScheme(host: HTMLElement | null): boolean {
+  const declared = host ? getComputedStyle(host).colorScheme : "";
+  return /\bdark\b/.test(declared) && !/\blight\b/.test(declared);
+}
+
+/**
+ * Mermaid derives every color not listed here, and assumes a light page unless
+ * `darkMode` and `background` say otherwise: ER rows, composite states, kanban
+ * cards and XY charts then come out white under our light dark-mode text.
+ */
 function getMermaidThemeVariables(host: HTMLElement | null) {
   if (!host) {
     return {
@@ -110,10 +121,16 @@ function getMermaidThemeVariables(host: HTMLElement | null) {
     };
   }
 
+  const surface = resolveCssColor(host, "--muted", "rgb(245, 245, 245)");
+  const text = resolveCssColor(host, "--foreground", "rgb(17, 24, 39)");
   return {
-    primaryColor: resolveCssColor(host, "--muted", "rgb(245, 245, 245)"),
+    darkMode: isDarkScheme(host),
+    background: surface,
+    primaryColor: surface,
     primaryBorderColor: resolveCssColor(host, "--primary", "rgb(59, 130, 246)"),
-    primaryTextColor: resolveCssColor(host, "--foreground", "rgb(17, 24, 39)"),
+    primaryTextColor: text,
+    // Mermaid's dark default is black, too faint on the gray it gives branches.
+    branchLabelColor: text,
     lineColor: resolveCssColor(host, "--muted-foreground", "rgb(107, 114, 128)"),
     fontFamily: "inherit",
   };
@@ -127,8 +144,7 @@ function getSandboxCssVariables(host: HTMLElement | null): string {
   // The diagram is drawn in the app's colors, so its document declares the
   // app's scheme too. Without it a light document inside a dark page is
   // painted on an opaque white canvas, under a diagram colored for dark.
-  const declared = styles?.colorScheme ?? "";
-  const scheme = /\bdark\b/.test(declared) && !/\blight\b/.test(declared) ? "dark" : "light";
+  const scheme = isDarkScheme(host) ? "dark" : "light";
   return `${variables} color-scheme: ${scheme};`;
 }
 

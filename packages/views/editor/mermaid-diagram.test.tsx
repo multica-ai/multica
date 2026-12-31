@@ -140,6 +140,80 @@ async function expectViewerStaysClosed() {
   expect(screen.queryByRole("application")).toBeNull();
 }
 
+describe("MermaidDiagram theme colors", () => {
+  const PALETTES = {
+    dark: { muted: [42, 42, 45], foreground: [236, 236, 239] },
+    light: { muted: [243, 243, 244], foreground: [37, 37, 40] },
+  } as const;
+
+  function luminance([red, green, blue]: readonly number[]): number {
+    const [r, g, b] = [red!, green!, blue!].map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  }
+
+  function contrast(a: readonly number[], b: readonly number[]): number {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high! + 0.05) / (low! + 0.05);
+  }
+
+  // Runs what the component passes to Mermaid through Mermaid's own theme code:
+  // the unreadable colors were ones Mermaid derived, not ones we passed.
+  it.each(["dark", "light"] as const)(
+    "keeps text readable on the backgrounds Mermaid derives in %s mode",
+    async (scheme) => {
+      const palette = PALETTES[scheme];
+      const context = {
+        fillStyle: "",
+        fillRect: vi.fn(),
+        getImageData: () => ({
+          // jsdom leaves var() unresolved, so the token name reaches the canvas.
+          data: context.fillStyle === "var(--muted)" ? palette.muted : palette.foreground,
+        }),
+      };
+      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        configurable: true,
+        value: () => context,
+      });
+
+      render(
+        <>
+          {/* jsdom does not inherit color-scheme from the root. */}
+          <style>{`.mermaid-diagram { color-scheme: ${scheme}; }`}</style>
+          <MermaidDiagram chart={CHART} />
+        </>,
+      );
+      await findFrame();
+
+      const { default: mermaid } = await vi.importActual<typeof import("mermaid")>("mermaid");
+      mermaid.initialize(mermaidInitializeMock.mock.lastCall![0]);
+      const theme = mermaid.mermaidAPI.getConfig().themeVariables;
+
+      const toRgb = (color: string): number[] => {
+        if (color === "black") return [0, 0, 0];
+        const probe = document.createElement("span");
+        probe.style.color = color;
+        const channels = probe.style.color.match(/[\d.]+/g)!.map(Number);
+        expect(channels).toHaveLength(3);
+        return channels;
+      };
+      const pairs: Record<string, [text: string, background: string]> = {
+        "er odd row": [theme.nodeTextColor, theme.rowOdd],
+        "er even row": [theme.nodeTextColor, theme.rowEven],
+        "composite state": [theme.textColor, theme.compositeBackground],
+        "xy chart": [theme.xyChart.titleColor, theme.xyChart.backgroundColor],
+        "kanban card": [theme.textColor, theme.background],
+        "git branch label": [theme.gitBranchLabel0, theme.git0],
+      };
+      for (const [name, [text, background]] of Object.entries(pairs)) {
+        expect(contrast(toRgb(text), toRgb(background)), name).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+});
+
 describe("MermaidDiagram theme changes", () => {
   it(
     "keeps the viewer open and preserves zoom when the theme flips",
