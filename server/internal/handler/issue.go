@@ -1478,7 +1478,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// The deadline covers the whole request, including the lookups before and
 		// after the search. Set it before withListBlockerViewer, which keeps this
 		// request for the project access lookup behind blocked_by.
-		deadlineCtx, cancel := context.WithTimeout(r.Context(), issueSearchPartialDeadline)
+		deadlineCtx, cancel := context.WithTimeout(r.Context(), issueSearchPartialDeadline())
 		defer cancel()
 		r = r.WithContext(deadlineCtx)
 	}
@@ -1495,11 +1495,11 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		case commentsIncomplete:
 			slog.Warn("search issues timed out without comments",
 				"workspace_id", workspaceID,
-				"deadline", issueSearchPartialDeadline)
+				"deadline", issueSearchPartialDeadline())
 		case allowPartial:
 			slog.Warn("search issues timed out",
 				"workspace_id", workspaceID,
-				"deadline", issueSearchPartialDeadline)
+				"deadline", issueSearchPartialDeadline())
 		default:
 			slog.Warn("search issues timed out",
 				"workspace_id", workspaceID,
@@ -1571,7 +1571,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
 	} else {
 		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-		results, err = runTextSearch(effectiveSearchStatementTimeout(), sqlQuery, args)
+		results, err = runTextSearch(searchStatementTimeout, sqlQuery, args)
 		if allowPartial && isSearchStatementTimeout(err) && ctx.Err() == nil {
 			commentsIncomplete = true
 			sqlQuery, args = buildSearchQueryWithoutComments(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)

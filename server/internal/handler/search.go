@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// searchStatementTimeout bounds every /search request at the Postgres level.
+// Search queries are bounded at the Postgres level.
 //
 // SearchProjects runs LOWER(col) LIKE '%pattern%' queries whose fast path
 // depends on pg_bigm / pg_trgm GIN indexes (see migrations 032, 033, 036,
@@ -25,9 +25,10 @@ import (
 // therefore still make either path slow enough that the frontend appears to
 // hang ("搜索卡死没有任何反应", MUL-4059).
 //
-// The 8 s cap adds three seconds of headroom above the MUL-7146 requests that
-// reached the previous 5 s database fuse, while remaining bounded well below
-// the mobile API client's 30 s request timeout. Interactive web callers cancel
+// The default 8 s cap adds three seconds of headroom above the MUL-7146
+// requests that reached the previous 5 s database fuse. Self-hosted operators
+// can raise it to 25 s, leaving room for the 3 s partial fallback below the
+// CLI and mobile clients' 30 s request timeout. Interactive web callers cancel
 // superseded searches, limiting how long abandoned work can occupy a pooled
 // connection. On timeout the caller sees a 503 with a descriptive error rather
 // than a stalled connection — SearchIssues / SearchProjects map SQLSTATE 57014
@@ -36,22 +37,56 @@ import (
 // title and description matches with comments_incomplete=true instead, and a
 // 503 only if that narrower search times out too.
 const (
-	searchStatementTimeout = 8 * time.Second
+	defaultSearchStatementTimeout    = 8 * time.Second
+	maxSearchStatementTimeoutSeconds = 25
+	searchStatementTimeoutEnv        = "DATABASE_SEARCH_STATEMENT_TIMEOUT_SECONDS"
 
 	// The title and description search that follows a full search which timed
-	// out gets its own 3 s. Taking it out of the 8 s instead would turn searches
+	// out gets its own 3 s. Taking it out of the full-search budget would turn searches
 	// that finish late, but complete, into partial ones.
 	//
 	// SearchIssues runs the whole request under one deadline, so waiting for a
 	// connection, retrying on primary, and the lookups around the search shorten
-	// it instead of extending the request past 11 s. That stays well below the
-	// 30 s request timeout of the CLI and mobile clients.
-	issueSearchPartialTimeout  = 3 * time.Second
-	issueSearchPartialDeadline = searchStatementTimeout + issueSearchPartialTimeout
+	// it instead of extending the request past the configured timeout plus 3 s
+	// (11 s by default, at most 28 s). Earlier caller deadlines still apply.
+	issueSearchPartialTimeout = 3 * time.Second
 
 	searchWorkMemEnv       = "DATABASE_SEARCH_WORK_MEM_MB"
 	defaultSearchWorkMemMB = 64
 )
+
+// Read once at startup, matching the search work_mem setting. A zero timeout
+// would disable the database limit, so only bounded positive values are valid.
+var searchStatementTimeout = searchStatementTimeoutFromEnv()
+
+func parseSearchStatementTimeout(raw string) (time.Duration, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultSearchStatementTimeout, true
+	}
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds < 1 || seconds > maxSearchStatementTimeoutSeconds {
+		return defaultSearchStatementTimeout, false
+	}
+	return time.Duration(seconds) * time.Second, true
+}
+
+func searchStatementTimeoutFromEnv() time.Duration {
+	raw := os.Getenv(searchStatementTimeoutEnv)
+	value, ok := parseSearchStatementTimeout(raw)
+	if !ok {
+		slog.Warn("invalid search statement timeout; using default",
+			"name", searchStatementTimeoutEnv,
+			"value", raw,
+			"default", defaultSearchStatementTimeout,
+		)
+	}
+	return value
+}
+
+func issueSearchPartialDeadline() time.Duration {
+	return searchStatementTimeout + issueSearchPartialTimeout
+}
 
 // configuredSearchWorkMemMB removes the candidate-first comment aggregation
 // spill seen at Postgres' 4 MB default. work_mem is a per-node ceiling, not a
@@ -101,19 +136,7 @@ func searchWorkMemValue() string {
 	return fmt.Sprintf("%dMB", configuredSearchWorkMemMB)
 }
 
-// searchStatementTimeoutOverride, when non-zero, replaces
-// searchStatementTimeout for the duration of a test. Never read outside
-// of the runSearchQuery hot path — see search_timeout_test.go.
-var searchStatementTimeoutOverride time.Duration
-
-func effectiveSearchStatementTimeout() time.Duration {
-	if searchStatementTimeoutOverride > 0 {
-		return searchStatementTimeoutOverride
-	}
-	return searchStatementTimeout
-}
-
-// runSearchQuery runs a search under the default search timeout.
+// runSearchQuery runs a search under the configured search timeout.
 func runSearchQuery(
 	ctx context.Context,
 	txStarter txStarter,
@@ -121,7 +144,7 @@ func runSearchQuery(
 	args []any,
 	rowsFn func(pgx.Rows) error,
 ) error {
-	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, rowsFn)
+	return runSearchQueryWithTimeout(ctx, txStarter, searchStatementTimeout, sql, args, rowsFn)
 }
 
 // searchStatementTimeoutMs caps timeout at the time left before ctx expires, so
