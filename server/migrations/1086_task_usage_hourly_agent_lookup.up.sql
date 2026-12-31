@@ -1,9 +1,22 @@
--- Carry provider credits through the same dirty-key recompute as tokens.
--- NULL means no charge was reported, including hours not recomputed since
--- this migration. A reported zero is distinct. No historical table rewrite.
-ALTER TABLE task_usage_hourly ADD COLUMN IF NOT EXISTS credits_micros BIGINT;
+-- Look up only the agents a rollup batch needs (MUL-12741).
+--
+-- rollup_task_usage_hourly_batch joins agent twice, to find the workspace of
+-- the window's agents and of the dirty agents. plpgsql can run the statement
+-- with a generic plan, which does not know how narrow the window or how small
+-- the batch is. It then estimates enough rows to read every agent through
+-- idx_agent_workspace_id_keyset for each join, so a batch with a few dirty
+-- agents still costs more as the platform gains agents.
+--
+-- Both joins now start from the distinct agents and reach each one through
+-- agent_pkey. OFFSET 0 keeps the lookup from being turned back into a join the
+-- planner may satisfy with a full scan. The window resolves its keys first, and
+-- MATERIALIZED keeps the lookup apart from them, so a long window looks up each
+-- agent once and not once per usage row.
+--
+-- agent.id is unique, so the workspace of a key does not depend on when it is
+-- looked up, and the keys are the same. Everything else is 1083's, and the
+-- signature is unchanged.
 
--- Keep 1083's bounded batch and overwrite (never increment) on replay.
 CREATE OR REPLACE FUNCTION rollup_task_usage_hourly_batch(
     p_from      TIMESTAMPTZ,
     p_to        TIMESTAMPTZ,
@@ -16,19 +29,17 @@ DECLARE
     v_rows BIGINT;
 BEGIN
     WITH
-    window_keys AS (
+    window_usage_keys AS (
         SELECT DISTINCT
             task_usage_hour_bucket(tu.created_at) AS bucket_hour,
-            a.workspace_id                        AS workspace_id,
             atq.runtime_id                        AS runtime_id,
             atq.agent_id                          AS agent_id,
             i.project_id                          AS project_id,
             tu.provider                           AS provider,
             tu.model                              AS model
           FROM task_usage tu
-          JOIN agent_task_queue atq ON atq.id      = tu.task_id
-          JOIN agent            a   ON a.id        = atq.agent_id
-          LEFT JOIN issue       i   ON i.id        = atq.issue_id
+          JOIN agent_task_queue atq ON atq.id = tu.task_id
+          LEFT JOIN issue       i   ON i.id   = atq.issue_id
          WHERE atq.runtime_id IS NOT NULL
            AND (
                 (tu.updated_at >= p_from AND tu.updated_at < p_to)
@@ -36,6 +47,23 @@ BEGIN
                     AND tu.created_at >= p_from
                     AND tu.created_at <  p_to)
            )
+    ),
+    -- One agent lookup per agent in the window, not per usage row or key.
+    window_agents AS MATERIALIZED (
+        SELECT d.agent_id, a.workspace_id
+          FROM (SELECT DISTINCT agent_id FROM window_usage_keys) d
+         CROSS JOIN LATERAL (
+            SELECT agent.workspace_id
+              FROM agent
+             WHERE agent.id = d.agent_id
+            OFFSET 0
+         ) a
+    ),
+    window_keys AS (
+        SELECT k.bucket_hour, wa.workspace_id, k.runtime_id, k.agent_id,
+               k.project_id, k.provider, k.model
+          FROM window_usage_keys k
+          JOIN window_agents wa ON wa.agent_id = k.agent_id
     ),
     queue_rows AS (
         SELECT bucket_hour, workspace_id, runtime_id, agent_id,
@@ -106,7 +134,12 @@ BEGIN
     dirty_agents AS MATERIALIZED (
         SELECT d.agent_id, a.workspace_id
           FROM (SELECT DISTINCT agent_id FROM dirty_hour_keys) d
-          JOIN agent a ON a.id = d.agent_id
+         CROSS JOIN LATERAL (
+            SELECT agent.workspace_id
+              FROM agent
+             WHERE agent.id = d.agent_id
+            OFFSET 0
+         ) a
     ),
     -- The batch hours' usage rows that belong to a dirty agent's task. Each
     -- side of the join is read once per batch: the hours through
@@ -121,7 +154,7 @@ BEGIN
                     SELECT tu.task_id, tu.provider, tu.model,
                            tu.input_tokens, tu.output_tokens,
                            tu.cache_read_tokens, tu.cache_write_tokens,
-                           tu.cost_usd_ticks, tu.credits_micros
+                           tu.cost_usd_ticks
                       FROM task_usage tu
                      WHERE tu.created_at >= dh.bucket_hour
                        AND tu.created_at <  dh.bucket_hour + INTERVAL '1 hour'
@@ -156,7 +189,6 @@ BEGIN
             SUM(tu.cache_read_tokens)::bigint  AS cache_read_tokens,
             SUM(tu.cache_write_tokens)::bigint AS cache_write_tokens,
             COALESCE(SUM(tu.cost_usd_ticks), 0)::bigint AS cost_usd_ticks,
-            SUM(tu.credits_micros)::bigint AS credits_micros,
             COALESCE(SUM(tu.input_tokens)       FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_input_tokens,
             COALESCE(SUM(tu.output_tokens)      FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_output_tokens,
             COALESCE(SUM(tu.cache_read_tokens)  FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_cache_read_tokens,
@@ -189,7 +221,7 @@ BEGIN
             bucket_hour, workspace_id, runtime_id, agent_id,
             project_id, squad_id, provider, model,
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-            cost_usd_ticks, credits_micros,
+            cost_usd_ticks,
             uncosted_input_tokens, uncosted_output_tokens,
             uncosted_cache_read_tokens, uncosted_cache_write_tokens,
             task_count, event_count
@@ -198,7 +230,7 @@ BEGIN
             bucket_hour, workspace_id, runtime_id, agent_id,
             project_id, squad_id, provider, model,
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-            cost_usd_ticks, credits_micros,
+            cost_usd_ticks,
             uncosted_input_tokens, uncosted_output_tokens,
             uncosted_cache_read_tokens, uncosted_cache_write_tokens,
             task_count, event_count
@@ -209,7 +241,6 @@ BEGIN
                 cache_read_tokens           = EXCLUDED.cache_read_tokens,
                 cache_write_tokens          = EXCLUDED.cache_write_tokens,
                 cost_usd_ticks              = EXCLUDED.cost_usd_ticks,
-                credits_micros              = EXCLUDED.credits_micros,
                 uncosted_input_tokens       = EXCLUDED.uncosted_input_tokens,
                 uncosted_output_tokens      = EXCLUDED.uncosted_output_tokens,
                 uncosted_cache_read_tokens  = EXCLUDED.uncosted_cache_read_tokens,

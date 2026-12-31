@@ -1,5 +1,5 @@
--- Restore 1083's batch before dropping the rollup column. Raw charges
--- remain on task_usage.
+-- Restore 1083's rollup_task_usage_hourly_batch.
+
 CREATE OR REPLACE FUNCTION rollup_task_usage_hourly_batch(
     p_from      TIMESTAMPTZ,
     p_to        TIMESTAMPTZ,
@@ -249,5 +249,3 @@ BEGIN
     RETURN v_rows;
 END;
 $$;
-
-ALTER TABLE task_usage_hourly DROP COLUMN IF EXISTS credits_micros;
