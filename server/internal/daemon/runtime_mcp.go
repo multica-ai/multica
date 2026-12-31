@@ -664,6 +664,11 @@ func notePasswdHomeConfig(provider, path, home string, customEnv map[string]stri
 	if err != nil || !fi.Mode().IsRegular() {
 		return
 	}
+	// A symlink or shared mount can make this the file that was already read.
+	selected, err := os.Stat(filepath.Join(filepath.Dir(path), filepath.Base(alt)))
+	if err == nil && os.SameFile(selected, fi) {
+		return
+	}
 	slog.Warn("no MCP servers in the user config under $HOME; a config file exists under the passwd home but is not read",
 		"provider", provider, "home", home, "passwd_home", u.HomeDir, "passwd_config", alt)
 }

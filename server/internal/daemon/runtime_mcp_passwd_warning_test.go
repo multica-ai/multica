@@ -68,4 +68,15 @@ func TestRuntimeMcpPasswdHomeMismatchWarns(t *testing.T) {
 	inventory("opencode", 0, true)
 	write(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), `{"mcp":{"docs":{"type":"local","command":["docs-mcp"]}}}`)
 	inventory("opencode", 1, false)
+
+	t.Run("same files under both homes", func(t *testing.T) {
+		passwd = filepath.Join(t.TempDir(), "home")
+		if err := os.Symlink(home, passwd); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		write(filepath.Join(home, ".claude.json"), `{"numStartups":1}`)
+		inventory("claude", 0, false)
+		write(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), "{}")
+		inventory("opencode", 0, false)
+	})
 }
