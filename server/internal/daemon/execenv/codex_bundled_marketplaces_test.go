@@ -87,7 +87,7 @@ func TestExposeSharedCodexBundledMarketplacesLinksAndRepointsSource(t *testing.T
 	}
 	config := string(data)
 
-	wantSource := "source = " + strconv.Quote(filepath.Join(codexHome, ".tmp", "bundled-marketplaces", "openai-bundled"))
+	wantSource := "source = " + strconv.Quote(filepath.Join(canonicalTaskHomePath(codexHome), ".tmp", "bundled-marketplaces", "openai-bundled"))
 	if !strings.Contains(config, wantSource) {
 		t.Fatalf("config does not contain repointed bundled source %s:\n%s", wantSource, config)
 	}
@@ -102,6 +102,62 @@ func TestExposeSharedCodexBundledMarketplacesLinksAndRepointsSource(t *testing.T
 	// actually finds the plugins behind the repointed source.
 	if _, err := os.Stat(filepath.Join(link, "openai-bundled", ".agents", "plugins", "marketplace.json")); err != nil {
 		t.Fatalf("linked marketplace manifest not reachable: %v", err)
+	}
+}
+
+// Codex CLI canonicalizes CODEX_HOME before checking that a bundled
+// marketplace source is inside it. A task home reached through a symlinked
+// parent (macOS /tmp -> /private/tmp) must therefore be rewritten to its
+// canonical path, or the CLI drops the marketplace and the task loses every
+// plugin in it.
+func TestExposeSharedCodexBundledMarketplacesUsesCanonicalTaskHomeSource(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve temp dir: %v", err)
+	}
+	sharedHome := filepath.Join(base, "shared")
+	realRoot := filepath.Join(base, "real")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatalf("create real root: %v", err)
+	}
+	linkRoot := filepath.Join(base, "link")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	codexHome := filepath.Join(linkRoot, "codex-home")
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatalf("create task home: %v", err)
+	}
+	bundledRoot, _ := writeSharedBundledMarketplace(t, sharedHome)
+	outside := filepath.Join(t.TempDir(), "codex-runtimes", "primary-runtime")
+	configPath := writeTaskConfigWithMarketplaces(t, codexHome, bundledRoot, outside)
+
+	if err := exposeSharedCodexBundledMarketplaces(codexHome, sharedHome); err != nil {
+		t.Fatalf("exposeSharedCodexBundledMarketplaces: %v", err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	wantSource := "source = " + strconv.Quote(filepath.Join(realRoot, "codex-home", ".tmp", "bundled-marketplaces", "openai-bundled"))
+	if !strings.Contains(string(data), wantSource) {
+		t.Fatalf("config does not use the canonical task home path %s:\n%s", wantSource, data)
+	}
+	if strings.Contains(string(data), strconv.Quote(filepath.Join(codexHome, ".tmp", "bundled-marketplaces", "openai-bundled"))) {
+		t.Fatalf("config still points at the symlinked task home spelling:\n%s", data)
+	}
+
+	// Re-running prepare must keep the canonical source unchanged.
+	before := string(data)
+	if err := exposeSharedCodexBundledMarketplaces(codexHome, sharedHome); err != nil {
+		t.Fatalf("second exposeSharedCodexBundledMarketplaces: %v", err)
+	}
+	after, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config after second prepare: %v", err)
+	}
+	if string(after) != before {
+		t.Fatalf("second prepare changed the canonical source:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
 
@@ -131,7 +187,7 @@ func TestExposeSharedCodexBundledMarketplacesIdempotentAndRebuildsStaleLink(t *t
 	codexHome := t.TempDir()
 	bundledRoot, _ := writeSharedBundledMarketplace(t, sharedHome)
 	configPath := writeTaskConfigWithMarketplaces(t, codexHome, bundledRoot, filepath.Join(t.TempDir(), "elsewhere"))
-	wantSource := "source = " + strconv.Quote(filepath.Join(codexHome, ".tmp", "bundled-marketplaces", "openai-bundled"))
+	wantSource := "source = " + strconv.Quote(filepath.Join(canonicalTaskHomePath(codexHome), ".tmp", "bundled-marketplaces", "openai-bundled"))
 
 	if err := exposeSharedCodexBundledMarketplaces(codexHome, sharedHome); err != nil {
 		t.Fatalf("first expose: %v", err)
@@ -253,7 +309,7 @@ func TestExposeSharedCodexBundledMarketplacesSpellingVariants(t *testing.T) {
 
 			// The key spelling varies per case (bare or quoted), so assert on
 			// the repointed value itself, not on a fixed `source = ` prefix.
-			wantSource := strconv.Quote(filepath.Join(codexHome, ".tmp", "bundled-marketplaces", "openai-bundled"))
+			wantSource := strconv.Quote(filepath.Join(canonicalTaskHomePath(codexHome), ".tmp", "bundled-marketplaces", "openai-bundled"))
 			data, err := os.ReadFile(configPath)
 			if err != nil {
 				t.Fatalf("read config: %v", err)
@@ -350,7 +406,7 @@ func TestExposeSharedCodexBundledMarketplacesStructuralVariants(t *testing.T) {
 				t.Fatalf("exposeSharedCodexBundledMarketplaces: %v", err)
 			}
 
-			wantSource := strconv.Quote(filepath.Join(codexHome, ".tmp", "bundled-marketplaces", "openai-bundled"))
+			wantSource := strconv.Quote(filepath.Join(canonicalTaskHomePath(codexHome), ".tmp", "bundled-marketplaces", "openai-bundled"))
 			data, err := os.ReadFile(configPath)
 			if err != nil {
 				t.Fatalf("read config: %v", err)

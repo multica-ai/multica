@@ -69,12 +69,20 @@ func exposeSharedCodexBundledMarketplaces(codexHome, sharedHome string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("create codex .tmp dir: %w", err)
 	}
+	// Codex CLI canonicalizes the active CODEX_HOME before deciding whether a
+	// bundled marketplace source lives inside it. On macOS a task home under
+	// /tmp or /var resolves to /private/..., so a config pointing at the
+	// non-canonical spelling is silently dropped along with every plugin in
+	// that marketplace (for GPT-6 models, that includes the cua_repl runtime
+	// that owns their shell and file tools). Write the canonical path while
+	// keeping the link itself at the task home the daemon prepared.
+	taskBundledRoot := filepath.Join(canonicalTaskHomePath(codexHome), filepath.FromSlash(codexBundledMarketplacesRelPath))
 
 	if fi, err := os.Lstat(dst); err == nil {
 		isLink := fi.Mode()&os.ModeSymlink != 0
 		if isLink {
 			if target, readlinkErr := os.Readlink(dst); readlinkErr == nil && target == src {
-				return rewriteSharedBundledMarketplaceSources(filepath.Join(codexHome, "config.toml"), src, dst)
+				return rewriteSharedBundledMarketplaceSources(filepath.Join(codexHome, "config.toml"), src, taskBundledRoot)
 			}
 			if err := os.Remove(dst); err != nil {
 				return fmt.Errorf("remove stale bundled marketplaces link: %w", err)
@@ -89,7 +97,19 @@ func exposeSharedCodexBundledMarketplaces(codexHome, sharedHome string) error {
 	if err := createDirLink(src, dst); err != nil {
 		return fmt.Errorf("expose shared bundled marketplaces: %w", err)
 	}
-	return rewriteSharedBundledMarketplaceSources(filepath.Join(codexHome, "config.toml"), src, dst)
+	return rewriteSharedBundledMarketplaceSources(filepath.Join(codexHome, "config.toml"), src, taskBundledRoot)
+}
+
+// canonicalTaskHomePath resolves any symlinked parent of codexHome (macOS
+// /tmp -> /private/tmp, /var -> /private/var) so paths written into the task
+// config match the canonical CODEX_HOME Codex CLI compares marketplace
+// sources against. It falls back to the given path when resolution fails.
+func canonicalTaskHomePath(codexHome string) string {
+	resolved, err := util.ResolveSymlinks(codexHome)
+	if err != nil || resolved == "" {
+		return codexHome
+	}
+	return resolved
 }
 
 // verifyTaskHomeComponentsForLink refuses to touch the link destination when
