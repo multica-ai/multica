@@ -181,38 +181,11 @@ describe("metafile inflation budgets", () => {
       return { bytes, readEnd: () => readEnd };
     };
 
-    const native = track(compressed);
-    await expect(inflateMetafileBytes(native.bytes, 8 * 1024)).rejects.toBeInstanceOf(
+    const tracked = track(compressed);
+    await expect(inflateMetafileBytes(tracked.bytes, 8 * 1024)).rejects.toBeInstanceOf(
       PreviewBudgetExceededError,
     );
-    expect(native.readEnd()).toBeLessThan(compressed.byteLength);
-
-    vi.stubGlobal("DecompressionStream", undefined);
-    try {
-      const fallback = track(compressed);
-      await expect(inflateMetafileBytes(fallback.bytes, 8 * 1024)).rejects.toBeInstanceOf(
-        PreviewBudgetExceededError,
-      );
-      expect(fallback.readEnd()).toBeLessThan(compressed.byteLength);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("falls back to streaming fflate inflation when DecompressionStream is unavailable", async () => {
-    const original = buildEmf();
-    const compressed = gzipSync(original);
-    vi.stubGlobal("DecompressionStream", undefined);
-    try {
-      const result = await inflateMetafileBytes(compressed, 1024);
-      expect(result.bytes).toEqual(original);
-      expect(result.inflatedBytes).toBe(original.byteLength);
-      await expect(inflateMetafileBytes(gzipSync(new Uint8Array(128 * 1024)), 1024)).rejects.toBeInstanceOf(
-        PreviewBudgetExceededError,
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(tracked.readEnd()).toBeLessThan(compressed.byteLength);
   });
 
   it("accepts a gzip entry exactly at the 32 MiB entry limit and rejects one byte over", async () => {

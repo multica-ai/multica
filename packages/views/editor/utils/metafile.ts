@@ -179,43 +179,10 @@ export async function inflateMetafileBytes(
     return { bytes, inflatedBytes: bytes.byteLength };
   }
 
-  if (typeof DecompressionStream !== "undefined" && typeof ReadableStream !== "undefined") {
-    let offset = 0;
-    const source = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (offset >= bytes.byteLength) {
-          controller.close();
-          return;
-        }
-        const end = Math.min(offset + INFLATE_CHUNK_BYTES, bytes.byteLength);
-        controller.enqueue(bytes.subarray(offset, end));
-        offset = end;
-      },
-    });
-    const stream = source.pipeThrough(
-      new DecompressionStream("gzip") as ReadableWritablePair<Uint8Array, Uint8Array>,
-    );
-    const reader = stream.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new PreviewBudgetExceededError("Metafile expands beyond preview size limit");
-        }
-        chunks.push(value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    return { bytes: concatChunks(chunks, total), inflatedBytes: total };
-  }
-
+  // Feed the compressed stream in small synchronous pieces. The platform
+  // DecompressionStream can drain a chunked source into internal buffers
+  // before output backpressure is observed; fflate's push() processes one
+  // piece at a time, so remaining input is never read after the limit trips.
   const { Gunzip } = await import("fflate");
   const chunks: Uint8Array[] = [];
   let total = 0;
