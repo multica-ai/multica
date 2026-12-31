@@ -12,7 +12,9 @@
  *
  * `task:message` is the exception. Its payload carries no session id, and the
  * timeline it feeds is keyed by run, so a run keeps collecting its steps here
- * while another session, a new chat or another screen is showing.
+ * while another session, a new chat or another screen is showing. For the same
+ * reason the refetches that fill gaps in those timelines live here. Issue runs
+ * are left to the run detail screen (`use-run-transcript-realtime.ts`).
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
@@ -20,8 +22,10 @@ import { chatKeys, isTaskMessageTimelineHeld } from "@/data/queries/chat";
 import { useWSSubscriptions } from "@/lib/use-ws-subscriptions";
 import {
   appendTaskMessage,
+  completeTaskMessages,
   dropSessionFromList,
   patchSessionListAfterRename,
+  refreshTaskMessages,
 } from "./chat-ws-updaters";
 
 export function useChatSessionsRealtime() {
@@ -31,6 +35,9 @@ export function useChatSessionsRealtime() {
     (ws, wsId) => {
       const invalidateSessions = () =>
         qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+      const onRunEnded = (payload: { task_id: string; issue_id: string }) => {
+        if (!payload.issue_id) completeTaskMessages(qc, payload.task_id);
+      };
 
       return [
         // chat:done flips `has_unread` server-side; refetch so the dot shows
@@ -64,11 +71,19 @@ export function useChatSessionsRealtime() {
           dropSessionFromList(qc, wsId, payload);
         }),
         ws.on("task:message", (payload) => {
+          if (payload.issue_id) return;
           if (!isTaskMessageTimelineHeld(qc, payload.task_id)) return;
           appendTaskMessage(qc, payload);
         }),
-        // Reconnect: we may have missed events while disconnected.
-        ws.onReconnect(invalidateSessions),
+        ws.on("task:completed", onRunEnded),
+        ws.on("task:failed", onRunEnded),
+        ws.on("task:cancelled", onRunEnded),
+        // Reconnect: we may have missed events while disconnected. Any opened
+        // run may have missed steps, including one that has since ended.
+        ws.onReconnect(() => {
+          invalidateSessions();
+          void refreshTaskMessages(qc);
+        }),
       ];
     },
     [qc],

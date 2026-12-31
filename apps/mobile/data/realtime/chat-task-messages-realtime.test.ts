@@ -62,6 +62,12 @@ function open(taskId: string) {
   return close;
 }
 
+/** The server's stored steps, 1 through `last`, returned by every later fetch. */
+function store(taskId: string, last: number) {
+  const rows = Array.from({ length: last }, (_, i) => frame(taskId, i + 1));
+  vi.mocked(api.listTaskMessages).mockResolvedValue(rows);
+}
+
 async function expectSteps(taskId: string, seqs: number[]) {
   await vi.waitFor(() => {
     expect(state.qc.getQueryState(chatKeys.taskMessages(taskId))?.fetchStatus).toBe("idle");
@@ -130,8 +136,137 @@ describe("chat run steps", () => {
     ws.emit("task:message", frame(TASK_B, 5));
     expect(state.qc.getQueryState(chatKeys.taskMessages(TASK_B))).toBeUndefined();
 
-    vi.mocked(api.listTaskMessages).mockResolvedValue([1, 2, 3, 4, 5].map((seq) => frame(TASK_B, seq)));
+    store(TASK_B, 5);
     open(TASK_B);
     await expectSteps(TASK_B, [1, 2, 3, 4, 5]);
+  });
+
+  it("leaves an issue run's steps to the run detail screen", async () => {
+    const ws = connect("session-a");
+    open(TASK_A);
+    await expectSteps(TASK_A, []);
+    ws.emit("task:message", { ...frame(TASK_A, 1), issue_id: "issue-1" });
+    await expectSteps(TASK_A, []);
+  });
+
+  describe("when the first fetch is cancelled by leaving the chat", () => {
+    it.each([
+      ["after leaving", ["leave", 3]],
+      ["before leaving", [3, "leave"]],
+      ["before and after leaving", [2, "leave", 3]],
+    ] as const)("reads the whole run on reopen if a step arrived %s", async (_, events) => {
+      vi.mocked(api.listTaskMessages).mockReturnValueOnce(new Promise(() => {}));
+      const ws = connect("session-b");
+      const leave = open(TASK_A);
+      for (const event of events) {
+        if (event === "leave") leave();
+        else ws.emit("task:message", frame(TASK_A, event));
+      }
+
+      store(TASK_A, 3);
+      open(TASK_A);
+      await expectSteps(TASK_A, [1, 2, 3]);
+    });
+  });
+
+  describe("when the first fetch fails", () => {
+    async function openWithFailedFetch(ws: ReturnType<typeof connect>, during: number[]) {
+      let fail: (error: Error) => void = () => {};
+      vi.mocked(api.listTaskMessages).mockReturnValueOnce(
+        new Promise((_, reject) => { fail = reject; }),
+      );
+      const leave = open(TASK_A);
+      for (const seq of during) ws.emit("task:message", frame(TASK_A, seq));
+      fail(new Error("offline"));
+      await vi.waitFor(() => {
+        expect(state.qc.getQueryState(chatKeys.taskMessages(TASK_A))?.status).toBe("error");
+      });
+      return leave;
+    }
+
+    it.each([["after", [], [3]], ["during and after", [2], [3]]])(
+      "reads the whole run on reopen if steps arrived %s it",
+      async (_, during, after) => {
+        const ws = connect("session-a");
+        const leave = await openWithFailedFetch(ws, during);
+        leave();
+        for (const seq of after) ws.emit("task:message", frame(TASK_A, seq));
+
+        store(TASK_A, 3);
+        open(TASK_A);
+        await expectSteps(TASK_A, [1, 2, 3]);
+      },
+    );
+
+    it.each(["task:completed", "task:failed", "task:cancelled"])(
+      "reads the whole run on %s while it is still on screen",
+      async (event) => {
+        const ws = connect("session-a");
+        await openWithFailedFetch(ws, []);
+        ws.emit("task:message", frame(TASK_A, 3));
+        await expectSteps(TASK_A, [3]);
+
+        store(TASK_A, 4);
+        ws.emit(event, { task_id: TASK_A, issue_id: "", chat_session_id: "session-a" });
+        await expectSteps(TASK_A, [1, 2, 3, 4]);
+      },
+    );
+  });
+
+  it("does not read a run again when it finishes with nothing missing", async () => {
+    const ws = connect("session-a");
+    open(TASK_A);
+    await expectSteps(TASK_A, []);
+    ws.emit("task:message", frame(TASK_A, 1));
+    ws.emit("task:completed", { task_id: TASK_A, issue_id: "", chat_session_id: "session-a" });
+    await expectSteps(TASK_A, [1]);
+    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+  });
+
+  describe("after a reconnect", () => {
+    it("reads the run on screen again and keeps steps the response does not have", async () => {
+      const ws = connect("session-a");
+      open(TASK_A);
+      await expectSteps(TASK_A, []);
+      ws.emit("task:message", frame(TASK_A, 1));
+
+      store(TASK_A, 3);
+      ws.reconnect();
+      ws.emit("task:message", frame(TASK_A, 4));
+      await expectSteps(TASK_A, [1, 2, 3, 4]);
+    });
+
+    it("replaces a first fetch that started before the disconnect", async () => {
+      let respond: (rows: TaskMessagePayload[]) => void = () => {};
+      vi.mocked(api.listTaskMessages).mockReturnValueOnce(
+        new Promise((resolve) => { respond = resolve; }),
+      );
+      const ws = connect("session-a");
+      open(TASK_A);
+
+      store(TASK_A, 3);
+      ws.reconnect();
+      respond([frame(TASK_A, 1)]);
+      await expectSteps(TASK_A, [1, 2, 3]);
+    });
+
+    it.each([["is still sending steps", [4]], ["ended while offline", []]])(
+      "reads a run left for another chat on reopen if it %s",
+      async (_, later) => {
+        const ws = connect("session-b");
+        const leave = open(TASK_A);
+        await expectSteps(TASK_A, []);
+        leave();
+        ws.emit("task:message", frame(TASK_A, 1));
+
+        ws.reconnect();
+        for (const seq of later) ws.emit("task:message", frame(TASK_A, seq));
+        expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+
+        store(TASK_A, 4);
+        open(TASK_A);
+        await expectSteps(TASK_A, [1, 2, 3, 4]);
+      },
+    );
   });
 });
