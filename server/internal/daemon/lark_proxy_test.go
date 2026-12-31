@@ -314,6 +314,11 @@ func TestDaemonCLIAppsHandlers_LazyActivationAndErrors(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "app_not_attached") {
 		t.Fatalf("unattached = (%d, %s), want 404 app_not_attached", rec.Code, rec.Body.String())
 	}
+	for _, want := range []string{"local `lark-cli` is installed on `PATH`", "apps_request_connection"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("unattached message missing %q: %s", want, rec.Body.String())
+		}
+	}
 
 	// 3. Account not connected -> 409 account_not_connected.
 	d.registerActiveRepoCheckoutTask("tok-disconn", activeRepoCheckoutTask{

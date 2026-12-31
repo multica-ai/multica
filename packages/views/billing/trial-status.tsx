@@ -1,6 +1,6 @@
 "use client";
 
-import { Hourglass, Sparkles } from "@multica/ui/icons";
+import { Clock, Hourglass } from "@multica/ui/icons";
 import { useWorkspaceTrial } from "@multica/core/billing";
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
@@ -28,7 +28,7 @@ export function TrialStatus({ wsId }: { wsId: string }) {
   const href = `${paths.settings()}?tab=billing`;
 
   if (trial.kind === "active") {
-    const Icon = trial.warning ? Hourglass : Sparkles;
+    const Icon = trial.warning ? Hourglass : Clock;
     return (
       <AppLink
         href={href}
@@ -84,7 +84,6 @@ export function TrialStatus({ wsId }: { wsId: string }) {
         }
         className={BOTTOM_BAR_ITEM_CLASS}
       >
-        <Sparkles aria-hidden="true" className="text-brand" />
         <span className="font-medium text-foreground">{t(($) => $.trial.status.free)}</span>
         {isManager ? <span>{t(($) => $.trial.status.upgrade)}</span> : null}
       </AppLink>

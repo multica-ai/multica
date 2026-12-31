@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_SKILL_FILE_BYTES,
+  MAX_SKILL_MD_BYTES,
   MAX_SKILL_FILE_COUNT,
   discoverSkillArchivesFromPickerFiles,
   isIgnoredArchiveEntry,
@@ -226,6 +227,25 @@ describe("prepareSkillArchiveFromPickerFiles", () => {
   });
 });
 
+describe("skill size limits", () => {
+  it("keeps a supporting file over 1 MiB", () => {
+    const prepared = prepareSkillArchiveFromEntries([
+      { relativePath: "skill/SKILL.md", data: bytes(SKILL_MD) },
+      { relativePath: "skill/data/index.json", data: new Uint8Array(1100013) },
+    ]);
+    // SKILL.md and the data file.
+    expect(prepared.ok && prepared.preview.fileCount).toBe(2);
+  });
+
+  it("rejects a SKILL.md over 1 MiB", () => {
+    expect(
+      prepareSkillArchiveFromEntries([
+        { relativePath: "skill/SKILL.md", data: new Uint8Array(1024 * 1024 + 1) },
+      ]),
+    ).toEqual({ ok: false, error: "too_large" });
+  });
+});
+
 describe("packStoreZip", () => {
   it("round-trips file names and contents", () => {
     const zip = packStoreZip([
@@ -321,7 +341,7 @@ describe("discoverSkillArchivesFromPickerFiles", () => {
         arrayBuffer: read,
       }),
       fileWithPath("SKILL.md", "skills/large/SKILL.md", bytes(""), {
-        size: MAX_SKILL_FILE_BYTES + 1,
+        size: MAX_SKILL_MD_BYTES + 1,
         arrayBuffer: read,
       }),
       entry("skills/count/SKILL.md"),
@@ -353,7 +373,7 @@ describe("discoverSkillArchivesFromPickerFiles", () => {
   it("applies the bundle byte limit per root", async () => {
     const result = await discoverSkillArchivesFromPickerFiles([
       fileWithPath("SKILL.md", "skills/large/SKILL.md", bytes(SKILL_MD)),
-      ...Array.from({ length: 9 }, (_, i) =>
+      ...Array.from({ length: 5 }, (_, i) =>
         fileWithPath(`${i}.md`, `skills/large/${i}.md`, bytes(""), {
           size: MAX_SKILL_FILE_BYTES,
         }),

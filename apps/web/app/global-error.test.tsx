@@ -51,6 +51,9 @@ afterEach(async () => {
   hydratedRoot = undefined;
   document.cookie = `${LOCALE_COOKIE}=;path=/;max-age=0`;
   setBrowserLanguages(["en-US"]);
+  sessionStorage.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   resetDocument();
 });
 
@@ -71,10 +74,16 @@ describe("resolveEmergencyLocale", () => {
     expect(document.body).not.toHaveTextContent("Something went wrong");
     expect(onRecoverableError).not.toHaveBeenCalled();
 
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
     await act(async () => {
       document.querySelector("button")?.click();
     });
-    expect(reset).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -92,5 +101,77 @@ describe("resolveEmergencyLocale", () => {
     expect(document.body).not.toHaveTextContent("Something went wrong");
     expect(document.body).not.toHaveTextContent("問題が発生しました");
     expect(onRecoverableError).not.toHaveBeenCalled();
+  });
+});
+
+function chunkLoadError(
+  message = "Failed to load chunk /_next/static/chunks/1a2b3c4d5e6f.js from module 4219",
+) {
+  const error = new Error(message);
+  error.name = "ChunkLoadError";
+  return error;
+}
+
+async function hydrateChunkError(error = chunkLoadError()) {
+  const reset = vi.fn();
+  const element = <GlobalError error={error} reset={reset} />;
+  document.open();
+  document.write(`<!doctype html>${renderToString(element)}`);
+  document.close();
+  await act(async () => {
+    hydratedRoot = hydrateRoot(document, element);
+  });
+  return { reset };
+}
+
+describe("stale chunk recovery", () => {
+  it("reloads automatically once for a chunk error and stays on the screen if the same error recurs", async () => {
+    vi.useFakeTimers();
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+
+    await hydrateChunkError();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      hydratedRoot?.unmount();
+    });
+    hydratedRoot = undefined;
+
+    vi.advanceTimersByTime(60_000);
+    await hydrateChunkError();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload automatically when sessionStorage fails, while keeping the Reload button working", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+
+    await hydrateChunkError();
+    expect(reload).not.toHaveBeenCalled();
+
+    await act(async () => {
+      document.querySelector("button")?.click();
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not automatically reload for a non-chunk error", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    await hydrateGlobalError("en-US");
+    expect(reload).not.toHaveBeenCalled();
   });
 });

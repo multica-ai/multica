@@ -63,7 +63,7 @@ func mustUUID(t *testing.T, s string) pgtype.UUID {
 
 func (b bindingFixture) mint(t *testing.T, telegramUserID string) string {
 	t.Helper()
-	tok, err := b.svc.Mint(context.Background(), b.workspaceID, b.installationID, telegramUserID)
+	tok, err := b.svc.Mint(context.Background(), b.workspaceID, b.installationID, telegramUserID, "Test User")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}

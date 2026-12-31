@@ -17,16 +17,26 @@ function collectLeaves(
     leaves.push({ key: prefix, value: obj });
     return { leaves, emptyObjects };
   }
-  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-    const entries = Object.entries(obj as Record<string, unknown>);
-    if (entries.length === 0 && prefix) {
-      emptyObjects.push(prefix);
-    }
-    for (const [k, v] of entries) {
-      collectLeaves(v, prefix ? `${prefix}.${k}` : k, leaves, emptyObjects);
-    }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`Expected a message or namespace at ${prefix}`);
+  }
+  const entries = Object.entries(obj);
+  if (entries.length === 0 && prefix) emptyObjects.push(prefix);
+  for (const [k, v] of entries) {
+    collectLeaves(v, prefix ? `${prefix}.${k}` : k, leaves, emptyObjects);
   }
   return { leaves, emptyObjects };
+}
+
+// Languages need different plural forms. A count family must still match a
+// count family, never a plain message (even one ending in "_count").
+function messageKeys(leaves: LeafEntry[]) {
+  const keys = new Set<string>();
+  for (const { key } of leaves) {
+    const base = key.replace(/_(one|few|many|other)$/, "");
+    keys.add(base === key ? `message:${key}` : `plural:${base}`);
+  }
+  return keys;
 }
 
 function placeholdersOf(text: string): string[] {
@@ -55,6 +65,7 @@ describe("locale copy hygiene and parity", () => {
   const enNamespaces = Object.keys(RESOURCES.en).sort();
 
   it("ships identical namespace sets and zero dead empty objects across all supported locales", () => {
+    expect(Object.keys(RESOURCES).sort()).toEqual([...SUPPORTED_LOCALES].sort());
     for (const locale of SUPPORTED_LOCALES) {
       const bundle = RESOURCES[locale] as Record<string, unknown>;
       expect(Object.keys(bundle).sort(), `${locale} namespaces`).toEqual(enNamespaces);
@@ -73,17 +84,17 @@ describe("locale copy hygiene and parity", () => {
       const enExact = new Map<string, string[]>(
         enLeaves.map(({ key, value }) => [key, placeholdersOf(value)]),
       );
-      const enBases = new Set(enLeaves.map(({ key }) => key.replace(PLURAL_SUFFIX_RE, "")));
+      const enKeys = messageKeys(enLeaves);
 
       for (const locale of SUPPORTED_LOCALES) {
         if (locale === "en") continue;
         const locLeaves = collectLeaves((RESOURCES[locale] as Record<string, unknown>)[ns]).leaves;
-        const locBases = new Set(locLeaves.map(({ key }) => key.replace(PLURAL_SUFFIX_RE, "")));
+        const locKeys = messageKeys(locLeaves);
 
-        const missing = [...enBases].filter((k) => !locBases.has(k));
+        const missing = [...enKeys].filter((k) => !locKeys.has(k));
         expect(missing, `${locale}/${ns} missing keys`).toEqual([]);
 
-        const extra = [...locBases].filter((k) => !enBases.has(k));
+        const extra = [...locKeys].filter((k) => !enKeys.has(k));
         expect(extra, `${locale}/${ns} extra keys`).toEqual([]);
 
         for (const { key, value } of locLeaves) {

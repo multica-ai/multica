@@ -312,15 +312,15 @@ func TestAttributionForIssueTask_SystemCommentFallsThroughToIssueProvenance(t *t
 	}
 }
 
-// TestResolveOriginatorForIssueTask_MemberCreatedNoComment covers direct issue
+// TestAttributionForIssueTask_MemberCreatedNoComment covers direct issue
 // assignment/creation: there is no trigger comment to inspect, but the issue's
 // human creator is still the run originator for Composio overlay gating.
-func TestResolveOriginatorForIssueTask_MemberCreatedNoComment(t *testing.T) {
+func TestAttributionForIssueTask_MemberCreatedNoComment(t *testing.T) {
 	userID := util.MustParseUUID("11111111-1111-1111-1111-111111111111")
 	svc := &TaskService{}
 	issue := db.Issue{CreatorType: "member", CreatorID: userID}
 
-	got := svc.resolveOriginatorForIssueTask(context.Background(), issue, pgtype.UUID{})
+	got := svc.attributionForIssueTask(context.Background(), issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{}).UserID
 	if !got.Valid {
 		t.Fatalf("expected valid originator for member-created issue, got invalid")
 	}
@@ -329,11 +329,11 @@ func TestResolveOriginatorForIssueTask_MemberCreatedNoComment(t *testing.T) {
 	}
 }
 
-// TestResolveOriginatorForIssueTask_QuickCreateIssueInheritsParentTask covers
+// TestAttributionForIssueTask_QuickCreateIssueInheritsParentTask covers
 // agent-created issues that have an explicit quick-create origin stamp. The
 // issue creator is the agent, but the top-of-chain human is stored on the
 // parent quick-create task and must be inherited for downstream dispatch.
-func TestResolveOriginatorForIssueTask_QuickCreateIssueInheritsParentTask(t *testing.T) {
+func TestAttributionForIssueTask_QuickCreateIssueInheritsParentTask(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	_, _, parentTaskID, userID, _ := seedOriginatorFanout(t, pool)
 	svc := &TaskService{Queries: db.New(pool)}
@@ -343,7 +343,7 @@ func TestResolveOriginatorForIssueTask_QuickCreateIssueInheritsParentTask(t *tes
 		OriginID:    parentTaskID,
 	}
 
-	got := svc.resolveOriginatorForIssueTask(context.Background(), issue, pgtype.UUID{})
+	got := svc.attributionForIssueTask(context.Background(), issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{}).UserID
 	if !got.Valid {
 		t.Fatalf("expected quick-create issue to inherit originator, got invalid")
 	}
@@ -352,7 +352,7 @@ func TestResolveOriginatorForIssueTask_QuickCreateIssueInheritsParentTask(t *tes
 	}
 }
 
-// TestOriginatorForIssueTask_MatchesResolverForAgentCreate covers the MUL-4305
+// TestOriginatorForIssueActor_MatchesResolverForAgentCreate covers the MUL-4305
 // fix. An agent that creates an issue through the ordinary `issue create` path
 // gets origin_type='agent_create' + origin_id=<acting task>. The issue creator
 // is the agent, but the top-of-chain human lives on that acting task and must be
@@ -360,11 +360,11 @@ func TestResolveOriginatorForIssueTask_QuickCreateIssueInheritsParentTask(t *tes
 // they emit) keep the originator.
 //
 // It also pins the gate/enqueue consistency guarantee: the exported
-// OriginatorForIssueTask (used by the squad-leader access gate) must return the
+// OriginatorForIssueActor (used by the squad-leader access gate) must return the
 // SAME human the unexported resolver persists on the task row. If these drift,
 // an agent-created issue could be attributed correctly on the task row yet
 // denied by a gate that computed a different (empty) originator.
-func TestOriginatorForIssueTask_MatchesResolverForAgentCreate(t *testing.T) {
+func TestOriginatorForIssueActor_MatchesResolverForAgentCreate(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	_, _, parentTaskID, userID, _ := seedOriginatorFanout(t, pool)
 	svc := &TaskService{Queries: db.New(pool)}
@@ -374,8 +374,8 @@ func TestOriginatorForIssueTask_MatchesResolverForAgentCreate(t *testing.T) {
 		OriginID:    parentTaskID,
 	}
 
-	gate := svc.OriginatorForIssueTask(context.Background(), issue, pgtype.UUID{})
-	write := svc.resolveOriginatorForIssueTask(context.Background(), issue, pgtype.UUID{})
+	gate := svc.OriginatorForIssueActor(context.Background(), issue, RunActor{})
+	write := svc.attributionForIssueTask(context.Background(), issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{}).UserID
 	if gate.Bytes != write.Bytes || gate.Valid != write.Valid {
 		t.Fatalf("gate originator %s != write originator %s",
 			util.UUIDToString(gate), util.UUIDToString(write))

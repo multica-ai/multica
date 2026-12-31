@@ -35,26 +35,30 @@ ORDER BY created_at DESC, id DESC;
 -- assignee: rows outside every comment thread that answer no comment, belong to
 -- no wakeup and were not made for a squad. Comment runs answer a person, and
 -- wakeups and squad stages carry their own binding, so the queries below leave
--- them alone. Only rows no
--- daemon has claimed yet (queued, or deferred waiting for the slot) change:
--- a claimed run already holds its brief and is never interrupted here
+-- them alone. The cancel also covers a squad assignee: its lane is its leader's
+-- runs under the same conditions, workflow stages included. Only rows no daemon
+-- has claimed yet (queued, or deferred waiting for the slot) change: a claimed
+-- run already holds its brief and is never interrupted here
 -- (MUL-4113, MUL-10597, MUL-10519).
 
 -- name: CancelUnclaimedAssignmentTasks :many
--- The issue left the state these runs were queued for.
+-- The issue left the state these runs were queued for. For a squad these are
+-- its leader's runs, whoever led it when they were queued (MUL-12381).
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
     cancelled_by_id = sqlc.narg('cancelled_by_id'),
     cancelled_by_name = sqlc.narg('cancelled_by_name')
 WHERE issue_id = @issue_id
-  AND agent_id = @agent_id
   AND status IN ('queued', 'deferred')
   AND comment_thread_id IS NULL
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
-  AND squad_id IS NULL
+  AND (
+    (sqlc.arg('assignee_type')::text = 'agent' AND agent_id = @assignee_id AND squad_id IS NULL)
+    OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id AND is_leader_task)
+  )
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING *;
 

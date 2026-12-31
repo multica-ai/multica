@@ -91,6 +91,8 @@ var corsAllowedHeaders = []string{
 	"X-Client-Version",
 	"X-Client-OS",
 	"X-Client-Capabilities",
+	// The second factor of a request that needs one (MUL-12583).
+	handler.SecondFactorHeader,
 	// Sent by the host page when it relays a plugin surface's Action API call.
 	"X-Multica-Plugin-Installation",
 }
@@ -575,6 +577,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		if notifier, ok := opts.DaemonWakeup.(handler.WorkspaceSetRefreshNotifier); ok {
 			h.DaemonWorkspaceRefresh = notifier
 		}
+		if notifier, ok := opts.DaemonWakeup.(handler.LocalPRsChangedNotifier); ok {
+			h.DaemonLocalPRs = notifier
+		}
 		if notifier, ok := opts.DaemonWakeup.(handler.DaemonPendingWorkNotifier); ok {
 			h.DaemonPendingWork = notifier
 		}
@@ -628,7 +633,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// is the single shared inbound handler injected into every Channel.
 	channelRegistry := channel.NewRegistry()
 	channelRouter := engine.NewRouter(h.IssueService, h.TaskService, queries, engine.RouterConfig{
-		Logger: slog.Default(), Lifecycle: h,
+		Logger: slog.Default(), Lifecycle: h, AppURL: appURLFromEnv(),
 	})
 	// Debounce the per-session run trigger so a burst of messages collapses
 	// into one agent run instead of one per message (MUL-2968).
@@ -1680,6 +1685,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Use(chimw.Recoverer)
 	r.Use(h.PluginSurfaceHostBoundary)
 	r.Use(middleware.ContentSecurityPolicy)
+	r.Use(middleware.SecurityHeaders)
 
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
@@ -1837,7 +1843,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// HMAC-SHA256 signature in the handler) and post-install setup callback.
 	r.Post("/api/webhooks/github", h.HandleGitHubWebhook)
 	r.Get("/api/github/setup", h.GitHubSetupCallback)
-	r.Post("/api/github/setup/bind", h.GitHubBindExistingConfirm)
 	// Slack OAuth callback (no Multica auth in the path — it is hit by Slack's
 	// browser redirect; the workspace/agent/initiator are recovered from the
 	// sealed state). It exchanges the code, upserts the install, then bounces
@@ -2053,6 +2058,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/me", h.GetMe)
+		r.With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
@@ -2269,10 +2275,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
 					r.Get("/github/connect", h.GitHubConnect)
+					r.Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
-					// VCS connect / disconnect / webhook regeneration (admin-only).
+					// VCS management and repository discovery (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
+					r.Get("/vcs/connections/{connectionId}/repositories", h.ListVCSConnectionRepositories)
 					r.Put("/qoder", h.SaveQoderConnection)
 					r.Post("/qoder/check", h.CheckQoderConnection)
 					r.Post("/qoder/environments", h.ListQoderEnvironments)
@@ -2374,6 +2382,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 			})
 		})
+
+		// The caller's own chat-account links. Like two-step verification, the
+		// handlers also refuse personal access tokens.
+		r.With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
+		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
 
 		// Binding redemption ties a chat-platform account to the caller, so only
 		// the person may redeem; an agent run would bind it to its runtime owner.
@@ -2901,6 +2915,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Agents
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
+			// Names of agents the caller cannot list but meets in content. Not
+			// under /api/agents/{id}, where an older server reads it as an id.
+			r.Get("/api/agent-names", h.ListAgentNames)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)
@@ -3002,11 +3019,19 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// Runtimes
+			r.With(handler.RequireHumanActor).Get("/api/run-verification", h.GetRunVerification)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/run-verification/release", h.ReleaseHeldRuns)
+			r.With(handler.RequireHumanActor).Get("/api/instruction-changes/{id}", h.GetInstructionChange)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/instruction-changes/{id}/confirm", h.ConfirmInstructionChange)
+			r.With(handler.RequireHumanActor).Post("/api/instruction-changes/{id}/reject", h.RejectInstructionChange)
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
+					// Two-step verification for runs on the machine (MUL-12583).
+					r.With(authVerifyRL).Put("/run-verification", h.SetRunVerification)
+					r.Delete("/run-verification/grant", h.EndRunVerification)
 					r.Get("/usage", h.GetRuntimeUsage)
 					r.Get("/usage/by-agent", h.GetRuntimeUsageByAgent)
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)

@@ -2,11 +2,13 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import { Document } from "@tiptap/extension-document";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import { Text } from "@tiptap/extension-text";
 import Placeholder from "@tiptap/extension-placeholder";
+import { UndoRedo } from "@tiptap/extensions";
+import { EditorState } from "@tiptap/pm/state";
 import {
   getShortcut,
   isPlainShortcut,
@@ -125,6 +127,17 @@ const titleContent = (text: string) =>
     ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }
     : "";
 
+/**
+ * Shows a saved title in place of the text and starts undo over from it, or
+ * undo could put an outdated title back for the next blur to save over this
+ * one. `addToHistory: false` does not stop that after an edit made with Cmd+A.
+ */
+function showSavedTitle(editor: Editor, title: string) {
+  editor.commands.setContent(titleContent(title), { emitUpdate: false });
+  const { doc, selection, plugins } = editor.state;
+  editor.view.updateState(EditorState.create({ doc, selection, plugins }));
+}
+
 // Component
 
 const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
@@ -179,6 +192,7 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
         SingleLineDocument,
         Paragraph,
         Text,
+        UndoRedo,
         Placeholder.configure({
           placeholder: () => placeholderRef.current,
           showOnlyCurrent: false,
@@ -222,7 +236,7 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       if (!editor || editor.isDestroyed) return;
       baseRef.current = defaultValue;
       if (editor.getText() === defaultValue) return;
-      editor.commands.setContent(titleContent(defaultValue), { emitUpdate: false });
+      showSavedTitle(editor, defaultValue);
     };
 
     // Signal readonly-first hosts that the deferred editor now exists. Fired
@@ -280,7 +294,7 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       if (editor.isFocused && editor.getText() !== prevDefaultValue) return;
 
       baseRef.current = defaultValue;
-      editor.commands.setContent(titleContent(defaultValue), { emitUpdate: false });
+      showSavedTitle(editor, defaultValue);
     }, [defaultValue, editor]);
 
     useImperativeHandle(ref, () => ({

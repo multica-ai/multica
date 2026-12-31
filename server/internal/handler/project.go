@@ -696,14 +696,6 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		WorkflowID:  workflowID,
 	}
 
-	hasWorkbenchCreateFields := (req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "") ||
-		req.TriggerLeadKickoff ||
-		req.CheckinQuietHours != nil ||
-		req.CheckinEnabled != nil ||
-		req.CheckinIntervalSeconds != nil
-	if hasWorkbenchCreateFields && !h.requireProjectWorkbenchEnabled(w, r) {
-		return
-	}
 	if req.CheckinQuietHours != nil && !req.CheckinQuietHours.Valid() {
 		writeError(w, http.StatusBadRequest, "invalid check-in quiet hours")
 		return
@@ -854,7 +846,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": h.broadcastProject(r.Context(), resp, project)})
 	h.publishProjectWorkbenchBindingEvents(workspaceID, userID, bindingRes)
 	if req.TriggerLeadKickoff && leadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
-		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false)
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *leadAgent, *bindingRes.Session, resourceRows, false, requestPreferredLocales(r)...)
 	}
 	for _, rr := range resourceResp {
 		h.publish(protocol.EventProjectResourceCreated, workspaceID, "member", userID, map[string]any{
@@ -1053,9 +1045,6 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		instructions = pgtype.Text{String: text, Valid: text != ""}
-	}
-	if (leadAgentSet || checkinSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
-		return
 	}
 	// Only the private owner may authorize handing existing history to a
 	// lead. A task's runtime owner alone does not establish that authority.
@@ -1329,7 +1318,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil && bindingRes.Chat.IsOriginal() {
 		// Only the first chat of a project opens with a status brief. A further
 		// member joins work that is already under way (MUL-12129).
-		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, true)
+		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, true, requestPreferredLocales(r)...)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

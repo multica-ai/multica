@@ -94,11 +94,17 @@ function TruncatedTooltip({
   content,
   side = "top",
   focusable = false,
+  labelSelector,
   children,
 }: {
   /** Full text shown when the trigger is truncated. Empty renders the child alone. */
   content: ReactNode;
   side?: Side;
+  /** Selects the element inside the trigger that shows `content`, for a
+   *  trigger holding other text that can be cut off too. Defaults to
+   *  measuring the whole trigger. `focusable` triggers are plain text and
+   *  don't use it. */
+  labelSelector?: string;
   /** Make a trigger that can't take focus on its own (plain text) a tab stop
    *  while it is cut off, with a focus ring. Text that fits stays out of the
    *  tab order. It observes the trigger's size, so leave it off in dense
@@ -116,24 +122,35 @@ function TruncatedTooltip({
       </FocusableWhenTruncated>
     );
   }
-  return <TruncationTooltip trigger={children} content={content} side={side} />;
+  return (
+    <TruncationTooltip
+      trigger={children}
+      content={content}
+      side={side}
+      labelSelector={labelSelector}
+    />
+  );
 }
 
 function TruncationTooltip({
   trigger,
   content,
   side,
+  labelSelector,
 }: {
   trigger: TriggerElement;
   content: ReactNode;
   side: Side;
+  labelSelector?: string;
 }) {
   return (
     <DeferredTooltip
       trigger={trigger}
       content={content}
       side={side}
-      shouldOpen={isContentTruncated}
+      shouldOpen={(el) =>
+        isContentTruncated(labelSelector ? el.querySelector<HTMLElement>(labelSelector) : el)
+      }
       openOnFocus
       // The full text is often one long token (hash, URL, path); let it wrap
       // inside the max-width bubble instead of spilling out of it.

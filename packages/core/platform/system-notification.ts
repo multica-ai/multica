@@ -88,10 +88,17 @@ export async function claimProjectNotification(userId: string, id: string): Prom
   return navigator.locks ? navigator.locks.request(key, claim) : claim();
 }
 
+type WebDelivery = (payload: SystemNotificationPayload) => void;
+let deliver: WebDelivery | null = null;
+
+export function registerWebDelivery(handler: WebDelivery | null) {
+  deliver = handler;
+}
+
 export function showSystemNotification(payload: SystemNotificationPayload): void {
   const desktopAPI = getNativeNotificationAPI();
   if (desktopAPI?.showNotification) desktopAPI.showNotification(payload);
-  else showWebNotification(payload);
+  else (deliver ?? showWebNotification)(payload);
 }
 
 type ClickHandler = (payload: SystemNotificationPayload) => void;

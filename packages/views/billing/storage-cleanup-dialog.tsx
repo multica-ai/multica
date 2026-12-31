@@ -29,9 +29,9 @@ const DEFAULT_AGE: StorageCleanupAge = 90;
 
 /**
  * Free attachment storage (MUL-11338): pick how old an attachment must be,
- * see how much space that frees, and delete. Only attachments on issues that
- * are done or closed are deleted; the server decides what qualifies, and the
- * cleanup deletes only what the preview shown pinned.
+ * see how much space that frees, and delete. Only attachments of done or
+ * closed issues, and ones nothing uses, are deleted; the server decides what
+ * qualifies, and the cleanup deletes only what the preview shown pinned.
  *
  * Only rendered for workspace owners and admins; the server checks again.
  */
@@ -70,6 +70,9 @@ export function StorageCleanupDialog({
   const selected = previewId
     ? preview.data?.options.find((option) => option.olderThanDays === age)
     : undefined;
+  // Unused files the server could not look for are missing from the figures,
+  // not known to be none, so an empty range must not read as nothing to delete.
+  const unchecked = !!selected && !!preview.data?.unusedCheckFailed;
   const canRun = previewId !== "" && !!selected && selected.attachmentCount > 0;
   const busy = cleanup.isPending;
 
@@ -164,13 +167,36 @@ export function StorageCleanupDialog({
                 : !selected
                   ? t(($) => $.storage_cleanup.unavailable)
                   : selected.attachmentCount === 0
-                    ? t(($) => $.storage_cleanup.empty)
-                    : `${t(($) => $.storage_cleanup.attachments_count, {
-                        count: selected.attachmentCount,
-                      })} · ${t(($) => $.storage_cleanup.issues_count, {
-                        count: selected.issueCount,
-                      })}`}
+                    ? unchecked
+                      ? t(($) => $.storage_cleanup.empty_issues)
+                      : t(($) => $.storage_cleanup.empty)
+                    : [
+                        t(($) => $.storage_cleanup.attachments_count, {
+                          count: selected.attachmentCount,
+                        }),
+                        selected.issueCount > 0 &&
+                          t(($) => $.storage_cleanup.issues_count, { count: selected.issueCount }),
+                        selected.unusedCount > 0 &&
+                          t(($) => $.storage_cleanup.unused_count, { count: selected.unusedCount }),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
             </p>
+            {unchecked ? (
+              <div className="flex items-start gap-1.5 text-caption leading-5 text-warning">
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                <p className="min-w-0 flex-1">{t(($) => $.storage_cleanup.unused_unchecked)}</p>
+                <Button
+                  variant="link"
+                  size="xs"
+                  className="h-5 shrink-0 p-0"
+                  disabled={busy || preview.isFetching}
+                  onClick={() => void preview.refetch()}
+                >
+                  {t(($) => $.storage_cleanup.recheck)}
+                </Button>
+              </div>
+            ) : null}
             <p className="flex items-start gap-1.5 text-caption leading-5 text-muted-foreground">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
               {t(($) => $.storage_cleanup.kept)}

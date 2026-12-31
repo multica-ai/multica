@@ -165,7 +165,7 @@ export function HelpLauncher() {
           align="end"
           side="right"
           sideOffset={8}
-          className="min-w-40 max-w-56"
+          className="w-auto min-w-44 max-w-[min(24rem,calc(100vw-1rem))]"
         >
           {!desktop && (
             <>

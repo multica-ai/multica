@@ -42,6 +42,39 @@ func TestFinishIssueCommentAddReportsBlockedMentions(t *testing.T) {
 	}
 }
 
+// A comment that names no one can still be refused by the agent it would have
+// started; calling that a mention sends the reader looking for one.
+func TestFinishIssueCommentAddReportsImplicitRefusal(t *testing.T) {
+	for source, want := range map[string]string{
+		"issue_assignee": "Assignee not triggered: agent agent-1 was blocked (invocation_not_allowed).",
+		"thread_parent":  "Replied-to agent not triggered: agent agent-1 was blocked (invocation_not_allowed).",
+	} {
+		t.Run(source, func(t *testing.T) {
+			cmd := newIssueCommentAddTestCmd()
+			if err := cmd.Flags().Set("output", "table"); err != nil {
+				t.Fatal(err)
+			}
+			stderr := captureStderr(t)
+			if err := finishIssueCommentAdd(cmd, "TST-1", nil, map[string]any{
+				"no_agent_route": true,
+				"trigger_outcomes": []any{
+					map[string]any{"target_type": "agent", "target_id": "agent-1", "status": "blocked", "reason_code": "invocation_not_allowed", "source": source},
+				},
+			}, false); err != nil {
+				t.Fatal(err)
+			}
+			got := stderr.read()
+			if !strings.Contains(got, want) {
+				t.Errorf("stderr missing %q:\n%s", want, got)
+			}
+			// "mention the agent" would be refused the same way.
+			if strings.Contains(got, "Mention not triggered") || strings.Contains(got, "mention the agent") {
+				t.Errorf("stderr blames or suggests a mention:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestFinishIssueCommentAddNoAgentRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name, format     string

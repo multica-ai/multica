@@ -14,10 +14,13 @@ be overridden. Invalid configuration or a bind failure disables only this
 listener and logs an error; check the listener before attempting maintenance.
 
 Do not publish this port, add it to a Service/Ingress, or proxy these routes.
-There is deliberately no application authentication. Access relies on container
-exec/operational permissions and network-namespace isolation; another process
-in the same namespace can also connect. Host-networked containers share the
-host loopback namespace. This API is never mounted on the public router.
+This API is never mounted on the public router. Other processes in the same
+network namespace can connect to it, and host-networked containers share the
+host's, so every request also needs the listener's token. The server generates
+one each time it starts and writes it to `multica-maintenance-PORT.token` in its
+temporary directory, readable only by the user it runs as. `/app/maintenance`
+reads it from there: run it in the same container, as the same user and with the
+same `TMPDIR`. If the file cannot be written, the listener does not start.
 Avoid placing credentials or user content in job parameters or logs.
 
 The backend image includes `/app/maintenance`, a standalone Go HTTP client.
@@ -49,7 +52,8 @@ explicitly select another configured loopback port. Use `create --help` or
 `run --help` to check that the deployed image includes the command. A successful
 `status` or `create` request confirms the listener is reachable; a connection
 error means configuration/listener startup must be checked before continuing.
-No public API token or kubectl port-forward is required. Container exec is a
+No public API token or kubectl port-forward is required: the command finds the
+listener's own token by itself. Container exec is a
 privileged operational capability. Keep the attached exec session open until
 the command returns; this is not a background service.
 
@@ -163,9 +167,13 @@ Increasing/decreasing limits cannot erase an existing delay. The raw HTTP API
 retains default normalization for omitted/zero limits; operational runs should
 use the packaged driver, which requires explicit values.
 
+The same listener serves `/app/maintenance account`, which suspends accounts;
+see [account-suspension.md](account-suspension.md).
+
 The underlying routes remain `POST /maintenance/jobs`,
 `GET /maintenance/jobs/{id}`, and `POST /maintenance/jobs/{id}/{action}`.
-Mutations carry `{"revision":N}`; configure also carries `options`.
+Mutations carry `{"revision":N}`; configure also carries `options`. Calling them
+directly requires `Authorization: Bearer` with the listener's token.
 The driver retries an ambiguous advance using its **original** revision.
 409 with a changed revision acknowledges current state without advancing again;
 429 respects the database delay; 409 without a job retries busy with backoff.

@@ -10,6 +10,7 @@ vi.mock("posthog-js", () => {
     identify: vi.fn(),
     capture: vi.fn(),
     captureException: vi.fn(),
+    _isIdentified: vi.fn(() => false),
   };
   return { default: mock };
 });
@@ -23,12 +24,19 @@ async function loadModule() {
     init: ReturnType<typeof vi.fn>;
     register: ReturnType<typeof vi.fn>;
     reset: ReturnType<typeof vi.fn>;
+    identify: ReturnType<typeof vi.fn>;
+    capture: ReturnType<typeof vi.fn>;
     captureException: ReturnType<typeof vi.fn>;
+    _isIdentified: ReturnType<typeof vi.fn>;
   };
   posthog.init.mockClear();
   posthog.register.mockClear();
   posthog.reset.mockClear();
+  posthog.identify.mockClear();
+  posthog.capture.mockClear();
   posthog.captureException.mockClear();
+  posthog._isIdentified.mockReset();
+  posthog._isIdentified.mockReturnValue(false);
   return { analytics, posthog };
 }
 
@@ -63,6 +71,22 @@ describe("initAnalytics super-properties", () => {
       event_schema_version: 2,
       is_demo: false,
     });
+  });
+
+  it("passes ui_host when configured alongside a first-party proxy host", async () => {
+    const { analytics, posthog } = await loadModule();
+    analytics.initAnalytics({
+      key: "k",
+      host: "/api/relay",
+      uiHost: "https://us.i.posthog.com",
+    });
+    expect(posthog.init).toHaveBeenCalledWith(
+      "k",
+      expect.objectContaining({
+        api_host: "/api/relay",
+        ui_host: "https://us.i.posthog.com",
+      }),
+    );
   });
 
   it("detects desktop when window.electron is present", async () => {
@@ -103,6 +127,73 @@ describe("resetAnalytics", () => {
     analytics.resetAnalytics();
     expect(posthog.reset).not.toHaveBeenCalled();
     expect(posthog.register).not.toHaveBeenCalled();
+  });
+
+  it("preserves anonymous distinct_id and buffered events when onlyIfIdentified is set on an anonymous visitor", async () => {
+    const { analytics, posthog } = await loadModule();
+
+    // Pre-init: buffer a marketing $pageview, then simulate a boot-time 401.
+    analytics.captureEvent("$pageview", { $pathname: "/pricing", page_group: "marketing" });
+    analytics.resetAnalytics({ onlyIfIdentified: true });
+
+    // Once PostHog finishes initializing as anonymous, it must NOT reset and
+    // must flush the buffered $pageview.
+    analytics.initAnalytics({ key: "k", host: "" });
+    expect(posthog.reset).not.toHaveBeenCalled();
+    expect(posthog.capture).toHaveBeenCalledWith(
+      "$pageview",
+      expect.objectContaining({ $pathname: "/pricing", page_group: "marketing" }),
+      undefined,
+    );
+
+    // Post-init 401 on an anonymous visitor must also be a no-op.
+    analytics.resetAnalytics({ onlyIfIdentified: true });
+    expect(posthog.reset).not.toHaveBeenCalled();
+  });
+
+  it("resets when onlyIfIdentified is set and PostHog restored an identified user across a refresh (pre-init)", async () => {
+    const { analytics, posthog } = await loadModule();
+    posthog._isIdentified.mockReturnValue(true);
+
+    // Expired cookie 401 arrives before initAnalytics completes; landing pageview
+    // is queued during the same boot.
+    analytics.captureEvent("$pageview", { $pathname: "/", page_group: "marketing" });
+    analytics.resetAnalytics({ onlyIfIdentified: true });
+    analytics.initAnalytics({ key: "k", host: "", appVersion: "1.2.3" });
+
+    // Must reset BEFORE flushing the queued pageview so the visit isn't
+    // attributed to the expired user, and must re-register super-properties.
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.reset.mock.invocationCallOrder[0]).toBeLessThan(
+      posthog.capture.mock.invocationCallOrder[0]!,
+    );
+    expect(posthog.register).toHaveBeenLastCalledWith({
+      client_type: "web",
+      app_version: "1.2.3",
+      environment: "dev",
+      event_schema_version: 2,
+      is_demo: false,
+    });
+  });
+
+  it("resets when onlyIfIdentified is set and PostHog restored an identified user across a refresh (post-init)", async () => {
+    const { analytics, posthog } = await loadModule();
+    posthog._isIdentified.mockReturnValue(true);
+    analytics.initAnalytics({ key: "k", host: "" });
+    posthog.register.mockClear();
+
+    analytics.resetAnalytics({ onlyIfIdentified: true });
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.register).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets when onlyIfIdentified is set and the user was identified in memory", async () => {
+    const { analytics, posthog } = await loadModule();
+    analytics.initAnalytics({ key: "k", host: "" });
+    analytics.identify("user-1", { email: "a@example.com" });
+
+    analytics.resetAnalytics({ onlyIfIdentified: true });
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
   });
 });
 

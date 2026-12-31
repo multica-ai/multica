@@ -27,7 +27,8 @@ export const inboxPath = (slug: string, layout: Layout) => `/${slug}/${layout ==
  * Pins the layout, so a sample does not depend on whether the API has
  * `multica_v1` on. The classic choice is the app's own per-user switch, which
  * refs without the 1.0 layout ignore. The 1.0 layout needs the flag: without
- * it the app would quietly come up classic, so that is an error here.
+ * it the app would quietly come up classic, so that is an error here. Also
+ * marks the classic layout's Projects introduction as seen.
  */
 export async function layoutStorage(token: string, slug: string, layout: Layout): Promise<Record<string, string>> {
   const get = async (path: string) => {
@@ -44,7 +45,11 @@ export async function layoutStorage(token: string, slug: string, layout: Layout)
   }
   const { id } = (await get("/api/me")) as { id: string };
   const classicByUserId = layout === "classic" ? { [id]: true } : {};
-  return { multica_v1_layout_override: JSON.stringify({ state: { classicByUserId }, version: 0 }) };
+  return {
+    multica_v1_layout_override: JSON.stringify({ state: { classicByUserId }, version: 0 }),
+    // The one-time Projects introduction would open over the page being measured.
+    multica_projects_feature_intro_seen: JSON.stringify({ state: { seenByUserId: { [id]: true } }, version: 0 }),
+  };
 }
 
 /** The layout, and the classic Work panel's Inbox section at its largest limit, twenty rows. */

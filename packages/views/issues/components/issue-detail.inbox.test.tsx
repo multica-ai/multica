@@ -1064,8 +1064,8 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
-    expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
     await waitFor(() => expect(block).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true"));
+    expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: expect.any(Number), align: "start", offset: -16 });
   });
 
   describe("jumping from a pinned row (MUL-10636)", () => {

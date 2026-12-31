@@ -56,6 +56,7 @@ import {
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
+import { RunVerificationSection } from "./run-verification-section";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
@@ -379,6 +380,8 @@ export function RuntimeDetailPage({
               )}
             </ObjectSection>
           )}
+
+          <RunVerificationSection runtimes={machine.runtimes} currentUserId={currentUserId} now={now} />
 
           <ObjectSection
             title={t(($) => $.machine.metrics.runtimes)}

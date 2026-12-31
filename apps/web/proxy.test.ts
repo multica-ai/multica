@@ -354,13 +354,29 @@ describe("proxy marketing-site language URLs", () => {
 });
 
 
-describe("upload route bypasses the buffering proxy", () => {
-  it.each(["/api/upload-file", "/api/upload-file/"])(
+describe("upload and relay routes bypass the API proxy", () => {
+  it.each([
+    "/api/upload-file",
+    "/api/upload-file/",
+    "/api/relay",
+    "/api/relay/",
+    "/api/relay/e/",
+    "/api/relay/static/array.js",
+  ])(
     "excludes %s from Proxy matching",
     (url) => expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false),
   );
 
-  it.each(["/api", "/api/config", "/api/upload-file-extra", "/v1/issues", "/auth/token", "/docs/intro", "/login"])(
+  it.each([
+    "/api",
+    "/api/config",
+    "/api/upload-file-extra",
+    "/api/relay-extra",
+    "/v1/issues",
+    "/auth/token",
+    "/docs/intro",
+    "/login",
+  ])(
     "keeps the existing proxy behavior for %s",
     (url) => expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true),
   );

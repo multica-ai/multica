@@ -20,10 +20,11 @@
  *     Issues (useful for "reference this ticket for context").
  *   - **No reply target**: chat is a flat conversation; passes no
  *     reply chip.
- *   - **No upload context**: chat attachments are session-scoped; the
- *     server back-fills `chat_message_id` on each row when the message
- *     persists (server-side). `MessageComposer` calls `api.uploadFile`
- *     without `{ issueId, commentId }`.
+ *   - **Session-scoped upload context**: when `sessionId` is provided,
+ *     `MessageComposer` forwards `{ chatSessionId: sessionId }` to
+ *     `api.uploadFile` so project-chat drafts stay scoped to the owner's
+ *     private session from upload time; the server back-fills
+ *     `chat_message_id` when the message persists.
  *   - **Parent owns keyboard**: chat.tsx wraps in KeyboardAvoidingView +
  *     SafeAreaView, so `manageKeyboard={false}` prevents the composer
  *     from double-stacking its own keyboard handling.
@@ -70,6 +71,8 @@ interface Props {
   canSteerWhileSending?: boolean;
   /** User's preferred default reply mode while an agent is running. */
   defaultReplyMode?: RunningReplyMode;
+  /** Active chat session id — forwarded as `chat_session_id` on upload. */
+  sessionId?: string | null;
   /** Hard-disable typing + send. Used when there's no usable agent in the
    *  workspace or the session is archived (legacy). */
   disabled?: boolean;
@@ -89,6 +92,7 @@ export function ChatComposer({
   allowSendWhileSending = false,
   canSteerWhileSending,
   defaultReplyMode = "steer",
+  sessionId,
   disabled = false,
   disabledReason,
 }: Props) {
@@ -124,6 +128,7 @@ export function ChatComposer({
       value={value}
       onChangeText={onChangeText}
       onSubmit={onSubmit}
+      uploadContext={sessionId ? { chatSessionId: sessionId } : undefined}
       mentionPickerPath={{
         pathname: "/[workspace]/mention-picker",
         params: { workspace: wsSlug ?? "", mode: "chat" },

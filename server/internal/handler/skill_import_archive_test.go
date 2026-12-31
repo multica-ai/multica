@@ -288,6 +288,25 @@ func TestParseSkillArchive_SkipsBinaryAssets(t *testing.T) {
 	}
 }
 
+func TestParseSkillArchive_SizeLimits(t *testing.T) {
+	data := strings.Repeat("x", 1100013)
+	imported, err := parseSkillArchive(buildTestZip(t, map[string]string{
+		"SKILL.md": testSkillMd, "data/index.json": data,
+	}), "s.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+	if got, ok := fileContent(imported, "data/index.json"); !ok || got != data {
+		t.Errorf("supporting file over 1 MiB was dropped or changed: ok=%v, %d bytes", ok, len(got))
+	}
+
+	if _, err := parseSkillArchive(buildTestZip(t, map[string]string{
+		"SKILL.md": testSkillMd + strings.Repeat("x", 1<<20),
+	}), "s.skill"); err == nil {
+		t.Error("SKILL.md over 1 MiB must be rejected")
+	}
+}
+
 func TestParseSkillArchive_NameFallbackToWrapperDir(t *testing.T) {
 	noName := "# Title only\n\nNo frontmatter name here.\n"
 	data := buildTestZip(t, map[string]string{
