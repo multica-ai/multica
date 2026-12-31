@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -390,21 +391,32 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// effort option depends on the model, so the switch response is what
 		// describes the session from here on.
 		stateIsCurrent := true
-		// Token usage is keyed by the model the session reports, not the
-		// configured one: a foreign id is ignored and MCode may fall back.
-		sessionModel, _ := acpConfigOptionCurrentValue(sessionOptions, "model")
-		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
-			// A model id from another runtime was never a choice for MCode — an
-			// agent moved here, or a stale manual entry — so the session keeps
-			// the CLI default instead of failing on a value nobody meant here.
-			b.cfg.Logger.Warn("mcode ignoring a model id that is not a MCode model value; using the CLI default", "model", opts.Model)
-		} else if opts.Model != "" {
+		// Keep the session model for releases without per-turn model metadata.
+		sessionModel := mcodeSessionModel(sessionOptions)
+		model, unverified := resolveMcodeModel(sessionOptions, opts.Model)
+		if opts.Model != "" && model == "" {
+			b.cfg.Logger.Warn("mcode ignoring an unknown or ambiguous model id; keeping the session model", "model", opts.Model)
+		} else if model != "" {
 			switched, err := c.request(runCtx, "session/set_config_option", map[string]any{
 				"sessionId": sessionID,
 				"configId":  "model",
-				"value":     opts.Model,
+				"value":     model,
 			})
-			if err != nil {
+			var rpcErr *acpRPCError
+			switch {
+			case err == nil:
+				// Prefer the model MCode reports after the switch.
+				sessionModel = model
+				if current := mcodeSessionModel(switched); current != "" {
+					sessionModel = current
+				}
+				stateIsCurrent = hasACPConfigOptions(switched)
+				if stateIsCurrent {
+					sessionOptions = switched
+				}
+			case unverified && errors.As(err, &rpcErr) && rpcErr.Code == -32602:
+				b.cfg.Logger.Warn("mcode rejected an unverified name; keeping the session model", "model", model)
+			default:
 				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/set_config_option", err)
 				if finalStatus == "failed" {
 					// The member picked this model, so name it and say how to
@@ -417,16 +429,6 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
 				return
 			}
-			if hasACPConfigOptions(switched) {
-				sessionOptions = switched
-			} else {
-				stateIsCurrent = false
-			}
-			// MCode accepted the switch; prefer the model it echoes back.
-			sessionModel = opts.Model
-			if current, ok := acpConfigOptionCurrentValue(switched, "model"); ok {
-				sessionModel = current
-			}
 		}
 		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
 			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
@@ -434,7 +436,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
 		// finished turn.
-		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
+		promptResult, err := c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": prompt + mcpDropNotice},
@@ -484,7 +486,11 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		finalStatus, finalError = failACPRunOnStopReason("mcode", finalStatus, finalError, promptStopReason)
 		var usage map[string]TokenUsage
 		if accumulated := c.accumulatedUsage(); acpUsagePresent(accumulated) {
-			usage = map[string]TokenUsage{mcodeUsageModel(sessionModel): accumulated}
+			usageModel := mcodeTurnModel(promptResult)
+			if usageModel == "" {
+				usageModel = mcodeUsageModel(sessionModel)
+			}
+			usage = map[string]TokenUsage{usageModel: accumulated}
 		}
 		resCh <- Result{
 			Status:         finalStatus,
@@ -505,34 +511,118 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	return session, nil
 }
 
-// looksLikeMcodeModelID reports whether a model string can be a MCode model
-// config value. Those are `m:<provider>:<model>:v:<variant>`; anything else
-// belongs to another runtime.
-func looksLikeMcodeModelID(model string) bool {
-	return strings.HasPrefix(model, "m:")
+// MCode 0.8.3 introduced provider/model[#variant]. Only the first slash
+// separates the provider. Older catalogs use opaque m: selectors with a
+// URL-encoded model name and either :u or :v:<variant>.
+func splitMcodeModelID(id string) (provider, model string) {
+	if strings.HasPrefix(id, "m:") {
+		parts := strings.Split(id, ":")
+		unset := len(parts) == 4 && parts[3] == "u"
+		variant := len(parts) == 5 && parts[3] == "v"
+		if !unset && !variant {
+			return "", ""
+		}
+		name, err := url.PathUnescape(parts[2])
+		if err != nil {
+			return "", ""
+		}
+		return "", strings.TrimSpace(name)
+	}
+	provider, model, ok := strings.Cut(id, "/")
+	if !ok || provider == "" || strings.HasSuffix(model, "#") {
+		return "", ""
+	}
+	model, _, _ = strings.Cut(model, "#")
+	if model == "" {
+		return "", ""
+	}
+	return provider, model
 }
 
-// mcodeUsageModel turns a MCode model config value
-// (`m:<provider>:<model>:v:<variant>`) into the model name token usage is
-// recorded under, e.g. `MiniMax-M4`, so the price tables can resolve it. A
-// value that does not have that shape stays "unknown" rather than guessing.
+// Accept MCode's own namespaces even without a catalog. Other runtimes
+// also use slash-separated IDs, so require session evidence for those.
+func looksLikeMcodeModelID(model string) bool {
+	if strings.HasPrefix(model, "m:") {
+		return true
+	}
+	provider, _ := splitMcodeModelID(model)
+	key, custom := strings.CutPrefix(provider, "custom_provider:")
+	return provider == "minimax" || provider == "minimax_api" || (custom && key != "")
+}
+
+// A bare name is unverified only when the session omitted its catalog.
+// An explicit or advertised selector must still fail if MCode rejects it.
+func resolveMcodeModel(session json.RawMessage, model string) (id string, unverified bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || looksLikeMcodeModelID(model) {
+		return model, false
+	}
+	models := parseACPSessionNewModels(session)
+	if len(models) == 0 && !isRuntimeSpecificModelID(model) {
+		return model, true
+	}
+
+	// Check uniqueness by model name, before MCode resolves the variant.
+	// A legacy CLI needs the exact selector it advertised.
+	base, _, _ := strings.Cut(model, "#")
+	ambiguous := false
+	for _, entry := range models {
+		if entry.ID == model {
+			return model, false
+		}
+		provider, name := splitMcodeModelID(entry.ID)
+		if name == "" || name != base {
+			continue
+		}
+		candidate := entry.ID
+		if provider != "" {
+			candidate = provider + "/" + model
+		} else if name != model {
+			continue
+		}
+		if id != "" && id != candidate {
+			ambiguous = true
+		}
+		id = candidate
+	}
+	if ambiguous {
+		return "", false
+	}
+	return id, false
+}
+
+func mcodeSessionModel(session json.RawMessage) string {
+	if current, ok := acpConfigOptionCurrentValue(session, "model"); ok {
+		return current
+	}
+	return extractACPCurrentModelID(session)
+}
+
+// The turn can report a replacement model after a successful session switch.
+func mcodeTurnModel(result json.RawMessage) string {
+	var response struct {
+		Meta struct {
+			Turn struct {
+				Model struct {
+					ID string `json:"modelId"`
+				} `json:"model"`
+			} `json:"minimax-code/turn"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(result, &response) != nil {
+		return ""
+	}
+	return strings.TrimSpace(response.Meta.Turn.Model.ID)
+}
+
+// Map the selected model to its price-table name on older runtimes that
+// do not include turn metadata.
 func mcodeUsageModel(configValue string) string {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(configValue), "m:")
-	if !ok {
+	_, model := splitMcodeModelID(strings.TrimSpace(configValue))
+	if model == "" {
 		return "unknown"
 	}
-	_, rest, ok = strings.Cut(rest, ":")
-	if !ok {
-		return "unknown"
-	}
-	i := strings.LastIndex(rest, ":v:")
-	if i < 0 {
-		return "unknown"
-	}
-	if model := strings.TrimSpace(rest[:i]); model != "" {
-		return model
-	}
-	return "unknown"
+	return model
 }
 
 func mcodeLoadSessionSupported(result json.RawMessage) bool {

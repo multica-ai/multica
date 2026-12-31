@@ -332,8 +332,8 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
 	case "mcode":
-		// MCode advertises its catalog as the `model` config option in
-		// session/new, which the shared ACP parser reads. A runtime that
+		// MCode advertises its catalog in models or the model config
+		// option, both handled by the shared ACP parser. A runtime that
 		// advertises none degrades to the empty catalog and manual entry.
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverMcodeModels(callCtx, runtimeCmd))
@@ -817,10 +817,8 @@ func discoverTraecliModels(ctx context.Context, runtimeCmd Command) ([]Model, er
 	})
 }
 
-// discoverMcodeModels spins up a throwaway `mcode acp` process and reads the
-// catalog MCode advertises as the `model` config option in session/new. MCode
-// dispatches no session/set_model, so the shared probe switches models through
-// that config option, and a variant MCode refuses is left out of the catalog.
+// MCode added session/set_model in 0.8.3. The shared probe falls back
+// to session/set_config_option on earlier releases.
 func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
 	models, err := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
 		defaultBin:          "mcode",
@@ -831,9 +829,8 @@ func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, erro
 		pruneRejectedModels: true,
 		waitForSessionStart: mcodeWaitForSessionStartup,
 	})
-	// MCode ids are composite (`m:<provider>:<model>:v:<variant>`), so the
-	// shared parser's `provider:` prefix read would group every entry under
-	// "m". Leave them ungrouped.
+	// Keep the picker flat. The shared parser's colon prefix would group
+	// legacy IDs under "m" and unrelated custom providers under one label.
 	for i := range models {
 		models[i].Provider = ""
 	}
