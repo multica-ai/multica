@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -161,5 +162,44 @@ func TestRunTaskPreservesProviderCostWithoutTokens(t *testing.T) {
 				t.Fatalf("usage = %+v, want %+v", result.Usage, tc.want)
 			}
 		})
+	}
+}
+
+func TestTaskUsageEntriesPreserveQoderCredits(t *testing.T) {
+	first := map[string]agent.TokenUsage{"dfmodel": {CreditsMicros: new(int64(1_001_397))}}
+	next := map[string]agent.TokenUsage{
+		"dfmodel": {CreditsMicros: new(int64(12_541_946))},
+		"free":    {CreditsMicros: new(int64(0))},
+		"empty":   {},
+	}
+	entries := taskUsageEntries("qoderclicn", mergeUsage(first, next))
+	if len(entries) != 2 || entries[0].Model != "dfmodel" || entries[1].Model != "free" {
+		t.Fatalf("unexpected usage entries: %+v", entries)
+	}
+	if *first["dfmodel"].CreditsMicros != 1_001_397 {
+		t.Fatal("merge modified the prior usage snapshot")
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Credits *int64 `json:"credits_micros"`
+		Cost    *int64 `json:"cost_usd_ticks"`
+	}
+	if err := json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Credits == nil || *rows[0].Credits != 13_543_343 || rows[0].Cost != nil ||
+		rows[1].Credits == nil || *rows[1].Credits != 0 {
+		t.Fatalf("expected provider credits independent of USD, got %s", data)
+	}
+}
+
+func TestMergeUsageRejectsCreditOverflow(t *testing.T) {
+	usage := map[string]agent.TokenUsage{"m": {CreditsMicros: new(int64(1 << 62)), OutputTokens: 1}}
+	got := mergeUsage(usage, usage)["m"]
+	if got.CreditsMicros != nil || got.OutputTokens != 2 {
+		t.Fatalf("overflow should drop only the invalid total: %+v", got)
 	}
 }

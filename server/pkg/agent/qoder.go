@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +46,39 @@ func qoderDefaultBinary(providerType string) string {
 		return "qoderclicn"
 	}
 	return "qodercli"
+}
+
+// Qoder CN can report zero tokens and bill entirely in provider credits.
+// The model breakdown describes the same total, not additional charges.
+func qoderCNQuota(result json.RawMessage) (*int64, string) {
+	var response struct {
+		Meta struct {
+			Quota struct {
+				Total  *float64        `json:"total_credits"`
+				Models json.RawMessage `json:"model_usage"`
+			} `json:"quota"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(result, &response) != nil {
+		return nil, ""
+	}
+	quota := response.Meta.Quota
+	if quota.Total == nil || *quota.Total < 0 {
+		return nil, ""
+	}
+	micros := math.Round(*quota.Total * 1e6)
+	if micros >= 1<<63 {
+		return nil, ""
+	}
+	// Optional model details may change independently of the credit total.
+	var models []struct {
+		Model string `json:"model"`
+	}
+	var model string
+	if json.Unmarshal(quota.Models, &models) == nil && len(models) == 1 {
+		model = strings.TrimSpace(models[0].Model)
+	}
+	return new(int64(micros)), model
 }
 
 var qoderReaderDrainGrace = 2 * time.Second
@@ -357,7 +392,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Let the daemon pin the resume pointer while the turn is in flight.
 		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
 		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
-		_, err = c.request(runCtx, "session/prompt", map[string]any{
+		promptResult, err := c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": userText + mcpDropNotice},
@@ -444,8 +479,17 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 
 		u := c.accumulatedUsage()
 
+		// A resumed session may include earlier charges in total_credits.
+		// Without a baseline, only attribute credits from fresh sessions.
+		if b.defaultExecutable == "qoderclicn" && opts.ResumeSessionID == "" && err == nil {
+			credits, billedModel := qoderCNQuota(promptResult)
+			u.CreditsMicros = credits
+			if strings.TrimSpace(opts.Model) == "" && billedModel != "" {
+				effectiveModel = billedModel
+			}
+		}
 		var usageMap map[string]TokenUsage
-		if acpUsagePresent(u) {
+		if acpUsagePresent(u) || u.CreditsMicros != nil {
 			model := effectiveModel
 			if model == "" {
 				model = "unknown"

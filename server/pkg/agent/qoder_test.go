@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -250,7 +251,7 @@ done
 	`
 }
 
-func fakeQoderACPUsageWithDefaultModelScript() string {
+func fakeQoderACPUsageWithDefaultModelScript(usage string) string {
 	return `#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -258,11 +259,14 @@ while IFS= read -r line; do
     *'"method":"initialize"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
       ;;
-    *'"method":"session/new"'*)
+    *'"method":"session/new"'*|*'"method":"session/resume"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses_model","models":{"currentModelId":"qoder:auto","availableModels":[{"modelId":"qoder:auto","name":"Qoder Auto"}]}}}\n' "$id"
       ;;
+    *'"method":"session/set_model"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+      ;;
     *'"method":"session/prompt"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":17,"outputTokens":5,"cachedReadTokens":3,"cachedWriteTokens":2,"costUsdTicks":900}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn",` + usage + `}}\n' "$id"
       exit 0
       ;;
   esac
@@ -867,11 +871,63 @@ func TestQoderPromotesTerminalProviderErrorWithOutput(t *testing.T) {
 	}
 }
 
+func TestQoderCNReportsCreditsWithoutTokens(t *testing.T) {
+	t.Parallel()
+
+	const quota = `"usage":{"inputTokens":0,"outputTokens":0},"_meta":{"quota":{"total_credits":1.001397,"credits_by_model":{"dfmodel":1.001397},"model_usage":[{"model":"dfmodel"}]}}`
+	charge := TokenUsage{CreditsMicros: new(int64(1_001_397))}
+	for _, tc := range []struct {
+		name   string
+		fields string
+		opts   ExecOptions
+		want   map[string]TokenUsage
+	}{
+		{"billed model", quota, ExecOptions{}, map[string]TokenUsage{"dfmodel": charge}},
+		{"explicit model", quota, ExecOptions{Model: "chosen"}, map[string]TokenUsage{"chosen": charge}},
+		{"resumed without baseline", quota, ExecOptions{ResumeSessionID: "ses_model"}, nil},
+		{"resumed keeps tokens", `"usage":{"inputTokens":2},"_meta":{"quota":{"total_credits":3}}`,
+			ExecOptions{ResumeSessionID: "ses_model"}, map[string]TokenUsage{"qoder:auto": {InputTokens: 2}}},
+		{"bad model keeps credits", `"_meta":{"quota":{"total_credits":1.001397,"model_usage":[{"model":123}]}}`,
+			ExecOptions{}, map[string]TokenUsage{"qoder:auto": charge}},
+		{"multiple models", `"_meta":{"quota":{"total_credits":12.541945679999998,"model_usage":[{"model":"a"},{"model":"b"}]}}`,
+			ExecOptions{}, map[string]TokenUsage{"qoder:auto": {CreditsMicros: new(int64(12_541_946))}}},
+		{"free", `"_meta":{"quota":{"total_credits":0}}`, ExecOptions{}, map[string]TokenUsage{"qoder:auto": {CreditsMicros: new(int64(0))}}},
+		{"missing", `"usage":{"inputTokens":0}`, ExecOptions{}, nil},
+		{"negative", `"_meta":{"quota":{"total_credits":-1}}`, ExecOptions{}, nil},
+		{"overflow", `"_meta":{"quota":{"total_credits":1e20}}`, ExecOptions{}, nil},
+		{"malformed preserves tokens", `"usage":{"inputTokens":2},"_meta":{"quota":{"total_credits":"bad"}}`,
+			ExecOptions{}, map[string]TokenUsage{"qoder:auto": {InputTokens: 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := filepath.Join(t.TempDir(), "qoderclicn")
+			writeTestExecutable(t, fakePath, []byte(fakeQoderACPUsageWithDefaultModelScript(tc.fields)))
+			backend, err := New("qoderclicn", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.opts.Timeout = 10 * time.Second
+			session, err := backend.Execute(t.Context(), "hi", tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "completed" {
+				t.Fatalf("status=%q err=%q", result.Status, result.Error)
+			}
+			if !reflect.DeepEqual(result.Usage, tc.want) {
+				t.Fatalf("usage = %+v, want %+v", result.Usage, tc.want)
+			}
+		})
+	}
+}
+
 func TestQoderBackendAttributesUsageToACPDefaultModel(t *testing.T) {
 	t.Parallel()
 
 	fakePath := filepath.Join(t.TempDir(), "qodercli")
-	writeTestExecutable(t, fakePath, []byte(fakeQoderACPUsageWithDefaultModelScript()))
+	writeTestExecutable(t, fakePath, []byte(fakeQoderACPUsageWithDefaultModelScript(`"usage":{"inputTokens":17,"outputTokens":5,"cachedReadTokens":3,"cachedWriteTokens":2,"costUsdTicks":900}`)))
 
 	backend, err := New("qoder", Config{ExecutablePath: fakePath, Logger: slog.Default()})
 	if err != nil {
