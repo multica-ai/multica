@@ -43,32 +43,43 @@ func webhookTriggerIDFromContext(ctx context.Context) string {
 	return v
 }
 
-// webhookIngressPathPrefix is the public webhook ingress path. The path
-// segment after this prefix IS a bearer credential, so the logger must
-// redact it — see redactWebhookPath.
-const webhookIngressPathPrefix = "/api/webhooks/autopilots/"
+// credentialPathPrefixes are the routes whose next path segment IS a bearer
+// credential, so the logger must redact it (see redactCredentialPath): the
+// webhook ingress token and the invite code of a share link preview.
+var credentialPathPrefixes = []string{
+	"/api/webhooks/autopilots/",
+	"/api/share-links/",
+}
 
-// redactWebhookPath returns a logger-safe version of a request path. For
-// the autopilot webhook ingress path the trailing token segment is replaced
-// with "[redacted]"; every other path passes through untouched.
+// shareLinkJoinPath shares the preview's prefix but carries the code in its
+// body.
+const shareLinkJoinPath = "/api/share-links/join"
+
+// redactCredentialPath returns a logger-safe version of a request path. The
+// segment after a credential prefix is replaced with "[redacted]"; every
+// other path passes through untouched.
 //
 // Why this exists: r.URL.Path for a successful webhook delivery is
 // "/api/webhooks/autopilots/awt_<32-byte-base64>", and the token is the
 // only credential gating the route. Without redaction, every successful
 // delivery prints a replayable URL into the structured log stream.
-func redactWebhookPath(path string) string {
-	if !strings.HasPrefix(path, webhookIngressPathPrefix) {
+func redactCredentialPath(path string) string {
+	if path == shareLinkJoinPath {
 		return path
 	}
-	rest := path[len(webhookIngressPathPrefix):]
-	if rest == "" {
-		return path
+	for _, prefix := range credentialPathPrefixes {
+		rest, ok := strings.CutPrefix(path, prefix)
+		if !ok || rest == "" {
+			continue
+		}
+		// Preserve any sub-path after the credential (currently none, but
+		// defensive).
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			return prefix + "[redacted]" + rest[slash:]
+		}
+		return prefix + "[redacted]"
 	}
-	// Preserve any sub-path after the token (currently none, but defensive).
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		return webhookIngressPathPrefix + "[redacted]" + rest[slash:]
-	}
-	return webhookIngressPathPrefix + "[redacted]"
+	return path
 }
 
 // boundedBuffer captures up to Cap bytes from a stream then silently drops the
@@ -167,7 +178,7 @@ func RequestLogger(next http.Handler) http.Handler {
 
 		attrs := []any{
 			"method", r.Method,
-			"path", redactWebhookPath(r.URL.Path),
+			"path", redactCredentialPath(r.URL.Path),
 			"status", status,
 			"duration", duration.Round(time.Microsecond).String(),
 		}
@@ -179,6 +190,17 @@ func RequestLogger(next http.Handler) http.Handler {
 		}
 		if uid := r.Header.Get("X-User-ID"); uid != "" {
 			attrs = append(attrs, "user_id", uid)
+		}
+		if meta := RequestMetaFromContext(r.Context()); meta != nil {
+			if meta.ClientIP.IsValid() {
+				attrs = append(attrs, "client_ip", meta.ClientIP.String())
+			}
+			if p, ok := meta.Principal(); ok {
+				attrs = append(attrs, "credential_type", string(p.CredentialType))
+				if p.Client != "" {
+					attrs = append(attrs, "session_client", p.Client)
+				}
+			}
 		}
 		if tid := webhookTriggerIDFromContext(r.Context()); tid != "" {
 			attrs = append(attrs, "webhook_trigger_id", tid)

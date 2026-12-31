@@ -76,7 +76,7 @@ func smallAggregateWriteRaces(e *fkFreeEnv) []parentWriteRace {
 		if err != nil {
 			return err
 		}
-		if _, err := qtx.CancelAgentTasksByTriggerComment(ctx, target.ID); err != nil {
+		if _, err := qtx.CancelAgentTasksByTriggerComment(ctx, db.CancelAgentTasksByTriggerCommentParams{IssueID: target.IssueID, CommentID: target.ID}); err != nil {
 			return err
 		}
 		ids := []pgtype.UUID{target.ID}

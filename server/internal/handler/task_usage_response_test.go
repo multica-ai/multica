@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestListTasksByIssueHydratesUsage guards the per-run token figure on the
@@ -34,7 +36,7 @@ func TestListTasksByIssueHydratesUsage(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	newTask := func(status string) string {
 		var id string
@@ -45,7 +47,7 @@ func TestListTasksByIssueHydratesUsage(t *testing.T) {
 		`, agentID, status, issueID).Scan(&id); err != nil {
 			t.Fatalf("create task: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, id) })
 		return id
 	}
 

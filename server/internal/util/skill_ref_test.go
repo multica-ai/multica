@@ -47,3 +47,13 @@ func TestExtractActiveSkillRefs(t *testing.T) {
 		}
 	})
 }
+
+func TestPlainSkillRefs(t *testing.T) {
+	got := PlainSkillRefs("Run [$deploy](slash://skill/id-1), then [/review](slash://skill/id-2) the [docs](https://example.com).")
+	if want := "Run deploy, then review the [docs](https://example.com)."; got != want {
+		t.Errorf("PlainSkillRefs() = %q, want %q", got, want)
+	}
+	if refs := ExtractActiveSkillRefs(got); len(refs) != 0 {
+		t.Errorf("still invokes %+v", refs)
+	}
+}

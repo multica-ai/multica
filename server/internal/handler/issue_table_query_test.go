@@ -390,7 +390,7 @@ func TestIssueTableWorkingIssueProjectionMatchesTaskIssuesNotAssignees(t *testin
 			t.Fatalf("insert issue %q: %v", title, err)
 		}
 		t.Cleanup(func() {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 		})
 		return issueID
 	}
@@ -628,7 +628,7 @@ func TestIssueTableRowsCommitsBeforeBestEffortEnrichment(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -713,7 +713,7 @@ func TestIssueTableStatusGroupingOverOneThousandRows(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -1094,7 +1094,7 @@ func TestIssueTableAssigneeNamesResolveAfterGrouping(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -1174,7 +1174,7 @@ func TestIssueTableCompoundParentGroupsReturnExactStatusCells(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -1390,7 +1390,7 @@ func TestIssueTableHierarchyDoesNotCrossGroups(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 
@@ -1581,7 +1581,7 @@ func TestIssueTableHierarchyRootKeysetPagination(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 

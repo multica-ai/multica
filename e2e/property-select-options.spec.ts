@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 for (const type of ["select", "multi_select"] as const) {
   test(`edits and selects from 200 ${type} options`, async ({ page }) => {
@@ -20,10 +21,7 @@ for (const type of ["select", "multi_select"] as const) {
       });
       const token = api.getToken();
       if (!token) throw new Error("Owner login did not return a token");
-      await page.addInitScript((value) => {
-        localStorage.setItem("multica_token", value);
-        localStorage.setItem("multica:chat:isOpen", "false");
-      }, token);
+      await signIn(page, token);
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(`/${workspace.slug}/settings?tab=properties`);
       await page.getByRole("button", { name: "Actions for Services", exact: true }).click();

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_CLIP_UNTIL_SETTLED, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
 function CollapsibleSlotInner({
@@ -22,10 +22,15 @@ function CollapsibleSlotInner({
       animate={{
         opacity: 1,
         height: "auto",
-        transitionEnd: { overflow: "visible" },
+        transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+        ...UI_CLIP_UNTIL_SETTLED,
       }}
-      exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-      transition={{ duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+      exit={{
+        opacity: 0,
+        height: 0,
+        overflow: "hidden",
+        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
       className={cn("shrink-0", !isPresent && "pointer-events-none")}
     >
       {children}

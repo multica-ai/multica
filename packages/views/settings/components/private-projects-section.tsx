@@ -72,6 +72,13 @@ export function PrivateProjectsSection() {
     return names.join(", ");
   };
 
+  // Hide the entire section when there are no private projects (and while
+  // initially loading, so workspaces without private projects never flash a
+  // ghost card). Keep error state visible so owners can retry a failed read.
+  if (!isError && (!projects || projects.length === 0)) {
+    return null;
+  }
+
   return (
     <SettingsSection
       anchor="private-projects"
@@ -85,14 +92,8 @@ export function PrivateProjectsSection() {
               {t(($) => $.private_projects.retry)}
             </Button>
           </SettingsRow>
-        ) : !projects ? (
-          <div className="min-h-16" aria-busy="true" />
-        ) : projects.length === 0 ? (
-          <p className="px-4 py-5 text-body text-muted-foreground">
-            {t(($) => $.private_projects.empty)}
-          </p>
         ) : (
-          projects.map((project) => (
+          (projects ?? []).map((project) => (
             <SettingsRow
               key={project.id}
               label={
@@ -107,9 +108,9 @@ export function PrivateProjectsSection() {
               description={memberNames(project)}
             >
               {project.is_member ? (
-                <div className="flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
-                    <Check className="size-3.5" aria-hidden="true" />
+                <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
+                    <Check className="size-3.5 shrink-0" aria-hidden="true" />
                     {t(($) => $.private_projects.member)}
                   </span>
                   <Button

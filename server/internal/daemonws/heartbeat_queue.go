@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"runtime/debug"
 
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -88,6 +89,18 @@ func (c *client) runHeartbeats() {
 // processHeartbeat invokes the hub's heartbeat handler for one queued beat and
 // writes back a daemon:heartbeat_ack.
 func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload) {
+	// The worker runs outside the HTTP middleware chain, so an unrecovered panic
+	// would take down the whole server process. Recover per beat, not around the
+	// worker loop: the beat goes unacknowledged and the queue keeps draining.
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("daemon websocket heartbeat handler panicked",
+				"daemon_id", c.identity.DaemonID,
+				"runtime_id", payload.RuntimeID,
+				"panic", r,
+				"stack", string(debug.Stack()))
+		}
+	}()
 	// The runtime may have been invalidated (deleted, membership revoked)
 	// while this beat waited in the queue; refreshing its liveness now would
 	// keep a runtime alive that the server already let go.
@@ -116,6 +129,11 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 	if ack == nil {
 		return
 	}
+	// The daemon remembers the capabilities until it disconnects, so repeating
+	// them on every ack only costs bandwidth.
+	if c.capabilitiesSent {
+		ack.ServerCapabilities = nil
+	}
 	frame, err := json.Marshal(protocol.Message{
 		Type:    protocol.EventDaemonHeartbeatAck,
 		Payload: mustMarshalRaw(ack),
@@ -129,5 +147,12 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 		slog.Debug("daemon websocket heartbeat ack dropped",
 			"daemon_id", c.identity.DaemonID,
 			"runtime_id", payload.RuntimeID)
+		return
+	}
+	// Only a queued ack counts: a daemon that never sees the capabilities stays
+	// on HTTP claims and the short cancellation poll until it reconnects. It
+	// also returns from a runtime_gone ack before reading them.
+	if len(ack.ServerCapabilities) > 0 && !ack.RuntimeGone {
+		c.capabilitiesSent = true
 	}
 }

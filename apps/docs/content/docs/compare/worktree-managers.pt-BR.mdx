@@ -54,7 +54,7 @@ Para trabalhar diretamente em uma pasta existente na sua máquina, adicione-a co
 
 ## O Multica é um rastreador de tarefas para agentes de código com IA?
 
-Sim, mas um rastreador compartilhado. As tarefas do Multica são projetadas para que agentes possam assumi-las: um agente pode ser o responsável, reporta o progresso em comentários, move o status para `in_review` (Em revisão) quando entrega e cria subtarefas com etapas para trabalhos maiores. Os agentes usam a [CLI do Multica](/cli) para ler e atualizar tarefas.
+Sim, mas um rastreador compartilhado. As tarefas do Multica são projetadas para que agentes possam assumi-las: um agente pode ser o responsável, publicar o resultado em um comentário, mudar o status para `in_review` (Em revisão) na entrega e criar subtarefas com etapas para trabalhos maiores. Os agentes usam a [CLI do Multica](/cli) para ler e atualizar tarefas.
 
 O Beads segue uma abordagem diferente: as tarefas vivem em um banco de dados Dolt ao lado do código, e os agentes leem e reivindicam tarefas por meio do `bd`. Ele é ideal para agentes que precisam de memória estruturada e rastreamento de dependências dentro de um repositório. O Multica é ideal para equipes que querem pessoas e agentes no mesmo quadro, com controle de acesso e histórico de execuções.
 

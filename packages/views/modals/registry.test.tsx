@@ -38,10 +38,7 @@ vi.mock("./rename-issue", async () => {
   };
 });
 
-vi.mock("./limit-recovery-dialog", () => ({
-  LimitRecoveryDialog: () => null,
-}));
-
+vi.mock("../run-verification", () => ({ HeldRunsModal: () => null, SecondFactorPromptHost: () => null }));
 vi.mock("../extensions", () => ({
   getProjectFoldersExtension: () => null,
   getSecretScanningExtension: () => null,

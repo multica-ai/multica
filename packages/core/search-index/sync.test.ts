@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryIndexStore, SEARCH_INDEX_SCHEMA_VERSION } from "./store";
 import { IndexFetchError, WorkspaceIndex, type WorkspaceIndexOptions } from "./sync";
 import { FakeServer, commentRecord, issueRecord } from "./testing";
@@ -25,6 +25,7 @@ async function started(index: WorkspaceIndex): Promise<void> {
 
 afterEach(async () => {
   await Promise.all(indexes.splice(0).map((index) => index.dispose()));
+  vi.useRealTimers();
 });
 
 describe("WorkspaceIndex", () => {
@@ -272,6 +273,82 @@ describe("WorkspaceIndex", () => {
 
     await index.sync();
     expect(index.isServing()).toBe(true);
+  });
+
+  it("keeps serving when the first failure comes long after the last good catch-up", async () => {
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Quiet") });
+    const { index } = makeIndex(server);
+    await started(index);
+
+    // A quiet half hour, then one poll hits a network blip.
+    clock += 30 * 60_000;
+    server.failNext.changes = new Error("offline");
+    await index.sync();
+    expect(index.isServing()).toBe(true);
+
+    clock += 10 * 60_000 - 1;
+    expect(index.isServing()).toBe(true);
+    clock += 1;
+    expect(index.isServing()).toBe(false);
+  });
+
+  it("polls half an hour after the last good catch-up while realtime is live, and every 5 minutes otherwise", async () => {
+    vi.useFakeTimers();
+    const minutes = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Polled") });
+    let live = true;
+    const index = new WorkspaceIndex("user:ws", new MemoryIndexStore(), server, { isRealtimeLive: () => live });
+    indexes.push(index);
+    await started(index);
+    const syncs = () => server.calls.filter((call) => call === "changes").length;
+    expect(syncs()).toBe(1);
+
+    await minutes(29);
+    expect(syncs()).toBe(1);
+    await minutes(2);
+    expect(syncs()).toBe(2);
+
+    // An event's catch-up at minute 51 makes the poll at minute 60 needless.
+    await minutes(20);
+    index.requestSync();
+    await minutes(1);
+    expect(syncs()).toBe(3);
+    await minutes(20);
+    expect(syncs()).toBe(3);
+    // ... but the next one still comes within half an hour.
+    await minutes(9);
+    expect(syncs()).toBe(4);
+
+    live = false;
+    await minutes(15);
+    expect(syncs()).toBe(7);
+  });
+
+  it("catches up at once on syncNow, except while a retry is backing off", async () => {
+    vi.useFakeTimers();
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "Prompt") });
+    const { index } = makeIndex(server, undefined, { syncDebounceMs: 2_000, retryBaseMs: 60_000, random: () => 0.5 });
+    await started(index);
+    const syncs = () => server.calls.filter((call) => call === "changes").length;
+
+    // Takes over a debounced catch-up instead of adding one.
+    index.requestSync();
+    index.syncNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(syncs()).toBe(2);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(syncs()).toBe(2);
+
+    server.failNext.changes = new Error("offline");
+    await index.sync();
+    index.syncNow();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(syncs()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(syncs()).toBe(4);
   });
 
   it("reloads from the store when another context advanced the copy", async () => {

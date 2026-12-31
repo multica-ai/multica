@@ -1,7 +1,12 @@
 # --- Build stage ---
 FROM golang:1.27.4-alpine AS builder
 
-RUN apk add --no-cache git
+# Package sources. Override them to build behind a mirror.
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+ARG GOPROXY=https://proxy.golang.org,direct
+
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|" /etc/apk/repositories && \
+    apk add --no-cache git
 
 WORKDIR /src
 
@@ -31,12 +36,14 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o bin/ \
       ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
-      ./cmd/agent_secrets ./cmd/rekey_secrets
+      ./cmd/agent_secrets ./cmd/rekey_secrets ./cmd/reset_two_factor
 
 # --- Runtime stage ---
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata
+ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
+RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR}|" /etc/apk/repositories && \
+    apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
 
@@ -48,6 +55,7 @@ COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
 COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
+COPY --from=builder /src/server/bin/reset_two_factor .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
 # /app is the server root (/app/server is the server binary), so the ee

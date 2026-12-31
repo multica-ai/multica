@@ -12,29 +12,14 @@ import {
   useToggleIssueSubscriber,
   useUnsubscribeFromIssueSubtree,
 } from "@multica/core/issues/mutations";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 // Imported from the defining module, not the "@multica/core/api" barrel: the
 // barrel drags the client singleton and ws-client into the module graph of
 // every consumer of this hook, which measurably slowed test startup and tipped
 // an unrelated timing-sensitive suite over its waitFor budget.
-import { ApiError } from "@multica/core/api/errors";
+import { isMissingRouteError } from "@multica/core/api/errors";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
-
-/**
- * True only for the deploy-skew 404: a backend that predates
- * /unsubscribe/subtree, where chi answers an unknown ROUTE with plain text.
- *
- * Not every 404 means that. The same endpoint on a current backend returns a
- * structured JSON 404 when the issue is deleted or not visible, and telling
- * that user to "wait for the next update" is wrong advice. ApiError.body is the
- * discriminator: parseErrorBody leaves it undefined when the response was not
- * JSON, and populated when the server sent a real error document
- * (MUL-5483 review round 8).
- */
-function isMissingRouteError(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 404 && err.body === undefined;
-}
 
 export function useIssueSubscribers(issueId: string, userId?: string) {
   const qc = useQueryClient();
@@ -46,14 +31,8 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
   const toggleMutation = useToggleIssueSubscriber(issueId);
   const subtreeMutation = useUnsubscribeFromIssueSubtree(issueId);
 
-  // Reconnect recovery
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.subscribers(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "subscriber:added",

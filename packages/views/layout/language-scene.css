@@ -1,0 +1,124 @@
+/* This is a one-shot illustration. Only the label transition controls UI
+   motion. Nothing waits for the scenery, including another selection. */
+.language-scene {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  right: -6px;
+  bottom: -7px;
+  width: calc(100% + 12px);
+  max-height: calc(100% + 12px);
+}
+.dark .language-scene {
+  filter: brightness(0.88) saturate(0.94);
+}
+.trip-far {
+  animation: trip-rise 2.07s linear 0.2s both;
+}
+.trip-near {
+  animation: trip-rise 1.74s linear 0.4s both;
+}
+.trip-air {
+  animation: trip-float 1.97s linear 0.14s both;
+}
+.trip-road {
+  animation: trip-wipe 2.06s linear 0.15s both;
+}
+.trip-train {
+  animation: trip-drive 2.05s linear 0.16s both;
+}
+.trip-vehicle {
+  animation: trip-cross 2.05s linear 0.16s both;
+}
+@keyframes trip-rise {
+  0% {
+    transform: translateY(117px);
+    animation-timing-function: cubic-bezier(0.17, 0.78, 0.33, 1);
+  }
+  40% {
+    transform: translateY(0);
+  }
+  85% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.95, 0.6);
+  }
+  100% {
+    transform: translateY(117px);
+  }
+}
+@keyframes trip-wipe {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  18%,
+  80% {
+    clip-path: inset(0);
+  }
+  100% {
+    clip-path: inset(0 0 0 100%);
+  }
+}
+@keyframes trip-drive {
+  from {
+    transform: translate(-46px, 109px);
+  }
+  to {
+    transform: translate(381px, 109px);
+  }
+}
+@keyframes trip-cross {
+  from {
+    transform: translate(-17px, 109px);
+  }
+  to {
+    transform: translate(268px, 109px);
+  }
+}
+@keyframes trip-float {
+  0% {
+    opacity: 0;
+    transform: translate(32px, -8px);
+  }
+  22%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-38px, 35px);
+  }
+}
+.account-language-arrival [data-slot="dropdown-menu-item"] > span,
+.account-language-arrival [data-slot="dropdown-menu-sub-trigger"] > span {
+  animation: trip-label var(--duration-ui-standard) var(--ease-ui-out);
+}
+@keyframes trip-label {
+  from {
+    opacity: 0.2;
+    filter: blur(2.5px);
+    transform: translateY(3px);
+  }
+}
+.language-scene ~ [role="menuitem"] .trip-link {
+  background: color-mix(in srgb, var(--surface-raised) 80%, transparent);
+  box-shadow: 0 0 6px 4px color-mix(in srgb, var(--surface-raised) 80%, transparent);
+}
+.language-scene ~ [role="menuitem"] > svg:last-child {
+  color: var(--muted-foreground);
+  filter: drop-shadow(0 0 1px var(--surface-raised)) drop-shadow(0 0 2px var(--surface-raised));
+}
+@media (prefers-reduced-motion: reduce) {
+  .language-scene {
+    display: none;
+  }
+  .trip-far,
+  .trip-near,
+  .trip-air,
+  .trip-road,
+  .trip-train,
+  .trip-vehicle,
+  .account-language-arrival [data-slot="dropdown-menu-item"] > span,
+  .account-language-arrival [data-slot="dropdown-menu-sub-trigger"] > span {
+    animation: none;
+  }
+}

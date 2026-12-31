@@ -29,21 +29,21 @@ func accessAllowlistEmailLookup(queries *db.Queries) auth.UserEmailLookup {
 	}
 }
 
-// accountDeletedLookup backs auth.AccountStates: a user id that does not parse
+// accountStateLookup backs auth.AccountStates: a user id that does not parse
 // or does not exist reads as live, like the allowlist lookup above.
-func accountDeletedLookup(queries *db.Queries) auth.AccountDeletedLoader {
-	return func(ctx context.Context, userID string) (bool, error) {
+func accountStateLookup(queries *db.Queries) auth.AccountStateLoader {
+	return func(ctx context.Context, userID string) (auth.AccountState, error) {
 		id, err := util.ParseUUID(userID)
 		if err != nil {
-			return false, nil
+			return auth.AccountLive, nil
 		}
-		deletedAt, err := queries.GetUserDeletedAt(ctx, id)
+		row, err := queries.GetUserAccountState(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+			return auth.AccountLive, nil
 		}
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		return deletedAt.Valid, nil
+		return auth.AccountStateOf(row.DeletedAt.Valid, row.SuspendedAt.Valid), nil
 	}
 }

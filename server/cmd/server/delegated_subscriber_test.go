@@ -251,6 +251,79 @@ func TestDelegatedSubscribe_ChainRootDecidesBelowTheFirstHop(t *testing.T) {
 	}
 }
 
+// createWakeupTaskInChain inserts the run a registered wakeup starts. delegatedFrom
+// is the run that registered the wakeup, invalid when a member did it directly.
+// An empty mode is a run queued before the mode was recorded.
+func createWakeupTaskInChain(t *testing.T, agentID, runtimeID string, originator pgtype.UUID, mode string, delegatedFrom pgtype.UUID) pgtype.UUID {
+	t.Helper()
+	wakeupContext := `{}`
+	if mode != "" {
+		wakeupContext = `{"wakeup_mode":"` + mode + `"}`
+	}
+	return util.MustParseUUID(workspaceFixture(t).Task(t, agentID, testutil.Cols{
+		"runtime_id":             runtimeID,
+		"originator_user_id":     originator,
+		"accountable_user_id":    originator,
+		"originator_source":      "trigger_owner",
+		"trigger_evidence_kind":  "issue_wakeup",
+		"delegated_from_task_id": delegatedFrom,
+		"context":                wakeupContext,
+	}))
+}
+
+// TestDelegatedSubscribe_OneShotWakeupContinuesTheRequest is GH #13319: "check
+// again in five minutes and file what you find" is still the member's request
+// after the wait, so the issues it files subscribe them. A recurring wakeup is
+// an automation, which MUL-7051 keeps from subscribing whoever set it up, and it
+// stays one wherever it sits in the chain.
+func TestDelegatedSubscribe_OneShotWakeupContinuesTheRequest(t *testing.T) {
+	queries := db.New(testPool)
+	bus := events.New()
+	registerSubscriberListeners(bus, testPool)
+
+	agentID, runtimeID := firstFixtureAgent(t)
+	human := util.MustParseUUID(testUserID)
+
+	for _, tc := range []struct {
+		name string
+		root string
+		// hops from the root down to the run that files the issue.
+		hops []string
+		want bool
+	}{
+		{"one-shot", "direct_human", []string{"once"}, true},
+		{"one-shot, then handed to another agent", "direct_human", []string{"once", "delegation"}, true},
+		{"one-shot set by a one-shot", "direct_human", []string{"once", "once"}, true},
+		{"one-shot set by an autopilot's run", "trigger_owner", []string{"once"}, false},
+		{"recurring", "direct_human", []string{"continuous"}, false},
+		{"recurring, then handed to another agent", "direct_human", []string{"continuous", "delegation"}, false},
+		{"one-shot set by a recurring one", "direct_human", []string{"continuous", "once"}, false},
+		{"queued before the mode was recorded", "direct_human", []string{""}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := createAgentTaskInChain(t, agentID, runtimeID, human, tc.root, pgtype.UUID{})
+			for _, hop := range tc.hops {
+				if hop == "delegation" {
+					run = createAgentTaskInChain(t, agentID, runtimeID, human, hop, run)
+				} else {
+					run = createWakeupTaskInChain(t, agentID, runtimeID, human, hop, run)
+				}
+			}
+			issueID := createAgentOriginIssue(t, agentID, "agent_create", run, pgtype.UUID{})
+
+			publishAgentIssueCreated(bus, issueID, agentID)
+
+			want := ""
+			if tc.want {
+				want = "delegated"
+			}
+			if got := subscriberReason(t, queries, issueID, "member", testUserID); got != want {
+				t.Fatalf("subscriber reason = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestDelegatedSubscribe_LineageWalkStopsAt32Hops pins the one place the fix is
 // not exact. Resolving WHO the human is has no depth limit — the originator is
 // copied onto every run — but proving the chain BEGAN with them means walking to
@@ -345,6 +418,13 @@ func TestDelegatedSubscribe_ForeignLineageResolvesNobody(t *testing.T) {
 			origin: func() pgtype.UUID {
 				return createAgentTaskInChain(t, agentID, runtimeID,
 					util.MustParseUUID(testUserID), "delegation", foreignRoot)
+			},
+		},
+		{
+			name: "a local one-shot wakeup claims a foreign parent",
+			origin: func() pgtype.UUID {
+				return createWakeupTaskInChain(t, agentID, runtimeID,
+					util.MustParseUUID(testUserID), "once", foreignRoot)
 			},
 		},
 	} {

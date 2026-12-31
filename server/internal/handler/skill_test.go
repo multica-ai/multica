@@ -516,7 +516,7 @@ func TestFetchFromSkillsSh_TreeFileCountCapFailsFastWithoutDownloads(t *testing.
 // The total-byte cap is likewise enforced from tree sizes before any download.
 func TestFetchFromSkillsSh_TreeTotalByteCapFailsFast(t *testing.T) {
 	tree := []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob"}}
-	for i := 0; i < 9; i++ { // 9 MiB total > 8 MiB bundle cap, each at the per-file cap
+	for i := 0; i < 5; i++ { // 10 MiB total > 8 MiB bundle cap, each at the per-file cap
 		tree = append(tree, githubTreeEntry{
 			Path: fmt.Sprintf("skills/foo/big-%d.md", i),
 			Type: "blob",
@@ -537,6 +537,51 @@ func TestFetchFromSkillsSh_TreeTotalByteCapFailsFast(t *testing.T) {
 		if strings.Contains(req, "big-") {
 			t.Fatalf("no supporting file should be downloaded before the cap check, saw %q", req)
 		}
+	}
+}
+
+// impeccable ships a 1.05 MiB JSON index in a 2.2 MB bundle, so the per-file cap
+// must leave room for it. (GitHub #5134)
+func TestFetchFromSkillsSh_ImportsSupportingFileOver1MiB(t *testing.T) {
+	const size = 1100013
+	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/acme/skills/main/skills/foo/data/index.json" {
+			w.Write(bytes.Repeat([]byte("x"), size))
+			return
+		}
+		treeOnlySkillFixture([]githubTreeEntry{
+			{Path: "skills/foo/SKILL.md", Type: "blob"},
+			{Path: "skills/foo/data/index.json", Type: "blob", Size: size},
+		})(w, r)
+	})
+
+	result, err := fetchFromSkillsSh(t.Context(), client, "https://skills.sh/acme/skills/foo")
+	if err != nil {
+		t.Fatalf("fetchFromSkillsSh: %v", err)
+	}
+	if len(result.files) != 1 || result.files[0].path != "data/index.json" || len(result.files[0].content) != size {
+		t.Fatalf("supporting file was not imported whole: %d files, %d bytes", len(result.files), result.bundleSize)
+	}
+}
+
+// SKILL.md keeps its own 1 MiB cap even though supporting files may be larger.
+func TestFetchFromGitHub_SkillMdOver1MiBFailsImport(t *testing.T) {
+	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/skills/commits/main":
+			w.Write([]byte("deadbeef"))
+		case "/acme/skills/main/foo/SKILL.md":
+			w.Write([]byte("---\nname: foo\n---\n" + strings.Repeat("x", 1<<20)))
+		case "/repos/acme/skills/contents/foo":
+			writeJSON(w, http.StatusOK, []githubContentEntry{})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	_, err := fetchFromGitHub(t.Context(), client, "https://github.com/acme/skills/tree/main/foo")
+	if err == nil || !isCapError(err) || !strings.Contains(err.Error(), "1048576 byte limit") {
+		t.Fatalf("error = %v, want the SKILL.md byte limit", err)
 	}
 }
 
@@ -1489,7 +1534,7 @@ func TestFetchRawFile_ReturnsErrorOnOversizedFile(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := fetchRawFile(t.Context(), &http.Client{}, server.URL+"/big.bin")
+	_, err := fetchRawFile(t.Context(), &http.Client{}, server.URL+"/big.bin", maxImportFileSize)
 	if err == nil {
 		t.Fatal("expected error for oversized file, got nil")
 	}

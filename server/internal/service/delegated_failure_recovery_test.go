@@ -1363,7 +1363,7 @@ func TestDelegatedFailureRecoveryKeepsSquadUsage(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
-		f.pool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		f.pool.Exec(context.Background(), dbfx.DeleteSquadByID, squadID)
 	})
 	if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, f.coordinator); err != nil {
 		t.Fatalf("seed squad member: %v", err)

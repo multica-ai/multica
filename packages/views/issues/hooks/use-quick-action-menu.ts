@@ -13,7 +13,7 @@ import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
 import { issueDetailOptions, issueKeys } from "@multica/core/issues/queries";
 import { buildQuickActionBody, quickActionListOptions } from "@multica/core/quick-actions";
 import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
-import type { Agent, AgentSkillSummary, AgentTask, Issue, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
+import type { Agent, AgentSkillRef, AgentTask, Issue, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
 import {
   agentListOptions,
   memberListOptions,
@@ -95,7 +95,7 @@ function resolveThreadSlashTargetIds(
 export function resolveIssueSlashSkills(
   doc: Node,
   { issue, agents, squads, members, userId, parentId, targetMissing, timeline, tasks }: IssueSlashSkillContext,
-): AgentSkillSummary[] {
+): AgentSkillRef[] {
   if (targetMissing) return [];
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const squadsById = new Map(squads.map((squad) => [squad.id, squad]));
@@ -140,7 +140,7 @@ export function resolveIssueSlashSkills(
   const memberRole = members.find((member) => member.user_id === userId)?.role ?? null;
   const seenAgentIds = new Set<string>();
   const seenSkillIds = new Set<string>();
-  const skills: AgentSkillSummary[] = [];
+  const skills: AgentSkillRef[] = [];
   for (const agentId of targetIds) {
     if (seenAgentIds.has(agentId)) continue;
     seenAgentIds.add(agentId);
@@ -168,7 +168,7 @@ export function resolveIssueSlashSkills(
 export function resolvePreviewSlashSkills(
   previewAgents: readonly { id: string }[],
   agents: readonly Agent[],
-): AgentSkillSummary[] {
+): AgentSkillRef[] {
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const seenSkillIds = new Set<string>();
   return previewAgents.flatMap(({ id }) =>
@@ -265,7 +265,7 @@ export function useQuickActionMenu(
   // synchronous resolution there so the first nonempty query need not wait
   // for a network round-trip before offering skills.
   const hasCurrentPreview = triggerPreview?.isCurrent && commentTriggerPreviewSignature(previewContent) !== "empty";
-  const getSkills = useCallback((editor: Editor): AgentSkillSummary[] => {
+  const getSkills = useCallback((editor: Editor): AgentSkillRef[] => {
     if (!hasIssueContext || targetMissing) return [];
     if (hasCurrentPreview) return resolvePreviewSlashSkills(previewAgents ?? [], agents ?? []);
     const timeline = parentId && issueId

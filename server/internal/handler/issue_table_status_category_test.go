@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -35,7 +36,7 @@ func seedStatusCategoryFixture(t *testing.T) (projectID, customKey string) {
 		t.Fatalf("create custom status: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE workspace_id = $1 AND key = $2`, testWorkspaceID, customKey)
 	})
@@ -265,7 +266,7 @@ func TestIssueTableStatusCategoryFoldsBuiltInsWithoutCustomStatuses(t *testing.T
 		t.Fatalf("create project: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1`, projectID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
 	})
 	var firstNumber int

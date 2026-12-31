@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 // #9639: viewport-based columns clipped the action menu when the settings
 // content was narrower than the table, even though the admin could create.
@@ -22,10 +23,7 @@ test("admins can reach property actions in narrow settings and save edits", asyn
     const property = await admin.createProperty(name);
     const token = admin.getToken();
     if (!token) throw new Error("Admin login did not return a token");
-    await page.addInitScript((value) => {
-      localStorage.setItem("multica_token", value);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, token);
+    await signIn(page, token);
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto(`/${workspace.slug}/settings?tab=properties`);
     const actions = page.getByRole("button", { name: `Actions for ${name}`, exact: true });

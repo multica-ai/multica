@@ -28,7 +28,7 @@ WHERE destination.id = $2
         AND source.runtime_id = destination.runtime_id
         AND source.status = 'active'
   )
-RETURNING destination.id, destination.workspace_id, destination.agent_id, destination.creator_id, destination.title, destination.session_id, destination.work_dir, destination.status, destination.created_at, destination.updated_at, destination.unread_since, destination.runtime_id, destination.last_read_at, destination.is_agent_intro, destination.pinned_at, destination.project_id, destination.explicitly_created_at, destination.forked_from_chat_id, destination.fork_initialization_task_id, destination.fork_snapshot_task_id
+RETURNING destination.id, destination.workspace_id, destination.agent_id, destination.creator_id, destination.title, destination.session_id, destination.work_dir, destination.status, destination.created_at, destination.updated_at, destination.unread_since, destination.runtime_id, destination.last_read_at, destination.is_agent_intro, destination.pinned_at, destination.project_id, destination.explicitly_created_at, destination.is_project_main, destination.rolling_summary, destination.rolling_summary_cursor_at, destination.rolling_summary_cursor_id, destination.rolling_summary_updated_at, destination.session_rollover_at, destination.is_project_channel, destination.forked_from_chat_id, destination.fork_initialization_task_id, destination.fork_snapshot_task_id
 `
 
 type CompletePendingChatForkParams struct {
@@ -58,6 +58,13 @@ func (q *Queries) CompletePendingChatFork(ctx context.Context, arg CompletePendi
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+		&i.RollingSummary,
+		&i.RollingSummaryCursorAt,
+		&i.RollingSummaryCursorID,
+		&i.RollingSummaryUpdatedAt,
+		&i.SessionRolloverAt,
+		&i.IsProjectChannel,
 		&i.ForkedFromChatID,
 		&i.ForkInitializationTaskID,
 		&i.ForkSnapshotTaskID,
@@ -114,7 +121,7 @@ WHERE cs.id = $2
   AND cs.fork_snapshot_task_id = $3
   AND EXISTS (SELECT 1 FROM workspace WHERE workspace.id = cs.workspace_id FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = cs.agent_id FOR KEY SHARE)
-RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, forked_from_chat_id, fork_initialization_task_id, fork_snapshot_task_id
+RETURNING id, workspace_id, agent_id, creator_id, title, session_id, work_dir, status, created_at, updated_at, unread_since, runtime_id, last_read_at, is_agent_intro, pinned_at, project_id, explicitly_created_at, is_project_main, rolling_summary, rolling_summary_cursor_at, rolling_summary_cursor_id, rolling_summary_updated_at, session_rollover_at, is_project_channel, forked_from_chat_id, fork_initialization_task_id, fork_snapshot_task_id
 `
 
 type CreatePendingChatForkParams struct {
@@ -144,6 +151,13 @@ func (q *Queries) CreatePendingChatFork(ctx context.Context, arg CreatePendingCh
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+		&i.RollingSummary,
+		&i.RollingSummaryCursorAt,
+		&i.RollingSummaryCursorID,
+		&i.RollingSummaryUpdatedAt,
+		&i.SessionRolloverAt,
+		&i.IsProjectChannel,
 		&i.ForkedFromChatID,
 		&i.ForkInitializationTaskID,
 		&i.ForkSnapshotTaskID,
@@ -260,7 +274,7 @@ func (q *Queries) GetChatForkTask(ctx context.Context, arg GetChatForkTaskParams
 }
 
 const getPendingChatForkSource = `-- name: GetPendingChatForkSource :one
-SELECT source.id, source.workspace_id, source.agent_id, source.creator_id, source.title, source.session_id, source.work_dir, source.status, source.created_at, source.updated_at, source.unread_since, source.runtime_id, source.last_read_at, source.is_agent_intro, source.pinned_at, source.project_id, source.explicitly_created_at, source.forked_from_chat_id, source.fork_initialization_task_id, source.fork_snapshot_task_id
+SELECT source.id, source.workspace_id, source.agent_id, source.creator_id, source.title, source.session_id, source.work_dir, source.status, source.created_at, source.updated_at, source.unread_since, source.runtime_id, source.last_read_at, source.is_agent_intro, source.pinned_at, source.project_id, source.explicitly_created_at, source.is_project_main, source.rolling_summary, source.rolling_summary_cursor_at, source.rolling_summary_cursor_id, source.rolling_summary_updated_at, source.session_rollover_at, source.is_project_channel, source.forked_from_chat_id, source.fork_initialization_task_id, source.fork_snapshot_task_id
 FROM chat_session destination
 JOIN chat_session source ON source.id = destination.forked_from_chat_id
 WHERE destination.id = $1
@@ -299,6 +313,13 @@ func (q *Queries) GetPendingChatForkSource(ctx context.Context, arg GetPendingCh
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+		&i.RollingSummary,
+		&i.RollingSummaryCursorAt,
+		&i.RollingSummaryCursorID,
+		&i.RollingSummaryUpdatedAt,
+		&i.SessionRolloverAt,
+		&i.IsProjectChannel,
 		&i.ForkedFromChatID,
 		&i.ForkInitializationTaskID,
 		&i.ForkSnapshotTaskID,
@@ -342,7 +363,7 @@ WHERE cs.id = $2
       WHERE t.chat_session_id = cs.id
         AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   )
-RETURNING cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.forked_from_chat_id, cs.fork_initialization_task_id, cs.fork_snapshot_task_id
+RETURNING cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.rolling_summary, cs.rolling_summary_cursor_at, cs.rolling_summary_cursor_id, cs.rolling_summary_updated_at, cs.session_rollover_at, cs.is_project_channel, cs.forked_from_chat_id, cs.fork_initialization_task_id, cs.fork_snapshot_task_id
 `
 
 type ReserveChatForkSnapshotParams struct {
@@ -379,6 +400,13 @@ func (q *Queries) ReserveChatForkSnapshot(ctx context.Context, arg ReserveChatFo
 		&i.PinnedAt,
 		&i.ProjectID,
 		&i.ExplicitlyCreatedAt,
+		&i.IsProjectMain,
+		&i.RollingSummary,
+		&i.RollingSummaryCursorAt,
+		&i.RollingSummaryCursorID,
+		&i.RollingSummaryUpdatedAt,
+		&i.SessionRolloverAt,
+		&i.IsProjectChannel,
 		&i.ForkedFromChatID,
 		&i.ForkInitializationTaskID,
 		&i.ForkSnapshotTaskID,

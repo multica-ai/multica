@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const roots = ["apps/web", "apps/desktop", "apps/mobile", "packages/ui", "packages/views"];
+const roots = ["apps/web", "apps/desktop", "apps/mobile", "packages/ui", "packages/views", "packages/ee"];
 const extensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".mdx"]);
 const skippedDirectories = new Set(["node_modules", ".next", ".turbo", "dist", "build", "out"]);
 const radiusNames = ["xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl"];
@@ -40,6 +40,39 @@ const microGeometryAllowlist = new Set([
   "packages/views/issues/components/gantt-view.tsx:rounded-[2px]",
   "packages/views/runtimes/components/charts/activity-heatmap.tsx:rounded-[2px]",
 ]);
+
+// Product UI files held to the 4px container spacing grid (see
+// packages/ui/docs/geometry.md). Compact inline-control horizontal padding
+// (`px-2.5` = 10px, matching `--button-padding-default`) and tight inline
+// micro-steps (`p-0.5`, `p-1.5`, `py-1.5`, `gap-1.5`) are intentionally
+// allowed; container-level half-grid steps (`p-2.5`, `py-2.5`, `pt-2.5`,
+// `pb-2.5`, `mt-2.5`, `mb-2.5`, `gap-2.5`, `gap-3.5`, `p-3.5`, `*-3.5`,
+// `p-[3px]`) are blocked across all Web + Desktop product source files
+// (`packages/ui`, `packages/views`, `packages/ee`, `apps/desktop`, `apps/web`,
+// excluding marketing landing pages and tests).
+const containerHalfGridSpacingRe =
+  /^(?:p-2\.5|py-2\.5|pt-2\.5|pb-2\.5|mt-2\.5|mb-2\.5|gap-2\.5|gap-x-2\.5|gap-y-2\.5|gap-3\.5|gap-x-3\.5|gap-y-3\.5|p-3\.5|px-3\.5|py-3\.5|pt-3\.5|pb-3\.5|pl-3\.5|pr-3\.5|m-3\.5|mt-3\.5|mb-3\.5|p-\[3px\])$/;
+const orphanRadiusCalcRe =
+  /^rounded(?:-t|-r|-b|-l|-s|-e|-x|-y|-tl|-tr|-br|-bl|-ss|-se|-es|-ee)?-\[calc\(var\(--radius\)-3px\)\]$/;
+
+function isSpacingGuarded(relativePath) {
+  if (
+    relativePath.startsWith("apps/mobile/") ||
+    relativePath.startsWith("apps/web/features/landing/") ||
+    relativePath.startsWith("apps/web/app/(landing)/")
+  ) {
+    return false;
+  }
+  if (
+    /\.test\.[^/]+$/.test(relativePath) ||
+    /\.spec\.[^/]+$/.test(relativePath) ||
+    relativePath.includes("/test/") ||
+    relativePath.includes("/__tests__/")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function walk(directory, files = []) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -80,8 +113,9 @@ export function radiusViolations(sourceText, filePath) {
           new RegExp(`^rounded(?:-${directionalRadius})?-\\[([^\\]]+)\\]$`),
         );
         const fixedArbitrary = arbitrary && fixedCssLength.test(arbitrary[1]);
+        const orphanCalc = orphanRadiusCalcRe.test(utility);
         const allowKey = `${relativePath}:${utility}`;
-        if (bare || (fixedArbitrary && !microGeometryAllowlist.has(allowKey))) {
+        if (bare || orphanCalc || (fixedArbitrary && !microGeometryAllowlist.has(allowKey))) {
           const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
           violations.push({
             file: relativePath,
@@ -95,6 +129,46 @@ export function radiusViolations(sourceText, filePath) {
     ts.forEachChild(node, visit);
   };
   visit(source);
+  return violations;
+}
+
+/** Reject container-level half-grid spacing steps in guarded UI primitives and nested surfaces. */
+export function spacingGridViolations(sourceText, filePath) {
+  const relativePath = relative(repoRoot, filePath).split(sep).join("/");
+  if (!isSpacingGuarded(relativePath)) return [];
+
+  const source = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+  const violations = [];
+
+  const visit = (node) => {
+    if (isStringSegment(node)) {
+      for (const token of node.text.split(/\s+/)) {
+        const utility = utilityName(token);
+        if (containerHalfGridSpacingRe.test(utility)) {
+          const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          violations.push({
+            file: relativePath,
+            line: line + 1,
+            column: character + 1,
+            token,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations;
+}
+
+/** Reject orphan non-ladder radius multipliers (e.g. `calc(var(--radius) * 1.25)`) in base.css. */
+export function cssOrphanRadiusViolations(cssSource) {
+  const violations = [];
+  const matches = cssSource.matchAll(/calc\(var\(--radius\)\s*\*\s*1\.25\)/g);
+  for (const match of matches) {
+    const line = cssSource.slice(0, match.index).split("\n").length;
+    violations.push(`packages/ui/styles/base.css:${line}  ${match[0]}`);
+  }
   return violations;
 }
 
@@ -138,6 +212,12 @@ function main() {
   const violations = files.flatMap((file) =>
     radiusViolations(readFileSync(file, "utf8"), file),
   );
+  const spacingViolations = files.flatMap((file) =>
+    spacingGridViolations(readFileSync(file, "utf8"), file),
+  );
+  const cssViolations = cssOrphanRadiusViolations(
+    readFileSync(join(repoRoot, "packages/ui/styles/base.css"), "utf8"),
+  );
 
   const scaleViolations = radiusScaleViolations(
     readFileSync(join(repoRoot, "packages/ui/styles/tokens.css"), "utf8"),
@@ -147,6 +227,11 @@ function main() {
   if (scaleViolations.length > 0) {
     console.error(`Web/mobile radius scale drift (${scaleViolations.length})`);
     for (const violation of scaleViolations) console.error(`  ${violation}`);
+  }
+
+  if (cssViolations.length > 0) {
+    console.error(`Orphan CSS radius calculations (${cssViolations.length})`);
+    for (const violation of cssViolations) console.error(`  ${violation}`);
   }
 
   if (violations.length > 0) {
@@ -161,9 +246,28 @@ function main() {
     );
   }
 
-  if (scaleViolations.length > 0 || violations.length > 0) process.exit(1);
+  if (spacingViolations.length > 0) {
+    console.error(`Off-4px-grid container spacing utilities (${spacingViolations.length})`);
+    for (const violation of spacingViolations) {
+      console.error(
+        `  ${violation.file}:${violation.line}:${violation.column}  ${violation.token}`,
+      );
+    }
+    console.error(
+      "\nUse 4px-grid container spacing (`p-1`/`p-2`/`p-3`/`p-4`, `px-4`, `py-3`, `mt-3`, `mb-2`). See packages/ui/docs/geometry.md.",
+    );
+  }
 
-  console.log(`UI radius tokens clean (${files.length} source files checked).`);
+  if (
+    scaleViolations.length > 0 ||
+    cssViolations.length > 0 ||
+    violations.length > 0 ||
+    spacingViolations.length > 0
+  ) {
+    process.exit(1);
+  }
+
+  console.log(`UI radius & geometry tokens clean (${files.length} source files checked).`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

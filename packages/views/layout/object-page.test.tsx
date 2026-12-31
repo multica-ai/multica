@@ -130,6 +130,27 @@ describe("ObjectSection collapsible", () => {
     await userEvent.click(toggle);
     expect(screen.getByText("Agent context")).toBeVisible();
   });
+
+  it("constrains inline track width while settled open without clipping focus rings", async () => {
+    renderWithI18n(
+      <ObjectSection collapsible title="Resources">
+        <div data-testid="wide-child">Managed agents platform with a very long unwrapped description</div>
+      </ObjectSection>,
+    );
+
+    const inner = screen.getByTestId("wide-child").parentElement!.parentElement!;
+    const grid = inner.parentElement!;
+
+    expect(grid).toHaveClass("grid", "grid-cols-1");
+    expect(inner).toHaveClass("min-w-0", "min-h-0");
+    // At rest when open, overflow is left visible so descendant focus rings stay unclipped.
+    expect(inner).not.toHaveClass("overflow-hidden");
+
+    // Collapsing re-applies clipping while preserving the column constraint.
+    await userEvent.click(screen.getByRole("button", { name: "Resources" }));
+    expect(grid).toHaveClass("grid-cols-1");
+    expect(inner).toHaveClass("min-w-0", "overflow-hidden");
+  });
 });
 
 describe("ObjectProperty label", () => {

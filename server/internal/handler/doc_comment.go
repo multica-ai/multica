@@ -17,12 +17,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// Doc comments are discussions on a doc's text (MUL-8370). A root comment
-// carries the anchor — the quoted text and a little context on each side,
-// which clients re-locate by text after every save — and replies hang off the
-// root, one level deep. Agents take part by replying (MUL-9933): an agent can
-// answer in an existing discussion but cannot start one, and resolving,
-// reopening and deleting stay with people.
+// Doc comments are discussions on a doc (MUL-8370, MUL-11696). A root comment
+// optionally carries an anchor — the quoted text and a little context on each
+// side, which clients re-locate by text after every save — or leaves the
+// anchor empty for a document-level discussion. Replies hang off the root, one
+// level deep. Agents take part by replying (MUL-9933): an agent can answer in
+// an existing discussion but cannot start one, and resolving, reopening and
+// deleting stay with people.
 
 const (
 	docCommentMaxContent = 20000
@@ -176,13 +177,17 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		params.ParentID = parent.ID
 	} else {
 		quote := strings.ReplaceAll(req.AnchorQuote, "\x00", "")
-		if strings.TrimSpace(quote) == "" || utf8.RuneCountInString(quote) > docCommentMaxQuote {
-			writeError(w, http.StatusBadRequest, "anchor_quote must be 1 to 4000 characters")
+		if utf8.RuneCountInString(quote) > docCommentMaxQuote {
+			writeError(w, http.StatusBadRequest, "anchor_quote must be at most 4000 characters")
 			return
 		}
-		params.AnchorQuote = quote
-		params.AnchorPrefix = lastRunes(strings.ReplaceAll(req.AnchorPrefix, "\x00", ""), docCommentMaxContext)
-		params.AnchorSuffix = firstRunes(strings.ReplaceAll(req.AnchorSuffix, "\x00", ""), docCommentMaxContext)
+		// An empty or whitespace-only quote starts a document-level discussion
+		// with no text anchor; drop any stray surrounding context with it.
+		if strings.TrimSpace(quote) != "" {
+			params.AnchorQuote = quote
+			params.AnchorPrefix = lastRunes(strings.ReplaceAll(req.AnchorPrefix, "\x00", ""), docCommentMaxContext)
+			params.AnchorSuffix = firstRunes(strings.ReplaceAll(req.AnchorSuffix, "\x00", ""), docCommentMaxContext)
+		}
 	}
 
 	params.AuthorType = actorType
