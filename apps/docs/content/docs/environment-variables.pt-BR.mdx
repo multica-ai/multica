@@ -135,6 +135,7 @@ O SMTP tem prioridade sobre o Resend sempre que `SMTP_HOST` não estiver vazio.
 | `DISABLE_WORKSPACE_CREATION` | `false` | Impede todos os usuários de criarem espaços de trabalho; sem exceção para `owner`/`admin` |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | vazio | Endereços de e-mail completos autorizados a criar espaços de trabalho, separados por vírgula. Quando definida, todos os demais usuários recebem 403. `DISABLE_WORKSPACE_CREATION=true` tem precedência. Não concede acesso a outros espaços de trabalho |
 | `ACCESS_ALLOWED_EMAILS` | vazio | Contas autorizadas a entrar e chamar a API, separadas por vírgula: endereços exatos (`alice@example.com`) ou domínios inteiros (`*@example.com`). Quando definida, todos os demais recebem 403, incluindo contas existentes e usuários convidados. Uma entrada inválida impede o backend de iniciar |
+| `MULTICA_LOCAL_LOGIN_CODE_ENABLED` | `false` | [Permite copiar o código gerado no navegador de uma máquina confiável com acesso restrito ao loopback.](/auth-setup) |
 | `MULTICA_DEV_VERIFICATION_CODE` | vazio | Código de teste fixo de 6 dígitos; tem efeito apenas quando `APP_ENV` é `development`, `dev`, `local` ou `test` |
 
 Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro](/auth-setup#signup-restrictions).

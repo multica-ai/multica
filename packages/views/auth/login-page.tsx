@@ -16,6 +16,8 @@ import { Alert, AlertDescription } from "@multica/ui/components/ui/alert";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Input } from "@multica/ui/components/ui/input";
 import { Button } from "@multica/ui/components/ui/button";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { Label } from "@multica/ui/components/ui/label";
 import {
   InputOTP,
@@ -52,6 +54,38 @@ export { validateCliCallback, formatCliCallbackHost, redirectToCliCallback };
 const TERMS_URL = "https://multica.ai/terms";
 const PRIVACY_URL = "https://multica.ai/privacy";
 const OTP_ERROR_CLEAR_DELAY_MS = 260;
+
+function LocalVerificationCode({ code, disabled }: { code: string; disabled: boolean }) {
+  const { t } = useT("auth");
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const handleCopy = async () => {
+    let success = false;
+    try {
+      success = await copyText(code);
+    } catch {
+      // Clipboard permissions vary by browser; manual copying stays available.
+    }
+    setCopied(success);
+    setCopyFailed(!success);
+  };
+
+  return (
+    <div className="flex w-full flex-col items-center gap-2">
+      <code className="select-all font-mono text-title-lg tracking-widest">{code}</code>
+      <Button type="button" variant="outline" size="sm" onClick={handleCopy} disabled={disabled}>
+        <CopyCheckIcon copied={copied} />
+        <span aria-live="polite">{copied ? t(($) => $.verify.copied) : t(($) => $.verify.copy_code)}</span>
+      </Button>
+      {copyFailed && (
+        <p role="alert" className="text-center text-body text-destructive">
+          {t(($) => $.verify.copy_failed)}
+        </p>
+      )}
+    </div>
+  );
+}
 
 // Types
 
@@ -114,6 +148,8 @@ export function LoginPage({
   const [step, setStep] = useState<"email" | "code" | "two_factor" | "cli_confirm">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
+  const [localVerification, setLocalVerification] = useState<{ code?: string } | null>(null);
+  const sendCodeRequest = useRef(0);
   const [error, setError] = useState("");
   const [otpShakeKey, setOtpShakeKey] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -196,6 +232,8 @@ export function LoginPage({
       });
   }, [cliCallback]);
 
+  useEffect(() => () => { sendCodeRequest.current += 1; }, []);
+
   // Cooldown timer for resend
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -210,21 +248,26 @@ export function LoginPage({
         setError(t(($) => $.common.email_required));
         return;
       }
+      const request = ++sendCodeRequest.current;
       setLoading(true);
       setError("");
+      setLocalVerification(null);
       try {
-        await useAuthStore.getState().sendCode(email);
+        const response = await useAuthStore.getState().sendCode(email);
+        if (request !== sendCodeRequest.current) return;
+        setLocalVerification(response?.local_verification_code ? { code: response.local_verification_code } : null);
         setStep("code");
         setCode("");
         setCooldown(60);
       } catch (err) {
+        if (request !== sendCodeRequest.current) return;
         setError(
           err instanceof Error
             ? err.message
             : `${t(($) => $.errors.send_failed)} ${t(($) => $.errors.server_unreachable)}`,
         );
       } finally {
-        setLoading(false);
+        if (request === sendCodeRequest.current) setLoading(false);
       }
     },
     [email, t],
@@ -264,6 +307,7 @@ export function LoginPage({
   const handleVerify = useCallback(
     async (value: string) => {
       if (value.length !== 6) return;
+      setLocalVerification((current) => current && {});
       setLoading(true);
       setError("");
       try {
@@ -381,15 +425,25 @@ export function LoginPage({
   }, []);
 
   const handleResend = async () => {
-    if (cooldown > 0) return;
+    if (cooldown > 0 || loading) return;
+    const request = ++sendCodeRequest.current;
+    cancelPendingOtpClear();
+    setLoading(true);
     setError("");
+    setCode("");
+    setLocalVerification((current) => current && {});
     try {
-      await useAuthStore.getState().sendCode(email);
+      const response = await useAuthStore.getState().sendCode(email);
+      if (request !== sendCodeRequest.current) return;
+      setLocalVerification(response?.local_verification_code ? { code: response.local_verification_code } : null);
       setCooldown(60);
     } catch (err) {
+      if (request !== sendCodeRequest.current) return;
       setError(
         err instanceof Error ? err.message : t(($) => $.errors.resend_failed),
       );
+    } finally {
+      if (request === sendCodeRequest.current) setLoading(false);
     }
   };
 
@@ -505,10 +559,10 @@ export function LoginPage({
                 <CardHeader className="text-center">
                   {logo && <div className="mx-auto mb-4">{logo}</div>}
                   <CardTitle className="text-display-sm">
-                    {t(($) => $.verify.title)}
+                    {localVerification ? t(($) => $.verify.local_title) : t(($) => $.verify.title)}
                   </CardTitle>
                   <CardDescription>
-                    {t(($) => $.verify.description, { email })}
+                    {localVerification ? email : t(($) => $.verify.description, { email })}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col items-center gap-4">
@@ -536,6 +590,9 @@ export function LoginPage({
                       <InputOTPSlot index={5} />
                     </InputOTPGroup>
                   </InputOTP>
+                  {localVerification?.code && (
+                    <LocalVerificationCode key={localVerification.code} code={localVerification.code} disabled={loading} />
+                  )}
                   {error && (
                     <p
                       role="alert"
@@ -548,7 +605,7 @@ export function LoginPage({
                     <button
                       type="button"
                       onClick={handleResend}
-                      disabled={cooldown > 0}
+                      disabled={cooldown > 0 || loading}
                       className="tabular-nums text-primary underline-offset-4 hover:underline disabled:text-muted-foreground disabled:no-underline disabled:cursor-not-allowed"
                     >
                       {cooldown > 0
@@ -564,6 +621,9 @@ export function LoginPage({
                     className="w-full"
                     onClick={() => {
                       cancelPendingOtpClear();
+                      sendCodeRequest.current += 1;
+                      setLocalVerification(null);
+                      setLoading(false);
                       setStep("email");
                       setCode("");
                       setError("");
@@ -602,7 +662,12 @@ export function LoginPage({
                         type="email"
                         placeholder={t(($) => $.common.email_placeholder)}
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => {
+                          sendCodeRequest.current += 1;
+                          setLocalVerification(null);
+                          setLoading(false);
+                          setEmail(e.target.value);
+                        }}
                         autoFocus
                         required
                       />

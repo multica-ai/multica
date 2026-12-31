@@ -58,6 +58,18 @@ For authenticated relays outside localhost, use TLS. If the relay advertises `LO
 
 > **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
+### Copy sign-in codes locally
+
+For a trusted single-machine installation, set `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` in `.env`. The default is `false`. Keep `APP_ENV=production` and the normal signing key. Recreate the backend when enabling or disabling the option.
+
+```bash
+docker compose -f docker-compose.selfhost.yml up -d --force-recreate backend
+```
+
+Use a loopback app URL and open that exact origin. Any configured frontend and public API URLs must also be loopback. Leave SMTP, Resend and cloud integration unconfigured. After requesting a code, click **Copy verification code** and paste it into the six boxes. Expiry, rate limits, one-time use and any required second factor still apply.
+
+**Restrict both the frontend and the API to loopback.** Anyone who can reach them can complete the email step without mailbox access. URLs and headers cannot establish isolation behind a proxy. Disable this option before allowing LAN, tunnel or public access.
+
 ### Google OAuth (Optional)
 
 | Variable | Description |

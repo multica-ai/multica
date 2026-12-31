@@ -434,7 +434,20 @@ func (h *Handler) SendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"message": "Verification code sent"})
+	response := map[string]string{"message": "Verification code sent"}
+	localCodeConfig := auth.LocalLoginCodeConfig{
+		Enabled:        os.Getenv("MULTICA_LOCAL_LOGIN_CODE_ENABLED") == "true",
+		OfficialCloud:  isOfficialCloudDeployment() || strings.TrimSpace(h.cfg.CloudURL) != "",
+		LogDelivery:    h.EmailService.UsesLogDelivery(),
+		AppURL:         h.cfg.AppURL,
+		FrontendOrigin: os.Getenv("FRONTEND_ORIGIN"),
+		PublicURL:      h.cfg.PublicURL,
+	}
+	if localCodeConfig.AllowsRequest(r) {
+		response["local_verification_code"] = code
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {

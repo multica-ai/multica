@@ -135,6 +135,7 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `DISABLE_WORKSPACE_CREATION` | `false` | すべてのユーザーのワークスペース新規作成を禁止。owner/admin の例外はありません |
 | `WORKSPACE_CREATION_ALLOWED_EMAILS` | 空 | ワークスペースの新規作成を許可するメールアドレス（完全一致、カンマ区切り）。設定すると、それ以外のユーザーには 403 を返します。`DISABLE_WORKSPACE_CREATION=true` が優先されます。他のワークスペースへのアクセス権は付与しません |
 | `ACCESS_ALLOWED_EMAILS` | 空 | サインインと API 呼び出しを許可するアカウント（カンマ区切り）。完全一致のアドレス（`alice@example.com`）またはドメイン全体（`*@example.com`）。設定すると、既存アカウントや招待されたユーザーを含め、それ以外のすべてのリクエストに 403 を返します。不正なエントリがあるとバックエンドは起動しません |
+| `MULTICA_LOCAL_LOGIN_CODE_ENABLED` | `false` | [ループバック限定の信頼できる端末で、生成されたコードをブラウザーからコピーできます。](/auth-setup) |
 | `MULTICA_DEV_VERIFICATION_CODE` | 空 | 固定 6 桁のテスト認証コード。`APP_ENV` が `development`、`dev`、`local`、`test` の場合のみ有効 |
 
 allowlist の正確な判定順序は[ログインとサインアップ](/auth-setup#サインアップ制限)を参照してください。

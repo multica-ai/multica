@@ -79,6 +79,14 @@ SMTP_EHLO_NAME=mail.example.com
 
 启动日志会说明当前使用的是 `Resend API`、`SMTP relay` 还是 `DEV mode`。
 
+## 在本机复制登录验证码
+
+在可信设备上，如果验证码只写入日志，可以设置 `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` 并重新创建后端容器。保留 `APP_ENV=production`。打开与配置完全一致的应用来源，复制验证码并粘贴到六个输入框中。仅复制不会提交表单。已启用两步验证的账号仍需完成第二步。
+
+<Callout type="warning">
+前端和 API 的访问范围及网址都必须限制为本机回环地址。请勿配置 SMTP、Resend 或云端连接。任何能访问此实例的人都可以在无法访问邮箱的情况下通过邮件验证。请勿通过局域网、代理或隧道对外开放。
+</Callout>
+
 ## 本地固定验证码
 
 本地自动化测试可以设置固定验证码：

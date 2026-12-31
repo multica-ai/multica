@@ -35,6 +35,20 @@ function makeApi(): ApiClient {
 }
 
 describe("authStore", () => {
+  it("returns the local login code without saving it in auth state or storage", async () => {
+    const storage = makeStorage();
+    const response = { local_verification_code: "012345" };
+    const api = {
+      setToken: vi.fn(),
+      sendCode: vi.fn().mockResolvedValue(response),
+    } as unknown as ApiClient;
+    const store = createAuthStore({ api, storage });
+
+    await expect(store.getState().sendCode("login@example.test")).resolves.toEqual(response);
+    expect(storage.snapshot()).toEqual({});
+    expect(JSON.stringify(store.getState())).not.toContain("012345");
+  });
+
   it("publishes a retry request instead of silently ignoring it", () => {
     const storage = makeStorage({ multica_token: "t" });
     const api = makeApi();
