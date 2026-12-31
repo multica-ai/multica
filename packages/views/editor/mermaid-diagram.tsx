@@ -125,45 +125,52 @@ function getMermaidThemeVariables(host: HTMLElement | null) {
   };
 }
 
-/** Whether the chart picks its own theme or colors, as Mermaid itself reads it. */
-async function hasOwnPalette(mermaid: MermaidAPI, chart: string): Promise<boolean> {
-  // Config only comes from frontmatter or a directive; skip parsing without one.
-  if (!/^\s*---|%%\{/.test(chart)) return false;
-  const { config } = await mermaid.parse(chart);
+/**
+ * Whether the chart sets a theme or colors in its frontmatter or a directive.
+ * Matched loosely on purpose: a chart wrongly counted as styled only misses
+ * the dark palette below, while the reverse would break its own colors.
+ */
+function hasOwnPalette(chart: string): boolean {
   return (
-    (config.theme !== undefined && config.theme !== "base") ||
-    Object.keys(config.themeVariables ?? {}).some((name) => !name.startsWith("font"))
+    /^\s*---|%%\{/.test(chart) &&
+    /\btheme(Variables|CSS)\b|\btheme["']?\s*:\s*["']?(?!base\b)\w/.test(chart)
   );
 }
+
+// The hues Mermaid gives git branches here, dark enough for our light labels.
+const DARK_BRANCH_HUES = [240, 120, 60, 210, 180, 150, 300, 0];
 
 /**
  * Mermaid derives most colors, and assumes a light page unless told otherwise:
  * ER rows, composite states, kanban cards and XY charts then come out white
  * under our light dark-mode text.
  *
- * This travels with the chart instead of going through `initialize()`, which is
- * shared by every diagram on the page: a chart with its own palette would mix
- * these into it and lose its contrast.
+ * Mermaid also merges these into any theme a chart names, where they would
+ * mix two palettes, so a chart with its own goes without them.
  */
-async function withDarkPalette(
-  mermaid: MermaidAPI,
-  chart: string,
-  host: HTMLElement | null,
-): Promise<string> {
-  if (!host || !isDarkScheme(host) || (await hasOwnPalette(mermaid, chart))) return chart;
-  const text = resolveCssColor(host, "--foreground", "rgb(17, 24, 39)");
-  const init = {
-    theme: "base",
-    themeVariables: {
-      darkMode: true,
-      background: resolveCssColor(host, "--muted", "rgb(245, 245, 245)"),
-      // Mermaid's dark default is black, too faint on the gray it gives branches.
-      // Set one by one: directives drop the shared `branchLabelColor`.
-      ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`gitBranchLabel${i}`, text])),
-    },
+function getDarkThemeVariables(host: HTMLElement | null, chart: string) {
+  if (!host || !isDarkScheme(host) || hasOwnPalette(chart)) return {};
+  return {
+    darkMode: true,
+    background: resolveCssColor(host, "--muted", "rgb(245, 245, 245)"),
+    branchLabelColor: resolveCssColor(host, "--foreground", "rgb(17, 24, 39)"),
+    ...Object.fromEntries(
+      DARK_BRANCH_HUES.map((hue, index) => [`git${index}`, `hsl(${hue}, 10%, 35%)`]),
+    ),
   };
-  // Appended, because frontmatter has to stay first.
-  return `${chart}\n%%{init: ${JSON.stringify(init)}}%%`;
+}
+
+let mermaidQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one `initialize()` + `render()` at a time. Mermaid's config is shared by
+ * the page and its renders are async, so a diagram configured while another is
+ * drawing would change that one's colors.
+ */
+function enqueueMermaid<T>(task: () => Promise<T>): Promise<T> {
+  const result = mermaidQueue.then(task);
+  mermaidQueue = result.catch(() => {});
+  return result;
 }
 
 function getSandboxCssVariables(host: HTMLElement | null): string {
@@ -486,28 +493,32 @@ export function MermaidDiagram({
         // a flash of the loading skeleton on every theme toggle.
         setSkeletonLayout(readCachedLayout(chart));
         const mermaid = await getMermaid();
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: "base",
-          // Render labels as SVG <text> instead of Mermaid's default HTML-in-
-          // <foreignObject>. Browsers do not rasterize foreignObject when an
-          // SVG is drawn through an <img> — verified in Chromium, the label
-          // paints zero pixels AND taints the canvas, so PNG export produces
-          // nothing at all. SVG text keeps the export self-contained.
-          htmlLabels: false,
-          themeVariables: getMermaidThemeVariables(containerRef.current),
-          // On invalid syntax, make render() throw instead of drawing Mermaid's
-          // built-in error graphic into the DOM. The catch below then shows our
-          // own compact error state — no orphaned error SVG, and no extra parse
-          // pass over valid charts.
-          suppressErrorRendering: true,
+        const result = await enqueueMermaid(async () => {
+          if (cancelled) return null;
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            theme: "base",
+            // Render labels as SVG <text> instead of Mermaid's default HTML-in-
+            // <foreignObject>. Browsers do not rasterize foreignObject when an
+            // SVG is drawn through an <img> — verified in Chromium, the label
+            // paints zero pixels AND taints the canvas, so PNG export produces
+            // nothing at all. SVG text keeps the export self-contained.
+            htmlLabels: false,
+            themeVariables: {
+              ...getMermaidThemeVariables(containerRef.current),
+              ...getDarkThemeVariables(containerRef.current, chart),
+            },
+            // On invalid syntax, make render() throw instead of drawing Mermaid's
+            // built-in error graphic into the DOM. The catch below then shows our
+            // own compact error state — no orphaned error SVG, and no extra parse
+            // pass over valid charts.
+            suppressErrorRendering: true,
+          });
+          return mermaid.render(diagramId, chart);
         });
-        const { svg: renderedSvg } = await mermaid.render(
-          diagramId,
-          await withDarkPalette(mermaid, chart, containerRef.current),
-        );
-        if (cancelled) return;
+        if (cancelled || !result) return;
+        const renderedSvg = result.svg;
 
         const measured = getMermaidLayout(renderedSvg);
         const layout = measured ?? FALLBACK_LAYOUT;

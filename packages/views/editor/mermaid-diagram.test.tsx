@@ -19,16 +19,9 @@ vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copyTextMock }));
 
 const mermaidRenderMock = vi.hoisted(() => vi.fn());
 const mermaidInitializeMock = vi.hoisted(() => vi.fn());
-vi.mock("mermaid", async (importActual) => {
-  const { default: actual } = await importActual<typeof import("mermaid")>();
-  return {
-    default: {
-      initialize: mermaidInitializeMock,
-      render: mermaidRenderMock,
-      parse: actual.parse,
-    },
-  };
-});
+vi.mock("mermaid", () => ({
+  default: { initialize: mermaidInitializeMock, render: mermaidRenderMock },
+}));
 
 const MOCK_SVG = '<svg viewBox="0 0 1000 500"><g><text>mock diagram</text></g></svg>';
 
@@ -210,6 +203,7 @@ describe("MermaidDiagram theme colors", () => {
     ["light", "no config", CHART],
     ["dark", "a config without colors", `---\nconfig:\n  theme: base\n  fontSize: 18\n---\n${CHART}`],
     ["dark", "a font directive", `%%{init: {"fontFamily": "serif"}}%%\n${CHART}`],
+    ["dark", "a \"theme:\" label", `graph LR\n  A["theme: dark"] --> B`],
   ] as const)("keeps text readable in %s mode with %s", async (scheme, _name, chart) => {
     await renderInScheme(scheme, [chart]);
 
@@ -224,30 +218,58 @@ describe("MermaidDiagram theme colors", () => {
       "composite state": [theme.textColor, theme.compositeBackground],
       "xy chart": [theme.xyChart.titleColor, theme.xyChart.backgroundColor],
       "kanban card": [theme.textColor, theme.background],
-      "git branch label": [theme.gitBranchLabel0, theme.git0],
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, index) => [
+          `git branch label ${index}`,
+          [theme[`gitBranchLabel${index}`], theme[`git${index}`]],
+        ]),
+      ),
     };
     for (const [name, [text, background]] of Object.entries(pairs)) {
       expect(contrast(toRgb(text), toRgb(background)), name).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it("leaves charts with their own palette alone, next to ones without", async () => {
+  it("hands Mermaid the chart as written, so its own settings survive", async () => {
+    const chart = `%%{init: {"config": {"showSequenceNumbers": true}}}%%\nsequenceDiagram\n  A->>B: Hi`;
+    await renderInScheme("dark", [chart]);
+    // Nothing is added: Mermaid drops `config` when a chart has two directives.
+    expect(mermaidRenderMock.mock.lastCall![1]).toBe(chart);
+    expect(mermaidInitializeMock.mock.lastCall![0].themeVariables.darkMode).toBe(true);
+  });
+
+  it("keeps the dark palette out of charts with their own, on a shared page", async () => {
     const own = [
       `%%{init: {"theme": "default"}}%%\n${CHART}`,
+      `%%{init: {'theme':'forest'}}%%\n${CHART}`,
       `---\nconfig:\n  theme: neutral\n---\n${CHART}`,
       `%%{init: {"themeVariables": {"textColor": "#000"}}}%%\n${CHART}`,
     ];
-    await renderInScheme("dark", [own[0]!, CHART, own[1]!, own[2]!]);
+    const plain = [CHART, `${CHART}\n  B --> C`, `${CHART}\n  B --> D`];
+    const drawnDark = new Map<string, boolean>();
+    mermaidRenderMock.mockImplementation(async (_id: string, chart: string) => {
+      // Mermaid reads the shared config while it draws, not when it is called.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      drawnDark.set(chart, "darkMode" in mermaidInitializeMock.mock.lastCall![0].themeVariables);
+      return { svg: MOCK_SVG };
+    });
 
-    const sources = mermaidRenderMock.mock.calls.map(([, source]) => source as string);
-    for (const chart of own) expect(sources).toContain(chart);
-    expect(sources.filter((source) => source.includes('"darkMode":true'))).toHaveLength(1);
-    // Mermaid's config is shared by the page and renders are queued, so one
-    // chart's settings must not go through it.
-    for (const [config] of mermaidInitializeMock.mock.calls) {
-      expect(config).toEqual(mermaidInitializeMock.mock.calls[0]![0]);
-      expect(config.themeVariables).not.toHaveProperty("darkMode");
-    }
+    await renderInScheme("dark", [own[0]!, plain[0]!, own[1]!, own[2]!, plain[1]!, own[3]!, plain[2]!]);
+
+    for (const chart of own) expect(drawnDark.get(chart), chart).toBe(false);
+    for (const chart of plain) expect(drawnDark.get(chart), chart).toBe(true);
+  });
+
+  it("still draws the next diagram after one fails", async () => {
+    mermaidRenderMock.mockRejectedValueOnce(new Error("Parse error"));
+    render(
+      <>
+        <MermaidDiagram chart="graph LR\n  A[" />
+        <MermaidDiagram chart={CHART} />
+      </>,
+    );
+    await findFrame();
+    expect(screen.getByText("Parse error")).toBeInTheDocument();
   });
 });
 
