@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func hookTestHome(t *testing.T) string {
@@ -416,6 +418,50 @@ func TestCodexUserHooksSymlinkedHome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCodexUserHooksSymlinkedParentTaskHome(t *testing.T) {
+	base := hookTestHome(t)
+	realRoot := filepath.Join(base, "real")
+	linkRoot := filepath.Join(base, "link")
+	if err := os.MkdirAll(realRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := createDirLink(realRoot, linkRoot); err != nil {
+		t.Skipf("directory link unavailable: %v", err)
+	}
+	shared := hookTestHome(t)
+	task := filepath.Join(linkRoot, "task-home")
+	if err := os.MkdirAll(task, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", shared)
+	if err := os.WriteFile(filepath.Join(shared, "hooks.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stateKey := filepath.Join(shared, "hooks.json") + ":stop:0:0"
+	cfg := fmt.Sprintf("[hooks.state.%q]\nenabled = false\n", stateKey)
+	if err := os.WriteFile(filepath.Join(shared, "config.toml"), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareCodexHomeWithOpts(task, CodexHomeOptions{InheritUserHooks: true}, testLogger()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(task, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalTask, err := util.ResolveSymlinks(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(canonicalTask, "hooks.json") + ":stop:0:0"
+	if !strings.Contains(string(data), fmt.Sprintf("%q", want)) {
+		t.Errorf("missing canonically mapped hooks.json state %q in:\n%s", want, data)
+	}
+	if canonicalTask != task && strings.Contains(string(data), fmt.Sprintf("%q", filepath.Join(task, "hooks.json")+":stop:0:0")) {
+		t.Errorf("config kept non-canonical task-home hook state:\n%s", data)
 	}
 }
 

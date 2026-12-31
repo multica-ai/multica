@@ -13,6 +13,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 const (
@@ -58,11 +60,12 @@ func replaceHookFile(root *os.Root, name string, data []byte) error {
 }
 
 func canonicalHookHome(home string) (string, error) {
-	abs, err := filepath.Abs(home)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(abs)
+	// Codex canonicalizes the explicit CODEX_HOME the same way it opens it.
+	// filepath.EvalSymlinks fails with ENOTDIR on Windows for a path through a
+	// directory junction (e.g. a workspaces root moved to another drive);
+	// util.ResolveSymlinks follows junctions and returns the spelling Codex
+	// uses for every other path.
+	return util.ResolveSymlinks(home)
 }
 
 // A failed config refresh can leave mapped trust behind even if the marker
@@ -207,7 +210,7 @@ func remapCodexHookState(config []byte, shared, home string) ([]byte, error) {
 	// explicit. Neither path resolves the final hook definition file.
 	src := shared
 	if os.Getenv("CODEX_HOME") != "" {
-		resolved, err := filepath.EvalSymlinks(shared)
+		resolved, err := util.ResolveSymlinks(shared)
 		if err != nil {
 			return nil, err
 		}
