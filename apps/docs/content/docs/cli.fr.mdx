@@ -683,7 +683,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `--remote`, `--callback-host` ; `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Télécharger un fichier ou joindre un fichier local à une réponse dans le chat | `download` : `-o` / `--output-dir` ; `upload` : `--task` |
 | `config` | `show`, `set <key> <value>` | Consulter ou modifier la configuration locale du profil actuel | Priorité : options de ligne de commande > variables d'environnement > `config.json` > valeurs par défaut intégrées ; définissez une chaîne vide pour effacer une valeur |
-| `update` | — | Mettre à jour le CLI vers la dernière version | |
+| `update` | — | Mettre à jour le CLI vers la dernière version | `--download-timeout` (`2m` par défaut ; augmentez-le si la connexion est lente) |
 | `version` | — | Afficher les informations de version | `--output` (`text` ou `json`) |
 
 ## Piloter Multica depuis un autre agent de codage
