@@ -8058,19 +8058,30 @@ WITH open_signal AS MATERIALIZED (
           WHEN source_issue.status = 'cancelled' THEN 'closed'
           ELSE source_status.category
       END IN ('unstarted', 'started')
+), unretried_signal AS MATERIALIZED (
+    -- Exclude retries before evaluating the failure streak. Otherwise the
+    -- planner can scan an agent's entire issue history for each covered signal.
+    SELECT open_signal.id, open_signal.source_task_id, open_signal.issue_id, open_signal.workspace_id, open_signal.assignee_type, open_signal.assignee_id
+    FROM open_signal
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue retry
+        WHERE retry.parent_task_id = open_signal.source_task_id
+          AND retry.status <> 'cancelled'
+    )
 )
 SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
-FROM open_signal
-JOIN agent_task_queue failed ON failed.id = open_signal.source_task_id
+FROM unretried_signal signal
+JOIN agent_task_queue failed ON failed.id = signal.source_task_id
 JOIN agent_task_queue source
   ON source.id = failed.delegated_from_task_id
- AND source.issue_id = open_signal.issue_id
+ AND source.issue_id = signal.issue_id
 LEFT JOIN squad direct_squad
   ON NOT source.is_leader_task
- AND failed.issue_id = open_signal.issue_id
- AND open_signal.assignee_type = 'squad'
- AND direct_squad.id = open_signal.assignee_id
- AND direct_squad.workspace_id = open_signal.workspace_id
+ AND failed.issue_id = signal.issue_id
+ AND signal.assignee_type = 'squad'
+ AND direct_squad.id = signal.assignee_id
+ AND direct_squad.workspace_id = signal.workspace_id
  AND direct_squad.archived_at IS NULL
  AND direct_squad.handoff_mode = 'direct'
  AND direct_squad.leader_id <> source.agent_id
@@ -8083,7 +8094,7 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_id = source.agent_id
  )
 JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
-JOIN comment recovery ON recovery.id = open_signal.id
+JOIN comment recovery ON recovery.id = signal.id
 WHERE failed.status = 'failed'
   AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
@@ -8094,7 +8105,7 @@ WHERE failed.status = 'failed'
   AND source_agent.id <> failed.agent_id
   AND source_agent.archived_at IS NULL
   AND source_agent.runtime_id IS NOT NULL
-  AND source_agent.workspace_id = open_signal.workspace_id
+  AND source_agent.workspace_id = signal.workspace_id
   -- A pause blocks another run, but exhausted signals still need their
   -- terminal explanation and settlement. Use the same ordered outcomes as
   -- IssueAgentHasConsecutiveRunFailures, and skip two attempts of the budget
@@ -8109,7 +8120,7 @@ WHERE failed.status = 'failed'
                          COALESCE(context->>'issue_automatic_completion', '') <> 'true')
                      OVER (outcome_order ROWS UNBOUNDED PRECEDING) AS reset_seen
           FROM agent_task_queue
-          WHERE issue_id = open_signal.issue_id AND agent_id = source_agent.id
+          WHERE issue_id = signal.issue_id AND agent_id = source_agent.id
             AND status IN ('completed', 'failed')
             AND COALESCE(context->>'type', '') <> 'triage'
           WINDOW outcome_order AS (
@@ -8127,14 +8138,8 @@ WHERE failed.status = 'failed'
   ) ELSE TRUE END
   AND NOT EXISTS (
       SELECT 1
-      FROM agent_task_queue retry
-      WHERE retry.parent_task_id = failed.id
-        AND retry.status <> 'cancelled'
-  )
-  AND NOT EXISTS (
-      SELECT 1
       FROM agent_task_queue covering
-      WHERE covering.issue_id = open_signal.issue_id
+      WHERE covering.issue_id = signal.issue_id
         AND covering.agent_id = source_agent.id
         AND (
             recovery.id = ANY(covering.delivered_comment_ids)
