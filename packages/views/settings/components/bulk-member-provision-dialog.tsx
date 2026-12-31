@@ -96,14 +96,14 @@ export function BulkMemberProvisionDialog({
                 count: response.summary.created + response.summary.added + response.summary.already_member,
               })}
             </p>
-            <div className="grid grid-cols-2 gap-2 rounded-lg border p-3 text-xs text-muted-foreground sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 rounded-lg border p-3 text-caption text-muted-foreground sm:grid-cols-4">
               <span>{t(($) => $.members.provision.result_created, { count: response.summary.created + response.summary.added })}</span>
               <span>{t(($) => $.members.provision.result_existing, { count: response.summary.already_member })}</span>
               <span>{t(($) => $.members.provision.result_invalid, { count: response.summary.invalid })}</span>
               <span>{t(($) => $.members.provision.result_failed, { count: response.summary.failed })}</span>
             </div>
             {response.results.some((result) => result.error) && (
-              <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-muted/50 p-3 text-xs">
+              <ul className="max-h-36 space-y-1 overflow-y-auto rounded-lg bg-muted/50 p-3 text-caption">
                 {response.results.filter((result) => result.error).map((result) => (
                   <li key={`${result.email}-${result.status}`}>
                     <span className="font-medium">{result.email}</span>: {result.error}
@@ -115,7 +115,7 @@ export function BulkMemberProvisionDialog({
         ) : (
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <label htmlFor="bulk-member-emails" className="text-sm font-medium">
+              <label htmlFor="bulk-member-emails" className="text-label font-medium">
                 {t(($) => $.members.provision.email_label)}
               </label>
               <Textarea
@@ -127,7 +127,7 @@ export function BulkMemberProvisionDialog({
                 rows={8}
                 disabled={submitting}
               />
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted-foreground">
                 <span>{t(($) => $.members.provision.valid_count, { count: parsed.emails.length })}</span>
                 {parsed.duplicates.length > 0 && (
                   <span>{t(($) => $.members.provision.duplicate_count, { count: parsed.duplicates.length })}</span>
@@ -146,7 +146,7 @@ export function BulkMemberProvisionDialog({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="bulk-member-role" className="text-sm font-medium">
+              <label htmlFor="bulk-member-role" className="text-label font-medium">
                 {t(($) => $.members.provision.role_label)}
               </label>
               <Select
@@ -172,10 +172,10 @@ export function BulkMemberProvisionDialog({
               </Select>
             </div>
 
-            <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            <p className="rounded-lg bg-muted/50 px-3 py-2 text-caption text-muted-foreground">
               {t(($) => $.members.provision.no_invitation_notice)}
             </p>
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {error && <p className="text-body text-destructive">{error}</p>}
           </div>
         )}
 
