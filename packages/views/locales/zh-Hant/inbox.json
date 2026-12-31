@@ -136,11 +136,25 @@
     "app_connect_requested": "請連線應用",
     "run_verification_required": "需要兩步驟驗證",
     "run_verification_expired": "執行已取消：未及時驗證",
+    "instruction_change_requested": "確認新指令",
     "app_action_result": "應用操作結果",
     "doc_comment": "文件有新評論",
     "doc_mentioned": "在文件中提到了你",
     "blockers_done": "等待的任務已結束",
     "issue_snoozed": "延後提醒"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} 想修改 {{agent}} 的指令。",
+    "asks_self": "{{agent}} 想修改自己的指令。",
+    "until": "你確認之前，仍使用目前的指令。24 小時內沒有處理，這次修改會作廢。",
+    "confirm": "確認",
+    "reject": "拒絕",
+    "confirmed": "已確認。{{agent}} 從下一次執行起使用新指令。",
+    "rejected": "已拒絕。{{agent}} 繼續使用目前的指令。",
+    "outdated": "提交之後指令又被改過，這次修改不能再確認。請讓 {{submitter}} 重新提交。",
+    "gone": "這次修改已不需要你處理：可能已經處理過、被較新的提交取代，或超過 24 小時作廢。",
+    "load_failed": "無法載入這次修改。",
+    "failed": "無法儲存你的選擇，請重試。"
   },
   "labels": {
     "set_status_to": "狀態設為",

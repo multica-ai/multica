@@ -1067,11 +1067,6 @@
     }
   },
   "held_runs": {
-    "notice_one": "{{count}} execução aguarda sua verificação",
-    "notice_other": "{{count}} execuções aguardam sua verificação",
-    "title": "Execuções aguardando verificação em duas etapas",
-    "review": "Ver",
-    "dismiss": "Fechar",
     "verify_and_start": "Verificar e iniciar",
     "start_one": "Iniciar {{count}} execução",
     "start_other": "Iniciar {{count}} execuções",
@@ -1080,8 +1075,6 @@
     "doc": "Documento",
     "autopilot": "Automação",
     "untitled": "Execução",
-    "cancel_run": "Cancelar execução",
-    "cancel_failed": "Não foi possível cancelar a execução",
     "start_failed": "Não foi possível iniciar as execuções",
     "empty": "Não há mais execuções aguardando.",
     "load_failed": "Não foi possível carregar as execuções.",

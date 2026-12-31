@@ -1002,7 +1002,7 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
-	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register project checkins", "error", err)
 	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
@@ -1051,9 +1051,14 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register queued task expiry", "error", err)
 	}
-	// MUL-12583: cancels runs nobody verified for a day. It does not depend on
-	// the feature switch, so turning that off leaves no run waiting forever.
-	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(taskSvc.ExpireHeldRuns)); err != nil {
+	// MUL-12583: cancels runs nobody verified for a day, and drops new
+	// instructions nobody confirmed. It does not depend on the feature switch,
+	// so turning that off leaves nothing waiting forever.
+	if err := schedulerMgr.Register(scheduler.HeldRunExpiryJob(func(ctx context.Context) (int, error) {
+		runs, runsErr := taskSvc.ExpireHeldRuns(ctx)
+		changes, changesErr := taskSvc.ExpireInstructionChanges(ctx)
+		return runs + changes, errors.Join(runsErr, changesErr)
+	})); err != nil {
 		slog.Error("scheduler: register held run expiry", "error", err)
 	}
 	// MUL-12648: deletes verification code rows that are no longer used. Its

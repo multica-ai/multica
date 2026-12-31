@@ -37,7 +37,7 @@ export {
 } from "./stores/view-store";
 export {
   PROJECTS_FEATURE_INTRO_STORAGE_KEY,
-  isStandaloneNewProjectWorkspace,
+  isProjectsFeatureIntroWorkspace,
   subscribeProjectsFeatureIntroStorage,
   useProjectsFeatureIntroSeen,
   useProjectsFeatureIntroStore,

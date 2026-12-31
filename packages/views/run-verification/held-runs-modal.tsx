@@ -1,37 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import {
   isVerifiedFor,
   runVerificationOptions,
-  useCancelHeldRun,
   useReleaseHeldRuns,
 } from "@multica/core/run-verification";
 import type { HeldRun } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@multica/ui/components/ui/dialog";
+import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { X } from "@multica/ui/icons";
+import { cn } from "@multica/ui/lib/utils";
+import { ActorAvatar } from "../common/actor-avatar";
 import { useT } from "../i18n";
+import { plainTriggerSummary } from "../issues/components/task-run-labels";
 import { AppLink } from "../navigation";
-import { FormError, SPINNER, StepBody } from "../settings/components/two-factor-dialog-parts";
-import { SecondFactorFields, useSecondFactor } from "./second-factor";
-
-const FORM_ID = "held-runs";
+import { FormError, StepBody } from "../settings/components/two-factor-dialog-parts";
+import {
+  SECOND_FACTOR_DIALOG,
+  SecondFactorFields,
+  SecondFactorHeader,
+  SecondFactorSubmit,
+  useSecondFactor,
+} from "./second-factor";
 
 /**
  * The viewer's runs that wait for their two-step verification. One answer
@@ -55,7 +51,6 @@ export function HeldRunsModal({
   const wsId = useWorkspaceId();
   const query = useQuery(runVerificationOptions(wsId));
   const release = useReleaseHeldRuns(wsId);
-  const cancelRun = useCancelHeldRun(wsId);
   const openedFrom = data?.taskIds as readonly string[] | undefined;
   const [choices, setChoices] = useState<Readonly<Record<string, boolean>>>({});
 
@@ -73,6 +68,8 @@ export function HeldRunsModal({
 
   const factor = useSecondFactor((proof) => release.mutateAsync({ taskIds, proof }).then(onClose));
   const busy = release.isPending || factor.entry.busy;
+  const asks = runs.length > 0 && !verified;
+  const popupRef = useRef<HTMLDivElement>(null);
   const start = () => {
     if (verified) release.mutateAsync({ taskIds }).then(onClose, () => {});
     else factor.entry.submit();
@@ -86,11 +83,18 @@ export function HeldRunsModal({
       }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>{t(($) => $.held_runs.title)}</DialogTitle>
-          <DialogDescription>{t(($) => $.held_runs.expiry)}</DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        ref={popupRef}
+        initialFocus={popupRef}
+        className={cn("sm:max-w-md", SECOND_FACTOR_DIALOG)}
+        showCloseButton={false}
+      >
+        <SecondFactorHeader
+          factor={factor}
+          asks={asks}
+          closeLabel={t(($) => $.held_runs.close)}
+          closable={!busy}
+        />
 
         {query.isPending ? (
           <Skeleton className="h-14 w-full" />
@@ -105,14 +109,13 @@ export function HeldRunsModal({
           <p className="text-body text-muted-foreground">{t(($) => $.held_runs.empty)}</p>
         ) : (
           <form
-            id={FORM_ID}
             className="grid gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!busy && taskIds.length > 0) start();
             }}
           >
-            <ul className="-mx-2 max-h-[40vh] overflow-y-auto">
+            <ul className="max-h-[40vh] overflow-y-auto rounded-lg border border-surface-border bg-muted/40 p-1">
               {runs.map((run) => (
                 <HeldRunRow
                   key={run.task_id}
@@ -126,45 +129,31 @@ export function HeldRunsModal({
                   }
                   disabled={busy}
                   onLeave={onClose}
-                  onCancel={() =>
-                    cancelRun
-                      .mutateAsync(run.task_id)
-                      .catch(() => toast.error(t(($) => $.held_runs.cancel_failed)))
-                  }
                 />
               ))}
             </ul>
-            {verified ? null : (
+            {asks ? (
               <StepBody step={factor.state}>
-                <div className="flex flex-col items-center gap-3">
-                  <SecondFactorFields factor={factor} onLeave={onClose} />
-                </div>
+                <SecondFactorFields
+                  factor={factor}
+                  onLeave={onClose}
+                  submitLabel={t(($) => $.held_runs.verify_and_start)}
+                  busy={busy}
+                  disabled={taskIds.length === 0}
+                />
               </StepBody>
+            ) : (
+              <div className="flex flex-col gap-4">
+                <SecondFactorSubmit busy={busy} disabled={taskIds.length === 0}>
+                  {t(($) => $.held_runs.start, { count: taskIds.length })}
+                </SecondFactorSubmit>
+                {release.isError ? (
+                  <FormError>{t(($) => $.held_runs.start_failed)}</FormError>
+                ) : null}
+              </div>
             )}
-            {verified && release.isError ? (
-              <FormError>{t(($) => $.held_runs.start_failed)}</FormError>
-            ) : null}
           </form>
         )}
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
-            {t(($) => $.held_runs.close)}
-          </Button>
-          {runs.length > 0 && (verified || factor.state === "ready") ? (
-            <Button
-              type="submit"
-              form={FORM_ID}
-              disabled={busy || taskIds.length === 0 || (!verified && !factor.entry.canSubmit)}
-              aria-busy={busy || undefined}
-            >
-              {busy ? SPINNER : null}
-              {verified
-                ? t(($) => $.held_runs.start, { count: taskIds.length })
-                : t(($) => $.held_runs.verify_and_start)}
-            </Button>
-          ) : null}
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -176,16 +165,15 @@ function HeldRunRow({
   onCheckedChange,
   disabled,
   onLeave,
-  onCancel,
 }: {
   run: HeldRun;
   checked: boolean;
   onCheckedChange?: (checked: boolean) => void;
   disabled: boolean;
   onLeave: () => void;
-  onCancel: () => void;
 }) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
   const paths = useWorkspacePaths();
   const { getActorName } = useActorName();
   const label = run.issue_id
@@ -202,14 +190,17 @@ function HeldRunRow({
       : run.doc_id
         ? paths.docDetail(run.doc_id)
         : null;
+  const agent = getActorName("agent", run.agent_id);
+  const summary = plainTriggerSummary(run.summary, tIssues(($) => $.execution_log.trigger_image));
   const details = [
-    getActorName("agent", run.agent_id),
+    agent,
     run.autopilot ? t(($) => $.held_runs.autopilot) : null,
-    run.summary,
+    // The comment that asked usually opens by naming the agent, as this line does.
+    summary.startsWith(`@${agent} `) ? summary.slice(agent.length + 2) : summary,
   ].filter(Boolean);
 
   return (
-    <li className="flex items-center gap-3 rounded-md px-2 py-1.5">
+    <li className="flex items-center gap-3 p-2">
       {onCheckedChange ? (
         <Checkbox
           checked={checked}
@@ -218,6 +209,7 @@ function HeldRunRow({
           aria-label={label}
         />
       ) : null}
+      <ActorAvatar actorType="agent" actorId={run.agent_id} size="lg" profileLink={false} />
       <div className="min-w-0 flex-1">
         {href ? (
           <AppLink
@@ -232,12 +224,6 @@ function HeldRunRow({
         )}
         <p className="truncate text-caption text-muted-foreground">{details.join(" · ")}</p>
       </div>
-      {/* A chat's reply is stopped in the chat, which also takes its message back. */}
-      {run.chat_session_id ? null : (
-        <IconButton label={t(($) => $.held_runs.cancel_run)} onClick={onCancel} disabled={disabled}>
-          <X />
-        </IconButton>
-      )}
     </li>
   );
 }

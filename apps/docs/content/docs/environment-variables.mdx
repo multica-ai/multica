@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Multica reads environment variables at process startup. After changing one, restart the affected API, web, or daemon process. Docker Compose's `docker compose restart` does not re-read `.env`; recreate containers with `up -d` for changes to take effect.
 
+With Docker Compose, a variable in `.env` reaches a container only if `docker-compose.selfhost.yml` lists it under that service's `environment`. Some variables on this page, such as `RATE_LIMIT_AUTH`, are not listed there; add them to the `backend` service yourself.
+
 This page groups deployment-facing configuration; test variables and internal run variables are not covered here. For full deployment steps, see the [self-host quickstart](/self-host-quickstart).
 
 ## Minimum production configuration
@@ -196,6 +198,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Workspace invitations each inviter may create per 10-minute sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Workspace invitations all admins may create per workspace per 24-hour sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations one normalized recipient email may receive across workspaces per 24-hour sliding window; `0` disables this gate |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | Requests per minute each access token may make to the [Multica MCP](/multica-mcp) endpoint. Needs `REDIS_URL` |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | MCP client registrations per hour from one IP. Needs `REDIS_URL` |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | API requests per hour each person's personal access tokens may make in each workspace, and again outside any workspace; `0` is unlimited. Needs `REDIS_URL`. See [Rate limits](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Uncompressed response bytes per allowance unit for personal access tokens (`0` counts every response as `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (when PAT limits apply, else `0`) | Large (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` or more) `GET /api/issues/{id}/comments` responses per hour for one person's personal access tokens on one issue; `0` disables |
@@ -312,6 +316,9 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
+| `MULTICA_WARM_POOL` | on | Keeps built-in Claude Code and Codex processes running after a run, so the next run in the same session starts faster; `0` turns it off. Local directory runs in worktree mode [always start a new process](/daemon-runtimes#task-runtime-environment) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | How long an idle process is kept before it is closed |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Idle processes kept per daemon; above this, the one idle longest is closed |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes; when Claude Code reports session state, a run stays open without output while a non-ambient background task it started (`run_in_background`, a background agent, Monitor) is still running or its report has not yet been handled, and that wait counts as silence; without session state the run ends at its first result and fails if such a task is still running |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | same as `MULTICA_AGENT_IDLE_WATCHDOG` | Silence ceiling for a single tool call; set it only to give tools more room than the model gets, `0` never force-stops a tool call. Cursor background shells stay in flight until their owned processes exit; at this boundary the daemon stops those processes and gives Cursor a fresh watchdog budget to produce its terminal result. If process ownership or cleanup cannot be verified, the ordinary run-cancellation policy applies |

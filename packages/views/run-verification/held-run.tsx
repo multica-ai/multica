@@ -27,16 +27,26 @@ export function useHeldRun(
   };
 }
 
-/** Opens the dialog that starts one of the viewer's held runs. */
-export function HeldRunVerifyButton({ taskId, className }: { taskId: string; className?: string }) {
+/**
+ * Opens the dialog that starts the viewer's held runs: `taskId`, or without one
+ * everything that waits. Solid, since nothing happens until it is pressed.
+ */
+export function HeldRunVerifyButton({
+  taskId,
+  size = "xs",
+  className,
+}: {
+  taskId?: string;
+  size?: "xs" | "sm";
+  className?: string;
+}) {
   const { t } = useT("agents");
   return (
     <Button
       type="button"
-      size="xs"
-      variant="outline"
+      size={size}
       className={className}
-      onClick={() => useModalStore.getState().open("held-runs", { taskIds: [taskId] })}
+      onClick={() => useModalStore.getState().open("held-runs", taskId ? { taskIds: [taskId] } : null)}
     >
       {t(($) => $.held_runs.verify)}
     </Button>
