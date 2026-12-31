@@ -183,11 +183,10 @@ multica view delete "Urgent bugs"
 
 ## Custom properties: typed workflow state
 
-Workspaces may define custom issue properties (Severity, Environment, QA
-Status, Reviewer, ...). They are the place for durable, typed issue state:
-values are validated against the definition (select options, date format,
-http(s) URL, member reference, free-form text/URL lists), visible in the
-issue sidebar, and addressed by name.
+Workspaces can define custom issue properties such as Severity, Environment,
+QA Status and Reviewer. These named fields store durable, typed state in the
+issue sidebar. Definitions validate select options, date formats, http(s) URLs,
+member and issue references, and free-form text or URL lists.
 
 - Read what exists before writing: `multica property list` shows the catalog;
   `multica issue property list <issue-id>` shows values set on the issue.
@@ -209,16 +208,13 @@ multica issue property unset <issue-id> --name Environment
   takes up to 20 comma-separated keys or UUIDs, e.g. `--value "DEV-4,DEV-9"`.
   Stored UUIDs survive renames. Missing or inaccessible issues display as
   `Unavailable`. Keep their stored UUIDs when editing other entries in place.
-- `multi_text` / `multi_url` properties hold free-form lists: `--value` is a
-  comma-separated list of strings / http(s) URLs (empty entries skipped,
-  duplicates dropped, order kept, max 20). They take no options. An entry that
-  itself contains a comma cannot survive that form — pass a JSON array instead:
-  `--value '["Smith, John","https://en.wikipedia.org/wiki/Washington,_D.C."]'`.
-  The array form is always safe; use it whenever any entry has a comma or the
-  input starts with `[`, for example `--value '["[draft] spec"]'`. The same
-  forms work during creation: `--property 'Aliases=["Smith, John","[draft] spec"]'`.
-- Definitions may include an optional catalog icon for visual identification;
-  it does not change the property's type or value validation.
+- `multi_text` / `multi_url` take no options. `--value` accepts up to 20 strings
+  or http(s) URLs, comma-separated (blanks skipped, duplicates dropped, order
+  kept). JSON arrays always work. Use one for embedded commas or a leading `[`:
+  `--value '["Smith, John","https://en.wikipedia.org/wiki/Washington,_D.C."]'`
+  or `--value '["[draft] spec"]'`. Both forms work at creation, e.g.
+  `--property 'Aliases=["Smith, John","[draft] spec"]'`.
+- Optional catalog icons affect neither the property type nor validation.
 - Agents cannot create or edit property definitions (owner/admin humans only).
   If a needed property does not exist, propose it in a comment instead.
 - Where state belongs: workflow state a human should see and filter by goes in
@@ -254,20 +250,19 @@ multica issue list --sort property:Impact --direction desc --output json
   text/url by value; issues without the property sort last either way.
   Archived properties and types without an order (multi_select, checkbox,
   actor kinds, list types) are rejected up front.
-- `issue list` and `issue get` return `properties` as a map of definition id
-  to stored value. Add `--resolve-properties` in JSON mode to get the rows
-  `issue property list` prints instead (name, type, stored value, display
-  names); the CLI makes at most one catalog request for the whole page, so
-  no `property list` call is needed:
+- `issue list` and `issue get` map definition ids to stored values in `properties`.
+  In JSON mode, `--resolve-properties` returns `issue property list` rows (name,
+  type, stored value, display names) with at most one catalog request per page.
+  You can skip the separate `property list` call.
 
 ```bash
 multica issue list --status in_progress --output json --resolve-properties
 multica issue get <issue-id> --resolve-properties
 ```
 
-  Read `display` for a single value and `display_values` for a multi-value
-  property (multi_select, multi_actor, multi_issue, multi_text, multi_url); `value` keeps
-  the stored ids / strings.
+  Read `display` for a single value and `display_values` for multi_select,
+  multi_actor, multi_issue, multi_text and multi_url.
+  `value` keeps the stored ids or strings.
 
 ## Status changes have server side effects
 
