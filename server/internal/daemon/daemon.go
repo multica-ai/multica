@@ -5747,7 +5747,10 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		return
 	}
 
-	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	// Picker requests always run discovery live: the daemon memo would hide a
+	// sign-in that happened after it was filled. Concurrent requests for the
+	// same command share one run. Task launch validation keeps the memo.
+	discoveryCtx := agent.WithLiveModelDiscovery(agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx()))
 	catalog, err := listModels(discoveryCtx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
 	if err != nil {
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{

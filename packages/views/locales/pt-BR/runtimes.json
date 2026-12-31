@@ -154,7 +154,7 @@
   "run_verification": {
     "title": "Verificação em duas etapas",
     "require": "Verificar antes de iniciar execuções",
-    "scope": "Cada pessoa verifica as próprias execuções, em todos os workspaces.",
+    "scope": "Cada pessoa verifica as próprias execuções, em todos os espaços de trabalho.",
     "window": "Pedir novamente após",
     "custom": "Personalizado...",
     "custom_label": "Minutos ({{min}}-{{max}})",

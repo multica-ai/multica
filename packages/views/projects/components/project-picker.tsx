@@ -132,6 +132,20 @@ export function ProjectPicker({
   );
 }
 
+function matchingProjects(choices: Project[], query: string) {
+  if (!query) return choices;
+
+  // Enter picks the first match. Keep recency order within each group.
+  const exact: Project[] = [];
+  const partial: Project[] = [];
+  for (const project of choices) {
+    const title = project.title.toLowerCase();
+    if (title === query) exact.push(project);
+    else if (title.includes(query) || matchesPinyin(project.title, query)) partial.push(project);
+  }
+  return exact.concat(partial);
+}
+
 function ProjectOptions({
   projects,
   projectId,
@@ -147,12 +161,8 @@ function ProjectOptions({
 }) {
   const { t } = useT("projects");
   const { choices, recordProject } = useProjectChoices(projects, projectId);
-  // Client-side filter: substring match plus pinyin so Chinese project names
-  // are reachable by latin input (e.g. "sjtmh" → "数据透明化").
   const query = filter.trim().toLowerCase();
-  const filtered = choices.filter(
-    (p) => p.title.toLowerCase().includes(query) || matchesPinyin(p.title, query),
-  );
+  const filtered = matchingProjects(choices, query);
 
   return (
     <>
