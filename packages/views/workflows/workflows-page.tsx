@@ -487,6 +487,10 @@ export function WorkflowsPage() {
 
   const manageHref = `${p.settings()}?tab=workflows`;
   const isLoading = workflowsPending || projectsPending || issuesPending;
+  const defaultBadgeLabel = t(($) => $.workflows.board.default_badge);
+  const shouldShowDefaultBadge = (workflow: IssueWorkflow) =>
+    workflow.is_default &&
+    workflow.name.trim().toLowerCase() !== defaultBadgeLabel.trim().toLowerCase();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -545,9 +549,9 @@ export function WorkflowsPage() {
                     className="h-7 max-w-[240px] gap-1.5 px-2 text-label font-medium text-foreground"
                   >
                     <span className="truncate">{activeSummary.workflow.name}</span>
-                    {activeSummary.workflow.is_default && (
+                    {shouldShowDefaultBadge(activeSummary.workflow) && (
                       <Badge variant="secondary" className="h-4 px-1 text-micro font-medium">
-                        {t(($) => $.workflows.board.default_badge)}
+                        {defaultBadgeLabel}
                       </Badge>
                     )}
                     <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -637,16 +641,16 @@ export function WorkflowsPage() {
                         <DropdownMenuRadioItem
                           key={item.workflow.id}
                           value={item.workflow.id}
-                          className="flex flex-col items-start gap-1 py-2 pr-2"
+                          className="flex flex-col items-start gap-1 py-2 pr-8"
                         >
                           <div className="flex w-full min-w-0 items-center justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate text-caption font-medium text-foreground">
                                 {item.workflow.name}
                               </span>
-                              {item.workflow.is_default && (
+                              {shouldShowDefaultBadge(item.workflow) && (
                                 <Badge variant="secondary" className="h-4 px-1 text-micro">
-                                  {t(($) => $.workflows.board.default_badge)}
+                                  {defaultBadgeLabel}
                                 </Badge>
                               )}
                             </span>
@@ -834,7 +838,7 @@ export function WorkflowsPage() {
 
           <div
             className={cn(
-              "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border py-2.5",
+              "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border py-2",
               PAGE_GUTTER,
             )}
           >
@@ -927,9 +931,9 @@ export function WorkflowsPage() {
                           >
                             {item.workflow.name}
                           </button>
-                          {item.workflow.is_default && (
+                          {shouldShowDefaultBadge(item.workflow) && (
                             <Badge variant="secondary" className="h-4 px-1 text-micro font-medium">
-                              {t(($) => $.workflows.board.default_badge)}
+                              {defaultBadgeLabel}
                             </Badge>
                           )}
                           {item.runningIssueCount > 0 && (
@@ -1059,7 +1063,7 @@ export function WorkflowsPage() {
                             {idx < item.visibleSteps.length - 1 && (
                               <ChevronRight
                                 aria-hidden="true"
-                                className="size-3 shrink-0 text-muted-foreground/50"
+                                className="size-3 shrink-0 text-faint-foreground"
                               />
                             )}
                           </div>
@@ -1238,7 +1242,7 @@ export function WorkflowsPage() {
                       data-status-key={step.status_key}
                       className="flex h-full w-[292px] shrink-0 flex-col rounded-board-column bg-board-column"
                     >
-                      <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2.5">
+                      <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
                         <div className="flex min-w-0 items-center gap-2">
                           <StatusIcon
                             status={step.status_key}
@@ -1267,7 +1271,7 @@ export function WorkflowsPage() {
                       </header>
 
                       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
-                        <div className="shrink-0 rounded-board-card border border-surface-border bg-surface-raised p-2.5">
+                        <div className="shrink-0 rounded-board-card border border-surface-border bg-surface-raised p-3">
                           <div className="flex items-center gap-1.5">
                             {handler.avatar ? (
                               <ActorAvatar
@@ -1302,7 +1306,7 @@ export function WorkflowsPage() {
                             </Badge>
                           )}
 
-                          <div className="mt-2.5 border-t border-border pt-2">
+                          <div className="mt-2 border-t border-border pt-2">
                             {eligibility.allowed ? (
                               !guest ? (
                                 <Button
@@ -1348,7 +1352,7 @@ export function WorkflowsPage() {
                                 <AppLink
                                   key={issue.id}
                                   href={p.issueDetail(issueRouteRef(issue))}
-                                  className="block shrink-0 rounded-board-card border border-surface-border bg-surface-raised p-2.5 transition-colors outline-none hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                                  className="block shrink-0 rounded-board-card border border-surface-border bg-surface-raised p-3 transition-colors outline-none hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex min-w-0 items-center gap-1.5">
@@ -1451,7 +1455,7 @@ export function WorkflowsPage() {
                       </div>
                     </section>
                     {showNextArrow && (
-                      <div className="flex shrink-0 items-start pt-3 text-muted-foreground/60">
+                      <div className="flex shrink-0 items-start pt-3 text-faint-foreground">
                         <ChevronRight aria-hidden="true" className="size-3.5" />
                       </div>
                     )}
