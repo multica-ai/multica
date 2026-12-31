@@ -855,27 +855,11 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	qtx := h.Queries.WithTx(tx)
-	// Reserve the row before checking the interactive delete guard. Account
-	// deletion uses the shared cleanup directly so it can cancel a pending fork.
-	if _, err := qtx.LockChatSessionForDelete(r.Context(), session.ID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to lock chat session")
-		return
-	}
-	current, err := qtx.GetChatSession(r.Context(), session.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load locked chat session")
-		return
-	}
-	if current.ForkSnapshotTaskID.Valid || current.ForkInitializationTaskID.Valid {
+	deleted, err := service.DeleteChatSessionByUser(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, service.ErrChatSessionForkPending) {
 		writeError(w, http.StatusConflict, "chat fork is pending")
 		return
 	}
-	deleted, err := service.DeleteChatSessionRows(r.Context(), qtx, current)
 	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		// Already gone — treat as idempotent success.
 		w.WriteHeader(http.StatusNoContent)
