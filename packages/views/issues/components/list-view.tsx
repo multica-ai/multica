@@ -155,6 +155,7 @@ function buildListGroups(visibleStatuses: IssueStatus[]): BoardColumnGroup[] {
 interface ListViewProps {
   issues: Issue[];
   visibleStatuses: IssueStatus[];
+  preserveWorkflowOrder?: boolean;
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
   statusPagination?: IssueStatusPagination;
@@ -347,6 +348,7 @@ function ListViewImpl(props: ListViewProps) {
 function GroupedListView({
   issues,
   visibleStatuses,
+  preserveWorkflowOrder,
   childProgressMap = EMPTY_PROGRESS_MAP,
   projectMap,
   statusPagination = EMPTY_STATUS_PAGINATION,
@@ -372,8 +374,8 @@ function GroupedListView({
   const disableSorting = sortBy !== "position";
 
   const orderedVisibleStatuses = useMemo(
-    () => orderStatusesForList(visibleStatuses, catalog.categoryOf),
-    [visibleStatuses, catalog],
+    () => preserveWorkflowOrder ? visibleStatuses : orderStatusesForList(visibleStatuses, catalog.categoryOf),
+    [visibleStatuses, catalog, preserveWorkflowOrder],
   );
 
   const expandedStatuses = useMemo(

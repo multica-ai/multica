@@ -64,6 +64,54 @@ func TestCreateAndListIssueView(t *testing.T) {
 	}
 }
 
+func TestIssueViewColumnWorkflow(t *testing.T) {
+	seedTestCatalog(t)
+	resetDefaultWorkflow(t)
+	wf := createTestWorkflow(t, "Delivery "+workflowTestSuffix(), "in_review")
+	body := map[string]any{
+		"name": "Delivery board", "scope_type": "workspace", "query": map[string]any{},
+		"display": map[string]any{"columnWorkflowId": wf.ID, "viewMode": "board"},
+	}
+	view, code, message := createIssueViewForTest(t, body)
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, message)
+	}
+	path := "/api/issue-views/" + view.ID
+	var saved IssueViewResponse
+	testutil.Call(t, testHandler.GetIssueViewByID, withURLParam(newRequest("GET", path, nil), "id", view.ID)).
+		Want(http.StatusOK).JSON(&saved)
+	var display map[string]any
+	if err := json.Unmarshal(saved.Display, &display); err != nil || display["columnWorkflowId"] != wf.ID || display["viewMode"] != "board" {
+		t.Fatalf("unexpected saved display: %s", saved.Display)
+	}
+	update := func(revision int, id any) *testutil.Response {
+		req := newRequest("PATCH", path, map[string]any{
+			"expected_revision": revision,
+			"display":           map[string]any{"viewMode": "list", "columnWorkflowId": id},
+		})
+		return testutil.Call(t, testHandler.UpdateIssueView, withURLParam(req, "id", view.ID))
+	}
+	for _, invalid := range []any{42, "bad-id", "0194de10-65f0-707d-81fa-2135939522f0"} {
+		update(1, invalid).Want(http.StatusBadRequest)
+	}
+	other := dbfx.Workspace(t, "Other workflow workspace", "view-wf-"+workflowTestSuffix())
+	dbfx.Member(t, other, testUserID, "owner")
+	req := newRequest("POST", "/api/issue-views", body)
+	req.Header.Set("X-Workspace-ID", other)
+	testutil.Call(t, testHandler.CreateIssueView, req).Want(http.StatusBadRequest)
+
+	// Deleting the workflow must not block unrelated changes to the saved view.
+	if _, err := testPool.Exec(t.Context(), "DELETE FROM issue_workflow WHERE id = $1", wf.ID); err != nil {
+		t.Fatal(err)
+	}
+	update(1, wf.ID).Want(http.StatusOK)
+	update(2, nil).Want(http.StatusOK).JSON(&saved)
+	if err := json.Unmarshal(saved.Display, &display); err != nil || display["columnWorkflowId"] != nil || display["viewMode"] != "list" {
+		t.Fatalf("unexpected reset display: %s", saved.Display)
+	}
+	update(3, wf.ID).Want(http.StatusBadRequest)
+}
+
 func TestMyIssueViewForcedPrivate(t *testing.T) {
 
 	view, code, body := createIssueViewForTest(t, map[string]any{

@@ -1727,27 +1727,34 @@ describe("IssueSurface — expanding a collapsed list status group (MUL-11745)",
       });
     });
 
+    // Workspace Default workflow intentionally omits `blocked`.
+    const listIssueWorkflows = vi.fn(async () => ({
+      workflows: [
+        {
+          id: "wf-default",
+          workspace_id: "ws-1",
+          name: "Default",
+          is_default: true,
+          steps: [
+            { status_key: "backlog", position: 0 },
+            { status_key: "todo", position: 1 },
+            { status_key: "in_progress", position: 2 },
+            { status_key: "in_review", position: 3 },
+            { status_key: "done", position: 4 },
+            { status_key: "cancelled", position: 5 },
+          ],
+        },
+        {
+          id: "0194de10-65f0-707d-81fa-2135939522f0",
+          workspace_id: "ws-1",
+          name: "Delivery",
+          steps: ["todo", "in_progress", "blocked", "done", "cancelled"].map((status_key) => ({ status_key })),
+        },
+      ],
+    }));
     setApiInstance({
       listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
-      // Workspace Default workflow intentionally omits `blocked`.
-      listIssueWorkflows: async () => ({
-        workflows: [
-          {
-            id: "wf-default",
-            workspace_id: "ws-1",
-            name: "Default",
-            is_default: true,
-            steps: [
-              { status_key: "backlog", position: 0 },
-              { status_key: "todo", position: 1 },
-              { status_key: "in_progress", position: 2 },
-              { status_key: "in_review", position: 3 },
-              { status_key: "done", position: 4 },
-              { status_key: "cancelled", position: 5 },
-            ],
-          },
-        ],
-      }),
+      listIssueWorkflows,
       listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
       listIssueTableFacets: vi.fn(async () => ({
         query_fingerprint: "fp-wf-flat",
@@ -1804,6 +1811,16 @@ describe("IssueSurface — expanding a collapsed list status group (MUL-11745)",
     expect(screen.getByText("Workflow in progress")).toBeInTheDocument();
     expect(screen.queryByText("Other project blocked")).not.toBeInTheDocument();
     expect(screen.queryByText("Hidden cancelled")).not.toBeInTheDocument();
+
+    // A view override keeps the workflow order even in a vertical list.
+    act(() => store.getState().setColumnWorkflowId("0194de10-65f0-707d-81fa-2135939522f0"));
+    await screen.findByText("Other project blocked");
+    const headers = container.querySelectorAll<HTMLElement>('[data-slot="issue-group-header"]');
+    expect(Array.from(headers, (el) => el.dataset.status)).toEqual(["todo", "in_progress", "blocked", "done"]);
+    act(() => store.getState().setColumnWorkflowId(null));
+    await waitFor(() => expect(screen.queryByText("Other project blocked")).not.toBeInTheDocument());
+
+    expect(listIssueWorkflows).toHaveBeenCalledTimes(1);
 
     // 2. Toggle to ungrouped List: keeps the exact same 2 issues, filtering before pagination.
     listIssueTableRows.mockClear();

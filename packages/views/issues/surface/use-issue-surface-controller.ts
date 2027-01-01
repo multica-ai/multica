@@ -6,6 +6,7 @@ import { api } from "@multica/core/api";
 import type {
   Issue,
   IssueStatus,
+  IssueWorkflow,
   IssueTableFacetSpec,
   IssueTableFacetsResponse,
   IssueTableGroupsRequest,
@@ -19,7 +20,7 @@ import { deriveIssueSurfaceActivity } from "./activity";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
-import { orderStatusesForList, statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
+import { orderStatusesForList, statusColumnKeys, statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
 import { todayDateOnly } from "@multica/core/issues/date";
 import { useIssueUnreadIds } from "@multica/core/issues/unread";
 import {
@@ -127,6 +128,8 @@ export interface IssueSurfaceController {
   visibleStatuses: IssueStatus[];
   /** Columns the viewer can show or hide from Display, in column order. */
   columnStatuses: IssueStatus[];
+  columnWorkflows: IssueWorkflow[];
+  preserveWorkflowOrder: boolean;
   /** Exact server counts plus cursor controls for List/status Board. */
   statusPagination?: IssueStatusPagination;
   /** Cursor controls for ungrouped List view (`listGrouping === "none"`). */
@@ -328,10 +331,17 @@ export function useIssueSurfaceController({
     () => statusColumnFilter(statusFilters, statusNegated, advancedFilter, hiddenStatusKeys),
     [advancedFilter, hiddenStatusKeys, statusFilters, statusNegated],
   );
-  const { workflow: projectWorkflow } = useColumnWorkflow(
+  const columnWorkflowId = useViewStore((s) => s.columnWorkflowId);
+  const { workflow, scopeWorkflow, workflows, preserveWorkflowOrder } = useColumnWorkflow(
     wsId,
     projectId,
     columnStatus.statuses.length > 0 && !columnStatus.negated,
+    columnWorkflowId,
+  );
+  // Display lists all steps, even when an exact status filter overrides them.
+  const columnStatuses = useMemo(
+    () => workflowColumns(statusColumnKeys(catalog), scopeWorkflow),
+    [catalog, scopeWorkflow],
   );
   const advancedTableFilter = useMemo(
     () => advancedFilterToTableQuery(advancedFilter),
@@ -514,25 +524,18 @@ export function useIssueSurfaceController({
           catalog,
           columnStatus.negated,
         ),
-        projectWorkflow,
+        workflow,
       ),
-    [catalog, columnStatus, projectWorkflow],
+    [catalog, columnStatus, workflow],
   );
 
-  const serverStatuses = useMemo<IssueStatus[]>(
-    () =>
-      effectiveViewMode === "list"
-        ? orderStatusesForList(uncollapsedVisibleStatuses, catalog.categoryOf).filter(
-            (status) => !listCollapsedStatuses.includes(status),
-          )
-        : uncollapsedVisibleStatuses,
-    [
-      catalog.categoryOf,
-      effectiveViewMode,
-      listCollapsedStatuses,
-      uncollapsedVisibleStatuses,
-    ],
-  );
+  const serverStatuses = useMemo<IssueStatus[]>(() => {
+    if (effectiveViewMode !== "list") return uncollapsedVisibleStatuses;
+    const ordered = preserveWorkflowOrder
+      ? uncollapsedVisibleStatuses
+      : orderStatusesForList(uncollapsedVisibleStatuses, catalog.categoryOf);
+    return ordered.filter((status) => !listCollapsedStatuses.includes(status));
+  }, [catalog.categoryOf, effectiveViewMode, listCollapsedStatuses, preserveWorkflowOrder, uncollapsedVisibleStatuses]);
 
   const projectFilterState = useMemo(
     () => ({
@@ -1028,7 +1031,7 @@ export function useIssueSurfaceController({
     ganttShowCompleted,
     assigneeTypeFilter: effectiveActorKind,
     statusFilters,
-    hiddenStatusKeys,
+    visibleStatuses: uncollapsedVisibleStatuses,
     statusDependency,
     priorityFilters,
     assigneeFilters,
@@ -1167,6 +1170,9 @@ export function useIssueSurfaceController({
     viewMode: effectiveViewMode,
     allowGantt: allowedModes.has("gantt") && !!projectId,
     ...surfaceData,
+    columnStatuses,
+    columnWorkflows: workflows,
+    preserveWorkflowOrder,
     isLoading: data.isLoading || workingDependency.pending || unreadDependency.pending,
     workingAgents,
     hasActiveFilters,

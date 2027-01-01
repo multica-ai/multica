@@ -34,6 +34,7 @@ import {
 import {
   issueViewDefinitionFromState,
   issueViewSeedDefinition,
+  issueViewSeedState,
   sameFilterMeaning,
 } from "@multica/core/issue-views/definition";
 import { ViewBaselineProvider, useViewBaseline } from "./view-baseline-context";
@@ -151,8 +152,7 @@ export function IssueSurface({
     : (surfaceKey ?? issueScopeKey(scope));
   const seedDefinition = activeView
     ? {
-        ...activeView.query,
-        ...activeView.display,
+        ...issueViewSeedState(activeView),
         ...(scope.type === "workspace" || scope.type === "project"
           ? { assigneeTypeFilter: actorKindForViewVariant(activeView.scope_variant) }
           : {}),
@@ -427,6 +427,7 @@ function IssueSurfaceContent({
               <ListView
                 issues={issues}
                 visibleStatuses={controller.visibleStatuses}
+                preserveWorkflowOrder={controller.preserveWorkflowOrder}
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
@@ -482,7 +483,7 @@ function IssueSurfaceContent({
           actions. */}
       <IssueContextMenuProvider>
       <IssueSurfaceSelectionProvider selection={controller.selection}>
-      <ColumnStatusesProvider statuses={controller.columnStatuses}>
+      <ColumnStatusesProvider statuses={controller.columnStatuses} workflows={controller.columnWorkflows}>
         <div className="relative flex min-h-0 flex-1 flex-col">
         {renderHeader?.(renderContext)}
         {/* Every view opens the side peek on Shift+Click. The host wraps the

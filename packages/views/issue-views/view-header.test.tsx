@@ -253,6 +253,34 @@ describe("IssueViewHeader edit from elsewhere", () => {
   });
 });
 
+describe("IssueViewHeader column workflow", () => {
+  const id = "0194de10-65f0-707d-81fa-2135939522f0";
+
+  it("offers Save as view and Reset for a workflow-only change", async () => {
+    const store = getIssueSurfaceViewStore("header-workflow-create");
+    store.getState().setColumnWorkflowId(id);
+    renderHeader("workspace", "header-workflow-create");
+    await userEvent.click(screen.getByRole("button", { name: "Save as view" }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      definition: expect.objectContaining({ display: expect.objectContaining({ columnWorkflowId: id }) }),
+    }));
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().columnWorkflowId).toBeNull();
+  });
+
+  it("saves a cleared selection and resets to the saved workflow", async () => {
+    active.view = savedView({ display: { columnWorkflowId: id } });
+    const store = getIssueSurfaceViewStore("header-workflow-saved");
+    renderHeader("workspace", "header-workflow-saved");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledWith(active.view, expect.objectContaining({
+      display: expect.objectContaining({ columnWorkflowId: null }),
+    }), undefined);
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().columnWorkflowId).toBe(id);
+  });
+});
+
 describe("IssueViewHeader assignee type save and reset", () => {
   it("saves scope_variant when creating a view from workspace with assigneeTypeFilter", async () => {
     const store = getIssueSurfaceViewStore("header-assignee-type-create");

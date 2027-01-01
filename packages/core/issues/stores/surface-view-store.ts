@@ -9,6 +9,7 @@ import {
   DEFAULT_HIDDEN_STATUSES,
   type IssueViewState,
   mergeViewStatePersisted,
+  sanitizeColumnWorkflowId,
   viewStorePersistOptions,
   viewStoreSlice,
 } from "./view-store";
@@ -214,6 +215,14 @@ export function seedIssueSurfaceViewState(
   const existingEntry =
     issueSurfaceViewRegistryStore.getState().surfaces[surfaceKey];
   if (existingEntry !== undefined) {
+    // Pre-workflow snapshots have no field. An explicit null is a local reset.
+    if (
+      existingEntry.state.columnWorkflowId === undefined &&
+      definition && typeof definition === "object" && "columnWorkflowId" in definition
+    ) {
+      const id = sanitizeColumnWorkflowId(definition.columnWorkflowId);
+      if (id) getIssueSurfaceViewStore(surfaceKey).getState().setColumnWorkflowId(id);
+    }
     // Snapshots saved before `assigneeTypeFilter` moved into viewStore omit the
     // field. Backfill it once from the saved view's `scope_variant` so reopened
     // views keep their assignee-type scope without overwriting explicit user

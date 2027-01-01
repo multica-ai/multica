@@ -16,8 +16,8 @@ import (
 
 // Saved issue views (MUL-4796): server-backed filter definitions with
 // display defaults. `query` is the shared identity of a view; `display`
-// only seeds a member's first open. Both are opaque JSON to the server —
-// interpretation lives in the client definition_version contract.
+// only seeds a member's first open. The client interprets the JSON, but a
+// newly selected column workflow must belong to the view's workspace.
 
 const issueViewNameMaxLen = 80
 
@@ -136,6 +136,43 @@ func isJSONObject(raw json.RawMessage) bool {
 	return m != nil
 }
 
+func (h *Handler) validateIssueViewDisplay(w http.ResponseWriter, r *http.Request, wsID pgtype.UUID, display, previous json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(display, &fields); err != nil || fields == nil {
+		writeError(w, http.StatusBadRequest, "display must be a JSON object")
+		return false
+	}
+	raw, ok := fields["columnWorkflowId"]
+	if !ok || string(raw) == "null" {
+		return true
+	}
+	var id string
+	if err := json.Unmarshal(raw, &id); err != nil || len(id) != 36 {
+		writeError(w, http.StatusBadRequest, "invalid display.columnWorkflowId")
+		return false
+	}
+	workflowID, ok := parseUUIDOrBadRequest(w, id, "display.columnWorkflowId")
+	if !ok {
+		return false
+	}
+	// A deleted workflow falls back at read time. An unchanged reference
+	// must not prevent saving other preferences or require another lookup.
+	var old map[string]json.RawMessage
+	if len(previous) > 0 && json.Unmarshal(previous, &old) == nil && string(old["columnWorkflowId"]) == string(raw) {
+		return true
+	}
+	_, err := h.Queries.GetIssueWorkflow(r.Context(), db.GetIssueWorkflowParams{ID: workflowID, WorkspaceID: wsID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusBadRequest, "workflow not found in this workspace")
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check workflow")
+		return false
+	}
+	return true
+}
+
 type CreateIssueViewRequest struct {
 	Name              string          `json:"name"`
 	ScopeType         string          `json:"scope_type"`
@@ -204,8 +241,7 @@ func (h *Handler) CreateIssueView(w http.ResponseWriter, r *http.Request) {
 	if len(req.Display) == 0 {
 		req.Display = json.RawMessage("{}")
 	}
-	if !isJSONObject(req.Display) {
-		writeError(w, http.StatusBadRequest, "display must be a JSON object")
+	if !h.validateIssueViewDisplay(w, r, wsUUID, req.Display, nil) {
 		return
 	}
 
@@ -455,8 +491,7 @@ func (h *Handler) UpdateIssueView(w http.ResponseWriter, r *http.Request) {
 	}
 	display := json.RawMessage(view.Display)
 	if len(req.Display) > 0 {
-		if !isJSONObject(req.Display) {
-			writeError(w, http.StatusBadRequest, "display must be a JSON object")
+		if !h.validateIssueViewDisplay(w, r, wsUUID, req.Display, view.Display) {
 			return
 		}
 		display = req.Display

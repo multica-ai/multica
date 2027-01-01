@@ -41,7 +41,7 @@ const { defaultWithoutBlocked } = vi.hoisted(() => ({
 
 vi.mock("@multica/core/issue-workflows", () => ({
   defaultWorkflow: () => defaultWithoutBlocked,
-  useIssueWorkflows: () => ({ workflows: [defaultWithoutBlocked] }),
+  useIssueWorkflows: () => ({ workflows: [defaultWithoutBlocked, workflow, { ...workflow, id: "empty", steps: [] }] }),
   useProjectWorkflow: () => defaultWithoutBlocked,
 }));
 
@@ -72,6 +72,14 @@ describe("useColumnWorkflow (MUL-7420)", () => {
 
   it("follows the project's workflow on a project board", () => {
     expect(useColumnWorkflow("ws-1", "project-1", false).workflow).toBe(defaultWithoutBlocked);
+  });
+
+  it("uses the view's workflow on a project when selected", () => {
+    expect(useColumnWorkflow("ws-1", "project-1", false, workflow.id).workflow).toBe(workflow);
+  });
+
+  it.each([null, "deleted", "empty"])("falls back to the project for selection %j", (id) => {
+    expect(useColumnWorkflow("ws-1", "project-1", false, id).workflow).toBe(defaultWithoutBlocked);
   });
 
   it("lets an explicit status filter reach a status the project's workflow dropped", () => {
