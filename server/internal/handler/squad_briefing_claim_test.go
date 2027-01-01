@@ -129,32 +129,31 @@ func enqueueClaimTask(t *testing.T, ctx context.Context, fx squadBriefingClaimFi
 	return taskID
 }
 
-// TestClaim_LeaderTaskFromCommentMention_InjectsBriefing is the MUL-3724
-// reproduction: a leader task (is_leader_task=true) carrying a squad_id, on an
-// issue assigned to a plain AGENT (not the squad). The pre-fix gate
-// (issue.assignee_type='squad') would NOT inject the briefing here, so the
-// leader booted with no squad context and degraded into doing the work itself.
-// After the fix the briefing is keyed off the task flag + squad_id, so it is
-// injected regardless of issue assignee.
-func TestClaim_LeaderTaskFromCommentMention_InjectsBriefing(t *testing.T) {
-	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-	fx := newSquadBriefingClaimFixture(t, ctx, "Briefing inject")
-	want := enqueueClaimTask(t, ctx, fx, true /*isLeader*/, true /*withSquadID*/)
+// TestClaim_LeaderTaskInjectsBriefing: the briefing follows the task's leader
+// flag and squad, not the issue's assignee, so a squad mentioned on someone
+// else's issue still coordinates (MUL-3724). Only the squad that owns the issue
+// may move its status (MUL-5156).
+func TestClaim_LeaderTaskInjectsBriefing(t *testing.T) {
+	for _, owns := range []bool{false, true} {
+		t.Run(fmt.Sprintf("owns issue=%v", owns), func(t *testing.T) {
+			fx := newSquadBriefingClaimFixture(t, t.Context(), "Briefing inject")
+			if owns {
+				dbfx.Exec(t, `UPDATE issue SET assignee_type='squad', assignee_id=$2 WHERE id=$1`, fx.IssueID, fx.SquadID)
+			}
+			want := enqueueClaimTask(t, t.Context(), fx, true /*isLeader*/, true /*withSquadID*/)
 
-	got, instr, isLeader, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
-	if got != want {
-		t.Fatalf("claimed task id = %q, want %q: %s", got, want, raw)
-	}
-	if !strings.Contains(instr, "## Squad Operating Protocol") || !strings.Contains(instr, "## Squad Roster") {
-		t.Fatalf("expected squad-leader briefing in agent instructions, got:\n%s", instr)
-	}
-	// The daemon reads its leader role off this flag (MUL-5811), so an
-	// injected briefing must arrive with the flag set.
-	if !isLeader {
-		t.Fatalf("claim injected the briefing but reported is_leader_task=false: %s", raw)
+			got, instr, isLeader, raw := claimAgentInstructionsForTest(t, fx.RuntimeID)
+			// The daemon reads its leader role off the flag (MUL-5811), so the
+			// briefing must arrive with the flag set.
+			if got != want || !isLeader {
+				t.Fatalf("claimed task %q (leader=%v), want %q as leader: %s", got, isLeader, want, raw)
+			}
+			grant, forbid := "Own the parent issue status", "Do NOT change this issue's status"
+			if !owns {
+				grant, forbid = forbid, grant
+			}
+			assertInstructions(t, instr, []string{"## Squad Operating Protocol", "## Squad Roster", grant}, []string{forbid})
+		})
 	}
 }
 
