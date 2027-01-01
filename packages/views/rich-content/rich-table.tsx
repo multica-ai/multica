@@ -88,6 +88,13 @@ function sameWidths(a: number[] | null, b: number[] | null): boolean {
   return a === b || (!!a && !!b && a.length === b.length && a.every((w, i) => w === b[i]));
 }
 
+// DOMRects and pointer events use viewport pixels. Keep column widths,
+// scroll offsets and absolutely positioned handles in layout pixels.
+function previewZoom(table: HTMLTableElement): number {
+  const zoom = Number(getComputedStyle(table).getPropertyValue("--preview-doc-zoom"));
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+}
+
 // The editor keeps its header row in <tbody>, so the first row stands for the
 // columns in both renderers.
 function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
@@ -127,9 +134,10 @@ function liftSizing(table: HTMLTableElement, size: ContentSize): () => void {
 // however many tables, and the browser paints only the restored layout.
 function measureColumns(tables: HTMLTableElement[], size: ContentSize): number[][] {
   const restores = tables.map((table) => liftSizing(table, size));
-  const widths = tables.map((table) =>
-    headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width)),
-  );
+  const widths = tables.map((table) => {
+    const zoom = previewZoom(table);
+    return headerCells(table).map((cell) => Math.ceil(cell.getBoundingClientRect().width / zoom));
+  });
   for (const restore of restores) restore();
   return widths;
 }
@@ -304,18 +312,19 @@ function measureEdges(wrapper: HTMLElement, table: HTMLTableElement): ColumnEdge
   const cells = headerCells(table);
   if (cells.length === 0) return NO_EDGES;
   const box = wrapper.getBoundingClientRect();
-  const originX = box.left + wrapper.clientLeft - wrapper.scrollLeft;
-  const originY = box.top + wrapper.clientTop - wrapper.scrollTop;
+  const zoom = previewZoom(table);
   const row = cells[0]!.parentElement!.getBoundingClientRect();
   return {
     // Centred on the edge, except the last, which stays inside the scroll box:
     // overhanging it would add a few pixels of horizontal scroll to every table.
     lefts: cells.map((cell, i) => {
-      const right = Math.round(cell.getBoundingClientRect().right - originX);
+      const right = Math.round(
+        (cell.getBoundingClientRect().right - box.left) / zoom - wrapper.clientLeft + wrapper.scrollLeft,
+      );
       return i === cells.length - 1 ? right - HANDLE_WIDTH : right - HANDLE_WIDTH / 2;
     }),
-    top: Math.round(row.top - originY),
-    headerHeight: Math.round(row.height),
+    top: Math.round((row.top - box.top) / zoom - wrapper.clientTop + wrapper.scrollTop),
+    headerHeight: Math.round(row.height / zoom),
   };
 }
 
@@ -369,6 +378,7 @@ function measureActionAnchor(
   if (!cell.isConnected || !(row instanceof HTMLTableRowElement) || !header || !table.contains(row)) {
     return null;
   }
+  const zoom = previewZoom(table);
   const rootRect = root.getBoundingClientRect();
   const wrapperRect = wrapper.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
@@ -377,26 +387,26 @@ function measureActionAnchor(
   // The row handle sits left of the table, or just inside its edge where the
   // table has no room beside it (a comment box clips its padding).
   const rowLeft = Math.max(
-    wrapperRect.left - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
-    clippingLeft(root) + ACTION_HANDLE_GAP / 2,
+    (wrapperRect.left - rootRect.left) / zoom - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
+    (clippingLeft(root) - rootRect.left) / zoom + ACTION_HANDLE_GAP / 2,
   );
   // The column handle sits on the header above the cell, inside the part of
   // the cell the scroll box shows and clear of the next column's resize
   // handle; a merged cell spans all of its columns.
   const visibleLeft = Math.max(cellRect.left, wrapperRect.left);
   const visibleRight = Math.min(cellRect.right, wrapperRect.right);
-  const handleRoom = Math.min(cellRect.width, ACTION_HANDLE_SIZE + ACTION_HANDLE_GAP);
+  const handleRoom = Math.min(cellRect.width / zoom, ACTION_HANDLE_SIZE + ACTION_HANDLE_GAP);
   return {
     cell,
-    row: { left: rowLeft - rootRect.left, top: rowRect.top - rootRect.top + rowRect.height / 2 },
+    row: { left: rowLeft, top: (rowRect.top - rootRect.top + rowRect.height / 2) / zoom },
     // Hidden while too little of the cell shows: the handle would sit over the
     // neighbouring column and read as that column's.
     column:
-      visibleRight - visibleLeft < handleRoom
+      (visibleRight - visibleLeft) / zoom < handleRoom
         ? null
         : {
-            left: visibleRight - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE - rootRect.left,
-            top: headerRect.top - rootRect.top + ACTION_HANDLE_GAP,
+            left: (visibleRight - rootRect.left) / zoom - ACTION_HANDLE_GAP - ACTION_HANDLE_SIZE,
+            top: (headerRect.top - rootRect.top) / zoom + ACTION_HANDLE_GAP,
           },
   };
 }
@@ -599,7 +609,9 @@ export function RichTableFrame({
   const resize = useMemo(() => {
     const renderedWidths = (): number[] => {
       const table = tableRef.current;
-      return table ? headerCells(table).map((cell) => clampWidth(cell.getBoundingClientRect().width)) : [];
+      if (!table) return [];
+      const zoom = previewZoom(table);
+      return headerCells(table).map((cell) => clampWidth(cell.getBoundingClientRect().width / zoom));
     };
     const baseWidths = () => widthsRef.current ?? renderedWidths();
     const commit = (next: number[]) => {
@@ -619,6 +631,7 @@ export function RichTableFrame({
         const startX = event.clientX;
         const { pointerId } = event;
         const table = tableRef.current;
+        const zoom = table ? previewZoom(table) : 1;
         const badge = handle.querySelector<HTMLElement>("[data-width-badge]");
         const restingHeight = handle.style.height;
         let base: number[] | null = null;
@@ -633,7 +646,7 @@ export function RichTableFrame({
             if (table) handle.style.height = `${table.offsetHeight}px`;
             setDragging(true);
           }
-          const width = clampWidth((base[index] ?? 0) + delta);
+          const width = clampWidth((base[index] ?? 0) + delta / zoom);
           latest = base.map((w, i) => (i === index ? width : w));
           if (badge) badge.textContent = `${width}px`;
           setWidths(latest);

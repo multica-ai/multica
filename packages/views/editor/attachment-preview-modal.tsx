@@ -130,6 +130,8 @@ import {
   useFreshStreamedMediaURL,
   useResignedInlineMedia,
 } from "./hooks/use-inline-media-url";
+import { usePreviewReading } from "./hooks/use-preview-reading";
+import { readingKey } from "./utils/preview-reading";
 import { useZoomCanvas, type ZoomCanvasApi } from "./hooks/use-zoom-canvas";
 import { ZoomCanvas, ZoomControls } from "./zoom-canvas";
 import type { Size } from "./utils/zoom-transform";
@@ -1721,6 +1723,11 @@ function PreviewPanel({
               />
             ) : (
               <PreviewContent
+                sessionKey={
+                  surface === "viewer" && kind === "markdown" && state.attachmentId
+                    ? readingKey(state.workspaceId, state.attachmentId)
+                    : undefined
+                }
                 kind={kind}
                 source={source}
                 state={state}
@@ -2054,6 +2061,7 @@ const BINARY_BACKED_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>([
 // on it; Markdown, code and data scroll on a centered sheet in the app's own
 // theme. The surrounding stage follows the viewer chrome.
 function PreviewContent({
+  sessionKey,
   kind,
   source,
   state,
@@ -2065,6 +2073,7 @@ function PreviewContent({
   downloading,
   onBackdropClick,
 }: {
+  sessionKey?: string;
   kind: Exclude<PreviewKind, "image"> | null;
   source: PreviewSource;
   state: PreviewState;
@@ -2155,7 +2164,7 @@ function PreviewContent({
           onDownload={onDownload}
           downloading={downloading}
           render={(text) => (
-            <DocumentSheet width="prose" onBackdropClick={onBackdropClick}>
+            <DocumentSheet key="markdown" sessionKey={sessionKey} width="prose" onBackdropClick={onBackdropClick}>
               <ReadonlyContent
                 content={text}
                 className="px-10 py-8"
@@ -2424,17 +2433,21 @@ function PreviewContent({
 // long lines need. The scroll container spans the whole stage, so the wheel
 // works anywhere and its empty sides still count as backdrop.
 function DocumentSheet({
+  sessionKey,
   width,
   onBackdropClick,
   children,
 }: {
+  sessionKey?: string;
   width: "prose" | "code";
   onBackdropClick: (e: React.MouseEvent) => void;
   children: ReactNode;
 }) {
+  const { viewportRef, sheetRef } = usePreviewReading(sessionKey);
   return (
-    <div className="h-full overflow-y-auto" onClick={onBackdropClick}>
+    <div ref={viewportRef} className="h-full overflow-y-auto" onClick={onBackdropClick}>
       <div
+        ref={sheetRef}
         className={cn(
           "mx-auto min-h-full w-full rounded-t-lg bg-background text-foreground",
           width === "prose" ? "max-w-3xl" : "max-w-5xl",
