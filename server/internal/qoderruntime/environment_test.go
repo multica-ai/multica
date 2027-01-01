@@ -149,8 +149,26 @@ func TestCreateSessionUnavailableEnvironmentReportsReason(t *testing.T) {
 		t.Fatalf("missing environment did not fail run: %#v", h.failure)
 	}
 	message, _ := h.failure["error"].(string)
-	if !contains(message, "env_missing") || !contains(message, "unavailable") {
-		t.Fatalf("failure did not explain environment: %q", message)
+	if !contains(message, "agent_1") || !contains(message, "env_missing") || !contains(message, "unavailable") {
+		t.Fatalf("failure did not explain agent and environment: %q", message)
+	}
+}
+
+func TestCheckRejectsArchivedConnectionEnvironment(t *testing.T) {
+	h := setup(t)
+	m := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"id": workspaceID})
+	}))
+	defer m.Close()
+	q := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Qoder returns archived environments with a 200 response and archived_at set.
+		json.NewEncoder(w).Encode(map[string]any{"id": "env_1", "type": "environment", "config": map[string]string{"type": "cloud"}, "archived_at": "2026-01-01T00:00:00Z"})
+	}))
+	defer q.Close()
+	h.b.multica.base = m.URL
+	h.b.qoder.base = q.URL
+	if err := h.b.Check(context.Background()); err == nil || !contains(err.Error(), "archived") {
+		t.Fatalf("archived connection environment accepted: %v", err)
 	}
 }
 

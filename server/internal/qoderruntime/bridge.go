@@ -689,7 +689,7 @@ func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[stri
 		if definitelyRejected(err) {
 			var rejected *apiError
 			if errors.As(err, &rejected) && rejected.Status == http.StatusNotFound {
-				return b.reject(ctx, r, fmt.Sprintf("Qoder environment %s is unavailable (archived, deleted, or not visible to this connection's PAT); choose another environment for this agent", environmentID))
+				return b.reject(ctx, r, fmt.Sprintf("Qoder agent %s or environment %s is unavailable (deleted, archived, or not visible to this connection's PAT)", r.AgentID, environmentID))
 			}
 			return b.reject(ctx, r, "Qoder rejected session creation: "+err.Error())
 		}
@@ -1041,13 +1041,18 @@ func (b *Bridge) Check(ctx context.Context) error {
 			continue
 		}
 		var response struct {
-			ID string `json:"id"`
+			ID         string  `json:"id"`
+			ArchivedAt *string `json:"archived_at"`
 		}
 		if err := resource.api.call(ctx, http.MethodGet, resource.path, nil, &response); err != nil {
 			return fmt.Errorf("validate %s: %w", resource.name, err)
 		}
 		if response.ID != resource.id {
 			return fmt.Errorf("validate %s: unexpected resource identity", resource.name)
+		}
+		// Qoder still returns archived environments, so check archived_at explicitly.
+		if resource.name == "Qoder environment" && response.ArchivedAt != nil && strings.TrimSpace(*response.ArchivedAt) != "" {
+			return fmt.Errorf("validate %s: environment is archived", resource.name)
 		}
 	}
 	return nil

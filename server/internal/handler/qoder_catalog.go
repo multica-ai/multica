@@ -108,6 +108,11 @@ func fetchQoderCatalogEntries(ctx context.Context, baseURL, token, kind string) 
 		if cursor != "" {
 			query.Set("after_id", cursor)
 		}
+		if kind == "environments" {
+			// Qoder omits archived environments unless asked; keep them so the
+			// UI and save-time validation can tell an archived choice apart.
+			query.Set("include_archived", "true")
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/"+kind+"?"+query.Encode(), nil)
 		if err != nil {
 			return nil, fmt.Errorf("invalid Qoder Cloud Agents catalog request")
@@ -125,8 +130,12 @@ func fetchQoderCatalogEntries(ctx context.Context, baseURL, token, kind string) 
 			Data []struct {
 				ID         string  `json:"id"`
 				Name       string  `json:"name"`
-				Type       string  `json:"type"`
 				ArchivedAt *string `json:"archived_at"`
+				// Qoder reports type "environment" for every environment; the
+				// cloud/self_hosted flavour lives in config.type.
+				Config struct {
+					Type string `json:"type"`
+				} `json:"config"`
 			} `json:"data"`
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
@@ -152,7 +161,11 @@ func fetchQoderCatalogEntries(ctx context.Context, baseURL, token, kind string) 
 			if name == "" {
 				name = item.ID
 			}
-			items = append(items, qoderCatalogEntry{ID: item.ID, Name: name, ArchivedAt: item.ArchivedAt, Type: item.Type})
+			entryType := ""
+			if kind == "environments" {
+				entryType = strings.TrimSpace(item.Config.Type)
+			}
+			items = append(items, qoderCatalogEntry{ID: item.ID, Name: name, ArchivedAt: item.ArchivedAt, Type: entryType})
 		}
 		if !result.HasMore {
 			return items, nil

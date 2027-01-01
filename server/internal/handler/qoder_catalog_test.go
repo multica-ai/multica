@@ -79,8 +79,11 @@ func TestQoderEnvironmentsKeepArchivedAndTypeAndRedactSecrets(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer private-token" {
 			t.Error("missing credential")
 		}
+		if r.URL.Query().Get("include_archived") != "true" {
+			t.Error("archived environments were not requested")
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"env_cloud","name":"Web","type":"cloud","config":{"secret":"do-not-expose"},"metadata":{"token":"nope"}},{"id":"env_archived","name":"Old","type":"cloud","archived_at":"2026-01-01"},{"id":"env_self","name":"Worker","type":"self_hosted"}],"has_more":false}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"env_cloud","name":"Web","type":"environment","config":{"type":"cloud","secret":"do-not-expose"},"metadata":{"token":"nope"}},{"id":"env_archived","name":"Old","type":"environment","config":{"type":"cloud"},"archived_at":"2026-01-01"},{"id":"env_self","name":"Worker","type":"environment","config":{"type":"self_hosted"}}],"has_more":false}`))
 	}))
 	defer server.Close()
 	items, err := fetchQoderEnvironments(context.Background(), server.URL, "private-token")
@@ -94,6 +97,43 @@ func TestQoderEnvironmentsKeepArchivedAndTypeAndRedactSecrets(t *testing.T) {
 	for _, secret := range []string{"secret", "config", "metadata", "token"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("provider secret %q leaked: %s", secret, raw)
+		}
+	}
+}
+
+func TestQoderCatalogRequestsArchivedEnvironmentsOnlyForEnvironments(t *testing.T) {
+	var includeArchived []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		includeArchived = append(includeArchived, r.URL.Query().Get("include_archived"))
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/agents") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"agent_1","name":"Agent","type":"agent"}],"has_more":false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"env_1","name":"Web","type":"environment","config":{"type":"cloud"}}],"has_more":false}`))
+	}))
+	defer server.Close()
+	if _, err := fetchQoderEnvironments(context.Background(), server.URL, "private-token"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetchQoderCatalog(context.Background(), server.URL, "private-token", "agents"); err != nil {
+		t.Fatal(err)
+	}
+	if len(includeArchived) != 2 || includeArchived[0] != "true" || includeArchived[1] != "" {
+		t.Fatalf("include_archived requests = %q", includeArchived)
+	}
+}
+
+func TestQoderConnectionEnvironmentCheckRejectsArchived(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"id":"env_1","type":"environment","config":{"type":"cloud"}}`:                                      0,
+		`{"id":"env_1","archived_at":null}`:                                                                  0,
+		`{"id":"env_1","type":"environment","config":{"type":"cloud"},"archived_at":"2026-01-01T00:00:00Z"}`: 400,
+		`{"id":"env_other"}`: 502,
+		`not json`:           502,
+	} {
+		if status, _ := checkQoderEnvironmentResponse(strings.NewReader(body), "env_1"); status != want {
+			t.Errorf("checkQoderEnvironmentResponse(%s) = %d, want %d", body, status, want)
 		}
 	}
 }
