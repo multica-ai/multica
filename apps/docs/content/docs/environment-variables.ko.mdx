@@ -333,6 +333,8 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 취소 후 Codex app-server가 `turn/interrupt`를 확인하고 `turn/completed`를 보낼 때까지의 유예 시간입니다. 프로세스를 강제 정리하기 전에 최종 토큰 사용량을 보존합니다. 특히 느린 호스트에서는 daemon 로그에 기록된 인터럽트 지연을 기준으로 조정할 수 있습니다 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`, 자체 호스팅 `false` | CLI 자동 확인 및 업데이트 여부 |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 업데이트 확인 간격 |
+| `MULTICA_RELEASE_API_BASE_URL` | 비어 있음 | 릴리스 정보를 가져올 GitHub Releases API 호환 소스. `multica update`와 데몬 자동 업데이트가 사용합니다. `/repos/multica-ai/multica/releases/latest`와 `/repos/multica-ai/multica/releases/tags/<tag>`를 제공해야 합니다. 비어 있으면 CLI가 GitHub API를 호출하지 않고 `github.com`의 릴리스 페이지에서 최신 버전을 읽습니다. 네트워크에서 `api.github.com`에는 접속할 수 있지만 `github.com`에는 접속할 수 없다면 `https://api.github.com`으로 설정하고 다운로드 미러도 함께 설정하세요 |
+| `MULTICA_RELEASE_DOWNLOAD_BASE_URL` | 비어 있음 | CLI 아카이브와 `checksums.txt`의 다운로드 미러. 같은 업데이트에 사용합니다. `/<tag>/<asset-name>`을 제공하고 게시된 `checksums.txt`를 그대로 유지해야 합니다. 비어 있으면 릴리스 소스에서 내려받습니다. 이 변수만 설정하면 최신 버전은 계속 `github.com`에서 읽습니다. Homebrew로 설치한 CLI는 대신 `brew`로 내려받습니다 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 외부에서 교체된 `multica` 바이너리(`brew upgrade`, 재다운로드, 로컬 빌드)로 재시작할지 여부. `MULTICA_DAEMON_AUTO_UPDATE`와 독립적 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 실행용 작업 디렉터리의 루트 |
 | `MULTICA_ENV_PUBLIC_HOST` | `localhost` | 이 컴퓨터의 태스크 환경 링크에 쓰는 호스트 이름 또는 IP 주소. 스킴과 포트는 빼고 적습니다. 접속할 수 있는 사람은 누구나 로그인 없이 열 수 있습니다. [다른 기기에서 환경 열기](/environments#public-host) 참고 |
