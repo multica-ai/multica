@@ -27,4 +27,36 @@ describe("parseMarkdownChunked", () => {
     expect(Math.max(...parsedLengths)).toBeLessThan(6_000);
     expect(result.content).toHaveLength(parsedLengths.length);
   });
+
+  const chunksOf = (markdown: string) => {
+    const chunks: string[] = [];
+    parseMarkdownChunked(
+      {
+        parse: (chunk) => {
+          chunks.push(chunk);
+          return { type: "doc", content: [] };
+        },
+      },
+      markdown,
+      1,
+    );
+    return chunks;
+  };
+
+  it("cuts between list items but not inside one", () => {
+    expect(chunksOf("- a\n\n  more\n\n\n  - nested\n\n- b\n\nafter")).toEqual([
+      "- a\n\n  more\n\n\n  - nested\n",
+      "- b\n",
+      "after",
+    ]);
+  });
+
+  it("still cuts before indented text that is not in a list", () => {
+    expect(chunksOf("- a\n\nafter\n\n  indented\n\n  again")).toEqual([
+      "- a\n",
+      "after\n",
+      "  indented\n",
+      "  again",
+    ]);
+  });
 });
