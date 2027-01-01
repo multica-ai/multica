@@ -177,6 +177,17 @@ describe("RuntimeDetailPage", () => {
     navigationMock.replace.mockReset();
   });
 
+  it("opens first runtime setup for the local daemon on an empty machine", () => {
+    renderPage({ runtimeId: "local:placeholder", runtimes: [] });
+    fireEvent.click(screen.getByRole("button", { name: /Add custom runtime/ }));
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-daemon-id", "daemon-1");
+  });
+
+  it("keeps first runtime setup restricted to admins and owners", () => {
+    renderPage({ runtimeId: "local:daemon-1", runtimes: [], role: "member" });
+    expect(screen.queryByRole("button", { name: /Add custom runtime/ })).toBeNull();
+  });
+
   it("binds creation to the selected machine when viewing another computer", () => {
     renderPage({
       runtimeId: "rt-remote",
