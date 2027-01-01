@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -32,11 +35,14 @@ var agentMcpListCmd = &cobra.Command{
 	RunE:  runAgentMcpList,
 }
 
+const agentMcpWriteHelp = "\n\nOnly a human (the agent's owner or a workspace owner or admin) can change " +
+	"assignments. Agents, task tokens and MCP credentials cannot make these changes."
+
 var agentMcpAddCmd = &cobra.Command{
 	Use:   "add <agent-id> <server-id>",
 	Short: "Give a workspace MCP server to an agent",
 	Long: "Assigns a workspace MCP server to this agent, enabled. Take the server " +
-		"id from 'multica workspace mcp list'. Adding one twice is a no-op.",
+		"id from 'multica workspace mcp list'. Adding one twice is a no-op." + agentMcpWriteHelp,
 	Args: exactArgs(2),
 	RunE: runAgentMcpAdd,
 }
@@ -44,6 +50,7 @@ var agentMcpAddCmd = &cobra.Command{
 var agentMcpEnableCmd = &cobra.Command{
 	Use:   "enable <agent-id> <server-id>",
 	Short: "Turn an assigned MCP server back on for this agent",
+	Long:  "Re-enables an assigned MCP server for this agent." + agentMcpWriteHelp,
 	Args:  exactArgs(2),
 	RunE:  runAgentMcpEnable,
 }
@@ -52,7 +59,7 @@ var agentMcpDisableCmd = &cobra.Command{
 	Use:   "disable <agent-id> <server-id>",
 	Short: "Turn an assigned MCP server off for this agent",
 	Long: "Stops the agent from receiving this server without dropping the " +
-		"assignment, so turning it back on later is one command.",
+		"assignment, so turning it back on later is one command." + agentMcpWriteHelp,
 	Args: exactArgs(2),
 	RunE: runAgentMcpDisable,
 }
@@ -61,7 +68,7 @@ var agentMcpRemoveCmd = &cobra.Command{
 	Use:   "remove <agent-id> <server-id>",
 	Short: "Take a workspace MCP server away from an agent",
 	Long: "Removes the assignment. The workspace library entry itself is " +
-		"untouched and other agents keep theirs.",
+		"untouched and other agents keep theirs." + agentMcpWriteHelp,
 	Args: exactArgs(2),
 	RunE: runAgentMcpRemove,
 }
@@ -105,6 +112,25 @@ func runAgentMcpList(cmd *cobra.Command, args []string) error {
 	return printWorkspaceMcpServers(cmd, servers)
 }
 
+func agentMcpWriteError(err error) error {
+	var httpErr *cli.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusForbidden {
+		return err
+	}
+
+	// This refusal has no error code. Match only the exact error field from
+	// requireAgentMcpWriter, never arbitrary text from a forbidden response.
+	const reason = "agents cannot modify MCP server assignments"
+	var body map[string]any
+	if json.Unmarshal([]byte(httpErr.Body), &body) != nil || body["error"] != reason {
+		return err
+	}
+	if cli.DetectLanguage() == cli.LangZH {
+		return cli.WithUserMessage("智能体无法更改 MCP 服务分配（"+reason+"）。请智能体所有者、工作区所有者或管理员本人操作。", err)
+	}
+	return cli.WithUserMessage(reason+". Ask the agent's owner or a workspace owner or admin to make this change directly.", err)
+}
+
 func runAgentMcpAdd(cmd *cobra.Command, args []string) error {
 	agentID, serverID := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
 	client, err := newAPIClient(cmd)
@@ -117,7 +143,7 @@ func runAgentMcpAdd(cmd *cobra.Command, args []string) error {
 	var servers []workspaceMcpServer
 	body := map[string]any{"server_id": serverID}
 	if err := client.PostJSON(ctx, agentMcpPath(agentID), body, &servers); err != nil {
-		return fmt.Errorf("add agent mcp server: %w", err)
+		return fmt.Errorf("add agent mcp server: %w", agentMcpWriteError(err))
 	}
 	return printWorkspaceMcpServers(cmd, servers)
 }
@@ -142,7 +168,7 @@ func setAgentMcpEnabled(cmd *cobra.Command, args []string, enabled bool) error {
 	var servers []workspaceMcpServer
 	body := map[string]any{"enabled": enabled}
 	if err := client.PutJSON(ctx, agentMcpPath(agentID, serverID, "enabled"), body, &servers); err != nil {
-		return fmt.Errorf("update agent mcp server: %w", err)
+		return fmt.Errorf("update agent mcp server: %w", agentMcpWriteError(err))
 	}
 	return printWorkspaceMcpServers(cmd, servers)
 }
@@ -158,7 +184,7 @@ func runAgentMcpRemove(cmd *cobra.Command, args []string) error {
 
 	var servers []workspaceMcpServer
 	if err := client.DeleteJSONResponse(ctx, agentMcpPath(agentID, serverID), &servers); err != nil {
-		return fmt.Errorf("remove agent mcp server: %w", err)
+		return fmt.Errorf("remove agent mcp server: %w", agentMcpWriteError(err))
 	}
 	return printWorkspaceMcpServers(cmd, servers)
 }
