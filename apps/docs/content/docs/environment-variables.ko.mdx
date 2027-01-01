@@ -97,6 +97,15 @@ KMS로 래핑된 데이터 키 추가, 키 회전, 롤아웃 및 롤백 절차(`
 
 ## 이메일과 로그인
 
+### HTTPS 로그인 코드 Webhook
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `VERIFICATION_WEBHOOK_URL` | 비어 있음 | HTTPS 수신 서버의 절대 URL, 로그인 코드 전용 |
+| `VERIFICATION_WEBHOOK_SECRET` | 비어 있음 | 공유 Bearer 비밀값, 백엔드 전용 |
+
+두 변수를 모두 설정하거나 모두 비워 두세요. 유효하지 않은 설정은 시작을 막습니다. 변경 후 백엔드를 다시 시작하세요. JSON, 제한 시간, 실패 동작 및 변경되지 않는 초대 전송은 [로그인 및 가입](/auth-setup#https-login-code-webhook)을 참고하세요.
+
 ### Resend
 
 | 변수 | 기본값 | 설명 |

@@ -16,6 +16,8 @@ Multica はデフォルトでメール認証コードによるログインを使
 
 メールは Resend または SMTP で送信できます。両方を設定した場合は `SMTP_HOST` が優先されます。
 
+以下のメールとログの手順は、両 Webhook 変数が空の標準モード向けです。`VERIFICATION_WEBHOOK_URL` と `VERIFICATION_WEBHOOK_SECRET` を設定した場合は独自の受信先からコードを取得します。[HTTPS ログインコード Webhook](/auth-setup#https-login-code-webhook)を参照してください。
+
 ### Resend を使う
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 サーバーは起動しますが、認証コードと招待リンクはログに書き込まれ、メールは送信されません。このモードはローカル開発専用です。オーナーと管理者は設定 → メンバーで承認待ちの[招待リンク](/members-roles)もコピーできます。
 
 起動ログには、現在使っているのが `Resend API`、`SMTP relay`、`DEV mode` のどれかが表示されます。
+
+### HTTPS ログインコード Webhook [#https-login-code-webhook]
+
+セルフホスト環境では、次の両方の変数を設定するとログインコードを独自の HTTPS 受信サーバーに送信できます。URL はホストを含む絶対 URL とし、ユーザー情報やフラグメントを含めないでください。シークレットには空白を含まない空でない印字可能 ASCII 文字列を使います。受信側で共有シークレットの `Authorization: Bearer <secret>` ヘッダーを検証し、URL、ログ、フロントエンド設定にはシークレットを入れないでください。
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+バックエンドは以下の JSON を `Content-Type: application/json` の `POST` で一度送信します。コードの有効期間は 600 秒です。2xx 応答を成功とし、リダイレクトには従いません。リクエスト全体のタイムアウトは 5 秒で、元のログインリクエストとともにキャンセルされます。配信失敗時はエラーを返し、再試行、メールへのフォールバック、コードのログ出力は行いません。招待とその他のメールは従来の SMTP → Resend → ログ経路を使います。両方を空にすると通常のメールログインを維持します。片方だけの設定や無効な設定では起動しません。変更後はバックエンドを再起動してください。
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## ローカル固定認証コード
 

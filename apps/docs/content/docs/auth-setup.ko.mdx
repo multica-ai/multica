@@ -16,6 +16,8 @@ Multica는 기본적으로 이메일 인증 코드로 로그인하며 Google OAu
 
 이메일은 Resend 또는 SMTP로 보낼 수 있습니다. 둘 다 설정하면 `SMTP_HOST`가 우선합니다.
 
+아래 이메일 및 로그 안내는 두 Webhook 변수가 모두 비어 있는 기본 모드에 적용됩니다. `VERIFICATION_WEBHOOK_URL`과 `VERIFICATION_WEBHOOK_SECRET`을 설정한 경우 자체 수신 서버에서 로그인 코드를 확인하세요. [HTTPS 로그인 코드 Webhook](/auth-setup#https-login-code-webhook)을 참고하세요.
+
 ### Resend 사용
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 서버는 계속 시작되지만 인증 코드와 초대 링크가 이메일로 전송되지 않고 로그에 기록됩니다. 이 모드는 로컬 개발에만 적합합니다. 소유자와 관리자는 설정 → 멤버에서도 대기 중인 [초대 링크](/members-roles)를 복사할 수 있습니다.
 
 시작 로그에는 현재 `Resend API`, `SMTP relay`, `DEV mode` 중 무엇을 사용하는지 표시됩니다.
+
+### HTTPS 로그인 코드 Webhook [#https-login-code-webhook]
+
+셀프 호스팅 환경에서는 다음 두 변수를 함께 설정하여 자체 HTTPS 수신 서버로 로그인 코드를 보낼 수 있습니다. URL은 호스트가 있는 절대 주소여야 하며 사용자 정보나 프래그먼트를 포함할 수 없습니다. 비밀값은 공백이 없는 비어 있지 않은 출력 가능한 ASCII 문자열이어야 합니다. 수신 서버에서 공유 비밀값의 `Authorization: Bearer <secret>` 헤더를 검증하세요. URL, 로그 또는 프런트엔드 설정에 비밀값을 넣지 마세요.
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+백엔드는 아래 JSON을 `Content-Type: application/json`인 `POST`로 한 번 보냅니다. 코드는 600초 후 만료됩니다. 모든 2xx 응답을 성공으로 처리하며 리디렉션은 따르지 않습니다. 전체 요청 제한 시간은 5초이고 원래 로그인 요청과 함께 취소됩니다. 전송 실패 시 오류를 반환하며 재시도, 이메일 대체 전송, 코드 로그 출력을 하지 않습니다. 초대 및 기타 이메일은 기존 SMTP → Resend → 로그 경로를 유지합니다. 두 변수 모두 비우면 기본 이메일 로그인을 유지하며 일부만 설정하거나 유효하지 않으면 시작을 거부합니다. 변경 후 백엔드를 다시 시작하세요.
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## 로컬 고정 인증 코드
 

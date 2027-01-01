@@ -97,6 +97,15 @@ Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de
 
 ## E-mail e login
 
+### Webhook HTTPS para códigos de login
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `VERIFICATION_WEBHOOK_URL` | vazio | URL HTTPS absoluta do receptor, apenas para códigos de login |
+| `VERIFICATION_WEBHOOK_SECRET` | vazio | Segredo Bearer compartilhado, apenas no backend |
+
+Defina ambas ou deixe ambas vazias. Uma configuração inválida impede a inicialização. Reinicie o backend após alterações. Veja [Login e cadastro](/auth-setup#https-login-code-webhook) para JSON, prazo, falhas e entrega inalterada de convites.
+
 ### Resend
 
 | Variável | Padrão | Descrição |

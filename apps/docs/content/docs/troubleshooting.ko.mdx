@@ -283,6 +283,8 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="인증 코드 및 초대 이메일이 도착하지 않음" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+로그인 Webhook이 켜져 있다면 수신 서버의 HTTPS 인증서, Bearer 인증, 5초 이내 2xx 응답을 확인하세요. 실패 시 이메일로 대체하거나 코드를 로그에 출력하지 않습니다. 아래 `EmailService:` 메시지는 계속 초대 및 기타 이메일에 적용됩니다. [Webhook 설정](/auth-setup#https-login-code-webhook)을 참고하세요.
+
 먼저 backend 시작 로그를 확인합니다. 로그에는 현재 `SMTP relay`, `Resend API`, `DEV mode` 중 무엇을 사용하는지 표시됩니다.
 
 ```bash

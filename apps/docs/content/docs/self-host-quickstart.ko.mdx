@@ -250,6 +250,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 기본 설정에는 이메일 서비스가 없습니다. 인증 코드를 요청한 뒤 backend 로그에서 확인할 수 있습니다.
 
+아래 이메일 및 로그 안내는 두 Webhook 변수가 모두 비어 있는 기본 모드에 적용됩니다. `VERIFICATION_WEBHOOK_URL`과 `VERIFICATION_WEBHOOK_SECRET`을 설정한 경우 자체 수신 서버에서 로그인 코드를 확인하세요. [HTTPS 로그인 코드 Webhook](/auth-setup#https-login-code-webhook)을 참고하세요.
+
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "Verification code"
@@ -482,6 +484,8 @@ Helm은 자체 업그레이드 경로가 있습니다. values 파일에서 `imag
 </Accordions>
 
 ## 자주 묻는 문제
+
+아래 이메일 및 로그 안내는 두 Webhook 변수가 모두 비어 있는 기본 모드에 적용됩니다. `VERIFICATION_WEBHOOK_URL`과 `VERIFICATION_WEBHOOK_SECRET`을 설정한 경우 자체 수신 서버에서 로그인 코드를 확인하세요. [HTTPS 로그인 코드 Webhook](/auth-setup#https-login-code-webhook)을 참고하세요.
 
 | 증상 | 먼저 확인할 사항 |
 |---|---|

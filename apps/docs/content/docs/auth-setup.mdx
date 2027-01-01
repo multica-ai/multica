@@ -16,6 +16,8 @@ After the user enters an email address, Multica sends a 6-digit verification cod
 
 Email can be delivered through Resend or SMTP. When both are configured, `SMTP_HOST` takes priority.
 
+The email and log instructions below describe the default mode with both webhook variables empty. With `VERIFICATION_WEBHOOK_URL` and `VERIFICATION_WEBHOOK_SECRET` configured, retrieve the login code through your receiver instead; see [HTTPS login-code webhook](/auth-setup#https-login-code-webhook).
+
 ### Using Resend
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 The server still starts, but verification codes and invitation links are written to the log; no email is sent. This mode is only suitable for local development. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 
 The startup log states whether the current mode is `Resend API`, `SMTP relay`, or `DEV mode`.
+
+### HTTPS login-code webhook [#https-login-code-webhook]
+
+For self-hosted deployments, set both variables below to deliver login codes to your own HTTPS receiver. The URL must be absolute, have a host, and contain no embedded credentials or fragment. The secret must be non-empty printable ASCII without whitespace. Protect the receiver with the shared `Authorization: Bearer <secret>` header and keep the secret out of URLs, logs, and frontend configuration.
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+The backend sends one `POST` with `Content-Type: application/json` and the payload below. Codes expire after 600 seconds. Any 2xx response succeeds; redirects are not followed. The request uses a five-second timeout and is cancelled with the original sign-in request. Delivery failures return an error with no retry, email fallback, or code printed to the log. Invitations and other mail still use the existing SMTP → Resend → log path. Leave both variables empty to retain default email login; partial or invalid configuration prevents startup. Restart the backend after changes.
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## Fixed local verification code
 

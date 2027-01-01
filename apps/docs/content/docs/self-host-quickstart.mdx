@@ -251,6 +251,8 @@ Open `http://localhost:3000` locally, or the `https://app.example.com` you just 
 
 No email service is configured by default. After requesting a code, read it from the backend logs:
 
+The email and log instructions below describe the default mode with both webhook variables empty. With `VERIFICATION_WEBHOOK_URL` and `VERIFICATION_WEBHOOK_SECRET` configured, retrieve the login code through your receiver instead; see [HTTPS login-code webhook](/auth-setup#https-login-code-webhook).
+
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "Verification code"
@@ -483,6 +485,8 @@ Helm has its own upgrade path: set `images.backend.tag` / `images.frontend.tag` 
 </Accordions>
 
 ## Common issues
+
+The email and log instructions below describe the default mode with both webhook variables empty. With `VERIFICATION_WEBHOOK_URL` and `VERIFICATION_WEBHOOK_SECRET` configured, retrieve the login code through your receiver instead; see [HTTPS login-code webhook](/auth-setup#https-login-code-webhook).
 
 | Symptom | Check first |
 |---|---|

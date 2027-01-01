@@ -16,6 +16,8 @@ Multica 默认使用邮箱验证码登录，也可以增加 Google OAuth。注�
 
 邮件可以通过 Resend 或 SMTP 发送。两者同时配置时，`SMTP_HOST` 优先。
 
+以下邮件与日志说明适用于两个 Webhook 变量均为空的默认模式。若已设置 `VERIFICATION_WEBHOOK_URL` 和 `VERIFICATION_WEBHOOK_SECRET`，请从自己的接收端获取登录验证码，参见 [HTTPS 登录验证码 Webhook](/auth-setup#https-login-code-webhook)。
+
 ### 使用 Resend
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 服务器仍可启动，但验证码和邀请链接会写入日志，不会发送邮件。这种模式只适合本地开发。所有者和管理员也可以在设置 → 成员中复制待接受的[邀请链接](/members-roles)。
 
 启动日志会说明当前使用的是 `Resend API`、`SMTP relay` 还是 `DEV mode`。
+
+### HTTPS 登录验证码 Webhook [#https-login-code-webhook]
+
+自部署实例可以同时设置以下两个变量，将登录验证码发送到自己的 HTTPS 接收端。URL 必须是包含主机名的绝对地址，不能带用户名、密码或片段。密钥必须是非空、无空白的可打印 ASCII 字符串。接收端应校验共享密钥请求头 `Authorization: Bearer <secret>`；不要把密钥放进 URL、日志或前端配置。
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+后端发送一次 `POST`，使用 `Content-Type: application/json`，正文如下。验证码在 600 秒后过期。任意 2xx 响应视为成功，不跟随重定向。整个请求超时为 5 秒，并随原登录请求取消。投递失败时返回错误，不重试、不回退到邮件，也不在日志里打印验证码。邀请和其他邮件仍走原有的 SMTP → Resend → 日志路径。两个变量都留空时保留默认邮件登录；缺少其中一个或配置无效时拒绝启动。修改后需重启后端。
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## 本地固定验证码
 

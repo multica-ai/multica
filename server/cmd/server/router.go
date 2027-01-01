@@ -290,6 +290,8 @@ type RouterOptions struct {
 	// EmailService optionally overrides the default service.NewEmailService()
 	// instance (primarily for integration tests capturing verification codes).
 	EmailService *service.EmailService
+	// LoginCodeSender overrides login delivery without changing invitation mail.
+	LoginCodeSender func(context.Context, string, string) error
 	// APIRateLimitRedis is the API rate limiter's client. It must honor
 	// context deadlines (ContextTimeoutEnabled) so a slow Redis admits
 	// requests instead of delaying them. Nil falls back to the store client.
@@ -494,6 +496,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
+	if opts.LoginCodeSender != nil {
+		h.SendLoginCode = opts.LoginCodeSender
+	}
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
 	invitationRateLimits.Actor.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_ACTOR_10M", invitationRateLimits.Actor.Limit)
 	invitationRateLimits.Workspace.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_WORKSPACE_24H", invitationRateLimits.Workspace.Limit)

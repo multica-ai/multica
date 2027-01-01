@@ -283,6 +283,8 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="認証コードや招待メールが届かない" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+ログイン Webhook が有効な場合は、受信先の HTTPS 証明書、Bearer 認証、5 秒以内の 2xx 応答を確認してください。失敗時にメールへのフォールバックやコードのログ出力はありません。以下の `EmailService:` は引き続き招待とその他のメールを示します。[Webhook 設定](/auth-setup#https-login-code-webhook)を参照してください。
+
 まず backend の起動ログを確認します。ログには、現在使っているのが `SMTP relay`、`Resend API`、`DEV mode` のどれかが表示されます。
 
 ```bash

@@ -283,6 +283,8 @@ Pour les instances auto-hébergées, consultez [Embedding Multica in Another Sit
 </Accordion>
 <Accordion title="Les e-mails de code de vérification et d'invitation ne sont pas reçus" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+Si le webhook est activé, vérifiez le certificat HTTPS, l’authentification Bearer et une réponse 2xx sous cinq secondes. Aucun échec ne provoque de repli vers l’e-mail ni de code dans les journaux. Les messages `EmailService:` ci-dessous concernent toujours les invitations et autres e-mails ; voir la [configuration du webhook](/auth-setup#https-login-code-webhook).
+
 Consultez d'abord le journal de démarrage du backend. Il indique si le serveur utilise `SMTP relay`, `Resend API` ou `DEV mode` :
 
 ```bash

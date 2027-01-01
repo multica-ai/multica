@@ -28,9 +28,34 @@ These have sensible defaults and only need to be set when tuning a large or cons
 
 Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling, plus one connection per pod when data key encryption (`MULTICA_DATA_KEY_KMS_KEY_ID`) is enabled. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
 
-### Email (Required for Authentication)
+<a id="email-required-for-authentication"></a>
 
-Multica supports two email backends. `SMTP_HOST` takes priority when set; otherwise `RESEND_API_KEY` is used. With neither configured, verification codes are printed to the server log — copy them from there to log in.
+### Login Code Delivery and Email
+
+Multica supports two email backends. `SMTP_HOST` takes priority when set; otherwise `RESEND_API_KEY` is used. With neither configured and the login webhook disabled, verification codes are printed to the server log — copy them from there to log in.
+
+#### Optional HTTPS login-code webhook
+
+For self-hosted deployments, set both variables below to deliver login codes to your own HTTPS receiver. The URL must be absolute, have a host, and contain no embedded credentials or fragment. The secret must be non-empty printable ASCII without whitespace. Protect the receiver with the shared `Authorization: Bearer <secret>` header and keep the secret out of URLs, logs, and frontend configuration.
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+The backend sends one `POST` with `Content-Type: application/json` and the payload below. Codes expire after 600 seconds. Any 2xx response succeeds; redirects are not followed. The request uses a five-second timeout and is cancelled with the original sign-in request. Delivery failures return an error with no retry, email fallback, or code printed to the log. Invitations and other mail still use the existing SMTP → Resend → log path. Leave both variables empty to retain default email login; partial or invalid configuration prevents startup. Restart the backend after changes.
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
+
+The self-host Compose file forwards both variables to the backend; the source-build override inherits that mapping. After editing `.env`, apply it with:
+
+```bash
+docker compose -f docker-compose.selfhost.yml up -d backend
+```
+
+The SMTP, Resend, and log instructions below apply to default email login when both webhook variables are empty, and to invitation and other mail in either mode.
 
 #### Option A: Resend (recommended for cloud deployments)
 

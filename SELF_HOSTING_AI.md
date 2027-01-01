@@ -38,7 +38,7 @@ multica setup self-host
 
 The `multica setup self-host` command will:
 1. Check the backend and save the [resolved addresses](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md#setup). With no URL overrides or saved addresses, these are `http://localhost:8080` and `http://localhost:3000`.
-2. Open a browser for login. Use the emailed code when SMTP or Resend is configured. Otherwise, read the generated code from the backend logs.
+2. Open a browser for login. If both `VERIFICATION_WEBHOOK_URL` and `VERIFICATION_WEBHOOK_SECRET` are configured, retrieve the code from your HTTPS receiver. Otherwise use the emailed code when SMTP or Resend is configured, or read the generated code from the backend logs. See [webhook delivery and unchanged invitation mail](SELF_HOSTING_ADVANCED.md#optional-https-login-code-webhook).
 3. Discover workspaces automatically
 4. Start the daemon in the background
 

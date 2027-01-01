@@ -283,6 +283,8 @@ For self-hosted instances, see [Embedding Multica in Another Site](https://githu
 </Accordion>
 <Accordion title="Verification code and invitation emails not delivered" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+If the login webhook is enabled, check the receiver’s HTTPS certificate, bearer authentication, and 2xx response within five seconds. Failures do not fall back to email or print a code. The `EmailService:` messages below still describe invitation and other email delivery; see [webhook configuration](/auth-setup#https-login-code-webhook).
+
 Check the backend startup log first. It states whether the server is using `SMTP relay`, `Resend API`, or `DEV mode`:
 
 ```bash

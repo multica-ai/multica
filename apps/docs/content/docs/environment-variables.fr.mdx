@@ -97,6 +97,15 @@ Les déploiements auto-hébergés doivent définir `FRONTEND_ORIGIN`. Sans cette
 
 ## E-mail et connexion
 
+### Webhook HTTPS pour les codes de connexion
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `VERIFICATION_WEBHOOK_URL` | vide | URL HTTPS absolue du récepteur, codes de connexion uniquement |
+| `VERIFICATION_WEBHOOK_SECRET` | vide | Secret Bearer partagé, backend uniquement |
+
+Définissez les deux variables ou laissez-les toutes deux vides. Une configuration invalide empêche le démarrage. Redémarrez le backend après modification. Voir [Connexion et inscription](/auth-setup#https-login-code-webhook) pour le contenu JSON, le délai, les erreurs et la livraison inchangée des invitations.
+
 ### Resend
 
 | Variable | Valeur par défaut | Description |

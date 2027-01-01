@@ -261,10 +261,12 @@ type Handler struct {
 	Features entitlement.FeatureProvider
 	// SeatCapacity executes Cloud's pre-purchased human-seat protocol. Nil or
 	// disabled preserves self-hosted behavior.
-	SeatCapacity          seatcapacity.Executor
-	SeatCapacityLocker    seatcapacity.WorkspaceLocker
-	SeatCapacityWorker    *seatcapacity.Worker
-	EmailService          *service.EmailService
+	SeatCapacity       seatcapacity.Executor
+	SeatCapacityLocker seatcapacity.WorkspaceLocker
+	SeatCapacityWorker *seatcapacity.Worker
+	EmailService       *service.EmailService
+	// SendLoginCode delivers login codes only; other mail stays on EmailService.
+	SendLoginCode         func(context.Context, string, string) error
 	Restarts              *RestartStore
 	UpdateStore           UpdateStore
 	ModelListStore        ModelListStore
@@ -659,6 +661,10 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	h.PRRefresh = ghsnapshot.NewManager(ghClient, queries, txStarter, h.broadcastPRSnapshotApplied)
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
+
+	h.SendLoginCode = func(_ context.Context, email, code string) error {
+		return h.EmailService.SendVerificationCode(email, code)
+	}
 
 	return h
 }
