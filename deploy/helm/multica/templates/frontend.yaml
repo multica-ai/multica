@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: "{{ .Values.images.frontend.repository }}:{{ $frontendImageTag }}"
+          image: {{ include "multica.imageRef" (dict "repository" .Values.images.frontend.repository "tag" $frontendImageTag "digest" .Values.images.frontend.digest) | quote }}
           imagePullPolicy: {{ .Values.images.frontend.pullPolicy }}
           ports:
             - containerPort: 3000

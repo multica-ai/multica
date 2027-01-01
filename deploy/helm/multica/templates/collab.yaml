@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: collab
-          image: "{{ default "ghcr.io/multica-ai/multica-collab" $image.repository }}:{{ $collabImageTag }}"
+          image: {{ include "multica.imageRef" (dict "repository" (default "ghcr.io/multica-ai/multica-collab" $image.repository) "tag" $collabImageTag "digest" $image.digest) | quote }}
           imagePullPolicy: {{ default "IfNotPresent" $image.pullPolicy }}
           ports:
             - containerPort: 8095
