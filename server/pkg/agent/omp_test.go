@@ -788,7 +788,7 @@ func TestThinkingRequiresExplicitModelPredicates(t *testing.T) {
 	}{
 		{provider: "omp", needsModel: true, rejectedAtAPI: true},
 		{provider: "codex", needsModel: true, rejectedAtAPI: false},
-		{provider: "antigravity", needsModel: true, rejectedAtAPI: false},
+		{provider: "antigravity", needsModel: true, rejectedAtAPI: true},
 		{provider: "pi", needsModel: false, rejectedAtAPI: false},
 		{provider: "claude", needsModel: false, rejectedAtAPI: false},
 		{provider: "opencode", needsModel: false, rejectedAtAPI: false},

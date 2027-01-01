@@ -996,7 +996,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	prompt += mcpRun.promptNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
-	args := buildAntigravityArgs(logPath, timeout, opts, allowSettings, b.cfg.Logger)
+	catalogModels := lastDiscoveredModels(discoveryCacheKey("antigravity", agyCmd))
+	args := buildAntigravityArgsWithCatalog(logPath, timeout, opts, allowSettings, catalogModels, b.cfg.Logger)
 
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
@@ -1788,7 +1789,6 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 	"--continue":                     blockedStandalone,
 	"--conversation":                 blockedWithValue, // managed via ExecOptions.ResumeSessionID
 	"--model":                        blockedWithValue, // managed via ExecOptions.Model / agent.model
-	"--effort":                       blockedWithValue, // managed via ExecOptions.ThinkingLevel / agent.thinking_level
 	"--output-format":                blockedWithValue, // stream-json is required for token accounting
 	"--input-format":                 blockedWithValue, // carries the stdin prompt frame
 	"--print-timeout":                blockedWithValue,
@@ -1835,6 +1835,10 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 // by the time we build argv the value is either empty or known-good. When
 // opts.Model is empty we omit the flag and agy resolves its own default.
 func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, logger *slog.Logger) []string {
+	return buildAntigravityArgsWithCatalog(logPath, timeout, opts, allowSettings, nil, logger)
+}
+
+func buildAntigravityArgsWithCatalog(logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, catalog []Model, logger *slog.Logger) []string {
 	args := []string{
 		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
@@ -1843,12 +1847,12 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 	model := opts.Model
 	if opts.ThinkingLevel != "" && model != "" {
 		// agy rejects `--model <base>-<level> --effort <other>` as a conflict.
-		// Strip a trailing effort suffix from a legacy variant ID so the
-		// explicit ThinkingLevel applies cleanly instead of failing the run.
-		// Note: this assumes real Antigravity base model slugs do not end in
-		// `-none/-low/-medium/-high/-xhigh/-max`; if one ever does, resolve
-		// against the discovered catalog before stripping.
-		model = stripAntigravityEffortSuffix(model)
+		// Strip the trailing effort suffix only when the discovered catalog
+		// confirms `<base>` advertises `<level>`, so real model IDs or
+		// unverified selectors are never mutated.
+		if matched, suffix, ok := matchAntigravityCatalogModel(model, catalog); ok && suffix != "" {
+			model = matched.ID
+		}
 	}
 	if model != "" {
 		args = append(args, "--model", model)
@@ -1875,10 +1879,17 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 		// agy loads .agents/mcp_config.json from every --add-dir directory.
 		args = append(args, "--add-dir", opts.antigravityMcpDir)
 	}
-	args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)
-	customBlocked := antigravityBlockedArgs
+	extraBlocked := antigravityBlockedArgs
+	if opts.ThinkingLevel != "" {
+		// Block --effort only when Multica is supplying it via ThinkingLevel;
+		// when ThinkingLevel is unset, preserve user-configured custom_args.
+		extraBlocked = maps.Clone(antigravityBlockedArgs)
+		extraBlocked["--effort"] = blockedWithValue
+	}
+	args = append(args, filterCustomArgs(opts.ExtraArgs, extraBlocked, logger)...)
+	customBlocked := extraBlocked
 	if allowSettings {
-		customBlocked = maps.Clone(antigravityBlockedArgs)
+		customBlocked = maps.Clone(extraBlocked)
 		delete(customBlocked, "--settings")
 	}
 	args = append(args, filterCustomArgs(opts.CustomArgs, customBlocked, logger)...)
@@ -1920,18 +1931,11 @@ func antigravityModelError(model string, available []Model) error {
 	if model == "" || len(available) == 0 {
 		return nil
 	}
+	if _, _, ok := matchAntigravityCatalogModel(model, available); ok {
+		return nil
+	}
 	ids := make([]string, 0, len(available))
 	for _, m := range available {
-		if m.ID == model {
-			return nil
-		}
-		if m.Thinking != nil {
-			for _, lvl := range m.Thinking.SupportedLevels {
-				if m.ID+"-"+lvl.Value == model {
-					return nil
-				}
-			}
-		}
 		ids = append(ids, m.ID)
 	}
 	return fmt.Errorf(

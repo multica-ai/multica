@@ -879,26 +879,8 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 // the frontend findModelCapabilityEntry.
 func findCatalogModelForThinking(providerType, target string, models []Model) (Model, bool) {
 	if providerType == "antigravity" {
-		for _, m := range models {
-			if m.ID == target {
-				return m, true
-			}
-		}
-		base, suffix, ok := splitAntigravityEffortSuffix(target)
-		if !ok {
-			return Model{}, false
-		}
-		for _, m := range models {
-			if m.ID != base || m.Thinking == nil {
-				continue
-			}
-			for _, lvl := range m.Thinking.SupportedLevels {
-				if lvl.Value == suffix {
-					return m, true
-				}
-			}
-		}
-		return Model{}, false
+		m, _, ok := matchAntigravityCatalogModel(target, models)
+		return m, ok
 	}
 	for _, m := range models {
 		// Normalise the catalog side too, not just the requested model. Claude
@@ -954,11 +936,11 @@ func ThinkingRequiresExplicitModel(providerType string) bool {
 // execution constraint but predates this check: agents out there already hold an
 // effort alongside an empty model, and 400ing that combination would block
 // unrelated edits to them, so codex stays grandfathered and the daemon keeps
-// dropping the level. omp has no such history — persisting an effort at all was
-// impossible before MUL-7412 — so it is strict from the start and the invalid
-// combination never reaches storage.
+// dropping the level. omp and antigravity have no such history — persisting an
+// effort was impossible before their respective thinking-level PRs — so both
+// are strict from the start and the invalid combination never reaches storage.
 func ThinkingLevelRejectedWithoutModel(providerType string) bool {
-	return providerType == "omp"
+	return providerType == "omp" || providerType == "antigravity"
 }
 
 // ValidateServiceTier reports whether value is advertised by the current

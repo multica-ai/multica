@@ -1812,20 +1812,16 @@ func TestGroupAntigravityModels(t *testing.T) {
 	}
 }
 
-func TestDiscoverAntigravityCatalogRetriesMissingGeminiAPIKey(t *testing.T) {
+func TestDiscoverAntigravityCatalogGroupsEfforts(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
-	t.Setenv("GEMINI_API_KEY", "")
+	t.Parallel()
 
 	dir := t.TempDir()
 	fakeAgy := filepath.Join(dir, "agy")
 	script := `#!/bin/sh
 if [ "$1" = "models" ]; then
-  if [ -z "$GEMINI_API_KEY" ]; then
-    echo 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set.' >&2
-    exit 1
-  fi
   printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
   printf 'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n'
   printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
@@ -1844,6 +1840,9 @@ exit 1
 	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
 	if err != nil {
 		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+	}
+	if catalog.Fallback || catalog.EffortDiscoveryIncomplete {
+		t.Fatalf("expected verified complete catalog, got Fallback=%v EffortDiscoveryIncomplete=%v", catalog.Fallback, catalog.EffortDiscoveryIncomplete)
 	}
 	if len(catalog.Models) != 1 || catalog.Models[0].ID != "gemini-4-neon" {
 		t.Fatalf("unexpected catalog models: %+v", catalog.Models)
@@ -1886,9 +1885,13 @@ exit 1
 		t.Fatal(err)
 	}
 
-	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
+	cmd := NewCommand(fakeAgy, nil)
+	catalog, err := ListModels(context.Background(), "antigravity", cmd)
 	if err != nil {
-		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+		t.Fatalf("ListModels error: %v", err)
+	}
+	if catalog.Fallback || catalog.EffortDiscoveryIncomplete {
+		t.Fatalf("legacy CLI with clean --help should produce a complete catalog, got Fallback=%v EffortDiscoveryIncomplete=%v", catalog.Fallback, catalog.EffortDiscoveryIncomplete)
 	}
 	if len(catalog.Models) != 2 || catalog.Models[0].ID != "gemini-4-neon-high" || catalog.Models[0].Thinking != nil {
 		t.Fatalf("legacy CLI should keep ungrouped models without Thinking: %+v", catalog.Models)
@@ -1896,39 +1899,103 @@ exit 1
 	if catalog.CLIThinkingLevels == nil || len(catalog.CLIThinkingLevels) != 0 {
 		t.Fatalf("legacy CLI should report empty non-nil CLIThinkingLevels, got %#v", catalog.CLIThinkingLevels)
 	}
+	// Cached hit and LastDiscoveredAntigravityCatalog must preserve the non-nil
+	// empty CLIThinkingLevels slice so legacy CLIs keep rejecting --effort.
+	cached, ok := LastDiscoveredAntigravityCatalog(cmd, "gemini-4-neon-high")
+	if !ok {
+		t.Fatalf("expected LastDiscoveredAntigravityCatalog hit for legacy model")
+	}
+	if cached.CLIThinkingLevels == nil || len(cached.CLIThinkingLevels) != 0 {
+		t.Fatalf("cached legacy CLIThinkingLevels = %#v, want empty non-nil slice", cached.CLIThinkingLevels)
+	}
 }
 
-func TestDiscoverAntigravityCatalogDoesNotRetryUnrelatedErrors(t *testing.T) {
+func TestDiscoverAntigravityCatalogFailedHelpPreservesCachedCatalog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
-	t.Setenv("GEMINI_API_KEY", "")
 
 	dir := t.TempDir()
-	callsFile := filepath.Join(dir, "calls")
+	failHelpFlag := filepath.Join(dir, "fail-help")
 	fakeAgy := filepath.Join(dir, "agy")
 	script := fmt.Sprintf(`#!/bin/sh
-echo "$1:$GEMINI_API_KEY" >> %q
-echo "not logged in" >&2
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  if [ -f %q ]; then
+    echo "transient error" >&2
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
 exit 1
-`, callsFile)
+`, failHelpFlag)
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
-	if err != nil {
-		t.Fatalf("discoverAntigravityCatalog error: %v", err)
-	}
-	if len(catalog.Models) != 0 {
-		t.Fatalf("expected empty catalog on auth failure, got %+v", catalog.Models)
-	}
-	calls, err := os.ReadFile(callsFile)
-	if err != nil {
+	cmd := NewCommand(fakeAgy, nil)
+	key := discoveryCacheKey("antigravity", cmd)
+	t.Cleanup(func() {
+		modelCacheMu.Lock()
+		delete(modelCache, key)
+		modelCacheMu.Unlock()
+	})
+
+	// 1. Cold start with failing --help: returns ungrouped models marked
+	// Fallback + EffortDiscoveryIncomplete and must NOT populate modelCache.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimSpace(string(calls)), "\n"); len(lines) != 1 {
-		t.Fatalf("unrelated failure should not retry with placeholder GEMINI_API_KEY; calls=%q", string(calls))
+	cold, err := ListModels(context.Background(), "antigravity", cmd)
+	if err != nil {
+		t.Fatalf("cold ListModels error: %v", err)
+	}
+	if !cold.Fallback || !cold.EffortDiscoveryIncomplete {
+		t.Fatalf("cold failed --help should be marked Fallback & EffortDiscoveryIncomplete, got %+v", cold)
+	}
+	if len(cold.Models) != 2 || cold.Models[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("cold failed --help should return ungrouped models, got %+v", cold.Models)
+	}
+	if _, cached := lastDiscoveredCatalog(key); cached {
+		t.Fatalf("cold failed --help must not be cached")
+	}
+
+	// 2. Subsequent healthy discovery populates the complete grouped catalog.
+	if err := os.Remove(failHelpFlag); err != nil {
+		t.Fatal(err)
+	}
+	healthy, err := ListModels(context.Background(), "antigravity", cmd)
+	if err != nil {
+		t.Fatalf("healthy ListModels error: %v", err)
+	}
+	if healthy.Fallback || len(healthy.Models) != 1 || healthy.Models[0].ID != "gemini-4-neon" {
+		t.Fatalf("expected grouped verified catalog, got %+v", healthy)
+	}
+
+	// 3. When --help later fails again, discoverAntigravityCatalog preserves
+	// the last complete grouped catalog (marked Fallback + EffortDiscoveryIncomplete)
+	// and never overwrites the cached entry with ungrouped rows.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	degraded, err := discoverAntigravityCatalog(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("warm failed --help error: %v", err)
+	}
+	if !degraded.Fallback || !degraded.EffortDiscoveryIncomplete {
+		t.Fatalf("warm failed --help should be marked Fallback & EffortDiscoveryIncomplete, got %+v", degraded)
+	}
+	if len(degraded.Models) != 1 || degraded.Models[0].ID != "gemini-4-neon" || degraded.Models[0].Thinking == nil {
+		t.Fatalf("warm failed --help should preserve prior grouped catalog, got %+v", degraded.Models)
+	}
+	wantCLI := []string{"low", "high"}
+	if !reflect.DeepEqual(degraded.CLIThinkingLevels, wantCLI) {
+		t.Fatalf("warm failed --help CLIThinkingLevels = %v, want %v", degraded.CLIThinkingLevels, wantCLI)
 	}
 }
 

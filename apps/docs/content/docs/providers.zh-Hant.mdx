@@ -124,7 +124,7 @@ Devin 優先讀取 `WINDSURF_API_KEY`，否則使用 `devin auth login` 儲存�
 
 QwenPaw 和 ZeroClaw 例外：它們不接受在 Multica 側選擇的模型，選擇框不可用，顯示為"由執行時管理"，模型要在工具自身的配置裡選。它們的模型列表為空是正常的，不表示執行時離線。
 
-Antigravity 會把 `agy models` 中的推理變體顯示為獨立模型。在模型選擇框中選用完整的變體名稱，包括後綴。Multica 不為 Antigravity 提供單獨的**思考**設定。如果在自定義參數中傳入 `--effort`，Antigravity 會檢查它能否與所選模型同時使用。
+使用 Antigravity 時，只要已安裝的 `agy` CLI 支援 `--effort`，Multica 會將 `agy models` 中的推理變體按基礎模型分組，並提供按模型區分的**思考**設定（需要顯式選擇模型；留空則沿用 `agy` 預設值）。不支援 `--effort` 的舊版 `agy` 仍按未分組變體顯示，不展示**思考**設定。未設定**思考**時，自定義參數中的 `--effort` 會原樣轉發，由 `agy` 檢查能否與所選模型同時使用；設定**思考**後，由 Multica 統一管理 `--effort`，並忽略自定義 `--effort` 參數。
 
 智能體的自定義參數也可以透過 `--settings` 為本次執行傳入內聯 JSON 或設定檔路徑。只有所選命令的 `--help` 明確列出 `--settings` 時，Multica 才會轉發該參數；如果探測失敗或沒有此選項，則繼續過濾。daemon 全域附加參數仍不能注入設定，協定關鍵參數仍由 Multica 管理。
 

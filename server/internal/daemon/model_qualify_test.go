@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -408,5 +409,110 @@ exit 99
 				t.Fatalf("launch selection = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveTaskModelSelectionAntigravityDoesNotReprobeKnownModel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	callsFile := filepath.Join(dir, "calls.log")
+	binary := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+echo "$1" >> ` + callsFile + `
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo '  --effort   Reasoning effort (none|low|medium|high|xhigh|max)' >&2
+  exit 0
+fi
+exit 99
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	baseNow := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	curNow := baseNow
+	restoreNow := agent.SetModelCacheNowForTest(func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return curNow
+	})
+	t.Cleanup(restoreNow)
+
+	runtimeCmd := agent.Command{Path: binary}
+	// Populate the cache once (simulating daemon startup / runtime catalog sync).
+	if _, err := agent.ListModels(context.Background(), "antigravity", runtimeCmd); err != nil {
+		t.Fatalf("initial ListModels: %v", err)
+	}
+	readCalls := func() string {
+		data, err := os.ReadFile(callsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	initialCalls := readCalls()
+	if strings.Count(initialCalls, "models\n") != 1 || strings.Count(initialCalls, "--help\n") != 1 {
+		t.Fatalf("expected 1 models + 1 --help during initial sync, got %q", initialCalls)
+	}
+
+	// Launching a known model with ThinkingLevel across fresh (<15m),
+	// stale-while-revalidate (20m), and expired (>30m) cache windows must NOT
+	// spawn any extra `agy models` or `agy --help` subprocess (preserving #8051).
+	for _, offset := range []time.Duration{5 * time.Minute, 20 * time.Minute, 45 * time.Minute} {
+		nowMu.Lock()
+		curNow = baseNow.Add(offset)
+		nowMu.Unlock()
+
+		for _, model := range []string{"gemini-4-neon", "gemini-4-neon-high"} {
+			got := resolveTaskModelSelection(
+				context.Background(),
+				"antigravity",
+				runtimeCmd,
+				taskModelSelection{Model: model, ThinkingLevel: "xhigh"},
+				quietTaskLog(),
+			)
+			if got.Model != model || got.ThinkingLevel != "xhigh" || got.ThinkingLevelWarning != "" {
+				t.Fatalf("offset=%v model=%q: got %+v, want ThinkingLevel=xhigh with no warning", offset, model, got)
+			}
+		}
+
+		// Unsupported level is still rejected against the cached catalog with zero re-probes.
+		rejected := resolveTaskModelSelection(
+			context.Background(),
+			"antigravity",
+			runtimeCmd,
+			taskModelSelection{Model: "gemini-4-neon", ThinkingLevel: "max"},
+			quietTaskLog(),
+		)
+		if rejected.ThinkingLevel != "" || rejected.ThinkingLevelWarning == "" {
+			t.Fatalf("offset=%v unsupported max: got %+v, want dropped with warning", offset, rejected)
+		}
+	}
+
+	if gotCalls := readCalls(); gotCalls != initialCalls {
+		t.Fatalf("known antigravity model must not trigger any pre-launch agy probes across cache windows;\ninitial=%q\n    got=%q", initialCalls, gotCalls)
+	}
+
+	// An unknown model still falls through to ListModels so a newly released
+	// model can be discovered.
+	_ = resolveTaskModelSelection(
+		context.Background(),
+		"antigravity",
+		runtimeCmd,
+		taskModelSelection{Model: "brand-new-model", ThinkingLevel: "high"},
+		quietTaskLog(),
+	)
+	if gotCalls := readCalls(); strings.Count(gotCalls, "models\n") != 2 {
+		t.Fatalf("unknown antigravity model should trigger discovery refresh, got %q", gotCalls)
 	}
 }

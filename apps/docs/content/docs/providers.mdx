@@ -124,7 +124,7 @@ Devin reads `WINDSURF_API_KEY` when set, otherwise the login saved by `devin aut
 
 QwenPaw and ZeroClaw are exceptions: they do not accept a model chosen from Multica, so the picker is inert and shows "Managed by runtime". Choose the model in the tool's own configuration instead. An empty model list for these tools is expected and does not mean the runtime is offline.
 
-For Antigravity, use the model picker to select the exact reasoning variant shown by `agy models`, including any suffix. Multica has no separate **Thinking** setting for Antigravity. If you pass `--effort` in custom arguments, Antigravity checks whether it can be combined with the selected model.
+For Antigravity, when the installed `agy` CLI advertises `--effort`, Multica groups effort variants from `agy models` under each base model and exposes a per-model **Thinking** setting (requires an explicit model; leave **Thinking** unset to use `agy`'s default). Older `agy` versions without `--effort` continue showing ungrouped variants without a **Thinking** setting. If you pass `--effort` in custom arguments while **Thinking** is unset, Multica forwards it and `agy` checks whether it can be combined with the selected model; when **Thinking** is set, Multica manages `--effort` and ignores custom `--effort` arguments.
 
 Agent custom arguments can also include `--settings` with inline JSON or a settings-file path for that run. Multica forwards it only when the selected command advertises `--settings` in `--help`; if the probe fails or the flag is absent, it remains filtered. Daemon-wide extra arguments still cannot inject settings, and Multica keeps control of protocol-critical flags.
 

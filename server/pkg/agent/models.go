@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,10 +180,11 @@ var errACPEffortDiscoveryIncomplete = errors.New("ACP per-model effort discovery
 // kicks off at most one background refresh per cache key so task startup
 // latency never stalls on a cold discovery subprocess.
 type modelCacheEntry struct {
-	models      []Model
-	unavailable []UnavailableModel
-	freshUntil  time.Time
-	staleUntil  time.Time
+	models            []Model
+	unavailable       []UnavailableModel
+	cliThinkingLevels []string
+	freshUntil        time.Time
+	staleUntil        time.Time
 }
 
 var (
@@ -548,20 +550,31 @@ func ModelKnownIncompatibleWithProvider(providerType, model string) bool {
 // effort catalog only when the modifier is syntactically a context size.
 var claudeContextWindowTagRe = regexp.MustCompile(`\[[1-9][0-9]*[km]\]$`)
 
-// antigravityEffortSuffixRe recognises the trailing effort tier agy encodes on
-// variant model slugs (e.g. "gemini-4-neon-high", "gemini-4-neon-xhigh").
-var antigravityEffortSuffixRe = regexp.MustCompile(`^(.+)-(none|low|medium|high|xhigh|max)$`)
-
-func splitAntigravityEffortSuffix(model string) (base, level string, ok bool) {
-	if match := antigravityEffortSuffixRe.FindStringSubmatch(model); len(match) == 3 {
-		return match[1], match[2], true
+// matchAntigravityCatalogModel matches an Antigravity model selector against a
+// discovered catalog. Exact catalog IDs win first (base models, single-variant
+// models, and legacy ungrouped catalogs); otherwise a legacy effort-suffixed
+// selector matches only when it equals `<base.ID>-<level.Value>` for an effort
+// level explicitly advertised on that catalog entry.
+func matchAntigravityCatalogModel(model string, catalog []Model) (matched Model, suffix string, ok bool) {
+	if model == "" || len(catalog) == 0 {
+		return Model{}, "", false
 	}
-	return model, "", false
-}
-
-func stripAntigravityEffortSuffix(model string) string {
-	base, _, _ := splitAntigravityEffortSuffix(model)
-	return base
+	for _, m := range catalog {
+		if m.ID == model {
+			return m, "", true
+		}
+	}
+	for _, m := range catalog {
+		if m.Thinking == nil {
+			continue
+		}
+		for _, lvl := range m.Thinking.SupportedLevels {
+			if m.ID+"-"+lvl.Value == model {
+				return m, lvl.Value, true
+			}
+		}
+	}
+	return Model{}, "", false
 }
 
 // modelIDForCapabilityLookup returns the catalog identity for a runtime-native
@@ -607,19 +620,19 @@ func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
 // discoveryCacheKey so two runtimes of the same protocol family never share
 // one memo entry when they enumerate different binaries.
 func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
-	now := modelCacheNow()
 	modelCacheMu.Lock()
+	now := modelCacheNow()
 	if entry, ok := modelCache[key]; ok {
 		if now.Before(entry.freshUntil) {
-			out, unavailable := entry.models, entry.unavailable
+			out, unavailable, cliLevels := entry.models, entry.unavailable, slices.Clone(entry.cliThinkingLevels)
 			modelCacheMu.Unlock()
-			return Catalog{Models: out, Unavailable: unavailable}, nil
+			return Catalog{Models: out, Unavailable: unavailable, CLIThinkingLevels: cliLevels}, nil
 		}
 		if now.Before(entry.staleUntil) {
-			out, unavailable := entry.models, entry.unavailable
+			out, unavailable, cliLevels := entry.models, entry.unavailable, slices.Clone(entry.cliThinkingLevels)
 			modelCacheMu.Unlock()
 			refreshExpiredModelCache(ctx, key, fn)
-			return Catalog{Models: out, Unavailable: unavailable}, nil
+			return Catalog{Models: out, Unavailable: unavailable, CLIThinkingLevels: cliLevels}, nil
 		}
 	}
 	modelCacheMu.Unlock()
@@ -691,26 +704,74 @@ func refreshExpiredModelCache(ctx context.Context, key string, fn func(context.C
 	}()
 }
 
+// lastDiscoveredCatalog returns the last verified catalog stored under key,
+// however old it is, without starting discovery or scheduling a background
+// refresh.
+func lastDiscoveredCatalog(key string) (Catalog, bool) {
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	entry, ok := modelCache[key]
+	if !ok || len(entry.models) == 0 {
+		return Catalog{}, false
+	}
+	return Catalog{
+		Models:            entry.models,
+		Unavailable:       entry.unavailable,
+		CLIThinkingLevels: slices.Clone(entry.cliThinkingLevels),
+	}, true
+}
+
 // lastDiscoveredModels returns the last verified catalog stored under key,
 // however old it is, without starting discovery.
 func lastDiscoveredModels(key string) []Model {
+	cat, _ := lastDiscoveredCatalog(key)
+	return cat.Models
+}
+
+// LastDiscoveredAntigravityCatalog returns the last verified Antigravity
+// catalog without spawning `agy models` or `agy --help` (and without
+// triggering a stale-while-revalidate background refresh) whenever that
+// catalog already recognises model. This preserves the #8051 invariant that
+// launching a known Antigravity model never starts a pre-launch `agy` probe,
+// even after the 15m/30m cache windows elapse.
+func LastDiscoveredAntigravityCatalog(runtimeCmd Command, model string) (Catalog, bool) {
+	if model == "" {
+		return Catalog{}, false
+	}
+	cat, ok := lastDiscoveredCatalog(discoveryCacheKey("antigravity", runtimeCmd))
+	if !ok || antigravityModelError(model, cat.Models) != nil {
+		return Catalog{}, false
+	}
+	return cat, true
+}
+
+// SetModelCacheNowForTest overrides the clock used by the model discovery
+// cache and returns a restore function. For tests only.
+func SetModelCacheNowForTest(fn func() time.Time) func() {
 	modelCacheMu.Lock()
-	defer modelCacheMu.Unlock()
-	return modelCache[key].models
+	prev := modelCacheNow
+	modelCacheNow = fn
+	modelCacheMu.Unlock()
+	return func() {
+		modelCacheMu.Lock()
+		modelCacheNow = prev
+		modelCacheMu.Unlock()
+	}
 }
 
 func storeModelCacheEntry(key string, catalog Catalog) {
-	now := modelCacheNow()
 	staleTTL := modelCacheStaleTTL
 	if staleTTL < modelCacheTTL {
 		staleTTL = modelCacheTTL
 	}
 	modelCacheMu.Lock()
+	now := modelCacheNow()
 	modelCache[key] = modelCacheEntry{
-		models:      catalog.Models,
-		unavailable: catalog.Unavailable,
-		freshUntil:  now.Add(modelCacheTTL),
-		staleUntil:  now.Add(staleTTL),
+		models:            catalog.Models,
+		unavailable:       catalog.Unavailable,
+		cliThinkingLevels: slices.Clone(catalog.CLIThinkingLevels),
+		freshUntil:        now.Add(modelCacheTTL),
+		staleUntil:        now.Add(staleTTL),
 	}
 	modelCacheMu.Unlock()
 }
@@ -2776,33 +2837,37 @@ func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model
 }
 
 func discoverAntigravityCatalog(ctx context.Context, runtimeCmd Command) (Catalog, error) {
+	cacheKey := discoveryCacheKey("antigravity", runtimeCmd)
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = "agy"
 	}
 	if _, err := exec.LookPath(runtimeCmd.Path); err != nil {
 		return Catalog{}, nil
 	}
-	raw, err := runAntigravityModelsCmd(ctx, runtimeCmd, nil)
+	raw, err := runAntigravityModelsCmd(ctx, runtimeCmd)
 	if err != nil && len(raw) == 0 {
-		// Hosts that configure `"modelProvider": "gemini"` in
-		// ~/.gemini/antigravity-cli/settings.json while keeping GEMINI_API_KEY
-		// in per-agent custom_env (rather than the daemon environment) fail
-		// `agy models` before catalog enumeration because agy validates env
-		// presence upfront. `agy models` itself does not call the Gemini API
-		// with that key, so retrying once with a placeholder value recovers
-		// model discovery without touching OAuth / default-backend hosts.
-		if antigravityMissingGeminiAPIKeyError(err) && !hasNonEmptyEnv(os.Environ(), "GEMINI_API_KEY") {
-			raw, err = runAntigravityModelsCmd(ctx, runtimeCmd, []string{"GEMINI_API_KEY=multica-model-discovery"})
-		}
-		if err != nil && len(raw) == 0 {
-			return Catalog{}, nil
-		}
+		return Catalog{}, nil
 	}
 	models := parseAntigravityModels(string(raw))
 	if len(models) == 0 {
 		return Catalog{}, nil
 	}
 	effortHelp := readAntigravityEffortHelp(ctx, runtimeCmd)
+	if effortHelp.failed {
+		// Preserve the last complete catalog when `agy --help` fails or times
+		// out so a transient probe error neither downgrades grouped entries
+		// into ungrouped rows nor overwrites the cache.
+		if prev, ok := lastDiscoveredCatalog(cacheKey); ok {
+			prev.Fallback = true
+			prev.EffortDiscoveryIncomplete = true
+			return prev, nil
+		}
+		return Catalog{
+			Models:                    models,
+			Fallback:                  true,
+			EffortDiscoveryIncomplete: true,
+		}, nil
+	}
 	if effortHelp.supported {
 		allowed := effortHelp.flag
 		if len(allowed) == 0 {
@@ -2816,7 +2881,7 @@ func discoverAntigravityCatalog(ctx context.Context, runtimeCmd Command) (Catalo
 	}, nil
 }
 
-func runAntigravityModelsCmd(ctx context.Context, runtimeCmd Command, extraEnv []string) ([]byte, error) {
+func runAntigravityModelsCmd(ctx context.Context, runtimeCmd Command) ([]byte, error) {
 	// `agy models` is a local enumeration (no network round-trip), so a
 	// short cap is plenty; keep it generous enough to absorb cold starts.
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -2825,21 +2890,8 @@ func runAntigravityModelsCmd(ctx context.Context, runtimeCmd Command, extraEnv [
 	hideAgentWindow(cmd)
 	// Discovery runs with the daemon's environment (no agent custom_env here),
 	// so the auto-update guard has to be injected explicitly.
-	env := antigravityEnv(cmd.Environ())
-	if len(extraEnv) > 0 {
-		env = append(env, extraEnv...)
-	}
-	cmd.Env = env
+	cmd.Env = antigravityEnv(cmd.Environ())
 	return outputOwned(cmd, runtimeCmd.logger)
-}
-
-func antigravityMissingGeminiAPIKeyError(err error) bool {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return false
-	}
-	stderr := string(exitErr.Stderr)
-	return strings.Contains(stderr, "GEMINI_API_KEY") && strings.Contains(stderr, "modelProvider")
 }
 
 var (
@@ -2870,6 +2922,7 @@ type antigravityEffortHelp struct {
 	// the binary predates `--effort`.
 	flag      []string
 	supported bool
+	failed    bool
 }
 
 func readAntigravityEffortHelp(ctx context.Context, runtimeCmd Command) antigravityEffortHelp {
@@ -2884,7 +2937,7 @@ func readAntigravityEffortHelp(ctx context.Context, runtimeCmd Command) antigrav
 		// Some binaries exit non-zero on --help while still printing full
 		// usage; only parse a failed run if it actually advertises --effort.
 		if !antigravityEffortFlagRe.MatchString(string(out)) {
-			return antigravityEffortHelp{}
+			return antigravityEffortHelp{failed: true}
 		}
 	}
 	return parseAntigravityEffortHelp(string(out))

@@ -35,6 +35,9 @@ func TestExecuteAndDrainDoesNotRefreshModelsAfterShutdown(t *testing.T) {
 
 	bin := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, bin, []byte(`#!/bin/sh
+if [ "$1" = --help ]; then
+  exit 0
+fi
 [ "$1" = models ] || exit 1
 echo models >> "$0.calls"
 echo verified
