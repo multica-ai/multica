@@ -3,6 +3,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { useT } from "@multica/views/i18n";
 import { DragStrip } from "@multica/views/platform";
+import { ServerPicker } from "../components/server-picker";
 
 export function DesktopAuthRecoveryPage({
   onRetry,
@@ -37,6 +38,10 @@ export function DesktopAuthRecoveryPage({
               ? t(($) => $.desktop.recovery.retrying)
               : t(($) => $.desktop.recovery.retry)}
           </Button>
+          {/* A server that moved never answers a retry. */}
+          <div className="mt-4">
+            <ServerPicker endsSession />
+          </div>
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { LoginPage } from "@multica/views/auth";
 import { DragStrip } from "@multica/views/platform";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
+import { ServerPicker } from "../components/server-picker";
 
 export function DesktopLoginPage() {
   const handleGoogleLogin = () => {
@@ -26,6 +27,7 @@ export function DesktopLoginPage() {
         }}
         onGoogleLogin={handleGoogleLogin}
         onBrowserLogin={handlePasskeyLogin}
+        extra={<ServerPicker />}
       />
     </div>
   );

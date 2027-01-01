@@ -139,7 +139,7 @@ function optionalString(value: unknown, field: string): string | undefined {
   return value;
 }
 
-function normalizeHttpUrl(value: string, field: string): string {
+export function normalizeHttpUrl(value: string, field: string): string {
   let url: URL;
   try {
     url = new URL(value.trim());
