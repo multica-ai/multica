@@ -7021,8 +7021,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		"reuse_workdir", task.PriorWorkDir != "",
 	)
 
-	// If the task targets a project_resource of type local_directory that
-	// is pinned to this daemon, acquire the path mutex before runner.run
+	// If the task targets a project local_directory or an agent default
+	// directory on this daemon, acquire the path mutex before runner.run
 	// so the server-side state machine is dispatched →
 	// waiting_local_directory → running rather than backwards-transitioning
 	// from running into the wait state. The release is deferred so a panic
@@ -7231,7 +7231,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// crash leaves the directory as an orphan (cleaned up by GCOrphanTTL).
 	if result.EnvRoot != "" {
 		if meta, ok := gcMetaForTask(task); ok {
-			// A local_directory project_resource matched this daemon
+			// A project binding or agent default local_directory assignment
 			// means the agent ran in the user's own tree. Stamp the
 			// meta so the GC loop never tries to RemoveAll envRoot's
 			// sibling workdir (which is the user's path) or the envRoot
@@ -7245,7 +7245,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			// exempt env root, so the directory would accumulate one env
 			// root per task forever — the exact cost the exemption was
 			// meant to trade away for a user's own files.
-			if assignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID); assignment != nil && !assignment.UsesWorktree() {
+			if assignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID, d.cfg.AgentLocalDirectories); assignment != nil && !assignment.UsesWorktree() {
 				meta.LocalDirectory = true
 			}
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
@@ -7397,8 +7397,8 @@ func withoutWorktreePreserved(err error) error {
 	return errors.Join(rest...)
 }
 
-// acquireLocalDirectoryLockIfNeeded inspects the task's project resources for
-// a local_directory pinned to this daemon, validates the path, and takes the
+// acquireLocalDirectoryLockIfNeeded resolves the task's project or agent-default
+// local_directory on this daemon, validates the path, and takes the
 // path mutex. A non-empty abortPhase tells the caller to stop before
 // starting the runner and record that phase in recent tasks. Otherwise
 // the caller must defer release if a lock was acquired.
@@ -7408,7 +7408,7 @@ func withoutWorktreePreserved(err error) error {
 //  1. The resource is invalid or its execution mode is unsupported — fail fast.
 //  2. The path fails validation (missing, not a directory, no R/W, system
 //     blacklist) — fail the task fast with a user-facing reason; a missing
-//     directory gets its own local_directory_missing reason.
+//     project directory gets its own local_directory_missing reason.
 //  3. The mutex is held by another task — call MarkTaskWaitingLocalDirectory
 //     so the row flips to waiting_local_directory while we block on the
 //     lock, returning execution capacity during the wait. Reacquire capacity
@@ -7416,10 +7416,10 @@ func withoutWorktreePreserved(err error) error {
 //  4. The wait is interrupted — keep the local cancellation summary even
 //     when shutdown requires a recovery report to the server.
 func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abortPhase string) {
-	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
+	if d.cfg.DaemonID == "" || (len(task.ProjectResources) == 0 && len(d.cfg.AgentLocalDirectories) == 0) {
 		return nil, ""
 	}
-	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID, d.cfg.AgentLocalDirectories)
 	if err != nil {
 		taskLog.Error("local_directory: resolve resource failed", "error", err)
 		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
@@ -7454,13 +7454,18 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	reportInvalidPath := func(err error) {
 		taskLog.Error("local_directory: path validation failed", "error", err)
 		failureReason := "local_directory_error"
+		message := err.Error()
 		if errors.Is(err, errLocalDirectoryMissing) {
-			failureReason = taskfailure.ReasonLocalDirectoryMissing.String()
+			if assignment.AgentDefault {
+				message = "The agent's default directory no longer exists. Update " + agentLocalDirectoriesEnv + " on this machine and restart the daemon."
+			} else {
+				failureReason = taskfailure.ReasonLocalDirectoryMissing.String()
+			}
 		}
 		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
 			taskID:        task.ID,
-			errorMessage:  err.Error(),
+			errorMessage:  message,
 			failureReason: failureReason,
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory validation error", "error", failErr)
@@ -9858,7 +9863,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// root without creating an empty task directory under resolvedRoot).
 	// handleTask already validated + locked the path for worker tasks; leader
 	// tasks intentionally skip the assignment.
-	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID, d.cfg.AgentLocalDirectories)
 
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
 	// task run, for the same lifetime as the active guard above.

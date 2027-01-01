@@ -67,6 +67,21 @@ Na inicialização, o daemon detecta ferramentas de código com IA compatíveis 
 
 O daemon precisa detectar pelo menos uma ferramenta de código com IA nativa compatível antes de iniciar. Os métodos de instalação e nomes dos executáveis estão em [Instalar ferramentas de código com IA](/install-agent-runtime).
 
+### Diretório local padrão de um agente [#agent-default-directory]
+
+Defina `MULTICA_AGENT_LOCAL_DIRECTORIES` no ambiente de inicialização do daemon para associar o UUID completo de cada agente a um caminho absoluto neste computador. Reinicie o daemon após alterar a configuração.
+
+```bash
+export MULTICA_AGENT_LOCAL_DIRECTORIES='{"12ab5678-1234-4567-890a-123456789abc":"/path/to/workspace"}'
+multica daemon restart
+```
+
+Em tarefas, chats e automações, o daemon só usa o diretório padrão do agente se o projeto não tiver um vínculo `local_directory`. Mesmo um vínculo em outro computador tem prioridade. A criação rápida e a coordenação de squads sempre usam diretórios gerenciados pelo daemon, independentemente dessas duas configurações.
+
+O agente trabalha diretamente no diretório padrão (`in_place`). Ele pode usar instruções, skills e configurações de ferramentas locais e editar os arquivos. Tarefas e automações compartilham um bloqueio por diretório. O bloqueio não se aplica aos chats. O daemon preserva esse diretório durante a limpeza.
+
+O daemon não inicia se o JSON estiver malformado, se um UUID de agente for inválido ou duplicado ou se um caminho estiver vazio ou for relativo. O diretório precisa existir e permitir gravação no início da execução.
+
 ### Executar em um contêiner Linux [#linux-container]
 
 Instale a CLI do Multica e pelo menos uma ferramenta de código compatível na imagem. Execute o contêiner como um usuário não root. Defina `MULTICA_SERVER_URL` com a URL da API acessível de dentro do contêiner. Monte um token de acesso pessoal como segredo e passe-o para o login pela entrada padrão. Substitua `my-workspace` pelo slug do seu espaço de trabalho.
@@ -182,7 +197,7 @@ Quando o agente tem uma configuração de MCP, cada execução recebe seu própr
 
 Se o Cursor associar a configuração MCP gerenciada ou um login a um repositório Git superior, o daemon inicializa um repositório Git vazio no próprio diretório de execução ou de login para isolar essas configurações. Para executar no local com MCP gerenciado, selecione a raiz do repositório. Para iniciar em um subdiretório, use o modo worktree.
 
-Sem uma configuração de MCP, dois tipos de execução não recebem cópia, porque o projeto Cursor deles é um em que você também trabalha e a cópia substituiria seu próprio login ali: execuções que trabalham diretamente no diretório local de um projeto e execuções cujo diretório está contido dentro de um repositório Git, como um repositório de dotfiles na sua pasta pessoal, já que o Cursor trata esse repositório como o projeto. Essas execuções usam o login que o Cursor já mantém para aquele diretório, e a transcrição delas não mostra comando de login; faça login executando `cursor-agent mcp login <server>` você mesmo naquele diretório.
+Sem uma configuração de MCP, dois tipos de execução não recebem cópia, porque o projeto Cursor deles é um em que você também trabalha e a cópia substituiria seu próprio login ali: execuções que trabalham diretamente em um diretório local e execuções cujo diretório está contido dentro de um repositório Git, como um repositório de dotfiles na sua pasta pessoal, já que o Cursor trata esse repositório como o projeto. Essas execuções usam o login que o Cursor já mantém para aquele diretório, e a transcrição delas não mostra comando de login; faça login executando `cursor-agent mcp login <server>` você mesmo naquele diretório.
 
 Se um servidor ainda precisar de login, a transcrição da execução informa qual servidor e fornece o comando para executar no computador do runtime. Para um agente com configuração de MCP, por exemplo:
 
@@ -232,7 +247,7 @@ Seja qual for a origem da execução, o código dela só é removido de duas for
 - **Expiração**: passado o prazo da tabela, o diretório inteiro é removido, **inclusive alterações não commitadas e commits que nunca foram enviados**. Antes disso, envie seus commits e copie os demais arquivos necessários para fora do diretório.
 - **Limpeza antecipada**: antes desse prazo, ou para liberar espaço em disco, o daemon só remove um checkout se não houver alterações não commitadas e todos os commits tiverem sido enviados. Um commit conta como enviado quando está em uma branch que ainda existe no remoto, ou quando faz parte de um PR mesclado nos últimos 90 dias que o Multica conhece por uma integração Git conectada ou pelo seu próprio `gh` local. Isso também vale para squash merges e branches excluídas. Repositórios aninhados e submódulos inicializados também são verificados. Se o daemon não puder confirmar tudo isso, o código permanece até expirar.
 
-A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execuções que trabalham diretamente no diretório local de um projeto mantêm seu diretório de registros separado, conforme descrito abaixo.
+A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execuções que trabalham diretamente em um diretório local mantêm seu diretório de registros separado, conforme descrito abaixo.
 
 | Origem da execução | Expiração | Limpeza antecipada |
 |---|---|---|
@@ -244,13 +259,13 @@ A tabela cobre a limpeza completa de diretórios gerenciados pelo Multica. Execu
 
 Enquanto a tarefa ainda está aberta, 12 horas após uma execução ser concluída apenas conteúdo regenerável é removido: diretórios de cache de build e dependências correspondentes sob `workdir/` (como `node_modules`, `.next`, `.turbo`, `target`, `.venv`, `dist`, `build`, `Pods`, `.gradle`, etc.; arquivos rastreados pelo Git, repositórios aninhados e links são preservados, e nomes genéricos exigem confirmação no `.gitignore` dentro de um checkout Git), além destes caminhos exatos sob `codex-home`: `.sandbox-bin`, `.tmp/plugins`, `.tmp/marketplaces` e `cache/remote_plugin_catalog`. Outros arquivos, incluindo bancos SQLite e seus arquivos WAL, permanecem. Após 24 horas ocioso (`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`), checkouts `workdir/<repo>` limpos e somente leitura de tarefas abertas são removidos preservando `logs/` e `output/`.
 
-Para um chat não arquivado em um diretório de trabalho gerenciado pelo Multica, o daemon aplica a mesma limpeza de conteúdo regenerável 12 horas após o término da última execução por padrão e recupera checkouts `workdir/<repo>` limpos e enviados após 7 dias ociosos (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`), preservando metadados e histórico do chat. Após uma limpeza de artefatos bem-sucedida, o daemon pula varreduras repetidas para aquela execução; uma execução concluída posteriormente volta a ficar elegível após o mesmo intervalo. Para chats no diretório local de um projeto, apenas os caminhos exatos de cache do Codex acima são limpos.
+Para um chat não arquivado em um diretório de trabalho gerenciado pelo Multica, o daemon aplica a mesma limpeza de conteúdo regenerável 12 horas após o término da última execução por padrão e recupera checkouts `workdir/<repo>` limpos e enviados após 7 dias ociosos (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`), preservando metadados e histórico do chat. Após uma limpeza de artefatos bem-sucedida, o daemon pula varreduras repetidas para aquela execução; uma execução concluída posteriormente volta a ficar elegível após o mesmo intervalo. Para chats em um diretório local, apenas os caminhos exatos de cache do Codex acima são limpos.
 
 Quando o uso total de disco sob a raiz dos workspaces excede `MULTICA_GC_MAX_BYTES` (`50GiB` por padrão; `0` desativa), o daemon remove itens inativos do mais antigo ao mais recente em quatro níveis de segurança: diretórios de execuções terminais → artefatos regeneráveis → worktrees limpos inalterados/mesclados → worktrees limpos enviados mais antigos. A remoção por cota nunca apaga tarefas em execução, ambientes locais ativos, diretórios de registros in-place nem checkouts com alterações não commitadas ou não enviadas. Você também pode pré-visualizar ou executar a limpeza sob demanda com `multica daemon gc` (suporta `--dry-run`, `--artifacts-only` e `--max-bytes`).
 
 O daemon também verifica a cada minuto o espaço livre do volume onde fica a raiz dos workspaces. Abaixo de `MULTICA_GC_DISK_LOW_WATERMARK` (`30GiB` por padrão, limitado a 15% do volume, mas nunca abaixo do limite crítico; `0` desativa), ele roda a limpeza imediatamente em vez de esperar a próxima passagem: primeiro reduz o cache de build do Go compartilhado pelas execuções, depois os níveis da cota acima recuperam o que ainda faltar. Abaixo de `MULTICA_GC_DISK_CRITICAL_WATERMARK` (`5GiB` por padrão, ou 10% do volume se for menor; um valor definido por você é aplicado como está; `0` desativa), ele para de pegar novas tarefas até o espaço voltar; as tarefas em execução continuam e `multica daemon status` mostra o motivo.
 
-Quando uma execução trabalha diretamente no local (in-place), seu diretório de trabalho é o diretório do seu projeto. O daemon não mexe nele durante a limpeza. Seu diretório de registros mantém os logs do daemon e `output/`. Após `MULTICA_GC_COMPLETED_TASK_TTL` (14 dias por padrão), o daemon remove todo o `codex-home` dele caso o histórico da sessão esteja armazenado fora do diretório de registros. Diretórios home com histórico de sessão local à execução são mantidos. Defina a variável como `0` para desativar a expiração do home. Uma execução posterior recria o home e reconecta o armazenamento da conversa; esse armazenamento ainda segue sua própria política de retenção de sessão abaixo.
+Quando uma execução trabalha diretamente no local (in-place), seu diretório de trabalho é o diretório local configurado para o projeto ou agente. O daemon não mexe nele durante a limpeza. Seu diretório de registros mantém os logs do daemon e `output/`. Após `MULTICA_GC_COMPLETED_TASK_TTL` (14 dias por padrão), o daemon remove todo o `codex-home` dele caso o histórico da sessão esteja armazenado fora do diretório de registros. Diretórios home com histórico de sessão local à execução são mantidos. Defina a variável como `0` para desativar a expiração do home. Uma execução posterior recria o home e reconecta o armazenamento da conversa; esse armazenamento ainda segue sua própria política de retenção de sessão abaixo.
 
 Por isso, o diretório de registros ainda pode aparecer em `multica daemon disk-usage --by-task` após o término da execução. O TTL de tarefa concluída não remove o diretório de registros nem expira homes de outros provedores, como um `hermes-home` mantido.
 
