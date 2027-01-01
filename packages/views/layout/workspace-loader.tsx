@@ -79,7 +79,7 @@ export function AppShellSkeleton({
   return (
     <div
       data-slot="app-shell-skeleton"
-      className="flex h-svh w-full bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:bg-app-shell"
+      className="flex h-svh w-full bg-page-canvas pt-[var(--pwa-top-inset,env(safe-area-inset-top))] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:bg-app-shell"
       aria-label={label}
       aria-live="polite"
       role="status"
