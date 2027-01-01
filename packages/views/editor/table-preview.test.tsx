@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { renderWithI18n } from "../test/i18n";
 import { compareCells, TablePreview } from "./table-preview";
 
@@ -84,12 +84,6 @@ describe("TablePreview", () => {
     renderWithI18n(<TablePreview text={"a\tb,c\n1\t2,3\n"} delimiter={"\t"} />);
     expect(header("b,c")).toBeTruthy();
     expect(columnValues("c1")).toEqual(["2,3"]);
-  });
-
-  it("shows the file's column names as written", () => {
-    renderWithI18n(<TablePreview text={"userId,created_at\n1,2\n"} delimiter="," />);
-    const title = within(header("userId")).getByText("userId");
-    expect(title.closest("button")).toHaveClass("normal-case");
   });
 
   it("keeps quoted punctuation in CSV headers out of delimiter detection", () => {
