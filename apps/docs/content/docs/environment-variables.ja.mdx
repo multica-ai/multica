@@ -37,6 +37,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `DATABASE_MAX_CONNS` | `25` | API プロセスあたりの最大データベース接続数 |
 | `DATABASE_MIN_CONNS` | `5` | API プロセスが保持する最小接続数 |
 | `DATABASE_SEARCH_WORK_MEM_MB` | `64` | 検索プランの各ノードに対する PostgreSQL `work_mem` 上限（MB）。`1`～`64` で引き下げ、`0` でデータベース／セッションの既定値を使用 |
+| `DATABASE_SEARCH_STATEMENT_TIMEOUT_SECONDS` | `8` | タスク・プロジェクト・ドキュメント検索の PostgreSQL ステートメントタイムアウト。整数秒で `1`～`25` を指定し、無効な値は `8` に戻ります。タスク検索の部分結果へのフォールバックは最大 3 秒を追加します。呼び出し元の期限が短い場合はそちらが優先されます。変更後は API を再起動してください |
 | `DATABASE_REPLICA_URL` | 空 | オプションの PostgreSQL 読み取り専用レプリカ接続文字列。新しい接続では読み取り専用状態が検証され、結果整合性読み取りに対応した読み取り経路（タスク一覧・検索・コメント・ブロッカー、インボックス読み取り、エージェント／実行履歴と稼働状況、チャットセッション一覧、一部のバックグラウンドスキャン）がレプリカにルーティングされ、その他の読み取りは primary に残ります |
 | `DATABASE_REPLICA_MAX_CONNS` | `10` | API プロセスあたりの最大レプリカ接続数 |
 | `DATABASE_REPLICA_MIN_CONNS` | `0` | API プロセスが保持する最小レプリカ接続数 |

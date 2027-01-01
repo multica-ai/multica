@@ -105,6 +105,7 @@ func searchIssuesPath(params url.Values) string {
 }
 
 func TestSearchIssuesReturnsPartialResultsWhenCommentsTimeOut(t *testing.T) {
+	configureSearchTimeoutForTest(t, "")
 	if testHandler == nil || testPool == nil {
 		t.Skip("requires DB")
 	}
@@ -275,8 +276,9 @@ var partialSearchAccesses = []string{
 }
 
 // Every database access of a partial request runs under one deadline. An access
-// without it could hold the response past the 11 seconds.
+// without it could hold the response past the configured deadline.
 func TestSearchIssuesPartialRequestHasOneDeadline(t *testing.T) {
+	configureSearchTimeoutForTest(t, "")
 	if testHandler == nil || testPool == nil {
 		t.Skip("requires DB")
 	}
@@ -318,6 +320,39 @@ func TestSearchIssuesPartialRequestHasOneDeadline(t *testing.T) {
 			if !seen[access] {
 				t.Errorf("%s was not observed, saw %v", access, seen)
 			}
+		}
+	})
+
+	t.Run("configured budget", func(t *testing.T) {
+		configureSearchTimeoutForTest(t, "20")
+		var shared time.Time
+		h := partialSearchHandler(func(ctx context.Context, _ string) error {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("missing partial request deadline")
+			}
+			if shared.IsZero() {
+				shared = deadline
+			}
+			if !deadline.Equal(shared) {
+				t.Fatal("partial searches have different deadlines")
+			}
+			return nil
+		})
+		start := time.Now()
+		params := url.Values{"q": {token}, "allow_partial": {"true"}}
+		var partial partialSearchResponse
+		testutil.Call(t, h.SearchIssues, newRequest(http.MethodGet, searchIssuesPath(params), nil)).Want(http.StatusOK).JSON(&partial)
+		end := time.Now()
+		if shared.Before(start.Add(23*time.Second)) || shared.After(end.Add(23*time.Second)) {
+			t.Fatalf("partial request deadline = %s after start, want 23s", shared.Sub(start))
+		}
+		if partial.CommentsIncomplete == nil || !*partial.CommentsIncomplete {
+			t.Fatal("expected partial results after the full search timed out")
+		}
+		timeouts := h.TxStarter.(*searchTimeoutStarter).timeouts
+		if len(timeouts) != 2 || timeouts[0] != "20000" || timeouts[1] != "3000" {
+			t.Fatalf("statement timeouts = %v, want [20000 3000]", timeouts)
 		}
 	})
 
@@ -432,6 +467,7 @@ func TestSearchStatementTimeoutStaysWithinDeadline(t *testing.T) {
 }
 
 func TestSearchIssuesTimeoutStays503(t *testing.T) {
+	configureSearchTimeoutForTest(t, "")
 	if testHandler == nil || testPool == nil {
 		t.Skip("requires DB")
 	}
