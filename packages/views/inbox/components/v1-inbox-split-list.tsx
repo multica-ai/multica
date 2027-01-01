@@ -6,6 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -40,7 +42,7 @@ import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
-import { useInboxContextMenu } from "./inbox-context-menu";
+import { isInboxMenuKey, useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isTitledByType } from "./inbox-display";
 import {
@@ -51,6 +53,7 @@ import {
   type InboxListSection,
 } from "./inbox-list";
 import { InboxRowTime, useTimeAgo } from "./inbox-row-time";
+import { useInboxTranscript } from "./inbox-transcript";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
@@ -173,6 +176,34 @@ function V1WorkingSettingsPopover({
   );
 }
 
+function useWorkingRowMenu(
+  wsId: string,
+  entry: V1InboxWorkingEntry,
+  settled: boolean,
+  issueHref: string | null,
+  onSelect: () => void,
+) {
+  const activation = useIssueRowActivation(issueHref, onSelect);
+  const open = useInboxContextMenu();
+  const navigation = useOptionalNavigation();
+  const transcript = useInboxTranscript(wsId, entry.issueId);
+  if (!open || (settled && !issueHref) || (entry.kind === "issue" && !transcript)) {
+    return { activation, menu: null };
+  }
+  const target = entry.kind === "inbox" ? entry.item : { workspace_id: wsId, issue_id: entry.issueId };
+  return {
+    activation: {
+      ...activation,
+      onContextMenu: (event: MouseEvent) => open(target, event, { settled }),
+      onKeyDown(event: KeyboardEvent<HTMLElement>) {
+        if (event.target === event.currentTarget && isInboxMenuKey(event)) open(target, event, { settled });
+        else activation.onKeyDown(event);
+      },
+    },
+    menu: navigation && <InboxRowMenu item={target} view="inbox" settled={settled} />,
+  };
+}
+
 function V1CompactWorkingRow({
   wsId,
   entry,
@@ -189,9 +220,7 @@ function V1CompactWorkingRow({
   const { t: tIssues } = useT("issues");
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
-  const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
-  const navigation = useOptionalNavigation();
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -233,7 +262,7 @@ function V1CompactWorkingRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
-  const activation = useIssueRowActivation(issueHref, onSelect);
+  const { activation, menu } = useWorkingRowMenu(wsId, entry, isSettled, issueHref, onSelect);
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
@@ -251,11 +280,6 @@ function V1CompactWorkingRow({
       tabIndex={0}
       title={hoverTitle}
       {...activation}
-      onContextMenu={
-        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
-          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
-          : undefined
-      }
       className={cn(
         "group flex h-8 w-full cursor-default select-none items-center gap-2 rounded-md px-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected
@@ -311,9 +335,7 @@ function V1CompactWorkingRow({
             ) : null}
           </span>
         </div>
-        {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
-          <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
-        )}
+        {menu}
       </div>
     </div>
   );
@@ -333,9 +355,7 @@ function V1WorkingIssueRow({
   onSelect: () => void;
 }) {
   const typeLabels = useTypeLabels();
-  const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
-  const navigation = useOptionalNavigation();
   const isInbox = entry.kind === "inbox";
   const status = entry.status ?? "running";
   // `/api/agent-task-snapshot` already hydrates `issue_title` and
@@ -367,7 +387,7 @@ function V1WorkingIssueRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
-  const activation = useIssueRowActivation(issueHref, onSelect);
+  const { activation, menu } = useWorkingRowMenu(wsId, entry, isSettled, issueHref, onSelect);
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
   const issueStatus =
@@ -398,11 +418,6 @@ function V1WorkingIssueRow({
       role="button"
       tabIndex={0}
       {...activation}
-      onContextMenu={
-        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
-          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
-          : undefined
-      }
       className={cn(
         "group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
         isSelected
@@ -457,9 +472,7 @@ function V1WorkingIssueRow({
               <Skeleton className="h-4 w-3/4" />
             )}
           </div>
-          {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
-            <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
-          )}
+          {menu}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">

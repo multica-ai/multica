@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useIsGuest } from "@multica/core/permissions";
 import { useReducedMotion } from "@multica/core/appearance";
 import { AlarmClock, Archive, BookCheck, Check, CheckCheck, CircleDot, Filter, ListChecks, MoreHorizontal } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -47,7 +48,7 @@ import { getInboxDisplayTitle, inboxRowHref, isTitledByType } from "../../inbox/
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "../../inbox/components/inbox-view";
 import { InboxTabs } from "../../inbox/components/inbox-tabs";
 import { InboxArchiveAllDialog } from "../../inbox/components/inbox-archive-all-dialog";
-import { InboxContextMenuProvider, useInboxContextMenu } from "../../inbox/components/inbox-context-menu";
+import { InboxContextMenuProvider, isInboxMenuKey, useInboxContextMenu } from "../../inbox/components/inbox-context-menu";
 import type { InboxRowActions } from "../../inbox/components/inbox-item-actions";
 import { InboxDeleteDialog } from "../../inbox/components/inbox-delete-dialog";
 import { formatSnoozeTime } from "../../inbox/components/inbox-snooze-time";
@@ -162,6 +163,7 @@ export function InboxSection({
   const compact = useSidebarTreeStore((s) => s.inboxSettings.compact);
   const qc = useQueryClient();
   const unread = useInboxUnreadCount(wsId);
+  const isGuest = useIsGuest(wsId);
   const archive = useArchiveInboxWithUndo();
   const markRead = useMarkInboxRead();
   const markUnread = useMarkInboxUnread();
@@ -515,7 +517,7 @@ export function InboxSection({
       }
     >
       <InboxTabBody tab={tab} loading={tabLoading} compact={compact}>
-        <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
+        <InboxContextMenuProvider wsId={tab === "inbox" && !isGuest ? wsId : undefined} view={contextView} actions={contextMenuActions}>
         {tab === "snoozed" ? (
           <SnoozedSectionList
             wsId={wsId}
@@ -1148,6 +1150,10 @@ const InboxRow = memo(function InboxRow({
           // move, so the card stays shut without the dismissed flag.
           onKeyDown={(event) => {
             if (event.key === "Enter") setCardOpen(false);
+            if (openContextMenu && (!settled || item.issue_id) && isInboxMenuKey(event)) {
+              dismissCard();
+              openContextMenu(item, event, { settled });
+            }
           }}
           {...panelRowAnchor(active)}
           className={cn(

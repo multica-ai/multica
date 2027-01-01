@@ -1,12 +1,13 @@
 "use client";
 
-import { Archive, ArchiveRestore, BellOff, Check, CheckCircle2, CircleDot, ExternalLink, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, BellOff, Check, CheckCircle2, CircleDot, ExternalLink, ScrollText, Trash2 } from "@multica/ui/icons";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import type { RowActionItem } from "../../common/row-actions-menu";
 import { useIntentNavigate } from "../../navigation";
 import { useT } from "../../i18n";
 import type { InboxView } from "./inbox-view";
+import { useInboxTranscript } from "./inbox-transcript";
 import { inboxIssueRef } from "./inbox-display";
 
 /** Row-level actions the menus invoke, all keyed by inbox item id. */
@@ -33,6 +34,9 @@ export interface InboxRowActions {
   canUnsubscribe?: (item: InboxItem) => boolean;
 }
 
+/** A Working issue with no live notification has no triage actions. */
+export type InboxMenuTarget = InboxItem | Pick<InboxItem, "workspace_id" | "issue_id">;
+
 export interface InboxRowMenuOptions {
   /** Kept after leaving the live Inbox, so its live actions are gone. */
   settled?: boolean;
@@ -51,17 +55,31 @@ export interface InboxRowMenuOptions {
  * `actions` may be null (no provider); the row then has nothing to offer.
  */
 export function useInboxItemActions(
-  item: InboxItem,
+  item: InboxMenuTarget,
   view: InboxView,
   actions: InboxRowActions | null,
   options?: InboxRowMenuOptions,
 ): RowActionItem[][] {
   const { t } = useT("inbox");
+  const { t: tIssues } = useT("issues");
+  const viewTranscript = useInboxTranscript(item.workspace_id, item.issue_id);
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
   // renderable outside a workspace route; the item just doesn't show.
   const slug = useWorkspaceSlug();
   const intentNavigate = useIntentNavigate();
   if (!actions) return [];
+
+  const groups: RowActionItem[][] = [];
+  const openGroup: RowActionItem[] = [];
+  if (viewTranscript && view === "inbox" && !options?.settled) {
+    openGroup.push({
+      key: "view-transcript",
+      label: tIssues(($) => $.execution_log.transcript_tooltip),
+      icon: <ScrollText className="size-4" />,
+      onSelect: viewTranscript,
+    });
+  }
+  if (!("id" in item)) return openGroup.length ? [openGroup] : [];
 
   const issueHref =
     options?.issueHref ??
@@ -70,21 +88,18 @@ export function useInboxItemActions(
       : null);
   const isArchivedView = view === "archived";
 
-  const groups: RowActionItem[][] = [];
-
   // An explicit "Open in new tab" CTA is a foreground open — focus follows,
   // per the navigation spec's right-click row. Only rows that reference an
   // issue have somewhere to open.
   if (issueHref) {
-    groups.push([
-      {
-        key: "open-in-new-tab",
-        label: t(($) => $.context_menu.open_in_new_tab),
-        icon: <ExternalLink className="h-4 w-4" />,
-        onSelect: () => intentNavigate(issueHref, "foreground-tab"),
-      },
-    ]);
+    openGroup.unshift({
+      key: "open-in-new-tab",
+      label: t(($) => $.context_menu.open_in_new_tab),
+      icon: <ExternalLink className="h-4 w-4" />,
+      onSelect: () => intentNavigate(issueHref, "foreground-tab"),
+    });
   }
+  if (openGroup.length) groups.push(openGroup);
 
   // A settled row is kept in place only while its open issue stays selected
   // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")

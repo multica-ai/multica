@@ -1577,6 +1577,7 @@ export function InboxPage() {
     <div className="flex-1 min-h-0 overflow-y-auto">{liveLoadFailed}</div>
   ) : (
     <InboxContextMenuProvider
+      wsId={tab === "inbox" && !isGuest ? wsId : undefined}
       view={view}
       actions={{
         onMarkRead: handleMarkRead,

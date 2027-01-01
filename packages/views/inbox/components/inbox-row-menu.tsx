@@ -1,10 +1,9 @@
 "use client";
 
-import type { InboxItem } from "@multica/core/types";
 import { RowActionsMenu } from "../../common/row-actions-menu";
 import { useT } from "../../i18n";
 import { useInboxRowActions } from "./inbox-context-menu";
-import { useInboxItemActions, type InboxRowMenuOptions } from "./inbox-item-actions";
+import { useInboxItemActions, type InboxMenuTarget, type InboxRowMenuOptions } from "./inbox-item-actions";
 import type { InboxView } from "./inbox-view";
 
 /**
@@ -21,13 +20,15 @@ export function InboxRowMenu({
   settled = false,
   issueHref,
 }: InboxRowMenuOptions & {
-  item: InboxItem;
+  item: InboxMenuTarget;
   view: InboxView;
 }) {
   const { t } = useT("inbox");
+  const { t: tCommon } = useT("common");
   const actions = useInboxRowActions();
   const groups = useInboxItemActions(item, view, actions, { settled, issueHref });
   if (!actions || groups.length === 0) return null;
 
-  return <RowActionsMenu label={t(($) => $.list.actions_aria)} groups={groups} />;
+  const label = "id" in item ? t(($) => $.list.actions_aria) : tCommon(($) => $.more_actions);
+  return <RowActionsMenu label={label} groups={groups} />;
 }
