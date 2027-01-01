@@ -30,6 +30,9 @@ func (d *Daemon) ompSkills(ctx context.Context, rt Runtime) ([]agent.OmpSkill, e
 }
 
 func (d *Daemon) listLocalSkills(ctx context.Context, rt Runtime) ([]runtimeLocalSkillSummary, bool, error) {
+	if rt.Provider == "amp" {
+		return d.listAmpSkills(ctx, rt)
+	}
 	if rt.Provider != "omp" {
 		return listRuntimeLocalSkills(rt.Provider)
 	}

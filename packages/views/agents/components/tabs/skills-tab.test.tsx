@@ -313,6 +313,20 @@ describe("SkillsTab", () => {
     expect(mockRemoveAgentSkill).not.toHaveBeenCalled();
   });
 
+  it("shows Amp-hosted personal skills without offering a runtime toggle", async () => {
+    const user = userEvent.setup();
+    mockRuntimeCapabilities.mockResolvedValue({
+      skills: [{ key: "my-skill", name: "my-skill", description: "Personal workflow", source_path: "Amp personal skills", provider: "amp", root: "hosted", file_count: 0 }],
+      supported: true,
+    });
+    renderSkillsTab({}, { ...onlineRuntime, provider: "amp" });
+    expect(await screen.findByText("my-skill")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Toggle inherited my-skill/i })).not.toBeInTheDocument();
+    await user.click(screen.getByText("my-skill"));
+    expect(screen.getByText("Amp personal skills")).toBeInTheDocument();
+    expect(screen.queryByText("Files")).not.toBeInTheDocument();
+  });
+
   it("shows inherited skills discovered from the assigned runtime", async () => {
     mockRuntimeCapabilities.mockResolvedValue({
       skills: [

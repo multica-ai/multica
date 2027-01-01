@@ -139,7 +139,7 @@ export function SkillsTab({
     skill: RuntimeLocalSkillSummary,
     enabled: boolean,
   ) => {
-    if (!runtime || !skill.root) return;
+    if (!runtime || !skill.root || skill.root === "hosted") return;
     const busyKey = runtimeSkillIdentity(skill);
     setBusyId(busyKey);
     try {
@@ -506,8 +506,12 @@ function SkillDetailDialog({
                 <dd>{runtimeSkill.plugin}</dd>
               </>
             )}
-            <dt className="text-muted-foreground">{t(($) => $.tab_body.skills.detail_files)}</dt>
-            <dd>{runtimeSkill.file_count}</dd>
+            {runtimeSkill.root !== "hosted" && (
+              <>
+                <dt className="text-muted-foreground">{t(($) => $.tab_body.skills.detail_files)}</dt>
+                <dd>{runtimeSkill.file_count}</dd>
+              </>
+            )}
           </dl>
         ) : workspaceSkill ? (
           <div className="space-y-4">

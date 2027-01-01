@@ -104,6 +104,8 @@ scripts/check.sh
 
 AI 代理的 **Skills** 標籤頁可顯示連線電腦上已安裝的執行時本地 skill。在 Multica 中，Claude Code 和 Codex 支援按 AI 代理單獨停用 skill，停用時需要有權修改該 AI 代理。
 
+對於 Amp，繼承清單也包含由 Amp 代管的個人 skill。這些項目在 Multica 中為唯讀，須在 Amp 中管理，無法從執行時複製。如果 Amp 無法傳回清單，重新整理會顯示錯誤。專案 skill 和 AI 代理專屬設定可能與此清單不同。
+
 對於 Oh-My-Pi，繼承列表和從執行時複製的操作會遵循啟動命令選定的 profile 及生效的 skill 篩選配置。發現過程在空目錄中執行，讀取使用者級配置；專案配置和顯式分配的 Multica skill 單獨處理。如果 OMP 無法返回 skill 清單，重新整理會報錯。
 
 ### 查看 skill 交付和工具呼叫 [#skill-execution]

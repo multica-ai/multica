@@ -13,7 +13,8 @@ export const runtimeLocalSkillsKeys = {
 };
 
 const POLL_INTERVAL_MS = 500;
-const POLL_TIMEOUT_MS = 30_000;
+// Allow a heartbeat (~15s), a bounded Amp discovery (20s), and report latency.
+const POLL_TIMEOUT_MS = 45_000;
 // Import timeout is longer than discovery because old daemons (pre-batch) pop
 // only one import per heartbeat cycle (~15s). With 10 queued imports the 10th
 // can wait up to 150s in pending before being claimed, plus up to 60s for
