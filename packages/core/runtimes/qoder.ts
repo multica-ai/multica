@@ -8,7 +8,12 @@ import { runtimeKeys } from "./queries";
 import { workspaceKeys } from "../workspace/queries";
 import { agentTaskSnapshotKeys } from "../agents/queries";
 import type { QoderInput } from "./qoder-schema";
-export type { QoderInput, QoderConnection, QoderRegion } from "./qoder-schema";
+export type {
+  QoderInput,
+  QoderConnection,
+  QoderRegion,
+  QoderRegionSelection,
+} from "./qoder-schema";
 export {
   QODER_REGIONS,
   DEFAULT_CONCURRENCY,

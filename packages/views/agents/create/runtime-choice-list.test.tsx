@@ -76,6 +76,7 @@ const unconnectedQoder: QoderConnection = {
   configured: false,
   name: "",
   baseUrl: "https://api.qoder.com/api/v1/cloud",
+  customBaseUrls: [],
   environmentId: "",
   hasToken: false,
   repositories: [],

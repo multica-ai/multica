@@ -37,6 +37,7 @@ beforeEach(() => {
     configured: true,
     name: "QCA",
     baseUrl: "https://api.qoder.com/api/v1/cloud",
+    customBaseUrls: [],
     environmentId: "",
     hasToken: true,
     repositories: [],
@@ -125,6 +126,52 @@ it("reports a first-time connection so the caller can close", async () => {
   expect(mocks.saveQoderConnection).toHaveBeenCalledWith(
     "ws-test",
     expect.objectContaining({ environmentId: "env_one", qoderToken: "pt-test" }),
+  );
+  client.clear();
+});
+it("connects with a server-allowlisted custom endpoint", async () => {
+  mocks.getQoderConnection.mockResolvedValue({
+    ...(await mocks.getQoderConnection()),
+    configured: false,
+    baseUrl: "",
+    customBaseUrls: ["https://vpc.qoder.internal/api/v1/cloud"],
+    hasToken: false,
+    enabled: false,
+    status: "offline",
+  });
+  mocks.listQoderEnvironments.mockResolvedValue([
+    { id: "env_vpc", name: "VPC environment" },
+  ]);
+  mocks.saveQoderConnection.mockResolvedValue(undefined);
+  const onConnected = vi.fn();
+  const client = mount(onConnected);
+  const customRadio = await screen.findByRole("radio", { name: "Custom" });
+  fireEvent.click(customRadio);
+  const urlInput = screen.getByLabelText("API base URL") as HTMLInputElement;
+  expect(urlInput.value).toBe("https://vpc.qoder.internal/api/v1/cloud");
+  fireEvent.change(urlInput, {
+    target: { value: "https://vpc.qoder.internal/api/v1/cloud/" },
+  });
+  fireEvent.change(screen.getByPlaceholderText("pt-…"), {
+    target: { value: "pt-vpc" },
+  });
+  const connect = screen.getByRole("button", { name: "Connect" });
+  await waitFor(() => expect(connect).toBeEnabled(), { timeout: 3000 });
+  fireEvent.click(connect);
+  await waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1));
+  expect(mocks.listQoderEnvironments).toHaveBeenCalledWith(
+    "ws-test",
+    "pt-vpc",
+    "https://vpc.qoder.internal/api/v1/cloud",
+    expect.any(AbortSignal),
+  );
+  expect(mocks.saveQoderConnection).toHaveBeenCalledWith(
+    "ws-test",
+    expect.objectContaining({
+      baseUrl: "https://vpc.qoder.internal/api/v1/cloud",
+      environmentId: "env_vpc",
+      qoderToken: "pt-vpc",
+    }),
   );
   client.clear();
 });

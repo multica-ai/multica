@@ -90,6 +90,7 @@ const connection = {
   configured: true,
   name: "QCA",
   baseUrl: "https://api.qoder.com/api/v1/cloud",
+  customBaseUrls: [],
   environmentId: "env_one",
   hasToken: true,
   repositories: ["https://github.com/acme/web"],
@@ -321,6 +322,46 @@ it("asks for a new token when the region changes", async () => {
     ).toHaveTextContent("Web environment"),
   );
   fireEvent.click(within(dialog).getByRole("radio", { name: "China (qoder.com.cn)" }));
+  expect(
+    within(dialog).getByText("Environments load once the token is verified"),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Test and save" })).toBeDisabled();
+  client.clear();
+});
+
+it("displays and edits a custom VPC endpoint", async () => {
+  mocks.getQoderConnection.mockResolvedValue({
+    ...connection,
+    baseUrl: "https://vpc.qoder.internal:8443/api/v1/cloud",
+    customBaseUrls: [
+      "https://vpc.qoder.internal:8443/api/v1/cloud",
+      "https://vpc2.qoder.internal:8443/api/v1/cloud",
+    ],
+  });
+  const client = mount();
+  expect(
+    (await screen.findAllByText("vpc.qoder.internal:8443")).length,
+  ).toBeGreaterThanOrEqual(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("radio", { name: "Custom" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  const urlInput = within(dialog).getByLabelText("API base URL");
+  expect(urlInput).toHaveValue("https://vpc.qoder.internal:8443/api/v1/cloud");
+
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Web environment"),
+  );
+
+  // Changing the custom base URL requires re-entering a token for the new gateway.
+  fireEvent.change(urlInput, {
+    target: { value: "https://vpc2.qoder.internal:8443/api/v1/cloud" },
+  });
   expect(
     within(dialog).getByText("Environments load once the token is verified"),
   ).toBeInTheDocument();
