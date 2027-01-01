@@ -533,4 +533,83 @@ describe("redactSecrets", () => {
       expect(performance.now() - start).toBeLessThan(2_000);
     }
   });
+
+  it("keeps the rest of a compact JSON array and masks unquoted values containing quotes", () => {
+    const k40 = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"].join("");
+    const k64 = "0123456789abcdef".repeat(4);
+
+    for (const { elems, want, leaks } of [
+      {
+        elems: [`AWS_SECRET_ACCESS_KEY=${k40}`, "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]", "AWS_REGION=us-east-1"],
+        leaks: [k40.slice(0, 12), k40.slice(28)],
+      },
+      {
+        elems: [`AWS_SECRET_ACCESS_KEY=${k64}`, "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]", "AWS_REGION=us-east-1"],
+        leaks: [k64.slice(0, 12), k64.slice(40)],
+      },
+      {
+        elems: ["AWS_SECRET_ACCESS_KEY=shortsecret123", "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"],
+        leaks: ["shortsecret123"],
+      },
+      {
+        elems: ['AWS_SECRET_ACCESS_KEY=part1"part2', "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"],
+        leaks: ["part1", "part2"],
+      },
+      {
+        elems: ["AWS_SECRET_ACCESS_KEY=trail\\", "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"],
+        leaks: ["trail"],
+      },
+      {
+        elems: ["AWS_SECRET_ACCESS_KEY=", "AWS_REGION=us-east-1"],
+        want: ["AWS_SECRET_ACCESS_KEY=", "AWS_REGION=us-east-1"],
+        leaks: [],
+      },
+      {
+        elems: ["AWS_REGION=us-east-1", "AWS_SECRET_ACCESS_KEY="],
+        want: ["AWS_REGION=us-east-1", "AWS_SECRET_ACCESS_KEY="],
+        leaks: [],
+      },
+    ]) {
+      const raw = JSON.stringify(elems);
+      const got = redactSecrets(raw);
+      expect(JSON.parse(got)).toEqual(want);
+      for (const leak of leaks) expect(got).not.toContain(leak);
+      expect(redactSecrets(got)).toBe(got);
+
+      const outer = JSON.stringify({ env: raw });
+      const gotOuter = redactSecrets(outer);
+      const decoded = JSON.parse(gotOuter) as { env: string };
+      expect(JSON.parse(decoded.env)).toEqual(want);
+      for (const leak of leaks) expect(gotOuter).not.toContain(leak);
+      expect(redactSecrets(gotOuter)).toBe(gotOuter);
+    }
+
+    for (const [input, want] of [
+      [`['AWS_SECRET_ACCESS_KEY=${k40}','AWS_REGION=us-east-1']`, "['AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]','AWS_REGION=us-east-1']"],
+      ["['AWS_SECRET_ACCESS_KEY=','AWS_REGION=us-east-1']", "['AWS_SECRET_ACCESS_KEY=','AWS_REGION=us-east-1']"],
+    ] as const) {
+      expect(redactSecrets(input)).toBe(want);
+      expect(redactSecrets(want)).toBe(want);
+    }
+
+    expect(redactSecrets('"DB_PASSWORD="hunter2" next')).not.toContain("hunter2");
+    expect(redactSecrets('strings.HasPrefix(l, "API_KEY=")')).not.toBe('strings.HasPrefix(l, "API_KEY=")');
+
+    for (const [input, want, leaks] of [
+      ['AWS_SECRET_ACCESS_KEY=abc"def', "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", ["abc", "def"]],
+      [String.raw`AWS_SECRET_ACCESS_KEY=abc\"def`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", ["abc", "def"]],
+      ["AWS_SECRET_ACCESS_KEY=abc'def", "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", ["abc", "def"]],
+      ['aws_secret_access_key=os.environ["X"]', "aws_secret_access_key=[REDACTED CREDENTIAL]", ["os.environ"]],
+    ] as const) {
+      const got = redactSecrets(input);
+      expect(got).toBe(want);
+      for (const leak of leaks) expect(got).not.toContain(leak);
+      expect(redactSecrets(got)).toBe(got);
+    }
+  });
 });

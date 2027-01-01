@@ -613,9 +613,9 @@ const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|
 //
 // A marker inside a longer value may hold a space. It is still part of that
 // value, so the rest of the value after it is masked too.
-var credentialAssignment = regexp.MustCompile(
-	`(?i)(\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(` + Marker + `))((?:(?-i:` + Marker + `)|\S)*)|(?:(?-i:` + Marker + `)|\S)+)`,
+var (
+	credentialAssignment = regexp.MustCompile(`(?i)\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*`)
+	markerPrefix         = regexp.MustCompile(`^(?:` + Marker + `)`)
 )
 
 // Marker is a case-sensitive regular expression matching exactly the markers
@@ -833,16 +833,110 @@ func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	})
 }
 
-func maskAssignments(s string) string {
-	return credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
-		parts := credentialAssignment.FindStringSubmatch(match)
-		assignment, quote, marker, suffix := parts[1], parts[2], parts[3], parts[4]
-		// Preserve a complete marker only when it is the whole value.
-		if quote == "" && marker != "" && suffix == "" {
-			return match
+func isASCIIWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// quoteEscapeBS returns the backslash count belonging to a quote at its own
+// JSON escaping depth: 0 for `"`, 1 for `\"`, 3 for `\\\"`, 5 (0b0101) -> 1 for `\\\\\"`.
+func quoteEscapeBS(bs int) int {
+	d := 0
+	for d < 4 && (bs>>d)&1 == 1 {
+		d++
+	}
+	return (1 << d) - 1
+}
+
+// assignmentValueEnd returns the end offset of the value starting at start and
+// the byte length of the closing quote delimiter if one ended it. When a quote
+// opened right before the name, a matching closing quote (at openBS or an
+// enclosing JSON depth) ends the value while escaped quotes stay inside it.
+func assignmentValueEnd(s string, start int, quote byte, openBS int) (int, int) {
+	for i := start; i < len(s); {
+		c := s[i]
+		if isASCIIWhitespace(c) {
+			return i, 0
 		}
-		return assignment + "[REDACTED CREDENTIAL]"
-	})
+		if c == '[' {
+			if m := markerPrefix.FindStringIndex(s[i:]); m != nil {
+				i += m[1]
+				continue
+			}
+		}
+		if quote != 0 && (c == quote || c == '\\') {
+			j := i
+			for j < len(s) && s[j] == '\\' {
+				j++
+			}
+			if j < len(s) && s[j] == quote {
+				unit := 2 * (openBS + 1)
+				rem := (j - i) % unit
+				if rem == unit-1 {
+					i = j + 1
+					continue
+				}
+				closeBS := quoteEscapeBS(rem)
+				return j - closeBS, closeBS + 1
+			}
+			if j > i {
+				i = j
+				continue
+			}
+		}
+		i++
+	}
+	return len(s), 0
+}
+
+func maskAssignments(s string) string {
+	var b strings.Builder
+	pos, minQuote := 0, 0
+	for pos < len(s) {
+		loc := credentialAssignment.FindStringIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		nameStart, valStart := pos+loc[0], pos+loc[1]
+		var quote byte
+		var openBS int
+		if nameStart > minQuote && (s[nameStart-1] == '"' || s[nameStart-1] == '\'') {
+			quote = s[nameStart-1]
+			bs := 0
+			for j := nameStart - 2; j >= minQuote && s[j] == '\\'; j-- {
+				bs++
+			}
+			openBS = quoteEscapeBS(bs)
+		}
+		valEnd, closeLen := assignmentValueEnd(s, valStart, quote, openBS)
+		if valEnd == valStart && quote != 0 {
+			after := valStart + closeLen
+			if closeLen > 0 && (after == len(s) || isASCIIWhitespace(s[after]) || s[after] == ',' || s[after] == ']' || s[after] == '}') {
+				b.WriteString(s[pos:after])
+				pos, minQuote = after, after
+				continue
+			}
+			valEnd, closeLen = assignmentValueEnd(s, valStart, 0, 0)
+		}
+		b.WriteString(s[pos:valStart])
+		if valEnd == valStart {
+			pos = valStart
+			continue
+		}
+		if val := s[valStart:valEnd]; IsMarker(val) {
+			b.WriteString(val)
+		} else {
+			b.WriteString("[REDACTED CREDENTIAL]")
+		}
+		pos = valEnd
+		if closeLen > 0 {
+			minQuote = valEnd + closeLen
+		}
+	}
+	if pos == 0 {
+		return s
+	}
+	b.WriteString(s[pos:])
+	return b.String()
 }
 
 // Piping a secret through base64 (`cat .env | base64`) hides it from every

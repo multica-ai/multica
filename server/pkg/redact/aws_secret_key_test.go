@@ -61,3 +61,146 @@ func TestRedactAWSSecretKeyForms(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactCompactJSONArrayAndQuoteBoundaries(t *testing.T) {
+	t.Parallel()
+	k40 := asm("wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY")
+	k64 := asm("0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef")
+
+	for _, tc := range []struct {
+		name  string
+		elems []string
+		want  []string
+		leaks []string
+	}{
+		{
+			name:  "40-char AWS secret",
+			elems: []string{"AWS_SECRET_ACCESS_KEY=" + k40, "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]", "AWS_REGION=us-east-1"},
+			leaks: []string{k40[:12], k40[28:]},
+		},
+		{
+			name:  "64-char AWS secret",
+			elems: []string{"AWS_SECRET_ACCESS_KEY=" + k64, "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]", "AWS_REGION=us-east-1"},
+			leaks: []string{k64[:12], k64[40:]},
+		},
+		{
+			name:  "short value",
+			elems: []string{"AWS_SECRET_ACCESS_KEY=shortsecret123", "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"},
+			leaks: []string{"shortsecret123"},
+		},
+		{
+			name:  "value containing escaped quote",
+			elems: []string{`AWS_SECRET_ACCESS_KEY=part1"part2`, "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"},
+			leaks: []string{"part1", "part2"},
+		},
+		{
+			name:  "value ending in backslash",
+			elems: []string{`AWS_SECRET_ACCESS_KEY=trail\`, "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "AWS_REGION=us-east-1"},
+			leaks: []string{"trail"},
+		},
+		{
+			name:  "empty value first",
+			elems: []string{"AWS_SECRET_ACCESS_KEY=", "AWS_REGION=us-east-1"},
+			want:  []string{"AWS_SECRET_ACCESS_KEY=", "AWS_REGION=us-east-1"},
+		},
+		{
+			name:  "empty value last",
+			elems: []string{"AWS_REGION=us-east-1", "AWS_SECRET_ACCESS_KEY="},
+			want:  []string{"AWS_REGION=us-east-1", "AWS_SECRET_ACCESS_KEY="},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.elems)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := Text(string(raw))
+			var parsed []string
+			if err := json.Unmarshal([]byte(got), &parsed); err != nil {
+				t.Fatalf("Text(%s) produced invalid JSON %q: %v", raw, got, err)
+			}
+			if len(parsed) != len(tc.want) || parsed[0] != tc.want[0] || parsed[1] != tc.want[1] {
+				t.Fatalf("parsed = %#v, want %#v (raw output %q)", parsed, tc.want, got)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Fatalf("leak %q remained in %q", leak, got)
+				}
+			}
+			if twice := Text(got); twice != got {
+				t.Fatalf("second pass changed output: %q -> %q", got, twice)
+			}
+
+			// Same compact array nested as a JSON-escaped string.
+			outer, err := json.Marshal(map[string]string{"env": string(raw)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotOuter := Text(string(outer))
+			var decoded map[string]string
+			if err := json.Unmarshal([]byte(gotOuter), &decoded); err != nil {
+				t.Fatalf("Text(%s) produced invalid outer JSON %q: %v", outer, gotOuter, err)
+			}
+			var inner []string
+			if err := json.Unmarshal([]byte(decoded["env"]), &inner); err != nil {
+				t.Fatalf("inner env is invalid JSON %q: %v", decoded["env"], err)
+			}
+			if len(inner) != len(tc.want) || inner[0] != tc.want[0] || inner[1] != tc.want[1] {
+				t.Fatalf("inner = %#v, want %#v (outer output %q)", inner, tc.want, gotOuter)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(gotOuter, leak) {
+					t.Fatalf("leak %q remained in outer JSON %q", leak, gotOuter)
+				}
+			}
+			if twice := Text(gotOuter); twice != gotOuter {
+				t.Fatalf("second pass changed outer output: %q -> %q", gotOuter, twice)
+			}
+		})
+	}
+
+	// Single-quoted compact items (including empty values) also stop at their closing quote.
+	for _, tc := range []struct{ in, want string }{
+		{"['AWS_SECRET_ACCESS_KEY=" + k40 + "','AWS_REGION=us-east-1']", "['AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]','AWS_REGION=us-east-1']"},
+		{"['AWS_SECRET_ACCESS_KEY=','AWS_REGION=us-east-1']", "['AWS_SECRET_ACCESS_KEY=','AWS_REGION=us-east-1']"},
+	} {
+		if got := Text(tc.in); got != tc.want || Text(got) != got {
+			t.Fatalf("Text(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Adjacent concatenated value after a closed quote is still masked, and code
+	// like strings.HasPrefix(l, "API_KEY=") keeps its existing Text behavior.
+	if got := Text(`"DB_PASSWORD="hunter2" next`); strings.Contains(got, "hunter2") {
+		t.Fatalf("adjacent secret after empty quoted name leaked: %q", got)
+	}
+	if in := `strings.HasPrefix(l, "API_KEY=")`; Text(in) == in {
+		t.Fatalf("Text(%q) unexpectedly unchanged", in)
+	}
+
+	// Without a quote opening before the name, a quote inside the value is masked in full.
+	for _, tc := range []struct {
+		in, want string
+		leaks    []string
+	}{
+		{`AWS_SECRET_ACCESS_KEY=abc"def`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", []string{"abc", "def"}},
+		{`AWS_SECRET_ACCESS_KEY=abc\"def`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", []string{"abc", "def"}},
+		{`AWS_SECRET_ACCESS_KEY=abc'def`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", []string{"abc", "def"}},
+		{`aws_secret_access_key=os.environ["X"]`, "aws_secret_access_key=[REDACTED CREDENTIAL]", []string{"os.environ"}},
+	} {
+		got := Text(tc.in)
+		if got != tc.want || Text(got) != got {
+			t.Fatalf("Text(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		for _, leak := range tc.leaks {
+			if strings.Contains(got, leak) {
+				t.Fatalf("leak %q remained in %q", leak, got)
+			}
+		}
+	}
+}

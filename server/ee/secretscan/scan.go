@@ -151,11 +151,27 @@ func findInWrite(write handler.CommentWrite) []redact.Match {
 	return ms
 }
 
+// legacyAWSSecretKeyLen is the fixed prefix length RuleAWSSecretKey captured
+// before it matched 40+ characters; older findings store that prefix's hash.
+const legacyAWSSecretKeyLen = 40
+
+func matchesFingerprint(salt []byte, m redact.Match, fps map[string]bool) bool {
+	if fps[fingerprint(salt, m)] {
+		return true
+	}
+	if m.Rule == redact.RuleAWSSecretKey && len(m.Value) > legacyAWSSecretKeyLen {
+		legacy := m
+		legacy.Value = m.Value[:legacyAWSSecretKeyLen]
+		return fps[fingerprint(salt, legacy)]
+	}
+	return false
+}
+
 func stripByFingerprints(salt []byte, fps map[string]bool) func(text string, maxRunes int) string {
 	return func(text string, maxRunes int) string {
 		var hits []redact.Match
 		for _, m := range redact.FindBoundedMarkdownEscaped(text, maxScanBytes) {
-			if fps[fingerprint(salt, m)] {
+			if matchesFingerprint(salt, m, fps) {
 				hits = append(hits, m)
 			}
 		}

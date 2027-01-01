@@ -296,7 +296,7 @@ func TestRedactConnectionStringStopsAtNextField(t *testing.T) {
 		{
 			"escaped token before an assignment",
 			`["redis://cache:6379","` + escaped + `","TOKEN=p@ssword"]`,
-			`["redis://cache:6379","[REDACTED CREDENTIAL]","TOKEN=[REDACTED CREDENTIAL]`,
+			`["redis://cache:6379","[REDACTED CREDENTIAL]","TOKEN=[REDACTED CREDENTIAL]"]`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

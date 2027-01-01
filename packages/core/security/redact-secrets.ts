@@ -71,21 +71,112 @@ const patterns: { re: RegExp; replacement: string }[] = [
 
 // Apply after specific rules and recognize complete markers from the server.
 // Keep this in sync with server/pkg/redact/redact.go. Names match in any case;
-// markers only in their exact form. RegExp has no scoped case-insensitivity,
-// so the name keywords get per-letter classes instead of the `i` flag.
-const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
-const credentialAssignment = new RegExp(
-  String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\])(\S*)|\S+)`,
-  "g",
-);
+// markers only in their exact form.
+const credentialAssignment =
+  /\b[A-Za-z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*/gi;
+const markerSource =
+  String.raw`\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\]`;
+const markerAt = new RegExp(markerSource, "y");
+const exactMarker = new RegExp(`^${markerSource}$`);
+
+function isWhitespace(c: number): boolean {
+  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c || c === 0x0b;
+}
+
+// Backslash count belonging to a quote at its own JSON escaping depth:
+// 0 for `"`, 1 for `\"`, 3 for `\\\"`, 5 (0b0101) -> 1 for `\\\\\"`.
+function quoteEscapeBS(bs: number): number {
+  let d = 0;
+  while (d < 4 && ((bs >> d) & 1) === 1) d++;
+  return (1 << d) - 1;
+}
+
+function assignmentValueEnd(text: string, start: number, quote: string, openBS: number): [number, number] {
+  for (let i = start; i < text.length; ) {
+    const ch = text[i];
+    if (isWhitespace(text.charCodeAt(i))) return [i, 0];
+    if (ch === "[") {
+      markerAt.lastIndex = i;
+      const m = markerAt.exec(text);
+      if (m) {
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (quote && (ch === quote || ch === "\\")) {
+      let j = i;
+      while (j < text.length && text[j] === "\\") j++;
+      if (j < text.length && text[j] === quote) {
+        const unit = 2 * (openBS + 1);
+        const rem = (j - i) % unit;
+        if (rem === unit - 1) {
+          i = j + 1;
+          continue;
+        }
+        const closeBS = quoteEscapeBS(rem);
+        return [j - closeBS, closeBS + 1];
+      }
+      if (j > i) {
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+  return [text.length, 0];
+}
+
+function maskAssignments(text: string): string {
+  let out = "";
+  let pos = 0;
+  let minQuote = 0;
+  while (pos < text.length) {
+    credentialAssignment.lastIndex = pos;
+    const match = credentialAssignment.exec(text);
+    if (!match) break;
+    const nameStart = match.index;
+    const valStart = nameStart + match[0].length;
+    let quote = "";
+    let openBS = 0;
+    const prev = nameStart > minQuote ? text[nameStart - 1] : undefined;
+    if (prev === '"' || prev === "'") {
+      quote = prev;
+      let bs = 0;
+      for (let j = nameStart - 2; j >= minQuote && text[j] === "\\"; j--) bs++;
+      openBS = quoteEscapeBS(bs);
+    }
+    let [valEnd, closeLen] = assignmentValueEnd(text, valStart, quote, openBS);
+    if (valEnd === valStart && quote) {
+      const after = valStart + closeLen;
+      const next = text[after];
+      if (
+        closeLen > 0 &&
+        (after === text.length || isWhitespace(text.charCodeAt(after)) || next === "," || next === "]" || next === "}")
+      ) {
+        out += text.slice(pos, after);
+        pos = after;
+        minQuote = after;
+        continue;
+      }
+      [valEnd, closeLen] = assignmentValueEnd(text, valStart, "", 0);
+    }
+    out += text.slice(pos, valStart);
+    if (valEnd === valStart) {
+      pos = valStart;
+      continue;
+    }
+    const val = text.slice(valStart, valEnd);
+    out += exactMarker.test(val) ? val : "[REDACTED CREDENTIAL]";
+    pos = valEnd;
+    if (closeLen > 0) minQuote = valEnd + closeLen;
+  }
+  return pos === 0 ? text : out + text.slice(pos);
+}
 
 export function redactSecrets(text: string): string {
   let result = text;
   for (const { re, replacement } of patterns) {
     result = result.replace(re, replacement);
   }
-  return result.replace(credentialAssignment, (match, assignment, quote, marker, suffix) =>
-    !quote && marker && !suffix ? match : assignment + "[REDACTED CREDENTIAL]",
-  );
+  return maskAssignments(result);
 }
