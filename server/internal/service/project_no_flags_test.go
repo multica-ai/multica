@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,36 +11,23 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func newProjectOnlyFlags(workspaceIDs ...string) *featureflag.Service {
-	p := featureflag.NewStaticProvider()
-	if len(workspaceIDs) > 0 {
-		p.Set(featureflags.NewProject, featureflag.Rule{
-			Default: false,
-			AllowBy: "workspace_id",
-			Allow:   workspaceIDs,
-		})
-	}
-	return featureflag.NewService(p)
-}
-
-// TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation verifies MUL-12443
-// across background services when ONLY `new_project` is enabled (multica_v1=false):
-//   - Project check-in runs and manual trigger works; turning off skips without losing config.
+// TestProjects_RunWithoutFlagsAndLeaveOrdinaryChatAlone verifies that the new
+// Projects need no release flag (MUL-12655), while ordinary chats keep the
+// behavior multica_v1 controls:
+//   - Project check-in runs and manual trigger works.
 //   - Project chat wakeups fire, WakeNow, pass CheckClaim, and receive project callback
 //     duplicate-reminder guidance; ordinary chat wakeups stay on classic prompt without
 //     1.0 SilentOnSelfHandled instructions.
 //   - Project chat activity publishes `chat:project_activity` events for replies.
-//   - `chat_turn` autopilot resolves project main chat target under new_project alone.
-func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T) {
+//   - `chat_turn` autopilot resolves the project main chat target.
+func TestProjects_RunWithoutFlagsAndLeaveOrdinaryChatAlone(t *testing.T) {
 	ctx := context.Background()
 	pool := sharedTestPool(t)
 	q := db.New(pool)
@@ -94,14 +80,13 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 		activityEvents = append(activityEvents, e)
 	})
 
-	flags := newProjectOnlyFlags(ws)
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: bus, FeatureFlags: flags}
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: bus}
 	wkSvc := &ChatWakeupService{Tasks: taskSvc}
-	checkinSvc := &ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags}
+	checkinSvc := &ProjectCheckinService{Tasks: taskSvc}
 
-	// 1. Project check-in runs under new_project=true, multica_v1=false.
+	// 1. Project check-in runs.
 	if _, err := checkinSvc.ProjectCheckin(ctx, util.MustParseUUID(ws), util.MustParseUUID(projectID), util.MustParseUUID(owner), "en", true); err != nil {
-		t.Fatalf("ProjectCheckin(new_project only): %v", err)
+		t.Fatalf("ProjectCheckin: %v", err)
 	}
 
 	// 2. Wakeup prompt split: project main chat gets project callback rule,
@@ -121,7 +106,7 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 	}
 	projPrompt := wkSvc.turnInput(ctx, projWakeup, ChatWakeupReasonCondition, nil, false)
 	if !strings.Contains(projPrompt, "Project callbacks:") {
-		t.Fatalf("expected project wakeup prompt to include Project callbacks rule under new_project, got:\n%s", projPrompt)
+		t.Fatalf("expected project wakeup prompt to include Project callbacks rule, got:\n%s", projPrompt)
 	}
 
 	ordinaryWakeup := projWakeup
@@ -129,10 +114,10 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 	ordinaryWakeup.ChatSessionID = util.MustParseUUID(ordinarySessionID)
 	ordinaryPrompt := wkSvc.turnInput(ctx, ordinaryWakeup, ChatWakeupReasonCondition, nil, false)
 	if strings.Contains(ordinaryPrompt, "--silent") || strings.Contains(ordinaryPrompt, "Project callbacks:") {
-		t.Fatalf("expected ordinary chat wakeup prompt unchanged under new_project alone, got:\n%s", ordinaryPrompt)
+		t.Fatalf("expected ordinary chat wakeup prompt unchanged without multica_v1, got:\n%s", ordinaryPrompt)
 	}
 
-	// 3. Project wakeup WakeNow succeeds under new_project alone, and blocks when rolled back.
+	// 3. Project wakeup WakeNow succeeds.
 	dueAt := time.Now().UTC().Add(time.Hour)
 	wkID := fx.Insert(t, "chat_wakeup", testutil.Cols{
 		"id":              uuid.NewString(),
@@ -151,24 +136,24 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 	fx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE chat_session_id = $1 AND status IN ('queued', 'running')`, projSessionID)
 	fired, err := wkSvc.WakeNow(ctx, util.MustParseUUID(projSessionID), util.MustParseUUID(wkID), util.MustParseUUID(owner))
 	if err != nil {
-		t.Fatalf("WakeNow(project wakeup, new_project only): %v", err)
+		t.Fatalf("WakeNow(project wakeup): %v", err)
 	}
 	if !fired.LastTaskID.Valid {
-		t.Fatal("expected WakeNow to enqueue task under new_project")
+		t.Fatal("expected WakeNow to enqueue task")
 	}
 	wkTask, err := q.GetAgentTask(ctx, fired.LastTaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := wkSvc.CheckClaim(ctx, wkTask); err != nil {
-		t.Fatalf("CheckClaim(project wakeup, new_project only): %v", err)
+		t.Fatalf("CheckClaim(project wakeup): %v", err)
 	}
 
-	// 4. publishProjectChatActivity emits chat:project_activity under new_project alone.
+	// 4. publishProjectChatActivity emits chat:project_activity.
 	replyMsgID := fx.Insert(t, "chat_message", testutil.Cols{
 		"chat_session_id": projSessionID,
 		"role":            "assistant",
-		"content":         "Lead reply under new_project",
+		"content":         "Lead reply",
 		"message_kind":    protocol.ChatMessageKindMessage,
 	})
 	cs, err := q.GetChatSession(ctx, util.MustParseUUID(projSessionID))
@@ -177,10 +162,10 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 	}
 	taskSvc.publishProjectChatActivity(ctx, cs, util.MustParseUUID(replyMsgID))
 	if len(activityEvents) != 1 {
-		t.Fatalf("expected 1 chat:project_activity event under new_project, got %d", len(activityEvents))
+		t.Fatalf("expected 1 chat:project_activity event, got %d", len(activityEvents))
 	}
 
-	// 5. Autopilot chat_turn resolves target under new_project alone, skips when both off.
+	// 5. Autopilot chat_turn resolves target.
 	apSvc := &AutopilotService{Queries: q, TxStarter: pool, TaskSvc: taskSvc}
 	ap := db.Autopilot{
 		ID:                  util.MustParseUUID(uuid.NewString()),
@@ -193,27 +178,9 @@ func TestNewProjectFlag_ServiceCapabilitiesAndOrdinaryChatIsolation(t *testing.T
 	}
 	target, skipped, err := apSvc.resolveChatTurnTarget(ctx, ap, util.MustParseUUID(owner), pgtype.UUID{})
 	if err != nil || skipped != nil {
-		t.Fatalf("resolveChatTurnTarget(new_project only): err=%v skipped=%+v", err, skipped)
+		t.Fatalf("resolveChatTurnTarget: err=%v skipped=%+v", err, skipped)
 	}
 	if target.session.ID != util.MustParseUUID(projSessionID) {
 		t.Fatalf("unexpected resolved session: %v", target.session.ID)
-	}
-
-	// Rollback: both flags OFF -> CheckClaim fails, chat_turn skips, activity suppressed.
-	offFlags := newProjectOnlyFlags()
-	taskSvc.FeatureFlags = offFlags
-	checkinSvc.FeatureFlags = offFlags
-
-	if err := wkSvc.CheckClaim(ctx, wkTask); !errors.Is(err, ErrChatWakeupClaimForbidden) {
-		t.Fatalf("CheckClaim(flag off) = %v, want ErrChatWakeupClaimForbidden", err)
-	}
-	_, skippedOff, err := apSvc.resolveChatTurnTarget(ctx, ap, util.MustParseUUID(owner), pgtype.UUID{})
-	if err != nil || skippedOff == nil {
-		t.Fatalf("expected chat_turn skipped when flags off, got err=%v skipped=%+v", err, skippedOff)
-	}
-	beforeCount := len(activityEvents)
-	taskSvc.publishProjectChatActivity(ctx, cs, util.MustParseUUID(replyMsgID))
-	if len(activityEvents) != beforeCount {
-		t.Fatalf("expected no chat:project_activity when flags off, got +%d", len(activityEvents)-beforeCount)
 	}
 }

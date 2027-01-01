@@ -44,16 +44,10 @@ const (
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
 	// MulticaV1 gates Multica 1.0 workspace-scoped rollout capabilities (starting
-	// with the dual-pane Project workbench and shared by subsequent 1.0 slices)
-	// so internal dogfood workspaces can enable them on main without affecting
+	// with the layout, inbox, automation and tour, and shared by subsequent 1.0
+	// slices) so internal dogfood workspaces can enable them on main without affecting
 	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
 	MulticaV1 = "multica_v1"
-	// NewProject gates the standalone Projects workbench rollout (personal
-	// Lead Agent chat, project check-ins, project chat activity, and project
-	// chat wakeups/autopilots) independently of the Multica 1.0 layout, inbox,
-	// automation, and tour rollout (MUL-12443). Off by default; FF_NEW_PROJECT
-	// overrides globally.
-	NewProject = "new_project"
 	// TwoFactorRuns lets a machine's owner ask for two-step verification before
 	// agents run on it (MUL-12583). Off by default; FF_TWO_FACTOR_RUNS=true
 	// turns it on. Turning it off stops holding new runs; runs already held
@@ -90,6 +84,13 @@ const (
 	// gate the Docs space on this config decision and default to false, show
 	// it too.
 	docsCompat = "docs_v1"
+	// newProjectCompat is no longer a release flag: the new Projects launched
+	// for everyone (MUL-12655) and FF_NEW_PROJECT has no effect. Keep publishing
+	// the key as enabled on every workspace: web, desktop and mobile clients
+	// from v0.18.0 on read it to tell a server with the new Projects from an
+	// older one that rejects its requests, and show the classic project page
+	// when it is missing.
+	newProjectCompat = "new_project"
 )
 
 var frontendPublicFlags = []string{
@@ -127,10 +128,6 @@ func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)
 }
 
-func NewProjectEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, NewProject, false)
-}
-
 func TwoFactorRunsEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, TwoFactorRuns, false)
 }
@@ -139,25 +136,17 @@ func MinimalRuntimeBriefEnabled(ctx context.Context, flags *featureflag.Service)
 	return flags.IsEnabled(ctx, MinimalRuntimeBrief, false)
 }
 
-// ProjectWorkbenchEnabled reports whether the workspace has the new Projects
-// workbench capability enabled — either standalone via `new_project` or as part
-// of the full `multica_v1` rollout.
-func ProjectWorkbenchEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	return NewProjectEnabled(ctx, flags) || MulticaV1Enabled(ctx, flags)
-}
-
 // EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
 // workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
 // so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
 // exposing internal rollout rules on the unauthenticated /api/config endpoint.
 //
-// Keep `multica_v1` and `new_project` independent on the wire — never fold
-// `new_project` into `multica_v1`, so unupgraded clients never open the 1.0
-// layout when only `new_project` is enabled.
+// Keep `multica_v1` and `new_project` independent on the wire: `new_project` is
+// always on, and folding it into `multica_v1` would open the 1.0 layout.
 func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
 	return map[string]bool{
-		MulticaV1:  MulticaV1Enabled(ctx, flags),
-		NewProject: NewProjectEnabled(ctx, flags),
+		MulticaV1:        MulticaV1Enabled(ctx, flags),
+		newProjectCompat: true,
 	}
 }
 

@@ -101,8 +101,7 @@ issue dates). On `project update`, pass an empty string (`--start-date ""`) to
 clear a date; an unset flag leaves it untouched.
 
 `--lead-agent` is distinct from legacy `--lead` (project lead metadata):
-`--lead-agent` binds a Lead Agent and its private project chat (requires the
-workspace's `new_project` or `multica_v1` workbench feature flag). Every member
+`--lead-agent` binds a Lead Agent and its private project chat. Every member
 has their own Lead Agent, chat and check-in in a project; these flags and
 `project checkin` touch only those of the member the CLI runs as. Opening
 kickoff turns are off by default in the CLI; `--kickoff` triggers one only for

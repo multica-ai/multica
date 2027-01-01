@@ -120,7 +120,7 @@ export default function InboxNoticeDetail() {
   const body = item ? getInboxNoticeBody(item) : null;
 
   return (
-    <View className="flex-1 bg-background">
+    <View className="flex-1 bg-background" collapsable={false}>
       <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
         <Text className="flex-1 min-w-0 text-lg font-semibold text-foreground">
           {item ? getInboxDisplayTitle(item) : t("detail.notification")}

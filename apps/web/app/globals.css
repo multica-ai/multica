@@ -85,6 +85,10 @@ html[lang="zh-TW"] {
    body would clip the `h-svh` layouts inside it. The app shell insets all
    four sides itself, painting the strips in its own colours. Each side reads
    its own inset: on iPhone Duo the camera reserves only one of them. */
+:root {
+  --pwa-top-inset: env(safe-area-inset-top);
+}
+
 @layer base {
   body {
     padding-left: env(safe-area-inset-left);
@@ -93,5 +97,59 @@ html[lang="zh-TW"] {
   body:has([data-app-shell]) {
     padding-left: 0;
     padding-right: 0;
+  }
+}
+
+/* iOS 26 standalone PWAs paint a soft UIScrollEdgeEffect blur extending ~40pt
+   below the status bar unless WebKit's LocalFrameView::fixedContainerEdges(Top)
+   hit-tests a real DOM element (HitTestResult::setInnerNonSharedNode unwraps
+   ::before/::after pseudo-elements to their host) that is position: fixed,
+   >=90% viewport width, >10px tall (thinBorderWidth = 10), visible, and has an
+   opaque background. Under statusBarStyle: "default", env(safe-area-inset-top)
+   can evaluate to 0px, so clamp to 12px in iOS standalone mode and pair it
+   with --pwa-top-inset so pinned headers clear the band without overlap.
+   Scoped with -webkit-touch-callout so Desktop and Android PWAs stay at 0px. */
+.pwa-top-edge-guard {
+  display: none;
+}
+
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root {
+      --pwa-top-inset: max(env(safe-area-inset-top), 12px);
+    }
+
+    .pwa-top-edge-guard {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--pwa-top-inset);
+      z-index: var(--z-chrome);
+      pointer-events: none;
+      background-color: var(--page-canvas);
+    }
+
+    @media (min-width: 48rem) {
+      body:has([data-app-shell]:not([data-app-shell-v1])) .pwa-top-edge-guard,
+      body:has([data-slot="app-shell-skeleton"]) .pwa-top-edge-guard {
+        background-color: var(--app-shell);
+      }
+    }
+
+    @media (min-width: 901px) {
+      body:has([data-app-shell][data-app-shell-v1]) .pwa-top-edge-guard {
+        background-color: var(--app-shell);
+      }
+    }
+
+    body:has([data-slot="attachment-preview-standalone"]) .pwa-top-edge-guard {
+      background-color: rgb(0 0 0);
+    }
+
+    body:has(.landing-light) .pwa-top-edge-guard {
+      background-color: var(--multica-paper);
+    }
   }
 }

@@ -191,6 +191,14 @@ export default async function RootLayout({
             strategy="beforeInteractive"
           />
         )}
+        {/* Real DOM element (not ::before) so WebKit's fixedContainerEdges(Top)
+            hit-test detects a fixed opaque top bar in iOS 26 standalone PWAs
+            and suppresses the system scroll-edge blur over page headers. */}
+        <div
+          aria-hidden="true"
+          data-slot="pwa-top-edge-guard"
+          className="pwa-top-edge-guard"
+        />
         <ThemeProvider>
           <WebProviders
             locale={locale}

@@ -457,6 +457,7 @@ func (c *wecomChannel) receiptCopy(ctx context.Context, msg channel.InboundMessa
 // escalates back to the loop's caller (as a handler infra failure);
 // events are logged + acked and everything else is silently dropped.
 func (c *wecomChannel) dispatchFrame(ctx context.Context, env frameEnvelope, sender *wsSender, log *slog.Logger) error {
+	defer channel.RecoverPanic(log, "wecom: dispatch frame", "cmd", env.Cmd, "req_id", env.Headers.ReqID)
 	switch env.Cmd {
 	case cmdMsgCallback:
 		var mc aibotMsgCallback

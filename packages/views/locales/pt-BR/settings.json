@@ -1303,10 +1303,10 @@
       "online": "Só com a página conectada. Este site ou navegador não oferece notificações push.",
       "available": "Receba alertas mesmo com a página fechada.",
       "active": "Push ativado. Você pode fechar a página.",
-      "failed": "Não foi possível atualizar os ajustes. Verifique a conexão e tente novamente.",
+      "failed": "Não foi possível atualizar as configurações de push. Verifique a conexão e tente novamente.",
       "start": "Ativar push",
       "stop": "Desativar push",
-      "retry": "Tentar de novo"
+      "retry": "Tentar novamente"
     },
     "email": {
       "label": "Notificações por e-mail",

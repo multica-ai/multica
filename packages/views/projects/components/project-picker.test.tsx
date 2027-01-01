@@ -20,6 +20,8 @@ vi.mock("@tanstack/react-query", () => ({
       { id: "project-1", title: "Launch Command Center", icon: null },
       { id: "project-2", title: "Mobile Web", icon: null },
       { id: "project-3", title: "数据透明化", icon: null },
+      { id: "project-4", title: "Web", icon: null },
+      { id: "project-5", title: "Web Portal", icon: null },
     ],
   }),
 }));
@@ -60,21 +62,21 @@ function renderPicker(props: Partial<React.ComponentProps<typeof ProjectPicker>>
 }
 
 const SEARCH_PLACEHOLDER = "Search projects...";
+const rows = () => Array.from(document.querySelectorAll("button[data-picker-item]"), (row) => row.textContent);
 
 beforeEach(() => localStorage.clear());
 
 describe("ProjectPicker", () => {
   it("pins clear, then a visit, and promotes the next pick only on reopening", async () => {
     const user = userEvent.setup();
-    const rows = () => Array.from(document.querySelectorAll("button[data-picker-item]"), (row) => row.textContent);
     recordProjectUse("me", "workspace-1", "project-3");
     render(<CreateDialogHarness onUpdate={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: /no project/i }));
-    expect(rows()).toEqual(["No project", "数据透明化", "Launch Command Center", "Mobile Web"]);
+    expect(rows()).toEqual(["No project", "数据透明化", "Launch Command Center", "Mobile Web", "Web", "Web Portal"]);
     await user.click(screen.getByRole("button", { name: /mobile web/i }));
     await expectClosed();
     await user.click(screen.getByRole("button", { name: /mobile web/i }));
-    expect(rows()).toEqual(["No project", "Mobile Web", "数据透明化", "Launch Command Center"]);
+    expect(rows()).toEqual(["No project", "Mobile Web", "数据透明化", "Launch Command Center", "Web", "Web Portal"]);
   });
 
   it("does not record tentative choices when the host owns submission", async () => {
@@ -288,6 +290,23 @@ describe("ProjectPicker clearable pill", () => {
 });
 
 describe("ProjectPicker search", () => {
+  it("promotes an exact title for Enter and keeps partial matches in recent order", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    recordProjectUse("me", "workspace-1", "project-5");
+    recordProjectUse("me", "workspace-1", "project-2");
+    renderPicker({ onUpdate, projectId: null });
+
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    await user.type(await screen.findByPlaceholderText(SEARCH_PLACEHOLDER), "we");
+    expect(rows()).toEqual(["No project", "Mobile Web", "Web Portal", "Web"]);
+
+    await user.keyboard("b");
+    expect(rows()).toEqual(["No project", "Web", "Mobile Web", "Web Portal"]);
+    await user.keyboard("{Enter}");
+    expect(onUpdate).toHaveBeenCalledWith({ project_id: "project-4" });
+  });
+
   it("filters the project list by title substring", async () => {
     const user = userEvent.setup();
 

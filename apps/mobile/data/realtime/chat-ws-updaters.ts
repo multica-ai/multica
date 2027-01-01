@@ -11,8 +11,8 @@
  *     are compared structurally so it'd *appear* to work, but binding cache
  *     mutation to a foreign key factory invites silent drift the moment
  *     either side adjusts its key shape.
- *   - Mobile has a smaller cache surface (no taskMessages live timeline in
- *     v1, no per-user pending-tasks aggregate).
+ *   - Mobile has a smaller cache surface (no per-user pending-tasks
+ *     aggregate).
  *
  * Cache shapes (the design contract):
  *   - chatKeys.sessions(wsId)       → ChatSession[]
@@ -359,31 +359,49 @@ export function reconcileAcceptedChatSend(
  *   `mergeTaskMessagesBySeq` does on web.
  * - Sorts by `seq` ASC after insert so reordered late-arriving rows still
  *   render in execution order.
- * - Creates the cache entry on first event (empty default), so the timeline
- *   is visible even before the user opens the assistant bubble that drives
- *   the lazy fetch.
+ * - Creates the cache entry if there is none, so callers first check that the
+ *   run is one this client opened.
+ * - Never makes an incomplete timeline look complete. A plain write would mark
+ *   the entry fresh, and cancelling a fetch restores the last written state, so
+ *   the mark has to be part of the write: `updatedAt: 0` until a fetch succeeds.
  *
- * Mirrors `packages/core/realtime/use-realtime-sync.ts` ~675-689 (web's
- * single global handler). Mobile attaches per-session via
- * `use-chat-session-realtime` instead (per-record mount lifecycle).
+ * Called by `use-chat-sessions-realtime` for chat runs and by
+ * `use-run-transcript-realtime` for the run detail screen.
  */
 export function appendTaskMessage(
   qc: QueryClient,
   payload: TaskMessagePayload,
 ) {
+  const queryKey = chatKeys.taskMessages(payload.task_id);
+  const state = qc.getQueryState(queryKey);
+  const complete = state?.data !== undefined && !state.isInvalidated;
   qc.setQueryData<TaskMessagePayload[]>(
-    chatKeys.taskMessages(payload.task_id),
+    queryKey,
     (old = []) => {
       const index = old.findIndex((m) => m.seq === payload.seq);
       if (index === -1) return [...old, payload].sort((a, b) => a.seq - b.seq);
       if (!old[index]!.details_hidden || payload.details_hidden) return old;
       return old.map((m, i) => (i === index ? payload : m));
     },
+    { updatedAt: complete ? state.dataUpdatedAt : 0 },
   );
 }
 
-export async function refreshTaskMessages(qc: QueryClient, taskId: string) {
+/** Fetch a finished run again if it is on screen with steps possibly missing.
+ *  One that is not on screen is fetched when it is next opened. */
+export function completeTaskMessages(qc: QueryClient, taskId: string) {
   const queryKey = chatKeys.taskMessages(taskId);
+  if (qc.getQueryCache().find({ queryKey, type: "active", stale: true })) {
+    void refreshTaskMessages(qc, taskId);
+  }
+}
+
+/** Fetch one run again, or every opened run when no id is given. Runs that are
+ *  not on screen are only marked, and fetched when they are next opened. */
+export async function refreshTaskMessages(qc: QueryClient, taskId?: string) {
+  const queryKey = taskId
+    ? chatKeys.taskMessages(taskId)
+    : chatKeys.taskMessagesAll();
   // Invalidation alone reuses an unfinished first load. Cancel it first,
   // retaining any WS rows received since it began instead of reverting them.
   await qc.cancelQueries({ queryKey }, { revert: false, silent: true });

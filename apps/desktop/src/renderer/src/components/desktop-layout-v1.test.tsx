@@ -406,7 +406,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
   });
 
-  it("keeps the classic desktop shell when only new_project is enabled", () => {
+  it("keeps the classic desktop shell for the new Projects without multica_v1", () => {
     state.v1Enabled = false;
     state.newProjectEnabled = true;
     const { queryByTestId, getByTestId } = renderDesktopShell();
