@@ -135,11 +135,10 @@ func (e *StallError) Unwrap() error { return e.Err }
 func NewStallAwareHTTPClient() *http.Client {
 	idle := StallTimeout()
 	base := &http.Transport{
-		// ProxyFromEnvironment matches http.DefaultTransport. Dropping it
-		// would silently break every user behind a corporate proxy, which is
-		// a population that overlaps heavily with the slow links this change
-		// exists for.
-		Proxy:                 http.ProxyFromEnvironment,
+		// Use the shared resolver so both explicit proxy env vars and the
+		// macOS/Windows system proxy are honored here, matching the rest of
+		// the CLI and daemon clients.
+		Proxy:                 httptransport.Proxy,
 		DialContext:           (&net.Dialer{Timeout: idle, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,

@@ -36,6 +36,10 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
+	// Make every http.DefaultTransport-based client in the CLI/daemon honor
+	// the OS system proxy (macOS/Windows) when no proxy env vars are set.
+	httptransport.InstallDefaultProxy()
+
 	rootCmd.Version = fmt.Sprintf("%s (commit: %s, built: %s)\ngo: %s, os/arch: %s/%s", version, commit, date, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	rootCmd.SetVersionTemplate("multica {{.Version}}\n")
 

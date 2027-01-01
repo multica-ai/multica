@@ -122,15 +122,14 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 
 	// A hand-built websocket.Dialer has Proxy == nil, which gorilla reads as
 	// "dial direct" — unlike websocket.DefaultDialer, it does not fall back to
-	// the environment. On a machine that only reaches the internet through a
-	// corporate egress proxy the handshake then always fails and the daemon
-	// silently degrades to HTTP polling. gorilla rewrites wss:// to https://
-	// before consulting Proxy, so HTTPS_PROXY applies to this dial. With no
-	// proxy variables set, ProxyFromEnvironment returns nil and the connection
-	// is direct, exactly as before.
+	// the environment. On a machine that only reaches the multica server
+	// through a local proxy (explicit env vars or the macOS/Windows system
+	// proxy), the handshake otherwise fails and the daemon silently degrades
+	// to HTTP polling. gorilla rewrites ws:// to http:// and wss:// to https://
+	// before consulting Proxy, so the shared resolver handles both.
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		Proxy:            http.ProxyFromEnvironment,
+		Proxy:            httptransport.Proxy,
 		// nil unless MULTICA_CA_BUNDLE / SSL_CERT_FILE add trust roots, in
 		// which case the handshake trusts them like the HTTP client does.
 		TLSClientConfig: httptransport.TLSClientConfig(),

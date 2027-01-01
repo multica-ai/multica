@@ -336,6 +336,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_RELEASE_API_BASE_URL` | 비어 있음 | 릴리스 정보를 가져올 GitHub Releases API 호환 소스. `multica update`와 데몬 자동 업데이트가 사용합니다. `/repos/multica-ai/multica/releases/latest`와 `/repos/multica-ai/multica/releases/tags/<tag>`를 제공해야 합니다. 비어 있으면 CLI가 GitHub API를 호출하지 않고 `github.com`의 릴리스 페이지에서 최신 버전을 읽습니다. 네트워크에서 `api.github.com`에는 접속할 수 있지만 `github.com`에는 접속할 수 없다면 `https://api.github.com`으로 설정하고 다운로드 미러도 함께 설정하세요 |
 | `MULTICA_RELEASE_DOWNLOAD_BASE_URL` | 비어 있음 | CLI 아카이브와 `checksums.txt`의 다운로드 미러. 같은 업데이트에 사용합니다. `/<tag>/<asset-name>`을 제공하고 게시된 `checksums.txt`를 그대로 유지해야 합니다. 비어 있으면 릴리스 소스에서 내려받습니다. 이 변수만 설정하면 최신 버전은 계속 `github.com`에서 읽습니다. Homebrew로 설치한 CLI는 대신 `brew`로 내려받습니다 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 외부에서 교체된 `multica` 바이너리(`brew upgrade`, 재다운로드, 로컬 빌드)로 재시작할지 여부. `MULTICA_DAEMON_AUTO_UPDATE`와 독립적 |
+| `MULTICA_SYSTEM_PROXY` | 활성 | `0`, `false`, `off`, `disabled` 중 하나로 설정하면 CLI와 데몬이 자체 요청에 macOS/Windows 시스템 프록시를 사용하지 않습니다. 명시적인 프록시 환경 변수가 항상 우선합니다 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 실행용 작업 디렉터리의 루트 |
 | `MULTICA_ENV_PUBLIC_HOST` | `localhost` | 이 컴퓨터의 태스크 환경 링크에 쓰는 호스트 이름 또는 IP 주소. 스킴과 포트는 빼고 적습니다. 접속할 수 있는 사람은 누구나 로그인 없이 열 수 있습니다. [다른 기기에서 환경 열기](/environments#public-host) 참고 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`(Linux/macOS) | Linux/macOS 전용. 실행별 비공개 임시 디렉터리의 상위 디렉터리입니다. 기존의 쓰기 가능한 절대 경로여야 하며, 값이 잘못되면 `/tmp`로 대체하지 않고 실행 시작에 실패합니다. 짧은 경로를 선택하세요. 하위 도구가 그 아래에 AF_UNIX 소켓을 만들 수 있으며 `sun_path` 제한은 Linux에서 108바이트, macOS에서 104바이트입니다 |
