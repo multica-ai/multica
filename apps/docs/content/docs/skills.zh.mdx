@@ -58,6 +58,24 @@ Skill 的创建者以及工作区 `owner`、`admin` 都可以从来源更新。�
 
 要一次更新多个 skill，在列表中选中它们，然后在选择工具栏中点击**更新**。所有选中的、有托管来源的 skill 都会从来源重新下载；没有托管来源的会被跳过。
 
+## 把 skill 推送到 GitHub
+
+工作区 `owner` 或 `admin` 可以把在 Multica 中的修改送回 GitHub。在 skill 的 **⋯** 菜单中选择**推送到 GitHub**，或使用 CLI：
+
+```bash
+multica skill push <skill-id>
+multica skill push <skill-id> --url https://github.com/owner/repo/tree/main/skills/my-skill
+```
+
+推送会创建一个 Pull Request，不会直接写入目标分支。这个 Pull Request 未关闭时，再次推送会在其中追加一个提交。不是从 GitHub 导入的 skill 需要提供一次 `--url`（或在对话框中填写 URL），之后 Multica 会记住。只填仓库 URL 时，skill 会放在 `skills/<name>`。
+
+- **两边都有修改**：Pull Request 从 skill 上次导入或更新时的版本开始，因此之后在 GitHub 上的修改会保留。重叠的修改会在 Pull Request 上显示为合并冲突。
+- **不会推送**：在 Multica 中改过的 skill 名称，以及导入时跳过的二进制文件和许可证文件。这些文件在仓库中保持不变。
+
+推送需要 [GitHub App](/github-integration) 已连接到该仓库。连接后，`owner` 和 `admin` 也可以从私有仓库导入和更新 skill。
+
+如果 skill 有 GitHub 上没有的修改，**从来源更新**会停下，并在丢弃这些修改前询问。在 CLI 中，给 `multica skill refresh` 加上 `--keep-local-edits` 可以进行同样的检查。
+
 ## Skill 的内容
 
 每个 skill 都包含一个主文件 `SKILL.md`。在这里写清：

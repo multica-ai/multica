@@ -130,6 +130,7 @@ import type {
   SkillImportResult,
   SkillSummary,
   SkillVersion,
+  SkillPushResult,
   SkillVersionSummary,
   Squad,
   TimelineEntry,
@@ -5894,6 +5895,20 @@ export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
   content: "",
   files: [],
+};
+
+// A push that answered 2xx did reach GitHub, so a body this client cannot read
+// still means success: "created" without a link.
+export const SkillPushResultSchema = z.object({
+  status: z.string().catch("created").default("created"),
+  source_url: z.string().optional().default(""),
+  pull_request_url: z.string().optional().default(""),
+}).loose();
+
+export const EMPTY_SKILL_PUSH_RESULT: SkillPushResult = {
+  status: "created",
+  source_url: "",
+  pull_request_url: "",
 };
 
 export const SkillSummaryListSchema = z.array(SkillSummarySchema).default([]);

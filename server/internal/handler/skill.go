@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1219,7 +1220,9 @@ type githubTreeResponse struct {
 
 type githubTreeEntry struct {
 	Path string `json:"path"`
+	Mode string `json:"mode"`
 	Type string `json:"type"` // "blob" or "tree"
+	SHA  string `json:"sha"`
 	Size int64  `json:"size"` // blob byte size (absent/0 for tree entries)
 }
 
@@ -1824,11 +1827,7 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		if relPath == "" {
 			continue
 		}
-		lowerBase := strings.ToLower(filepath.Base(relPath))
-		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
-			continue
-		}
-		if skillpkg.IsLikelyBinaryFilePath(relPath) {
+		if !isImportableSupportingFile(relPath) {
 			continue
 		}
 		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: entry.size()})
@@ -1878,6 +1877,17 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		}
 	}
 	return nil
+}
+
+// isImportableSupportingFile reports whether a GitHub import keeps the file at
+// relPath. Pushing a skill back relies on the same rule: a file the import
+// skipped is missing from the workspace copy without anyone having deleted it.
+func isImportableSupportingFile(relPath string) bool {
+	switch strings.ToLower(filepath.Base(relPath)) {
+	case "skill.md", "license", "license.txt", "license.md":
+		return false
+	}
+	return !skillpkg.IsLikelyBinaryFilePath(relPath)
 }
 
 // size returns the blob byte size, guarding against a negative value from a
@@ -2135,8 +2145,20 @@ func doGitHubAPIGet(ctx context.Context, httpClient *http.Client, apiURL string)
 	return httpClient.Do(req)
 }
 
+type githubRepositoryTokenKey struct{}
+
+// withGitHubRepositoryToken makes the GitHub fetch helpers authenticate with a
+// repository-scoped token instead of the server-wide GITHUB_TOKEN.
+func withGitHubRepositoryToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, githubRepositoryTokenKey{}, token)
+}
+
 func addGitHubAuthHeader(req *http.Request) {
 	if req == nil {
+		return
+	}
+	if token, _ := req.Context().Value(githubRepositoryTokenKey{}).(string); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 		return
 	}
 	if token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); token != "" {
@@ -2160,6 +2182,9 @@ type githubSpec struct {
 	// and ask the API which prefix is a real branch/tag/commit. When this
 	// slice is empty, ref/skillDir above are authoritative (root URL).
 	refSegments []string
+	// commitSHA is the commit ref pointed at when it was resolved, or "" when
+	// GitHub did not say.
+	commitSHA string
 	// kind is "tree" or "blob"; "" for root URLs. blob requires the last
 	// segment to be SKILL.md, which is already stripped from refSegments.
 	kind string
@@ -2251,7 +2276,7 @@ func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec 
 	for n := len(spec.refSegments); n >= 1; n-- {
 		candidate := strings.Join(spec.refSegments[:n], "/")
 		tried = append(tried, candidate)
-		ok, err := githubRefExists(ctx, httpClient, spec.owner, spec.repo, candidate)
+		sha, ok, err := resolveGitHubCommit(ctx, httpClient, spec.owner, spec.repo, candidate)
 		if errors.Is(err, errGitHubAPIBlocked) {
 			// 401/403/429 means we can't tell whether the ref exists. Keep
 			// trying the remaining (shorter) candidates so we don't punish
@@ -2266,6 +2291,7 @@ func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec 
 		}
 		if ok {
 			spec.ref = candidate
+			spec.commitSHA = sha
 			if n == len(spec.refSegments) {
 				spec.skillDir = ""
 			} else {
@@ -2288,18 +2314,18 @@ func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec 
 		spec.owner, spec.repo, strings.Join(tried, ", ")))
 }
 
-// githubRefExists returns true when GitHub recognizes ref as a branch, tag,
-// or commit SHA on owner/repo. It uses the commits endpoint because that
-// single call accepts all three ref kinds (unlike /branches or /tags which
-// only match one). 404 means the ref does not exist; any other non-200
+// resolveGitHubCommit returns the commit ref points at; ok is true when GitHub
+// recognizes ref as a branch, tag, or commit SHA on owner/repo. It uses the
+// commits endpoint because that single call accepts all three ref kinds
+// (unlike /branches or /tags which only match one). 404 means the ref does not exist; any other non-200
 // status is treated as an error so the caller can distinguish "missing"
 // from "API down".
-func githubRefExists(ctx context.Context, httpClient *http.Client, owner, repo, ref string) (bool, error) {
+func resolveGitHubCommit(ctx context.Context, httpClient *http.Client, owner, repo, ref string) (sha string, ok bool, err error) {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s",
 		url.PathEscape(owner), url.PathEscape(repo), escapeRefPath(ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	// Per GitHub docs: Accept: application/vnd.github.v3.sha returns just
 	// the SHA when the ref resolves, which is the cheapest possible probe.
@@ -2307,20 +2333,27 @@ func githubRefExists(ctx context.Context, httpClient *http.Client, owner, repo, 
 	addGitHubAuthHeader(req)
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return true, nil
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+		if sha := strings.TrimSpace(string(body)); gitObjectIDPattern.MatchString(sha) {
+			return sha, true, nil
+		}
+		return "", true, nil
 	case http.StatusNotFound, http.StatusUnprocessableEntity:
-		return false, nil
+		return "", false, nil
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
-		return false, errGitHubAPIBlocked
+		return "", false, errGitHubAPIBlocked
 	default:
-		return false, fmt.Errorf("github API returned status %d for ref %q", resp.StatusCode, ref)
+		return "", false, fmt.Errorf("github API returned status %d for ref %q", resp.StatusCode, ref)
 	}
 }
+
+// gitObjectIDPattern matches a full SHA-1 or SHA-256 git object ID.
+var gitObjectIDPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	spec, err := parseGitHubURL(rawURL)
@@ -2336,6 +2369,9 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 	}
 	if spec.ref == "" {
 		spec.ref = fetchGitHubDefaultBranch(ctx, httpClient, spec.owner, spec.repo)
+		// Only a later push needs the commit, so failing to learn it must not
+		// fail the import.
+		spec.commitSHA, _, _ = resolveGitHubCommit(ctx, httpClient, spec.owner, spec.repo, spec.ref)
 	}
 	rawPrefix := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
 		url.PathEscape(spec.owner), url.PathEscape(spec.repo), escapeRefPath(spec.ref))
@@ -2379,6 +2415,11 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 			"ref":        spec.ref,
 			"path":       spec.skillDir,
 		},
+	}
+	// Read before the files, so it is never newer than the content: a push
+	// starts from this commit and lets Git merge whatever landed since.
+	if spec.commitSHA != "" {
+		result.origin["commit_sha"] = spec.commitSHA
 	}
 
 	// Enumerate supporting files from a single recursive tree, checking the
@@ -2673,6 +2714,9 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	// the in-flight fetch instead of letting it run on orphaned.
 	ctx, cancel := context.WithTimeout(r.Context(), importFetchTimeout)
 	defer cancel()
+	if source == sourceGitHub {
+		ctx = h.withSkillRepositoryToken(ctx, r, workspaceID, normalized)
+	}
 
 	var imported *importedSkill
 	switch source {

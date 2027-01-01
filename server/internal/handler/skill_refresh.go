@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	skillpkg "github.com/multica-ai/multica/server/internal/skill"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -111,6 +115,37 @@ func mergeSkillConfigOrigin(existingConfig []byte, origin map[string]any) map[st
 	return config
 }
 
+// RefreshSkillRequest is the optional body of POST /api/skills/{id}/refresh.
+type RefreshSkillRequest struct {
+	// KeepLocalEdits refuses the refresh with 409 skill_local_edits instead of
+	// overwriting edits the source does not have. Off by default: clients that
+	// predate it send no body and expect the overwrite they confirmed.
+	KeepLocalEdits bool `json:"keep_local_edits"`
+}
+
+// refreshDiscardsLocalEdits reports whether overwriting skill with imported
+// would lose edits made in Multica: the last write was not itself an import or
+// refresh, and the source does not already hold the same content.
+func (h *Handler) refreshDiscardsLocalEdits(ctx context.Context, skill db.Skill, imported *importedSkill) (bool, error) {
+	latest, err := h.Queries.GetLatestSkillVersion(ctx, skill.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if err == nil && (latest.Source == skillVersionSourceImport || latest.Source == skillVersionSourceRefresh) {
+		return false, nil
+	}
+	rows, err := h.Queries.ListSkillFiles(ctx, skill.ID)
+	if err != nil {
+		return false, err
+	}
+	local := skillPushFiles(skill, rows)
+	source := map[string]string{skillpkg.ContentFilename: sanitizeNullBytes(imported.content)}
+	for _, f := range importedSkillFileRequests(imported) {
+		source[sanitizeNullBytes(f.Path)] = sanitizeNullBytes(f.Content)
+	}
+	return !maps.Equal(local, source), nil
+}
+
 // RefreshSkill re-downloads a skill from its stored config.origin source and
 // overwrites the skill in place. Identity (id, created_by, created_at) and
 // agent_skill bindings are preserved; name, description, content, files, and
@@ -149,9 +184,18 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var req RefreshSkillRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	ctx, cancel := context.WithTimeout(r.Context(), importFetchTimeout)
 	defer cancel()
+	if origin.Type == "github" {
+		ctx = h.withSkillRepositoryToken(ctx, r, workspaceID, origin.SourceURL)
+	}
 
 	imported, err := fetchImportedSkillFromOrigin(ctx, httpClient, origin)
 	if err != nil {
@@ -162,6 +206,20 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		status, msg := importFetchErrorResponse(ctx, err)
 		writeError(w, status, msg)
 		return
+	}
+
+	if req.KeepLocalEdits {
+		edited, err := h.refreshDiscardsLocalEdits(r.Context(), skill, imported)
+		if err != nil {
+			slog.Warn("compare skill with source failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to compare skill with its source")
+			return
+		}
+		if edited {
+			writeErrorCode(w, http.StatusConflict, "skill_local_edits",
+				"this skill was edited in Multica since it was last updated from its source; updating would discard those edits")
+			return
+		}
 	}
 
 	newName := sanitizeNullBytes(imported.name)
@@ -181,7 +239,7 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		},
 		Description: imported.description,
 		Content:     imported.content,
-		Config:      mergeSkillConfigOrigin(skill.Config, imported.origin),
+		Config:      mergeSkillConfigOrigin(skill.Config, keepSkillPush(skill.Config, imported.origin)),
 		Files:       importedSkillFileRequests(imported),
 	})
 	if err != nil {

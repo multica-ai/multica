@@ -58,6 +58,24 @@ The skill's creator and workspace `owner`s / `admin`s can update from source. Sk
 
 To update several skills at once, select them in the skills list and pick **Update** in the selection toolbar. Every selected skill with a hosted source is re-downloaded from its source; skills without one are skipped.
 
+## Pushing a skill to GitHub
+
+A workspace `owner` or `admin` can send edits made in Multica back to GitHub. Choose **Push to GitHub** in the skill's **⋯** menu, or use the CLI:
+
+```bash
+multica skill push <skill-id>
+multica skill push <skill-id> --url https://github.com/owner/repo/tree/main/skills/my-skill
+```
+
+A push opens a pull request and never writes to the target branch itself. While that pull request is open, pushing again adds a commit to it. A skill that did not come from GitHub needs `--url` (or the URL field in the dialog) once; Multica remembers it. With only a repository URL, the skill goes to `skills/<name>`.
+
+- **Both sides changed**: the pull request starts from the version the skill was last imported or updated from, so changes made on GitHub since then are kept. Overlapping changes show up as a merge conflict on the pull request.
+- **Not pushed**: a different skill name in Multica, and binary or license files, which imports skip. Those files stay as they are in the repository.
+
+Pushing needs the [GitHub App](/github-integration) connected to the repository. With that connection, owners and admins can also import and update skills from private repositories.
+
+**Update from source** stops when the skill has edits that are not on GitHub, and asks before discarding them. In the CLI, pass `--keep-local-edits` to `multica skill refresh` for the same check.
+
 ## Skill contents
 
 Every skill contains a main file, `SKILL.md`. Spell out:

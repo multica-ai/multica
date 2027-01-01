@@ -1112,6 +1112,15 @@ export type SkillVersionSource =
   | "refresh"
   | "restore";
 
+/** Result of `POST /api/skills/:id/push`. */
+export interface SkillPushResult {
+  /** `created`, `updated` or `up_to_date`; open-ended for newer servers. */
+  status: string;
+  source_url: string;
+  /** Set while a pull request with this content is open. */
+  pull_request_url: string;
+}
+
 export interface SkillVersionSummary {
   id: string;
   skill_id: string;

@@ -15,6 +15,7 @@ once a URL or concrete target exists.
 - [Reserved SKILL.md supporting file](#reserved-skillmd-supporting-file)
 - [Same-name conflicts: --on-conflict](#same-name-conflicts---on-conflict)
 - [Updating an already-imported skill](#updating-an-already-imported-skill)
+- [Pushing a skill to GitHub](#pushing-a-skill-to-github)
 - [Editing a skill's content](#editing-a-skills-content)
 - [Reading a skill back](#reading-a-skill-back)
 - [Incorrect to correct](#incorrect-to-correct)
@@ -279,9 +280,39 @@ modes to report instead of retrying in a loop:
   Re-import instead.
 - `409`: the upstream renamed the skill and another workspace skill already
   uses that name; nothing was changed.
+- `409` with `"code": "skill_local_edits"`: only with `--keep-local-edits`. The
+  workspace copy has edits the source lacks. Push them, or ask the user before
+  refreshing without the flag, which discards them.
 - `403`: caller is neither the creator nor a workspace admin.
 - `502` / `503` / `504` / `413`: upstream fetch failed (gone, unavailable,
   timed out, or now exceeds import caps); the skill is left untouched.
+
+## Pushing a skill to GitHub
+
+`push` is the opposite of `refresh`: it opens a pull request with the workspace
+copy in the skill's GitHub repository. It never writes to the target branch.
+
+```bash
+multica skill push <skill-id> --output json
+multica skill push <skill-id> --url https://github.com/owner/repo/tree/main/skills/my-skill --output json
+```
+
+`--url` links the skill to a directory and is needed once for a skill without a
+GitHub source. A bare repository URL means `skills/<name>`. Only a workspace
+`owner`/`admin` can push, and the workspace's GitHub App must cover the
+repository.
+
+The result carries `status` and, while a pull request is open,
+`pull_request_url`:
+
+- `created`: a new pull request. Give the user its URL; it is not merged yet.
+- `updated`: a commit was added to the pull request that was already open.
+- `up_to_date`: there was nothing new to push.
+
+Report these instead of retrying: `403` (not an owner/admin, or this run was
+started by someone other than the owner/admin it runs as), `422` (no GitHub
+source, repository not covered by the App, or not a branch), and `409` (someone
+else committed to the open pull request; it has to be merged or closed first).
 
 ## Editing a skill's content
 

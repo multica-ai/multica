@@ -210,7 +210,7 @@ func (q *Queries) DeleteSkillFilesBySkill(ctx context.Context, skillID pgtype.UU
 }
 
 const getLatestSkillVersion = `-- name: GetLatestSkillVersion :one
-SELECT version, content_hash FROM skill_version
+SELECT version, content_hash, source FROM skill_version
 WHERE skill_id = $1
 ORDER BY version DESC
 LIMIT 1
@@ -219,12 +219,13 @@ LIMIT 1
 type GetLatestSkillVersionRow struct {
 	Version     int32  `json:"version"`
 	ContentHash string `json:"content_hash"`
+	Source      string `json:"source"`
 }
 
 func (q *Queries) GetLatestSkillVersion(ctx context.Context, skillID pgtype.UUID) (GetLatestSkillVersionRow, error) {
 	row := q.db.QueryRow(ctx, getLatestSkillVersion, skillID)
 	var i GetLatestSkillVersionRow
-	err := row.Scan(&i.Version, &i.ContentHash)
+	err := row.Scan(&i.Version, &i.ContentHash, &i.Source)
 	return i, err
 }
 
@@ -1112,6 +1113,40 @@ func (q *Queries) SetAgentSkillEnabled(ctx context.Context, arg SetAgentSkillEna
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setSkillConfig = `-- name: SetSkillConfig :one
+UPDATE skill SET config = $1
+WHERE id = $2
+RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to
+`
+
+type SetSkillConfigParams struct {
+	Config []byte      `json:"config"`
+	ID     pgtype.UUID `json:"id"`
+}
+
+// Records where a skill was pushed. The skill's content is unchanged, so
+// revision and updated_at stay put and open editors do not see a conflict.
+func (q *Queries) SetSkillConfig(ctx context.Context, arg SetSkillConfigParams) (Skill, error) {
+	row := q.db.QueryRow(ctx, setSkillConfig, arg.Config, arg.ID)
+	var i Skill
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Description,
+		&i.Content,
+		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PluginInstallationID,
+		&i.Revision,
+		&i.Visibility,
+		&i.VisibleTo,
+	)
+	return i, err
 }
 
 const touchSkill = `-- name: TouchSkill :one

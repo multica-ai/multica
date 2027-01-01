@@ -22,6 +22,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  GitPullRequest,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -101,6 +102,7 @@ import {
   AddToAgentDialog,
   type SkillActionsContext,
 } from "./skill-list-actions";
+import { PushSkillDialog } from "./push-skill-dialog";
 import { RefreshSkillDialog } from "./refresh-skill-dialog";
 import { SkillVersionsTab } from "./skill-versions-tab";
 import { SkillMarkdownLinkProvider } from "../markdown-links";
@@ -463,6 +465,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmRefresh, setConfirmRefresh] = useState(false);
+  const [showPush, setShowPush] = useState(false);
   const [showAddToAgents, setShowAddToAgents] = useState(false);
   const [addingFile, setAddingFile] = useState(false);
   const [conflictPending, setConflictPending] = useState(false);
@@ -974,6 +977,12 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
               {t(($) => $.actions.refresh)}
             </DropdownMenuItem>
           )}
+          {canEdit && actionsCtx.isAdmin && (
+            <DropdownMenuItem onClick={() => setShowPush(true)}>
+              <GitPullRequest />
+              {t(($) => $.actions.push)}
+            </DropdownMenuItem>
+          )}
           {canEdit && (
             <>
               <DropdownMenuSeparator />
@@ -1334,6 +1343,15 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         ctx={actionsCtx}
         open={showAddToAgents}
         onOpenChange={setShowAddToAgents}
+      />
+
+      <PushSkillDialog
+        skill={skill}
+        origin={origin}
+        wsId={wsId}
+        open={showPush}
+        onOpenChange={setShowPush}
+        hasUnsavedChanges={isDirty}
       />
 
       <RefreshSkillDialog

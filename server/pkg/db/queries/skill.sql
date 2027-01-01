@@ -74,6 +74,13 @@ UPDATE skill SET
 WHERE id = $1
 RETURNING *;
 
+-- name: SetSkillConfig :one
+-- Records where a skill was pushed. The skill's content is unchanged, so
+-- revision and updated_at stay put and open editors do not see a conflict.
+UPDATE skill SET config = @config
+WHERE id = @id
+RETURNING *;
+
 -- name: TouchSkill :one
 -- Supporting-file writes change the skill as a whole, so they bump the parent's
 -- updated_at and revision in the same transaction. Updating the row also takes
@@ -264,7 +271,7 @@ ORDER BY s.name ASC;
 SELECT * FROM skill WHERE id = $1 FOR UPDATE;
 
 -- name: GetLatestSkillVersion :one
-SELECT version, content_hash FROM skill_version
+SELECT version, content_hash, source FROM skill_version
 WHERE skill_id = $1
 ORDER BY version DESC
 LIMIT 1;

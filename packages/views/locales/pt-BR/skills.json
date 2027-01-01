@@ -56,6 +56,7 @@
     "row_menu": "Ações",
     "add_to_agent": "Adicionar ao agente",
     "refresh": "Atualizar da origem",
+    "push": "Enviar para o GitHub",
     "my_agents": "Meus agentes",
     "other_agents": "Outros agentes",
     "no_agents": "Nenhum agente disponível",
@@ -150,10 +151,27 @@
         "title": "Atualizar da origem?",
         "description": "Isso baixará novamente \"{{name}}\" de {{source}} e substituirá o nome, a descrição, o SKILL.md e os arquivos pela versão mais recente.",
         "warning": "As edições locais desta skill serão sobrescritas. Atribuições a agentes, etiquetas e criador são preservados.",
+        "local_edits": "Esta skill tem edições que não estão em {{source}}. Atualizar vai descartá-las. Para mantê-las, envie-as antes para o GitHub.",
         "cancel": "Cancelar",
         "confirm": "Atualizar",
+        "discard_and_update": "Descartar edições e atualizar",
         "refreshing": "Atualizando..."
       }
+    },
+    "push": {
+      "title": "Enviar para o GitHub?",
+      "description": "Isso abre um pull request com a versão atual de \"{{name}}\". Nada muda no repositório até o merge.",
+      "url_label": "Repositório ou pasta do GitHub",
+      "url_hint": "Se você informar só a URL do repositório, a skill vai para skills/<name>.",
+      "unsaved_warning": "As alterações não salvas não são incluídas. Salve-as antes para enviá-las.",
+      "cancel": "Cancelar",
+      "confirm": "Abrir pull request",
+      "pushing": "Enviando...",
+      "toast_created": "Pull request aberto",
+      "toast_updated": "Pull request atualizado",
+      "toast_up_to_date": "O GitHub já tem esta versão",
+      "toast_failed": "Falha ao enviar skill",
+      "view_pull_request": "Ver"
     },
     "delete_dialog": {
       "title": "Excluir skill?",

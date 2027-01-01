@@ -56,6 +56,7 @@
     "row_menu": "操作",
     "add_to_agent": "新增到 AI 代理",
     "refresh": "從來源更新",
+    "push": "推送到 GitHub",
     "my_agents": "我的 AI 代理",
     "other_agents": "其他 AI 代理",
     "no_agents": "暫無可用 AI 代理",
@@ -142,10 +143,27 @@
         "title": "從來源更新這個 skill？",
         "description": "將從 {{source}} 重新下載\"{{name}}\"，並用最新版本替換它的名稱、描述、SKILL.md 和檔案。",
         "warning": "對這個 skill 的本地修改將被覆蓋。AI 代理分配、標籤和建立者保持不變。",
+        "local_edits": "這個 skill 有 {{source}} 上沒有的修改，更新會捨棄它們。要保留這些修改，請先推送到 GitHub。",
         "cancel": "取消",
         "confirm": "更新",
+        "discard_and_update": "捨棄修改並更新",
         "refreshing": "更新中..."
       }
+    },
+    "push": {
+      "title": "推送到 GitHub？",
+      "description": "將用\"{{name}}\"的目前版本建立一個 Pull Request。合併之前，儲存庫不會有任何變化。",
+      "url_label": "GitHub 儲存庫或目錄",
+      "url_hint": "只填儲存庫 URL 時，skill 會放在 skills/<name>。",
+      "unsaved_warning": "不包含未儲存的修改。如需推送，請先儲存。",
+      "cancel": "取消",
+      "confirm": "建立 Pull Request",
+      "pushing": "推送中...",
+      "toast_created": "已建立 Pull Request",
+      "toast_updated": "已更新 Pull Request",
+      "toast_up_to_date": "GitHub 上已是這個版本",
+      "toast_failed": "推送 skill 失敗",
+      "view_pull_request": "檢視"
     },
     "delete_dialog": {
       "title": "刪除這個 skill？",

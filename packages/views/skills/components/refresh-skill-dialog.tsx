@@ -5,7 +5,7 @@ import { Loader2, RotateCw } from "@multica/ui/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Skill, SkillSummary } from "@multica/core/types";
-import { api } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import {
   skillDetailOptions,
   workspaceKeys,
@@ -61,15 +61,25 @@ export function RefreshSkillDialog({
   const { t } = useT("skills");
   const qc = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
+  // Set once the server found edits the source lacks; confirming again
+  // discards them.
+  const [hasLocalEdits, setHasLocalEdits] = useState(false);
   const source = useRefreshSourceLabel(origin);
   // Only a validated URL becomes a link; an injected or mismatched
   // source_url renders nothing rather than a live anchor in a confirm dialog.
   const sourceUrl = originSourceUrl(origin);
 
+  const close = () => {
+    setHasLocalEdits(false);
+    onOpenChange(false);
+  };
+
   const handleConfirm = async () => {
     setRefreshing(true);
     try {
-      const updated = await api.refreshSkill(skill.id);
+      const updated = await api.refreshSkill(skill.id, {
+        keepLocalEdits: !hasLocalEdits,
+      });
       if (updated.id === skill.id) {
         qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
       } else {
@@ -82,9 +92,13 @@ export function RefreshSkillDialog({
       qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId), exact: true });
       qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
       toast.success(t(($) => $.detail.refresh.toast_success, { source }));
-      onOpenChange(false);
+      close();
       if (updated.id === skill.id) onRefreshed?.(updated);
     } catch (e) {
+      if (errorCode(e) === "skill_local_edits") {
+        setHasLocalEdits(true);
+        return;
+      }
       toast.error(
         e instanceof Error && e.message
           ? e.message
@@ -99,7 +113,9 @@ export function RefreshSkillDialog({
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!refreshing) onOpenChange(v);
+        if (refreshing) return;
+        if (v) onOpenChange(v);
+        else close();
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -129,19 +145,29 @@ export function RefreshSkillDialog({
             <TooltipContent side="top">{sourceUrl}</TooltipContent>
           </Tooltip>
         )}
-        <div className="rounded-md bg-warning/10 px-3 py-2 text-caption text-muted-foreground">
-          {t(($) => $.detail.refresh.dialog.warning)}
+        <div
+          role={hasLocalEdits ? "alert" : undefined}
+          className="rounded-md bg-warning/10 px-3 py-2 text-caption text-muted-foreground"
+        >
+          {hasLocalEdits
+            ? t(($) => $.detail.refresh.dialog.local_edits, { source })
+            : t(($) => $.detail.refresh.dialog.warning)}
         </div>
         <DialogFooter>
           <Button
             type="button"
             variant="ghost"
-            onClick={() => onOpenChange(false)}
+            onClick={close}
             disabled={refreshing}
           >
             {t(($) => $.detail.refresh.dialog.cancel)}
           </Button>
-          <Button type="button" onClick={handleConfirm} disabled={refreshing}>
+          <Button
+            type="button"
+            variant={hasLocalEdits ? "destructive" : "default"}
+            onClick={handleConfirm}
+            disabled={refreshing}
+          >
             {refreshing ? (
               <>
                 <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
@@ -150,7 +176,9 @@ export function RefreshSkillDialog({
             ) : (
               <>
                 <RotateCw className="h-3 w-3" />
-                {t(($) => $.detail.refresh.dialog.confirm)}
+                {hasLocalEdits
+                  ? t(($) => $.detail.refresh.dialog.discard_and_update)
+                  : t(($) => $.detail.refresh.dialog.confirm)}
               </>
             )}
           </Button>

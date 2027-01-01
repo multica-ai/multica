@@ -79,6 +79,13 @@ var skillRefreshCmd = &cobra.Command{
 	RunE:  runSkillRefresh,
 }
 
+var skillPushCmd = &cobra.Command{
+	Use:   "push <id>",
+	Short: "Open a pull request with a skill's current content in its GitHub repository",
+	Args:  exactArgs(1),
+	RunE:  runSkillPush,
+}
+
 var skillSearchCmd = &cobra.Command{
 	Use:   "search <query>",
 	Short: "Search for installable skills",
@@ -122,6 +129,7 @@ func init() {
 	skillCmd.AddCommand(skillDeleteCmd)
 	skillCmd.AddCommand(skillImportCmd)
 	skillCmd.AddCommand(skillRefreshCmd)
+	skillCmd.AddCommand(skillPushCmd)
 	skillCmd.AddCommand(skillSearchCmd)
 	skillCmd.AddCommand(skillFilesCmd)
 
@@ -170,7 +178,12 @@ func init() {
 	skillImportCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// skill refresh
+	skillRefreshCmd.Flags().Bool("keep-local-edits", false, "Fail instead of overwriting edits made in Multica that the source does not have")
 	skillRefreshCmd.Flags().String("output", "json", "Output format: table or json")
+
+	// skill push
+	skillPushCmd.Flags().String("url", "", "GitHub repository or directory to link the skill to and push to (default: the GitHub source it already has)")
+	skillPushCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// skill search
 	skillSearchCmd.Flags().String("output", "json", "Output format: table or json")
@@ -572,8 +585,12 @@ func runSkillRefresh(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
 	defer cancel()
 
+	body := map[string]any{}
+	if keep, _ := cmd.Flags().GetBool("keep-local-edits"); keep {
+		body["keep_local_edits"] = true
+	}
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/skills/"+args[0]+"/refresh", map[string]any{}, &result); err != nil {
+	if err := client.PostJSON(ctx, "/api/skills/"+args[0]+"/refresh", body, &result); err != nil {
 		return withSkillSourceMessage("Skill refresh failed: ", fmt.Errorf("refresh skill: %w", err))
 	}
 
@@ -583,6 +600,43 @@ func runSkillRefresh(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("Skill updated from source: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+	return nil
+}
+
+func runSkillPush(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	// Same server-side budget as an import or refresh (45s).
+	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+	defer cancel()
+
+	body := map[string]any{}
+	if sourceURL, _ := cmd.Flags().GetString("url"); sourceURL != "" {
+		body["source_url"] = sourceURL
+	}
+	var result map[string]any
+	if err := client.PostJSON(ctx, "/api/skills/"+args[0]+"/push", body, &result); err != nil {
+		return withSkillSourceMessage("Skill push failed: ", fmt.Errorf("push skill: %w", err))
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, result)
+	}
+
+	switch pr := strVal(result, "pull_request_url"); {
+	case strVal(result, "status") == "created":
+		fmt.Printf("Pull request opened: %s\n", pr)
+	case strVal(result, "status") == "updated":
+		fmt.Printf("Pull request updated: %s\n", pr)
+	case pr != "":
+		fmt.Printf("Nothing new to push. Open pull request: %s\n", pr)
+	default:
+		fmt.Printf("GitHub is up to date: %s\n", strVal(result, "source_url"))
+	}
 	return nil
 }
 

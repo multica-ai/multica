@@ -56,6 +56,7 @@
     "row_menu": "操作",
     "add_to_agent": "添加到智能体",
     "refresh": "从来源更新",
+    "push": "推送到 GitHub",
     "my_agents": "我的智能体",
     "other_agents": "其他智能体",
     "no_agents": "暂无可用智能体",
@@ -142,10 +143,27 @@
         "title": "从来源更新这个 skill？",
         "description": "将从 {{source}} 重新下载\"{{name}}\"，并用最新版本替换它的名称、描述、SKILL.md 和文件。",
         "warning": "对这个 skill 的本地修改将被覆盖。智能体分配、标签和创建者保持不变。",
+        "local_edits": "这个 skill 有 {{source}} 上没有的修改，更新会丢弃它们。要保留这些修改，请先推送到 GitHub。",
         "cancel": "取消",
         "confirm": "更新",
+        "discard_and_update": "丢弃修改并更新",
         "refreshing": "更新中..."
       }
+    },
+    "push": {
+      "title": "推送到 GitHub？",
+      "description": "将用\"{{name}}\"的当前版本创建一个 Pull Request。合并之前，仓库不会有任何变化。",
+      "url_label": "GitHub 仓库或目录",
+      "url_hint": "只填仓库 URL 时，skill 会放在 skills/<name>。",
+      "unsaved_warning": "不包含未保存的修改。如需推送，请先保存。",
+      "cancel": "取消",
+      "confirm": "创建 Pull Request",
+      "pushing": "推送中...",
+      "toast_created": "已创建 Pull Request",
+      "toast_updated": "已更新 Pull Request",
+      "toast_up_to_date": "GitHub 上已是这个版本",
+      "toast_failed": "推送 skill 失败",
+      "view_pull_request": "查看"
     },
     "delete_dialog": {
       "title": "删除这个 skill？",

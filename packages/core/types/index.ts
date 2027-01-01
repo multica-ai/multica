@@ -92,6 +92,7 @@ export type {
   SkillFile,
   SkillVersion,
   SkillVersionSource,
+  SkillPushResult,
   SkillVersionSummary,
   CreateSkillRequest,
   SkillImportResult,

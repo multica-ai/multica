@@ -56,6 +56,7 @@
     "row_menu": "작업",
     "add_to_agent": "에이전트에 추가",
     "refresh": "소스에서 업데이트",
+    "push": "GitHub로 푸시",
     "my_agents": "내 에이전트",
     "other_agents": "다른 에이전트",
     "no_agents": "사용 가능한 에이전트가 없습니다",
@@ -142,10 +143,27 @@
         "title": "소스에서 업데이트할까요?",
         "description": "\"{{name}}\"을(를) {{source}}에서 다시 다운로드하여 이름, 설명, SKILL.md, 파일을 최신 버전으로 교체합니다.",
         "warning": "이 스킬에 대한 로컬 편집 내용은 덮어쓰기됩니다. 에이전트 할당, 라벨, 작성자는 유지됩니다.",
+        "local_edits": "이 스킬에는 {{source}}에 없는 편집 내용이 있습니다. 업데이트하면 삭제됩니다. 유지하려면 먼저 GitHub로 푸시하세요.",
         "cancel": "취소",
         "confirm": "업데이트",
+        "discard_and_update": "편집 내용을 버리고 업데이트",
         "refreshing": "업데이트하는 중..."
       }
+    },
+    "push": {
+      "title": "GitHub로 푸시할까요?",
+      "description": "\"{{name}}\"의 현재 버전으로 풀 리퀘스트를 엽니다. 병합되기 전까지 저장소는 바뀌지 않습니다.",
+      "url_label": "GitHub 저장소 또는 폴더",
+      "url_hint": "저장소 URL만 입력하면 스킬은 skills/<name>에 저장됩니다.",
+      "unsaved_warning": "저장하지 않은 변경 사항은 포함되지 않습니다. 푸시하려면 먼저 저장하세요.",
+      "cancel": "취소",
+      "confirm": "풀 리퀘스트 열기",
+      "pushing": "푸시하는 중...",
+      "toast_created": "풀 리퀘스트를 열었습니다",
+      "toast_updated": "풀 리퀘스트를 업데이트했습니다",
+      "toast_up_to_date": "GitHub에 이미 이 버전이 있습니다",
+      "toast_failed": "스킬 푸시에 실패했습니다",
+      "view_pull_request": "보기"
     },
     "delete_dialog": {
       "title": "스킬을 삭제할까요?",

@@ -1056,6 +1056,23 @@ func (h *Handler) issueQoderRepositoryToken(ctx context.Context, workspaceID, ow
 // single-repository path; optional names the permissions passed on when the
 // installation grants them.
 func (h *Handler) issueRepositoryToken(ctx context.Context, workspaceID, owner, repo string, optional map[string]string) (string, int64, error) {
+	return h.mintRepositoryToken(ctx, workspaceID, owner, func(appJWT string, installationID int64) (string, error) {
+		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo, optional)
+	})
+}
+
+// issueRepositoryReadToken mints a token that can only read one repository.
+func (h *Handler) issueRepositoryReadToken(ctx context.Context, workspaceID, owner, repo string) (string, error) {
+	token, _, err := h.mintRepositoryToken(ctx, workspaceID, owner, func(appJWT string, installationID int64) (string, error) {
+		return requestRepositoryInstallationToken(ctx, appJWT, installationID, owner, repo,
+			map[string]string{"contents": "read", "metadata": "read"})
+	})
+	return token, err
+}
+
+// mintRepositoryToken tries mint on each installation the workspace connected
+// for owner until one covers the repository.
+func (h *Handler) mintRepositoryToken(ctx context.Context, workspaceID, owner string, mint func(appJWT string, installationID int64) (string, error)) (string, int64, error) {
 	ws, err := parseStrictUUID(workspaceID)
 	if err != nil {
 		return "", 0, qoderruntime.ErrGitHubAppNotCovered
@@ -1075,7 +1092,7 @@ func (h *Handler) issueRepositoryToken(ctx context.Context, workspaceID, owner, 
 		if !strings.EqualFold(installation.AccountLogin, owner) {
 			continue
 		}
-		token, err := createRepositoryInstallationToken(ctx, appJWT, installation.InstallationID, owner, repo, optional)
+		token, err := mint(appJWT, installation.InstallationID)
 		if err == nil {
 			return token, installation.InstallationID, nil
 		}

@@ -56,6 +56,7 @@
     "row_menu": "操作",
     "add_to_agent": "エージェントに追加",
     "refresh": "ソースから更新",
+    "push": "GitHub にプッシュ",
     "my_agents": "自分のエージェント",
     "other_agents": "その他のエージェント",
     "no_agents": "利用可能なエージェントがありません",
@@ -142,10 +143,27 @@
         "title": "ソースから更新しますか？",
         "description": "「{{name}}」を {{source}} から再ダウンロードし、名前・説明・SKILL.md・ファイルを最新バージョンで置き換えます。",
         "warning": "このスキルへのローカル編集は上書きされます。エージェントへの割り当て、ラベル、作成者は保持されます。",
+        "local_edits": "このスキルには {{source}} にない編集があります。更新すると破棄されます。残すには、先に GitHub にプッシュしてください。",
         "cancel": "キャンセル",
         "confirm": "更新",
+        "discard_and_update": "編集を破棄して更新",
         "refreshing": "更新中…"
       }
+    },
+    "push": {
+      "title": "GitHub にプッシュしますか？",
+      "description": "「{{name}}」の現在のバージョンでプルリクエストを作成します。マージされるまでリポジトリは変わりません。",
+      "url_label": "GitHub リポジトリまたはフォルダー",
+      "url_hint": "リポジトリの URL だけを指定すると、スキルは skills/<name> に置かれます。",
+      "unsaved_warning": "未保存の変更は含まれません。プッシュするには先に保存してください。",
+      "cancel": "キャンセル",
+      "confirm": "プルリクエストを作成",
+      "pushing": "プッシュ中…",
+      "toast_created": "プルリクエストを作成しました",
+      "toast_updated": "プルリクエストを更新しました",
+      "toast_up_to_date": "GitHub はすでにこのバージョンです",
+      "toast_failed": "スキルのプッシュに失敗しました",
+      "view_pull_request": "表示"
     },
     "delete_dialog": {
       "title": "スキルを削除しますか？",

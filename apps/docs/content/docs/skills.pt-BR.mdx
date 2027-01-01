@@ -58,6 +58,24 @@ O criador da skill e os `owner` e `admin` do espaço de trabalho podem atualizar
 
 Para atualizar várias skills de uma vez, selecione-as na lista de skills e escolha **Atualizar** na barra de seleção. Cada skill selecionada com origem hospedada é baixada novamente da origem; skills sem origem são ignoradas.
 
+## Enviar uma skill para o GitHub
+
+Um `owner` ou `admin` do espaço de trabalho pode enviar de volta ao GitHub as edições feitas no Multica. Escolha **Enviar para o GitHub** no menu **⋯** da skill ou use a CLI:
+
+```bash
+multica skill push <skill-id>
+multica skill push <skill-id> --url https://github.com/owner/repo/tree/main/skills/my-skill
+```
+
+O envio abre um pull request e nunca grava diretamente na branch de destino. Enquanto ele estiver aberto, um novo envio adiciona um commit. Uma skill que não veio do GitHub precisa de `--url` (ou do campo de URL na janela) uma vez; depois o Multica lembra. Se você informar só a URL do repositório, a skill vai para `skills/<name>`.
+
+- **Mudanças dos dois lados**: o pull request parte da versão da última importação ou atualização, então as mudanças feitas depois no GitHub são mantidas. As que se sobrepõem aparecem como conflito de merge no pull request.
+- **Não são enviados**: um nome de skill diferente no Multica e os arquivos binários ou de licença, que a importação ignora. Esses arquivos ficam como estão no repositório.
+
+O envio exige o [GitHub App](/github-integration) conectado ao repositório. Com essa conexão, `owner` e `admin` também podem importar e atualizar skills de repositórios privados.
+
+**Atualizar da origem** para quando a skill tem edições que não estão no GitHub e pergunta antes de descartá-las. Na CLI, use `--keep-local-edits` em `multica skill refresh` para fazer a mesma verificação.
+
 ## Conteúdo da skill
 
 Toda skill contém um arquivo principal, `SKILL.md`. Deixe claro:
