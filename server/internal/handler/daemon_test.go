@@ -3059,7 +3059,7 @@ func createRuntimeGuardAgent(t *testing.T, ctx context.Context) (agentID, runtim
 		t.Fatalf("setup: expected registered runtime, got %v", resp)
 	}
 	runtimeID = runtimes[0].(map[string]any)["id"].(string)
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, runtimeID) })
+	dbfx.Cleanup(t, testutil.DeleteRuntimeByID, runtimeID)
 	dbfx.Exec(t, `UPDATE agent_runtime SET owner_id = $1 WHERE id = $2`, testUserID, runtimeID)
 
 	dbfx.QueryRow(t, `
@@ -3070,7 +3070,7 @@ func createRuntimeGuardAgent(t *testing.T, ctx context.Context) (agentID, runtim
 		VALUES ($1, $2, 'local', '{}'::jsonb, $3, 'workspace', 3, $4)
 		RETURNING id
 	`, testWorkspaceID, "Runtime Guard Agent "+t.Name(), runtimeID, testUserID).Scan(&agentID)
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, agentID) })
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, agentID)
 
 	return agentID, runtimeID, daemonID
 }

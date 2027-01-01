@@ -27,7 +27,7 @@ func setupDirectChatSession(t *testing.T, ctx context.Context, title string) (ag
 	`, testWorkspaceID, agentID, testUserID, title).Scan(&sessionID); err != nil {
 		t.Fatalf("setup: create chat session: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteChatSessionByID, sessionID) })
+	dbfx.Cleanup(t, testutil.DeleteChatSessionByID, sessionID)
 	return agentID, sessionID, runtimeID, daemonID
 }
 
