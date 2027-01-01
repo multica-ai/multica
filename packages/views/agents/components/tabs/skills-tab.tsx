@@ -43,6 +43,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
+import { RuntimeSkillList } from "./runtime-skill-list";
 import { SkillAddDialog } from "../skill-add-dialog";
 import { useT } from "../../../i18n";
 
@@ -322,18 +323,19 @@ export function SkillsTab({
         ) : runtimeSkills.length === 0 ? (
           <RuntimeNotice text={t(($) => $.tab_body.skills.runtime_empty)} />
         ) : (
-          <ul className="divide-y rounded-lg border bg-surface-raised/40">
-            {runtimeSkills.map((skill) => {
-              const disabled = isRuntimeSkillDisabled(
-                agent.disabled_runtime_skills,
-                runtime?.id,
-                skill,
-              );
+          <RuntimeSkillList
+            key={runtime.id}
+            rows={runtimeSkills.map((skill) => ({
+              skill,
+              disabled: isRuntimeSkillDisabled(agent.disabled_runtime_skills, runtime.id, skill),
+            }))}
+          >
+            {({ skill, disabled }) => {
               const busyKey = runtimeSkillIdentity(skill);
               const busy = busyId === busyKey;
               return (
                 <li
-                  key={`${skill.root ?? "unknown"}:${skill.key}`}
+                  key={busyKey}
                   className="flex items-center gap-3 p-3"
                 >
                   <button
@@ -359,7 +361,8 @@ export function SkillsTab({
                         {skill.name}
                       </span>
                       <span className="block truncate text-caption text-muted-foreground">
-                        {skill.description || skill.source_path}
+                        {skill.plugin && <span>{skill.plugin} · </span>}
+                        <span>{skill.description || skill.source_path}</span>
                       </span>
                     </span>
                   </button>
@@ -382,8 +385,8 @@ export function SkillsTab({
                     ))}
                 </li>
               );
-            })}
-          </ul>
+            }}
+          </RuntimeSkillList>
         )}
       </CapabilitySection>
 
@@ -402,7 +405,7 @@ export function SkillsTab({
 }
 
 function runtimeSkillIdentity(skill: RuntimeLocalSkillSummary): string {
-  return `runtime:${skill.root ?? "unknown"}:${skill.key}:${skill.plugin ?? ""}`;
+  return JSON.stringify([skill.provider, skill.root, skill.key, skill.plugin ?? ""]);
 }
 
 function isRuntimeSkillDisabled(
