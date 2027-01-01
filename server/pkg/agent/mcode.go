@@ -430,13 +430,13 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				return
 			}
 		}
-		notApplied := applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
+		reason := applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
 			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
-		if notApplied {
+		if reason != "" {
 			// A resumed session may retain the previous turn's effort.
 			msgStream.send(Message{
 				Type:    MessageNotice,
-				Content: fmt.Sprintf("Thinking level %q was not applied. The runtime will use its current or default thinking level.", opts.ThinkingLevel),
+				Content: fmt.Sprintf("Thinking level %q was not applied: %s. The runtime will use its current or default thinking level.", opts.ThinkingLevel, reason),
 			})
 		}
 		streamingCurrentTurn.Store(true)

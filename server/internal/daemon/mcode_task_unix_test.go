@@ -25,6 +25,8 @@ while IFS= read -r line; do
       result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
     *'"method":"session/new"'*|*'"method":"session/load"'*)
       result='{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"minimax/example","options":[{"value":"minimax/example","name":"Example"},{"value":"custom_provider:gw/minimax/X#fast","name":"Gateway"},{"value":"minimax/MiniMax-M4","name":"M4"}]}]}' ;;
+    *'"value":"minimax/no-effort"'*)
+      result='{"configOptions":[{"id":"model","category":"model","currentValue":"minimax/no-effort"}]}' ;;
     *'"method":"session/set_model"'*|*'"method":"session/set_config_option"'*)
       result='{"configOptions":[{"id":"thinkingEffort","category":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"}]}]}' ;;
     *'"method":"session/prompt"'*)
@@ -52,13 +54,15 @@ done
 		}
 		for _, tc := range []struct {
 			name, resume, model, wantModel, level string
-			wantEffort, wantNotice                bool
+			wantEffort                            bool
+			wantReason                            string
 		}{
-			{"native", "", "minimax/X#fast", "minimax/X#fast", "low", true, false},
-			{"legacy", "s", "m:minimax:MiniMax-M4:v:thinking", "m:minimax:MiniMax-M4:v:thinking", "low", true, false},
-			{"model only", "s", "example", "minimax/example", "", false, false},
-			{"unsupported", "", "example", "minimax/example", "high", false, true},
-			{"different read-back", "s", "example", "minimax/example", "medium", true, true},
+			{"native", "", "minimax/X#fast", "minimax/X#fast", "low", true, ""},
+			{"legacy", "s", "m:minimax:MiniMax-M4:v:thinking", "m:minimax:MiniMax-M4:v:thinking", "low", true, ""},
+			{"model only", "s", "example", "minimax/example", "", false, ""},
+			{"no effort", "", "minimax/no-effort", "minimax/no-effort", "high", false, "the session does not advertise thinking-level control"},
+			{"unsupported", "", "example", "minimax/example", "high", false, "the selected model does not support this thinking level"},
+			{"different read-back", "s", "example", "minimax/example", "medium", true, `the runtime confirmed "low" instead`},
 		} {
 			t.Run(stage+"/"+tc.name, func(t *testing.T) {
 				if err := os.WriteFile(bin+".log", nil, 0o600); err != nil {
@@ -100,8 +104,8 @@ done
 				if got := mcodeRequests(t, string(log)); !slices.Equal(got, want) {
 					t.Fatalf("requests = %q, want %q", got, want)
 				}
-				if tc.wantNotice {
-					want := `Thinking level "` + tc.level + `" was not applied. The runtime will use its current or default thinking level.`
+				if tc.wantReason != "" {
+					want := `Thinking level "` + tc.level + `" was not applied: ` + tc.wantReason + `. The runtime will use its current or default thinking level.`
 					if len(notices) != 1 || notices[0] != want {
 						t.Fatalf("expected one fallback warning, got %v", notices)
 					}
