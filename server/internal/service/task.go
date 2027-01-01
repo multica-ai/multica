@@ -2892,6 +2892,7 @@ func (s *TaskService) sendDirectChatMessage(
 		return nil, err
 	}
 	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	content = pointToChatCopies(content, mode.ResendCopies)
 
 	var out DirectChatSendResult
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -3102,6 +3103,18 @@ func (s *TaskService) sendDirectChatMessage(
 			}); err != nil {
 				return fmt.Errorf("bind chat supplement: %w", err)
 			}
+		}
+
+		for _, c := range mode.ResendCopies {
+			if _, err := qtx.CreateAttachment(ctx, db.CreateAttachmentParams{
+				ID: c.ID, WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
+				UploaderType: uploaderType, UploaderID: uploaderID,
+				Filename: c.Source.Filename, Url: c.URL, ContentType: c.Source.ContentType,
+				SizeBytes: c.Source.SizeBytes, Width: c.Source.Width, Height: c.Source.Height,
+			}); err != nil {
+				return fmt.Errorf("create resent chat attachment: %w", err)
+			}
+			attachmentIDs = append(attachmentIDs, c.ID)
 		}
 
 		if len(attachmentIDs) > 0 {

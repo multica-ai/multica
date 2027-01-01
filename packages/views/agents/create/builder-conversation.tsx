@@ -87,7 +87,10 @@ export function BuilderConversation({
           quickActionsDisabled={pending || !runtimeOnline}
           onResendMessage={(message) =>
             message.attachments?.length
-              ? onSend(message.content, { resend: message.attachments })
+              ? onSend(message.content, {
+                  resendMessageId: message.id,
+                  attachments: message.attachments,
+                })
               : onSend(message.content)
           }
           freshContextMode="in_place"

@@ -37,6 +37,7 @@
     "stop_tooltip": "停止",
     "send_failed_toast": "傳送訊息失敗",
     "send_blocked_toast": "訊息未傳送——你已沒有該 AI 代理的使用權限",
+    "storage_full_toast": "訊息未傳送——工作區的附件儲存空間已滿，無法複製檔案",
     "runtime_required_toast": "訊息未傳送——請先為該 AI 代理繫結執行時",
     "runtime_access_denied_toast": "無法存取此 AI 代理的私有執行時。請將該執行時設為公開，或將 AI 代理綁定到可存取的執行時。",
     "attachment_bind_failed_toast": "訊息已傳送，但檔案未能附加。請稍後重試。",

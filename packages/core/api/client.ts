@@ -5806,9 +5806,11 @@ export class ApiClient {
       preserve_order?: boolean;
       attachment_ids?: string[];
       quoted_message_id?: string;
+      resend_message_id?: string;
     } = { content, steer: options?.queue !== true };
     if (options?.preserveOrder) body.preserve_order = true;
     if (options?.quotedMessage) body.quoted_message_id = options.quotedMessage.id;
+    if (options?.resendMessageId) body.resend_message_id = options.resendMessageId;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
@@ -6182,8 +6184,8 @@ export class ApiClient {
     return res.blob();
   }
 
-  // Original bytes for copying an image tile or resending a Builder upload.
-  // Proxied by the API in every storage mode, so script can read them.
+  // The original bytes of an image that has a thumbnail, for copying it from
+  // a tile. Proxied by the API in every storage mode, so script can read it.
   async getAttachmentOriginalBlob(id: string, signal?: AbortSignal): Promise<Blob> {
     const res = await this.fetchRaw(`/api/attachments/${id}/original`, { signal });
     return res.blob();

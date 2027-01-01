@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/core";
+import { toast } from "sonner";
 import { EMPTY_AGENT_DRAFT, decodeBuilderInput, encodeBuilderInput } from "@multica/core/agents";
-import { ApiClient, setApiInstance } from "@multica/core/api";
+import { ApiClient, ApiError, setApiInstance } from "@multica/core/api";
 import { createAuthStore, registerAuthStore } from "@multica/core/auth";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { abortAll } from "@multica/core/drafts/upload-coordinator";
@@ -68,6 +69,7 @@ beforeEach(() => {
   registerAuthStore(createAuthStore({ api: client, storage: localStorage, cookieAuth: true }));
   registerChatStore(createChatStore({ storage: localStorage }));
   useChatStore.setState({ activeSessionId: "other-chat" });
+  vi.spyOn(toast, "error");
   vi.spyOn(client, "listChatMessages").mockResolvedValue([]);
   vi.spyOn(client, "getPendingChatTask").mockResolvedValue({});
   vi.spyOn(client, "listChatDraftRestores").mockResolvedValue({ restores: [] });
@@ -134,7 +136,7 @@ describe("Builder chat attachments", () => {
     expect(useChatStore.getState().inputDraftAttachments[draftKey]).toHaveLength(1);
     send();
     await waitFor(() => expect(client.sendChatMessage).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(client.sendChatMessage).mock.calls[1]).toEqual([session, content, ids]);
+    expect(vi.mocked(client.sendChatMessage).mock.calls[1]?.slice(0, 3)).toEqual([session, content, ids]);
     await waitFor(() => expect(useChatStore.getState().inputDraftAttachments[draftKey]).toBeUndefined());
     expect(client.uploadFile).toHaveBeenCalledTimes(1);
     const page = qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId));
@@ -156,42 +158,62 @@ describe("Builder chat attachments", () => {
     expect(client.uploadFile).not.toHaveBeenCalled();
   });
 
-  it("retries only the failed message's files with fresh IDs and preserves later edits", async () => {
+  const failedTurn = () => {
     const turn = { chat_session_id: sessionId, task_id: "failed", created_at: file.created_at };
     vi.mocked(client.listChatMessages).mockResolvedValue([
       { ...turn, id: "source", role: "user", content: encode(prompt), attachments: [file] },
       { ...turn, id: "failure", role: "assistant", content: "disconnected", failure_reason: "agent_error.provider_network" },
     ]);
-    const read = vi.spyOn(client, "getAttachmentOriginalBlob")
-      .mockRejectedValueOnce(new Error("Unavailable"))
-      .mockResolvedValue(new Blob(["original"]));
-    const copy = { ...file, id: "copy", markdown_url: "/api/attachments/copy/download" };
+  };
+
+  it("resends a failed message by its ID and keeps the next draft", async () => {
+    failedTurn();
     const next = { ...file, id: "later", markdown_url: "/api/attachments/later/download" };
-    vi.mocked(client.uploadFile).mockResolvedValueOnce(next).mockResolvedValue(copy);
-    const { editor, write, container } = await mount();
+    vi.mocked(client.uploadFile).mockResolvedValue(next);
+    vi.mocked(client.sendChatMessage)
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValue({ ...accepted, attachment_ids: ["copy"] });
+    const { editor, write, container, qc } = await mount();
     fireEvent.change(container.querySelector('input[type="file"]')!, {
       target: { files: [new File(["later"], file.filename, { type: "image/png" })] },
     });
     await waitFor(() => expect(useChatStore.getState().inputDrafts[draftKey]).toContain(next.markdown_url));
     write("Next request");
+
     const retry = await screen.findByRole("button", { name: enChat.message_list.retry_action });
     fireEvent.click(retry);
     await screen.findByRole("alert");
-    expect(client.sendChatMessage).not.toHaveBeenCalled();
     fireEvent.click(retry);
-    await waitFor(() => expect(client.sendChatMessage).toHaveBeenCalledTimes(1));
-    expect(read).toHaveBeenLastCalledWith(file.id, expect.any(AbortSignal));
-    expect(client.uploadFile).toHaveBeenCalledWith(
-      expect.objectContaining({ name: file.filename, size: 8 }),
-      { chatSessionId: sessionId }, expect.any(AbortSignal),
+    await waitFor(() => expect(client.sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(client.sendChatMessage).toHaveBeenLastCalledWith(
+      sessionId, encode(prompt), undefined, { resendMessageId: "source" },
     );
-    expect(client.sendChatMessage).toHaveBeenCalledWith(
-      sessionId, encode(prompt.replace(file.markdown_url, copy.markdown_url)), [copy.id],
-    );
+    // The server makes the copy: the browser uploaded only the next draft's file.
+    expect(client.uploadFile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
+      ?.pages[0]?.messages.find((m) => m.id === accepted.message_id)?.attachments).toEqual([file]));
+    expect(toast.error).not.toHaveBeenCalled();
     expect(editor).toHaveTextContent("Next request");
     expect(useChatStore.getState().inputDraftAttachments[draftKey]).toMatchObject([
       { attachment: { id: next.id } },
     ]);
+  });
+
+  it("explains a resend refused because attachment storage is full", async () => {
+    failedTurn();
+    vi.mocked(client.sendChatMessage).mockRejectedValue(
+      new ApiError("full", 403, "Forbidden", { code: "storage_limit_reached" }),
+    );
+    await mount();
+    fireEvent.click(await screen.findByRole("button", { name: enChat.message_list.retry_action }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(enChat.input.storage_full_toast);
+  });
+
+  it("says so when the server sent the text without the files", async () => {
+    failedTurn();
+    await mount();
+    fireEvent.click(await screen.findByRole("button", { name: enChat.message_list.retry_action }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(enChat.input.attachment_bind_failed_toast));
   });
 
   it("omits a picked file removed before sending text", async () => {

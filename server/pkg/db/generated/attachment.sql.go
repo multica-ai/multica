@@ -854,7 +854,7 @@ func (q *Queries) ListAttachmentURLsByIssueOrComments(ctx context.Context, issue
 const listAttachmentsByChatMessage = `-- name: ListAttachmentsByChatMessage :many
 SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE chat_message_id = $1 AND workspace_id = $2
-ORDER BY created_at ASC
+ORDER BY created_at ASC, id ASC
 `
 
 type ListAttachmentsByChatMessageParams struct {
@@ -862,6 +862,8 @@ type ListAttachmentsByChatMessageParams struct {
 	WorkspaceID   pgtype.UUID `json:"workspace_id"`
 }
 
+// id breaks ties: a resend creates all its copies in one transaction, so they
+// share created_at, and version 7 ids keep the order of the original files.
 func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAttachmentsByChatMessageParams) ([]Attachment, error) {
 	rows, err := q.db.Query(ctx, listAttachmentsByChatMessage, arg.ChatMessageID, arg.WorkspaceID)
 	if err != nil {
@@ -903,7 +905,7 @@ func (q *Queries) ListAttachmentsByChatMessage(ctx context.Context, arg ListAtta
 const listAttachmentsByChatMessageIDs = `-- name: ListAttachmentsByChatMessageIDs :many
 SELECT id, workspace_id, issue_id, comment_id, uploader_type, uploader_id, filename, url, content_type, size_bytes, created_at, chat_session_id, chat_message_id, task_id, source_context_id, width, height FROM attachment
 WHERE chat_message_id = ANY($1::uuid[]) AND workspace_id = $2
-ORDER BY created_at ASC
+ORDER BY created_at ASC, id ASC
 `
 
 type ListAttachmentsByChatMessageIDsParams struct {

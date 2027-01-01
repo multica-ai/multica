@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -18,8 +18,8 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
+import { storageLimitReachedFromError } from "@multica/core/billing";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { toUploadResult } from "@multica/core/hooks/use-file-upload";
 import type { Attachment, ChatMessage } from "@multica/core/types";
 import { useAppForeground } from "../../common/use-app-foreground";
 import { useChatDraftRestore } from "../../chat/components/use-chat-draft-restore";
@@ -27,35 +27,13 @@ import { useT } from "../../i18n";
 
 const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
 
-type BuilderSendInput =
-  | { attachmentIds?: string[]; attachments: Attachment[]; commitInput: () => void }
-  | { resend: Attachment[] };
-
-// Chat attachments can belong to only one message. Re-upload the originals
-// for a manual resend, leaving the old turn and any live composer draft alone.
-async function copyForResend(
-  sessionId: string,
-  text: string,
-  originals: Attachment[],
-  signal: AbortSignal,
-) {
-  const attachments: Attachment[] = [];
-  for (const original of originals) {
-    if (original.chat_session_id && original.chat_session_id !== sessionId) return null;
-    const blob = await api.getAttachmentOriginalBlob(original.id, signal);
-    const copy = await api.uploadFile(
-      new File([blob], original.filename, { type: original.content_type }),
-      { chatSessionId: sessionId },
-      signal,
-    );
-    if (!copy.id) return null;
-    text = text.replaceAll(
-      toUploadResult(original).markdownLink,
-      toUploadResult(copy).markdownLink,
-    );
-    attachments.push(copy);
-  }
-  return { text, attachments, attachmentIds: attachments.map((file) => file.id) };
+interface BuilderSendInput {
+  attachmentIds?: string[];
+  attachments?: Attachment[];
+  /** The composer's clear. Resend and prompt buttons have no composer. */
+  commitInput?: () => void;
+  /** The message being sent again. The server copies its files to the new one. */
+  resendMessageId?: string;
 }
 
 /**
@@ -93,10 +71,9 @@ export function useBuilderSession(options: {
   const invalidateDraftList = () =>
     qc.invalidateQueries({ queryKey: agentBuilderSessionKeys.list(wsId) });
 
-  // Retry and prompt buttons bypass ChatInput's submit guard. Keep one flight
-  // across all three entry points, including the file copies before a retry.
-  const sending = useRef<AbortController | null>(null);
-  useEffect(() => () => sending.current?.abort(), []);
+  // Retry and prompt buttons bypass ChatInput's submit guard, and a resend
+  // waits for the server to copy its files. One send at a time across all three.
+  const sending = useRef(false);
 
   const [closing, setClosing] = useState(false);
   const [switchingRuntime, setSwitchingRuntime] = useState(false);
@@ -197,7 +174,7 @@ export function useBuilderSession(options: {
   // MUL-5163: the picker showed runtime B while every subsequent message still
   // ran on the runtime the session was created with.
   const switchRuntime = async (runtimeId: string): Promise<string | null> => {
-    if (switchingRuntime || sending.current) return null;
+    if (switchingRuntime) return null;
     setSwitchingRuntime(true);
     setError(null);
     try {
@@ -246,26 +223,23 @@ export function useBuilderSession(options: {
     // serialises the two anyway, but letting the message through would mean the
     // user cannot tell which runtime answered it.
     if (!text || !sessionId || pending || switchingRuntime || sending.current) return false;
-    const controller = new AbortController();
-    sending.current = controller;
+    sending.current = true;
     setError(null);
     try {
-      const turn = input && "resend" in input
-        ? await copyForResend(sessionId, text, input.resend, controller.signal)
-        : { text, attachmentIds: input?.attachmentIds, attachments: input?.attachments };
-      if (controller.signal.aborted) return false;
-      if (!turn) {
-        setError(t(($) => $.creation_studio.builder.send_failed));
-        return false;
-      }
-      const encodedContent = options.encodeInput(turn.text);
+      const encodedContent = options.encodeInput(text);
       const result = await api.sendChatMessage(
         sessionId,
         encodedContent,
-        turn.attachmentIds,
+        input?.attachmentIds,
+        input?.resendMessageId ? { resendMessageId: input.resendMessageId } : undefined,
       );
-      const bound = new Set(result.attachment_ids ?? turn.attachmentIds);
-      const attachments = turn.attachments?.filter((file) => bound.has(file.id));
+      const bound = new Set(result.attachment_ids ?? input?.attachmentIds);
+      // A resend shows the original files until the refetch below brings in
+      // the copies. A server that predates resend_message_id makes none.
+      const attachments = input?.resendMessageId
+        ? bound.size > 0 ? input.attachments : undefined
+        : input?.attachments?.filter((file) => bound.has(file.id));
+      const filesMissing = (attachments?.length ?? 0) < (input?.attachments?.length ?? 0);
       const createdAt = new Date().toISOString();
       // Same door as the chat surfaces (MUL-5711). This path used to write the
       // flat cache only, so a Builder send left the paged cache — which the
@@ -290,8 +264,8 @@ export function useBuilderSession(options: {
         created_at: createdAt,
       });
       // Accepted and rendered — release the composer before reconciling.
-      if (input && "commitInput" in input) input.commitInput();
-      if (turn.attachmentIds?.some((id) => !bound.has(id))) {
+      input?.commitInput?.();
+      if (filesMissing) {
         toast.error(tChat(($) => $.input.attachment_bind_failed_toast));
       }
       void qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
@@ -306,13 +280,15 @@ export function useBuilderSession(options: {
       return true;
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : t(($) => $.creation_studio.builder.send_failed),
+        storageLimitReachedFromError(err)
+          ? tChat(($) => $.input.storage_full_toast)
+          : err instanceof Error
+            ? err.message
+            : t(($) => $.creation_studio.builder.send_failed),
       );
       return false;
     } finally {
-      sending.current = null;
+      sending.current = false;
     }
   };
 

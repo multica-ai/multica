@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,6 +32,30 @@ type ChatSendMode struct {
 	PreserveOrder bool `json:"preserve_order,omitempty"`
 	// QuotedMessageID is the earlier message of this chat being replied to.
 	QuotedMessageID string `json:"quoted_message_id,omitempty"`
+	// ResendMessageID is the earlier user message of this chat being sent
+	// again. The new message gets its own copies of that message's files.
+	ResendMessageID string `json:"resend_message_id,omitempty"`
+	// ResendCopies are those copies, stored by the handler before the send.
+	ResendCopies []ChatAttachmentCopy `json:"-"`
+}
+
+// ChatAttachmentCopy is a stored copy of an earlier message's file. Its row is
+// created by the send transaction that binds it.
+type ChatAttachmentCopy struct {
+	Source db.Attachment
+	ID     pgtype.UUID
+	URL    string
+}
+
+// pointToChatCopies makes the links in content open the copies instead of the
+// files they were made from. A link holds either the attachment ID or, for
+// publicly readable storage, the object URL.
+func pointToChatCopies(content string, copies []ChatAttachmentCopy) string {
+	pairs := make([]string, 0, len(copies)*4)
+	for _, c := range copies {
+		pairs = append(pairs, c.Source.Url, c.URL, util.UUIDToString(c.Source.ID), util.UUIDToString(c.ID))
+	}
+	return strings.NewReplacer(pairs...).Replace(content)
 }
 
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,

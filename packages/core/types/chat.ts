@@ -229,6 +229,8 @@ export interface ChatSendOptions {
   preserveOrder?: boolean;
   /** The message this one replies to. Only its id is sent. */
   quotedMessage?: ChatQuotedMessage;
+  /** The earlier message being sent again. The server copies its files to the new one. */
+  resendMessageId?: string;
   /** Client only: a quoting send that must not scroll the reader to the live end. */
   keepReadingPosition?: boolean;
 }
