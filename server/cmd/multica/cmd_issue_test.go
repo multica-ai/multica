@@ -4836,6 +4836,8 @@ func newIssueStatusTestCmd() *cobra.Command {
 func newIssueListTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "list"}
 	cmd.Flags().String("output", "table", "")
+	cmd.Flags().Bool("blocked", false, "")
+	cmd.Flags().Bool("overdue", false, "")
 	cmd.Flags().Bool("full-id", false, "")
 	cmd.Flags().String("status", "", "")
 	cmd.Flags().Bool("include-closed", false, "")
@@ -6824,6 +6826,84 @@ func TestRunIssueListRejectsOutOfRangeLimitAndOffset(t *testing.T) {
 			}
 			if *requests != 0 {
 				t.Fatalf("server received %d request(s); a rejected flag must not reach the API", *requests)
+			}
+		})
+	}
+}
+
+func TestRunIssueListOverdue(t *testing.T) {
+	if issueListCmd.Flags().Lookup("overdue") == nil {
+		t.Error("issue list must register --overdue")
+	}
+	const squad = "12345678-1234-4234-8234-123456789abc"
+	const project = "bbbbbbbb-1234-4234-8234-123456789abc"
+	const start, end = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
+	for _, tc := range []struct {
+		name, flag, value, ack string
+	}{
+		{"squad name", "--assignee", "Support", "echo"},
+		{"squad UUID", "--assignee", squad, "echo"},
+		{"squad ID", "--assignee-id", squad, "echo"},
+		{"old server", "--assignee-id", squad, ""},
+		{"wrong boundary", "--assignee-id", squad, "2000-01-01"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var query url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/workspaces/ws-1/members", "/api/agents":
+					io.WriteString(w, "[]")
+				case "/api/squads":
+					fmt.Fprintf(w, `[{"id":%q,"name":"Support"}]`, squad)
+				case "/api/issues":
+					query = r.URL.Query()
+					if tc.ack == "echo" {
+						w.Header().Set("X-Multica-Overdue-Before", query.Get("overdue_before"))
+					} else if tc.ack != "" {
+						w.Header().Set("X-Multica-Overdue-Before", tc.ack)
+					}
+					io.WriteString(w, `{"issues":[{"id":"first"}],"total":4}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "test-token")
+
+			cmd := newIssueListTestCmd()
+			if err := cmd.ParseFlags([]string{"--overdue", tc.flag, tc.value, "--project", project,
+				"--status", "todo,done", "--include-closed", "--blocked", "--limit", "1", "--offset", "2",
+				"--updated-since", start, "--updated-until", end, "--output", "json"}); err != nil {
+				t.Fatal(err)
+			}
+			before := time.Now().Format(time.DateOnly)
+			out, err := captureStdout(t, func() error { return runIssueList(cmd, nil) })
+			if day := query.Get("overdue_before"); day != before && day != time.Now().Format(time.DateOnly) {
+				t.Fatalf("expected local day, got %q (err %v)", day, err)
+			}
+			if tc.ack != "echo" {
+				if err == nil || !strings.Contains(err.Error(), "--overdue") || out != "" {
+					t.Fatalf("unconfirmed filter: output %q, error %v", out, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := url.Values{
+				"workspace_id": {"ws-1"}, "project_id": {project}, "assignee_id": {squad},
+				"assignee_types": {"squad"}, "status": {"todo,done"}, "blocked": {"true"}, "limit": {"1"}, "offset": {"2"},
+				"date_field": {"updated_at"}, "date_start": {start}, "date_end": {end},
+				"overdue_before": {query.Get("overdue_before")},
+			}
+			if !reflect.DeepEqual(query, want) {
+				t.Fatalf("query = %v, want %v", query, want)
+			}
+			var page map[string]any
+			if err := json.Unmarshal([]byte(out), &page); err != nil || page["has_more"] != true || page["total"] != float64(4) {
+				t.Fatalf("unexpected page %s (%v)", out, err)
 			}
 		})
 	}
