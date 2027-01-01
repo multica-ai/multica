@@ -586,7 +586,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	params := db.CreateIssueWakeupParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CreatedBy: member, SourceTaskID: source, ParentCommentID: parent, Instruction: in.Instruction, Kind: in.Kind, Mode: in.Mode, EventTypes: append([]string{}, in.EventTypes...), FilterAgentID: filterAgent, FilterTaskID: filterTask, FilterActorType: pgtype.Text{String: in.FilterActorType, Valid: in.FilterActorType != ""}, FilterActorID: filterActor, IntervalSeconds: pgtype.Int8{Int64: in.IntervalSeconds, Valid: in.IntervalSeconds > 0}, CronExpression: pgtype.Text{String: in.CronExpression, Valid: in.CronExpression != ""}, Timezone: in.Timezone, NextFireAt: next, ExpiresAt: expiresAt, ExpirySeconds: expirySeconds, OnTimeout: onTimeout, Condition: condition, MaxFires: maxFires}
 	if existingID.Valid {
-		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,next_fire_at=$15,filter_actor_type=$16,filter_actor_id=$17,expires_at=$18,expiry_seconds=$19,on_timeout=$20,timed_out_at=NULL,condition=$21,max_fires=$22,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
+		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,next_fire_at=$15,filter_actor_type=$16,filter_actor_id=$17,expires_at=$18,expiry_seconds=$19,on_timeout=$20,timed_out_at=NULL,condition=$21,max_fires=$22,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,disabled_reason=NULL,disabled_by=NULL,disabled_by_task_id=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
 		if err == nil {
 			out, err = q.LockIssueWakeup(ctx, existingID)
 		}
@@ -607,13 +607,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	var activities []wakeupActivity
 	if !existingID.Valid || enable != nil {
-		actorType, actorID := "member", member
-		if source.Valid {
-			var agentID pgtype.UUID
-			if e := tx.QueryRow(ctx, "SELECT agent_id FROM agent_task_queue WHERE id=$1", source).Scan(&agentID); e == nil && agentID.Valid {
-				actorType, actorID = "agent", agentID
-			}
-		}
+		actorType, actorID := wakeupRequestActor(ctx, tx, member, source)
 		action := wakeupActivityCreated
 		if enable != nil {
 			action = wakeupActivityEnabled
@@ -1142,7 +1136,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if authErr != nil && !errors.Is(authErr, ErrWakeupForbidden) {
 			return authErr
 		}
-		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
+		reason := wakeupDisabledAccessLost
+		if !active {
+			reason = wakeupDisabledIssueClosed
+		}
+		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_reason=CASE WHEN disabled_at IS NULL THEN $3 ELSE disabled_reason END,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable", reason)
 		if err != nil {
 			return err
 		}
@@ -1525,7 +1523,9 @@ func qCleanupMissingWakeup(ctx context.Context, tx pgx.Tx, id pgtype.UUID) error
 
 // Disable withdraws only work not yet claimed. A running task keeps the
 // ordinary Stop control; closing a subscription never kills unrelated work.
-func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pgtype.UUID) (db.IssueWakeup, error) {
+// source is the agent run that sent the request, if any; it may be working on
+// another issue. A rule that is already off keeps its original record.
+func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member, source pgtype.UUID) (db.IssueWakeup, error) {
 	var out db.IssueWakeup
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -1556,7 +1556,11 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 		return db.IssueWakeup{}, ErrWakeupForbidden
 	}
 	wasEnabled := out.Enabled
-	_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1", id)
+	_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET enabled=false,
+ disabled_reason=CASE WHEN disabled_at IS NULL THEN $2 ELSE disabled_reason END,
+ disabled_by=CASE WHEN disabled_at IS NULL THEN $3::uuid ELSE disabled_by END,
+ disabled_by_task_id=CASE WHEN disabled_at IS NULL THEN $4::uuid ELSE disabled_by_task_id END,
+ disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1`, id, wakeupDisabledManual, member, source)
 	if err != nil {
 		return out, err
 	}
@@ -1573,7 +1577,8 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	}
 	var disabledAct wakeupActivity
 	if wasEnabled {
-		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, "member", member, nil)
+		actorType, actorID := wakeupRequestActor(ctx, tx, member, source)
+		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, actorType, actorID, nil)
 		if err != nil {
 			return out, err
 		}
@@ -1659,7 +1664,7 @@ func (s *IssueWakeupService) Restore(ctx context.Context, issueID, id, member pg
 	if err = s.authorizeRun(ctx, q, issue, w.CreatedBy, agent); err != nil {
 		return out, err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=true,disabled_at=NULL,updated_at=now() WHERE id=$1", w.ID); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=true,disabled_at=NULL,disabled_reason=NULL,disabled_by=NULL,disabled_by_task_id=NULL,updated_at=now() WHERE id=$1", w.ID); err != nil {
 		return out, err
 	}
 	// Inputs captured before the cancel were discarded with the same timestamp.

@@ -95,11 +95,11 @@ func TestTurnedOffWakeupHandsNothingOver(t *testing.T) {
 			return s.Delete(ctx, issue, w.ID, member)
 		}},
 		{"turned off before the claim", false, func(s *IssueWakeupService, issue pgtype.UUID, w db.IssueWakeup, member pgtype.UUID) error {
-			_, err := s.Disable(ctx, issue, w.ID, member)
+			_, err := s.Disable(ctx, issue, w.ID, member, pgtype.UUID{})
 			return err
 		}},
 		{"turned off before a repeated claim", true, func(s *IssueWakeupService, issue pgtype.UUID, w db.IssueWakeup, member pgtype.UUID) error {
-			_, err := s.Disable(ctx, issue, w.ID, member)
+			_, err := s.Disable(ctx, issue, w.ID, member, pgtype.UUID{})
 			return err
 		}},
 	} {
@@ -222,7 +222,7 @@ func TestWakeupKeepsItsInputWhenTheWaitingRunDoesNotTakeIt(t *testing.T) {
 		if n := wakeRuns(t, f, w.ID); n != 0 {
 			t.Fatalf("the rule queued %d runs while the scheduled run waited", n)
 		}
-		if _, err := s.Disable(ctx, issue, host.ID, member); err != nil {
+		if _, err := s.Disable(ctx, issue, host.ID, member, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		wakeTick(t, f, s, w.ID)
@@ -246,7 +246,7 @@ func TestWakeupKeepsItsInputWhenTheWaitingRunDoesNotTakeIt(t *testing.T) {
 			t.Fatalf("the claim lacks the rule: %q", notes)
 		}
 		wakeRequeue(t, f, s, waiting)
-		if _, err := s.Disable(ctx, issue, host.ID, member); err != nil {
+		if _, err := s.Disable(ctx, issue, host.ID, member, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		got := wakeTick(t, f, s, w.ID)

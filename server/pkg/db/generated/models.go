@@ -1654,6 +1654,9 @@ type IssueWakeup struct {
 	FireCount            int32              `json:"fire_count"`
 	PausedReason         pgtype.Text        `json:"paused_reason"`
 	InstructionUpdatedBy pgtype.UUID        `json:"instruction_updated_by"`
+	DisabledBy           pgtype.UUID        `json:"disabled_by"`
+	DisabledByTaskID     pgtype.UUID        `json:"disabled_by_task_id"`
+	DisabledReason       pgtype.Text        `json:"disabled_reason"`
 }
 
 type IssueWakeupReceipt struct {

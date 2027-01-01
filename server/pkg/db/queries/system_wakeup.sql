@@ -17,6 +17,9 @@ UPDATE issue_wakeup SET enabled= @enabled,instruction= @instruction,condition= @
  instruction_updated_by=CASE WHEN instruction IS DISTINCT FROM @instruction THEN @updated_by ELSE instruction_updated_by END,
  paused_reason=CASE WHEN @enabled::bool THEN NULL ELSE paused_reason END,
  disabled_at=CASE WHEN @enabled::bool THEN NULL ELSE disabled_at END,
+ disabled_reason=CASE WHEN @enabled::bool THEN NULL ELSE disabled_reason END,
+ disabled_by=CASE WHEN @enabled::bool THEN NULL ELSE disabled_by END,
+ disabled_by_task_id=CASE WHEN @enabled::bool THEN NULL ELSE disabled_by_task_id END,
  updated_at=clock_timestamp()
 WHERE id= @id RETURNING *;
 
