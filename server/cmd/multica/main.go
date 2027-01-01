@@ -130,6 +130,11 @@ func init() {
 // at login honors the setting without an environment variable (GH #11239).
 // A config that cannot be read is left for the command itself to report.
 func applyPersistedTLSSettings() {
+	// The initializer runs before API command resolution; do not read the
+	// owner's profile when a managed task has no private config root.
+	if err := requireTaskLocalConfigRoot(); err != nil {
+		return
+	}
 	profile, _ := rootCmd.PersistentFlags().GetString("profile")
 	cfg, err := cli.LoadCLIConfigForProfile(profile)
 	if err == nil && cfg.DisableTLSMLKEM {
