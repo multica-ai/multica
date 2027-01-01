@@ -2,6 +2,7 @@ package dingtalk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -20,15 +21,19 @@ const (
 	scanExpired   = "expired"
 	scanFailed    = "failed"
 	scanConflict  = "conflict"
+	scanCancelled = "cancelled"
 
-	// The browser may need to read a terminal result after the QR has expired.
 	scanResultRetention = 5 * time.Minute
 	scanRequestTimeout  = 20 * time.Second
+	scanMaxTTL          = 10 * time.Minute
+	scanBeginCooldown   = 5 * time.Second
 )
 
-var ErrScanSessionNotFound = errors.New("dingtalk: scan session not found")
+var (
+	ErrScanSessionNotFound = errors.New("dingtalk: scan session not found")
+	ErrScanBusy            = errors.New("dingtalk: scan session busy")
+)
 
-// ScanTarget binds a QR session to the exact agent and user that requested it.
 type ScanTarget struct {
 	WorkspaceID pgtype.UUID
 	AgentID     pgtype.UUID
@@ -43,16 +48,29 @@ type BeginScanResult struct {
 }
 
 type scanSession struct {
+	ID         string
 	Target     ScanTarget
 	DeviceCode []byte
+	QRCode     []byte
+	Authorized []byte
+	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	Interval   time.Duration
 	NextPollAt time.Time
 	Status     string
 }
 
-// ScanService uses client-driven polling so closing the dialog stops polling
-// DingTalk. Shared expiring state lets any API replica serve the next request.
+// No provider is enabled by the normal DingTalk BYO configuration. The
+// operator needs an approved, vendor-issued registration source and shared
+// Redis before this additional setup method can even be offered.
+func NewScanService(install *InstallService, rdb redis.UniversalClient, source string) *ScanService {
+	source = strings.TrimSpace(source)
+	if install == nil || rdb == nil || source == "" {
+		return nil
+	}
+	return newScanService(install, rdb, source)
+}
+
 type ScanService struct {
 	install  *InstallService
 	provider registrationClient
@@ -60,55 +78,101 @@ type ScanService struct {
 	now      func() time.Time
 }
 
-func NewScanService(install *InstallService, rdb redis.UniversalClient) *ScanService {
+func newScanService(install *InstallService, rdb redis.UniversalClient, source string) *ScanService {
 	return &ScanService{
 		install: install,
 		provider: registrationClient{
 			baseURL: dingTalkRegistrationURL,
-			http: &http.Client{
-				CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-			},
+			source:  source,
+			http:    &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
 		},
-		sessions: newScanSessions(rdb),
-		now:      time.Now,
+		sessions: newScanSessions(rdb), now: time.Now,
 	}
 }
 
 func (s *ScanService) Begin(ctx context.Context, target ScanTarget) (BeginScanResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
 	defer cancel()
+	key := target.key()
+	claim, err := s.sessions.claim(ctx, key)
+	if err != nil {
+		return BeginScanResult{}, err
+	}
+	if claim == nil {
+		return BeginScanResult{}, ErrScanBusy
+	}
+	defer claim.release(ctx)
+	previous, err := s.sessions.get(ctx, key)
+	now := s.now()
+	if err != nil && !errors.Is(err, ErrScanSessionNotFound) {
+		return BeginScanResult{}, err
+	}
+	if err == nil {
+		if previous.Status == scanPending && now.Before(previous.ExpiresAt) {
+			if previous.Target != target {
+				return BeginScanResult{}, ErrScanBusy
+			}
+			return s.beginView(previous)
+		}
+		if now.Before(previous.CreatedAt.Add(scanBeginCooldown)) {
+			return BeginScanResult{}, ErrScanBusy
+		}
+	}
+	installations, err := s.install.ListByWorkspace(ctx, target.WorkspaceID)
+	if err != nil {
+		return BeginScanResult{}, err
+	}
+	for _, inst := range installations {
+		if inst.AgentID == target.AgentID && inst.Status != "revoked" {
+			return BeginScanResult{}, ErrAgentAlreadyConnected
+		}
+	}
 	begin, err := s.provider.begin(ctx)
 	if err != nil {
 		return BeginScanResult{}, err
 	}
 	id := uuid.NewString()
-	code, err := s.install.box.SealWithAAD([]byte(begin.DeviceCode), scanCodeAAD(id))
+	code, err := s.install.box.SealWithAAD([]byte(begin.DeviceCode), scanAAD(id, "code"))
 	if err != nil {
 		return BeginScanResult{}, err
 	}
-	now := s.now()
+	qr, err := s.install.box.SealWithAAD([]byte(begin.QRCodeURL), scanAAD(id, "qr"))
+	if err != nil {
+		return BeginScanResult{}, err
+	}
+	now = s.now()
 	interval := time.Duration(begin.Interval) * time.Second
-	if err := s.sessions.create(ctx, id, scanSession{
-		Target:     target,
-		DeviceCode: code,
-		ExpiresAt:  now.Add(time.Duration(begin.ExpiresIn) * time.Second),
-		Interval:   interval,
-		NextPollAt: now.Add(interval),
-		Status:     scanPending,
-	}); err != nil {
+	ttl := min(time.Duration(begin.ExpiresIn)*time.Second, scanMaxTTL)
+	session := scanSession{
+		ID: id, Target: target, DeviceCode: code, QRCode: qr, CreatedAt: now,
+		ExpiresAt: now.Add(ttl), Interval: interval, NextPollAt: now.Add(interval), Status: scanPending,
+	}
+	if err := claim.save(ctx, session); err != nil {
+		return BeginScanResult{}, err
+	}
+	return s.beginView(session)
+}
+
+func (s *ScanService) beginView(session scanSession) (BeginScanResult, error) {
+	remaining := session.ExpiresAt.Sub(s.now())
+	if remaining <= 0 {
+		return BeginScanResult{}, ErrScanSessionNotFound
+	}
+	qr, err := s.install.box.OpenWithAAD(session.QRCode, scanAAD(session.ID, "qr"))
+	if err != nil {
 		return BeginScanResult{}, err
 	}
 	return BeginScanResult{
-		SessionID:           id,
-		QRCodeURL:           begin.QRCodeURL,
-		ExpiresInSeconds:    begin.ExpiresIn,
-		PollIntervalSeconds: begin.Interval,
+		SessionID: session.ID, QRCodeURL: string(qr),
+		ExpiresInSeconds:    int64((remaining + time.Second - 1) / time.Second),
+		PollIntervalSeconds: int64(session.Interval / time.Second),
 	}, nil
 }
 
-// Poll returns the status and, on a newly completed install, the row for the
-// caller's realtime notification. Neither the device code nor the credentials
-// are part of the browser response.
+// Poll serializes the state and the provider call with the same per-agent
+// claim as Begin/Cancel. An authorized credential pair is sealed and persisted
+// before the install transaction so a transient database failure need not
+// consume another upstream authorization.
 func (s *ScanService) Poll(ctx context.Context, target ScanTarget, id string) (string, *db.ChannelInstallation, error) {
 	ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
 	defer cancel()
@@ -119,17 +183,14 @@ func (s *ScanService) Poll(ctx context.Context, target ScanTarget, id string) (s
 	if status, ready := session.pollStatus(s.now()); !ready {
 		return status, nil, nil
 	}
-	release, err := s.sessions.claim(ctx, id)
+	claim, err := s.sessions.claim(ctx, target.key())
 	if err != nil {
 		return "", nil, err
 	}
-	if release == nil {
+	if claim == nil {
 		return scanPending, nil, nil
 	}
-	defer release()
-
-	// The previous holder may have finished while this request was acquiring
-	// the claim. Re-read before contacting DingTalk or committing a bot.
+	defer claim.release(ctx)
 	session, err = s.get(ctx, target, id)
 	if err != nil {
 		return "", nil, err
@@ -137,71 +198,124 @@ func (s *ScanService) Poll(ctx context.Context, target ScanTarget, id string) (s
 	if status, ready := session.pollStatus(s.now()); !ready {
 		return status, nil, nil
 	}
-	code, err := s.install.box.OpenWithAAD(session.DeviceCode, scanCodeAAD(id))
-	if err != nil {
+	// Save the next allowed poll before talking to the upstream provider. Failed
+	// and abandoned requests must not reset the provider pacing.
+	session.NextPollAt = s.now().Add(session.Interval)
+	if err := claim.save(ctx, session); err != nil {
 		return "", nil, err
 	}
-	reply, err := s.provider.poll(ctx, string(code))
-	if err != nil {
-		return "", nil, err
-	}
-	if !s.now().Before(session.ExpiresAt) {
-		return scanExpired, nil, nil
-	}
-	return s.completePoll(ctx, id, session, reply)
-}
-
-func (s *ScanService) completePoll(ctx context.Context, id string, session scanSession, reply registrationReply) (string, *db.ChannelInstallation, error) {
-	var installed *db.ChannelInstallation
-	switch strings.ToUpper(strings.TrimSpace(reply.Status)) {
-	case "WAITING":
-		session.NextPollAt = s.now().Add(session.Interval)
-	case "EXPIRED":
-		session.Status = scanExpired
-	case "FAIL":
-		session.Status = scanFailed
-	case "SUCCESS":
-		row, err := s.install.register(ctx, RegisterBYOParams{
-			WorkspaceID: session.Target.WorkspaceID,
-			AgentID:     session.Target.AgentID,
-			InitiatorID: session.Target.InitiatorID,
-			AppKey:      reply.AppKey,
-			AppSecret:   reply.AppSecret,
-		}, true)
-		switch {
-		case err == nil:
-			installed = &row
-			session.Status = scanConnected
-		case errors.Is(err, ErrAgentAlreadyConnected), errors.Is(err, ErrRobotOwnedBySameWorkspace),
-			errors.Is(err, ErrRobotOwnedByAnotherWorkspace), errors.Is(err, ErrRobotOwnedByArchivedAgent):
-			session.Status = scanConflict
-		case errors.Is(err, ErrInvalidAppKey), errors.Is(err, ErrInvalidAppSecret), errors.Is(err, ErrCredentialValidation):
-			session.Status = scanFailed
-		default:
+	if len(session.Authorized) == 0 {
+		code, err := s.install.box.OpenWithAAD(session.DeviceCode, scanAAD(id, "code"))
+		if err != nil {
 			return "", nil, err
 		}
+		reply, err := s.provider.poll(ctx, string(code))
+		if err != nil {
+			return "", nil, err
+		}
+		if !s.now().Before(session.ExpiresAt) {
+			return s.finish(ctx, claim, session, scanExpired, nil)
+		}
+		switch strings.ToUpper(strings.TrimSpace(reply.Status)) {
+		case "WAITING":
+			return scanPending, nil, nil
+		case "EXPIRED":
+			return s.finish(ctx, claim, session, scanExpired, nil)
+		case "FAIL":
+			return s.finish(ctx, claim, session, scanFailed, nil)
+		case "SUCCESS":
+			if strings.TrimSpace(reply.AppKey) == "" || strings.TrimSpace(reply.AppSecret) == "" {
+				return s.finish(ctx, claim, session, scanFailed, nil)
+			}
+			data, err := json.Marshal(RegisterBYOParams{WorkspaceID: target.WorkspaceID, AgentID: target.AgentID, InitiatorID: target.InitiatorID, AppKey: reply.AppKey, AppSecret: reply.AppSecret})
+			if err != nil {
+				return "", nil, err
+			}
+			session.Authorized, err = s.install.box.SealWithAAD(data, scanAAD(id, "authorized"))
+			if err != nil {
+				return "", nil, err
+			}
+			session.DeviceCode = nil
+			if err := claim.save(ctx, session); err != nil {
+				return "", nil, err
+			}
+		default:
+			return "", nil, ErrScanProvider
+		}
+	}
+	if !s.now().Before(session.ExpiresAt) {
+		return s.finish(ctx, claim, session, scanExpired, nil)
+	}
+	raw, err := s.install.box.OpenWithAAD(session.Authorized, scanAAD(id, "authorized"))
+	if err != nil {
+		return "", nil, err
+	}
+	var params RegisterBYOParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return "", nil, err
+	}
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	installCtx, stopInstall := context.WithDeadline(ctx, session.ExpiresAt)
+	defer stopInstall()
+	row, err := s.install.register(installCtx, params, true)
+	switch {
+	case err == nil:
+		return s.finish(ctx, claim, session, scanConnected, &row)
+	case errors.Is(err, ErrAgentAlreadyConnected), errors.Is(err, ErrRobotOwnedBySameWorkspace), errors.Is(err, ErrRobotOwnedByAnotherWorkspace), errors.Is(err, ErrRobotOwnedByArchivedAgent):
+		return s.finish(ctx, claim, session, scanConflict, nil)
+	case errors.Is(err, ErrInvalidAppKey), errors.Is(err, ErrInvalidAppSecret), errors.Is(err, ErrCredentialValidation):
+		return s.finish(ctx, claim, session, scanFailed, nil)
 	default:
-		return "", nil, ErrScanProvider
+		return "", nil, err
 	}
-	if session.Status != scanPending {
-		session.DeviceCode = nil
-	}
-	if err := s.sessions.save(ctx, id, session); err != nil {
+}
+
+func (s *ScanService) finish(ctx context.Context, claim *scanClaim, session scanSession, status string, installed *db.ChannelInstallation) (string, *db.ChannelInstallation, error) {
+	session.Status = status
+	session.DeviceCode, session.QRCode, session.Authorized = nil, nil, nil
+	if err := claim.save(ctx, session); err != nil {
 		if installed == nil {
 			return "", nil, err
 		}
-		// The installation already committed, which is the durable result.
 		s.install.logger.Warn("dingtalk: could not cache scan completion")
 	}
-	return session.Status, installed, nil
+	return status, installed, nil
+}
+
+// Cancellation is local to Multica: a QR scanned at DingTalk may already have
+// created a robot there. Once cancellation succeeds this authorization cannot
+// write a Multica installation. A concurrent poll claims first or loses; a
+// completed installation is never rolled back by cancelling.
+func (s *ScanService) Cancel(ctx context.Context, target ScanTarget, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
+	defer cancel()
+	claim, err := s.sessions.claim(ctx, target.key())
+	if err != nil {
+		return err
+	}
+	if claim == nil {
+		return ErrScanBusy
+	}
+	defer claim.release(ctx)
+	session, err := s.get(ctx, target, id)
+	if err != nil {
+		return err
+	}
+	if session.Status != scanPending {
+		return nil
+	}
+	_, _, err = s.finish(ctx, claim, session, scanCancelled, nil)
+	return err
 }
 
 func (s *ScanService) get(ctx context.Context, target ScanTarget, id string) (scanSession, error) {
-	session, err := s.sessions.get(ctx, id)
+	session, err := s.sessions.get(ctx, target.key())
 	if err != nil {
 		return scanSession{}, err
 	}
-	if session.Target != target {
+	if session.Target != target || session.ID != id {
 		return scanSession{}, ErrScanSessionNotFound
 	}
 	return session, nil
@@ -217,6 +331,4 @@ func (s scanSession) pollStatus(now time.Time) (string, bool) {
 	return scanPending, !now.Before(s.NextPollAt)
 }
 
-func scanCodeAAD(id string) []byte {
-	return []byte("dingtalk:registration:" + id)
-}
+func scanAAD(id, kind string) []byte { return []byte("dingtalk:registration:" + id + ":" + kind) }

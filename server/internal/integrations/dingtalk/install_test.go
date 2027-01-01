@@ -49,6 +49,7 @@ type fakeInstallQueries struct {
 	// violation on the (channel_type, app_id) routing index — i.e. the pasted
 	// robot is already connected to a LIVE owner (the reclaim has run by then).
 	appIDTaken   bool
+	upsertError  error
 	upsertParams db.UpsertChannelInstallationParams
 	upsertCalled bool
 	rowID        pgtype.UUID
@@ -112,6 +113,9 @@ func (f *fakeInstallQueries) GetChannelInstallationOwnerByAppID(_ context.Contex
 func (f *fakeInstallQueries) UpsertChannelInstallation(_ context.Context, arg db.UpsertChannelInstallationParams) (db.ChannelInstallation, error) {
 	f.upsertCalled = true
 	f.upsertParams = arg
+	if f.upsertError != nil {
+		return db.ChannelInstallation{}, f.upsertError
+	}
 	if f.appIDTaken {
 		return db.ChannelInstallation{}, &pgconn.PgError{Code: "23505"}
 	}

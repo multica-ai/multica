@@ -20,42 +20,34 @@ end
 return 0
 `)
 
-// Use the shared Redis cache in multi-replica deployments and keep the same
-// lifecycle in memory for single-process self-hosted deployments.
+var saveClaimedScan = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('PSETEX', KEYS[2], ARGV[2], ARGV[3])
+return 1
+`)
+
+// One pending authorization per workspace/agent. Unlike a separate store per
+// browser session, this also serializes retries from different API replicas.
+// Redis is required in production; the map is only for isolated service tests.
 type scanSessions struct {
 	redis   redis.UniversalClient
 	mu      sync.Mutex
 	entries map[string]scanSession
-	claims  map[string]bool
+	claims  map[string]string
 }
 
 func newScanSessions(rdb redis.UniversalClient) *scanSessions {
-	return &scanSessions{redis: rdb, entries: make(map[string]scanSession), claims: make(map[string]bool)}
+	return &scanSessions{redis: rdb, entries: make(map[string]scanSession), claims: make(map[string]string)}
 }
 
-func (s *scanSessions) create(ctx context.Context, id string, session scanSession) error {
-	if s.redis != nil {
-		data, err := json.Marshal(session)
-		if err != nil {
-			return err
-		}
-		return s.redis.Set(ctx, scanSessionPrefix+id, data, time.Until(session.retainUntil())).Err()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	for key, entry := range s.entries {
-		if !now.Before(entry.retainUntil()) {
-			delete(s.entries, key)
-		}
-	}
-	s.entries[id] = session
-	return nil
+func (t ScanTarget) key() string {
+	// Redis hash tag keeps the claim and state in the same slot.
+	return scanSessionPrefix + "{" + t.WorkspaceID.String() + ":" + t.AgentID.String() + "}"
 }
 
-func (s *scanSessions) get(ctx context.Context, id string) (scanSession, error) {
+func (s *scanSessions) get(ctx context.Context, key string) (scanSession, error) {
 	if s.redis != nil {
-		raw, err := s.redis.Get(ctx, scanSessionPrefix+id).Bytes()
+		raw, err := s.redis.Get(ctx, key).Bytes()
 		if errors.Is(err, redis.Nil) {
 			return scanSession{}, ErrScanSessionNotFound
 		}
@@ -70,68 +62,89 @@ func (s *scanSessions) get(ctx context.Context, id string) (scanSession, error) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	session, ok := s.entries[id]
+	session, ok := s.entries[key]
 	if !ok || !time.Now().Before(session.retainUntil()) {
-		delete(s.entries, id)
+		delete(s.entries, key)
 		return scanSession{}, ErrScanSessionNotFound
 	}
 	return session, nil
 }
 
-func (s *scanSessions) save(ctx context.Context, id string, session scanSession) error {
+// A claim is required for every state transition, including creating a new QR
+// and cancelling. Store updates are fenced by the current claim token.
+type scanClaim struct {
+	store      *scanSessions
+	key, token string
+}
+
+func (s *scanSessions) claim(ctx context.Context, key string) (*scanClaim, error) {
+	token := uuid.NewString()
+	if s.redis != nil {
+		ok, err := s.redis.SetNX(ctx, key+":claim", token, 2*scanRequestTimeout).Result()
+		if err != nil || !ok {
+			return nil, err
+		}
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.claims[key] != "" {
+			return nil, nil
+		}
+		s.claims[key] = token
+	}
+	return &scanClaim{store: s, key: key, token: token}, nil
+}
+
+func (c *scanClaim) save(ctx context.Context, session scanSession) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ttl := time.Until(session.retainUntil())
 	if ttl <= 0 {
 		return ErrScanSessionNotFound
 	}
+	s := c.store
 	if s.redis != nil {
-		data, err := json.Marshal(session)
+		body, err := json.Marshal(session)
 		if err != nil {
 			return err
 		}
-		ok, err := s.redis.SetXX(ctx, scanSessionPrefix+id, data, ttl).Result()
-		if err == nil && !ok {
-			return ErrScanSessionNotFound
+		ok, err := saveClaimedScan.Run(ctx, s.redis, []string{c.key + ":claim", c.key}, c.token, ttl.Milliseconds(), body).Int()
+		if err != nil {
+			return err
 		}
-		return err
+		if ok != 1 {
+			return ErrScanBusy
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.entries[id]; !ok {
-		return ErrScanSessionNotFound
+	if s.claims[c.key] != c.token {
+		return ErrScanBusy
 	}
-	s.entries[id] = session
+	s.entries[c.key] = session
 	return nil
 }
 
-func (s *scanSessions) claim(ctx context.Context, id string) (release func(), err error) {
+func (c *scanClaim) release(ctx context.Context) {
+	s := c.store
 	if s.redis != nil {
-		key := scanSessionPrefix + id + ":poll"
-		token := uuid.NewString()
-		// The request and its database write have a shorter deadline than
-		// the claim, so a dropped process can't leave a permanent lock.
-		ok, err := s.redis.SetNX(ctx, key, token, 2*scanRequestTimeout).Result()
-		if err != nil || !ok {
-			return nil, err
-		}
-		return func() {
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			defer cancel()
-			_ = releaseScanClaim.Run(releaseCtx, s.redis, []string{key}, token).Err()
-		}, nil
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = releaseScanClaim.Run(releaseCtx, s.redis, []string{c.key + ":claim"}, c.token).Err()
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.claims[id] {
-		return nil, nil
+	if s.claims[c.key] == c.token {
+		delete(s.claims, c.key)
 	}
-	s.claims[id] = true
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.claims, id)
-	}, nil
 }
 
 func (s scanSession) retainUntil() time.Time {
+	if s.Status == scanPending {
+		return s.ExpiresAt
+	}
 	return s.ExpiresAt.Add(scanResultRetention)
 }

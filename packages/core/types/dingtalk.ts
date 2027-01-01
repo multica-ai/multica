@@ -46,7 +46,7 @@ export interface DingTalkScanSession {
 }
 
 export interface DingTalkScanStatus {
-  status: "pending" | "connected" | "expired" | "failed" | "conflict";
+  status: "pending" | "connected" | "expired" | "failed" | "conflict" | "cancelled";
 }
 
 /** One connected Multica bot observed in a DingTalk group. */

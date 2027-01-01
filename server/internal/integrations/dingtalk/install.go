@@ -192,20 +192,22 @@ func (s *InstallService) persistInstall(ctx context.Context, p installPersist) (
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return db.ChannelInstallation{}, fmt.Errorf("load current dingtalk installation: %w", err)
 	}
-	if err == nil && current.AppID != p.appIDKey {
-		if p.requireUnconnected {
-			previous, err := qtx.GetChannelInstallationInWorkspace(ctx, db.GetChannelInstallationInWorkspaceParams{
-				ID:          current.ID,
-				WorkspaceID: p.wsID,
-				ChannelType: string(TypeDingTalk),
-			})
-			if err != nil {
-				return db.ChannelInstallation{}, fmt.Errorf("check existing dingtalk installation: %w", err)
-			}
-			if previous.Status != "revoked" {
-				return db.ChannelInstallation{}, ErrAgentAlreadyConnected
-			}
+	// A QR authorization is create-only, even if its app ID happens to match the
+	// active robot. Never rotate credentials or touch its existing state.
+	if err == nil && p.requireUnconnected {
+		previous, err := qtx.GetChannelInstallationInWorkspace(ctx, db.GetChannelInstallationInWorkspaceParams{
+			ID:          current.ID,
+			WorkspaceID: p.wsID,
+			ChannelType: string(TypeDingTalk),
+		})
+		if err != nil {
+			return db.ChannelInstallation{}, fmt.Errorf("check existing dingtalk installation: %w", err)
 		}
+		if previous.Status != "revoked" {
+			return db.ChannelInstallation{}, ErrAgentAlreadyConnected
+		}
+	}
+	if err == nil && current.AppID != p.appIDKey {
 		if _, err := qtx.DeleteDingTalkInstallationForReplacement(ctx, db.DeleteDingTalkInstallationForReplacementParams{
 			InstallationID: current.ID,
 			WorkspaceID:    p.wsID,

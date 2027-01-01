@@ -5164,7 +5164,7 @@ export const DingTalkScanSessionSchema = z.object({
 
 export const DingTalkScanStatusSchema = z.object({
   status: z
-    .enum(["pending", "connected", "expired", "failed", "conflict"])
+    .enum(["pending", "connected", "expired", "failed", "conflict", "cancelled"])
     .catch("failed"),
 });
 

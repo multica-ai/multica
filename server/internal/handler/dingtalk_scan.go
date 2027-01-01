@@ -18,7 +18,7 @@ func (h *Handler) BeginDingTalkScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	target, ok := h.authorizeDingTalkInstallTarget(w, r)
+	target, ok := h.authorizeDingTalkInstallTarget(w, r, true)
 	if !ok {
 		return
 	}
@@ -36,7 +36,7 @@ func (h *Handler) PollDingTalkScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	target, ok := h.authorizeDingTalkInstallTarget(w, r)
+	target, ok := h.authorizeDingTalkInstallTarget(w, r, true)
 	if !ok {
 		return
 	}
@@ -56,7 +56,30 @@ func (h *Handler) PollDingTalkScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }
 
-func (h *Handler) authorizeDingTalkInstallTarget(w http.ResponseWriter, r *http.Request) (dingtalk.ScanTarget, bool) {
+// Cancel only the initiating user's authorization, not a connected robot.
+func (h *Handler) CancelDingTalkScan(w http.ResponseWriter, r *http.Request) {
+	if h.DingTalkScan == nil {
+		writeFeatureDisabled(w, "dingtalk_scan_not_configured", "dingtalk scan setup not enabled")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	target, ok := h.authorizeDingTalkInstallTarget(w, r, true)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "sessionId"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "dingtalk scan session not found")
+		return
+	}
+	if err := h.DingTalkScan.Cancel(r.Context(), target, id.String()); err != nil {
+		writeDingTalkScanError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) authorizeDingTalkInstallTarget(w http.ResponseWriter, r *http.Request, requireActive bool) (dingtalk.ScanTarget, bool) {
 	target := dingtalk.ScanTarget{}
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -86,6 +109,10 @@ func (h *Handler) authorizeDingTalkInstallTarget(w http.ResponseWriter, r *http.
 	if !h.canManageAgent(w, r, agent) {
 		return target, false
 	}
+	if requireActive && agent.ArchivedAt.Valid {
+		writeError(w, http.StatusConflict, "archived agents cannot authorize DingTalk robots")
+		return target, false
+	}
 	target.InitiatorID, ok = parseUUIDOrBadRequest(w, userID, "user id")
 	return target, ok
 }
@@ -94,6 +121,10 @@ func writeDingTalkScanError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, dingtalk.ErrScanSessionNotFound):
 		writeError(w, http.StatusNotFound, "dingtalk scan session not found")
+	case errors.Is(err, dingtalk.ErrAgentAlreadyConnected):
+		writeError(w, http.StatusConflict, "this agent already has a connected DingTalk robot")
+	case errors.Is(err, dingtalk.ErrScanBusy):
+		writeError(w, http.StatusConflict, "dingtalk scan session busy; retry shortly")
 	case errors.Is(err, dingtalk.ErrScanProvider):
 		writeError(w, http.StatusBadGateway, "dingtalk robot registration is unavailable")
 	default:

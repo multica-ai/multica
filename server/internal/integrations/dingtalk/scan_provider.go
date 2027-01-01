@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 const dingTalkRegistrationURL = "https://oapi.dingtalk.com/app/registration"
@@ -20,6 +18,7 @@ var ErrScanProvider = errors.New("dingtalk: robot registration is unavailable")
 type registrationClient struct {
 	baseURL string
 	http    *http.Client
+	source  string
 }
 
 type registrationReply struct {
@@ -34,16 +33,20 @@ type registrationReply struct {
 	AppSecret  string `json:"client_secret"`
 }
 
-// begin opens DingTalk's device flow with an unbranded registration request.
-// DingTalk returns a short-lived nonce which only the begin request consumes.
+// The QR provider is opt-in: only use a source issued by DingTalk for this
+// integration. The official OpenClaw connector is a reference implementation,
+// not evidence of a supported public contract for Multica.
 func (c registrationClient) begin(ctx context.Context) (registrationReply, error) {
-	init, err := c.request(ctx, "init", map[string]string{})
+	if strings.TrimSpace(c.source) == "" {
+		return registrationReply{}, ErrScanProvider
+	}
+	init, err := c.request(ctx, "init", map[string]string{"source": c.source})
 	if err != nil || init.Nonce == "" {
 		return registrationReply{}, ErrScanProvider
 	}
 	begin, err := c.request(ctx, "begin", map[string]string{"nonce": init.Nonce})
 	if err != nil || begin.DeviceCode == "" || !isDingTalkRegistrationURL(begin.QRCodeURL) ||
-		!validRegistrationSeconds(begin.ExpiresIn) || !validRegistrationSeconds(begin.Interval) {
+		begin.ExpiresIn <= 0 || begin.ExpiresIn > 7200 || begin.Interval <= 0 || begin.Interval > 60 {
 		return registrationReply{}, ErrScanProvider
 	}
 	return begin, nil
@@ -55,15 +58,11 @@ func (c registrationClient) poll(ctx context.Context, deviceCode string) (regist
 
 func isDingTalkRegistrationURL(raw string) bool {
 	link, err := url.Parse(raw)
-	if err != nil || link.Scheme != "https" || link.User != nil {
+	if err != nil || link.Scheme != "https" || link.User != nil || link.Port() != "" {
 		return false
 	}
 	host := strings.ToLower(link.Hostname())
 	return host == "dingtalk.com" || strings.HasSuffix(host, ".dingtalk.com")
-}
-
-func validRegistrationSeconds(seconds int64) bool {
-	return seconds > 0 && seconds <= math.MaxInt64/int64(time.Second)
 }
 
 func (c registrationClient) request(ctx context.Context, action string, payload map[string]string) (registrationReply, error) {

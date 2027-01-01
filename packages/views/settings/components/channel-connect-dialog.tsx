@@ -95,7 +95,7 @@ function ChannelConnectSteps({
     "scan",
   );
   const [dingtalkMethod, setDingTalkMethod] = useState<"scan" | "credentials">(
-    "scan",
+    "credentials",
   );
   const agent =
     initialAgent ?? agents.find((candidate) => candidate.id === agentId);

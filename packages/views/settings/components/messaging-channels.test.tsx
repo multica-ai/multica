@@ -65,6 +65,7 @@ vi.mock("@multica/core/api", async (original) => ({
       "registerDingTalkBYO",
       "beginDingTalkScan",
       "pollDingTalkScan",
+      "cancelDingTalkScan",
       "registerWecomBYO",
       "registerTelegramBot",
       "deleteLarkInstallation",
@@ -529,7 +530,18 @@ describe("shared connection dialog", () => {
     expect(api.registerWecomBYO).not.toHaveBeenCalled();
   });
 
-  it("offers DingTalk QR setup by default and can switch to the credential form", async () => {
+  it("does not expose a scan option on legacy or unconfigured DingTalk servers", async () => {
+    vi.mocked(api.listDingTalkInstallations).mockResolvedValue(listing() as never);
+    show(<ChannelConnectDialog agents={[agent]} initialAgent={agent} initialChannel="dingtalk" open onOpenChange={vi.fn()} />);
+    const dingtalk = await screen.findByRole("button", { name: "DingTalk" });
+    await waitFor(() => expect(dingtalk).toBeEnabled());
+    fireEvent.click(dingtalk);
+    expect(screen.getByLabelText("AppKey (Client ID)")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Connection method")).not.toBeInTheDocument();
+    expect(api.beginDingTalkScan).not.toHaveBeenCalled();
+  });
+
+  it("keeps the credential form as default, then starts and cancels opt-in DingTalk QR setup", async () => {
     vi.mocked(api.listDingTalkInstallations).mockResolvedValue({
       ...listing(),
       installations: [],
@@ -542,6 +554,7 @@ describe("shared connection dialog", () => {
       poll_interval_seconds: 2,
     });
     vi.mocked(api.pollDingTalkScan).mockResolvedValue({ status: "pending" });
+    vi.mocked(api.cancelDingTalkScan).mockResolvedValue(undefined);
     show(
       <ChannelConnectDialog
         agents={[agent]}
@@ -554,6 +567,11 @@ describe("shared connection dialog", () => {
     const dingtalk = await screen.findByRole("button", { name: "DingTalk" });
     await waitFor(() => expect(dingtalk).toBeEnabled());
     fireEvent.click(dingtalk);
+    expect(screen.getByLabelText("AppKey (Client ID)")).toBeInTheDocument();
+    expect(api.beginDingTalkScan).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Connection method"), {
+      target: { value: "scan" },
+    });
     await screen.findByText("Scan with the DingTalk app and authorize the robot.");
     expect(screen.getByLabelText("Connection method")).toHaveValue("scan");
     expect(api.beginDingTalkScan).toHaveBeenCalledOnce();
@@ -566,6 +584,7 @@ describe("shared connection dialog", () => {
       screen.queryByText("Scan with the DingTalk app and authorize the robot."),
     ).not.toBeInTheDocument();
     expect(api.registerDingTalkBYO).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.cancelDingTalkScan).toHaveBeenCalledWith("ws-1", agent.id, "first-scan"));
   });
 
   it("renews an expired DingTalk code and closes once the agent is connected", async () => {
@@ -599,6 +618,10 @@ describe("shared connection dialog", () => {
     const dingtalk = await screen.findByRole("button", { name: "DingTalk" });
     await waitFor(() => expect(dingtalk).toBeEnabled());
     fireEvent.click(dingtalk);
+    vi.mocked(api.cancelDingTalkScan).mockResolvedValue(undefined);
+    fireEvent.change(screen.getByLabelText("Connection method"), {
+      target: { value: "scan" },
+    });
     await screen.findByText("This QR code has expired.");
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Get a new code" }));

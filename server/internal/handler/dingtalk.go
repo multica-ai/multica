@@ -576,7 +576,7 @@ func (h *Handler) RegisterDingTalkBYO(w http.ResponseWriter, r *http.Request) {
 		writeFeatureDisabled(w, "dingtalk_not_configured", "dingtalk integration not enabled")
 		return
 	}
-	target, ok := h.authorizeDingTalkInstallTarget(w, r)
+	target, ok := h.authorizeDingTalkInstallTarget(w, r, false)
 	if !ok {
 		return
 	}

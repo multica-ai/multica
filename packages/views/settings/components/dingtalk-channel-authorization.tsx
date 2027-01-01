@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCode } from "react-qr-code";
 import { toast } from "sonner";
@@ -22,35 +22,70 @@ export function DingTalkChannelAuthorization({
 }) {
   const { t } = useT("settings");
   const queryClient = useQueryClient();
-  const [attempt, setAttempt] = useState(0);
   const [session, setSession] = useState<
     (DingTalkScanSession & { expiresAt: number }) | null
   >();
-  const begin = useRef<Promise<DingTalkScanSession | null> | null>(null);
+  const mounted = useRef(false);
+  const started = useRef(false);
+  const pending = useRef("");
   const announced = useRef(false);
 
+  // Follow the WeChat setup lifecycle: closing, switching methods, or an
+  // unmounted begin must cancel the outstanding authorization. A short conflict
+  // means the server is completing an in-flight poll; retry cancel rather than
+  // issuing another begin against an undecided install.
+  const cancelSession = useCallback(async (id: string) => {
+    for (let attempt = 0; attempt < 11; attempt++) {
+      try {
+        await api.cancelDingTalkScan(wsId, agentId, id);
+        await queryClient.invalidateQueries({ queryKey: dingtalkKeys.installations(wsId) });
+        return;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return;
+        if (!(error instanceof ApiError) || error.status !== 409 || attempt === 10) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+  }, [agentId, queryClient, wsId]);
+
+  const beginSession = useCallback(async () => {
+    setSession(undefined);
+    try {
+      if (pending.current) {
+        await cancelSession(pending.current);
+        pending.current = "";
+      }
+      if (!mounted.current) return;
+      const result = await api.beginDingTalkScan(wsId, agentId);
+      if (!mounted.current) {
+        if (result) void cancelSession(result.session_id).catch(() => undefined);
+        return;
+      }
+      pending.current = result?.session_id ?? "";
+      setSession(result && {
+        ...result,
+        expiresAt: Date.now() + result.expires_in_seconds * 1000,
+      });
+    } catch {
+      if (mounted.current) setSession(null);
+    }
+  }, [agentId, cancelSession, wsId]);
+
   useEffect(() => {
-    let closed = false;
-    // StrictMode replays the effect while the first QR request is in flight.
-    begin.current ??= api.beginDingTalkScan(wsId, agentId);
-    void begin.current.then(
-      (result) => {
-        if (closed) return;
-        setSession(
-          result && {
-            ...result,
-            expiresAt: Date.now() + result.expires_in_seconds * 1000,
-          },
-        );
-      },
-      () => {
-        if (!closed) setSession(null);
-      },
-    );
+    mounted.current = true;
     return () => {
-      closed = true;
+      mounted.current = false;
+      const id = pending.current;
+      pending.current = "";
+      if (id) void cancelSession(id).catch(() => undefined);
     };
-  }, [agentId, attempt, wsId]);
+  }, [cancelSession]);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void beginSession();
+  }, [beginSession]);
 
   const sessionId = session?.session_id ?? "";
   const poll = useQuery({
@@ -66,7 +101,8 @@ export function DingTalkChannelAuthorization({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: (count, error) =>
-      count < 2 && (!(error instanceof ApiError) || error.status >= 500),
+      count < 3 && (!(error instanceof ApiError) || error.status >= 500),
+    retryDelay: () => Math.max(1000, (session?.poll_interval_seconds ?? 1) * 1000),
     gcTime: 0,
   });
 
@@ -74,6 +110,7 @@ export function DingTalkChannelAuthorization({
   useEffect(() => {
     if (!connected || announced.current) return;
     announced.current = true;
+    pending.current = "";
     void queryClient.invalidateQueries({ queryKey: dingtalkKeys.installations(wsId) });
     toast.success(t(($) => $.channels.connect_success));
     onClose();
@@ -81,14 +118,16 @@ export function DingTalkChannelAuthorization({
 
   const status = session === undefined
     ? "loading"
-    : session === null || poll.isError
+    : session === null
       ? "failed"
-      : poll.data?.status ?? "pending";
+      : poll.isError
+        ? Date.now() >= session.expiresAt ? "expired" : "failed"
+        : poll.data?.status ?? "pending";
   const problem = status === "expired"
     ? t(($) => $.dingtalk.scan_expired)
     : status === "conflict"
       ? t(($) => $.dingtalk.scan_conflict)
-      : status === "failed"
+      : status === "failed" || status === "cancelled"
         ? t(($) => $.dingtalk.scan_failed)
         : null;
 
@@ -117,11 +156,7 @@ export function DingTalkChannelAuthorization({
       {problem ? (
         <DialogFooter>
           <Button
-            onClick={() => {
-              begin.current = null;
-              setSession(undefined);
-              setAttempt((value) => value + 1);
-            }}
+            onClick={() => void beginSession()}
           >
             {t(($) => $.dingtalk.scan_retry)}
           </Button>

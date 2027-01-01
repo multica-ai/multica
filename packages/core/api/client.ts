@@ -7178,6 +7178,14 @@ export class ApiClient {
     });
   }
 
+  async cancelDingTalkScan(workspaceId: string, agentId: string, sessionId: string): Promise<void> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    await this.fetch(
+      `/api/workspaces/${workspaceId}/dingtalk/install/${encodeURIComponent(sessionId)}?${search}`,
+      { method: "DELETE" },
+    );
+  }
+
   async listDingTalkGroups(
     workspaceId: string,
     params: ListDingTalkGroupsParams = {},
