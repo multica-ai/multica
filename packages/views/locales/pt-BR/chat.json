@@ -39,6 +39,7 @@
     "stop_tooltip": "Parar",
     "send_failed_toast": "Falha ao enviar a mensagem",
     "send_blocked_toast": "Mensagem não enviada — você não tem mais permissão para usar este agente",
+    "storage_full_toast": "Mensagem não enviada: o armazenamento de anexos do espaço de trabalho está cheio e não é possível copiar os arquivos",
     "runtime_required_toast": "Mensagem não enviada — vincule um runtime a este agente primeiro",
     "runtime_access_denied_toast": "O runtime privado deste agente não está acessível. Torne o runtime público ou vincule o agente a um runtime acessível.",
     "attachment_bind_failed_toast": "Mensagem enviada, mas os arquivos não foram anexados. Tente novamente em instantes.",

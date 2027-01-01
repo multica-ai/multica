@@ -4,6 +4,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactElement, 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
@@ -13,6 +14,7 @@ import { agentListOptions, memberListOptions } from "@multica/core/workspace/que
 import { projectListOptions } from "@multica/core/projects/queries";
 import type {
   Agent,
+  Attachment,
   ChatDraftRestore,
   ChatMessage,
   ChatMessagesPage,
@@ -957,6 +959,50 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
       expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
       expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+    });
+
+    it.each([
+      [chat.message_list.retry_action, { attachment_ids: ["copy-1"] }, null],
+      [chat.message_list.resend_action, { attachment_ids: ["copy-1"] }, null],
+      // A server that predates resend_message_id sends the text alone.
+      [chat.message_list.retry_action, {}, chat.input.attachment_bind_failed_toast],
+      [
+        chat.message_list.retry_action,
+        new ApiError("full", 403, "Forbidden", { code: "storage_limit_reached" }),
+        chat.input.storage_full_toast,
+      ],
+    ] as const)("%s asks the server to copy the message's files (%j)", async (name, outcome, warning) => {
+      const qc = makeQueryClient();
+      const file = { id: "att-1", filename: "mock.png", content_type: "image/png", url: "/mock.png" };
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
+        {
+          ...assistantMessage("msg-ask", SESSION_A, "use this", "2026-12-20T00:01:00Z"),
+          role: "user", task_id: TASK_1, attachments: [file as Attachment],
+        },
+        {
+          ...assistantMessage("msg-failed", SESSION_A, "disconnected", "2026-12-20T00:02:00Z"),
+          task_id: TASK_2, input_task_id: TASK_1, failure_reason: "agent_error.provider_network",
+        },
+      ]));
+      if (outcome instanceof ApiError) mocks.sendChatMessage.mockRejectedValue(outcome);
+      else mocks.sendChatMessage.mockResolvedValue({
+        message_id: "msg-resent", task_id: "task-new", created_at: "2026-12-20T00:03:00Z", ...outcome,
+      });
+      const error = vi.spyOn(toast, "error");
+      // Hold the refetch after the send: this checks the row the send itself writes.
+      mocks.listChatMessagesPage.mockReturnValue(new Promise(() => {}));
+      renderWithProviders(qc, <ChatPage />);
+
+      fireEvent.click(screen.getByRole("button", { name }));
+
+      await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+      const [sentTo, text, ids, options] = mocks.sendChatMessage.mock.calls[0]!;
+      expect([sentTo, text, ids, options.resendMessageId]).toEqual([SESSION_A, "use this", undefined, "msg-ask"]);
+      await waitFor(() => expect(qc.getQueryData<{ pages: ChatMessagesPage[] }>(chatKeys.messagesPage(SESSION_A))
+        ?.pages[0]?.messages.some((m) => m.id === "msg-resent")).toBe(!(outcome instanceof ApiError)));
+      if (warning) await waitFor(() => expect(error).toHaveBeenCalledWith(warning));
+      else expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
     });
 
     describe("scroll position after sending", () => {

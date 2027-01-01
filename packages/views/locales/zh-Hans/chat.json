@@ -37,6 +37,7 @@
     "stop_tooltip": "停止",
     "send_failed_toast": "发送消息失败",
     "send_blocked_toast": "消息未发送——你已没有该智能体的使用权限",
+    "storage_full_toast": "消息未发送——工作区的附件存储已满，无法复制文件",
     "runtime_required_toast": "消息未发送——请先为该智能体绑定运行时",
     "runtime_access_denied_toast": "无法访问该智能体的私有运行时。请将该运行时设为公开，或将智能体绑定到可用的运行时。",
     "attachment_bind_failed_toast": "消息已发送，但文件未能附加。请稍后重试。",

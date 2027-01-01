@@ -313,12 +313,16 @@ export function ChatConversationBody({
   );
 
   const handleResendMessage = useCallback(
-    (message: ChatMessage) =>
-      quote?.onQuote && message.quoted_message
-        ? handleSend(message.content, undefined, undefined, undefined, {
-            quotedMessage: message.quoted_message,
+    (message: ChatMessage) => {
+      const quotedMessage = quote?.onQuote ? message.quoted_message : undefined;
+      const resendMessageId = message.attachments?.length ? message.id : undefined;
+      return quotedMessage || resendMessageId
+        ? handleSend(message.content, undefined, undefined, message.attachments, {
+            quotedMessage: quotedMessage ?? undefined,
+            resendMessageId,
           })
-        : handleSend(message.content),
+        : handleSend(message.content);
+    },
     [handleSend, quote?.onQuote],
   );
 
