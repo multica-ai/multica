@@ -312,6 +312,7 @@ Use `list`, `get <id>`, or `cancel <id>` to inspect or cancel a wakeup. During a
 ```bash
 multica agent list
 multica agent get <agent-id>
+multica agent quota <agent-id> --output json
 multica agent create --help
 multica agent update <agent-id> --help
 
@@ -325,6 +326,8 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 `multica agent list` leaves out each agent's instructions and the descriptions of its skills. Use `multica agent get <agent-id>` to read them.
+
+`multica agent quota` reads the latest snapshot you can access without starting a run or calling the provider. Check `quota_state` first. A `null` result for `rate_limits` means unknown, even when the runtime is online.
 
 To detach several skills, pass comma-separated IDs to `remove`. It stops at the first error and keeps earlier removals. Check `multica agent skills list <agent-id>` before retrying.
 

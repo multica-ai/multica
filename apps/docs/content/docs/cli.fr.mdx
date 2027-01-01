@@ -312,6 +312,7 @@ Utilisez `list`, `get <id>` ou `cancel <id>` pour consulter ou annuler un révei
 ```bash
 multica agent list
 multica agent get <agent-id>
+multica agent quota <agent-id> --output json
 multica agent create --help
 multica agent update <agent-id> --help
 
@@ -325,6 +326,8 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 `multica agent list` n'inclut ni les instructions des agents ni la description de leurs skills. Utilisez `multica agent get <agent-id>` pour les lire.
+
+`multica agent quota` lit le dernier relevé auquel vous avez accès sans lancer de tâche ni contacter le fournisseur. Consultez d’abord `quota_state`. Si `rate_limits` vaut `null`, le quota est inconnu, même si le runtime est en ligne.
 
 Pour détacher plusieurs skills, passez leurs ID séparés par des virgules à `remove`. La commande s'arrête à la première erreur sans rétablir les liens déjà supprimés. Vérifiez la liste avec `multica agent skills list <agent-id>` avant de réessayer.
 

@@ -150,6 +150,10 @@ Sur le Web et dans l’application de bureau, cliquez sur **Quota des environnem
 
 Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
 
+Pour limiter un runtime Antigravity dédié aux fenêtres **Gemini Models** / **Gemini Pro** / **Gemini Flash** encore valides, indiquez son ID dans `MULTICA_GEMINI_QUOTA_RUNTIME_ID` dans l’environnement du daemon. Les autres runtimes conservent tous les groupes.
+
+Mettez d’abord le serveur à jour. Pour transmettre le solde du compte DeepSeek, définissez `MULTICA_DSH_QUOTA_RUNTIME_ID` avec l’ID d’un runtime DSH intégré privé et non partagé. Un outil externe doit tenir à jour `~/.dsh/.dshw-usage.json` pour ce compte. Multica vérifie que `DSH_HOME` et `~/.dsh` utilisent le même fichier `.credentials.yaml` sans lire son contenu. Seul le propriétaire peut consulter le solde en CNY pendant les 15 minutes suivant le relevé.
+
 ## Configuration MCP locale [#local-mcp]
 
 Quand aucune configuration MCP n'est enregistrée sur un agent, Multica ne transmet aucun réglage MCP et l'outil lit comme d'habitude sa propre configuration sur cette machine.

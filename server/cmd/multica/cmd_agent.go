@@ -155,6 +155,7 @@ var agentSkillsRemoveCmd = &cobra.Command{
 func init() {
 	agentCmd.AddCommand(agentListCmd)
 	agentCmd.AddCommand(agentGetCmd)
+	agentCmd.AddCommand(agentQuotaCmd)
 	agentCmd.AddCommand(agentCreateCmd)
 	agentCmd.AddCommand(agentUpdateCmd)
 	agentCmd.AddCommand(agentArchiveCmd)
@@ -178,6 +179,7 @@ func init() {
 
 	// agent get
 	agentGetCmd.Flags().String("output", "json", "Output format: table or json")
+	agentQuotaCmd.Flags().String("output", "json", "Output format: json")
 
 	// agent create
 	agentCreateCmd.Flags().String("name", "", "Agent name (required)")

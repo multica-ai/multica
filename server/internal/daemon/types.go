@@ -24,6 +24,9 @@ type AgentEntry struct {
 
 // Runtime represents a registered daemon runtime.
 type Runtime struct {
+	Visibility string   `json:"visibility,omitempty"`
+	SharedWith []string `json:"shared_with,omitempty"`
+
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`

@@ -151,6 +151,10 @@ multica daemon autostart disable
 
 Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
+如需让专用 Antigravity 运行时只显示尚未重置的 **Gemini Models** / **Gemini Pro** / **Gemini Flash** 额度窗口，在守护进程环境中将 `MULTICA_GEMINI_QUOTA_RUNTIME_ID` 设为该运行时的 ID。其他运行时保留全部额度池。
+
+请先升级服务端。如需上报 DeepSeek 账户余额，将 `MULTICA_DSH_QUOTA_RUNTIME_ID` 设为未共享的私有内置 DSH 运行时 ID。需要外部工具为该账户维护 `~/.dsh/.dshw-usage.json`。Multica 会核对 `DSH_HOME` 和 `~/.dsh` 使用的 `.credentials.yaml` 是否为同一文件，不读取凭据内容。只有所有者能在采样后 15 分钟内查看人民币余额。
+
 ## 本机 MCP 配置 [#local-mcp]
 
 智能体没有保存 MCP 配置时，Multica 不向工具传任何 MCP 设置，工具照常读取这台电脑上它自己的配置。

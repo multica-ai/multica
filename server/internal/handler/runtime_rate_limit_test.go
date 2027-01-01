@@ -224,6 +224,39 @@ func TestRuntimeRateLimits_ReportByRuntimeAndWorkspaceList(t *testing.T) {
 	}
 }
 
+func TestRuntimeRateLimits_DSHBalanceVisibility(t *testing.T) {
+	id := dbfx.Runtime(t, "wallet", testutil.Cols{"provider": "dsh"})
+	dbfx.Cleanup(t, `DELETE FROM runtime_rate_limit WHERE runtime_id = $1`, id)
+	check := func(want bool) {
+		t.Helper()
+		var list struct {
+			RateLimits map[string]*runtimeRateLimitSnapshot `json:"rate_limits"`
+		}
+		testutil.Call(t, testHandler.ListRuntimeRateLimits, newRequest(http.MethodGet, "/api/runtimes/rate-limits", nil)).Want(http.StatusOK).JSON(&list)
+		if (list.RateLimits[id] != nil) != want || (getRateLimits(t, id).RateLimits != nil) != want {
+			t.Fatalf("expected wallet visibility %v in list and detail", want)
+		}
+	}
+	report := func(age time.Duration, want int) {
+		t.Helper()
+		snap := map[string]any{"observed_at": time.Now().Add(-age), "windows": []any{},
+			"credits": map[string]any{"has_credits": true, "balance": "¥0.00000000"}}
+		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+id+"/rate-limits", map[string]any{"rate_limits": snap}), "runtimeId", id)
+		testutil.Call(t, testHandler.ReportRuntimeRateLimits, req).Want(want)
+	}
+	report(16*time.Minute, http.StatusNoContent)
+	check(false)
+	report(time.Minute, http.StatusNoContent)
+	check(true)
+	dbfx.Exec(t, `UPDATE agent_runtime SET visibility='public' WHERE id=$1`, id)
+	report(0, http.StatusForbidden)
+	check(false)
+	other := dbfx.User(t, "wallet-reader@example.com", "Wallet reader")
+	dbfx.Exec(t, `UPDATE agent_runtime SET visibility='private', shared_with=ARRAY[$2::uuid] WHERE id=$1`, id, other)
+	report(0, http.StatusForbidden)
+	check(false)
+}
+
 func TestRuntimeRateLimits_RealtimeVisibilityScope(t *testing.T) {
 	sharedUserID := dbfx.User(t, "rate-limits-shared-recipient@example.com", "Shared Recipient")
 	dbfx.Member(t, testWorkspaceID, sharedUserID, "member")

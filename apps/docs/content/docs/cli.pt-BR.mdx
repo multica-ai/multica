@@ -312,6 +312,7 @@ Use `list`, `get <id>` ou `cancel <id>` para inspecionar ou cancelar um desperta
 ```bash
 multica agent list
 multica agent get <agent-id>
+multica agent quota <agent-id> --output json
 multica agent create --help
 multica agent update <agent-id> --help
 
@@ -325,6 +326,8 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 `multica agent list` não inclui as instruções dos agentes nem a descrição das skills. Use `multica agent get <agent-id>` para lê-las.
+
+`multica agent quota` lê o último registro ao qual você tem acesso sem iniciar uma execução nem consultar o provedor. Confira `quota_state` primeiro. Se `rate_limits` for `null`, a cota é desconhecida, mesmo com o runtime online.
 
 Para desvincular várias skills, passe os IDs separados por vírgulas a `remove`. O comando para no primeiro erro e não restaura os vínculos já removidos. Confira a lista com `multica agent skills list <agent-id>` antes de tentar de novo.
 

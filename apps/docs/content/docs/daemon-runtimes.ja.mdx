@@ -150,6 +150,10 @@ Web 版とデスクトップ版では、左のナビゲーションバー下部�
 
 Claude Code はタスク実行中に CLI が送るイベントから更新され、Codex・Antigravity（`agy` 1.5.22 以降）・Grok CLI はアイドル時にも各公式 CLI の読み取り専用コマンドで定期確認します（ローカルの OAuth トークンを直接読み取ることはありません）。それより古い `agy` ではバックグラウンド確認をスキップします。API キーのアカウントにはプランの上限はありません。
 
+専用の Antigravity ランタイムでリセット前の **Gemini Models** / **Gemini Pro** / **Gemini Flash** の期間だけを表示するには、デーモンの環境変数 `MULTICA_GEMINI_QUOTA_RUNTIME_ID` にその ID を設定します。他のランタイムではすべてのグループを表示します。
+
+先にサーバーを更新してください。DeepSeek アカウントの残高を報告するには、共有していない非公開の組み込み DSH ランタイムの ID を `MULTICA_DSH_QUOTA_RUNTIME_ID` に設定します。このアカウントの `~/.dsh/.dshw-usage.json` を更新する外部ツールが必要です。Multica は内容を読み取らずに `DSH_HOME` と `~/.dsh` の `.credentials.yaml` が同じファイルか確認します。人民元残高を表示できるのは所有者だけで、取得から 15 分間有効です。
+
 ## ローカルの MCP 設定 [#local-mcp]
 
 エージェントに MCP 設定が保存されていない場合、Multica は MCP の設定を何も渡さず、ツールはそのコンピューター上の自身の設定をいつもどおり読み込みます。

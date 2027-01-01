@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -205,7 +206,16 @@ func (d *Daemon) collectRateLimitProbeTargets(ctx context.Context) []rateLimitPr
 	var order []string
 	for _, id := range ids {
 		rt := d.findRuntime(id)
-		if rt == nil || !agent.SupportsRateLimitProbe(rt.Provider) {
+		if rt == nil {
+			continue
+		}
+		if dshQuotaTarget(rt) {
+			key := "dsh/" + rt.ID
+			byKey[key] = &rateLimitProbeTarget{key: key, provider: rt.Provider, runtimeIDs: []string{rt.ID}}
+			order = append(order, key)
+			continue
+		}
+		if !agent.SupportsRateLimitProbe(rt.Provider) {
 			continue
 		}
 		var execPath string
@@ -257,7 +267,13 @@ func (d *Daemon) probeRateLimitsRound(ctx context.Context, state *rateLimitProbe
 		if state.skipped[target.key] {
 			continue
 		}
-		snap, err := probeRateLimits(ctx, target.provider, target.cmd)
+		var snap *agent.RateLimitSnapshot
+		var err error
+		if target.provider == "dsh" {
+			snap = dshQuotaSnapshot(d.findRuntime(target.runtimeIDs[0]), time.Now())
+		} else {
+			snap, err = probeRateLimits(ctx, target.provider, target.cmd)
+		}
 		if errors.Is(err, agent.ErrRateLimitProbePermanentSkip) {
 			state.skipped[target.key] = true
 			d.logger.Debug("rate limit probe permanently skipped for runtime target", "provider", target.provider)
@@ -274,14 +290,19 @@ func (d *Daemon) probeRateLimitsRound(ctx context.Context, state *rateLimitProbe
 			if ctx.Err() != nil || state.disabled {
 				return
 			}
-			if d.hasPostedRateLimits(runtimeID, *snap) {
+			report := *snap
+			if target.provider == "antigravity" && runtimeID != "" && runtimeID == os.Getenv("MULTICA_GEMINI_QUOTA_RUNTIME_ID") {
+				report, _ = agent.GeminiQuota(report, "", time.Now())
+			}
+			// A fresh wallet sample matters even if the amount is unchanged.
+			if target.provider != "dsh" && d.hasPostedRateLimits(runtimeID, report) {
 				continue
 			}
 			postCtx, cancel := context.WithTimeout(ctx, rateLimitReportTimeout)
-			err := d.client.ReportRuntimeRateLimits(postCtx, runtimeID, *snap)
+			err := d.client.ReportRuntimeRateLimits(postCtx, runtimeID, report)
 			cancel()
 			if err == nil {
-				d.recordPostedRateLimits(runtimeID, *snap)
+				d.recordPostedRateLimits(runtimeID, report)
 				continue
 			}
 			if isRateLimitEndpointUnsupported(err) {
