@@ -77,6 +77,7 @@ describe("model capability lookup", () => {
             { value: "low", label: "Low" },
             { value: "high", label: "High" },
             { value: "xhigh", label: "Extra high" },
+            { value: "ultra", label: "Ultra" },
           ],
         },
       },
@@ -103,6 +104,14 @@ describe("model capability lookup", () => {
     expect(antigravityInheritedThinkingLevel(neonHigh, "gemini-4-neon-high", "antigravity")).toEqual({
       value: "high",
       label: "High",
+    });
+
+    // Any catalog-advertised level suffix (not just a hardcoded list) resolves.
+    const neonUltra = findModelCapabilityEntry(AGY_MODELS, "gemini-4-neon-ultra", "antigravity");
+    expect(neonUltra?.id).toBe("gemini-4-neon");
+    expect(antigravityInheritedThinkingLevel(neonUltra, "gemini-4-neon-ultra", "antigravity")).toEqual({
+      value: "ultra",
+      label: "Ultra",
     });
 
     const neonBase = findModelCapabilityEntry(AGY_MODELS, "gemini-4-neon", "antigravity");

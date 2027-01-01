@@ -8,14 +8,17 @@ const CLAUDE_CONTEXT_WINDOW_TAG = /\[[1-9]\d*[km]\]$/;
 // Antigravity legacy persisted models may carry a trailing effort suffix
 // (for example, gemini-4-neon-high) while modern discovery groups variants
 // under their base model ID (gemini-4-neon) with per-model supported_levels.
-const ANTIGRAVITY_EFFORT_SUFFIX = /^(.+)-(none|low|medium|high|xhigh|max)$/;
-
-export function parseAntigravityEffortVariant(
+// Match `<entry.id>-<level.value>` directly against the catalog's advertised
+// `supported_levels` rather than hardcoding a fixed suffix list so new CLI
+// effort levels (such as `minimal` or `ultra`) stay in sync automatically.
+function matchAntigravityEffortVariant(
+  entry: RuntimeModel,
   model: string,
-): { baseId: string; level: string } | null {
-  const match = ANTIGRAVITY_EFFORT_SUFFIX.exec(model);
-  if (!match) return null;
-  return { baseId: match[1]!, level: match[2]! };
+): RuntimeModelThinkingLevel | undefined {
+  if (!entry.id || !model.startsWith(`${entry.id}-`)) return undefined;
+  const suffix = model.slice(entry.id.length + 1);
+  if (!suffix) return undefined;
+  return entry.thinking?.supported_levels.find((l) => l.value === suffix);
 }
 
 export function modelIdForCapabilityLookup(
@@ -47,12 +50,8 @@ export function findModelCapabilityEntry(
     // antigravityModelError and CheckThinkingLevelWith).
     const exact = models.find((entry) => entry.id === model);
     if (exact) return exact;
-    const variant = parseAntigravityEffortVariant(model);
-    if (!variant) return undefined;
     return models.find(
-      (entry) =>
-        entry.id === variant.baseId &&
-        entry.thinking?.supported_levels.some((l) => l.value === variant.level),
+      (entry) => matchAntigravityEffortVariant(entry, model) !== undefined,
     );
   }
   const lookupId = modelIdForCapabilityLookup(provider, model);
@@ -81,9 +80,7 @@ export function antigravityInheritedThinkingLevel(
   if (provider !== "antigravity" || !entry || entry.id === model) {
     return undefined;
   }
-  const variant = parseAntigravityEffortVariant(model);
-  if (!variant || variant.baseId !== entry.id) return undefined;
-  return entry.thinking?.supported_levels.find((l) => l.value === variant.level);
+  return matchAntigravityEffortVariant(entry, model);
 }
 
 /**

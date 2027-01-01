@@ -144,6 +144,30 @@ describe("buildModelChangeUpdate (MUL-5390)", () => {
     ).toEqual({ model: "" });
   });
 
+  it("clears thinking_level when clearing the model for Antigravity", () => {
+    expect(
+      buildModelChangeUpdate({
+        provider: "antigravity",
+        model: "",
+        thinkingLevel: "high",
+        serviceTier: "",
+        catalog: CATALOG,
+      }),
+    ).toEqual({ model: "", thinking_level: "" });
+
+    // Even when the catalog is unavailable (offline runtime), the API still
+    // rejects an Antigravity thinking_level with no model, so clear it too.
+    expect(
+      buildModelChangeUpdate({
+        provider: "antigravity",
+        model: "",
+        thinkingLevel: "high",
+        serviceTier: "",
+        catalog: null,
+      }),
+    ).toEqual({ model: "", thinking_level: "" });
+  });
+
   it("leaves overrides untouched for a model missing from the catalog", () => {
     expect(
       buildModelChangeUpdate({
