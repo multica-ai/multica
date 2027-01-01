@@ -54,6 +54,7 @@ import {
   RUNTIME_TYPES,
   buildRuntimeCatalog,
   formatCommandLine,
+  getDefaultCommandForFamily,
   parseCommandLine,
   profileRuntimeType,
   runtimeTypeLabel,
@@ -787,12 +788,20 @@ function ProfileDetailsForm({
   );
   const [bindingMachine, setBindingMachine] = useState("");
 
-  const [values, setValues] = useState<ProfileFormValues>({
-    displayName: profile?.display_name ?? "",
-    commandLine: profile
+  // Prefill the command line for new profiles from the selected family. The
+  // details form only mounts after a family is picked, and manual edits land
+  // in state afterwards, so nothing typed by the user is ever clobbered.
+  const [values, setValues] = useState<ProfileFormValues>(() => {
+    const commandLine = profile
       ? formatCommandLine(profile.command_name, profile.fixed_args)
-      : "",
-    description: profile?.description ?? "",
+      : mode === "create"
+        ? getDefaultCommandForFamily(family) ?? ""
+        : "";
+    return {
+      displayName: profile?.display_name ?? "",
+      commandLine,
+      description: profile?.description ?? "",
+    };
   });
   const [errors, setErrors] = useState<ProfileFormErrorField[]>([]);
   // Server-side error surfaced under the display-name field (duplicate) or

@@ -368,6 +368,56 @@ describe("RuntimeProfilesDialog", () => {
     });
   });
 
+  it("prefills the launch command with the default for known providers", async () => {
+    renderDialog({ intent: "create" });
+
+    // Select Codex family (known provider)
+    fireEvent.click(screen.getByRole("button", { name: /codex/i }));
+
+    // Command field should be prefilled with the default command
+    expect(screen.getByLabelText("Command")).toHaveValue("codex");
+  });
+
+  it("prefills cursor-agent command for cursor family", async () => {
+    renderDialog({ intent: "create" });
+
+    // Select Cursor family (known provider with cursor-agent command)
+    fireEvent.click(screen.getByRole("button", { name: /^cursor$/i }));
+
+    // Command field should be prefilled with cursor-agent
+    expect(screen.getByLabelText("Command")).toHaveValue("cursor-agent");
+  });
+
+  it("prefills opencode command for opencode family", async () => {
+    renderDialog({ intent: "create" });
+
+    // Select OpenCode family
+    fireEvent.click(screen.getByRole("button", { name: /^opencode$/i }));
+
+    // Command field should be prefilled with opencode
+    expect(screen.getByLabelText("Command")).toHaveValue("opencode");
+  });
+
+  it("prefills the omp command for the Oh-My-Pi target", async () => {
+    renderDialog({ intent: "create" });
+
+    // Select the Oh-My-Pi target
+    fireEvent.click(screen.getByRole("button", { name: "Oh-My-Pi" }));
+
+    // Command field should be prefilled with the omp executable
+    expect(screen.getByLabelText("Command")).toHaveValue("omp");
+  });
+
+  it("does not prefill when editing an existing profile", () => {
+    renderDialog({
+      intent: "edit",
+      initialProfile: profile({ command_name: "custom-cmd", fixed_args: ["--flag"] }),
+    });
+
+    // Command field should show the existing command, not the default
+    expect(screen.getByLabelText("Command")).toHaveValue("custom-cmd --flag");
+  });
+
   it("opens a custom runtime directly in edit mode", () => {
     renderDialog({
       intent: "edit",
