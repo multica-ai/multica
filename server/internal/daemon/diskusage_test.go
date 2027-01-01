@@ -854,3 +854,55 @@ func TestScanDiskUsageRootsCountsDeepNestedProfileOnlyOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestScanDiskUsageRootsOmitsOnlyEmptyNamespaces(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ownFile string
+		keep    bool
+	}{
+		{name: "namespace_only"},
+		{name: "legacy_run", ownFile: "ws/task/payload", keep: true},
+		{name: "repo_cache", ownFile: ".repos/ws/repo/objects/payload", keep: true},
+		{name: "trash", ownFile: filepath.Join(gcTrashDirName, newTrashEntryName("removed"), "payload"), keep: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			child := filepath.Join(parent, "dev")
+			write := func(path string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(child, "child-ws", "child-task", "payload"))
+			if tc.ownFile != "" {
+				write(filepath.Join(parent, filepath.FromSlash(tc.ownFile)))
+			}
+			report, err := ScanDiskUsageRoots([]DiskUsageRoot{
+				{Profile: "team", Root: parent, OmitIfEmpty: true},
+				{Profile: "team/dev", Root: child},
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRoots := 1
+			if tc.keep {
+				wantRoots = 2
+			}
+			if len(report.Roots) != wantRoots {
+				t.Fatalf("roots = %d, want %d: %+v", len(report.Roots), wantRoots, report.Roots)
+			}
+			if tc.keep && report.Roots[0].Profile != "team" {
+				t.Fatal("legacy storage lost its parent profile")
+			}
+			childReport := report.Roots[len(report.Roots)-1]
+			if childReport.Profile != "team/dev" || childReport.Report.TotalTaskCount != 1 || childReport.Report.TotalSizeBytes != 1 {
+				t.Fatalf("nested run was not counted exactly once: %+v", childReport)
+			}
+		})
+	}
+}
