@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createShortcutChord, createShortcutSequence } from "./definitions";
 import { configureShortcutPlatform, configureShortcutRuntime } from "./platform";
 import {
+  findSavedShortcutAction,
   findShortcutConflict,
   getShortcut,
   migrateShortcutState,
@@ -106,6 +107,34 @@ describe("shortcut store", () => {
     const custom = createShortcutChord("G", { primary: true });
     useShortcutStore.getState().setShortcut("goInbox", custom);
     expect(findShortcutConflict("goChat", custom)).toBe("goInbox");
+  });
+
+  it("names the action whose saved binding a keypress answers, and never a default", () => {
+    configureShortcutPlatform("macos");
+    const event = {
+      key: "t",
+      code: "KeyT",
+      metaKey: false,
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+    } as KeyboardEvent;
+
+    // Nothing saved: Jump to top's default T is not a saved binding.
+    expect(findSavedShortcutAction(event)).toBeNull();
+
+    // An older release had no Jump to top, so Reply could be bound to T;
+    // that config comes back on upgrade and still owns the key.
+    const restored = migrateShortcutState({ overrides: { replyToIssue: "T" } }, 1);
+    useShortcutStore.setState({ overrides: restored.overrides });
+    expect(findSavedShortcutAction(event)).toBe("replyToIssue");
+    expect(getShortcut("jumpToIssueTop")).toEqual(createShortcutChord("T"));
+
+    // A saved sequence is followed by the sequence handler, which runs first.
+    useShortcutStore.setState({
+      overrides: { goSettings: createShortcutSequence("T", createShortcutChord("S")) },
+    });
+    expect(findSavedShortcutAction(event)).toBeNull();
   });
 
   it("treats an Option chord saved under its glyph as taken by the same keypress", () => {
