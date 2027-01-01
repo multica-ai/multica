@@ -114,11 +114,11 @@
     "leader_placeholder": "Selecione um agente líder",
     "members_label": "Membros adicionais",
     "members_optional": "(opcional)",
-    "members_hint": "O líder pode delegar subtarefas a esses membros.",
-    "members_placeholder": "Adicione agentes ou membros do espaço de trabalho",
+    "members_hint": "O líder pode delegar trabalho a esses membros.",
+    "members_placeholder": "Adicione agentes, membros do espaço de trabalho ou squads",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Remover {{name}}",
-    "picker_search_placeholder": "Buscar agentes e membros...",
+    "picker_search_placeholder": "Buscar agentes, membros e squads...",
     "group_my_agents": "Meus agentes",
     "group_workspace_agents": "Agentes do espaço de trabalho",
     "group_members": "Membros",
@@ -129,7 +129,8 @@
     "submitting": "Criando...",
     "toast_created": "Squad criado",
     "toast_failed": "Falha ao criar o squad",
-    "toast_member_add_failed": "Falha ao adicionar {{name}}: {{error}}"
+    "toast_member_add_failed": "Falha ao adicionar {{name}}: {{error}}",
+    "group_squads": "Squads"
   },
   "create_project": {
     "title": "Novo projeto",

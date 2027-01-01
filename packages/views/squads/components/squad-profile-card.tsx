@@ -107,6 +107,7 @@ export function SquadProfileCard({ squadId }: SquadProfileCardProps) {
           memberCount={memberCount}
           leaderId={squad.leader_id}
           agents={agents}
+          squads={squads}
           wsMembers={wsMembers}
           canOpenProfile={canOpenProfile}
         />
@@ -120,6 +121,7 @@ function MembersList({
   memberCount,
   leaderId,
   agents,
+  squads,
   wsMembers,
   canOpenProfile,
 }: {
@@ -127,6 +129,7 @@ function MembersList({
   memberCount: number;
   leaderId: string;
   agents: { id: string; name: string }[];
+  squads: { id: string; name: string }[];
   wsMembers: { user_id: string; name: string; role: string }[];
   canOpenProfile: boolean;
 }) {
@@ -149,11 +152,16 @@ function MembersList({
             m.member_type === "agent"
               ? agents.find((a) => a.id === m.member_id)?.name ??
                 m.member_id.slice(0, 8)
+              : m.member_type === "squad"
+                ? squads.find((s) => s.id === m.member_id)?.name ??
+                  m.member_id.slice(0, 8)
               : wsMembers.find((u) => u.user_id === m.member_id)?.name ??
                 m.member_id.slice(0, 8);
           const href =
             m.member_type === "agent"
               ? p.agentDetail(m.member_id)
+              : m.member_type === "squad"
+                ? p.squadDetail(m.member_id)
               : p.memberDetail(m.member_id);
           const memberRole =
             m.member_type === "member"

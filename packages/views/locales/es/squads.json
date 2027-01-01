@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "Agente",
-    "member": "Miembro"
+    "member": "Miembro",
+    "squad": "Squad"
   },
   "archive_dialog": {
     "title": "¿Archivar este squad?",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "Añadir miembro",
-    "description": "Elige miembros del espacio de trabajo o agentes.",
+    "description": "Elige miembros del espacio de trabajo, agentes o squads.",
     "label_member": "Miembro",
     "label_role": "Rol",
     "label_optional": "(opcional)",
     "cancel": "Cancelar",
-    "select_target": "Selecciona un miembro o agente",
-    "search_placeholder": "Buscar miembros o agentes...",
+    "select_target": "Selecciona un miembro, agente o squad",
+    "search_placeholder": "Buscar miembros, agentes o squads...",
     "members_section": "Miembros",
     "agents_section": "Agentes",
     "role_placeholder": "p. ej., Revisor, Líder de frontend",
-    "add": "Añadir"
+    "add": "Añadir",
+    "squads_section": "Squads"
   },
   "role_editor": {
     "empty": "Añadir rol…",
@@ -72,7 +74,7 @@
     "issue_status_blocked": "bloqueada",
     "active_issue_more": "y {{count}} más",
     "empty_title": "Aún no hay miembros",
-    "empty_description": "Añade agentes o miembros para que reciban las tareas asignadas a este squad."
+    "empty_description": "Añade agentes, miembros o squads para que reciban las tareas asignadas a este squad."
   },
   "details": {
     "leader": "Líder",

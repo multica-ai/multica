@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "エージェント",
-    "member": "メンバー"
+    "member": "メンバー",
+    "squad": "スクワッド"
   },
   "archive_dialog": {
     "title": "このスクワッドをアーカイブしますか？",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "メンバーを追加",
-    "description": "ワークスペースのメンバーまたはエージェントを選択できます。",
+    "description": "ワークスペースのメンバー、エージェント、スクワッドを選択できます。",
     "label_member": "メンバー",
     "label_role": "役割",
     "label_optional": "（任意）",
     "cancel": "キャンセル",
-    "select_target": "メンバーまたはエージェントを選択",
-    "search_placeholder": "メンバーまたはエージェントを検索...",
+    "select_target": "メンバー、エージェント、スクワッドを選択",
+    "search_placeholder": "メンバー、エージェント、スクワッドを検索...",
     "members_section": "メンバー",
     "agents_section": "エージェント",
     "role_placeholder": "例：レビュアー、フロントエンドリード",
-    "add": "追加"
+    "add": "追加",
+    "squads_section": "スクワッド"
   },
   "role_editor": {
     "empty": "役割を追加…",
@@ -60,7 +62,7 @@
     "section_title": "メンバー",
     "add_member_button": "メンバーを追加",
     "empty_title": "メンバーはまだいません",
-    "empty_description": "エージェントやメンバーを追加すると、このスクワッドに割り当てたタスクを引き受けます。",
+    "empty_description": "エージェント、メンバー、スクワッドを追加すると、このスクワッドに割り当てたタスクを引き受けます。",
     "create_agent_button": "エージェントを作成",
     "leader_chip": "リーダー",
     "view_agent_tooltip": "エージェントの詳細を開く",

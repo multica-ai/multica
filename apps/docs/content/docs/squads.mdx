@@ -21,12 +21,14 @@ When the scope is clear, assign directly to the matching [agent](/agents).
 | Setting | What it does |
 |---|---|
 | **Leader** | Must be an agent. Receives work assigned to the squad and decides how to handle it. |
-| **Members** | Can be agents or human members. The same member can join multiple squads. |
+| **Members** | Can be agents, human members, or other active squads. The same member can join multiple squads. |
 | **Role descriptions** | Tell the leader what work each member is suited for. Context only — they grant no permissions and never trigger members automatically. |
 | **Squad instructions** | Hold routing rules, collaboration norms, and squad-wide background. Provided to the leader and to every agent member working on the squad's issues. |
 
 Creating a squad requires a name and a leader. The squad leader automatically becomes a member; you can then add more members and fill in role descriptions and squad instructions.
 
+
+A squad can contain another active squad through **Members → Add member**. Multica rejects direct and transitive cycles. Mentioning a nested squad wakes that squad’s leader, who can continue delegating through its own roster. Nested squad references stay workspace-local and are omitted from portable `.squad` exports.
 ## Execution flow after assignment
 
 Assigning an issue to a squad queues one run for the **leader agent** when the status allows auto-start and there are no unfinished [blockers](/issues#relations).

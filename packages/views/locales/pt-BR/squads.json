@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "Agente",
-    "member": "Membro"
+    "member": "Membro",
+    "squad": "Squad"
   },
   "archive_dialog": {
     "title": "Arquivar este squad?",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "Adicionar membro",
-    "description": "Escolha membros do espaço de trabalho ou agentes.",
+    "description": "Escolha membros do espaço de trabalho, agentes ou squads.",
     "label_member": "Membro",
     "label_role": "Função",
     "label_optional": "(opcional)",
     "cancel": "Cancelar",
-    "select_target": "Selecione um membro ou agente",
-    "search_placeholder": "Buscar membros ou agentes...",
+    "select_target": "Selecione um membro, agente ou squad",
+    "search_placeholder": "Buscar membros, agentes ou squads...",
     "members_section": "Membros",
     "agents_section": "Agentes",
     "role_placeholder": "ex.: Revisor, Líder de frontend",
-    "add": "Adicionar"
+    "add": "Adicionar",
+    "squads_section": "Squads"
   },
   "role_editor": {
     "empty": "Adicionar função...",
@@ -60,7 +62,7 @@
     "section_title": "Membros",
     "add_member_button": "Adicionar membro",
     "empty_title": "Nenhum membro ainda",
-    "empty_description": "Adicione agentes ou membros para que recebam as tarefas atribuídas a este squad.",
+    "empty_description": "Adicione agentes, membros ou squads para que recebam as tarefas atribuídas a este squad.",
     "create_agent_button": "Criar agente",
     "leader_chip": "Líder",
     "view_agent_tooltip": "Abrir detalhes do agente",

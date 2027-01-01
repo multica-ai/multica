@@ -120,6 +120,37 @@ WHERE sm.squad_id = s.id
 -- name: ListSquadMembers :many
 SELECT * FROM squad_member WHERE squad_id = $1 ORDER BY created_at ASC;
 
+-- name: LockSquadMembershipGraph :exec
+-- Serialize nested-squad edge changes in one workspace so two concurrent adds
+-- cannot both pass the cycle check before either commits. The squad graph
+-- includes every squad in this workspace, so a workspace-wide lock is the
+-- simplest key that protects every possible transitive cycle.
+SELECT pg_advisory_xact_lock(
+    hashtextextended(sqlc.arg('workspace_id')::uuid::text || ':squad_membership_graph', 0)
+);
+
+-- name: ListNestedSquadMemberships :many
+-- Edges needed for the nested-squad cycle check. The caller holds
+-- LockSquadMembershipGraph for the workspace while reading this snapshot and
+-- inserting the new edge, so no concurrent write can invalidate the walk.
+SELECT sm.squad_id, sm.member_id
+FROM squad_member sm
+JOIN squad parent ON parent.id = sm.squad_id
+WHERE parent.workspace_id = $1
+  AND sm.member_type = 'squad';
+
+-- name: DeleteInboundNestedSquadMemberships :many
+-- Archiving is terminal, so remove references from parent squads in the same
+-- workspace. Returning the parent ids lets the handler invalidate their cached
+-- rosters after commit.
+DELETE FROM squad_member AS sm
+USING squad AS parent
+WHERE sm.squad_id = parent.id
+  AND parent.workspace_id = sqlc.arg('workspace_id')
+  AND sm.member_type = 'squad'
+  AND sm.member_id = sqlc.arg('squad_id')
+RETURNING sm.squad_id;
+
 -- name: UpdateSquadMemberRole :one
 UPDATE squad_member SET role = $4
 WHERE squad_id = $1 AND member_type = $2 AND member_id = $3
@@ -152,8 +183,9 @@ WHERE assignee_type = 'squad' AND assignee_id = $1;
 -- name: ListSquadMemberStatusRows :many
 -- Per-row join used to build the squad-members status view. One row per
 -- (squad_member × in_flight_task); members with no in-flight task return a
--- single row with NULL task_* columns. Human members and agent members
--- with no agent row also return one row with NULL agent_/runtime_ columns.
+-- single row with NULL task_* columns. Human and nested-squad members, plus
+-- agent members with no agent row, return one row with NULL agent_/runtime_
+-- columns.
 -- waiting_local_directory stays in the row set so its issue remains visible,
 -- but the handler only treats dispatched/running rows as working because the
 -- squad status vocabulary has no queued bucket.

@@ -124,6 +124,41 @@ describe("SquadProfileCard", () => {
     );
   });
 
+  it("resolves and links a nested squad member", () => {
+    mockSquads.current = [
+      {
+        id: "squad-1",
+        name: "Core Squad",
+        description: "",
+        avatar_url: null,
+        leader_id: "agent-1",
+        archived_at: null,
+        member_count: 3,
+        member_preview: [
+          { member_type: "agent", member_id: "agent-1" },
+          { member_type: "member", member_id: "user-1" },
+          { member_type: "squad", member_id: "squad-2" },
+        ],
+      },
+      {
+        id: "squad-2",
+        name: "Child Squad",
+        description: "",
+        avatar_url: null,
+        leader_id: "agent-2",
+        archived_at: null,
+      },
+    ];
+
+    renderCard();
+
+    expect(screen.getByRole("link", { name: /Child Squad/ })).toHaveAttribute(
+      "href",
+      "/acme/squads/squad-2",
+    );
+    expect(screen.getByTestId("actor-avatar-squad-squad-2")).toBeInTheDocument();
+  });
+
   it("hides squad and member navigation links for guests", () => {
     mockViewer.role = "guest";
     renderCard();

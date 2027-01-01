@@ -114,11 +114,11 @@
     "leader_placeholder": "리더 에이전트 선택",
     "members_label": "추가 멤버",
     "members_optional": "(선택 사항)",
-    "members_hint": "리더가 이 멤버들에게 하위 태스크를 위임할 수 있습니다.",
-    "members_placeholder": "에이전트 또는 워크스페이스 멤버 추가",
+    "members_hint": "리더가 이 멤버들에게 작업을 위임할 수 있습니다.",
+    "members_placeholder": "에이전트, 워크스페이스 멤버 또는 스쿼드 추가",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "{{name}} 제거",
-    "picker_search_placeholder": "에이전트와 멤버 검색...",
+    "picker_search_placeholder": "에이전트, 멤버, 스쿼드 검색...",
     "group_my_agents": "내 에이전트",
     "group_workspace_agents": "워크스페이스 에이전트",
     "group_members": "멤버",
@@ -129,7 +129,8 @@
     "submitting": "만드는 중...",
     "toast_created": "스쿼드를 만들었습니다",
     "toast_failed": "스쿼드를 만들지 못했습니다",
-    "toast_member_add_failed": "{{name}}을(를) 추가하지 못했습니다: {{error}}"
+    "toast_member_add_failed": "{{name}}을(를) 추가하지 못했습니다: {{error}}",
+    "group_squads": "스쿼드"
   },
   "create_project": {
     "title": "새 프로젝트",
