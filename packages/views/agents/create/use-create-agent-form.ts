@@ -42,6 +42,9 @@ interface CreateAgentForm {
   selectedRuntime: RuntimeDevice | null;
   members: MemberWithUser[];
   workspaceSkills: SkillSummary[];
+  skillsLoaded: boolean;
+  skillsFailed: boolean;
+  retrySkills: () => void;
   currentUserId: string | null;
   /** Every non-name precondition the create button depends on. */
   draftReady: boolean;
@@ -78,6 +81,7 @@ export function useCreateAgentForm(options?: {
    * and the picker must show THAT — showing the first usable one instead is how
    * MUL-5163 presented runtime A while every message ran on B.
    */
+  initialDraft?: AgentDraft;
   runtimeSeed?: RuntimeSeed;
 }): CreateAgentForm {
   const wsId = useWorkspaceId();
@@ -94,10 +98,12 @@ export function useCreateAgentForm(options?: {
   const {
     data: workspaceSkills = [],
     isSuccess: workspaceSkillsLoaded,
+    isError: skillsFailed,
+    refetch: refetchSkills,
     fetchStatus: workspaceSkillsFetchStatus,
   } = useQuery(skillListOptions(wsId));
 
-  const [draft, setDraft] = useState<AgentDraft>(EMPTY_AGENT_DRAFT);
+  const [draft, setDraft] = useState<AgentDraft>(options?.initialDraft ?? EMPTY_AGENT_DRAFT);
 
   // Each form gets its own suggestion. Restores and manual choices win
   // over a late response. Submission never waits for the preview.
@@ -185,6 +191,9 @@ export function useCreateAgentForm(options?: {
     selectedRuntime,
     members,
     workspaceSkills,
+    skillsLoaded: workspaceSkillsLoaded,
+    skillsFailed,
+    retrySkills: () => { void refetchSkills(); },
     currentUserId,
     draftReady:
       selectedRuntime != null &&

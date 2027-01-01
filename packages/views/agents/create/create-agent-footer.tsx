@@ -97,7 +97,7 @@ export function CreateAgentFooter({
           {t(($) => $.creation_studio.drafts.discard)}
         </Button>
       ) : onCancel ? (
-        <Button type="button" variant="ghost" onClick={onCancel}>
+        <Button type="button" variant="ghost" disabled={creating} onClick={onCancel}>
           {t(($) => $.creation_studio.runtime_step.cancel)}
         </Button>
       ) : null}

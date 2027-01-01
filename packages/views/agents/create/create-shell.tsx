@@ -28,6 +28,7 @@ export function AgentCreateShell({
   step,
   stepIndex,
   onClose,
+  closeDisabled = false,
   chips,
   children,
   fitVisualViewport = false,
@@ -38,6 +39,7 @@ export function AgentCreateShell({
   /** Position in runtime → configure → done. Omitted by off-path routes. */
   stepIndex?: AgentCreateStep;
   onClose: () => void;
+  closeDisabled?: boolean;
   /** Right-aligned context badges (method, runtime). Hidden on small screens. */
   chips?: ReactNode;
   children: ReactNode;
@@ -63,6 +65,7 @@ export function AgentCreateShell({
             label={t(($) => $.creation_studio.close)}
             tooltipSide="bottom"
             className="text-muted-foreground"
+            disabled={closeDisabled}
             onClick={onClose}
           >
             <X />

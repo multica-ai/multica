@@ -11,6 +11,7 @@ export interface WorkspaceRepo {
 }
 
 export interface Workspace {
+  viewer_role?: MemberRole;
   id: string;
   name: string;
   slug: string;
