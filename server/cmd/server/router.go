@@ -1440,111 +1440,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("telegram integration", "MULTICA_TELEGRAM_SECRET_KEY", err)
 	}
 
-	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
-	// composio_mcp_apps feature flag. The env var is the project-scoped key the
-	// standalone SDK authenticates Composio with (sent as x-api-key; the project
-	// is resolved from the key, so NO project id is configured). When unset or
-	// flag-disabled the whole block is skipped and the composio HTTP handlers
-	// return 503; existing deployments are unaffected. An operator opts in by
-	// setting COMPOSIO_API_KEY plus a callback base
-	// (COMPOSIO_CALLBACK_BASE_URL, falling back to MULTICA_PUBLIC_URL). The
-	// toolkit→auth-config mapping is NOT configured here — it is resolved
-	// dynamically from the project's /auth_configs at request time, so enabling
-	// a toolkit is a dashboard action, not a redeploy. State signing uses
-	// COMPOSIO_STATE_SECRET, or a key derived from JWT_SECRET when that is unset.
-	// COMPOSIO_BASE_URL replaces the Composio API root; local environments set
-	// it to scripts/fake-composio.mjs. Unset means the real Composio API.
-	if composioAPIKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); composioAPIKey != "" {
-		if !featureflags.ComposioMCPAppsEnabled(context.Background(), opts.FeatureFlags) {
-			slog.Info("composio integration disabled (feature flag off)")
-		} else {
-			composioBaseURL := strings.TrimSpace(os.Getenv("COMPOSIO_BASE_URL"))
-			if composioBaseURL != "" {
-				slog.Warn("composio: COMPOSIO_BASE_URL overrides the Composio API", "base_url", composioBaseURL)
-			}
-			sdkClient, err := composiosdk.NewClient(composiosdk.Options{APIKey: composioAPIKey, BaseURL: composioBaseURL})
-			if err != nil {
-				slog.Error("composio: SDK client init failed; composio integration disabled", "error", err)
-			} else {
-				stateSecret := composioStateSecret()
-				callbackBase := composioCallbackBaseURL(signupConfig.PublicURL)
-				switch {
-				case len(stateSecret) == 0:
-					slog.Error("composio: no state secret (set COMPOSIO_STATE_SECRET or JWT_SECRET); composio integration disabled")
-				case callbackBase == "":
-					slog.Error("composio: no callback base url (set COMPOSIO_CALLBACK_BASE_URL or MULTICA_PUBLIC_URL); composio integration disabled")
-				default:
-					svc, serr := composiointeg.NewService(sdkClient, queries, composiointeg.Config{
-						StateSecret:     stateSecret,
-						CallbackBaseURL: callbackBase,
-						FrontendBaseURL: appURLFromEnv(),
-					})
-					if serr != nil {
-						slog.Error("composio: service init failed; composio integration disabled", "error", serr)
-					} else {
-						h.Composio = svc
-						// Team Apps accounts are a paid feature (MUL-9491): the
-						// callback re-checks it right before writing an account.
-						svc.SetTeamConnectGate(h.TeamAppConnectGate)
-						// Connected Apps v2 (MUL-8516): runs reach their apps
-						// through the Multica gateway, which holds the Composio
-						// key and applies account rules and confirmations.
-						appsCfg := connectedapps.Config{
-							Queries:       queries,
-							TxStarter:     pool,
-							Composio:      svc,
-							TokenSecret:   connectedapps.DeriveTokenSecret(stateSecret),
-							PublicBaseURL: callbackBase,
-							Bus:           bus,
-						}
-						// Monthly app calls (MUL-10047) are metered only
-						// while Multica Cloud is connected.
-						if h.Entitlements != nil {
-							appsCfg.CallQuota = service.AppToolCallQuota{
-								Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
-							}
-						}
-						// Remote MCP apps (MUL-9792) and native Feishu / Lark
-						// CLI app (MUL-11014) store OAuth tokens and app
-						// credentials at rest, so they share
-						// MULTICA_APPS_SECRET_KEY; without it both stay off
-						// and Composio apps work as before.
-						if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
-							if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
-								appsCfg.SecretBox, appsCfg.DB = box, pool
-							} else {
-								slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
-							}
-						} else {
-							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
-						}
-						appsSvc, aerr := connectedapps.New(appsCfg)
-						if aerr != nil {
-							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
-						} else {
-							appsSvc.SetResumer(h)
-							appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
-							h.ConnectedApps = appsSvc
-						}
-						// Stage 3 (MUL-3721) hook: feed the per-task MCP
-						// overlay builder into TaskService so every Enqueue*
-						// path attaches the initiator user's Composio session
-						// URL to the task row before the daemon claims it.
-						// taskSvc already exists by this point — it was
-						// constructed inside NewHandler — and exposes its
-						// Composio field for exactly this kind of late wiring,
-						// so no Handler-level mutation is needed.
-						if h.TaskService != nil && h.ConnectedApps != nil {
-							h.TaskService.Composio = h.ConnectedApps
-						}
-						slog.Info("composio integration enabled")
-					}
-				}
-			}
-		}
-	} else {
-		slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
-	}
+	configureConnectedApps(h, signupConfig.PublicURL)
 
 	// VCS at-rest encryption: the box encrypts per-workspace access tokens and
 	// webhook secrets for token-based providers (Forgejo / Gitea / GitLab).
@@ -2418,10 +2314,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(handler.RequireHumanActor).Post("/api/telegram/binding/redeem", h.RedeemTelegramBindingToken)
 
 		// Composio integration (MUL-3720). User-scoped (no workspace context):
-		// a connection belongs to a user. These four require a logged-in
-		// session; the OAuth callback is the outlier and lives outside the Auth
-		// group (registered above with the other public OAuth/webhook routes —
-		// see MUL-3843). All return 503 when COMPOSIO_API_KEY is unset.
+		// Signed-in clients also use the toolkit probe and the personal
+		// disconnect flow for native apps. The OAuth callback is public.
 		r.Route("/api/integrations/composio", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
 			r.Post("/connect/init", h.ComposioConnectInit)
@@ -3532,6 +3426,88 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return res
+}
+
+// configureConnectedApps wires the gateway for any configured provider.
+// Feishu / Lark uses device authorization and needs no Composio project.
+func configureConnectedApps(h *handler.Handler, publicURL string) {
+	if !featureflags.ComposioMCPAppsEnabled(context.Background(), h.FeatureFlags) {
+		return
+	}
+	stateSecret := composioStateSecret()
+	if len(stateSecret) == 0 {
+		slog.Error("connected apps disabled: set COMPOSIO_STATE_SECRET or JWT_SECRET")
+		return
+	}
+	base := composioCallbackBaseURL(publicURL)
+	if base == "" {
+		slog.Error("connected apps disabled: set MULTICA_PUBLIC_URL or COMPOSIO_CALLBACK_BASE_URL")
+		return
+	}
+
+	if apiKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); apiKey != "" {
+		svc, err := newComposioService(h.Queries, apiKey, stateSecret, base)
+		if err != nil {
+			slog.Error("composio integration disabled", "error", err)
+		} else {
+			// The OAuth callback re-checks the team entitlement before writing.
+			svc.SetTeamConnectGate(h.TeamAppConnectGate)
+			h.Composio = svc
+		}
+	}
+
+	cfg := connectedapps.Config{
+		Queries:       h.Queries,
+		TxStarter:     h.TxStarter,
+		Composio:      h.Composio,
+		TokenSecret:   connectedapps.DeriveTokenSecret(stateSecret),
+		PublicBaseURL: base,
+		Bus:           h.Bus,
+	}
+	// Native and remote apps store credentials and OAuth tokens at rest.
+	const keyEnv = "MULTICA_APPS_SECRET_KEY"
+	if key, err := secretbox.LoadKey(keyEnv); err != nil {
+		logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", keyEnv, err)
+	} else if box, err := newSecretBox(keyEnv, key); err != nil {
+		slog.Error("connected apps: remote MCP and Feishu / Lark CLI apps disabled", "error", err)
+	} else {
+		cfg.SecretBox, cfg.DB = box, h.TxStarter
+	}
+	if cfg.Composio == nil && cfg.SecretBox == nil {
+		return
+	}
+	if h.Entitlements != nil {
+		cfg.CallQuota = service.AppToolCallQuota{
+			Queries: h.Queries, Entitlements: h.Entitlements, TxStarter: h.TxStarter, Bus: h.Bus,
+		}
+	}
+	apps, err := connectedapps.New(cfg)
+	if err != nil {
+		slog.Error("connected apps: init failed; agents run without apps", "error", err)
+		return
+	}
+	apps.SetResumer(h)
+	apps.SetTeamConnectGate(h.TeamAppConnectGate)
+	h.ConnectedApps = apps
+	// TaskService uses the same overlay builder for every provider.
+	h.TaskService.Composio = apps
+	slog.Info("connected apps enabled", "composio", h.Composio != nil, "lark", apps.LarkAppEnabled())
+}
+
+func newComposioService(queries *db.Queries, apiKey string, stateSecret []byte, callbackBase string) (*composiointeg.Service, error) {
+	baseURL := strings.TrimSpace(os.Getenv("COMPOSIO_BASE_URL"))
+	if baseURL != "" {
+		slog.Warn("composio: COMPOSIO_BASE_URL overrides the Composio API", "base_url", baseURL)
+	}
+	client, err := composiosdk.NewClient(composiosdk.Options{APIKey: apiKey, BaseURL: baseURL})
+	if err != nil {
+		return nil, err
+	}
+	return composiointeg.NewService(client, queries, composiointeg.Config{
+		StateSecret:     stateSecret,
+		CallbackBaseURL: callbackBase,
+		FrontendBaseURL: appURLFromEnv(),
+	})
 }
 
 // composioStateSecret resolves the HMAC key for the connect-state. Prefers an

@@ -113,6 +113,11 @@ fi
 kill_switch_env="$tmp_dir/.env.kill-switch"
 sed 's/^# FF_LOCAL_SEARCH_INDEX=off$/FF_LOCAL_SEARCH_INDEX=off/' "$tmp_env" >"$kill_switch_env"
 require_env "$(backend_flags "$kill_switch_env")" 'FF_LOCAL_SEARCH_INDEX=off'
+apps_env="$tmp_dir/.env.apps"
+sed 's/^# FF_COMPOSIO_MCP_APPS=true$/FF_COMPOSIO_MCP_APPS=true/;s/^MULTICA_APPS_SECRET_KEY=$/MULTICA_APPS_SECRET_KEY=apps-key-from-env/' "$tmp_env" >"$apps_env"
+require_env "$(backend_flags "$apps_env")" 'FF_COMPOSIO_MCP_APPS=true'
+apps_config="$(env -u MULTICA_APPS_SECRET_KEY docker compose --env-file "$apps_env" -f docker-compose.selfhost.yml config)"
+require_config "$apps_config" 'MULTICA_APPS_SECRET_KEY: apps-key-from-env'
 collab_config="$(env -u COLLAB_SECRET -u COLLAB_INTERNAL_URL -u COMPOSE_PROFILES -u FF_ISSUE_DESCRIPTION_LIVE \
   docker compose --env-file "$collab_env" -f docker-compose.selfhost.yml config --format json)"
 node -e '
@@ -211,7 +216,6 @@ POSTHOG_HOST                         Cloud product analytics (PostHog)
 FF_BILLING_WORKSPACE_SUBSCRIPTIONS   needs multica-cloud billing, which self-host does not run
 CLOUDFRONT_PRIVATE_KEY_SECRET        Cloud reads the key from AWS Secrets Manager; it outranks CLOUDFRONT_PRIVATE_KEY and .env.example ships a default name, so passing it would break the key self-host does pass
 MULTICA_FEATURE_FLAGS_FILE           a path inside the container: set it in a compose override together with the mount; FF_ variables cover single flags
-MULTICA_APPS_SECRET_KEY              remote MCP apps run inside Connected Apps, which needs Composio; self-host does not configure Composio yet
 LOCAL_UPLOAD_DIR                     uploads must stay on the backend_uploads volume mounted at /app/data/uploads
 MULTICA_SERVER_URL                   the server only writes this name into agent setup commands; the daemon sets it
 MULTICA_WORKSPACE_ID                 the server only writes this name into agent setup commands; the daemon sets it

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 )
 
@@ -166,7 +167,11 @@ type larkAppsFixture struct {
 
 func newLarkAppsFixture(t *testing.T) *larkAppsFixture {
 	t.Helper()
-	f := newAppsFixture(t)
+	return withLarkApps(t, newAppsFixture(t))
+}
+
+func withLarkApps(t *testing.T, f *appsFixture) *larkAppsFixture {
+	t.Helper()
 	box, err := secretbox.New(bytes.Repeat([]byte{9}, secretbox.KeySize))
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +179,7 @@ func newLarkAppsFixture(t *testing.T) *larkAppsFixture {
 	up := &larkFakeUpstream{}
 	apps, err := connectedapps.New(connectedapps.Config{
 		Queries:       f.h.Queries,
+		TxStarter:     testPool,
 		Composio:      f.h.Composio,
 		TokenSecret:   connectedapps.DeriveTokenSecret([]byte("lark-apps-test-secret")),
 		PublicBaseURL: remoteTestBase,
@@ -603,10 +609,101 @@ func TestLarkCLIApp_ProxyEnforcesEachActionClass(t *testing.T) {
 	}
 }
 
-func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
-	f := newLarkAppsFixture(t)
+// Removing the Composio key must leave stored accounts and bindings inert,
+// even for runs and approval requests that predate the configuration change.
+func TestLarkCLIApp_ComposioRemoved(t *testing.T) {
+	f := newAppsFixture(t)
+	f.teamAccount(t, "slack")
+	before, _ := f.overview(t, testUserID)
+	if len(before.Personal) != 1 || len(before.Team) != 1 {
+		t.Fatal("expected a personal and a team account")
+	}
+	gmail := map[string]string{"toolkit_slug": "gmail", "account_scope": "personal", "level": "write"}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{gmail}); w.Code != http.StatusOK {
+		t.Fatalf("attach gmail: %s", w.Body.String())
+	}
+	pending := f.legacyRequest(t, "personal", "gmail", "GMAIL_SEND_EMAIL", "send", nil, "send email")
+	f.h.Composio = nil
+	withLarkApps(t, f)
 
-	// 1. Catalog lists Feishu / Lark as curated multica_cli app (after mobbin).
+	overview, _ := f.overview(t, testUserID)
+	if len(overview.Personal) != 0 || len(overview.Team) != 0 {
+		t.Error("Composio accounts still visible without a provider")
+	}
+	// The client saves the entire app list. It must be able to keep an
+	// unchanged binding when adding a working app.
+	if len(overview.AgentApps) != 1 || overview.AgentApps[0].ToolkitSlug != "gmail" {
+		t.Fatalf("missing saved binding: %+v", overview.AgentApps)
+	}
+	feishu := map[string]string{"toolkit_slug": "feishu", "account_scope": "personal", "level": "read"}
+	if w := f.putAgentApps(t, testUserID, []map[string]string{gmail, feishu}); w.Code != http.StatusOK {
+		t.Fatalf("attach Feishu alongside gmail: %s", w.Body.String())
+	}
+	h := f.h
+	agent, err := h.Queries.GetAgent(t.Context(), parseUUID(f.agentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := h.ConnectedApps.BuildTaskOverlay(t.Context(), parseUUID(testUserID), agent)
+	if err != nil || len(overlay.ConnectedApps) != 1 || overlay.ConnectedApps[0].ToolkitSlug != "feishu" {
+		t.Errorf("overlay = %+v, err = %v, want only Feishu", overlay.ConnectedApps, err)
+	}
+	token, err := h.ConnectedApps.MintTaskToken(parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, text, failed := f.gateway(t, token, "apps_list", nil); failed || strings.Contains(text, "gmail") || !strings.Contains(text, "feishu") {
+		t.Errorf("apps_list = %s", text)
+	}
+	for _, slug := range []string{"gmail", "notion", "unknown", "mobbin"} {
+		_, text, failed := f.gateway(t, token, "apps_request_connection", map[string]any{"app": slug})
+		if !failed || !strings.Contains(text, "not configured") {
+			t.Errorf("apps_request_connection(%q) = %s", slug, text)
+		}
+	}
+	if _, text, failed := f.gateway(t, token, "apps_run_tool", map[string]any{"tool": "GMAIL_FETCH_EMAILS"}); !failed {
+		t.Errorf("apps_run_tool unexpectedly available: %s", text)
+	}
+
+	body := map[string]string{"toolkit_slug": "gmail"}
+	for _, connect := range []http.HandlerFunc{h.ConnectPersonalApp, h.ConnectTeamApp, h.RequestTeamApp} {
+		testutil.Call(t, connect, appsReqAs(t, testUserID, http.MethodPost, "/", body)).Want(http.StatusForbidden)
+	}
+	testutil.Call(t, h.ListAppTools, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/tools?toolkit_slug=gmail", nil)).Want(http.StatusForbidden)
+	testutil.Call(t, h.ListComposioConnections, appsReqAs(t, testUserID, http.MethodGet, "/api/integrations/composio/connections", nil)).Want(http.StatusForbidden)
+	rules := map[string]any{"rules": []map[string]string{{"action_class": "send", "policy": "allow"}}}
+	override := map[string]string{"toolkit_slug": "gmail", "tool_slug": "GMAIL_FETCH_EMAILS", "action_class": "send"}
+	testutil.Call(t, h.UpdateAppRules, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/rules?toolkit_slug=gmail&scope=personal", rules)).Want(http.StatusForbidden)
+	testutil.Call(t, h.UpdateAppToolClass, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/tools/class", override)).Want(http.StatusForbidden)
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "notion", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusForbidden {
+		t.Errorf("attach notion = %d, want 403", w.Code)
+	}
+	callByID := func(fn http.HandlerFunc, method, id string) *testutil.Response {
+		return testutil.Call(t, fn, withURLParam(appsReqAs(t, testUserID, method, "/", nil), "id", id))
+	}
+	callByID(h.GetComposioConnectionImpact, http.MethodGet, before.Personal[0].ID).Want(http.StatusNotFound)
+	callByID(h.DeleteComposioConnection, http.MethodDelete, before.Personal[0].ID).Want(http.StatusNotFound)
+	callByID(h.DisconnectTeamApp, http.MethodDelete, before.Team[0].ID).Want(http.StatusForbidden)
+	callByID(h.ApproveAppRequest, http.MethodPost, pending.ID).Want(http.StatusForbidden)
+	if reqs := f.listRequests(t, testUserID); len(reqs) != 1 || reqs[0].ID != pending.ID || reqs[0].Status != "pending" {
+		t.Fatalf("expected only the original pending request, got %+v", reqs)
+	}
+}
+
+func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
+	t.Run("with Composio", func(t *testing.T) {
+		testLarkAppLifecycle(t, newLarkAppsFixture(t))
+	})
+	t.Run("without Composio", func(t *testing.T) {
+		f := newAppsFixture(t)
+		f.h.Composio = nil
+		testLarkAppLifecycle(t, withLarkApps(t, f))
+	})
+}
+
+func testLarkAppLifecycle(t *testing.T, f *larkAppsFixture) {
+	t.Helper()
+	// 1. Catalog lists Feishu / Lark as a curated multica_cli app.
 	w := httptest.NewRecorder()
 	f.h.ListAppCatalog(w, appsReqAs(t, testUserID, http.MethodGet, "/api/apps/catalog", nil))
 	if w.Code != http.StatusOK {
@@ -627,6 +724,10 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 	}
 	if feishuEntry == nil || feishuEntry.Provider != connectedapps.CLIProvider || !feishuEntry.Curated {
 		t.Fatalf("feishu missing or malformed in catalog: %+v", feishuEntry)
+	}
+
+	if f.h.Composio == nil && len(catalog.Apps) != 1 {
+		t.Fatalf("standalone catalog = %+v, want only Feishu / Lark", catalog.Apps)
 	}
 
 	// 2. Step 2a: PersonalAgent QR registration with cross-brand switch (feishu -> lark).
@@ -695,6 +796,14 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 		t.Fatalf("unexpected auth poll: %+v", authPoll)
 	}
 	connID := authPoll.Connection.ID
+
+	// A settings reload must show the persisted account, even without Composio.
+	if f.h.Composio == nil {
+		overview, _ := f.overview(t, testUserID)
+		if len(overview.Personal) != 1 || overview.Personal[0].ID != connID || overview.Personal[0].Status != "active" {
+			t.Fatalf("standalone personal accounts = %+v, want active Feishu / Lark", overview.Personal)
+		}
+	}
 
 	// 4. Reject Phase 1 team-scope attach for feishu; attach personal (read-only) and verify task overlay metadata.
 	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "team", "level": "read"}}); w.Code != http.StatusBadRequest {
@@ -770,7 +879,15 @@ func TestLarkCLIApp_ConnectMountProxyRefreshAndDisconnect(t *testing.T) {
 	}
 	f.up.missingScopeHit = false
 
-	// 10. Disconnect via shared personal disconnect endpoint wipes all secrets.
+	// 10. The shared personal disconnect flow shows affected agents and wipes all secrets.
+	impact := appsReqAs(t, testUserID, http.MethodGet, "/api/integrations/composio/connections/"+connID+"/impact", nil)
+	w = httptest.NewRecorder()
+	f.h.GetComposioConnectionImpact(w, withURLParam(impact, "id", connID))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), f.agentID) {
+		t.Fatalf("disconnect impact = %d: %s", w.Code, w.Body.String())
+	}
+	other := appsReqAs(t, f.member, http.MethodDelete, "/api/integrations/composio/connections/"+connID, nil)
+	testutil.Call(t, f.h.DeleteComposioConnection, withURLParam(other, "id", connID)).Want(http.StatusNotFound)
 	delReq := appsReqAs(t, testUserID, http.MethodDelete, "/api/integrations/composio/connections/"+connID, nil)
 	w = httptest.NewRecorder()
 	f.h.DeleteComposioConnection(w, withURLParam(delReq, "id", connID))

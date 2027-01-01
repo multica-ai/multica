@@ -216,6 +216,8 @@ services:
       MULTICA_LARK_HTTP_BASE_URL: ${MULTICA_LARK_HTTP_BASE_URL:-}
       MULTICA_LARK_CALLBACK_BASE_URL: ${MULTICA_LARK_CALLBACK_BASE_URL:-}
       MULTICA_LARK_WS_PROXY_URL: ${MULTICA_LARK_WS_PROXY_URL:-}
+      # Personal Feishu / Lark accounts in Connected Apps use a separate key.
+      MULTICA_APPS_SECRET_KEY: ${MULTICA_APPS_SECRET_KEY:-}
       # Slack bot integration. MULTICA_SLACK_SECRET_KEY is the opt-in: unset =
       # integration disabled. It decrypts the per-installation bot/app tokens,
       # which are brought by each workspace via OAuth/BYO and stored encrypted
@@ -277,9 +279,8 @@ services:
       MULTICA_TELEGRAM_TOOL_PROGRESS: ${MULTICA_TELEGRAM_TOOL_PROGRESS:-}
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
-      # default. Live issue descriptions are off until
-      # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
-      # features that are on by default.
+      # default. Connected Apps and live issue descriptions are opt-in.
+      FF_COMPOSIO_MCP_APPS:
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:

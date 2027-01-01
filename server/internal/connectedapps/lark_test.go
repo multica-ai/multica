@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/integrations/composio"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -560,14 +561,25 @@ func TestLarkProxyAuthMessagesLeaveNextStepToBrief(t *testing.T) {
 	}
 }
 
+func TestNewRequiresAnAppProvider(t *testing.T) {
+	_, err := New(Config{
+		Queries:       &db.Queries{},
+		TokenSecret:   []byte("test-signing-key"),
+		PublicBaseURL: "https://multica.example.test",
+	})
+	if err == nil {
+		t.Fatal("gateway enabled without an app provider")
+	}
+}
+
 // MUL-11839: when MULTICA_APPS_SECRET_KEY is not configured, built-in apps
 // (feishu, mobbin) remain in curatedApps for display metadata when enabled,
 // but must not be accepted by knownToolkit or apps_request_connection.
 func TestDisabledBuiltinApps_RejectedWithoutSecretBox(t *testing.T) {
-	disabled := &Service{}
+	disabled := &Service{composio: &composio.Service{}}
 	for _, slug := range []string{"feishu", "FEISHU", "mobbin", "Mobbin"} {
-		if !disabled.IsDisabledBuiltinApp(slug) {
-			t.Fatalf("IsDisabledBuiltinApp(%q) = false, want true when SecretBox is unset", slug)
+		if disabled.AppConfigured(slug) {
+			t.Fatalf("AppConfigured(%q) = true, want false when SecretBox is unset", slug)
 		}
 		known, err := disabled.knownToolkit(context.Background(), slug)
 		if err != nil || known {
@@ -575,8 +587,8 @@ func TestDisabledBuiltinApps_RejectedWithoutSecretBox(t *testing.T) {
 		}
 	}
 	for _, slug := range []string{"gmail", "notion", "slack"} {
-		if disabled.IsDisabledBuiltinApp(slug) {
-			t.Fatalf("IsDisabledBuiltinApp(%q) = true, want false for Composio app", slug)
+		if !disabled.AppConfigured(slug) {
+			t.Fatalf("AppConfigured(%q) = false, want true for Composio app", slug)
 		}
 	}
 	if known, err := disabled.knownToolkit(context.Background(), "gmail"); err != nil || !known {
@@ -619,8 +631,8 @@ func TestDisabledBuiltinApps_RejectedWithoutSecretBox(t *testing.T) {
 		},
 	}
 	for _, slug := range []string{"feishu", "mobbin"} {
-		if enabled.IsDisabledBuiltinApp(slug) {
-			t.Fatalf("IsDisabledBuiltinApp(%q) = true when enabled, want false", slug)
+		if !enabled.AppConfigured(slug) {
+			t.Fatalf("AppConfigured(%q) = false when enabled, want true", slug)
 		}
 		if known, err := enabled.knownToolkit(context.Background(), slug); err != nil || !known {
 			t.Fatalf("knownToolkit(%q) when enabled = (%v, %v), want (true, nil)", slug, known, err)

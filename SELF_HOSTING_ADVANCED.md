@@ -263,6 +263,7 @@ Some features are switched with `FF_<FLAG_KEY>` variables: `true`, `false` (or `
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `FF_COMPOSIO_MCP_APPS` | off | Enables Connected Apps. For a personal Feishu / Lark account, set `MULTICA_PUBLIC_URL` to the API origin your daemons can reach and set `MULTICA_APPS_SECRET_KEY` to a stable key generated with `openssl rand -base64 32`. No Composio account is required. This setting is separate from the Feishu / Lark chat bot. |
 | `FF_LOCAL_SEARCH_INDEX` | on | Web and Desktop keep a local search index per workspace. Set `off` to make clients search through the server again. |
 | `FF_DASHBOARD_HISTORY_365D` | on | The 365-day range on the Analytics page. Set `off` if year-long dashboard queries are too slow for your database. |
 

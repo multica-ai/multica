@@ -174,8 +174,16 @@ type AppRequestResponse struct {
 }
 
 func (h *Handler) appsReady(w http.ResponseWriter, r *http.Request) bool {
-	if h.Composio == nil || h.ConnectedApps == nil || !h.composioMCPAppsEnabled(r.Context()) {
+	if h.ConnectedApps == nil || !h.composioMCPAppsEnabled(r.Context()) {
 		writeFeatureDisabled(w, "apps_not_configured", "connected apps are not configured")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) requireAppProvider(w http.ResponseWriter, slug string) bool {
+	if !h.ConnectedApps.AppConfigured(slug) {
+		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(slug)+" is not configured on this server")
 		return false
 	}
 	return true
@@ -240,15 +248,20 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	team, err := h.Queries.ListWorkspaceComposioConnections(ctx, workspaceID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list team accounts")
-		return
-	}
-	personal, err := h.Queries.ListUserComposioConnectionsAnyStatus(ctx, db.ListUserComposioConnectionsAnyStatusParams{UserID: member.UserID, WorkspaceID: workspaceID})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
-		return
+	var team []db.WorkspaceComposioConnection
+	var personal []db.UserComposioConnection
+	if h.Composio != nil {
+		var err error
+		team, err = h.Queries.ListWorkspaceComposioConnections(ctx, workspaceID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list team accounts")
+			return
+		}
+		personal, err = h.Queries.ListUserComposioConnectionsAnyStatus(ctx, db.ListUserComposioConnectionsAnyStatusParams{UserID: member.UserID, WorkspaceID: workspaceID})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list personal accounts")
+			return
+		}
 	}
 	remoteTeam, err := h.remoteConnections(r, connectedapps.ScopeTeam, workspaceID, workspaceID)
 	if err != nil {
@@ -346,6 +359,8 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		connection.ActionsBlocked = blocked[uuidToString(member.UserID)+":"+connection.ToolkitSlug]
 		resp.Personal = append(resp.Personal, connection)
 	}
+	// Clients replace the full app list on save. Keep unavailable bindings
+	// here so editing another app cannot silently drop them.
 	for _, row := range agentApps {
 		resp.AgentApps = append(resp.AgentApps, agentAppResponse(row))
 	}
@@ -377,11 +392,15 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	viewAll := isAdmin && r.URL.Query().Get("view") == "all"
-	toolkits, err := h.Composio.ListToolkits(r.Context())
-	if err != nil {
-		slog.Warn("apps catalog failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusBadGateway, "failed to load apps")
-		return
+	var toolkits []composio.ToolkitView
+	if h.Composio != nil {
+		var err error
+		toolkits, err = h.Composio.ListToolkits(r.Context())
+		if err != nil {
+			slog.Warn("apps catalog failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusBadGateway, "failed to load apps")
+			return
+		}
 	}
 	catalog := h.ConnectedApps.Catalog(r.Context(), workspaceID)
 	remoteApps := h.ConnectedApps.RemoteApps()
@@ -461,7 +480,7 @@ func (h *Handler) decodeAppSlug(w http.ResponseWriter, r *http.Request, workspac
 		return req, false
 	}
 	req.ToolkitSlug = slug
-	return req, true
+	return req, h.requireAppProvider(w, slug)
 }
 
 func writeConnectError(w http.ResponseWriter, r *http.Request, err error) {
@@ -489,10 +508,6 @@ func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	}
 	req, ok := h.decodeAppSlug(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	if h.ConnectedApps.IsDisabledBuiltinApp(req.ToolkitSlug) {
-		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(req.ToolkitSlug)+" is not configured on this server")
 		return
 	}
 	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
@@ -544,10 +559,6 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.ConnectedApps.IsDisabledBuiltinApp(req.ToolkitSlug) {
-		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(req.ToolkitSlug)+" is not configured on this server")
-		return
-	}
 	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
 		// Older desktop/web clients without the native Feishu / Lark device
 		// flow call this endpoint and display the error string verbatim.
@@ -585,6 +596,10 @@ func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "connection id")
 	if !ok {
+		return
+	}
+	if h.Composio == nil {
+		writeFeatureDisabled(w, "apps_not_configured", "team apps are not configured")
 		return
 	}
 	slug := ""
@@ -694,8 +709,7 @@ func (h *Handler) RequestTeamApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "this workspace does not allow this app")
 		return
 	}
-	if h.ConnectedApps.IsDisabledBuiltinApp(slug) {
-		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(slug)+" is not configured on this server")
+	if !h.requireAppProvider(w, slug) {
 		return
 	}
 	if h.ConnectedApps.IsCLIApp(slug) {
@@ -912,6 +926,9 @@ func (h *Handler) UpdateAppRules(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "toolkit_slug is required")
 		return
 	}
+	if !h.requireAppProvider(w, slug) {
+		return
+	}
 	var req struct {
 		Rules []appRuleInput `json:"rules"`
 	}
@@ -1038,6 +1055,9 @@ func (h *Handler) ListAppTools(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "toolkit_slug is required")
 		return
 	}
+	if !h.requireAppProvider(w, slug) {
+		return
+	}
 	if _, remote := h.ConnectedApps.RemoteApp(slug); remote {
 		h.listRemoteAppTools(w, r, workspaceID, member.UserID, slug)
 		return
@@ -1096,6 +1116,9 @@ func (h *Handler) UpdateAppToolClass(w http.ResponseWriter, r *http.Request) {
 	tool := strings.ToUpper(strings.TrimSpace(req.ToolSlug))
 	if slug == "" || tool == "" {
 		writeError(w, http.StatusBadRequest, "toolkit_slug and tool_slug are required")
+		return
+	}
+	if !h.requireAppProvider(w, slug) {
 		return
 	}
 	var err error
@@ -1239,6 +1262,9 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 		changed := !had || prev.AccountScope != app.AccountScope || prev.Level != app.Level
 		if changed && !catalog.Allows(slug) {
 			writeError(w, http.StatusForbidden, "this workspace does not allow this app")
+			return
+		}
+		if changed && !h.requireAppProvider(w, slug) {
 			return
 		}
 		touchesTeam := app.AccountScope == connectedapps.ScopeTeam || (had && prev.AccountScope == connectedapps.ScopeTeam)
@@ -1490,6 +1516,8 @@ func writeDecisionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "only the person asked can decide")
 	case errors.Is(err, connectedapps.ErrNotPending):
 		writeError(w, http.StatusConflict, "request is no longer pending")
+	case errors.Is(err, connectedapps.ErrAppNotConfigured):
+		writeFeatureDisabled(w, "apps_not_configured", "this app is not configured on this server")
 	case errors.Is(err, connectedapps.ErrAccountMissing):
 		writeError(w, http.StatusConflict, "connect the account first")
 	case errors.Is(err, connectedapps.ErrNoLongerAllowed):
