@@ -14,7 +14,7 @@ import { useModalStore } from "@multica/core/modals";
 import { PROJECT_STATUS_CONFIG, PROJECT_STATUS_ORDER } from "@multica/core/projects/config";
 import { useUpdateProject } from "@multica/core/projects/mutations";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { selectableProjects } from "@multica/core/projects";
+import { useProjectChoices } from "../../projects/use-project-choices";
 import type { Agent, ChatSession, Project } from "@multica/core/types";
 import { useTheme } from "@multica/ui/components/common/theme-provider";
 import { cn } from "@multica/ui/lib/utils";
@@ -28,6 +28,7 @@ import { scoreRow, scoreText } from "../matching";
 import { usePalette } from "../palette-context";
 import { PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowCheck } from "../rows";
 import { IssueResultRow } from "../result-rows";
+import { ServerSearchStatus } from "../server-search-status";
 import { useServerSearch } from "../use-server-search";
 
 type ThemeValue = "light" | "dark" | "system";
@@ -175,7 +176,8 @@ export function AgentAssignIssuePage({ agent, query }: { agent: Agent; query: st
   const updateIssue = useUpdateIssue();
   const { entryOf } = useIssueStatuses(wsId);
   const openModal = useModalStore((s) => s.open);
-  const { results, isLoading, stale } = useServerSearch(query, { projects: false });
+  const search = useServerSearch(query, { projects: false });
+  const { results, stale } = search;
   const newIssueLabel = t(($) => $.agent.new_issue, { name: agent.name });
   const q = query.trim().toLowerCase();
 
@@ -221,6 +223,7 @@ export function AgentAssignIssuePage({ agent, query }: { agent: Agent; query: st
       {!q && (
         <div className="px-4 py-3 text-caption text-muted-foreground">{t(($) => $.empty.type_to_find_issue)}</div>
       )}
+      <ServerSearchStatus search={search} empty={!stale && !!q && results.issues.length === 0} />
       {results.issues.length > 0 && (
         <PaletteGroup heading={t(($) => $.groups.issues)}>
           {results.issues.map((issue) => (
@@ -233,9 +236,6 @@ export function AgentAssignIssuePage({ agent, query }: { agent: Agent; query: st
             />
           ))}
         </PaletteGroup>
-      )}
-      {!isLoading && !stale && q && results.issues.length === 0 && (
-        <div className="py-8 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
       )}
     </>
   );
@@ -255,19 +255,28 @@ export function ChatProjectPage({
   const palette = usePalette();
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const current = session.project_id ?? null;
+  const { choices, recordProject } = useProjectChoices(projects, current);
   const q = query.trim().toLowerCase();
-  const visible = selectableProjects(projects, current)
+  const visible = choices
     .filter((project) => project.status !== "cancelled" || project.id === current)
     .filter((project) => !q || scoreText(project.title, q) > 0);
   const noProjectLabel = t(($) => $.pages.no_project);
   const select = (projectId: string | null) => {
     palette.close();
+    recordProject(projectId);
     changeProject(projectId);
   };
   return (
     <PaletteGroup heading={t(($) => $.pages.project)}>
       {current && (!q || scoreText(noProjectLabel, q) > 0) && (
-        <CommandPrimitive.Item data-mc="palette-item" data-type="option" value="chat-project:none" onSelect={() => select(null)} className={ROW_CLASS}>
+        <CommandPrimitive.Item
+          data-mc="palette-item"
+          data-type="option"
+          data-no-auto-select={q ? "true" : undefined}
+          value="chat-project:none"
+          onSelect={() => select(null)}
+          className={ROW_CLASS}
+        >
           <FolderMinus className={ROW_ICON_CLASS} />
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{noProjectLabel}</span>
         </CommandPrimitive.Item>

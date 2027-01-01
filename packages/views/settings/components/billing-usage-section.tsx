@@ -147,7 +147,7 @@ export function BillingUsageSection({
           data-slot="billing-usage-grid"
         >
           {/* Cell 1: Autopilot runs */}
-          <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+          <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
             <div className="flex min-h-6 items-center justify-between gap-2">
               <span className="text-label font-medium text-muted-foreground">
                 {t(($) => $.workspace.limits.autopilots)}
@@ -292,7 +292,7 @@ export function BillingUsageSection({
 
           {/* Cell 2: App calls */}
           {appCallRow ? (
-            <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+            <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
               <div className="flex min-h-6 items-center justify-between gap-2">
                 <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.workspace.limits.app_calls)}
@@ -407,7 +407,7 @@ export function BillingUsageSection({
 
           {/* Cell 3: Attachment storage */}
           {storageRow ? (
-            <div className="flex min-w-0 flex-col gap-2.5 p-4 sm:p-5">
+            <div className="flex min-w-0 flex-col gap-2 p-4 sm:p-5">
               <div className="flex min-h-6 items-center justify-between gap-2">
                 <span className="text-label font-medium text-muted-foreground">
                   {t(($) => $.workspace.limits.storage)}
@@ -493,7 +493,7 @@ export function BillingUsageSection({
         >
           {appCallRow?.kind === "metered" && appCallMembers.length > 0 ? (
             <div
-              className="space-y-2.5 border-t border-surface-border bg-muted/35 px-4 py-3.5 sm:px-5"
+              className="space-y-2.5 border-t border-surface-border bg-muted/35 px-4 py-3 sm:px-5"
               data-slot="billing-app-calls-breakdown"
             >
               <div className="flex items-center justify-between gap-2 text-caption font-medium text-muted-foreground tabular-nums">

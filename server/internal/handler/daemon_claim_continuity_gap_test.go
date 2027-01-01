@@ -86,7 +86,7 @@ func TestClaimTaskByRuntime_ChatRolloutMissingDisclosesGap(t *testing.T) {
 	`, agentID, runtimeID, sessionID).Scan(&taskID); err != nil {
 		t.Fatalf("create chat follow-up task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	probe := claimOneTaskForRuntime(t, runtimeID, "chat-gap-claim-test")
 	if !probe.Task.PriorSessionResumeUnavailable {
@@ -117,8 +117,8 @@ func TestClaimTaskByRuntime_RerunSourceRolloutMissingDisclosesGap(t *testing.T) 
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Source task whose Codex session was withheld (rollout missing).
@@ -140,7 +140,7 @@ func TestClaimTaskByRuntime_RerunSourceRolloutMissingDisclosesGap(t *testing.T) 
 	`, agentID, runtimeID, issueID, srcID).Scan(&taskID); err != nil {
 		t.Fatalf("create rerun task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	probe := claimOneTaskForRuntime(t, runtimeID, "rerun-gap-claim-test")
 	if !probe.Task.PriorSessionResumeUnavailable {

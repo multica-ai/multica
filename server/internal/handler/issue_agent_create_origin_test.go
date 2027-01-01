@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestCreateIssue_AgentCreate_StampsActingTaskOrigin locks the MUL-4305 fix at
@@ -14,7 +16,7 @@ import (
 // origin_type='agent_create' + origin_id=<acting task>, resolved from the
 // SERVER-trusted X-Task-ID (resolveActor only grants "agent" once the
 // agent/task pair is validated). That link is what lets
-// resolveOriginatorForIssueTask recover the top-of-chain human for any
+// attributionForIssueTask recover the top-of-chain human for any
 // downstream assignment / squad-leader run and keep A2A mentions authorized.
 func TestCreateIssue_AgentCreate_StampsActingTaskOrigin(t *testing.T) {
 	if testHandler == nil {
@@ -40,7 +42,7 @@ func TestCreateIssue_AgentCreate_StampsActingTaskOrigin(t *testing.T) {
 	).Scan(&taskID); err != nil {
 		t.Fatalf("seed acting task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	w := httptest.NewRecorder()
 	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{

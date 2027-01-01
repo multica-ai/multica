@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -18,10 +18,7 @@ test("a failed Activity read can be retried without reopening the issue", async 
         await route.continue();
       }
     });
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
 
     await expect(page.getByText("Could not load activity.", { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -61,10 +58,7 @@ test("reopening an issue starts a fresh Activity read after leaving a stalled re
         await route.continue();
       }
     });
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
     await page.getByText(title, { exact: true }).first().click();
     await expect.poll(() => timelineRequests).toBeGreaterThan(0);

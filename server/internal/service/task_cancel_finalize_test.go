@@ -122,11 +122,11 @@ func createCancelFinalizeFixture(t *testing.T, ctx context.Context, pool *pgxpoo
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
 		pool.Exec(cleanupCtx, `DELETE FROM task_message WHERE task_id = $1`, taskID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		pool.Exec(cleanupCtx, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 		pool.Exec(cleanupCtx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
 		pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, chatSessionID)
 		pool.Exec(cleanupCtx, testutil.DeleteAgentByID, agentID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		pool.Exec(cleanupCtx, testutil.DeleteRuntimeByID, runtimeID)
 		pool.Exec(cleanupCtx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 		pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, workspaceID)
 		pool.Exec(cleanupCtx, testutil.DeleteUserByID, userID)
@@ -671,5 +671,57 @@ func TestFinalizeDeferredCancelledChat_ChannelIngested_ArchivedSessionKeepsSeale
 	}
 	if restores := f.draftRestores(t, ctx); len(restores) != 0 {
 		t.Errorf("channel task must not create draft restores, got %d", len(restores))
+	}
+}
+
+// A notice is the runtime talking, not the agent: a chat stopped before the
+// agent answered still gets its input back.
+func TestCancelTask_OnlyNotices_RestoresDraft(t *testing.T) {
+	ctx := context.Background()
+	pool := newCancelFinalizePool(t)
+	f := createCancelFinalizeFixture(t, ctx, pool, "running", true)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO task_message (task_id, seq, type, content)
+		VALUES ($1, 1, 'notice', 'Warning: MCP server docs failed to start.')
+	`, f.taskID); err != nil {
+		t.Fatalf("insert notice: %v", err)
+	}
+	queries := db.New(pool)
+	svc := NewTaskService(queries, pool, nil, events.New())
+	taskID := util.MustParseUUID(f.taskID)
+
+	// Losing runtime access leaves the same judgment to the daemon's ack.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	task, err := queries.WithTx(tx).CancelAgentTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := PrepareRuntimeAccessCancellation(ctx, queries.WithTx(tx), []db.AgentTaskQueue{task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ready) != 0 {
+		t.Errorf("revoked chat settled before the daemon's ack: %v", ready)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.CancelTaskWithResult(ctx, taskID, CancelTaskOptions{ClientSupportsDraftRestore: true}); err != nil {
+		t.Fatalf("cancel task: %v", err)
+	}
+	if got := f.chatFinalizeDeferredAt(t, ctx); got == nil {
+		t.Error("chat_finalize_deferred_at should be set")
+	}
+	svc.FinalizeDeferredCancelledChat(ctx, taskID)
+	if got := f.assistantMessages(t, ctx); len(got) != 0 {
+		t.Errorf("assistant messages = %v, want none", got)
+	}
+	if got := f.draftRestores(t, ctx); len(got) != 1 || got[0].Content != "run the thing" {
+		t.Errorf("draft restores = %+v, want the user's input", got)
 	}
 }

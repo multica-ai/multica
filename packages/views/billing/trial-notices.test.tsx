@@ -10,6 +10,7 @@ import type {
   WorkspaceLaunchDiscount,
 } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
+import { useSuppressChatFab } from "../chat/floating-chat-visibility";
 import { WorkspaceTrialNotices } from "./trial-notices";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -44,6 +45,8 @@ const h = vi.hoisted(() => {
     startWorkspaceTrial: vi.fn(),
     captureLaunchOfferAction: vi.fn(),
     push: vi.fn(),
+    pathname: "/acme/issues",
+    search: "",
     toast: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
@@ -118,7 +121,11 @@ vi.mock("sonner", () => ({
   }),
 }));
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ pathname: "/acme/issues", push: h.push }),
+  useNavigation: () => ({
+    pathname: h.pathname,
+    searchParams: new URLSearchParams(h.search),
+    push: h.push,
+  }),
 }));
 
 function active(overrides: Partial<Extract<WorkspaceTrialView, { kind: "active" }>> = {}): WorkspaceTrialView {
@@ -165,12 +172,14 @@ beforeEach(() => {
   h.startWorkspaceTrial.mockReset();
   h.captureLaunchOfferAction.mockReset();
   h.push.mockReset();
+  h.pathname = "/acme/issues";
+  h.search = "";
   h.toast.mockReset();
   h.toastSuccess.mockReset();
   h.toastError.mockReset();
   h.chat.setState({ isOpen: false, floatingChatEnabled: true });
   useTrialNoticeStore.setState({ seen: [] });
-  useModalStore.setState({ modal: null, data: null, limitRecoveryWorkspaceId: null });
+  useModalStore.setState({ modal: null, data: null });
   useSessionPromptStore.setState({
     corner: null,
     prompted: false,
@@ -247,6 +256,50 @@ describe("WorkspaceTrialNotices", () => {
 
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("steps aside on Billing, where it would cover the plan buttons, and returns afterwards", () => {
+    const welcome = { name: "Welcome! This workspace has a free 14-day Business trial" };
+    h.trial = active({ daysLeft: 14, day: 1 });
+    h.pathname = "/acme/settings";
+    h.search = "tab=billing";
+    const { rerender } = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(screen.queryByRole("heading", welcome)).not.toBeInTheDocument();
+    // It keeps its place, so the What's new deck does not move in instead.
+    expect(useSessionPromptStore.getState().canClaimCorner("whats-new")).toBe(false);
+
+    h.search = "tab=members";
+    rerender(<WorkspaceTrialNotices />);
+    expect(screen.getByRole("heading", welcome)).toBeInTheDocument();
+  });
+
+  it("steps aside on the chat page, where it would cover the send button, and returns afterwards", () => {
+    const welcome = { name: "Welcome! This workspace has a free 14-day Business trial" };
+    h.trial = active({ daysLeft: 14, day: 1 });
+    h.pathname = "/acme/chat";
+    const { rerender } = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(screen.queryByRole("heading", welcome)).not.toBeInTheDocument();
+    // It keeps its place, so the What's new deck does not move in instead.
+    expect(useSessionPromptStore.getState().canClaimCorner("whats-new")).toBe(false);
+
+    h.pathname = "/acme/issues";
+    rerender(<WorkspaceTrialNotices />);
+    expect(screen.getByRole("heading", welcome)).toBeInTheDocument();
+  });
+
+  it("steps aside while a project's own chat composer is on screen, and returns afterwards", () => {
+    const welcome = { name: "Welcome! This workspace has a free 14-day Business trial" };
+    function ProjectChat({ visible }: { visible: boolean }) {
+      useSuppressChatFab(visible);
+      return <WorkspaceTrialNotices />;
+    }
+    h.trial = active({ daysLeft: 14, day: 1 });
+    h.pathname = "/acme/projects/p1";
+    const { rerender } = renderWithI18n(<ProjectChat visible />);
+    expect(screen.queryByRole("heading", welcome)).not.toBeInTheDocument();
+
+    rerender(<ProjectChat visible={false} />);
+    expect(screen.getByRole("heading", welcome)).toBeInTheDocument();
   });
 
   it("leaves the corner to a card already showing there", () => {

@@ -18,7 +18,6 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 		t.Skip("database not available")
 	}
 	h, _ := newWorkbenchHandler(t, true)
-	off, _ := newWorkbenchHandler(t, false)
 	other := createWorkspaceMemberUser(t, "Other member", fmt.Sprintf("checkin-%d@example.test", time.Now().UnixNano()))
 	rt := dbfx.Runtime(t, "Review", testutil.Cols{"owner_id": other, "status": "online"})
 	lead := dbfx.Agent(t, "Reviewer", rt, testutil.Cols{"owner_id": other, "visibility": "workspace", "permission_mode": "public_to"})
@@ -43,7 +42,6 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 		return state
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		check(off, method, testUserID, http.StatusForbidden)
 		check(h, method, other, http.StatusForbidden)
 	}
 	if got := check(h, http.MethodGet, testUserID, http.StatusOK); got.Status != "idle" {
@@ -69,6 +67,9 @@ func TestProjectCheckinManual_AccessAndJoin(t *testing.T) {
 		{h.QuickCreateIssue, http.MethodPost, "/api/issues/quick-create", map[string]any{"prompt": "Unconfirmed"}},
 		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"description": "Unconfirmed"}},
 		{h.EditProjectDescription, http.MethodPost, "/api/projects/" + project.ID + "/description/edits", map[string]any{}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_instructions": "Unconfirmed"}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_daily_time": map[string]any{"time": "10:00", "timezone": "UTC"}}},
+		{h.UpdateProject, http.MethodPut, "/api/projects/" + project.ID, map[string]any{"checkin_enabled": true}},
 	} {
 		req := withURLParam(withMemberEvalCtx(t, newRequest(tc.method, tc.path, tc.body), testUserID), "id", project.ID)
 		req.Header.Set("X-Actor-Source", "task_token")
@@ -105,9 +106,9 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 			}), testUserID)).Want(http.StatusCreated).JSON(&p)
 			cleanupCreatedProject(t, p.ID, p.ChatSessionID)
 			sid := *p.ChatSessionID
-			svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
+			svc := service.ProjectCheckinService{Tasks: h.TaskService}
 			if !manual {
-				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now(),description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
+				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()-interval '1 minute',description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
 				if err := svc.Tick(ctx); err != nil {
 					t.Fatal(err)
 				}

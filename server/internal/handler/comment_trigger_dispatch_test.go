@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -62,6 +63,53 @@ func TestCompleteTask_SynthesizedCommentDispatchesMentionedAgent(t *testing.T) {
 	}
 	if n := pendingTaskCountForAgentIssue(t, issueID, authorID); n != 0 {
 		t.Fatalf("authoring agent has %d pending tasks, want 0", n)
+	}
+}
+
+// The sweep dispatches a final reply again when the server that wrote it seems to
+// have stopped halfway. The mentioned agent runs once, however far it got.
+func TestDispatchSynthesizedCommentTriggers_Again(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, status := range []string{"queued", "running", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			authorID := createHandlerTestAgent(t, "Again Author "+status, nil)
+			targetID := createHandlerTestAgent(t, "Again Target "+status, nil)
+			issueID := dbfx.Issue(t, "dispatch again "+status, testutil.Cols{"status": "in_progress"})
+			taskID := dbfx.Task(t, authorID, testutil.Cols{
+				"runtime_id": testRuntimeID, "issue_id": issueID, "status": "running",
+				"started_at":         testutil.Raw("now() - interval '1 minute'"),
+				"originator_user_id": testUserID, "accountable_user_id": testUserID,
+			})
+			if w := completeTaskViaHandler(t, taskID, "[@Target](mention://agent/"+targetID+") please check"); w.Code != http.StatusOK {
+				t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
+			}
+			issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := testHandler.Queries.GetComment(t.Context(), service.FinalReplyID(parseUUID(taskID)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			taken, err := testHandler.Queries.IsCommentTakenUp(t.Context(), db.IsCommentTakenUpParams{IssueID: issue.ID, CommentID: reply.ID})
+			if err != nil || !taken {
+				t.Fatalf("taken up = %t, err %v; want true", taken, err)
+			}
+			if status != "queued" {
+				dbfx.Exec(t, `
+					UPDATE agent_task_queue SET status = $2, dispatched_at = clock_timestamp(), started_at = clock_timestamp(),
+						completed_at = CASE WHEN $2 = 'completed' THEN clock_timestamp() END, delivered_comment_ids = ARRAY[trigger_comment_id]
+					WHERE agent_id = $1`, targetID, status)
+			}
+			for range 2 {
+				testHandler.DispatchSynthesizedCommentTriggers(t.Context(), issue, reply)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1`, targetID); n != 1 {
+				t.Fatalf("the mentioned agent has %d runs, want 1", n)
+			}
+		})
 	}
 }
 
@@ -163,7 +211,7 @@ func newSynthesizedSquadWorkerFixture(t *testing.T) (squadCommentTriggerFixture,
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 	var runtimeID string
@@ -283,7 +331,7 @@ func TestCompleteTask_SynthesizedCommentRefusedMentionFallsBackToGuestSquadLeade
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 	// Member-assigned issue: the assigned-squad fallback cannot fire, so only
@@ -342,7 +390,7 @@ func TestCreateComment_PlainCommentStillWakesSquadLeader(t *testing.T) {
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -516,7 +564,7 @@ func newGuestSquadFixture(t *testing.T) guestSquadFixture {
 	guestLeaderID := createHandlerTestAgent(t, "Guest Squad Leader", nil)
 	guestSquadID := dbfx.Squad(t, "Guest squad", guestLeaderID)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	return guestSquadFixture{issueID: issueID, guestSquadID: guestSquadID, guestLeaderID: guestLeaderID, workerID: assigned.OtherID}
 }
 

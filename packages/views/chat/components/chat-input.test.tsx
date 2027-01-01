@@ -1,8 +1,12 @@
 import { cloneElement, forwardRef, useEffect, useRef, useImperativeHandle } from "react";
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { ApiError } from "@multica/core/api/errors";
+import { docDetailOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
+import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import enCommon from "../../locales/en/common.json";
@@ -257,8 +261,11 @@ vi.mock("@multica/core/chat", () => {
     removeInputDraftUpload: vi.fn(),
     clearInputDraft: vi.fn(),
   };
+  const noRecentContexts: never[] = [];
   return {
     DRAFT_NEW_SESSION: "__draft_new__",
+    useRecentContextStore: () => noRecentContexts,
+    selectRecentContexts: () => () => noRecentContexts,
     useChatStore: Object.assign(
       (selector?: (s: typeof state) => unknown) =>
         selector ? selector(state) : state,
@@ -268,6 +275,8 @@ vi.mock("@multica/core/chat", () => {
 });
 
 import { ChatInput } from "./chat-input";
+import { useChatContextItems } from "./use-chat-context-items";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { useChatStore } from "@multica/core/chat";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { composeAnnotatedReply } from "@multica/core/drafts/reply-annotation";
@@ -407,6 +416,27 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
     </I18nProvider>
   );
 }
+
+it("exposes the editor area and the add menu separately from submit", () => {
+  const { container } = renderInput();
+  const composer = container.querySelector('[data-mc="chat-input"]')!;
+  const add = composer.querySelector<HTMLButtonElement>('[data-mc="chat-add"]');
+  expect(add).toHaveAttribute("aria-haspopup", "menu");
+  const editor = composer.querySelector('[data-mc="chat-input-editor"]');
+  expect(editor).toBeInTheDocument();
+  expect(editor).not.toContainElement(add);
+});
+
+it("puts the editor-area padding on the editable surface", () => {
+  const { container } = renderInput();
+  const editorArea = container.querySelector('[data-mc="chat-input-editor"]')!;
+  expect(editorArea).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
+  expect(editorArea).not.toHaveClass("px-3", "py-3");
+  // ContentEditor's className lands on the ProseMirror editable element, so
+  // the padding is part of the editor and a press there focuses it.
+  expect(editorProps.last?.className).toContain("px-3");
+  expect(editorProps.last?.className).toContain("py-3");
+});
 
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
@@ -788,6 +818,20 @@ describe("ChatInput focusRequest", () => {
     renderInput();
     expect(editorState.focused).toBe(0);
   });
+
+  it("reports each handled request, including one it mounts with", () => {
+    // The Chat page mounts its composer in the same commit as a switch on a
+    // narrow screen; that request still lands, and is reported so the page can
+    // stop passing it to a later composer.
+    const onFocusRequestApplied = vi.fn();
+    const { rerender } = renderInput({ focusRequest: 3, onFocusRequestApplied });
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenLastCalledWith(3);
+
+    rerender(element({ focusRequest: 0, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ChatInput conversation starter send", () => {
@@ -962,9 +1006,95 @@ describe("ChatInput page context", () => {
     (useChatStore.getState() as unknown as { activeSessionId: string | null }).activeSessionId = "session-1";
   });
 
-  it("offers nothing off an issue or project page", () => {
+  it("hides the button when there is no page context", () => {
     renderInput({ pageContext: null });
     expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
+  });
+
+  it.each(["button", "Tab"])("sends the document attached via %s as a doc mention", async (trigger) => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Release notes", group: "current" } });
+
+    const editor = screen.getByTestId("editor");
+    if (trigger === "Tab") fireEvent.keyDown(editor, { key: "Tab" });
+    else fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Release notes");
+    fireEvent.change(editor, { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+  });
+
+  it("sends an attached private document without its title", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Salary review", group: "current", privateDoc: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Salary review");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Private doc](mention://doc/doc-1)\n\nSummarize this");
+  });
+
+  describe("with the open document read from the cache", () => {
+    const { queryKey } = docDetailOptions("ws", "doc-1");
+    const openDoc = { id: "doc-1", title: "Release notes", visibility: "workspace" };
+    const navigation: NavigationAdapter = {
+      push: vi.fn(), replace: vi.fn(), back: vi.fn(),
+      pathname: "/ws/docs/doc-1", searchParams: new URLSearchParams(), hash: "",
+      getShareableUrl: (path) => path,
+    };
+
+    function DocComposer({ onSend }: { onSend: ChatInputOnSend }) {
+      const pageContext = useChatContextItems("ws", false).find((item) => item.group === "current") ?? null;
+      return <ChatInput onSend={onSend} uploadEnabled agentName="Multica" pageContext={pageContext} />;
+    }
+
+    function renderDocComposer() {
+      const client = new QueryClient();
+      client.setQueryData<unknown>(queryKey, openDoc);
+      const onSend = vi.fn<ChatInputOnSend>(() => true);
+      render(
+        <QueryClientProvider client={client}>
+          <NavigationProvider value={navigation}>
+            <I18nProvider locale="en" resources={TEST_RESOURCES}>
+              <DocComposer onSend={onSend} />
+            </I18nProvider>
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+      expect(pageChip()).toHaveTextContent("Release notes");
+      const refresh = (queryFn: () => Promise<unknown>) =>
+        act(async () => {
+          await client.fetchQuery<unknown>({ queryKey, queryFn, retry: false }).catch(() => undefined);
+          // Observers hear about the result on the next macrotask.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      return { onSend, refresh };
+    }
+
+    it("still sends the attached document after a refresh fails and recovers", async () => {
+      const { onSend, refresh } = renderDocComposer();
+      await refresh(() => Promise.reject(new ApiError("unavailable", 503, "Service Unavailable")));
+      expect(pageChip()).toHaveTextContent("Release notes");
+      await refresh(() => Promise.resolve(openDoc));
+
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+      fireEvent.click(sendButton());
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+    });
+
+    it("drops the attached document once a refresh answers 404", async () => {
+      const { refresh } = renderDocComposer();
+      await refresh(() => Promise.reject(new ApiError("not found", 404, "Not Found")));
+      await waitFor(() => expect(pageChip()).toBeNull());
+      expect(screen.queryByRole("button", { name: "Add this page as context" })).not.toBeInTheDocument();
+    });
   });
 
   it("Tab in the editor attaches the page and sends it ahead of the message, once", async () => {
@@ -1255,26 +1385,6 @@ describe("ChatInput project context", () => {
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
   });
 
-  it("keeps leftAdornment above its avatar floor during a run", () => {
-    renderInput({
-      isRunning: true,
-      allowSubmitWhileRunning: true,
-      canSteerWhileRunning: true,
-      leftAdornment: <button type="button">Fixture Agent</button>,
-    });
-
-    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
-    const leftAdornmentSlot = agentTrigger.parentElement!;
-    expect(leftAdornmentSlot).toHaveClass(
-      "min-w-12",
-      "max-w-max",
-      "basis-12",
-      "grow",
-      "shrink-0",
-      "overflow-hidden",
-    );
-  });
-
   it("queues one message from the send button's context menu, then returns to steering", async () => {
     const onSend = vi.fn<ChatInputOnSend>(async () => true);
     renderInput({ isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true, onSend });
@@ -1366,6 +1476,56 @@ describe("ChatInput project context", () => {
     expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
     fireEvent.change(editor, { target: { value: "next one queues again" } });
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
+  });
+
+  describe("alternate send preview", () => {
+    const running = { isRunning: true, allowSubmitWhileRunning: true, canSteerWhileRunning: true };
+
+    afterEach(() => {
+      configureShortcutPlatform(null);
+      act(() => useShortcutStore.getState().resetShortcut("send"));
+    });
+
+    it("previews Queue only while Option and Command are held, and clears on blur", () => {
+      configureShortcutPlatform("macos");
+      renderInput(running);
+      const editor = screen.getByTestId("editor");
+      fireEvent.change(editor, { target: { value: "follow-up" } });
+      const send = screen.getByRole("button", { name: "Steer" });
+      fireEvent.keyDown(editor, { key: "Alt", altKey: true });
+      expect(send).toHaveTextContent("Steer");
+      fireEvent.keyDown(editor, { key: "Meta", altKey: true, metaKey: true });
+      expect(send).toHaveTextContent("Queue");
+      expect(send).toHaveAccessibleName("Queue message");
+      fireEvent.keyUp(editor, { key: "Alt", metaKey: true });
+      expect(send).toHaveTextContent("Steer");
+      fireEvent.keyDown(editor, { key: "Alt", altKey: true, metaKey: true });
+      expect(send).toHaveTextContent("Queue");
+      fireEvent.blur(window);
+      expect(send).toHaveAccessibleName("Steer");
+    });
+
+    it("clicks the previewed action without changing the default", async () => {
+      configureShortcutPlatform("windows");
+      useCommentComposerStore.setState({ runningAgentReply: "after_run" });
+      const onSend = vi.fn();
+      renderInput({ ...running, onSend });
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up" } });
+      fireEvent.keyDown(window, { key: "Alt", ctrlKey: true, altKey: true });
+      fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+      await waitFor(() => expect(onSend.mock.calls[0]?.[4]).toEqual({ queue: false, preserveOrder: false }));
+      expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
+    });
+
+    it("follows plain Enter bindings and never overrides a forced queue", () => {
+      useShortcutStore.getState().setShortcut("send", createShortcutChord("Enter"));
+      const { rerender } = renderInput(running);
+      fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up" } });
+      fireEvent.keyDown(window, { key: "Alt", altKey: true });
+      expect(screen.getByRole("button", { name: "Queue message" })).toHaveTextContent("Queue");
+      rerender(element({ ...running, canSteerWhileRunning: false }));
+      expect(screen.getByRole("button", { name: "Queue message" })).toHaveTextContent("Queue");
+    });
   });
 
   it("sends the opposite mode via onAlternateSubmit without mutating the preference", async () => {
@@ -2438,5 +2598,91 @@ describe("ChatInput draft insert request", () => {
     expect(editorState.adopted).toEqual([request.content]);
     expect(insertMarkdownSpy).not.toHaveBeenCalled();
     expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChatInput session-scoped attachment uploads (MUL-12470)", () => {
+  it("forwards chatSessionId on the very first project-chat draft upload", async () => {
+    renderInput({
+      draftKeyOverride: "project-workbench:proj-1",
+      editorKeyOverride: "project-workbench:proj-1",
+      chatSessionId: "proj-session-1",
+    });
+
+    const file = new File(["secret"], "draft.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledTimes(1);
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-1" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("picks up chatSessionId after a project lead initializes while draftKeyOverride stays stable", async () => {
+    const { rerender } = renderInput({
+      draftKeyOverride: "project-workbench:proj-2",
+      editorKeyOverride: "project-workbench:proj-2",
+      chatSessionId: null,
+    });
+
+    rerender(
+      element({
+        draftKeyOverride: "project-workbench:proj-2",
+        editorKeyOverride: "project-workbench:proj-2",
+        chatSessionId: "proj-session-2",
+      }),
+    );
+
+    const file = new File(["after-lead"], "draft2.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-2" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("omits chatSessionId on a brand-new unsent ordinary chat and includes it on an existing session", async () => {
+    const store = useChatStore.getState() as unknown as { activeSessionId: string | null };
+    store.activeSessionId = null;
+    const { rerender } = renderInput({ chatSessionId: null });
+
+    const newFile = new File(["hello"], "new-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([newFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      newFile,
+      expect.objectContaining({ chatSessionId: undefined }),
+      expect.any(AbortSignal),
+    );
+
+    store.activeSessionId = "ordinary-session-1";
+    rerender(element({ chatSessionId: "ordinary-session-1" }));
+
+    const existingFile = new File(["world"], "existing-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([existingFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      existingFile,
+      expect.objectContaining({ chatSessionId: "ordinary-session-1" }),
+      expect.any(AbortSignal),
+    );
   });
 });

@@ -3,6 +3,7 @@ import {
   navigationState,
   byTextContent,
   resetBillingTabTestState,
+  visibleText,
 } from "../../test/billing-tab-harness";
 import { storageUpgradeHref } from "../../billing/storage-upgrade";
 import { BillingTab, formatStripeMinorAmount } from "./billing-tab";
@@ -136,18 +137,19 @@ describe("BillingTab", () => {
     expect(screen.getByText("Analytics history: 30 days")).toBeInTheDocument();
   });
 
-  it("shows server prices and keeps the selected interval in sync", async () => {
+  it("shows server prices on Yearly first and keeps the selected interval in sync", async () => {
     const user = userEvent.setup();
     renderWithI18n(<BillingTab />);
 
     expect(screen.getByRole("heading", { name: "Billing" })).toBeInTheDocument();
     expect(screen.getByText(byTextContent("5 / 7"))).toBeInTheDocument();
     expect(screen.getByText("3 completed · 2 in progress")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Yearly" })).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByText(byTextContent("$15.00 per human seat / month")),
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(byTextContent("$30.00 per human seat / month")),
+      screen.getByText(byTextContent("$24.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(mocks.useQuery).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -155,13 +157,13 @@ describe("BillingTab", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Yearly" }));
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
 
     expect(
-      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(byTextContent("$24.00 per human seat / month, billed yearly")),
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Retry" }),
@@ -197,7 +199,7 @@ describe("BillingTab", () => {
     }
   });
 
-  it("shows the launch discount on the yearly plans only while it lasts", async () => {
+  it("opens on the launch discount and shows it on the yearly plans only while it lasts", async () => {
     const user = userEvent.setup();
     const endsAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
     mocks.prices = {
@@ -217,14 +219,22 @@ describe("BillingTab", () => {
 
     const yearly = screen.getByRole("button", { name: /Yearly/ });
     expect(yearly).toHaveTextContent("20% off");
-    expect(screen.queryByText(note)).not.toBeInTheDocument();
-    await user.click(yearly);
     expect(screen.getAllByText(note)).toHaveLength(2);
     expect(
       screen.getByText(byTextContent("$9.60$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(
       screen.getByText(byTextContent("$19.20$24.00 per human seat / month, billed yearly")),
+    ).toBeInTheDocument();
+
+    // Monthly plans are not discounted; the toggle keeps pointing at Yearly.
+    await user.click(screen.getByRole("button", { name: "Monthly" }));
+    expect(yearly).toHaveTextContent("20% off");
+    expect(
+      screen.getByText(byTextContent("$15.00 per human seat / month")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(byTextContent("$30.00 per human seat / month")),
     ).toBeInTheDocument();
     unmount();
 
@@ -352,7 +362,7 @@ describe("BillingTab", () => {
     renderWithI18n(<BillingTab />);
 
     expect(
-      screen.getByText(byTextContent("$15.00 per human seat / month")),
+      screen.getByText(byTextContent("$12.00 per human seat / month, billed yearly")),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Estimated monthly total/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
@@ -404,7 +414,7 @@ describe("BillingTab", () => {
       idempotencyKey: string;
     };
     expect(request.plan).toBe("pro");
-    expect(request.interval).toBe("month");
+    expect(request.interval).toBe("year");
     expect(request.idempotencyKey).toMatch(/^workspace-checkout-workspace-1-/);
     expect(Object.keys(request).sort()).toEqual([
       "idempotencyKey",
@@ -584,6 +594,27 @@ describe("BillingTab", () => {
       expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev", role: "admin" });
     });
 
+    it("waits to open the checkout until a failed refresh of a cached summary recovers", async () => {
+      const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
+      navigationState.search = `tab=billing&upgrade=pro&held_invite=${token}`;
+      mocks.summaryError = true;
+      mocks.summaryErrorKeepsData = true;
+      const { rerender } = renderWithI18n(<BillingTab />);
+
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(navigationState.replace).not.toHaveBeenCalled();
+      expect(readUpgradeInvite("acme", token)).toMatchObject({ email: "sarah@acme.dev" });
+
+      mocks.summaryError = false;
+      rerender(<BillingTab />);
+
+      const confirm = await screen.findByRole("alertdialog");
+      expect(confirm).toHaveTextContent("Plan: Pro");
+      expect(confirm).toHaveTextContent("Billing interval: Yearly.");
+      expect(confirm).toHaveTextContent("invitation to sarah@acme.dev");
+      expect(navigationState.replace).toHaveBeenCalledWith("/acme/settings?tab=billing");
+    });
+
     // Two tabs held A and B, B is newer; A's checkout is the one paid. Both
     // are offered, so the seat just bought can go to A.
     it("offers every paid-for held invitation so the person picks which to send", async () => {
@@ -735,6 +766,28 @@ describe("BillingTab", () => {
 
       expect(screen.getByText("12 GB / 300 GB")).toBeInTheDocument();
       expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["workspace-storage-usage", expect.any(String)] });
+    });
+
+    it("shows the new autopilot limit and re-reads every plan-backed query when the plan switches (MUL-12016)", () => {
+      const { rerender } = renderWithI18n(<BillingTab />);
+      const grid = () => document.querySelector('[data-slot="billing-usage-grid"]')!;
+      expect(visibleText(grid())).toContain("5 / 7");
+      mocks.invalidateQueries.mockClear();
+
+      // The usage read still answers with the old plan's limit.
+      mocks.entitlements.limits = { ...mocks.entitlements.limits, autopilotRuns: { mode: "limited", limit: 50 } };
+      mocks.entitlements.version = 1;
+      rerender(<BillingTab />);
+
+      expect(visibleText(grid())).toContain("5 / 50");
+      for (const queryKey of [
+        ["workspace-features", "workspace-1"],
+        ["autopilots", "workspace-1", "usage"],
+        ["workspace-app-call-usage", "workspace-1"],
+        ["workspace-storage-usage", "workspace-1"],
+      ]) {
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey });
+      }
     });
 
     it("shows this month's app calls against the plan's limit, expanding per-person breakdown on demand (MUL-10047)", async () => {

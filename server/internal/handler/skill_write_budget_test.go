@@ -17,10 +17,11 @@ func TestSkillWriteEndpointsRejectOverBudgetWithoutChanges(t *testing.T) {
 		content string
 		files   []CreateSkillFileRequest
 		want    string
+		limit   string
 	}{
-		{"main file", strings.Repeat("x", maxImportFileSize+1), nil, "SKILL.md"},
-		{"supporting script", "body", []CreateSkillFileRequest{{Path: "scripts/tool.js", Content: strings.Repeat("x", maxImportFileSize+1)}}, "scripts/tool.js"},
-		{"UTF-8 bytes", "body", []CreateSkillFileRequest{{Path: "references/guide.md", Content: strings.Repeat("界", maxImportFileSize/3+1)}}, "references/guide.md"},
+		{"main file", strings.Repeat("x", maxImportSkillMdSize+1), nil, "SKILL.md", "1048576"},
+		{"supporting script", "body", []CreateSkillFileRequest{{Path: "scripts/tool.js", Content: strings.Repeat("x", maxImportFileSize+1)}}, "scripts/tool.js", "2097152"},
+		{"UTF-8 bytes", "body", []CreateSkillFileRequest{{Path: "references/guide.md", Content: strings.Repeat("界", maxImportFileSize/3+1)}}, "references/guide.md", "2097152"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,7 +55,7 @@ func TestSkillWriteEndpointsRejectOverBudgetWithoutChanges(t *testing.T) {
 					if w.Code != http.StatusRequestEntityTooLarge {
 						t.Fatalf("status = %d, want 413", w.Code)
 					}
-					if !strings.Contains(w.Body.String(), tc.want) || !strings.Contains(w.Body.String(), "1048576") {
+					if !strings.Contains(w.Body.String(), tc.want) || !strings.Contains(w.Body.String(), tc.limit) {
 						t.Fatalf("missing file path or byte limit in error: %.300s", w.Body.String())
 					}
 					after, err := testHandler.Queries.GetSkill(context.Background(), parseUUID(skillID))
@@ -89,7 +90,7 @@ func TestSkillWriteEndpointsEnforceResultingBundleBudget(t *testing.T) {
 				files[i] = CreateSkillFileRequest{Path: fmt.Sprintf("references/%d.md", i)}
 			}
 			if limit == "total bytes" {
-				files = files[:8]
+				files = files[:maxImportTotalSize/maxImportFileSize]
 				for i := range files {
 					files[i].Content = strings.Repeat("x", maxImportFileSize)
 				}
@@ -131,18 +132,23 @@ func TestSkillWriteEndpointsEnforceResultingBundleBudget(t *testing.T) {
 }
 
 func TestSkillWriteEndpointsAcceptFileAtByteLimit(t *testing.T) {
-	content := strings.Repeat("界", maxImportFileSize/3) + "x"
-	skill := createVersionTestSkill(t, "skill-exact-byte-budget", []CreateSkillFileRequest{{Path: "script.mjs", Content: content}})
+	content := strings.Repeat("界", maxImportSkillMdSize/3) + "x"
+	fileContent := strings.Repeat("界", maxImportFileSize/3) + "xx"
+	if len(content) != maxImportSkillMdSize || len(fileContent) != maxImportFileSize {
+		t.Fatalf("fixtures must sit exactly at the limits: %d, %d", len(content), len(fileContent))
+	}
+	skill := createVersionTestSkill(t, "skill-exact-byte-budget", []CreateSkillFileRequest{{Path: "script.mjs", Content: fileContent}})
 	updateSkillForVersionTest(t, skill.ID, UpdateSkillRequest{Content: &content})
-	req := withURLParam(newRequest(http.MethodPut, "/api/skills/"+skill.ID+"/files", CreateSkillFileRequest{Path: "script.mjs", Content: content}), "id", skill.ID)
+	req := withURLParam(newRequest(http.MethodPut, "/api/skills/"+skill.ID+"/files", CreateSkillFileRequest{Path: "script.mjs", Content: fileContent}), "id", skill.ID)
 	testutil.Call(t, testHandler.UpsertSkillFile, req).Want(http.StatusOK)
 }
 
 func TestSkillWriteEndpointsAcceptMaximumImportBudget(t *testing.T) {
-	content := strings.Repeat("x", maxImportFileSize)
+	content := strings.Repeat("x", maxImportSkillMdSize)
+	fileContent := strings.Repeat("x", maxImportFileSize)
 	files := make([]CreateSkillFileRequest, maxImportTotalSize/maxImportFileSize)
 	for i := range files {
-		files[i] = CreateSkillFileRequest{Path: fmt.Sprintf("references/%d.md", i), Content: content}
+		files[i] = CreateSkillFileRequest{Path: fmt.Sprintf("references/%d.md", i), Content: fileContent}
 	}
 	for _, route := range []string{"create", "update", "upsert"} {
 		t.Run(route, func(t *testing.T) {

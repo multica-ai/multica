@@ -6,6 +6,59 @@ import (
 	"time"
 )
 
+func TestWildcardCronAcrossOffsetChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, zone, after string
+		want                    []string
+	}{
+		{"leap year beyond the transition table", "*/15 0 1 1 *", "Europe/London", "2040-12-31T11:00Z",
+			[]string{"2041-01-01T00:00Z"}},
+		{"five-minute dispatch window", "*/15 3 * * *", "Australia/Lord_Howe", "2026-10-03T15:55Z",
+			[]string{"2026-10-03T16:00Z"}},
+		{"second 03:00 stays after the cursor", "*/15 3 * * *", "Pacific/Chatham", "2026-04-04T14:10Z",
+			[]string{"2026-04-04T14:15Z", "2026-04-04T14:30Z"}},
+		{"half-hour advance", "*/15 8 * * *", "Australia/Lord_Howe", "2026-10-03T13:30Z",
+			[]string{"2026-10-03T21:00Z", "2026-10-03T21:15Z", "2026-10-03T21:30Z", "2026-10-03T21:45Z"}},
+		{"half-hour rollback", "0 */2 * * *", "Australia/Lord_Howe", "2026-04-04T13:00Z",
+			[]string{"2026-04-04T15:30Z", "2026-04-04T17:30Z"}},
+		{"first real minute", "CRON_TZ=Pacific/Chatham */15 3 * * *", "UTC", "2026-09-26T11:15Z",
+			[]string{"2026-09-26T14:00Z"}},
+		{"both copies of repeated minutes", "*/15 1 * * *", "Australia/Lord_Howe", "2026-04-04T14:29Z",
+			[]string{"2026-04-04T14:30Z", "2026-04-04T14:45Z", "2026-04-04T15:00Z", "2026-04-04T15:15Z"}},
+		{"no catch-up in a gap", "*/15 2 * * *", "America/New_York", "2026-03-08T05:00Z",
+			[]string{"2026-03-09T06:00Z"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parse := func(v string) time.Time {
+				ts, err := time.Parse("2006-01-02T15:04Z", v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ts
+			}
+			after := parse(tc.after)
+			preview, err := NextOccurrencesAfterUTC(tc.expr, tc.zone, after, len(tc.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			due, err := NextOccurrencesUTC(tc.expr, tc.zone, after, parse(tc.want[len(tc.want)-1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(preview) != len(tc.want) || len(due) != len(tc.want) {
+				t.Fatalf("preview %v, due count %d, want %v", preview, len(due), tc.want)
+			}
+			for i, v := range tc.want {
+				want := parse(v)
+				recheck, err := NextOccurrenceAfterUTC(tc.expr, tc.zone, want.Add(-time.Nanosecond))
+				if err != nil || !preview[i].Equal(want) || !due[i].Equal(want) || !recheck.Equal(want) {
+					t.Errorf("slot %d: preview %v, due %v, recheck %v (%v), want %v", i, preview[i], due[i], recheck, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestNextOccurrencesUTCEnumeratesInTimezone verifies the cron evaluator
 // is timezone-aware on input but always returns UTC on output, and that
 // the half-open (after, until] window is respected.

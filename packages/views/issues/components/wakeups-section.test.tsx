@@ -190,6 +190,15 @@ describe("Wakeups sidebar", () => {
       );
     });
 
+    it("formats the exact fire time in the UI language", async () => {
+      wakeup.next_fire_at = "2026-09-23T14:05:00Z";
+      renderWithI18n(<WakeupsSection issueId="issue" />, { locale: "fr" });
+      fireEvent.click(screen.getByRole("button", { name: /Emacs/ }));
+      await waitFor(() =>
+        expect(screen.getByText(/^23\/09\/2026 22:05:00 · Asia\/Shanghai$/)).toBeVisible(),
+      );
+    });
+
     it("moves the fire time to the viewer's next day", () => {
       wakeup.next_fire_at = "2026-09-23T17:00:00Z";
       renderWithI18n(<WakeupsSection issueId="issue" />);
@@ -197,6 +206,16 @@ describe("Wakeups sidebar", () => {
       expect(row).toHaveTextContent("Sep 24, 01:00 AM");
       expect(row).not.toHaveTextContent("Today");
     });
+  });
+  it("leaves out when the platform next checks a condition", async () => {
+    wakeup.kind = "event";
+    wakeup.interval_seconds = null;
+    wakeup.condition = { type: "issue_field", field: "status", value: "in_review" };
+    wakeup.next_fire_at = "2099-09-23T14:05:00Z";
+    renderWithI18n(<WakeupsSection issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: /Emacs/ }));
+    await waitFor(() => expect(screen.getByText("Check CI")).toBeVisible());
+    expect(screen.queryByText(/2099/)).toBeNull();
   });
   it("keeps the toggle and the full prompt in details", async () => {
     renderWithI18n(<WakeupsSection issueId="issue" />);

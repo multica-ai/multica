@@ -23,8 +23,9 @@ RETURNING workspace_id, user_id;
 -- name: MarkIssueUnreadForSelectedSubscribers :many
 -- Marks an issue unread only for explicitly targeted active member subscribers
 -- (e.g. directed @member mentions or an addressed agent_question) and
--- subscribers who opted into verbose squad_handoffs ("all"). Quiet bystanders
--- stay undisturbed (MUL-11687).
+-- subscribers who opted into verbose squad_handoffs ("all"), unless
+-- @include_live_followers is false. Quiet bystanders stay undisturbed
+-- (MUL-11687).
 INSERT INTO issue_unread (workspace_id, user_id, issue_id, outcome, agent_id, task_id, created_at)
 SELECT i.workspace_id, s.user_id, i.id, sqlc.arg(outcome)::text, sqlc.narg(agent_id)::uuid, sqlc.narg(task_id)::uuid, now()
 FROM issue i
@@ -39,7 +40,7 @@ LEFT JOIN notification_preference np
 WHERE i.id = sqlc.arg(issue_id)
   AND (
       s.user_id = ANY(@target_user_ids::uuid[])
-      OR np.preferences->>'squad_handoffs' = 'all'
+      OR (@include_live_followers::boolean AND np.preferences->>'squad_handoffs' = 'all')
   )
 ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
 SET outcome = EXCLUDED.outcome,

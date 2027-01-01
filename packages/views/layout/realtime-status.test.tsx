@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WSStatus } from "@multica/core/realtime";
@@ -37,6 +37,11 @@ const wsMock = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("@multica/core/appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/appearance")>()),
+  useReducedMotion: () => true,
+}));
+
 vi.mock("@multica/core/realtime", () => ({
   useOptionalWS: () =>
     wsMock.present
@@ -62,7 +67,7 @@ function ActiveQueries({
 
 describe("RealtimeConnectionStatus", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     wsMock.reset();
   });
 
@@ -126,10 +131,9 @@ describe("RealtimeConnectionStatus", () => {
     await act(async () => {
       wsMock.set("connected");
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
+    await waitFor(() => {
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
     });
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
     // Short reconnecting blip recovers silently before grace expires.
     await act(async () => {

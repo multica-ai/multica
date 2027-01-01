@@ -40,7 +40,7 @@ func TestCleanTaskArtifacts_ExpandedPatternsAndGitignoreProtection(t *testing.T)
 	t.Parallel()
 
 	d := newGCTestDaemon(t, http.NewServeMux())
-	taskDir := t.TempDir()
+	taskDir := ownedTaskDir(t, d)
 	repoDir := filepath.Join(taskDir, "workdir", "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,11 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 	t.Parallel()
 
 	const wsID = "ws-git-aware"
+	var mergedPRs []string
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon/workspaces/"+wsID+"/gc-check", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"merged_pr_heads": mergedPRs})
+	})
 	mux.HandleFunc("/api/daemon/workspaces/"+wsID+"/issues/gc-check", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			IssueIDs []string `json:"issue_ids"`
@@ -184,13 +188,14 @@ func TestGC_GitAwareEarlyReclamationOnOpenIssue(t *testing.T) {
 	runGitForGC(t, remoteDir, "fetch", barePath, mergedBranch)
 	runGitForGC(t, remoteDir, "-c", "commit.gpgsign=false", "merge", "--no-ff", "-m", "merge PR", "FETCH_HEAD")
 
-	// 3) Squash-merged branch (patch-equivalent commit on origin/main) -> whole task dir removed.
+	// 3) Squash-merged branch of a pull request the server knows -> whole task dir removed.
 	squashDir, squashWT := newOpenTaskWithWorktree("t-squash", "iss-3", "33333333-3333-3333-3333-333333333333", false)
 	if err := os.WriteFile(filepath.Join(squashWT, "squash.txt"), []byte("squash\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGitForGC(t, squashWT, "add", "squash.txt")
 	runGitForGC(t, squashWT, "-c", "commit.gpgsign=false", "commit", "-m", "feat: squash work")
+	mergedPRs = append(mergedPRs, headSHAForGC(t, squashWT))
 	if err := os.WriteFile(filepath.Join(remoteDir, "squash.txt"), []byte("squash\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -722,9 +727,9 @@ func indexContaining(items []string, sub string) int {
 	return -1
 }
 
-// Regression test for Must-fix 1: partial clones must never invoke `git cherry`
-// (which triggers unlocked promisor lazy fetches and breaks --dry-run).
-func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *testing.T) {
+// Inspecting a partial clone must not trigger promisor lazy fetches, which are
+// unlocked and break --dry-run. A matching patch on main proves nothing.
+func TestInspectCheckoutGitState_PartialCloneNoNetworkFetch(t *testing.T) {
 	t.Parallel()
 
 	srcDir := t.TempDir()
@@ -793,12 +798,12 @@ func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *tes
 	packDir := filepath.Join(barePath, "objects", "pack")
 	beforePacks, _ := os.ReadDir(packDir)
 
-	if !isCheckoutPartialClone(context.Background(), res.Path) {
-		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
+	if !strings.Contains(runGitOutputForGC(t, res.Path, "config", "--get-regexp", `^remote\..*\.promisor$`), "true") {
+		t.Fatal("expected a partial clone")
 	}
-	got := inspectCheckoutGitState(context.Background(), res.Path)
+	got := inspectCheckoutGitState(context.Background(), res.Path, nil)
 	if got != checkoutStateUnpushed {
-		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
+		t.Fatalf("inspectCheckoutGitState = %s, want unpushed", got)
 	}
 
 	afterPacks, _ := os.ReadDir(packDir)
@@ -944,7 +949,7 @@ func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testi
 	runGitForGC(t, res.Path, "merge", "--ff-only", "origin/main")
 	runGitForGC(t, res.Path, "rebase", "origin/main")
 
-	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnchanged {
+	if got := inspectCheckoutGitState(context.Background(), res.Path, nil); got != checkoutStateUnchanged {
 		t.Fatalf("read-only synced checkout state = %s, want unchanged (not merged)", got)
 	}
 
@@ -963,14 +968,14 @@ func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testi
 	}
 
 	meta, _ := execenv.ReadGCMeta(taskDir)
-	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+	if !d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta, d.mergedPRHeadsFor(taskDir)) {
 		t.Fatal("expected clean merged task dir to pass re-verification")
 	}
 	// Introduce an uncommitted edit before removal -> re-verification MUST abort.
 	if err := os.WriteFile(filepath.Join(res.Path, "unsaved.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta) {
+	if d.reverifyMergedTaskDirLocked(context.Background(), taskDir, meta, d.mergedPRHeadsFor(taskDir)) {
 		t.Fatal("expected dirty checkout to fail merged-branch TOCTOU re-verification")
 	}
 }
@@ -1004,7 +1009,7 @@ func TestInspectCheckoutGitState_LocalUpstreamTrackingNotTreatedAsPushed(t *test
 	parentBranch := strings.TrimSpace(runGitOutputForGC(t, res.Path, "symbolic-ref", "--short", "HEAD"))
 	runGitForGC(t, res.Path, "checkout", "-b", "child-local", "--track", parentBranch)
 
-	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnpushed {
+	if got := inspectCheckoutGitState(context.Background(), res.Path, nil); got != checkoutStateUnpushed {
 		t.Fatalf("local-upstream branch state = %s, want unpushed", got)
 	}
 	_ = d

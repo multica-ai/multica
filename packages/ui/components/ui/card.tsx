@@ -4,12 +4,12 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@multica/ui/lib/utils"
 
 const cardVariants = cva(
-  "group/card flex flex-col overflow-hidden rounded-card border border-surface-border bg-surface text-body text-surface-foreground shadow-surface transition-[background-color,border-color,box-shadow] duration-150 ease-ui-out motion-reduce:transition-none has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+  "group/card flex flex-col overflow-hidden rounded-card border border-surface-border bg-surface text-body text-surface-foreground shadow-surface transition-[background-color,border-color,box-shadow] duration-150 ease-ui-out motion-reduce:transition-none has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 *:[img:first-child]:rounded-t-[inherit] *:[img:last-child]:rounded-b-[inherit]",
   {
     variants: {
       size: {
         default: "gap-4 py-4",
-        sm: "gap-3 rounded-lg py-3 *:[img:first-child]:rounded-t-lg *:[img:last-child]:rounded-b-lg",
+        sm: "gap-3 rounded-lg py-3",
       },
       interactive: {
         true: "cursor-pointer [@media(hover:hover)]:hover:border-foreground/15 [@media(hover:hover)]:hover:shadow-menu dark:[@media(hover:hover)]:hover:border-foreground/20",
@@ -58,7 +58,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-header"
       className={cn(
-        "group/card-header @container/card-header grid auto-rows-min items-start gap-1 rounded-t-xl px-4 group-data-[size=sm]/card:rounded-t-lg group-data-[size=sm]/card:px-3 has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-4 group-data-[size=sm]/card:[.border-b]:pb-3",
+        "group/card-header @container/card-header grid auto-rows-min items-start gap-1 rounded-t-[inherit] px-4 group-data-[size=sm]/card:px-3 has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-4 group-data-[size=sm]/card:[.border-b]:pb-3",
         className
       )}
       {...props}
@@ -117,7 +117,7 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-footer"
       className={cn(
-        "flex items-center rounded-b-xl border-t border-surface-border bg-surface-hover/70 p-4 group-data-[size=sm]/card:rounded-b-lg group-data-[size=sm]/card:p-3",
+        "flex items-center rounded-b-[inherit] border-t border-surface-border bg-surface-hover/70 p-4 group-data-[size=sm]/card:p-3",
         className
       )}
       {...props}

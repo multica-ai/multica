@@ -2,6 +2,8 @@ package agent
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,10 +24,21 @@ import (
 // task's working directory or a user's repository, and it is removed when the
 // process exits.
 //
+// The directory's path is part of what the provider's prompt cache matches on:
+// resuming a conversation with a path it has not seen reads nothing from the
+// cache (MUL-11997). So the contents are per run, but the name repeats when the
+// conversation is resumed. It must never repeat across conversations: agy
+// remembers the --add-dir paths a conversation was given and loads them again
+// on resume, ahead of the current one. A path another conversation can occupy
+// would hand over that conversation's servers and credentials.
+//
 // agy loads the other two files on every run and they win a same-name clash:
 // their entry starts, with its own command and credentials, and the managed
-// one is skipped without a word. A run whose managed set clashes with either
-// file therefore fails before agy starts.
+// one is skipped without a word. For a server the user configured in Multica
+// the run goes on with that entry and says so: having the same server in both
+// places is a normal setup. A server Multica added to the run itself carries
+// the account and permissions the run was given, which another entry must not
+// stand in for, so that clash fails the run before agy starts (MUL-11543).
 //
 // agy expands no environment references in the file either: `${VAR}` in a
 // header, URL, argument or env value reaches the server literally (verified on
@@ -62,18 +75,27 @@ func antigravityMcpVersionError(version string) error {
 	return nil
 }
 
-// prepareAntigravityMcp writes the managed set for one run. It returns the
-// directory to pass with --add-dir ("" when there is nothing to load) and a
-// note for the prompt naming servers agy cannot load, since the brief may
-// still point the agent at their tools.
-func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notice string, err error) {
+// antigravityMcpRun is what one run needs from its managed MCP set.
+type antigravityMcpRun struct {
+	// dir is passed with --add-dir; "" when there is nothing to load.
+	dir string
+	// promptNotice names servers agy cannot load or replaces with its own
+	// entry, since the brief may still point the agent at them.
+	promptNotice string
+	// warning tells the reader of the transcript which servers were replaced.
+	warning string
+}
+
+// prepareAntigravityMcp writes the managed set for one run.
+func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (antigravityMcpRun, error) {
+	var run antigravityMcpRun
 	if !hasManagedMcpConfig(opts.McpConfig) {
-		return "", "", nil
+		return run, nil
 	}
 	resolver := newAntigravityMcpEnvResolver(buildEnv(b.cfg.Env))
 	servers, dropped, err := antigravityMcpServers(opts.McpConfig, resolver)
 	if err != nil {
-		return "", "", err
+		return run, err
 	}
 	if missing := resolver.missingNames(); len(missing) > 0 {
 		b.cfg.Logger.Warn("agy MCP config references unset environment variables; left literal", "variables", missing)
@@ -82,22 +104,34 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 		b.cfg.Logger.Warn("agy MCP env_http_headers skipped: header name or variable value is not a valid HTTP header", "headers", invalid)
 	}
 	if len(dropped) > 0 {
-		notice = mcpServersUnavailableNotice(dropped)
+		run.promptNotice = mcpServersUnavailableNotice(dropped)
 		b.cfg.Logger.Warn("agy cannot load these MCP servers; left out of this run", "servers", dropped)
 	}
+	replaced := antigravityMcpNameClashes(servers, antigravityGlobalMcpConfigPath(), opts.Cwd)
+	if err := antigravityInjectedMcpClashError(replaced, opts.InjectedMcpServers); err != nil {
+		return run, err
+	}
+	if len(replaced) > 0 {
+		for name := range replaced {
+			delete(servers, name)
+		}
+		list := antigravityMcpClashList(replaced)
+		b.cfg.Logger.Warn("agy uses its own entry for these MCP servers instead of the managed one", "servers", list)
+		run.warning = "Multica: Antigravity has its own entry for these MCP servers and uses it, with its command and credentials, instead of the one configured in Multica: " + list +
+			". To use the Multica server, rename it in Multica or remove the name from every file listed."
+		run.promptNotice += "\n\nThis runtime uses its own entry for these MCP servers instead of the one configured in Multica: " + list +
+			". Their tools and the account they act as may differ from what the instructions above describe.\n"
+	}
 	if len(servers) == 0 {
-		return "", notice, nil
+		return run, nil
 	}
 	if b.cfg.BuiltinRuntime {
 		if err := antigravityMcpVersionError(b.cfg.CLIVersion); err != nil {
-			return "", "", err
+			return run, err
 		}
 	}
-	if err := antigravityMcpNameClash(servers, antigravityGlobalMcpConfigPath(), opts.Cwd); err != nil {
-		return "", "", err
-	}
-	dir, err = writeAntigravityMcpDir(servers)
-	return dir, notice, err
+	run.dir, err = writeAntigravityMcpDir(servers, opts.ConversationKey)
+	return run, err
 }
 
 // antigravityMcpServers translates the managed set into what agy reads:
@@ -327,31 +361,56 @@ func antigravityGlobalMcpConfigPath() string {
 	return filepath.Join(home, ".gemini", "config", "mcp_config.json")
 }
 
-// antigravityMcpNameClash fails when a managed server shares its name with an
-// entry in the global config or in the working directory's own
-// .agents/mcp_config.json, the two files agy prefers over --add-dir ones.
-func antigravityMcpNameClash(servers map[string]any, globalPath, cwd string) error {
-	files := []string{globalPath}
+// antigravityMcpNameClashes returns the managed servers whose name is also in
+// the global config or in the working directory's own .agents/mcp_config.json,
+// the two files agy prefers over --add-dir ones, each with every file that has
+// it. Files are named without the machine's home or working directory: the
+// result reaches the transcript.
+func antigravityMcpNameClashes(servers map[string]any, globalPath, cwd string) map[string][]string {
+	workdirPath := ""
 	if cwd != "" {
-		files = append(files, filepath.Join(cwd, ".agents", "mcp_config.json"))
+		workdirPath = filepath.Join(cwd, ".agents", "mcp_config.json")
 	}
-	for _, file := range files {
-		if file == "" {
+	clashes := map[string][]string{}
+	for _, file := range []struct{ path, label string }{
+		{globalPath, "~/.gemini/config/mcp_config.json"},
+		{workdirPath, ".agents/mcp_config.json in the working directory"},
+	} {
+		if file.path == "" {
 			continue
 		}
-		existing := readAntigravityMcpNames(file)
-		var clash []string
-		for name := range servers {
-			if existing[name] {
-				clash = append(clash, "`"+name+"`")
+		for name := range readAntigravityMcpNames(file.path) {
+			if _, ok := servers[name]; ok {
+				clashes[name] = append(clashes[name], file.label)
 			}
 		}
-		if len(clash) > 0 {
-			sort.Strings(clash)
-			return fmt.Errorf("antigravity MCP server %s is also defined in %s, and agy would start that entry instead of the one Multica manages; rename the server in Multica or remove it from that file", strings.Join(clash, ", "), file)
+	}
+	return clashes
+}
+
+// antigravityInjectedMcpClashError refuses the run when one of the clashes is
+// over a server Multica added itself.
+func antigravityInjectedMcpClashError(clashes map[string][]string, injected []string) error {
+	blocked := map[string][]string{}
+	for _, name := range injected {
+		if files, ok := clashes[name]; ok {
+			blocked[name] = files
 		}
 	}
-	return nil
+	if len(blocked) == 0 {
+		return nil
+	}
+	return fmt.Errorf("antigravity MCP server %s is added to this run by Multica, and agy would start its own entry with the same name instead, with that entry's credentials; rename or remove the entry in every file listed", antigravityMcpClashList(blocked))
+}
+
+// antigravityMcpClashList formats clashes as "`name` (file and file), ...".
+func antigravityMcpClashList(clashes map[string][]string) string {
+	items := make([]string, 0, len(clashes))
+	for name, files := range clashes {
+		items = append(items, "`"+strings.ReplaceAll(name, "`", "")+"` ("+strings.Join(files, " and ")+")")
+	}
+	sort.Strings(items)
+	return strings.Join(items, ", ")
 }
 
 // readAntigravityMcpNames returns the server names in one mcp_config.json. agy
@@ -381,12 +440,12 @@ func readAntigravityMcpNames(path string) map[string]bool {
 // is written, since agy does not expand ${VAR}), so the
 // directory is private to the daemon user and removeAntigravityMcpDir deletes
 // it when the run ends.
-func writeAntigravityMcpDir(servers map[string]any) (string, error) {
+func writeAntigravityMcpDir(servers map[string]any, conversationKey string) (string, error) {
 	encoded, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", antigravityMcpDirPrefix)
+	dir, err := makeAntigravityMcpDir(conversationKey)
 	if err != nil {
 		return "", err
 	}
@@ -400,6 +459,22 @@ func writeAntigravityMcpDir(servers map[string]any) (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+// makeAntigravityMcpDir creates the run's directory under a name derived from
+// conversationKey, or a random one when the run belongs to no conversation.
+// Mkdir only succeeds for a path that does not exist, so a run never writes
+// into or removes a directory it did not create; if the name is taken it uses
+// a random one.
+func makeAntigravityMcpDir(conversationKey string) (string, error) {
+	if conversationKey != "" {
+		sum := sha256.Sum256([]byte(conversationKey))
+		dir := filepath.Join(os.TempDir(), antigravityMcpDirPrefix+hex.EncodeToString(sum[:16]))
+		if os.Mkdir(dir, 0o700) == nil {
+			return dir, nil
+		}
+	}
+	return os.MkdirTemp("", antigravityMcpDirPrefix)
 }
 
 // removeAntigravityMcpDir deletes a directory writeAntigravityMcpDir created

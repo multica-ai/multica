@@ -32,6 +32,11 @@ function hasOpenOverlay(): boolean {
   );
 }
 
+function hasOpenQuotationOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(document.querySelector('[data-reply-annotation-role="composer"]'));
+}
+
 export interface UseChatFocusRedirectOptions {
   /** Whether this chat surface is currently visible on screen. */
   active: boolean;
@@ -130,6 +135,7 @@ export function useChatFocusRedirect({
         canStop &&
         onStop
       ) {
+        if (hasOpenQuotationOverlay()) return;
         if (insideComposer) {
           if (!inputRef.current?.hasDraft()) {
             event.preventDefault();

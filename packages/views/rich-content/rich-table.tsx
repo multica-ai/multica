@@ -429,10 +429,19 @@ export function RichTableFrame({
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const rowSlotRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const hasActions = rowAction !== undefined || columnAction !== undefined;
   const [hoverCell, setHoverCell] = useState<HTMLTableCellElement | null>(null);
   // While a menu is open, or a handle has focus, its cell stays the target
@@ -680,9 +689,10 @@ export function RichTableFrame({
   };
 
   const copyMarkdown = async () => {
-    if (await copyText(getMarkdown())) {
+    if ((await copyText(getMarkdown())) && mountedRef.current) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -745,43 +755,51 @@ export function RichTableFrame({
     >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
-          would make the space above the table taller than the space below. */}
-      <div
-        {...chrome}
-        className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
-      >
-        {resized && (
-          <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
-            <RotateCcw className="size-3.5" />
-            {t(($) => $.table.reset_widths)}
-          </button>
-        )}
-        <DeferredTooltip
-          content={t(($) => $.table.expand)}
-          trigger={
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              className={cn(toolbarButton, "w-6")}
-              aria-label={t(($) => $.table.expand)}
-            >
-              <Maximize2 className="size-3.5" />
+          would make the space above the table taller than the space below.
+          The outer strip stays hoverable and only as wide as its buttons, so
+          the pointer moving from the table into the toolbar area still counts
+          as hovering the table. The inner wrapper holds the hidden state: no
+          fade and no pointer events while hidden. As tables scroll under a
+          stationary pointer, an opacity transition on every table restarts
+          continually (keeping style and paint on the main thread), and hidden
+          buttons passing under the cursor must not capture hover or arm
+          tooltips. They become interactive once the table is hovered or holds
+          keyboard focus. */}
+      <div {...chrome} className="rich-table-toolbar absolute right-0 bottom-full h-6">
+        <div className="flex h-full items-center gap-0.5 pointer-events-none opacity-0 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+          {resized && (
+            <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
+              <RotateCcw className="size-3.5" />
+              {t(($) => $.table.reset_widths)}
             </button>
-          }
-        />
-        <DeferredTooltip
-          content={copied ? t(($) => $.table.copied) : t(($) => $.table.copy_markdown)}
-          trigger={
-            <button
-              type="button"
-              onClick={copyMarkdown}
-              className={cn(toolbarButton, "w-6")}
-              aria-label={t(($) => $.table.copy_markdown)}
-            >
-              <CopyCheckIcon copied={copied} />
-            </button>
-          }
-        />
+          )}
+          <DeferredTooltip
+            content={t(($) => $.table.expand)}
+            trigger={
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                className={cn(toolbarButton, "w-6")}
+                aria-label={t(($) => $.table.expand)}
+              >
+                <Maximize2 className="size-3.5" />
+              </button>
+            }
+          />
+          <DeferredTooltip
+            content={copied ? t(($) => $.table.copied) : t(($) => $.table.copy_markdown)}
+            trigger={
+              <button
+                type="button"
+                onClick={copyMarkdown}
+                className={cn(toolbarButton, "w-6")}
+                aria-label={t(($) => $.table.copy_markdown)}
+              >
+                <CopyCheckIcon copied={copied} />
+              </button>
+            }
+          />
+        </div>
       </div>
       <div className="relative">
         <div ref={wrapperRef} className="tableWrapper">

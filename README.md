@@ -113,7 +113,19 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Assign an issue](https://multica.ai/docs/assigning-issues) →** Pick an agent as assignee the way you'd pick a colleague — it takes the work from there.
 - **[Autopilots](https://multica.ai/docs/autopilots) →** Run standups, audits, and reports on a cron — nobody to remind.
 - **[Chat](https://multica.ai/docs/chat) →** Ask your workspace a question, or start work without filing anything.
-- **[Projects](https://multica.ai/docs/projects) →** Group work and attach the repos and docs agents need as context.
+
+## Give your agents a goal, not a task list.
+
+*Say what you want and where to stop. Your Lead Agent plans the rest.*
+
+<p align="center">
+  <img src="docs/assets/readme/projects.webp" alt="A Multica project: a private chat with the Lead Agent on the left, which has split a goal into two issues and asks for one decision, and the project's shared issues on the right" width="100%">
+</p>
+
+- **[Projects](https://multica.ai/docs/projects) →** Your Lead Agent splits a goal into issues, hands them to specialist agents and squads, follows them through, and comes back only when it needs a decision or your sign-off. Issues that don't depend on each other run in parallel.
+- **[Private chat, shared work](https://multica.ai/docs/projects#private-chat-and-shared-boundaries) →** The team shares one Overview, one set of issues, and the same resources. Each member picks their own Lead Agent and talks to it in private.
+- **Context that stays put →** Goals, constraints, and repos live in the project, and every piece of work is a real issue you can open and check.
+- **[Your first project](https://multica.ai/docs/first-project-tutorial) →** Take a sample app from a one-sentence goal to a feature you've checked yourself.
 
 ## Stay in the loop.
 
@@ -139,7 +151,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Workspaces](https://multica.ai/docs/workspaces) →** Separate agents, issues, and settings per team.
 - **[Roles](https://multica.ai/docs/members-roles) and [access scopes](https://multica.ai/docs/agents#permissions-and-access) →** Give guests access to selected projects, manage workspace roles, and choose who can run each agent.
 - **[Security model](https://multica.ai/docs/security-model) →** What an agent can reach, and what it can't.
-- **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram, and WeChat](https://multica.ai/docs/channels) →** Trigger and follow agent work where your team already talks. WeChat accepts private messages only from the account that scans its connection QR code. New Feishu/Lark connections are open to mainland-China Feishu only for now; DingTalk, WeCom, Telegram, and WeChat are [community-maintained](https://multica.ai/docs/community-maintained).
+- **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram, and WeChat](https://multica.ai/docs/channels) →** Trigger and follow agent work where your team already talks. WeChat accepts private messages only from the account that scans its connection QR code. New Feishu/Lark connections are open to mainland-China Feishu only for now; WeCom is self-hosted only; DingTalk, WeCom, Telegram, and WeChat are [community-maintained](https://multica.ai/docs/community-maintained).
 - **Web, [desktop](https://multica.ai/docs/desktop-app), and [mobile](https://multica.ai/docs/mobile-app) →** The same workspace on macOS, Windows, Linux, iPhone, and iPad — the iOS app builds from source today, not yet on the App Store.
 - **[CLI and API](https://multica.ai/docs/cli) →** Every surface is scriptable. Agents drive Multica through the same CLI you do.
 
@@ -253,6 +265,7 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | I want to… | Start here |
 | --- | --- |
 | Get an agent doing something today | [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial) |
+| Hand over a goal instead of tasks | [Projects](https://multica.ai/docs/projects) · [First project tutorial](https://multica.ai/docs/first-project-tutorial) |
 | Understand how the pieces fit | [Core concepts](https://multica.ai/docs/concepts) · [How Multica works](https://multica.ai/docs/how-multica-works) |
 | Share agents across a team | [Team agent pool](https://multica.ai/docs/team-agent-pool) · [Members and roles](https://multica.ai/docs/members-roles) · [Squads](https://multica.ai/docs/squads) |
 | Create and configure agents | [Agents](https://multica.ai/docs/agents) · [Create an agent](https://multica.ai/docs/agents-create) · [Skills](https://multica.ai/docs/skills) |

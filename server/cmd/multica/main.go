@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"runtime"
 
@@ -144,7 +143,7 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) == 2 && os.Args[1] == execenv.PreparationHelperArg {
-		logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		logger := execenv.NewPreparationHelperLogger(os.Stderr)
 		if err := execenv.RunPreparationHelper(os.Stdin, os.Stdout, logger); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -157,6 +156,10 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == agent.AntigravityHookHelperArg {
 		agent.RunAntigravityHookRelay(os.Stdin, os.Stdout, os.Getenv)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == agent.TraecliHookHelperArg {
+		agent.RunTraecliHook(os.Stdin, os.Stdout)
 		return
 	}
 	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {

@@ -25,6 +25,8 @@ Appuyez sur `⌘K`, ou cliquez sur **Rechercher...** dans la barre d'application
 | **Annulés** | Les projets et tâches annulés sont regroupés à la fin au lieu de se mêler au reste. |
 | **Confier à un agent** | Toujours la dernière ligne pendant la saisie. Elle ouvre la fenêtre **Nouvelle tâche** dans un brouillon isolé avec ce que vous avez tapé, le projet courant et la tâche ouverte comme parente ; rien n'est créé avant votre confirmation. |
 
+Si tous les commentaires des tâches n'ont pas pu être parcourus à temps, un message l'indique en tête des résultats, et seules les tâches trouvées par titre ou description sont affichées.
+
 Choisir un résultat l'ouvre. Maintenez `⌘` (`Ctrl` sous Windows et Linux) en cliquant ou en appuyant sur Entrée pour l'ouvrir dans un nouvel onglet. Dans un sous-menu, `Échap` efface d'abord le filtre, puis revient à la liste racine, puis ferme la recherche.
 
 ## Raccourcis clavier
@@ -37,7 +39,7 @@ Appuyez sur `?` n'importe où hors d'un champ de saisie pour voir tous les racco
 | Ouvrir la recherche | `⌘K` | `Ctrl+K` | |
 | Créer une tâche | `C` | `C` | Ouvre la fenêtre de création. Sur la page d'un projet, la nouvelle tâche est préremplie avec ce projet. |
 | Afficher ou masquer la barre latérale gauche | `⌘B` | `Ctrl+B` | |
-| Afficher ou masquer la barre latérale droite | `⌘/` | `Ctrl+/` | Uniquement sur les pages qui en ont une, comme une tâche. |
+| Afficher ou masquer la barre latérale droite | `⌘/` | `Ctrl+/` | Uniquement sur les pages qui en ont une, comme une tâche. Fonctionne aussi pendant la saisie, sauf si vous lui attribuez une touche sans `⌘` ni `Ctrl`. |
 | Changer la largeur de page | `⇧W` | `Shift+W` | Fait défiler la largeur de lecture entre Standard, Large et Pleine sur les tâches, documents, discussions et pages de détail. |
 | Afficher ou masquer la fenêtre de discussion | `⌘J` | `Ctrl+J` | À l'ouverture, le curseur se place dans la zone de saisie. Inactif sur la page Discussion et sur les écrans Web tactiles larges (utilisez l'onglet Discussion ou `G` `C`). Voir [Discuter depuis n'importe quelle page](/chat#discuter-depuis-nimporte-quelle-page). |
 | Demander à Multica | `⇧⌘J` | `Ctrl+Maj+J` | Démarre une nouvelle discussion dans la fenêtre flottante (inactif lorsque la fenêtre flottante n'est pas disponible). |
@@ -51,8 +53,8 @@ Appuyez sur `?` n'importe où hors d'un champ de saisie pour voir tous les racco
 | Notification précédente | `K` | `K` | Sur la page Boîte de réception, revient à la notification précédente dans l'onglet actif sans archiver. |
 | Annuler l'action de la boîte de réception | `Z` | `Z` | Tant qu'une confirmation d'archivage, de report ou de désabonnement est affichée, annule cette action (`⌘Z` / `Ctrl+Z` fonctionne aussi). Sinon, remet dans la boîte de réception la notification ouverte une fois archivée, ou annule ce qu'indique **Boîte de réception vide**. |
 | Annuler la dernière modification de tâche | `⌘Z` ou `Z` | `Ctrl+Z` ou `Z` | Depuis n'importe quelle page, annule sous 8 secondes le dernier changement de statut, responsable, priorité, projet, glisser-déposer ou modification groupée de tâches, sans lancer d'agent. Inactif dans les champs de saisie et les fenêtres ; tant qu'une confirmation d'annulation de la boîte de réception est affichée, `Z` annule plutôt celle-ci. |
-| Envoyer | `⌘↵` | `Ctrl+Enter` | Envoie commentaires et messages de discussion, et sert aussi à créer des tâches. |
-| Envoyer dans l'autre mode de discussion | `⌥⌘↵` | `Alt+Ctrl+Enter` | Quand **Guider** et **File** sont disponibles, maintenez `Option` / `Alt` en utilisant votre raccourci **Envoyer** pour changer de mode pour ce seul message. |
+| Envoyer | `⌘↵` | `Ctrl+Enter` | Envoie commentaires et messages de discussion, et sert aussi à créer des tâches. Quand une liste de suggestions (`@`, `#`, `$` ou `/`) est ouverte, le raccourci choisit d'abord l'élément en surbrillance ; appuyez sur `Échap` pour fermer la liste et envoyer le texte tel quel. |
+| Envoyer dans l'autre mode de discussion | `⌥⌘↵` | `Alt+Ctrl+Enter` | Quand **Guider** et **File** sont disponibles, maintenez `Option` / `Alt` en utilisant votre raccourci **Envoyer** pour changer de mode pour ce seul message. Si une liste de suggestions est ouverte, ce raccourci choisit aussi d'abord l'élément en surbrillance. |
 | Saisie vocale | Non défini | Non défini | Desktop uniquement ; activez-la d’abord dans Paramètres → Saisie vocale. Voir [Saisie vocale](/desktop-app#saisie-vocale). |
 | Revenir en arrière | `⌘[` | `Ctrl+[` | |
 | Avancer | `⌘]` | `Ctrl+]` | |
@@ -92,6 +94,8 @@ Ces touches agissent sur la tâche devant vous : la page de tâche ouverte, la t
 | Répondre | `R` | Place le curseur dans la zone de commentaire de la tâche ouverte. |
 | Copier le lien de la tâche | `⇧L` | `Shift+L` sous Windows et Linux. Copie le lien partageable d'une tâche. |
 | Copier l'identifiant de la tâche | `⌘.` | `Ctrl+.` sous Windows et Linux. Copie l'identifiant (ex. `MUL-123`) d'une tâche. |
+
+Quand vous recherchez un responsable ou un projet, `Entrée` sélectionne le premier responsable ou projet correspondant. Si seul **Non assigné** ou **Aucun projet** correspond, `Entrée` ne modifie rien. Pour vider le champ, cliquez sur cette option ou sélectionnez-la avec les flèches et appuyez sur `Entrée`.
 
 Les invités ne peuvent utiliser que `R`, `⇧L` et `⌘.`.
 
@@ -178,7 +182,7 @@ L'enregistrement refuse certaines combinaisons et en indique la raison sous les 
 - **Envoyer** ne peut être que `↵` ou `⌘↵`.
 
 <Callout>
-Si **Envoyer** est réglé sur `↵`, utilisez `Maj+Entrée` pour aller à la ligne : cela insère un paragraphe, poursuit une liste ou ajoute un saut de ligne dans un bloc de code.
+Si **Envoyer** est réglé sur `↵`, utilisez `Maj+Entrée` pour aller à la ligne : cela insère un paragraphe, poursuit une liste ou ajoute un saut de ligne dans un bloc de code. Quand une liste de suggestions est ouverte, `Maj+Entrée` choisit l'élément en surbrillance.
 </Callout>
 
 ## Rechercher dans une tâche
@@ -195,10 +199,13 @@ Les préférences personnelles se trouvent dans **Paramètres → Préférences*
 
 | Groupe | Réglage | Enregistré |
 |---|---|---|
-| **Langue et région** | Langue : English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). La page se recharge après un changement.<br />Fuseau horaire : suit le navigateur par défaut ; sert aux dates et graphiques de tous vos espaces de travail. La liste couvre tous les fuseaux et se filtre par recherche. | Dans votre compte, synchronisé sur vos autres appareils |
+| **Langue et heure** | Langue : English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). Le changement prend effet immédiatement.<br />Fuseau horaire : suit le navigateur par défaut ; sert aux dates et graphiques de tous vos espaces de travail. La liste couvre tous les fuseaux et se filtre par recherche. | Dans votre compte, synchronisé sur vos autres appareils |
+| **Application de bureau** | Sur le Web, **Ouvrir automatiquement les liens dans l’application** transfère vers Multica Desktop les liens partagés de tâches, discussions, projets et documents ouverts hors du navigateur. Voir [Application de bureau](/desktop-app). | Dans ce navigateur, conservé après déconnexion |
 | **Apparence** | A sa propre page, **Paramètres → Apparence** : mode (Clair, Sombre ou Système), thème, polices et mise en page. Dans la recherche (`⌘K` / `Ctrl+K`), **Changer de thème...** permet de changer de mode ou de choisir un thème installé. **Parcourir la boutique de thèmes...** ouvre directement la boutique si elle est disponible. Voir [Thèmes et apparence](/themes). | Sur cet appareil |
-| **Commentaires et discussion** | **Épingler la barre de commentaire en bas** : la zone de commentaire reste visible pendant la lecture d'une longue chronologie.<br />**En répondant à un agent en cours d'exécution** : choix par défaut entre « Ajouter à l'exécution en cours » et « Démarrer après cette exécution », modifiable pour chaque message avant l'envoi ; voir [Réorienter un agent en cours d'exécution](/mentioning-agents#réorienter-un-agent-en-cours-dexécution).<br />**Images dans les commentaires** : afficher les images des commentaires en **Miniatures** ou en **Taille réelle**.<br />**Replier les relais internes de l'équipe** : replie les échanges intermédiaires entre agents dans les tâches (activé par défaut ; le premier commentaire, les `@mentions` de membres, les questions, les exécutions en cours, échouées ou annulées et les réponses finales restent dépliés).<br />**Replier automatiquement les longs commentaires** : replie les anciens longs commentaires pour garder la chronologie lisible (désactivé par défaut ; le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés).<br />**Fenêtre de discussion flottante** : désactivée, la discussion rapide quitte la barre d'état (et, dans une fenêtre étroite, le bouton de discussion rond n'apparaît plus en bas à droite).<br />**Agent de Demander à Multica** : l'agent avec lequel démarre une nouvelle discussion depuis la barre du bas dans cet espace de travail (**Dernier utilisé** par défaut ; requiert **Fenêtre de discussion flottante**). | Sur cet appareil (Agent de Demander à Multica par espace de travail) |
+| **Chat et agents** | **Fenêtre de discussion flottante** : désactivée, la discussion rapide quitte la barre d'état (et, dans une fenêtre étroite, le bouton de discussion rond n'apparaît plus en bas à droite).<br />**Agent de Demander à Multica** : l'agent avec lequel démarre une nouvelle discussion depuis la barre d'état dans cet espace de travail (**Dernier utilisé** par défaut ; requiert **Fenêtre de discussion flottante**).<br />**En répondant à un agent en cours d'exécution** : choix par défaut entre « Ajouter à l'exécution en cours » et « Démarrer après cette exécution », modifiable pour chaque message avant l'envoi ; voir [Réorienter un agent en cours d'exécution](/mentioning-agents#réorienter-un-agent-en-cours-dexécution). | Sur cet appareil (Agent de Demander à Multica par espace de travail) |
+| **Commentaires et discussions** | **Images dans les commentaires** : afficher les images des commentaires en **Miniatures** ou en **Taille réelle**.<br />**Replier les relais internes de l'équipe** : replie les échanges intermédiaires entre agents dans les tâches (activé par défaut ; le premier commentaire, les `@mentions` de membres, les questions, les exécutions en cours, échouées ou annulées et les réponses finales restent dépliés).<br />**Replier automatiquement les longs commentaires** : replie les anciens longs commentaires pour garder la chronologie lisible (désactivé par défaut ; le dernier commentaire, les commentaires épinglés et le commentaire ciblé par lien restent dépliés).<br />**Épingler la barre de commentaire en bas** : la zone de commentaire reste visible pendant la lecture d'une longue chronologie. | Sur cet appareil |
 | **Ouverture des tâches** | Un clic sur une carte ou une ligne ouvre la page complète ou l'aperçu latéral. Maj+clic ouvre l'autre. | Sur cet appareil |
+| **À l’ouverture d’un onglet** | Sur ordinateur, choisissez **Nouvelle tâche** (par défaut) ou **Toutes les tâches** pour les nouveaux onglets de tous les espaces de travail. | Sur cet appareil |
 | **Champs affichés à la création de tâches** | Les champs gardés dans la barre d'outils de la fenêtre de création. Les champs masqués restent accessibles depuis le menu ⋯ et réapparaissent tant qu'ils contiennent une valeur. | Sur cet appareil, pour l'espace de travail actuel |
 
 ## Étapes suivantes

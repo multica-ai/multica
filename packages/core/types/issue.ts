@@ -218,6 +218,10 @@ export interface Issue {
   number: number;
   identifier: string;
   title: string;
+  /**
+   * Null on every row of `GET /api/issues`, which does not send it, as well as
+   * on an issue that has none. The detail read and table rows carry it.
+   */
   description: string | null;
   status: IssueStatus;
   /**
@@ -281,6 +285,11 @@ export interface Issue {
   source_context?: IssueSourceContext;
   /** Present only on issue detail responses for issues created by an autopilot. */
   autopilot_origin?: IssueAutopilotOrigin;
+  /**
+   * Detail reads only: the size of the sub-issue list when the issue was read,
+   * for reserving its space. Not kept current, so never decide from it.
+   */
+  sub_issue_layout?: { total: number; groups: number };
 }
 
 export interface IssueTreeNode {

@@ -3,7 +3,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Archive, ArchiveRestore, CheckCircle2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -69,8 +69,8 @@ export function InboxBarStatus({ icon, label, hint }: { icon: ReactNode; label: 
 
 /**
  * A notification action in the header, with its shortcut in the tooltip.
- * Open triage actions render icon-only to match every other page header in
- * Multica; settled and archived text buttons keep their label down to compact
+ * Secondary actions (Snooze) render icon-only; the primary triage action
+ * (Archive) and settled/archived text buttons keep their label down to compact
  * widths (`secondary` until phone widths, `ghost` until narrow panes).
  */
 export function InboxBarButton({
@@ -106,20 +106,6 @@ export function InboxBarButton({
   );
 }
 
-/** Finishes the issue and archives its notification in one step. */
-export function InboxMarkDoneButton({ onClick }: { onClick: () => void }) {
-  const { t } = useT("inbox");
-  return (
-    <InboxBarButton
-      icon={<CheckCircle2 />}
-      label={t(($) => $.context_menu.mark_done_archive)}
-      shortcut="markDoneArchiveInboxItem"
-      iconOnly
-      onClick={onClick}
-    />
-  );
-}
-
 /** Archiving is how an open notification is cleared from the Inbox. */
 export function InboxArchiveButton({ onClick }: { onClick: () => void }) {
   const { t } = useT("inbox");
@@ -128,7 +114,7 @@ export function InboxArchiveButton({ onClick }: { onClick: () => void }) {
       icon={<Archive />}
       label={t(($) => $.context_menu.archive)}
       shortcut="archiveInboxItem"
-      iconOnly
+      variant="secondary"
       onClick={onClick}
     />
   );

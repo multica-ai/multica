@@ -267,7 +267,7 @@ func TestEnqueueChannelChatTask_AllowsMatchingRetiredRouteForPendingInput(t *tes
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM channel_task_delivery WHERE task_id = $1`, task.ID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, task.ID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, task.ID)
 	})
 
 	var sealedTaskID, deliveryBindingID string
@@ -436,7 +436,7 @@ func TestEnqueueChatTaskLocksOutAConcurrentArchiveButNotInboundMessages(t *testi
 		t.Fatalf("EnqueueChatTask: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, task.ID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, task.ID)
 	})
 
 	if !isLockTimeout(archiveErr) {
@@ -487,8 +487,8 @@ func TestDeferredChannelIssueTaskPromotesAfterMediaSettlement(t *testing.T) {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	bus := events.New()
@@ -569,8 +569,8 @@ func TestDeferredChannelIssueTaskPromotesAfterMediaSettlement(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT status, fire_at FROM agent_task_queue WHERE id = $1`, task.ID).Scan(&status, &fireAt); err != nil {
 		t.Fatalf("load promoted task: %v", err)
 	}
-	if status != "queued" || fireAt.Valid {
-		t.Fatalf("promoted task = status %q fire_at %v, want queued with no deadline", status, fireAt)
+	if status != "queued" || !fireAt.Valid || time.Until(fireAt.Time) > 30*time.Second {
+		t.Fatalf("promoted task = status %q fire_at %v, want queued with its release time, not the deadline", status, fireAt)
 	}
 	if err := svc.PromoteDeferredChannelIssueTask(ctx, task.ID); err != nil {
 		t.Fatalf("idempotent promotion: %v", err)

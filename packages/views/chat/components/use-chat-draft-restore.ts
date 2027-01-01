@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { chatDraftRestoresOptions, chatKeys } from "@multica/core/chat/queries";
 import { useConsumeChatDraftRestore } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
+import { useChatStore, type PendingSendRestore } from "@multica/core/chat";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import type {
   Attachment,
   ChatDraftRestore,
   ChatDraftRestoresResponse,
+  ChatQuotedMessage,
 } from "@multica/core/types";
 
 /**
@@ -19,6 +20,7 @@ export interface RestoreDraftRequest {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   /**
    * Draft slot this restore targets. The composer only applies it while the
    * user is viewing that session, so a restore never lands in the wrong chat.
@@ -164,6 +166,7 @@ export function useChatDraftRestore(
         id: queued.id,
         content: queued.content,
         attachments: queued.attachments,
+        quotedMessage: queued.quotedMessage,
         sessionId: activeSessionId,
       });
       return;
@@ -185,6 +188,7 @@ export function useChatDraftRestore(
       id: restore.id,
       content: restore.content ?? "",
       attachments: restore.attachments,
+      quotedMessage: restore.quoted_message,
       sessionId: activeSessionId,
       serverRestoreId: restore.id,
     });
@@ -207,7 +211,7 @@ export function useChatDraftRestore(
    * looking at. The effect above hands it to the composer when they are.
    */
   const enqueueLocalRestore = useCallback(
-    (restore: { id: string; content: string; attachments?: Attachment[]; sessionId: string }) => {
+    (restore: PendingSendRestore) => {
       enqueuePendingSendRestore(restore);
     },
     [enqueuePendingSendRestore],

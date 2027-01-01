@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/publicip"
@@ -187,10 +188,14 @@ func (m *mediaResolver) ResolveMedia(ctx context.Context, inst engine.ResolvedIn
 	valid := make([]bool, len(raw.Media))
 	failed := make([]*mediaFailure, len(raw.Media))
 	ingest := func(i int) {
+		defer channel.RecoverPanic(m.logger, "dingtalk: media download", "message_id", msg.MessageID, "index", i)
+		// Stands if ingest panics, so the sender hears about this resource and
+		// the others still go through.
+		failed[i] = &mediaFailure{resource: raw.Media[i], reason: mediaFailureDownload}
 		ref, failure, err := m.ingest(ctx, fetchCtx, creds, inst, chatMessageID, raw.Media[i], i)
+		failed[i] = failure
 		if err != nil {
 			m.logWarn(msg, err)
-			failed[i] = failure
 			return
 		}
 		refs[i], valid[i] = ref, true
@@ -420,6 +425,7 @@ func (m *mediaResolver) ingest(ctx, fetchCtx context.Context, creds credentials,
 	if _, err := m.store.Upload(ctx, key, data, contentType, filename); err != nil {
 		return fail(mediaFailureDownload, fmt.Errorf("upload media: %w", err))
 	}
+	imageSize, _ := imagemetadata.Dimensions(data)
 	return channel.MediaRef{
 		Type:              res.kind(),
 		StorageKey:        key,
@@ -427,6 +433,7 @@ func (m *mediaResolver) ingest(ctx, fetchCtx context.Context, creds credentials,
 		Filename:          filename,
 		MimeType:          contentType,
 		SizeBytes:         int64(len(data)),
+		ImageSize:         imageSize,
 		InlinePlaceholder: res.placeholder(),
 		InlineIndex:       res.InlineIndex,
 	}, nil, nil
@@ -528,6 +535,7 @@ func (m *mediaResolver) notify(inst engine.ResolvedInstallation, msg channel.Inb
 	m.notices.Add(1)
 	go func() {
 		defer m.notices.Done()
+		defer channel.RecoverPanic(m.logger, "dingtalk: media notice", "message_id", msg.MessageID)
 		ctx, cancel := context.WithTimeout(context.Background(), mediaNoticeTimeout)
 		defer cancel()
 		m.sendNotice(ctx, inst, msg, text)

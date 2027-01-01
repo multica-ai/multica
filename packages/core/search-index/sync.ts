@@ -12,6 +12,7 @@ import {
   SearchIndexEngine,
   toSearchIssueResult,
   toSearchProjectResult,
+  withIssuePrefix,
   type IssueSearchParams,
   type ProjectSearchParams,
   type SearchIssuesLiteResponse,
@@ -88,7 +89,15 @@ export interface WorkspaceIndexOptions {
   unavailableRetryMs: number;
   /** Catch up at least this often while attached. */
   pollIntervalMs: number;
-  /** Local results stop being served when the last good catch-up is this old and later ones failed. */
+  /** Takes the place of `pollIntervalMs` while `isRealtimeLive`, counted from the last good catch-up. */
+  livePollIntervalMs: number;
+  /** Whether realtime events currently report changes, leaving polling as a safety net. */
+  isRealtimeLive: () => boolean;
+  /**
+   * Local results stop being served once catch-ups have failed for this long.
+   * Counted from the first failure: the last good one can be a whole
+   * `livePollIntervalMs` old without anything being wrong.
+   */
   staleAfterMs: number;
   /** Coalesces bursts of change notifications. */
   syncDebounceMs: number;
@@ -112,6 +121,8 @@ export const defaultWorkspaceIndexOptions = (): WorkspaceIndexOptions => ({
   timedOutRecheckMs: 24 * 60 * 60 * 1000,
   unavailableRetryMs: 60 * 60 * 1000,
   pollIntervalMs: 5 * 60 * 1000,
+  livePollIntervalMs: 30 * 60 * 1000,
+  isRealtimeLive: () => false,
   staleAfterMs: 10 * 60 * 1000,
   syncDebounceMs: 2_000,
   retryBaseMs: 5_000,
@@ -129,6 +140,8 @@ export class WorkspaceIndex {
   private loadedCursor: string | null = null;
   private lastSyncOkAt: number | null = null;
   private lastErrorAt: number | null = null;
+  /** When the first failure since the last good catch-up happened. */
+  private failingSince: number | null = null;
   /**
    * Until when a declined workspace is not measured again. The stored meta
    * says the same; this copy holds the wait when storing it failed.
@@ -163,8 +176,17 @@ export class WorkspaceIndex {
   start(): Promise<void> {
     if (this.state !== "idle") return Promise.resolve();
     this.setState("loading");
-    this.pollTimer = setInterval(() => this.requestSync(), this.options.pollIntervalMs);
+    this.pollTimer = setInterval(() => this.poll(), this.options.pollIntervalMs);
     return this.sync();
+  }
+
+  private poll(): void {
+    const { isRealtimeLive, livePollIntervalMs, now, pollIntervalMs } = this.options;
+    if (isRealtimeLive() && this.lastSyncOkAt !== null) {
+      // Skip while the next tick still comes in time.
+      if (now() + pollIntervalMs - this.lastSyncOkAt <= livePollIntervalMs) return;
+    }
+    this.requestSync();
   }
 
   /** Asks for a catch-up soon; bursts collapse into one run. */
@@ -174,6 +196,16 @@ export class WorkspaceIndex {
       this.timer = null;
       void this.sync();
     }, this.options.syncDebounceMs);
+  }
+
+  /** Catches up without the debounce, but not ahead of a retry that is backing off. */
+  syncNow(): void {
+    if (this.timer) {
+      if (this.failures > 0) return;
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    void this.sync();
   }
 
   /** Runs one sync now, or once more after the one in flight. */
@@ -199,8 +231,7 @@ export class WorkspaceIndex {
   /** True when a search can be answered locally with current data. */
   isServing(): boolean {
     if (this.state !== "ready" || this.lastSyncOkAt === null) return false;
-    if (this.lastErrorAt === null || this.lastErrorAt <= this.lastSyncOkAt) return true;
-    return this.options.now() - this.lastSyncOkAt < this.options.staleAfterMs;
+    return this.failingSince === null || this.options.now() - this.failingSince < this.options.staleAfterMs;
   }
 
   async searchIssues(params: IssueSearchParams): Promise<SearchIssuesResponse | null> {
@@ -217,7 +248,7 @@ export class WorkspaceIndex {
       // Deleted between the scan and the read; the next search drops it too.
       if (!issue) continue;
       const comment = hit.snippetCommentId ? (comments.get(hit.snippetCommentId) ?? null) : null;
-      results.push(toSearchIssueResult(issue, hit, params.q, comment));
+      results.push(toSearchIssueResult(withIssuePrefix(issue, params.issue_prefix), hit, params.q, comment));
     }
     return { issues: results };
   }
@@ -247,10 +278,10 @@ export class WorkspaceIndex {
   }
 
   /** Targeted single-issue IndexedDB read for on-demand hydration after selecting a lite hit. */
-  async getIssue(id: string): Promise<SearchIndexIssue | null> {
+  async getIssue(id: string, issuePrefix?: string): Promise<SearchIndexIssue | null> {
     if (!this.isServing()) return null;
-    const found = await this.store.getIssues([id]);
-    return found.get(id) ?? null;
+    const issue = (await this.store.getIssues([id])).get(id);
+    return issue ? withIssuePrefix(issue, issuePrefix) : null;
   }
 
   /** Stops syncing and releases memory. The stored copy stays unless `destroy`. */
@@ -308,6 +339,7 @@ export class WorkspaceIndex {
       this.setState("ready");
       await this.catchUp(meta);
       this.lastSyncOkAt = this.options.now();
+      this.failingSince = null;
       this.failures = 0;
       this.rebuiltAfterExpiry = false;
       this.options.onChange?.();
@@ -434,6 +466,7 @@ export class WorkspaceIndex {
   private async handleFailure(err: unknown): Promise<void> {
     if (this.state === "disposed") return;
     this.lastErrorAt = this.options.now();
+    this.failingSince ??= this.lastErrorAt;
     const status = err instanceof IndexFetchError ? err.status : undefined;
     if (status === 410 && !this.rebuiltAfterExpiry) {
       // The server expired our cursor (retention pruning passed it, access

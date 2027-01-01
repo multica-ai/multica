@@ -25,6 +25,8 @@ Press `⌘K`, or click **Search...** in the app rail. With nothing typed, the se
 | **Cancelled** | Cancelled projects and issues are grouped at the end instead of mixing in with the rest. |
 | **Hand to agent** | Always the last row while you type. It opens the **New issue** dialog in an isolated draft with what you typed, the current project, and the open issue as parent; nothing is created until you confirm there. |
 
+If issue comments can't all be searched in time, the results start with a note that comments weren't fully searched, and list only issues that match by title or description.
+
 Selecting a result opens it. Hold `⌘` (`Ctrl` on Windows and Linux) while clicking or pressing Enter to open it in a new tab. In a submenu, `Esc` clears the filter input first, then returns to the root list, and closes the search box from the root.
 
 ## Keyboard shortcuts
@@ -37,7 +39,7 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Open search | `⌘K` | `Ctrl+K` | |
 | Create issue | `C` | `C` | Opens the create dialog. On a project page, the new issue is prefilled with that project. |
 | Toggle left sidebar | `⌘B` | `Ctrl+B` | |
-| Toggle right sidebar | `⌘/` | `Ctrl+/` | Only on pages with a right sidebar, such as an issue. |
+| Toggle right sidebar | `⌘/` | `Ctrl+/` | Only on pages with a right sidebar, such as an issue. Also works while you're typing, unless you rebind it to a key without `⌘` or `Ctrl`. |
 | Cycle page width | `⇧W` | `Shift+W` | Switches reading width between Standard, Wide, and Full across issues, docs, chat, and detail pages. |
 | Toggle chat window | `⌘J` | `Ctrl+J` | Opening it puts the cursor in the message input. Inactive on the Chat page and on wide touch web viewports (use the Chat tab or `G` `C` there). See [Chat from any page](/chat#chat-from-any-page). |
 | Ask Multica | `⇧⌘J` | `Ctrl+Shift+J` | Starts a new chat in the floating window (inactive where the floating window is unavailable). |
@@ -51,8 +53,8 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Previous notification | `K` | `K` | On the Inbox page, moves to the previous notification in the current tab without archiving. |
 | Undo inbox action | `Z` | `Z` | While an archive, snooze or unsubscribe confirmation shows, undoes that action (`⌘Z` / `Ctrl+Z` also works). Without one, puts back the open notification once it is archived, or undoes what **Inbox cleared** names. See [Inbox](/inbox#when-a-notification-leaves-the-inbox). |
 | Undo last issue change | `⌘Z` or `Z` | `Ctrl+Z` or `Z` | Within 8 seconds, reverts the latest status, assignee, priority, project, drag-and-drop, or batch change on issues from any page, without starting agent runs. Doesn't fire in text fields or dialogs; while an Inbox undo confirmation shows, `Z` undoes that instead. |
-| Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. |
-| Send in the other chat mode | `⌥⌘↵` | `Alt+Ctrl+Enter` | When both **Steer** and **Queue** are available, hold `Option` / `Alt` with your **Send** shortcut to use the other mode for just this message. |
+| Send | `⌘↵` | `Ctrl+Enter` | Sends comments and chat messages, and also submits new issues. While a suggestion list (`@`, `#`, `$`, or `/`) is open, it picks the highlighted item instead; press `Esc` first to send the text as typed. |
+| Send in the other chat mode | `⌥⌘↵` | `Alt+Ctrl+Enter` | When both **Steer** and **Queue** are available, hold `Option` / `Alt` with your **Send** shortcut to use the other mode for just this message. An open suggestion list takes this shortcut first too. |
 | Voice input | Unassigned | Unassigned | Desktop only; turn it on first under Settings → Voice input. See [Voice input](/desktop-app#voice-input). |
 | Go back | `⌘[` | `Ctrl+[` | |
 | Go forward | `⌘]` | `Ctrl+]` | |
@@ -92,6 +94,8 @@ These work on the issue in front of you: the open issue page, the issue in a sid
 | Reply | `R` | Puts the cursor in the open issue's comment box. |
 | Copy issue link | `⇧L` | `Shift+L` on Windows and Linux. Copies the shareable link on a single issue. |
 | Copy issue ID | `⌘.` | `Ctrl+.` on Windows and Linux. Copies the identifier (e.g. `MUL-123`) on a single issue. |
+
+When you search for an assignee or project, `Enter` selects the first matching assignee or project. If only **Unassigned** or **No project** matches, `Enter` does nothing. To clear the field, click that option or select it with the arrow keys and press `Enter`.
 
 Guests can use `R`, `⇧L`, and `⌘.`.
 
@@ -178,7 +182,7 @@ Recording rejects a few kinds of combinations and says why under the keys:
 - **Send** can only be `↵` or `⌘↵`.
 
 <Callout>
-If you set **Send** to `↵`, use `Shift+Enter` for a new line: it inserts a paragraph, continues a list, or adds a line break in a code block.
+If you set **Send** to `↵`, use `Shift+Enter` for a new line: it inserts a paragraph, continues a list, or adds a line break in a code block. While a suggestion list is open, `Shift+Enter` picks the highlighted item instead.
 </Callout>
 
 ## Find in issue
@@ -195,10 +199,13 @@ Personal preferences live under **Settings → Preferences** and apply immediate
 
 | Group | Setting | Stored in |
 |---|---|---|
-| **Language & region** | Language: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). The page reloads after a change.<br />Time zone: follows the browser by default; used for dates and charts in all your workspaces. The list covers every time zone and is searchable. | Your account, synced to other devices |
+| **Language & time** | Language: English, 简体中文, 繁體中文, 한국어, 日本語, Français, Español, Русский, Português (Brasil). Changes take effect in place.<br />Time zone: follows the browser by default; used for dates and charts in all your workspaces. The list covers every time zone and is searchable. | Your account, synced to other devices |
+| **Desktop app** | On the web, **Automatically open links in Desktop** hands off shared issue, chat, project, and doc links opened from outside the browser to Multica Desktop. See [Desktop app](/desktop-app). | This browser, kept across sign-outs |
 | **Appearance** | Has its own page, **Settings → Appearance**: mode (Light, Dark, or System), theme, fonts, and layout. Use **Change theme...** in search (`⌘K` / `Ctrl+K`) to switch modes or pick an installed theme. **Browse theme store...** opens the store directly when available. See [Themes and appearance](/themes). | This device |
-| **Comments & chat** | **Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline.<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent).<br />**Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Fold internal squad handoffs**: collapses intermediate agent-to-agent handoffs in issue timelines (on by default; the opening comment, `@mentions` of people, questions, active, failed, or cancelled runs, and final replies stay expanded).<br />**Auto-fold long comments**: collapses older long comments to keep timelines scannable (off by default; the latest, pinned, and linked comments stay expanded).<br />**Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the bottom bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**). | This device (Ask Multica agent per workspace) |
+| **Chat & agents** | **Floating chat window**: when off, quick chat leaves the status bar (and the round chat button no longer appears in narrow windows).<br />**Ask Multica agent**: the agent a new chat from the status bar starts with in the current workspace (**Last used** by default; requires **Floating chat window**).<br />**When replying to a running agent**: whether a reply defaults to "Add to current run" or "Start after this run". You can still change it per message; see [Steer a running agent](/mentioning-agents#steer-a-running-agent). | This device (Ask Multica agent per workspace) |
+| **Comments & discussion** | **Images in comments**: display comment images as **Thumbnails** or **Full size**.<br />**Fold internal squad handoffs**: collapses intermediate agent-to-agent handoffs in issue timelines (on by default; the opening comment, `@mentions` of people, questions, active, failed, or cancelled runs, and final replies stay expanded).<br />**Auto-fold long comments**: collapses older long comments to keep timelines scannable (off by default; the latest, pinned, and linked comments stay expanded).<br />**Pin comment bar to bottom**: keeps the comment box in view while you read a long timeline. | This device |
 | **Opening issues** | Whether clicking a card or row opens the full page or a side preview. Shift+Click opens the other one. | This device |
+| **New tabs open** | On desktop, choose **New issue** (default) or **All issues** for new tabs in every workspace. | This device |
 | **Fields shown when creating issues** | Which fields stay on the create dialog toolbar. Hidden fields remain in the ⋯ menu and reappear while they hold a value. | This device, for the current workspace |
 
 ## Next steps

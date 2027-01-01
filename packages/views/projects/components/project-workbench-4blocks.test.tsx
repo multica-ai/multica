@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { projectProgressOptions } from "@multica/core/projects/queries";
 import { runtimeListOptions } from "@multica/core/runtimes";
-import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, AgentRuntime, Project } from "@multica/core/types";
+import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
+import { projectMembersOptions } from "@multica/core/projects/queries";
+import type { Agent, AgentRuntime, MemberWithUser, Project, ProjectMember } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import agentStrings from "../../locales/en/agents.json";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
 import projects from "../../locales/en/projects.json";
@@ -14,17 +15,22 @@ import {
   recordRecentLeadAgentId,
   type WorkbenchLeadAgentOption,
 } from "./lead-agent-selector-list";
-import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
+import { ProjectLeadChooser, ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
+  readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   readSavedWorkbenchTab,
+  saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
 } from "./workbench-storage";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }),
+}));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
     newAgent: () => "/ws-1/agents/new",
@@ -78,6 +84,7 @@ function makeAgent(index: number): Agent {
     status: "idle",
     archived_at: null,
     runtime_id: `rt-${index}`,
+    owner_id: "user-1",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   } as unknown as Agent;
@@ -99,7 +106,7 @@ function wrap(ui: React.ReactNode, client?: QueryClient) {
   const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { common, issues, projects } }}>
+      <I18nProvider locale="en" resources={{ en: { common, issues, projects, agents: agentStrings } }}>
         {ui}
       </I18nProvider>
     </QueryClientProvider>
@@ -165,87 +172,104 @@ describe("Project Workbench 4-block redesign", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it("Block 2: legacy adoption popover discloses privacy, uses inline dropdown without a secondary page, and confirms", () => {
+  function leadClient(agents: Agent[], projectMembers?: string[], role = "member") {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const agents = [makeAgent(1), makeAgent(2)];
     qc.setQueryData(agentListOptions("ws-1").queryKey, agents);
+    qc.setQueryData(memberListOptions("ws-1").queryKey, [{ user_id: "user-1", role }] as MemberWithUser[]);
     qc.setQueryData(runtimeListOptions("ws-1").queryKey, [
       { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
       { id: "rt-2", status: "offline", provider: "codex" } as unknown as AgentRuntime,
     ]);
-    const onSelect = vi.fn();
+    if (projectMembers) {
+      qc.setQueryData(projectMembersOptions("ws-1", "p1").queryKey, {
+        members: projectMembers.map((user_id) => ({ user_id }) as ProjectMember),
+        total: projectMembers.length,
+        manager_id: null,
+      });
+    }
+    return qc;
+  }
 
-    render(
-      wrap(
-        <ProjectWorkbenchLeadPicker
-          variant="activate"
-          leadAgentId={null}
-          projectTitle="Billing Migration"
-          issueCount={12}
-          onSelect={onSelect}
-        />,
-        qc,
-      ),
-    );
-
-    fireEvent.click(screen.getByTestId("activate-project-workbench-btn"));
-    expect(screen.getByTestId("adopt-project-workbench-popover")).toBeTruthy();
-    expect(screen.getByText('Choose a Lead Agent for "Billing Migration"')).toBeTruthy();
-    expect(screen.getByText("This conversation is private to you.")).toBeTruthy();
-
-    // No agent selected yet when 2+ agents exist and no recent pick
-    expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(true);
-
-    // Open inline dropdown: adoption popover & trigger stay visible (no secondary page)
-    fireEvent.click(screen.getByTestId("adopt-select-agent-row"));
-    expect(screen.getByTestId("adopt-lead-agent-dropdown")).toBeTruthy();
-    expect(screen.queryByTestId("adopt-lead-picker-back")).toBeNull();
-    expect(screen.getByTestId("adopt-confirm-btn")).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId("lead-agent-option-agent-1"));
-
-    expect(
-      screen.getByText(/Agent 1 will read the Overview and progress across 12 issues/),
-    ).toBeTruthy();
-    expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(false);
-
-    fireEvent.click(screen.getByTestId("adopt-select-agent-row"));
-    fireEvent.keyDown(screen.getByTestId("lead-agent-picker-search"), { key: "Escape" });
-    expect(screen.getByTestId("adopt-select-agent-row").textContent).toContain("Agent 1");
-
-    fireEvent.click(screen.getByTestId("adopt-confirm-btn"));
-    expect(onSelect).toHaveBeenCalledWith("agent-1");
+  it("offers retry instead of a create-agent prompt when the initial list fails", async () => {
+    const qc = leadClient([]);
+    qc.removeQueries({ queryKey: agentListOptions("ws-1").queryKey });
+    const project = { id: "p1", visibility: "workspace" } as const;
+    render(wrap(<ProjectLeadChooser project={project} onSelect={vi.fn()} />, qc));
+    expect(await screen.findByText(agentStrings.page.list_load_failed)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText(projects.workbench.lead_chooser_no_agents)).toBeNull();
   });
 
-  it("Block 2: legacy adoption popover auto-preselects when only one workspace agent exists", () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(agentListOptions("ws-1").queryKey, [makeAgent(1)]);
-    qc.setQueryData(runtimeListOptions("ws-1").queryKey, [
-      { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
-    ]);
+  /** `projectMembers` makes the project private to them. */
+  function chooser(agents: Agent[], projectMembers?: string[]) {
     const onSelect = vi.fn();
+    const project = { id: "p1", visibility: projectMembers ? "private" : "workspace" } as const;
+    render(wrap(<ProjectLeadChooser project={project} onSelect={onSelect} />, leadClient(agents, projectMembers)));
+    return onSelect;
+  }
 
-    render(
-      wrap(
-        <ProjectWorkbenchLeadPicker
-          variant="activate"
-          leadAgentId={null}
-          projectTitle="Solo Legacy"
-          issueCount={3}
-          onSelect={onSelect}
-        />,
-        qc,
-      ),
-    );
+  const sharedByOutsider = {
+    ...makeAgent(3),
+    owner_id: "user-2",
+    permission_mode: "public_to",
+    invocation_targets: [{ target_type: "workspace", target_id: null }],
+  } as Agent;
 
-    fireEvent.click(screen.getByTestId("activate-project-workbench-btn"));
-    expect(screen.getByTestId("adopt-select-agent-row").textContent).toContain("Agent 1");
-    expect((screen.getByTestId("adopt-confirm-btn") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("adopt-confirm-btn"));
-    expect(onSelect).toHaveBeenCalledWith("agent-1");
+  it("Block 2: a private project lists only agents whose owner is in it", () => {
+    chooser([makeAgent(1), sharedByOutsider], ["user-1"]);
+    expect(screen.getByTestId("lead-agent-option-agent-1")).toBeTruthy();
+    expect(screen.queryByTestId("lead-agent-option-agent-3")).toBeNull();
   });
 
-  it("Block 3: Overview embeds inline core properties, collapsible More properties, Progress & Breakdown, and omits Recent activity", () => {
+  it("Block 2: the same agent is listed once its owner joins, or when the project is not private", () => {
+    chooser([sharedByOutsider], ["user-1", "user-2"]);
+    expect(screen.getByTestId("lead-agent-option-agent-3")).toBeTruthy();
+    cleanup();
+    chooser([sharedByOutsider]);
+    expect(screen.getByTestId("lead-agent-option-agent-3")).toBeTruthy();
+  });
+
+  it("Block 2: with only outsiders' agents the chooser says why there is nothing to pick", () => {
+    chooser([sharedByOutsider], ["user-1"]);
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Block 2: the swap picker follows the project too, and still names a lead whose owner left", () => {
+    const project = { id: "p1", visibility: "private", lead_agent_id: "agent-3" } as const;
+    render(wrap(<ProjectWorkbenchLeadPicker project={project} onSelect={vi.fn()} />, leadClient([sharedByOutsider], ["user-1"])));
+    const trigger = screen.getByTestId("project-lead-agent-trigger");
+    expect(trigger).toHaveTextContent("Agent 3");
+    fireEvent.click(trigger);
+    expect(screen.queryByTestId("lead-agent-option-agent-3")).toBeNull();
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+  });
+
+  it("Block 2: the first-entry chooser preselects nothing, even with one agent and a recent pick", () => {
+    recordRecentLeadAgentId("ws-1", "agent-1");
+    const onSelect = chooser([makeAgent(1)]);
+    const option = screen.getByTestId("lead-agent-option-agent-1");
+    expect(option).toHaveAttribute("aria-selected", "false");
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(option);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("agent-1");
+  });
+
+  it("Block 2: the chooser lists only agents this person may use and says who is offline", () => {
+    const someoneElses = { ...makeAgent(3), permission_mode: "private", owner_id: "user-2" } as Agent;
+    chooser([makeAgent(1), makeAgent(2), someoneElses]);
+    expect(screen.getByTestId("lead-agent-option-agent-1")).not.toHaveTextContent("Offline");
+    expect(screen.getByTestId("lead-agent-option-agent-2")).toHaveTextContent("Offline");
+    expect(screen.queryByTestId("lead-agent-option-agent-3")).toBeNull();
+  });
+
+  it("Block 2: without a usable agent the chooser explains what to do", () => {
+    chooser([{ ...makeAgent(3), permission_mode: "private", owner_id: "user-2" } as Agent]);
+    expect(screen.getByText(/You don’t have an agent you can use here yet/)).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Block 3: Overview embeds inline core properties, collapsible More properties, and omits Progress, Breakdown, and Recent activity", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const project = {
       id: "proj-1",
@@ -263,25 +287,7 @@ describe("Project Workbench 4-block redesign", () => {
       done_count: 1,
       archived_at: null,
     } as unknown as Project;
-    qc.setQueryData(projectProgressOptions("ws-1", "proj-1").queryKey, {
-      progress: {
-        unit: "issues",
-        scope: 4,
-        completed: 1,
-        started: 2,
-        unstarted: 1,
-        cancelled: 0,
-        percent: 25,
-      },
-      history: [],
-      forecast: null,
-      by_assignee: [
-        { assignee_type: "member", assignee_id: "user-1", completed: 1, started: 2, scope: 4 },
-      ],
-      by_label: [],
-    });
 
-    const onBreakdownFilter = vi.fn();
     render(
       wrap(
         <ProjectWorkbenchOverview
@@ -290,7 +296,6 @@ describe("Project Workbench 4-block redesign", () => {
           onUpdate={vi.fn()}
           onStatusChange={vi.fn()}
           onOpenWorkflow={vi.fn()}
-          onBreakdownFilter={onBreakdownFilter}
         />,
         qc,
       ),
@@ -299,6 +304,8 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByTestId("project-overview-core-properties")).toBeTruthy();
     expect(screen.queryByTestId("project-overview-more-properties-panel")).toBeNull();
     expect(screen.queryByText(/Recent activity/i)).toBeNull();
+    expect(screen.queryByTestId("project-overview-progress-section")).toBeNull();
+    expect(screen.queryByTestId("project-overview-breakdown-toggle")).toBeNull();
 
     fireEvent.click(screen.getByTestId("project-overview-more-properties-toggle"));
     expect(screen.getByTestId("project-overview-more-properties-panel")).toBeTruthy();
@@ -306,16 +313,6 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByText("Start date")).toBeTruthy();
     expect(screen.getByText("Access")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId("project-overview-breakdown-toggle"));
-    const breakdownPanel = screen.getByTestId("project-overview-breakdown-panel");
-    expect(breakdownPanel).toBeTruthy();
-    fireEvent.click(within(breakdownPanel).getByRole("button", { name: /Alice/ }));
-    expect(onBreakdownFilter).toHaveBeenCalledWith({
-      kind: "assignee",
-      type: "member",
-      id: "user-1",
-    });
   });
 
   it("Block 4: workbench storage defaults new projects to Issues while preserving prior tab and expanded choices per project", () => {
@@ -336,5 +333,41 @@ describe("Project Workbench 4-block redesign", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
     expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
+  });
+
+  it("persists workbench list display settings (including no grouping) per project and sanitizes manual sort", () => {
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({});
+
+    saveWorkbenchDisplay("proj-a", {
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+
+    expect(readSavedWorkbenchDisplay("proj-a")).toEqual({
+      listGrouping: "none",
+      sortBy: "priority",
+      sortDirection: "asc",
+      showSubIssues: false,
+      hiddenStatuses: ["cancelled"],
+    });
+    expect(readSavedWorkbenchDisplay("proj-b")).toEqual({});
+
+    // Persisted manual sort under ungrouped list normalizes to updated_at desc.
+    window.localStorage.setItem(
+      "multica_project_workbench_display:proj-manual",
+      JSON.stringify({ listGrouping: "none", sortBy: "position", sortDirection: "asc" }),
+    );
+    expect(readSavedWorkbenchDisplay("proj-manual")).toEqual({
+      listGrouping: "none",
+      sortBy: "updated_at",
+      sortDirection: "desc",
+    });
+
+    // Corrupted JSON falls back cleanly.
+    window.localStorage.setItem("multica_project_workbench_display:proj-bad", "{broken");
+    expect(readSavedWorkbenchDisplay("proj-bad")).toEqual({});
   });
 });

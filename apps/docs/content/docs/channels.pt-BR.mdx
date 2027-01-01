@@ -8,7 +8,9 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 As integrações de chat permitem que a equipe faça perguntas a um agente em uma DM, mencione o bot com `@` em um chat em grupo ou crie tarefas direto da janela de chat, sem abrir o Multica.
 
-Feishu/Lark, Slack, DingTalk, WeCom, Telegram e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
+Feishu/Lark, Slack, DingTalk, Telegram e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
+
+O WeCom ainda não está disponível no Multica Cloud. Em instalações auto-hospedadas, o WeCom aparece quando o administrador o ativa.
 
 ## Escolha uma plataforma
 
@@ -80,13 +82,19 @@ Mesmo em uma sessão em andamento, dirija ao bot cada mensagem de acompanhamento
 
 No WeChat, escanear o QR code vincula aquela conta do WeChat ao usuário do Multica que iniciou a conexão. As mensagens usam as permissões desse usuário no espaço de trabalho. Escaneie com sua própria conta e não compartilhe o QR code; outras contas e mensagens em grupo não são aceitas.
 
-No Feishu/Lark, Slack, DingTalk, WeCom e Telegram, na primeira vez que um membro envia mensagem ao bot, ele recebe um link de vínculo de conta. Após entrar no Multica, a conta da plataforma é vinculada à sua participação no espaço de trabalho atual.
+No Feishu/Lark, Slack, DingTalk, WeCom e Telegram, na primeira vez que um membro envia mensagem ao bot, ele recebe um link de vínculo de conta. O link abre uma página que mostra a conta de chat, o espaço de trabalho, o agente e a conta do Multica em uso. Nada é vinculado até o membro clicar em **Vincular conta**. Antes de confirmar, verifique se a conta de chat exibida é a sua: depois de vinculada, as mensagens dela são executadas em seu nome. O Multica envia um e-mail quando uma conta é vinculada.
 
 O Multica só executa o agente depois que o vínculo for concluído. Cada mensagem verifica novamente o vínculo da conta e a participação no espaço de trabalho; após sair de um espaço de trabalho, o bot não pode mais ser usado para acessá-lo.
 
 <Callout type="info">
 O vínculo de conta apenas confirma quem é o remetente. Outros membros na plataforma de chat não são adicionados automaticamente ao espaço de trabalho do Multica.
 </Callout>
+
+### Ver e desvincular suas contas
+
+Abra **Configurações → Perfil** e vá até **Contas de chat vinculadas** para ver todas as contas de chat vinculadas a você, em todos os seus espaços de trabalho. Clique em **Desvincular** para que as mensagens de uma conta deixem de ser executadas em seu nome. Desvincular uma conta do Slack vale para todos os bots do Slack daquele espaço de trabalho.
+
+Para vincular uma conta novamente, envie uma mensagem ao bot e receba um novo link. No WeChat, conecte de novo escaneando o QR code.
 
 ## Gerenciar conexões
 
@@ -107,7 +115,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
+Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las.
 
 O WeCom só pode enviar respostas pelo WebSocket mantido por um único processo. O que acontece com uma resposta produzida em outra réplica depende do modo de relay em tempo real:
 

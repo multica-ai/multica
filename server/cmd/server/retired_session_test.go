@@ -26,7 +26,7 @@ func newPoisonTestChatSession(t *testing.T, agentID, runtimeID, title string) st
 		t.Fatalf("insert chat_session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
 		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
 	})
 	return chatSessionID

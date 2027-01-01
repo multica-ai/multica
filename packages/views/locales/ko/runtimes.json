@@ -151,6 +151,20 @@
       "toast_failed": "기기 이름 변경에 실패했습니다"
     }
   },
+  "run_verification": {
+    "title": "2단계 인증",
+    "require": "실행 시작 전에 인증",
+    "scope": "각자 자신의 실행에 대해 인증하며, 모든 워크스페이스에 적용됩니다.",
+    "window": "다시 인증하기까지",
+    "custom": "사용자 지정...",
+    "custom_label": "분({{min}}-{{max}})",
+    "required": "실행 시작 전에 필요",
+    "verified_until": "{{time}}까지 인증되어 있습니다.",
+    "end_now": "지금 종료",
+    "save_failed": "2단계 인증 설정을 저장하지 못했습니다",
+    "end_failed": "인증을 종료하지 못했습니다",
+    "agent_note": "이 머신에서는 2단계 인증 후에 실행이 시작됩니다."
+  },
   "health": {
     "online": {
       "label": "온라인",
@@ -270,7 +284,9 @@
     "toast_deleted": "런타임을 삭제했습니다",
     "toast_delete_failed": "런타임을 삭제하지 못했습니다",
     "running_chip_other": "· 실행 중 {{count}}개",
-    "queued_chip_other": "· 대기 중 {{count}}개"
+    "queued_chip_other": "· 대기 중 {{count}}개",
+    "registration_error_title": "사용자 지정 런타임 등록에 실패했습니다",
+    "registration_error_hint": "명령이 설치되어 있고 이 기기의 데몬이 사용하는 PATH에 있는지 확인한 뒤 데몬을 다시 시작하세요. 명령 자체가 잘못된 경우 워크스페이스 관리자가 사용자 지정 런타임에서 수정할 수 있습니다."
   },
   "detail_page": {
     "not_found_title": "런타임을 찾을 수 없습니다",

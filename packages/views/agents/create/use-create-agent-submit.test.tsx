@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_AGENT_DRAFT } from "@multica/core/agents";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Agent } from "@multica/core/types";
+import type { Agent, AgentDetail } from "@multica/core/types";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import enAgents from "../../locales/en/agents.json";
 import enBilling from "../../locales/en/billing.json";
@@ -64,7 +64,7 @@ vi.mock("sonner", () => ({
 
 import { useCreateAgentSubmit } from "./use-create-agent-submit";
 
-const CREATED_AGENT: Agent = {
+const CREATED_AGENT: AgentDetail = {
   id: "agent-new",
   workspace_id: "ws-1",
   runtime_id: "runtime-1",
@@ -121,7 +121,7 @@ describe("useCreateAgentSubmit cache handoff", () => {
       new Promise<void>(() => {}),
     );
     let navigationSnapshot:
-      | { path: string; list: Agent[] | undefined; detail: Agent | undefined }
+      | { path: string; list: Agent[] | undefined; detail: AgentDetail | undefined }
       | undefined;
     mockReplace.mockImplementation((path: string) => {
       navigationSnapshot = {
@@ -129,7 +129,7 @@ describe("useCreateAgentSubmit cache handoff", () => {
         list: queryClient.getQueryData<Agent[]>(
           workspaceKeys.agents("ws-1"),
         ),
-        detail: queryClient.getQueryData<Agent>(
+        detail: queryClient.getQueryData<AgentDetail>(
           workspaceKeys.agent("ws-1", CREATED_AGENT.id),
         ),
       };

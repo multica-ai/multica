@@ -151,6 +151,20 @@
       "toast_failed": "Échec du renommage de la machine"
     }
   },
+  "run_verification": {
+    "title": "Validation en deux étapes",
+    "require": "Valider avant le début des exécutions",
+    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail.",
+    "window": "Redemander après",
+    "custom": "Personnalisé...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Requise avant le début des exécutions",
+    "verified_until": "Votre validation est valable jusqu'à {{time}}.",
+    "end_now": "Terminer maintenant",
+    "save_failed": "Impossible d'enregistrer la validation en deux étapes",
+    "end_failed": "Impossible de mettre fin à votre validation",
+    "agent_note": "Sur cette machine, les exécutions démarrent après la validation en deux étapes."
+  },
   "health": {
     "online": {
       "label": "En ligne",
@@ -276,7 +290,9 @@
     "running_chip_one": "· {{count}} en cours",
     "running_chip_other": "· {{count}} en cours",
     "queued_chip_one": "· {{count}} en attente",
-    "queued_chip_other": "· {{count}} en attente"
+    "queued_chip_other": "· {{count}} en attente",
+    "registration_error_title": "Échec de l'enregistrement du runtime personnalisé",
+    "registration_error_hint": "Vérifiez que la commande est installée et présente dans le PATH utilisé par le daemon de cette machine, puis redémarrez le daemon. Si la commande est incorrecte, un administrateur de l'espace de travail peut la corriger dans le runtime personnalisé."
   },
   "detail_page": {
     "not_found_title": "Runtime introuvable",

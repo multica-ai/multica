@@ -1,6 +1,7 @@
 package taskfailure
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 )
@@ -45,6 +46,12 @@ var (
 	httpCapacityCodeRe = regexp.MustCompile(`(^|[^0-9a-z])(429|529)([^0-9a-z]|$)`)
 )
 
+// subscriptionLimitRe matches Claude Code's subscription windows: "You've hit
+// your 5-hour limit \u00b7 resets 2pm (UTC)", and the same sentence with "session"
+// or "weekly". They carry no HTTP status. Matched without the apostrophe so both
+// quote forms land here.
+var subscriptionLimitRe = regexp.MustCompile(`\bhit your ([1-9][0-9]*-hour|session|weekly) limit\b`)
+
 // concurrentRequestLimitWitness is emitted by Anthropic-compatible providers
 // that use HTTP 403 for a transient concurrency rejection. Claude Code may
 // prefix it with an authentication or access-token failure, but credentials
@@ -62,10 +69,40 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// agentContentFilterPrefixes are errors our own ACP backends write when the
+// agent identified a provider content filter (GH #13909). A bare refusal counts
+// only for OpenCode, which returns it for nothing else. ACP lets an agent refuse
+// for any reason, and Kimi also does when a local hook blocks the prompt, so
+// Kimi counts only with the filter code from its session log. Installed daemons
+// already send the OpenCode text labelled agent_error.unknown, so changing it
+// would stop NormalizeDaemonReason from correcting them.
+var agentContentFilterPrefixes = []string{
+	"opencode stopped: the provider refused the request",
+	"kimi turn failed: [provider.filtered]",
+}
+
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower)
+	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
+}
+
+// Trae wraps both access denials and unrelated provider failures in the same
+// prompt error. Require an explicit denial in the RPC data's message.
+func isTraePromptResourceDenied(message string) bool {
+	const prefix = "traecli session/prompt failed: session/prompt: internal error (code=-32603, data="
+	if len(message) < len(prefix) || !strings.EqualFold(message[:len(prefix)], prefix) {
+		return false
+	}
+	data, ok := strings.CutSuffix(message[len(prefix):], ")")
+	if !ok {
+		return false
+	}
+	var payload struct {
+		Message string `json:"message"`
+	}
+	return json.Unmarshal([]byte(data), &payload) == nil &&
+		strings.Contains(strings.ToLower(payload.Message), "do not have permission to access this resource")
 }
 
 // quotaRejection403Witnesses name an exhausted quota or balance outright. Some
@@ -162,6 +199,13 @@ func oversizedTPMRequest(lower string) bool {
 		(strings.Contains(lower, "tokens per min") || tpmLabelRe.MatchString(lower))
 }
 
+// claudeLoginExpiryPhrase is the distinctive part of Claude Code's terminal
+// error for a sign-in that reached its time limit and cannot be renewed:
+// "Failed to authenticate: this login reached its time limit and cannot be
+// renewed. Run `claude auth login` ...". Shared by Classify and
+// NormalizeDaemonReason (GH #12753).
+const claudeLoginExpiryPhrase = "login reached its time limit and cannot be renewed"
+
 // isTokenWindowOverflow reports an explicit token-window overflow: the "token
 // limit" phrase, an input or prompt token count over the limit, or OpenAI's
 // TPM "Request too large" for a single request bigger than the whole
@@ -230,6 +274,9 @@ func Classify(rawError string) Reason {
 		// callers should never hand us empty input — if they do, the
 		// safest landing is the catchall.
 		return ReasonAgentUnknown
+	}
+	if isTraePromptResourceDenied(trimmed) {
+		return ReasonAgentProviderAuthOrAccess
 	}
 	lower := strings.ToLower(trimmed)
 	if reason := classifyTraePromptStreamFailure(lower); reason != "" {
@@ -320,12 +367,16 @@ func classifyAgentErrorText(lower string) Reason {
 			"subscription access",
 			"does not have access",
 			"you may not have access",
+			// Claude Code ends the run when its sign-in reaches its time limit
+			// (GH #12753). Like the other auth rules, this yields to rule 1 when
+			// the text also carries explicit context overflow wording.
+			claudeLoginExpiryPhrase,
 		):
 		return ReasonAgentProviderAuthOrAccess
 
 	// 4. Quota / billing. 402 / insufficient balance / monthly usage
 	//    limit / credits exhausted.
-	case httpQuotaCodeRe.MatchString(lower),
+	case httpQuotaCodeRe.MatchString(lower), subscriptionLimitRe.MatchString(lower),
 		containsAny(lower,
 			"insufficient_balance",
 			"insufficient balance",
@@ -338,12 +389,6 @@ func classifyAgentErrorText(lower string) Reason {
 			// would not match the curly form either, so this is a small
 			// in-flight improvement on top of the SQL classifier.
 			"you\u2019ve hit your limit",
-			// Claude Code's subscription windows: "You've hit your session
-			// limit \u00b7 resets 2pm (UTC)" and "You've hit your weekly limit
-			// \u00b7 resets <date>". Matched without the apostrophe so both
-			// quote forms land here.
-			"hit your session limit",
-			"hit your weekly limit",
 			"credits",
 			"quota",
 		):
@@ -443,6 +488,10 @@ func classifyAgentErrorText(lower string) Reason {
 		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
 		// evidence ahead of it.
 		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
+		// The Codex adapter's tag for a routing timeout in a turn that started
+		// no tool. The bare Codex sentence stays unknown: without the tag
+		// nothing shows that replaying the turn is safe.
+		strings.HasPrefix(lower, CodexRoutingFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -465,11 +514,18 @@ func classifyAgentErrorText(lower string) Reason {
 	//    which matches "model … not found" with anything in between;
 	//    we approximate with both substrings present, which captures
 	//    typical phrasings like "model X not found" and "the requested
-	//    model was not found".
+	//    model was not found". Also matches CLI model-selection validation
+	//    failures such as agy's "invalid model selection (...): model X is
+	//    not recognized as a known model or custom model in settings".
 	case strings.Contains(lower, "model") && strings.Contains(lower, "not found"),
 		containsAny(lower,
 			"unknown model",
 			"selected model",
+			"invalid model selection",
+			"is not recognized as a known model",
+			"not a valid model",
+			"unsupported model",
+			"model is not supported",
 			"http 404",
 			"404 page not found",
 		):
@@ -524,10 +580,27 @@ func classifyAgentErrorText(lower string) Reason {
 		"initialize failed",
 	):
 		return ReasonAgentProcessFailure
+
+	// 14. ZCode account sign-in. Last on purpose: the hint only says that
+	//     ZCode's credential request was rejected earlier in the run, so any
+	//     rule above that recognizes the failure itself knows more.
+	case strings.Contains(lower, zcodeAccountSignInHintLower):
+		return ReasonAgentMissingConfig
 	}
 
 	return ReasonAgentUnknown
 }
+
+// ZcodeAccountSignInHint is the sentence the ZCode adapter (pkg/agent/zcode.go)
+// adds to a failure after it rejected ZCode's request to decrypt the stored
+// account credentials. Classify reads it back as missing_config, the reason
+// whose error text clients show without a hover. It is stored in the task's
+// error, so keep it clear of the phrases the other rules and the resume guards
+// match.
+const ZcodeAccountSignInHint = "Models from a ZCode account sign-in can't run in Multica. " +
+	"Use a model from an API-key connection instead: https://multica.ai/docs/providers#zcode"
+
+var zcodeAccountSignInHintLower = strings.ToLower(ZcodeAccountSignInHint)
 
 // providerUnconfiguredPhrase is the runtime's wording for "I resolved no LLM
 // provider at all" — structurally a configuration gap, not a rejected
@@ -680,14 +753,17 @@ var legacyOpenclawCLITimeoutReasons = map[string]bool{
 	"agent_error":                      true,
 }
 
-// legacyEnvironmentPrepareWitnesses are the two wrappers the daemon puts on a
-// failed execenv.Prepare / execenv.Reuse. Each opens the error at character
-// zero, and no other code path emits them, so the prefix alone establishes
-// that the run died setting up its workspace directory and never reached an
-// agent.
+// legacyEnvironmentPrepareWitnesses are the wrappers the daemon puts on a
+// failed execenv.Prepare / execenv.Reuse, and on a failed per-task temp dir.
+// Each opens the error at character zero, and no other code path emits them,
+// so the prefix alone establishes that the run died setting up its workspace
+// and never reached an agent. The temp-dir wrapper is the same phase: a full
+// /tmp reports "disk quota exceeded", and Classify's billing rule matches the
+// bare word "quota", which blamed the model account for a local disk.
 var legacyEnvironmentPrepareWitnesses = []string{
 	"prepare execution environment:",
 	"reuse execution environment:",
+	"prepare task temp dir:",
 }
 
 // isCursorProviderNetworkError recognizes captured Cursor provider errors,
@@ -834,6 +910,11 @@ func isAntigravityEligibilityEOF(lower string) bool {
 // verbatim.
 const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
 
+// CodexRoutingFailurePrefix opens the error the Codex adapter reports when a
+// turn could not reach the provider and started no tool (pkg/agent/codex.go).
+// Lowercase for the same reason as AntigravityTransientFailurePrefix.
+const CodexRoutingFailurePrefix = "codex could not reach its provider before any tool ran"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -900,12 +981,34 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	"agent_error":                           true,
 }
 
+// legacySubscriptionLimitReasons are the buckets a daemon predating the hourly
+// form of subscriptionLimitRe lands that limit in: process_failure when the CLI
+// exit status wraps it, or the catchalls.
+var legacySubscriptionLimitReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
 // legacyContentFilterReasons are the buckets an older daemon lands a filtered
 // response in: provider_network from the stream-disconnection wrapper (which is
 // retryable, so the stale label replays the same blocked request),
 // process_failure from the exit-status wrapper, or the catchalls.
 var legacyContentFilterReasons = map[string]bool{
 	string(ReasonAgentProviderNetwork): true,
+	string(ReasonAgentProcessFailure):  true,
+	string(ReasonAgentUnknown):         true,
+	"agent_error":                      true,
+}
+
+// legacyClaudeLoginExpiryReasons are the stale buckets a daemon reports the
+// Claude Code sign-in expiry in (GH #12753): context_overflow or the coarse
+// "agent_error" from daemons whose rule 1 matched "time limit" and
+// "setup-token", and, for daemons built after #12740 narrowed rule 1,
+// agent_error.unknown or agent_error.process_failure (when the CLI's exit
+// status wraps the text).
+var legacyClaudeLoginExpiryReasons = map[string]bool{
+	string(ReasonAgentContextOverflow): true,
 	string(ReasonAgentProcessFailure):  true,
 	string(ReasonAgentUnknown):         true,
 	"agent_error":                      true,
@@ -932,9 +1035,13 @@ var legacyTokenRateLimitReasons = map[string]bool{
 //
 // This is a boundary compatibility shim, not internal fallback logic: each rule
 // can be deleted once no daemon old enough to produce its wire shape is still
-// reporting.
+// reporting. The exception is isUnattributedSessionStartFailure, which corrects
+// current daemons too.
 func NormalizeDaemonReason(reason, rawError string) Reason {
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
+	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {
+		return ReasonAgentProviderAuthOrAccess
+	}
 	// Older daemons treated the billing rejection as a rate limit because
 	// they only recognized the numeric status and the structured balance code.
 	if reason == ReasonAgentProviderCapacityOrRateLimit.String() &&
@@ -972,6 +1079,22 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// Relabel only when the current classifier lands on quota, which requires
 	// explicit quota wording and no token-window or context wording.
 	if reason == ReasonAgentContextOverflow.String() && Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
+	}
+	// GH #12753: relabel a stale daemon report of the Claude Code sign-in
+	// expiry. The expiry phrase keeps the upgrade narrow, and requiring this
+	// server's classifier to land on auth keeps a mixed text that also names
+	// the context window outright on whatever the current rules decide.
+	if legacyClaudeLoginExpiryReasons[reason] &&
+		strings.Contains(strings.ToLower(rawError), claudeLoginExpiryPhrase) &&
+		Classify(rawError) == ReasonAgentProviderAuthOrAccess {
+		return ReasonAgentProviderAuthOrAccess
+	}
+	// Classify must still agree, so a co-occurring overflow or access signal
+	// keeps the more specific reason.
+	if legacySubscriptionLimitReasons[reason] &&
+		subscriptionLimitRe.MatchString(strings.ToLower(rawError)) &&
+		Classify(rawError) == ReasonAgentProviderQuotaLimit {
 		return ReasonAgentProviderQuotaLimit
 	}
 	if legacySkillBundleReasons[reason] &&
@@ -1062,13 +1185,73 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if isAgentSideReason(reason) && hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) {
 		return ReasonEnvironmentPrepareFailed
 	}
+	// MUL-11898: a daemon predating the invalid-model-selection witnesses in
+	// rule 8 reports agy/CLI model validation rejections as unknown / process
+	// failure / coarse agent_error. Upgrade when Classify agrees so chat and
+	// run views show actionable model guidance immediately on server deploy.
+	if legacyModelUnavailableReasons[reason] &&
+		isModelSelectionFailure(lowerError) &&
+		Classify(rawError) == ReasonAgentModelNotFoundOrUnavailable {
+		return ReasonAgentModelNotFoundOrUnavailable
+	}
 	// MUL-9665: a daemon predating ReasonLocalDirectoryMissing reports a
 	// deleted or moved project folder as the generic local_directory_error,
 	// which tells the user nothing about what to fix.
 	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
 		return ReasonLocalDirectoryMissing
 	}
+	// GH #14212: last, so every rule above that recognizes a cause still wins.
+	if reason == ReasonAgentProviderServerError.String() && isUnattributedSessionStartFailure(lowerError) {
+		return ReasonAgentUnknown
+	}
 	return Reason(reason)
+}
+
+// acpSessionStartErrorRe matches the opening of an ACP adapter's error for a
+// session it could not restore or create, up to the JSON-RPC message:
+//
+//	hermes session/resume failed: session/resume: Internal error (code=-32603, …
+//	dim session/load: session/load: Internal error (code=-32603, …
+//
+// Anchored at the start, so the same text quoted by a tool or a prompt error
+// does not match.
+var acpSessionStartErrorRe = regexp.MustCompile(
+	`^[a-z0-9_-]+ session/(?:resume|load|new)(?: [^:]+)?: session/(?:resume|load|new): internal error \(code=-32603`)
+
+// isUnattributedSessionStartFailure reports whether the agent runtime failed to
+// restore or create a session and only the words "Internal error" put the
+// failure in provider_server_error. That is JSON-RPC's standard text for -32603
+// and names no provider: no prompt has been sent, so the user would be told to
+// wait for a model service that was never called. A 5xx or any other provider
+// wording in the error keeps the provider label.
+//
+// Applied to the final report rather than inside Classify, which the daemon also
+// uses to decide whether to start over in a fresh session (freshSessionMayHelp).
+// The rest of the text only decides whether provider evidence remains. Its own
+// classification is not used: words such as "stream disconnected" would make
+// the failure provider_network, which retries automatically.
+func isUnattributedSessionStartFailure(lower string) bool {
+	return acpSessionStartErrorRe.MatchString(lower) &&
+		classifyAgentErrorText(lower) == ReasonAgentProviderServerError &&
+		classifyAgentErrorText(strings.ReplaceAll(lower, "internal error", "")) != ReasonAgentProviderServerError
+}
+
+// legacyModelUnavailableReasons are the catchall buckets a daemon predating
+// the model-selection witnesses files an unrecognized model under.
+var legacyModelUnavailableReasons = map[string]bool{
+	string(ReasonAgentProcessFailure): true,
+	string(ReasonAgentUnknown):        true,
+	"agent_error":                     true,
+}
+
+func isModelSelectionFailure(lower string) bool {
+	return containsAny(lower,
+		"invalid model selection",
+		"is not recognized as a known model",
+		"not a valid model",
+		"unsupported model",
+		"model is not supported",
+	)
 }
 
 // legacyLocalDirectoryReason is the daemon's catchall for local_directory

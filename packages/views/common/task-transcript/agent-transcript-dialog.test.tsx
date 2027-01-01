@@ -545,6 +545,20 @@ describe("AgentTranscriptDialog", () => {
     expect(proseRow?.querySelector(".icon-bot")).not.toBeNull();
   });
 
+  it("reads a runtime notice in place without crediting it to the agent", () => {
+    renderDialog([
+      { seq: 1, type: "notice", content: "Warning: MCP server docs failed to start." },
+      { seq: 2, type: "text", content: "On it." },
+    ]);
+
+    const [notice, prose] = screen.getAllByTestId("rich-content").map((el) => el.closest(".group")!);
+    expect(notice).toHaveTextContent("Warning: MCP server docs failed to start.");
+    expect(notice).toHaveTextContent("Notice");
+    expect(notice!.querySelector(".icon-bot")).toBeNull();
+    expect(prose!.querySelector(".icon-bot")).not.toBeNull();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Notice" })).toBeInTheDocument();
+  });
+
   it("names a tool facet the way its rows do, keeping the prefix in the key", () => {
     renderDialog([{ seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls" } }]);
 
@@ -1321,7 +1335,7 @@ describe("AgentTranscriptDialog — cancel reason", () => {
     expect(screen.getByText(gateError)).toBeInTheDocument();
   });
 
-  it("renders a server cancellation reason in the active locale", () => {
+  it("localizes server cancellations without exposing the raw error on hover", () => {
     renderDialog(items, {
       locale: "zh-Hans",
       task: {
@@ -1336,6 +1350,7 @@ describe("AgentTranscriptDialog — cancel reason", () => {
     expect(
       screen.queryByText(/Local directory error/),
     ).not.toBeInTheDocument();
+    expect(screen.queryByTitle(gateError)).not.toBeInTheDocument();
   });
 
   it("keeps a legacy user-initiated cancel a plain Cancelled", () => {
@@ -1358,23 +1373,6 @@ describe("AgentTranscriptDialog — cancel reason", () => {
     });
 
     expect(screen.getByText("Cancelled by Jiayuan")).toBeInTheDocument();
-  });
-
-  // #7411: the status badge used to carry the raw English error as its
-  // `title`. Hovering a translated pill and getting English prose (with an
-  // absolute path in it) is exactly the leak this issue reported.
-  it("keeps the raw diagnostic off the status badge tooltip", () => {
-    renderDialog(items, {
-      locale: "zh-Hans",
-      task: {
-        ...baseTask,
-        status: "cancelled",
-        error: gateError,
-        failure_reason: "local_directory_error",
-      },
-    });
-
-    expect(screen.queryByTitle(gateError)).not.toBeInTheDocument();
   });
 });
 
@@ -1435,7 +1433,6 @@ describe("AgentTranscriptDialog — reason vs raw diagnostics", () => {
     expect(screen.queryByText("Reason")).not.toBeInTheDocument();
   });
 });
-
 
 describe("readable issue references", () => {
   it("searches both the displayed identifier and original UUID", async () => {
@@ -1700,7 +1697,6 @@ describe("clearing a run's log", () => {
     expect(screen.queryByRole("button", { name: "Clear run log" })).not.toBeInTheDocument();
   });
 });
-
 
 describe("steering replies in the full log", () => {
   const steer: DeliveredSteer = {

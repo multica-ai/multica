@@ -13,7 +13,9 @@
     "history": "Historique",
     "more": "Plus",
     "copy_link": "Copier le lien",
-    "open_folder": "Ouvrir le dossier"
+    "open_folder": "Ouvrir le dossier",
+    "open_in_new_tab": "Ouvrir dans un nouvel onglet",
+    "open_in_new_window": "Ouvrir dans une nouvelle fenêtre"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
@@ -90,7 +92,7 @@
   },
   "not_found": {
     "title": "Document introuvable",
-    "description": "Il a peut-être été supprimé."
+    "description": "Il a peut-être été supprimé, ou vous n'y avez pas accès."
   },
   "edited": "Modifié {{time}}",
   "view_history": "Voir l'historique",

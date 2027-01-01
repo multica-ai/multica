@@ -90,6 +90,11 @@ type Command struct {
 	// whose plain `--version` is not a cheap local read. Empty means
 	// `--version`. Set only through ForVersionProbe.
 	versionArgs []string
+	// versionEnv holds KEY=VALUE defaults detectCLIVersion applies to every
+	// probe it runs for this provider, on top of the inherited environment and
+	// behind anything that already set the key. Set only through
+	// ForVersionProbe.
+	versionEnv []string
 }
 
 // ForVersionProbe returns c set up to probe provider's version the way that
@@ -104,12 +109,22 @@ type Command struct {
 // next round fetches again (MUL-9132). `hermes acp --version` prints the same
 // version from the local install stamp or `git rev-parse` and never checks for
 // updates. It is also the entry point the backend launches.
+//
+// Antigravity answers `--version` locally too, but an `agy` invocation that
+// finds the 15-minute update gate open first spawns a detached background
+// updater, whose `agy --version` child flashes a console window on Windows
+// (google-antigravity/antigravity-cli#942). The probe therefore carries
+// AGY_CLI_DISABLE_AUTO_UPDATE=true as a default, like every other `agy`
+// subprocess; see antigravityDisableAutoUpdateEnv.
 func (c Command) ForVersionProbe(provider string) Command {
 	if provider == "hermes" {
 		c.versionArgs = hermesVersionProbeArgs
 	}
 	if provider == "amp" {
 		c.versionArgs = []string{"version"}
+	}
+	if provider == "antigravity" {
+		c.versionEnv = []string{antigravityDisableAutoUpdateEnv}
 	}
 	return c
 }

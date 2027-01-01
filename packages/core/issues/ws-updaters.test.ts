@@ -171,18 +171,6 @@ describe("onIssueLabelsChanged", () => {
     qc = new QueryClient();
   });
 
-  it.each([undefined, 2])("refreshes project progress, which counts issues by label (revision %s)", (revision) => {
-    const progressKey = projectKeys.progress(WS_ID, PROJECT_ID);
-    const membersKey = projectKeys.members(WS_ID, PROJECT_ID);
-    qc.setQueryData(progressKey, { by_label: [] });
-    qc.setQueryData(membersKey, []);
-
-    onIssueLabelsChanged(qc, WS_ID, ISSUE_ID, [labelB], revision);
-
-    expect(qc.getQueryState(progressKey)?.isInvalidated).toBe(true);
-    expect(qc.getQueryState(membersKey)?.isInvalidated).toBe(false);
-  });
-
   it("patches the per-issue label cache when present (LabelPicker source)", () => {
     qc.setQueryData<IssueLabelsResponse>(labelKeys.byIssue(WS_ID, ISSUE_ID), {
       labels: [labelA],
@@ -650,11 +638,10 @@ describe("project progress invalidation", () => {
     expect(qc.getQueryState(projectKeys.subscription(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
   });
 
-  it("does NOT invalidate project list or progress on title/description edits when status and project did not change", async () => {
+  it("does NOT invalidate project list or detail on title/description edits when status and project did not change", async () => {
     const projectIssue: Issue = { ...baseIssue, project_id: PROJECT_ID, revision: 1 };
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
     qc.setQueryData(projectKeys.detail(WS_ID, PROJECT_ID), { id: PROJECT_ID });
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_status: [] });
 
     // Full Issue payload from server with explicit statusChanged=false, projectChanged=false.
     onIssueUpdated(
@@ -667,7 +654,6 @@ describe("project progress invalidation", () => {
 
     expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
     expect(qc.getQueryState(projectKeys.detail(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
-    expect(qc.getQueryState(projectKeys.progress(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
 
     // Also holds without server flags (older backend) when the issue is cached.
     onIssueUpdated(qc, WS_ID, {
@@ -679,15 +665,14 @@ describe("project progress invalidation", () => {
 
     expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
     expect(qc.getQueryState(projectKeys.detail(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
-    expect(qc.getQueryState(projectKeys.progress(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
   });
 
   it("refreshes only the old and new projects on a project move, leaving unrelated projects and non-issue queries alone", async () => {
     const projectIssue: Issue = { ...baseIssue, project_id: PROJECT_ID, revision: 1 };
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_status: [] });
-    qc.setQueryData(projectKeys.progress(WS_ID, "project-2"), { by_status: [] });
-    qc.setQueryData(projectKeys.progress(WS_ID, "project-3"), { by_status: [] });
+    qc.setQueryData(projectKeys.detail(WS_ID, PROJECT_ID), { id: PROJECT_ID });
+    qc.setQueryData(projectKeys.detail(WS_ID, "project-2"), { id: "project-2" });
+    qc.setQueryData(projectKeys.detail(WS_ID, "project-3"), { id: "project-3" });
     qc.setQueryData(projectKeys.members(WS_ID, PROJECT_ID), []);
 
     onIssueUpdated(
@@ -699,9 +684,9 @@ describe("project progress invalidation", () => {
     await flushCoalescedRefresh(qc, WS_ID);
 
     expectInvalidated(qc, projectKeys.list(WS_ID));
-    expectInvalidated(qc, projectKeys.progress(WS_ID, PROJECT_ID));
-    expectInvalidated(qc, projectKeys.progress(WS_ID, "project-2"));
-    expect(qc.getQueryState(projectKeys.progress(WS_ID, "project-3"))?.isInvalidated).toBe(false);
+    expectInvalidated(qc, projectKeys.detail(WS_ID, PROJECT_ID));
+    expectInvalidated(qc, projectKeys.detail(WS_ID, "project-2"));
+    expect(qc.getQueryState(projectKeys.detail(WS_ID, "project-3"))?.isInvalidated).toBe(false);
     expect(qc.getQueryState(projectKeys.members(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
   });
 
@@ -741,11 +726,13 @@ describe("project progress invalidation", () => {
     expectInvalidated(qc, issueKeys.childProgress(WS_ID));
   });
 
-  it("refreshes the project's progress and activity on a reassignment that keeps status and project", async () => {
+  it("refreshes the project's activity on a reassignment that keeps status and project", async () => {
     const projectIssue: Issue = { ...baseIssue, project_id: PROJECT_ID, revision: 1 };
+    const feedKey = [...projectKeys.activity(WS_ID, PROJECT_ID), 30];
+    const otherFeedKey = [...projectKeys.activity(WS_ID, "project-2"), 30];
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_assignee: [] });
-    qc.setQueryData(projectKeys.progress(WS_ID, "project-2"), { by_assignee: [] });
+    qc.setQueryData(feedKey, { pages: [], pageParams: [] });
+    qc.setQueryData(otherFeedKey, { pages: [], pageParams: [] });
 
     onIssueUpdated(
       qc,
@@ -755,8 +742,8 @@ describe("project progress invalidation", () => {
     );
     await flushCoalescedRefresh(qc, WS_ID);
 
-    expectInvalidated(qc, projectKeys.progress(WS_ID, PROJECT_ID));
-    expect(qc.getQueryState(projectKeys.progress(WS_ID, "project-2"))?.isInvalidated).toBe(false);
+    expectInvalidated(qc, feedKey);
+    expect(qc.getQueryState(otherFeedKey)?.isInvalidated).toBe(false);
     expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(false);
   });
 
@@ -765,7 +752,7 @@ describe("project progress invalidation", () => {
     const feedKey = [...projectKeys.activity(WS_ID, PROJECT_ID), 30];
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
     qc.setQueryData(feedKey, { pages: [], pageParams: [] });
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_status: [] });
+    qc.setQueryData(projectKeys.detail(WS_ID, PROJECT_ID), { id: PROJECT_ID });
 
     onIssueUpdated(
       qc,
@@ -784,7 +771,7 @@ describe("project progress invalidation", () => {
     );
     await flushCoalescedRefresh(qc, WS_ID);
     expectInvalidated(qc, feedKey);
-    expect(qc.getQueryState(projectKeys.progress(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(projectKeys.detail(WS_ID, PROJECT_ID))?.isInvalidated).toBe(false);
   });
 
   it("refreshes the feed on a title change this tab already wrote optimistically", async () => {
@@ -834,19 +821,19 @@ describe("project progress invalidation", () => {
     // The detail refetch already landed the post-move snapshot at this revision.
     const moved: Issue = { ...baseIssue, project_id: null, revision: 2 };
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), moved);
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_status: [] });
+    qc.setQueryData(projectKeys.detail(WS_ID, PROJECT_ID), { id: PROJECT_ID });
 
     onIssueUpdated(qc, WS_ID, moved, { statusChanged: false, projectChanged: true });
     await flushCoalescedRefresh(qc, WS_ID);
 
     expectInvalidated(qc, projectKeys.list(WS_ID));
-    expectInvalidated(qc, projectKeys.progress(WS_ID, PROJECT_ID));
+    expectInvalidated(qc, projectKeys.detail(WS_ID, PROJECT_ID));
   });
 
   it("catches a status change whose own event arrives after a later title edit", async () => {
     const projectIssue: Issue = { ...baseIssue, project_id: PROJECT_ID, status: "todo", revision: 1 };
     qc.setQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID), projectIssue);
-    qc.setQueryData(projectKeys.progress(WS_ID, PROJECT_ID), { by_status: [] });
+    qc.setQueryData(projectKeys.detail(WS_ID, PROJECT_ID), { id: PROJECT_ID });
 
     // v3 (title edit) lands first, carrying v2's status change in its snapshot.
     onIssueUpdated(
@@ -865,7 +852,7 @@ describe("project progress invalidation", () => {
     await flushCoalescedRefresh(qc, WS_ID);
 
     expectInvalidated(qc, projectKeys.list(WS_ID));
-    expectInvalidated(qc, projectKeys.progress(WS_ID, PROJECT_ID));
+    expectInvalidated(qc, projectKeys.detail(WS_ID, PROJECT_ID));
   });
 
   it("refreshes childProgress when a sub-issue moves project, without a children cache", () => {

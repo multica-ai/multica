@@ -241,8 +241,8 @@ func TestWebhookDeliveryWorker_DistinctDeliveriesCreateSameTitleIssues(t *testin
 			t.Fatalf("MR !%d %s (key %q): issue=%v status=%s reason=%s err=%v", event.iid, event.action, event.key, run.IssueID, run.Status, run.ReasonCode.String, err)
 		}
 		seen[run.IssueID] = true
-		dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, run.IssueID)
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+		dbfx.Cleanup(t, testutil.DeleteIssueByID, run.IssueID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 	}
 }
 
@@ -782,9 +782,9 @@ func execWebhookTestSQL(t *testing.T, query string, args ...any) {
 
 func cleanupAutopilotWork(t *testing.T, apID string) {
 	t.Helper()
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE origin_id = $1`, apID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`, apID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`, apID)
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`origin_id = $1`), apID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), apID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), apID)
 }
 
 func countAutopilotTasks(t *testing.T, apID string) int {
@@ -880,7 +880,7 @@ func TestWebhookDeliveryWorker_PauseDuringDispatchCrashWindow(t *testing.T) {
 		wantTasks                                int
 	}{
 		{"task committed but not linked", "run_only", `SELECT $1::uuid`, deliveryStatusDispatched, "running", 1},
-		{"issue committed without a task", "create_issue", `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`, deliveryStatusIgnored, "skipped", 0},
+		{"issue committed without a task", "create_issue", testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), deliveryStatusIgnored, "skipped", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agentID := createWebhookTestAgent(t, "WorkerPauseCrash Agent")
@@ -1062,13 +1062,13 @@ func TestWebhookDeliveryWorker_RepairsCreateIssueTaskCrashWindow(t *testing.T) {
 	}
 	issueID := uuidToString(run.IssueID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Remove the task to model a process exit after the issue/run transaction
 	// but before task enqueue, then make the delivery recoverable again.
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID); err != nil {
 		t.Fatalf("remove issue task: %v", err)
 	}
 	if _, err := testPool.Exec(context.Background(), `
@@ -1110,13 +1110,13 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 				}
 			}
 			t.Cleanup(func() {
-				exec(`DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`, ap)
-				exec(`DELETE FROM issue WHERE origin_id = $1`, ap)
+				exec(testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), ap)
+				exec(testutil.DeleteIssuesWhere(`origin_id = $1`), ap)
 			})
 			delivery := post()
 			if scenario == "reclaim repair" {
 				first := processQueuedWebhookDelivery(t, delivery)
-				exec(`DELETE FROM agent_task_queue WHERE issue_id = (SELECT issue_id FROM autopilot_run WHERE id = $1)`, first.AutopilotRunID)
+				exec(testutil.DeleteTasksWhere(`issue_id = (SELECT issue_id FROM autopilot_run WHERE id = $1)`), first.AutopilotRunID)
 				exec(`UPDATE autopilot_run SET task_id = NULL WHERE id = $1`, first.AutopilotRunID)
 				exec(`UPDATE webhook_delivery SET status = 'queued' WHERE id = $1`, delivery)
 			}
@@ -1218,8 +1218,8 @@ func TestWebhookDeliveryWorker_OverlappingWorkersReuseIssue(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1`, ap.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("reclaimed delivery: got %d issues, want 1, err=%v", count, err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, run.IssueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, run.IssueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 }
 
 func TestWebhookHandler_InvalidSignatureCountsAgainstRateLimit(t *testing.T) {

@@ -62,14 +62,18 @@ While the recipient is running, a label under the comment box says how the messa
 | Stop and start over | Stops the current run now and starts over from this message. |
 | Won't start this time | Posts the comment without triggering this agent. |
 
-After you send, the comment shows "Waiting for … to read it", which changes to "Read by …" once the agent has read it. The step list in the execution log also marks the step where it was read. If delivery fails, you can retry or send it as a new run instead.
+After you send, the comment shows "Waiting for … to read it", which changes to "Read by …" once the agent has read it. The step list in the execution log also marks the step where it was read.
+
+If the run completes successfully before the agent reads your comment, Multica queues it for the same agent's next run, so you don't need to send it again. This happens when the daemon never picked the comment up, or when Pi confirms on the first attempt that the run ended without reading it. The comment must still be one that would trigger that agent.
+
+Nothing is queued automatically if the run failed or was stopped, if you retried the delivery, or if Multica can't tell whether the agent read the comment. Check the log, then retry or send it as a new run.
 
 Open the full log to see each delivered message in context with its full text, author, and delivery time. You can search these messages and include them when copying the log.
 
 - Messages without skill links can join a running run, attachments included. A message with skill links is handled after the run ends.
 - Steering needs support from the agent's AI coding tool. Without it, **Add to current run** isn't offered.
 - Set the default in **Settings → Preferences** under **When replying to a running agent**. You can still change it for any message before sending.
-- In Chat, during a supported reply, messages without skill links (attachments included) follow your **When replying to a running agent** default (saved per device). To send one message the other way, hold `Option` / `Alt` with your send shortcut or right-click **Send** (long-press on mobile). Messages with skill links, messages sent before the reply starts, and messages sent to runtimes without steering support are queued automatically; see [Chat](/chat#send-messages-while-a-reply-is-in-progress). On Web and Desktop, if a message has to queue during startup, later messages follow it until that batch is removed or the next turn starts.
+- In Chat, during a supported reply, messages without skill links (attachments included) follow your **When replying to a running agent** default (saved per device). To send one message the other way, hold `Option` / `Alt` with your send shortcut or right-click **Send** (long-press on mobile). If a suggestion list is open, the shortcut picks the highlighted item first; press `Esc` to close the list and send the text as typed. Messages with skill links, messages sent before the reply starts, and messages sent to runtimes without steering support are queued automatically; see [Chat](/chat#send-messages-while-a-reply-is-in-progress). On Web and Desktop, if a message has to queue during startup, later messages follow it until that batch is removed or the next turn starts.
 
 ## Coalescing consecutive comments
 
@@ -97,6 +101,8 @@ If the trigger preview still lists an agent, untick it before sending.
 ## Access restrictions
 
 An @-mention cannot bypass an agent's Access. When you lack permission to run the target, the target is archived, or it has no available runtime, the trigger preview explains that it won't start; the comment itself still posts normally. See [Agents](/agents#permissions-and-access) for the three Access levels.
+
+The same goes for a plain comment that names no one. If it would go to the agent you replied to, or to the issue's agent assignee, and you lack permission to run that agent, the preview says so before you send. Ask the agent's owner for access, or @-mention an agent you can run.
 
 ## Agents mentioning each other
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "./project-chat-activity";
 import { useCallback, useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -39,7 +40,9 @@ import {
   useCreatePin,
 } from "@multica/core/pins";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIsGuest } from "@multica/core/permissions";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useAppShell } from "../../layout/app-shell-context";
 import { useAuthStore } from "@multica/core/auth";
 import { useActorName } from "@multica/core/workspace/hooks";
 import {
@@ -91,7 +94,7 @@ import {
 import { ProjectIcon } from "./project-icon";
 import { ProjectsIntro } from "./projects-intro";
 import { useT } from "../../i18n";
-import { DeleteProjectsDialog, ProjectRowActions } from "./project-row-actions";
+import { DeleteProjectsDialog, ProjectRowActions, V1ProjectSidebarToggle } from "./project-row-actions";
 import { useArchiveProjects, useRestoreProjects } from "./project-archive";
 import { getProjectFoldersExtension, useProjectFolders } from "../../extensions";
 import { useFormatRelativeDate } from "./labels";
@@ -320,6 +323,9 @@ export function ProjectsPage() {
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
   const { getActorName } = useActorName();
 
   const layout = useProjectViewStore((s) => s.layout);
@@ -616,6 +622,7 @@ export function ProjectsPage() {
             icon={<ProjectIcon project={project} size="sm" />}
             title={project.title}
             titleTooltip={project.title}
+            badges={<ProjectReplyMark projectId={project.id} />}
             muted={isProjectArchived(project)}
           />
         ),
@@ -762,8 +769,21 @@ export function ProjectsPage() {
               <span className="tabular-nums">{formatRelativeDate(project.created_at)}</span>
             ),
           },
+      ...(v1Enabled && !guest && scope !== "archived"
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (project: Project) => (
+                <V1ProjectSidebarToggle project={project} pinned={pinnedProjectIds.has(project.id)} variant="star" />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, formatRelativeDate, scope, restore],
+    [t, formatRelativeDate, scope, restore, v1Enabled, guest, pinnedProjectIds],
   );
 
   const sort: CollectionSort = {

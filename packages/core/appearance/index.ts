@@ -226,7 +226,7 @@ const CODE_FONT_FAMILIES: Record<CodeFont, string | null> = {
 /** What each density sets; Default leaves the theme's or the stylesheet's values. */
 const DENSITY_VARIABLES = {
   "--issue-row-height": ["32px", "42px"],
-  "--issue-group-header-height": ["2.25rem", "2.75rem"],
+  "--issue-group-header-height": ["1.875rem", "2.375rem"],
   "--board-card-padding-y": ["0.5rem", "1rem"],
   "--board-card-gap": ["0.375rem", "0.75rem"],
   "--nav-item-height": ["1.5rem", "2rem"],

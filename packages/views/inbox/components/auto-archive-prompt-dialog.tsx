@@ -93,7 +93,7 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                 onClick={() => setChoice(preset)}
                 className={cn(
                   cardVariants({ size: "sm", interactive: true, selected }),
-                  "gap-1 px-3 py-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+                  "gap-1 p-3 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
                 )}
               >
                 <span className="flex items-center gap-2 text-body font-medium">

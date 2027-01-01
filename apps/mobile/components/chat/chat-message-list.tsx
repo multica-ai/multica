@@ -299,7 +299,7 @@ function QueuedMessageRow({ message }: { message: QueuedChatMessage }) {
           size={12}
           color={THEME[colorScheme].mutedForeground}
         />
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
           {t("status.queued")}
         </Text>
       </View>
@@ -649,7 +649,7 @@ function FailureBubble({
                   size={12}
                   color="#71717a"
                 />
-                <Text className="text-xs text-muted-foreground">
+                <Text className="text-xs text-muted-foreground" numberOfLines={1}>
                   {t("details.show")}
                 </Text>
               </View>

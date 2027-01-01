@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ExternalLink, Link2, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
+import { ArrowUpRight, ExternalLink, Link2, MoreHorizontal, Pause, Play, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -26,21 +26,25 @@ import {
 import { useConfigStore } from "@multica/core/config";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { deriveGitHubSettings, githubInstallationsOptions, type AgentGitIdentityMode } from "@multica/core/github";
 import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
+import { useComposioAvailable } from "../../common/use-composio-available";
+import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { openExternal } from "../../platform";
 import {
   SettingsCard,
+  SettingsInfoNote,
   SettingsReadOnlyNotice,
   SettingsRow,
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { GitHubConnectConfirm } from "./github-connect-confirm";
 import { GitHubMark } from "./github-mark";
 import { VCSConnectionRows } from "./code-vcs";
 import { HostMark, HostStatus } from "./code-host";
@@ -63,6 +67,8 @@ export function CodeTab() {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
+  const paths = useWorkspacePaths();
+  const appsAvailable = useComposioAvailable();
   const qc = useQueryClient();
   const { role, member } = useCurrentMember(wsId);
   const isManager = role === "owner" || role === "admin";
@@ -169,14 +175,19 @@ export function CodeTab() {
     </>
   ) : !configured ? (
     <>
-      {t(($) => $.github.not_configured)}{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_SLUG</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_ID</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_SECRET</code>{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_ID</code>{" "}
-      {t(($) => $.github.not_configured_and)}{" "}
-      <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_PRIVATE_KEY</code>
+      <details className="group">
+        <summary className="cursor-pointer list-none text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
+          <span>{t(($) => $.github.not_configured)}</span>
+        </summary>
+        <span className="mt-1.5 flex flex-wrap gap-1">
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_SLUG</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_WEBHOOK_SECRET</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_ID</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_CLIENT_SECRET</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_ID</code>
+          <code className="rounded-xs bg-muted px-1 py-0.5 text-micro">GITHUB_APP_PRIVATE_KEY</code>
+        </span>
+      </details>
       {pausedNote}
     </>
   ) : (
@@ -189,12 +200,26 @@ export function CodeTab() {
   return (
     <SettingsTab title={t(($) => $.page.tabs.code)} scope="workspace">
       {member && !isManager ? <SettingsReadOnlyNotice wsId={wsId} /> : null}
+      {appsAvailable ? (
+        <SettingsInfoNote
+          action={
+            <AppLink
+              href={paths.apps()}
+              className="inline-flex items-center gap-1 font-medium text-foreground transition-colors duration-100 ease-ui-out hover:text-foreground/80 motion-reduce:transition-none"
+            >
+              <span>{t(($) => $.code.apps_pointer_action)}</span>
+              <ArrowUpRight className="size-3.5" aria-hidden="true" />
+            </AppLink>
+          }
+        >
+          {t(($) => $.code.apps_pointer_text)}
+        </SettingsInfoNote>
+      ) : null}
 
       <SettingsSection title={t(($) => $.code.hosting_title)} anchor="code-hosting">
         <SettingsCard>
           <SettingsRow
             anchor="github"
-            size="none"
             label={
               <span className="flex min-w-0 items-center gap-3">
                 <HostMark>
@@ -322,7 +347,7 @@ export function CodeTab() {
                 key={installation.id}
                 className="pl-16"
                 label={
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="break-words">
                       {t(($) => $.github.connected_to, { login: installation.account_login })}
                     </span>
@@ -409,7 +434,7 @@ export function CodeTab() {
                   disabled={disabled}
                   onClick={() => persistAgentGitIdentityMode(option.mode)}
                   className={cn(
-                    "flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     selected ? "bg-surface-selected/40" : "hover:bg-surface-hover/50",
                     disabled && "cursor-not-allowed opacity-70",
                   )}
@@ -451,17 +476,11 @@ export function CodeTab() {
           </div>
           {connected && flags.agentGitIdentityMode === "host" && isManager ? (
             <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <Sparkles
-                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <div className="min-w-0 text-caption leading-5 text-muted-foreground">
-                  <span className="font-medium text-foreground">
-                    {t(($) => $.code.agent_git_identity.upgrade_title)}
-                  </span>{" "}
-                  — {t(($) => $.code.agent_git_identity.upgrade_description)}
-                </div>
+              <div className="min-w-0 text-caption leading-5 text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {t(($) => $.code.agent_git_identity.upgrade_title)}
+                </span>{" "}
+                — {t(($) => $.code.agent_git_identity.upgrade_description)}
               </div>
               <Button
                 variant="outline"
@@ -477,7 +496,7 @@ export function CodeTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <RepositoriesSection connection={githubConnection} />
+      <RepositoriesSection key={wsId} connection={githubConnection} vcsAvailable={vcsAvailable} />
 
       <SettingsSection
         title={t(($) => $.code.pr_linking_title)}
@@ -540,6 +559,12 @@ export function CodeTab() {
           <PRMergeStatusRow canManage={isManager} />
         </SettingsCard>
       </SettingsSection>
+
+      <GitHubConnectConfirm
+        workspace={workspace}
+        canManage={installationData?.can_manage}
+        onInstallNew={handleConnectNewInstall}
+      />
 
       <AlertDialog
         open={disconnectOpen}

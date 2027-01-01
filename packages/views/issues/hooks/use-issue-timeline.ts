@@ -9,6 +9,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   Attachment,
   Comment,
+  CommentTriggerPreview,
   TimelineEntry,
   Reaction,
 } from "@multica/core/types";
@@ -41,7 +42,7 @@ import {
   unhandledCommentTriggerOutcomes,
   mentionLabelsByTarget,
 } from "@multica/core/issues/comment-trigger-outcomes";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 import { removeCommentSubtree } from "@multica/core/issues/comment-deletion";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import {
@@ -50,9 +51,9 @@ import {
   usePendingCommentsStore,
 } from "@multica/core/issues/stores/pending-comments-store";
 import { toast } from "sonner";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
-import { blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { blockedShortReasonLabel, implicitRefusalSource, implicitRefusalToast } from "../blocked-trigger-copy";
 import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
 
 type TLCache = TimelineEntry[];
@@ -135,6 +136,7 @@ function appendTimelineEntry(
 
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
+  const locale = useLocale();
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
@@ -172,15 +174,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   const { mutateAsync: pinCommentAsync } = usePinComment(issueId);
   const { mutate: toggleCommentReaction } = useToggleCommentReaction(issueId);
 
-  // Reconnect recovery: invalidate so the next render refetches the full
-  // timeline. Cheaper than diffing across a possibly-long disconnect.
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "comment:created",
@@ -378,6 +373,19 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       // enumeration-safety). Several refusals fall back to a count.
       if (unhandled.length === 1) {
         const outcome = unhandled[0]!;
+        // An implicit refusal repeats on every comment of someone who may only
+        // want to talk to people here, so it is told once: by the composer's
+        // chip, or by this toast when it was sent before the preview answered.
+        const source = implicitRefusalSource(outcome);
+        if (source) {
+          const previewed = qc
+            .getQueriesData<CommentTriggerPreview>({ queryKey: issueKeys.commentTriggerPreview(issueId) })
+            .some(([, preview]) =>
+              preview?.blocked?.some((b) => b.target_id === outcome.target_id && b.source === source),
+            );
+          if (!previewed) toast.warning(implicitRefusalToast(source, t));
+          return;
+        }
         const name = mentionLabelsByTarget(content ?? "").get(
           `${outcome.target_type}:${outcome.target_id}`,
         );
@@ -395,7 +403,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         t(($) => $.comment.posted_partial_trigger, { count: unhandled.length }),
       );
     },
-    [t],
+    [qc, issueId, t],
   );
 
   const submitComment = useCallback(
@@ -419,11 +427,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const submitReply = useCallback(
@@ -450,11 +458,11 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
       } catch (err) {
-        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed)));
+        toast.error(commentWriteErrorMessage(err, t, t(($) => $.comment.send_reply_failed), locale));
         return false;
       }
     },
-    [userId, createComment, warnUnhandledTriggers, t],
+    [userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const retryPendingComment = useCallback(
@@ -484,11 +492,12 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
             pending.parentId
               ? t(($) => $.comment.send_reply_failed)
               : t(($) => $.comment.send_failed),
+            locale,
           ),
         );
       }
     },
-    [issueId, userId, createComment, warnUnhandledTriggers, t],
+    [issueId, userId, createComment, warnUnhandledTriggers, t, locale],
   );
 
   const editPendingComment = useCallback(

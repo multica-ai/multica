@@ -349,6 +349,8 @@ FOR UPDATE;
 -- foreign key used to take (MUL-11573): issue creation links its uploads after
 -- the issue committed, outside any lock on it, so without this an upload could
 -- be linked to an issue a concurrent delete has just cleared.
+-- A file in a project chat stays with that private chat (MUL-12129): an issue
+-- link would show it to everyone on the project.
 WITH linked AS (
   UPDATE attachment
   SET issue_id = sqlc.arg(issue_id)
@@ -356,6 +358,10 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
+    AND NOT EXISTS (
+      SELECT 1 FROM chat_session
+      WHERE chat_session.id = attachment.chat_session_id AND chat_session.is_project_main
+    )
     AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg(issue_id) FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
@@ -396,6 +402,14 @@ SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
 SELECT * FROM attachment
 WHERE id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND workspace_id = sqlc.arg(workspace_id)
 ORDER BY created_at ASC;
+
+-- name: ListProjectChatAttachmentIDsAmong :many
+-- Which of attachment_ids belong to somebody's project chat.
+SELECT attachment.id FROM attachment
+JOIN chat_session ON chat_session.id = attachment.chat_session_id
+WHERE attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
+  AND attachment.workspace_id = sqlc.arg(workspace_id)
+  AND chat_session.is_project_main;
 
 -- name: CreateSourceContextAttachment :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).

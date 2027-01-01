@@ -274,24 +274,12 @@ describe("IssuePeekHost", () => {
     await waitForClosed();
   });
 
-  it("links to the full issue page", () => {
+  it("leaves opening the full issue page to IssueDetail's peek header without rendering a duplicate trailing link", () => {
     renderHost();
     openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/i-3",
-    );
-  });
-
-  // The address the issue page settles on, so opening it navigates once.
-  it("links to the full page by identifier once the issue is loaded", () => {
-    qc.setQueryData(issueKeys.detail("ws-1", "i-3"), { id: "i-3", identifier: "MUL-3" } as Issue);
-    renderHost();
-    openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/MUL-3",
-    );
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-variant", "peek");
+    expect(screen.queryByRole("link", { name: "Open full page" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
   });
 
   it("stays open when the view changes, stepping in the new view's order", () => {
@@ -331,11 +319,16 @@ describe("IssuePeekHost", () => {
     }
   });
 
-  it("keeps a way to close the panel when the issue fails to render", async () => {
+  it("keeps a way to close and open the full issue page when the issue fails to render", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    qc.setQueryData(issueKeys.detail("ws-1", "boom"), { id: "boom", identifier: "MUL-3" } as Issue);
     renderHost([["i-1", "boom"]]);
     openCard("boom");
     expect(panel()).toHaveTextContent("Could not render this issue");
+    expect(screen.getByRole("link", { name: "MUL-3: Open full page" })).toHaveAttribute(
+      "href",
+      "/acme/issues/MUL-3",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     await waitForClosed();
     vi.mocked(console.error).mockRestore();

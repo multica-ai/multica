@@ -22,7 +22,9 @@ import (
 // verdict-driven reply back to the user, mirroring slack/replier.go:
 //   - NeedsBinding: mint a single-use binding token, reply with the link to
 //     the in-product redeem page (/telegram/bind).
-//   - AgentOffline / AgentArchived: a status notice.
+//   - AgentOffline / AgentWaiting / AgentArchived: a status notice. Telegram's
+//     typing indicator is gone after a few seconds, so without one a message
+//     queued for an offline runtime looks ignored.
 //   - InvokeDenied: a permission notice, only ever in the sender's private chat.
 //   - FreshPending / ChatStarted / IssueUsage: command confirmation or corrective guidance.
 //   - Ingested with an /issue result: creation or duplicate confirmation.
@@ -40,7 +42,7 @@ const (
 // bindingMinter is the binding-token surface the replier needs.
 // *BindingTokenService satisfies it.
 type bindingMinter interface {
-	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, telegramUserID string) (BindingToken, error)
+	Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, telegramUserID, displayName string) (BindingToken, error)
 }
 
 // OutboundReplier implements engine.OutboundReplier for Telegram.
@@ -107,6 +109,16 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 	case engine.OutcomeAgentOffline:
 		if err := r.post(ctx, inst, msg, msgAgentOffline); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: offline notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeAgentWaiting:
+		if err := r.post(ctx, inst, msg, msgAgentWaiting); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: waiting notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeNeedsVerification:
+		if err := r.post(ctx, inst, msg, engine.VerificationNoticeEnglish(res)); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: verification notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeAgentArchived:
@@ -181,7 +193,9 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	if r.appURL == "" {
 		return errors.New("app url not configured")
 	}
-	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender)
+	// An event without a readable name still gets its link.
+	raw, _ := decodeTelegramRaw(msg)
+	token, err := r.binding.Mint(ctx, inst.WorkspaceID, inst.ID, sender, raw.SenderName)
 	if err != nil {
 		return fmt.Errorf("mint binding token: %w", err)
 	}

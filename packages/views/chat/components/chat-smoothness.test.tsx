@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Attachment } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import enChat from "../../locales/en/chat.json";
@@ -8,7 +9,7 @@ import enAgents from "../../locales/en/agents.json";
 import { ChatTurnMinimap } from "./chat-turn-minimap";
 import { InlineChatQueue } from "./chat-inline-queue";
 import { ChatThinkingStream } from "./chat-thinking-stream";
-import { resetChatViewMemory } from "./chat-view-memory";
+import { bindSentRow, resetChatViewMemory, sentRowId } from "./chat-view-memory";
 import { useChatFocusRedirect } from "./use-chat-focus-redirect";
 import type { ChatInputHandle } from "./chat-input";
 import {
@@ -402,6 +403,54 @@ describe("Optimistic Steer/Queue deduplication (WS before HTTP race)", () => {
   });
 });
 
+describe("Sent row identity", () => {
+  const message = (id: string, taskId: string | null, content = "ping") => ({
+    id,
+    chat_session_id: "s1",
+    role: "user" as const,
+    content,
+    task_id: taskId,
+    created_at: "2026-12-21T00:00:01Z",
+  });
+  const attachment = { id: "att-1", filename: "shot.png", content_type: "image/png", url: "/shot.png" } as unknown as Attachment;
+
+  beforeEach(() => resetChatViewMemory());
+
+  it("keeps the attachments of the bubble when the realtime message has none", () => {
+    const merged = mergeOptimisticMessages(
+      [message("m1", "t1")],
+      [{ ...message("optimistic:1", null), attachments: [attachment] }],
+      { baselineById: new Map([["optimistic:1", new Set<string>()]]) },
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ id: "m1", attachments: [attachment] });
+    expect(sentRowId("m1")).toBe("optimistic:1");
+    expect(sentRowId("t1")).toBe("optimistic:1");
+  });
+
+  it("does not let a steered message take over the row of the run it joined", () => {
+    mergeOptimisticMessages([message("m1", "t-running")], [message("optimistic:1", null)], {
+      baselineById: new Map([["optimistic:1", new Set(["t-running"])]]),
+    });
+    expect(sentRowId("m1")).toBe("optimistic:1");
+    expect(sentRowId("t-running")).toBe("t-running");
+  });
+
+  it("does not match a second identical send to the first one's message", () => {
+    bindSentRow("optimistic:1", ["m1", "t1"]);
+    const merged = mergeOptimisticMessages([message("m1", "t1")], [message("optimistic:2", null)], {
+      baselineById: new Map([["optimistic:2", new Set<string>()]]),
+    });
+    expect(merged.map((m) => m.id)).toEqual(["m1", "optimistic:2"]);
+  });
+
+  it("lets the send response correct a match made by text", () => {
+    bindSentRow("optimistic:1", ["m-other", "t-other"]);
+    bindSentRow("optimistic:1", ["m1", "t1"]);
+    expect(["m-other", "t-other", "m1", "t1"].map(sentRowId)).toEqual(["m-other", "t-other", "optimistic:1", "optimistic:1"]);
+  });
+});
+
 describe("Alt+ArrowUp combined with active composer draft and inline queue edit", () => {
   it("opens inline edit while keeping main composer draft and preserves unsaved edits across repeated Alt+ArrowUp", async () => {
     const onUpdate = vi.fn<(taskId: string, content: string) => Promise<boolean>>().mockResolvedValue(true);
@@ -421,6 +470,7 @@ describe("Alt+ArrowUp combined with active composer draft and inline queue edit"
       const inputRef = useRef<ChatInputHandle | null>({
         hasDraft: () => composerDraft.trim().length > 0,
         focus: () => composerRef.current?.focus(),
+        quote: vi.fn(),
         focusAndInsertText: vi.fn(),
         uploadFiles: vi.fn(),
         containsNode: (node) => Boolean(composerRef.current?.contains(node)),

@@ -59,9 +59,12 @@ export const AttachmentSchema: z.ZodType<Attachment> = z.object({
   filename: z.string(),
   url: z.string(),
   download_url: z.string().default(""),
+  attachment_download_url: z.string().optional(),
   markdown_url: z.string().default(""),
   content_type: z.string().default(""),
   size_bytes: z.number().default(0),
+  width: z.number().nullish().transform((v) => v ?? undefined),
+  height: z.number().nullish().transform((v) => v ?? undefined),
   created_at: z.string().default(""),
 }).loose();
 
@@ -348,7 +351,7 @@ export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object(
   // the row still renders (as a plain markdown chunk) instead of crashing
   // the timeline.
   type: z
-    .enum(["text", "thinking", "tool_use", "tool_result", "error"])
+    .enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"])
     .catch("text"),
   tool: z.string().optional().catch(undefined),
   content: z.string().optional().catch(undefined),
@@ -382,6 +385,7 @@ const SearchIssueResultSchema = IssueSchema.safeExtend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {

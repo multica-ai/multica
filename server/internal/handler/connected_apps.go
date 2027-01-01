@@ -1411,7 +1411,7 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session, serr := h.Queries.GetChatSession(ctx, sessionID)
-		if serr != nil || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID {
+		if serr != nil || session.IsProjectChannel || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID {
 			writeError(w, http.StatusNotFound, "chat session not found")
 			return
 		}

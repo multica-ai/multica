@@ -203,7 +203,7 @@ func newTestRuntime(t *testing.T, name, status string) string {
 		t.Fatalf("create runtime %q: %v", name, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -301,7 +301,7 @@ func TestSwitchAgentBuilderRuntimeRejectsWhileReplyPending(t *testing.T) {
 		t.Fatalf("insert pending task: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, session.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), session.SessionID)
 	})
 
 	if w := switchBuilderRuntime(t, session.SessionID, target); w.Code != http.StatusConflict {
@@ -829,7 +829,7 @@ func TestSendDirectChatMessageUsesCurrentlyBoundRuntime(t *testing.T) {
 		t.Fatalf("SwitchAgentBuilderRuntime: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	sent, err := testHandler.TaskService.SendDirectChatMessage(
@@ -913,7 +913,7 @@ func TestSendDirectChatMessageWaitsForUncommittedRebind(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Send Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	session, err := testHandler.Queries.GetChatSession(ctx, parseUUID(created.SessionID))
@@ -1147,7 +1147,7 @@ func TestSwitchAgentBuilderRuntimeWaitsForUncommittedSend(t *testing.T) {
 	created := newBuilderSession(t)
 	target := newTestRuntime(t, "Builder Interleave Switch Target", "online")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, created.SessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), created.SessionID)
 	})
 
 	// Hold an uncommitted send: the chat_session lock plus its task row, in the
@@ -1251,7 +1251,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create public runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, publicRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, publicRuntimeID)
 	})
 
 	// That member's own builder session, so the creator gate passes and the
@@ -1284,7 +1284,7 @@ func TestSwitchAgentBuilderRuntimeEnforcesRuntimeAndSessionOwnership(t *testing.
 		t.Fatalf("create private runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, privateRuntimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, privateRuntimeID)
 	})
 
 	forbiddenW := httptest.NewRecorder()

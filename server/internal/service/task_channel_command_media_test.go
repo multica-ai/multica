@@ -28,7 +28,7 @@ func seedChannelCommandSession(t *testing.T, pool *pgxpool.Pool, workspaceID, ag
 	}
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_chat_session_binding WHERE chat_session_id = $1`, chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, chatSessionID)
@@ -242,7 +242,7 @@ func TestPromoteChannelChatTasksIgnoresHandledCommandMedia(t *testing.T) {
 		Scan(&status, &fireAt); err != nil {
 		t.Fatalf("load promoted task: %v", err)
 	}
-	if status != "queued" || fireAt.Valid {
+	if status != "queued" || !fireAt.Valid || time.Until(fireAt.Time) > 30*time.Second {
 		t.Fatalf("task = status %q fire_at %v, want queued once its own media bound", status, fireAt)
 	}
 }

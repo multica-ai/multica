@@ -79,12 +79,12 @@ export function AppShellSkeleton({
   return (
     <div
       data-slot="app-shell-skeleton"
-      className="flex h-svh w-full bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:bg-app-shell"
+      className="flex h-svh w-full bg-page-canvas pt-[var(--pwa-top-inset,env(safe-area-inset-top))] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:bg-app-shell"
       aria-label={label}
       aria-live="polite"
       role="status"
     >
-      <div className="hidden h-full w-12 shrink-0 flex-col items-center gap-3 pt-[18px] pb-2.5 md:flex">
+      <div className="hidden h-full w-12 shrink-0 flex-col items-center gap-3 pt-[18px] pb-3 md:flex">
         <Skeleton className="size-7 rounded-md" />
         <div className="mt-2 flex flex-col items-center gap-1.5">
           {[0, 1, 2, 3].map((i) => (

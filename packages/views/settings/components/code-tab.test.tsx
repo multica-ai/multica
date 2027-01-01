@@ -49,7 +49,25 @@ vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(opts: T) => opts,
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => workspaceRef.current }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => workspaceRef.current,
+  useWorkspacePaths: () => ({ apps: () => "/acme/apps" }),
+}));
+vi.mock("../../common/use-composio-available", () => ({
+  useComposioAvailable: () => false,
+}));
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children, className }: { href: string; children: ReactNode; className?: string }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+  useNavigation: () => ({
+    pathname: "/acme/settings",
+    searchParams: new URLSearchParams("tab=code"),
+    replace: vi.fn(),
+  }),
+}));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({
     role: roleRef.current,
@@ -506,4 +524,18 @@ describe("CodeTab — pull requests", () => {
       });
     },
   );
+
+  it("keeps the GitHub connection status single-line without clipping action focus rings", () => {
+    installationsRef.current = { installations: [], configured: false, can_manage: true };
+    workspaceRef.current.settings = {};
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    const status = screen.getByText("Not connected");
+    expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
+    const row = status.closest('[data-settings-anchor="github"]');
+    expect(row).toHaveClass("flex-wrap");
+    const actionsBtn = screen.getByRole("button", { name: "GitHub actions" });
+    expect(actionsBtn.closest(".overflow-x-auto")).toBeNull();
+  });
 });

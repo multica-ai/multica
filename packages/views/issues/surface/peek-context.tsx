@@ -33,12 +33,12 @@ export function isIssueRowLink(target: EventTarget | null): boolean {
 }
 
 /**
- * The peeked state of a row (list, gantt): a brand tint plus a leading bar.
- * The bar is a shadow, so it stays visible under the row's hover background.
+ * The peeked state of a list row: a clean brand-tinted fill without a leading
+ * inset bar (which curves awkwardly around inset rounded rows).
  * The tint is opaque, for rows that sit over sticky or scrolling content.
  */
 export const PEEKED_ROW_CLASS =
-  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] data-[peeked]:shadow-[inset_2px_0_0_var(--brand)]";
+  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] data-[peeked]:hover:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]";
 
 /**
  * Ordered issue ids per visible column, left to right. Views without columns
@@ -295,7 +295,7 @@ export function useIssuePeekClick() {
   const openMode = useIssueOpeningStore((s) => s.openMode);
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
-  return useCallback((issue: PeekIssue, event?: React.MouseEvent) => {
+  return useCallback((issue: PeekIssue, event?: React.MouseEvent, options?: IssuePeekOpenOptions) => {
     if (!peek || event?.defaultPrevented) return false;
     const effectiveMode = preferPlainClick ? "peek" : openMode;
     const target = event ? resolveIssueClick(event, effectiveMode) : effectiveMode;
@@ -303,8 +303,14 @@ export function useIssuePeekClick() {
       event?.preventDefault();
       // A plain click opens (or keeps open) the issue. Shift+Click is the
       // explicit preview gesture and toggles it closed again, like Space.
-      if (event?.shiftKey) peek.toggle(issue.id);
-      else peek.open(issue.id);
+      if (event?.shiftKey) {
+        if (options) peek.toggle(issue.id, options);
+        else peek.toggle(issue.id);
+      } else if (options) {
+        peek.open(issue.id, options);
+      } else {
+        peek.open(issue.id);
+      }
       return true;
     }
     if (target === "page" && event?.shiftKey) {

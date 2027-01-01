@@ -18,6 +18,7 @@ import type {
   Attachment,
   CancelTaskResponse,
   ChatPendingTask,
+  ChatQuotedMessage,
 } from "@multica/core/types";
 import { useT } from "../../i18n";
 
@@ -27,6 +28,7 @@ type EnqueueLocalRestore = (restore: {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   sessionId: string;
 }) => void;
 
@@ -102,6 +104,7 @@ export function useChatTaskActions(
               id: restored.message_id,
               content: restored.content,
               attachments: restored.attachments,
+              quotedMessage: restored.quoted_message,
               sessionId: restored.chat_session_id,
             });
           }

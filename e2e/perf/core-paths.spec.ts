@@ -4,8 +4,9 @@
  *
  * 1. `issue`  — open a big issue directly, scroll its history top to bottom
  *    while the images load, then toggle the left nav and the right sidebar.
- * 2. `inbox`  — click through twenty Inbox rows in the Work panel, then go
- *    back and forth between rows already visited.
+ * 2. `inbox`  — click through twenty Inbox rows in the Work panel, or on the
+ *    Multica 1.0 Inbox page with PERF_LAYOUT=v1, then go back and forth
+ *    between rows already visited. `issue` always uses the classic layout.
  *
  * Every step reports two things: how long until the requested content is on
  * screen, and how the page stalled on the way (Long Animation Frames). See
@@ -24,7 +25,7 @@ import {
 } from "./lib/frame-metrics";
 import { DETAIL_ISSUES, ensureDataset, perfApi, resetInbox, type Manifest } from "./lib/core-dataset";
 import { perfTarget, PLATFORM, type Sample, type Target } from "./lib/perf-target";
-import { detailSelector, inboxStorage, openInbox, switchTo, waitForIssue } from "./lib/core-steps";
+import { detailSelector, inboxStorage, LAYOUT, layoutStorage, openInbox, switchTo, waitForIssue } from "./lib/core-steps";
 
 const scenario = process.env.PERF_SCENARIO ?? "";
 const runIssue = scenario === "core-paths" || scenario === "core-issue";
@@ -83,7 +84,7 @@ test.afterAll(async () => {
     environment: {
       browser: await target.version(), viewport: `${VIEWPORT.width}x${VIEWPORT.height}`, cpu_throttle: CPU_THROTTLE,
       cpu: cpus()[0]?.model, cores: cpus().length, load_1m_end: loadavg()[0], repeats: REPEATS,
-      inbox_rows: INBOX_ROWS, inbox_until: INBOX_UNTIL,
+      inbox_rows: INBOX_ROWS, inbox_until: INBOX_UNTIL, inbox_layout: LAYOUT,
     },
     summary: summarize(),
     samples: report,
@@ -122,7 +123,7 @@ test("open, scroll and toggle the sidebar on a big issue", async ({ browser }) =
   for (const key of keys) {
     const issue = manifest.issues[key]!;
     for (let round = -WARMUP; round < REPEATS; round++) {
-      const sample = await newSample();
+      const sample = await newSample(await layoutStorage(token, manifest.workspace.slug, "classic"));
       const { page, cdp, errors } = sample;
       let apiRequests = 0;
       let imagesFetched = 0;
@@ -220,7 +221,7 @@ test("open, scroll and toggle the sidebar on a big issue", async ({ browser }) =
   }
 });
 
-test("switch between Inbox rows in the Work panel", async ({ browser }) => {
+test("switch between Inbox rows", async ({ browser }) => {
   test.skip(!runInbox, "inbox scenario not selected");
   test.setTimeout(1_800_000);
   target ??= await perfTarget(browser, token);
@@ -229,7 +230,7 @@ test("switch between Inbox rows in the Work panel", async ({ browser }) => {
 
   for (let round = -WARMUP; round < REPEATS; round++) {
     await resetInbox(manifest);
-    const sample = await newSample(inboxStorage(manifest.workspace.slug));
+    const sample = await newSample(await inboxStorage(token, manifest.workspace.slug));
     const { page, cdp, errors } = sample;
     try {
       const rows = await openInbox(sample, manifest, INBOX_ROWS);

@@ -3,6 +3,7 @@ package ghsnapshot
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,7 +14,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -129,7 +133,7 @@ func linkPRToIssue(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest) {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`,
@@ -265,7 +269,7 @@ func watchPR(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest, event st
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id=$1`, issueID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_pull_request WHERE issue_id=$1`, issueID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	if _, err := pool.Exec(ctx, `INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)`, issueID, pr.ID); err != nil {
 		t.Fatal(err)
@@ -766,6 +770,85 @@ func TestProcessHeadMismatchSchedulesBoundedChase(t *testing.T) {
 	}
 }
 
+// TestEarlyRefreshSettlesChase is the #13173 regression: an undecided fetch
+// schedules a chase retry, then an early webhook refresh stores a settled
+// snapshot for the same head. When the retry's deadline passes, it must not
+// fetch again. Refreshes run synchronously and the retry fires on demand, so
+// the result never depends on how fast the shared database answers.
+func TestEarlyRefreshSettlesChase(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+
+	pr := seedPRAt(t, pool, q, 7_313_000_006, "early-settle-"+randHex(t), 12, "A")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+	linkPRToIssue(t, pool, pr)
+
+	fetches := 0
+	m := NewManager(enabledClient(t), q, pool, nil)
+	m.jitter = func() time.Duration { return 0 }
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		fetches++
+		if fetches == 1 {
+			return &PRSnapshot{HeadSHA: "A", Mergeable: "UNKNOWN"}, nil
+		}
+		return &PRSnapshot{HeadSHA: "A", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN"}, nil
+	}
+	var retries []func()
+	m.afterFunc = func(_ time.Duration, f func()) *time.Timer {
+		retries = append(retries, f)
+		timer := time.NewTimer(time.Hour) // inert handle; the test fires f itself
+		timer.Stop()
+		return timer
+	}
+	// runQueued does what a worker does with the next queued address.
+	runQueued := func(step string) {
+		t.Helper()
+		select {
+		case addr := <-m.queue:
+			beginChaseRefresh(m, addr)
+			m.finish(addr, m.process(ctx, addr))
+		default:
+			t.Fatalf("%s: no refresh queued", step)
+		}
+	}
+	storedMergeable := func() string {
+		t.Helper()
+		got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ApiMergeable.String
+	}
+
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("undecided refresh")
+	if got := storedMergeable(); got != "UNKNOWN" || len(retries) != 1 {
+		t.Fatalf("after undecided refresh: mergeable=%q retries=%d, want UNKNOWN and one scheduled retry", got, len(retries))
+	}
+
+	// The webhook arrives before the chase retry is due.
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("early webhook refresh")
+	if got := storedMergeable(); got != "MERGEABLE" {
+		t.Fatalf("stored mergeability = %q, want MERGEABLE", got)
+	}
+
+	retries[0]() // the original deadline passes
+	if len(m.queue) != 0 {
+		runQueued("stale chase retry")
+	}
+	if fetches != 2 {
+		t.Fatalf("fetch calls = %d, want 2: a stale chase retry fetched a settled PR", fetches)
+	}
+	if len(retries) != 1 || len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+		t.Fatal("settled chase retained state or scheduled another retry")
+	}
+}
+
 // TestApplySnapshotHeadSHAGuard is the acceptance-criterion-1 regression: a slow
 // response for an old head must never overwrite a newer head's snapshot.
 func TestApplySnapshotHeadSHAGuard(t *testing.T) {
@@ -1152,4 +1235,59 @@ func TestProcessNotifiesOnlyWhenTheCardChanges(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	refresh("head moved on one row", nil, RefreshHeadMismatch, RefreshUnchanged)
+}
+
+// A checks wakeup created while a check is failing (#13153) fires once when a
+// rerun on the same head passes, not while the rerun is under way, and not
+// again when another run merely starts.
+func TestRerunWakesOncePerGreenResult(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+	pr := seedPRAt(t, pool, q, 1, "r", 5, "sha1")
+	if err := q.SeedIssueStatusEntries(ctx, pr.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	f := testutil.New(pool, util.UUIDToString(pr.WorkspaceID), "")
+	f.UserID = f.User(t, "rerun owner", randHex(t)+"@multica.test")
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	agent := f.Agent(t, "rerun agent", f.Runtime(t, "rerun runtime", testutil.Cols{"owner_id": f.UserID}), testutil.Cols{"owner_id": f.UserID})
+	issue := f.Issue(t, "rerun")
+	f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
+	f.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr.ID)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr.ID)
+
+	steps := rerunSteps()
+	var at atomic.Int32
+	srv := rerunServer(t, steps, &at)
+	defer srv.Close()
+	m := NewManager(newTestClient(t, srv.URL), q, pool, nil)
+	addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 5}
+	wakeups := &service.IssueWakeupService{Tasks: &service.TaskService{Queries: q, TxStarter: pool, Bus: events.New(), PRSnapshotsEnabled: true}}
+	for i, step := range steps {
+		at.Store(int32(i))
+		m.process(ctx, addr)
+		if i == 0 {
+			if _, err := wakeups.Create(ctx, util.MustParseUUID(issue), util.MustParseUUID(f.UserID), pgtype.UUID{}, service.WakeupInput{
+				AgentID: agent, Kind: "event", Mode: "continuous", Instruction: "Look at CI",
+				Condition: json.RawMessage(`{"type":"pull_request","event":"checks_finished"}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each run ends before the next pass, so every firing starts its own.
+		f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE issue_id=$1", issue)
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE issue_id=$1", issue)
+		if err := wakeups.TickWorkspaces(ctx, pr.WorkspaceID); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); n != step.wakes {
+			t.Fatalf("%s: wakeup fired %d times, want %d", step.name, n, step.wakes)
+		}
+	}
 }

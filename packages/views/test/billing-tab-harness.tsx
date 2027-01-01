@@ -11,6 +11,7 @@ import type {
   WorkspaceSubscriptionPrices,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
+import { formatExpectedDate } from "./expected-date";
 
 const mocks = vi.hoisted(() => ({
   useQuery: (vi.fn() as Mock),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   previewPlanChange: (vi.fn() as Mock),
   changePlan: (vi.fn() as Mock),
   checkPlanChange: (vi.fn() as Mock),
+  keepCurrentPlan: (vi.fn() as Mock),
   startTrial: (vi.fn() as Mock),
   capturePricingViewed: (vi.fn() as Mock),
   changePlanPending: false,
@@ -45,6 +47,8 @@ const mocks = vi.hoisted(() => ({
   summaryPending: false,
   summaryFetching: false,
   summaryError: false,
+  // A failed background refresh: the error comes with the last good summary.
+  summaryErrorKeepsData: false,
   summaryMalformed: false,
   purchasePending: false,
   usagePending: false,
@@ -91,11 +95,13 @@ const mocks = vi.hoisted(() => ({
       purchaseSeats: false,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null as WorkspaceSubscriptionSummary["planChange"],
+    scheduledPlanChange: null as WorkspaceSubscriptionSummary["scheduledPlanChange"],
     trial: null as WorkspaceSubscriptionSummary["trial"],
   } as WorkspaceSubscriptionSummary,
   usage: {
@@ -152,6 +158,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
   useReconcileWorkspaceSubscriptionSeats: () => ({
     mutateAsync: mocks.checkPlanChange,
+    isPending: false,
+  }),
+  useCancelScheduledWorkspacePlanChange: () => ({
+    mutateAsync: mocks.keepCurrentPlan,
     isPending: false,
   }),
   useStartWorkspaceTrial: () => ({
@@ -213,16 +223,6 @@ vi.mock("../billing/autopilot-addon-return-notice", () => ({
     <div role="status" aria-label="Add-on return">{sessionId}</div>
   ),
 }));
-
-
-// The component formats dates in the viewer's own time zone, so a midnight-UTC
-// fixture reads as the previous calendar day anywhere behind UTC. Build the
-// expected text with the same formatter instead of hard-coding the calendar day.
-export function formatExpectedDate(iso: string): string {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(
-    new Date(iso),
-  );
-}
 
 export const FEB_1_2030 = formatExpectedDate("2030-02-01T00:00:00Z");
 export const FEB_15_2030 = formatExpectedDate("2030-02-15T00:00:00Z");
@@ -335,6 +335,7 @@ export function resetBillingTabTestState(): void {
   mocks.summaryPending = false;
   mocks.summaryFetching = false;
   mocks.summaryError = false;
+  mocks.summaryErrorKeepsData = false;
   mocks.summaryMalformed = false;
   mocks.purchasePending = false;
   mocks.usagePending = false;
@@ -368,11 +369,13 @@ export function resetBillingTabTestState(): void {
       purchaseSeats: false,
       changePlan: false,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       purchaseAutopilotRuns: false,
       startTrial: false,
     },
     autopilotAddon: null,
     planChange: null,
+    scheduledPlanChange: null,
     trial: null,
   });
   Object.assign(mocks.usage, {
@@ -424,7 +427,7 @@ export function resetBillingTabTestState(): void {
     }
     if (queryKey?.[queryKey.length - 1] === "summary") {
       return {
-        data: mocks.summaryError
+        data: mocks.summaryError && !mocks.summaryErrorKeepsData
           ? undefined
           : mocks.summaryMalformed
             ? null

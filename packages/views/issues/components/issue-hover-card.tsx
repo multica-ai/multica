@@ -313,7 +313,7 @@ function IssueHoverCardDetails({
 
       {preview && <p className="text-caption text-muted-foreground line-clamp-2">{preview}</p>}
 
-      <dl className="-mx-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-border px-3 pt-2.5">
+      <dl className="-mx-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 border-t border-border px-3 pt-3">
         <PropertyRow icon={UserRound} label={t(($) => $.detail.prop_assignee)}>
           {hasAssignee ? (
             <>
@@ -398,7 +398,7 @@ function IssueHoverCardDetails({
         )}
       </dl>
 
-      <div className="-mx-3 flex min-w-0 items-center gap-1.5 border-t border-border px-3 pt-2.5 text-caption text-muted-foreground">
+      <div className="-mx-3 flex min-w-0 items-center gap-1.5 border-t border-border px-3 pt-3 text-caption text-muted-foreground">
         <ActorAvatar
           actorType={issue.creator_type}
           actorId={issue.creator_id}

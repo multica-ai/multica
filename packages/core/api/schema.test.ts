@@ -40,6 +40,42 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("VCS repository import", () => {
+    it("keeps legacy connections visible without enabling discovery", async () => {
+      const connection = {
+        id: "conn", workspace_id: "ws", provider: "gitea", instance_url: "https://git.example.test",
+        account_login: "alice", webhook_url: "", webhook_path: "/hook", created_at: "2026-11-17T00:00:00Z",
+      };
+      stubFetchJson({
+        connections: [{ ...connection, provider: "new-forge" }, connection],
+        configured: true, can_manage: true,
+      });
+      const response = await new ApiClient("https://api.example.test").listVCSConnections("ws");
+      expect(response.connections).toHaveLength(1);
+      expect(response.connections[0]).toMatchObject({ ...connection, repository_browse_configured: false });
+    });
+
+    it("requests a page from the selected connection and tolerates missing fields", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const repo = { id: 7, full_name: "org/api", clone_url: "https://git.example.test/org/api.git", private: true, archived: false };
+      stubFetchJson({ repositories: [repo, { id: "unknown" }], next_page: 3 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 2)).resolves.toEqual({
+        repositories: [{ ...repo, description: null }], next_page: 3, url_mismatch_count: 0,
+      });
+      expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws/vcs/connections/conn/repositories?page=2");
+
+      stubFetchJson({ repositories: [], next_page: 2, url_mismatch_count: 4 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
+        repositories: [], next_page: 2, url_mismatch_count: 4,
+      });
+
+      stubFetchJson({ repositories: [{ id: 7 }], next_page: "bad", url_mismatch_count: -1 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
+        repositories: [], next_page: null, url_mismatch_count: 0,
+      });
+    });
+  });
+
   describe("GitHub repository import", () => {
     it("accepts attributed connections alongside legacy rows without a connector name", async () => {
       const installation = { id: "inst-1", workspace_id: "ws-1", account_login: "alice", account_type: "User", account_avatar_url: null, created_at: "2026-11-17T00:00:00Z" };
@@ -84,6 +120,32 @@ describe("ApiClient schema fallback", () => {
       expect(response.configured).toBe(true);
       expect(response.connection_id).toBe(typeof connectionID === "string" ? connectionID : undefined);
       expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws-1/github/connect?desktop=1");
+    });
+
+    it("sends the confirmed grant and installation, and tolerates a malformed answer", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const installation = {
+        id: "row-1",
+        workspace_id: "ws-1",
+        installation_id: 42,
+        account_login: "acme-org",
+        account_type: "Organization",
+        account_avatar_url: null,
+        created_at: "2026-01-01T00:00:00Z",
+      };
+      stubFetchJson(installation);
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toEqual(installation);
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe("https://api.example.test/api/workspaces/ws-1/github/installations");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ grant: "payload.signature", installation_id: 42 });
+
+      stubFetchJson({ id: 42 });
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toBeNull();
     });
 
     it("uses the unified GitHub connect endpoint", async () => {
@@ -646,6 +708,27 @@ describe("ApiClient schema fallback", () => {
       const res = await client.searchIssues({ q: "bug" });
       expect(res).toEqual({ issues: [] });
     });
+
+    it.each([
+      [true, true],
+      ["yes", undefined],
+      [null, undefined],
+    ])("reads comments_incomplete %j as %j", async (raw, want) => {
+      stubFetchJson({ issues: [], comments_incomplete: raw });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.searchIssues({ q: "bug", allow_partial: true });
+      expect(res.comments_incomplete).toBe(want);
+    });
+
+    it("asks for partial results only when the caller accepts them", async () => {
+      const fetchMock = vi.fn(async (_url: string) => Response.json({ issues: [] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.searchIssues({ q: "bug" });
+      await client.searchIssues({ q: "bug", allow_partial: true });
+      const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("allow_partial"));
+      expect(params).toEqual([null, "true"]);
+    });
   });
 
   describe("searchProjects", () => {
@@ -764,6 +847,7 @@ describe("ApiClient schema fallback", () => {
             trigger_kinds: ["schedule", "some_future_kind"],
             next_run_at: "2026-06-13T09:00:00Z",
             last_run_status: "some_future_status",
+            schedules: [{ cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" }, { cron_expression: "0 1 * * *" }],
           },
         ],
         total: 1,
@@ -776,6 +860,18 @@ describe("ApiClient schema fallback", () => {
       ]);
       expect(res.autopilots[0]?.next_run_at).toBe("2026-06-13T09:00:00Z");
       expect(res.autopilots[0]?.last_run_status).toBe("some_future_status");
+      expect(res.autopilots[0]?.schedules).toEqual([
+        { cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" },
+        { cron_expression: "0 1 * * *", timezone: "UTC" },
+      ]);
+    });
+
+    it("keeps the row when its schedules are malformed", async () => {
+      stubFetchJson({ autopilots: [{ ...baseAutopilot, schedules: [{ cron: 5 }] }], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.listAutopilots();
+      expect(res.autopilots).toHaveLength(1);
+      expect(res.autopilots[0]?.schedules).toBeUndefined();
     });
   });
 
@@ -892,6 +988,40 @@ describe("ApiClient schema fallback", () => {
         installation_id: "",
         telegram_user_id: "",
       });
+    });
+  });
+
+  describe("linked chat accounts", () => {
+    const client = new ApiClient("https://api.example.test");
+
+    it("keeps a link's preview readable when optional fields are missing", async () => {
+      stubFetchJson({ channel_user_id: "T-1", workspace_name: "Acme", extra: true });
+      await expect(client.previewChannelBinding("wecom", "tok")).resolves.toMatchObject({
+        channel_user_id: "T-1",
+        channel_user_name: "",
+        workspace_name: "Acme",
+        agent_name: "",
+      });
+    });
+
+    it("falls back safely on malformed responses", async () => {
+      stubFetchJson({ channel_user_id: 1 });
+      await expect(client.previewChannelBinding("slack", "tok")).resolves.toEqual({
+        channel_user_id: "",
+        channel_user_name: "",
+        workspace_name: "",
+        agent_name: "",
+      });
+      stubFetchJson({ bindings: "none" });
+      await expect(client.listMyChannelBindings()).resolves.toEqual({ bindings: [] });
+    });
+
+    it("keeps an account on a platform this client does not know", async () => {
+      stubFetchJson({ bindings: [{ id: "b1", channel_type: "matrix", channel_user_id: "@ada" }] });
+      const { bindings } = await client.listMyChannelBindings();
+      expect(bindings).toMatchObject([
+        { id: "b1", channel_type: "matrix", channel_user_id: "@ada", agent_name: "", bound_at: "" },
+      ]);
     });
   });
 
@@ -1124,6 +1254,16 @@ describe("ApiClient schema fallback", () => {
       expect(config.daemon_server_url).toBeUndefined();
       expect(config.daemon_app_url).toBeUndefined();
       expect(config.feature_flags?.composio_mcp_apps).toBe(true);
+    });
+
+    it.each([
+      ["an older server that does not say", {}, false],
+      ["a server that says something else", { passkey_sign_in_available: "yes" }, false],
+      ["a server that has it on", { passkey_sign_in_available: true }, true],
+    ])("offers passkey sign-in only when the server says so: %s", async (_name, body, want) => {
+      stubFetchJson({ cdn_domain: "", ...body });
+      const config = await new ApiClient("https://api.example.test").getConfig();
+      expect(config.passkey_sign_in_available).toBe(want);
     });
   });
 
@@ -1722,12 +1862,14 @@ describe("workspace subscription contract", () => {
       purchaseSeats: false,
       changePlan: true,
       checkPlanChange: false,
+      cancelScheduledPlanChange: false,
       // An older cloud sends no add-on action and no add-on summary.
       purchaseAutopilotRuns: false,
       startTrial: false,
     });
     expect(summary?.autopilotAddon).toBeNull();
     expect(summary?.planChange).toBeNull();
+    expect(summary?.scheduledPlanChange).toBeNull();
     expect(summary?.trial).toBeNull();
   });
 
@@ -1805,6 +1947,37 @@ describe("workspace subscription contract", () => {
     expect(malformed).not.toBeNull();
     expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
     expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads the trial's autopilot run limit, or none from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false, start_trial: true },
+    };
+    for (const [sent, expected] of [[40, 40], [undefined, null], ["many", null], [-1, null]]) {
+      stubFetchJson({ ...base, autopilot_trial_runs: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotTrialRuns ?? null).toBe(expected);
+    }
+  });
+
+  it("reads when the counted autopilot usage began, or nothing from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const start = "2026-11-10T12:30:00.5Z";
+    for (const [sent, expected] of [[start, start], [undefined, null], [7, null]]) {
+      stubFetchJson({ ...base, autopilot_period_start: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotPeriodStart ?? null).toBe(expected);
+    }
   });
 
   it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {
@@ -2325,15 +2498,113 @@ describe("workspace subscription contract", () => {
       nextInvoiceAmount: 57600,
       invoiceNow: false,
       quotedAt: "2026-11-18T08:00:00Z",
+      effectiveAt: null,
       autopilotRunsLimitAfter: null,
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/plan-changes/preview",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ plan: "pro" }),
+        body: JSON.stringify({ plan: "pro", accept_period_end: true }),
       }),
     );
+  });
+
+  it("quotes, confirms and cancels a downgrade for the end of the period", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const quote = {
+      current_plan: "scale",
+      target_plan: "pro",
+      interval: "month",
+      seats: 2,
+      subscription_version: 7,
+      currency: "usd",
+      proration_amount: 0,
+      next_invoice_amount: 3000,
+      invoice_now: false,
+      quoted_at: "2026-11-18T08:00:00Z",
+      effective_at: "2026-12-01T00:00:00Z",
+    };
+    stubFetchJson(quote);
+    const preview = await client.previewWorkspacePlanChange({ plan: "pro" });
+    expect(preview?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+
+    stubFetchJson({
+      plan: "pro",
+      previous_plan: "scale",
+      interval: "month",
+      seats: 2,
+      currency: "usd",
+      proration_amount: 0,
+      invoice_now: false,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+    const response = await client.changeWorkspacePlan({
+      plan: "pro",
+      expectedSubscriptionVersion: 7,
+      quotedAt: "2026-11-18T08:00:00Z",
+      acceptedProrationAmount: 0,
+      currency: "usd",
+      idempotencyKey: "plan-change-3",
+      effectiveAt: "2026-12-01T00:00:00Z",
+    });
+    expect(response?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+    expect(
+      JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body)),
+    ).toMatchObject({
+      accepted_proration_amount: 0,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+    );
+    await expect(
+      client.cancelScheduledWorkspacePlanChange(),
+    ).resolves.toBeUndefined();
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/plan-changes/scheduled",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it.each([
+    [
+      "a scheduled change",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: 30 },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: 30 },
+    ],
+    [
+      "malformed seats",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: "many" },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: null },
+    ],
+    ["none", null, null],
+    ["a malformed date", { target_plan: "pro", effective_at: "soon" }, null],
+  ])("reads %s in scheduled_plan_change", async (_name, scheduled, expected) => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: true,
+        cancel_scheduled_plan_change: true,
+      },
+      scheduled_plan_change: scheduled,
+    });
+    const summary = await new ApiClient(
+      "https://api.example.test",
+    ).getWorkspaceSubscriptionSummary();
+    expect(summary?.availableActions.cancelScheduledPlanChange).toBe(true);
+    expect(summary?.scheduledPlanChange).toEqual(expected);
   });
 
   it("returns null for a malformed plan change preview", async () => {
@@ -2353,6 +2624,7 @@ describe("workspace subscription contract", () => {
 
     for (const malformed of [
       { ...valid, target_plan: "enterprise" },
+      { ...valid, effective_at: "soon" },
       { ...valid, target_plan: "pro" },
       { ...valid, proration_amount: 45.5 },
       { ...valid, invoice_now: undefined },
@@ -2384,6 +2656,7 @@ describe("workspace subscription contract", () => {
         acceptedProrationAmount: 4500,
         currency: "usd",
         idempotencyKey: "plan-change-1",
+        effectiveAt: null,
       }),
     ).resolves.toEqual({
       plan: "business",
@@ -2393,6 +2666,7 @@ describe("workspace subscription contract", () => {
       currency: "usd",
       prorationAmount: 4500,
       invoiceNow: true,
+      effectiveAt: null,
     });
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
       "https://api.example.test/api/cloud-subscriptions/plan-changes",
@@ -2419,6 +2693,7 @@ describe("workspace subscription contract", () => {
         acceptedProrationAmount: 4500,
         currency: "usd",
         idempotencyKey: "plan-change-2",
+        effectiveAt: null,
       }),
     ).resolves.toBeNull();
   });

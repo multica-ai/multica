@@ -7,9 +7,14 @@ import enCommon from "../../locales/en/common.json";
 
 const updateMutate = vi.hoisted(() => vi.fn());
 const pushMock = vi.hoisted(() => vi.fn());
+const openInDesktopMock = vi.hoisted(() => vi.fn());
+const navState = vi.hoisted(() => ({ hasOpenInDesktop: false }));
 
 vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({ agentDetail: (id: string) => `/agents/${id}` }),
+  useWorkspacePaths: () => ({
+    agentDetail: (id: string) => `/agents/${id}`,
+    chatSession: (id: string) => `/acme/chat?session=${id}`,
+  }),
 }));
 
 vi.mock("@multica/core/chat/mutations", () => ({
@@ -36,7 +41,10 @@ vi.mock("../../navigation", () => ({
   AppLink: ({ children, href }: { children: React.ReactNode; href: string }) => (
     <a href={href}>{children}</a>
   ),
-  useNavigation: () => ({ push: pushMock }),
+  useNavigation: () => ({
+    push: pushMock,
+    ...(navState.hasOpenInDesktop ? { openInDesktop: openInDesktopMock } : {}),
+  }),
 }));
 
 import { ChatSessionHeader } from "./chat-session-header";
@@ -95,6 +103,22 @@ describe("ChatSessionHeader breadcrumb", () => {
 
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename chat" }));
     expect(screen.getByRole("textbox", { name: RENAME_LABEL })).toHaveValue("Original title");
+  });
+
+  it("shows Open in Desktop on web and passes the chat session URL", () => {
+    navState.hasOpenInDesktop = true;
+    openInDesktopMock.mockReset();
+    const agent = { id: "agent-1", name: "Lambda" } as Agent;
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={session} agent={agent} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Original title" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in Desktop" }));
+    expect(openInDesktopMock).toHaveBeenCalledWith("/acme/chat?session=session-1");
+    navState.hasOpenInDesktop = false;
   });
 
   it("enters inline rename directly on double-click without leaving the menu open", () => {
@@ -182,6 +206,18 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
     expect(updateMutate).not.toHaveBeenCalled();
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue("yanjiu");
+  });
+
+  it("submits when the page goes away", () => {
+    const input = startRename();
+    fireEvent.change(input, { target: { value: "Renamed chat" } });
+
+    fireEvent(window, new Event("pagehide"));
+
+    expect(updateMutate).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "session-1",
+      title: "Renamed chat",
+    });
   });
 
   it("submits once on a normal Enter", () => {

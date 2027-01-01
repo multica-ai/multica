@@ -33,6 +33,9 @@ type stubAPIClientWithRecorder struct {
 	// replies. The attempt is still recorded so tests can count the
 	// thread attempt plus any chat-level fallback.
 	threadSendErr error
+	// userNames and userErr answer BatchGetUsers.
+	userNames map[string]string
+	userErr   error
 }
 
 func (s *stubAPIClientWithRecorder) IsConfigured() bool { return s.configured }
@@ -95,7 +98,7 @@ func (s *stubAPIClientWithRecorder) DownloadMessageResource(ctx context.Context,
 	return DownloadedResource{}, nil
 }
 func (s *stubAPIClientWithRecorder) BatchGetUsers(ctx context.Context, creds InstallationCredentials, openIDs []string) (map[string]string, error) {
-	return nil, nil
+	return s.userNames, s.userErr
 }
 func (s *stubAPIClientWithRecorder) AddMessageReaction(ctx context.Context, p AddReactionParams) (string, error) {
 	return "stub-reaction-id", nil
@@ -130,9 +133,14 @@ func (s stubReplierQueries) GetAgent(ctx context.Context, id pgtype.UUID) (db.Ag
 type fakeBindingMinter struct {
 	raw string
 	err error
+	// gotName records the display name the token was minted with.
+	gotName *string
 }
 
-func (f fakeBindingMinter) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID) (BindingToken, error) {
+func (f fakeBindingMinter) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, openID OpenID, displayName string) (BindingToken, error) {
+	if f.gotName != nil {
+		*f.gotName = displayName
+	}
 	if f.err != nil {
 		return BindingToken{}, f.err
 	}
@@ -360,6 +368,39 @@ func TestLarkOutcomeReplierUsesAppURLForWebLinks(t *testing.T) {
 	}
 	if !strings.Contains(stub.textOut[0].Text, "https://app.multica.test/demo-web/issues/MUL-42") {
 		t.Fatalf("issue-created text should use AppURL and workspace slug; got %q", stub.textOut[0].Text)
+	}
+}
+
+// The name is for the confirmation page only: an app without the contact scope
+// still gets its link out.
+func TestLarkOutcomeReplierNeedsBindingMintsWithTheSendersName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		names map[string]string
+		err   error
+		want  string
+	}{
+		{name: "resolved", names: map[string]string{"ou_user": "Ada L"}, want: "Ada L"},
+		{name: "no contact scope", err: errors.New("lark api: code 41050")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &stubAPIClientWithRecorder{configured: true, userNames: tc.names, userErr: tc.err}
+			var gotName string
+			rep := NewLarkOutcomeReplier(OutcomeReplierConfig{
+				APIClient:   stub,
+				BindingSvc:  fakeBindingMinter{raw: "tok", gotName: &gotName},
+				Credentials: stubCredentialsResolver{secret: "s"},
+				Queries:     stubReplierQueries{},
+				AppURL:      "https://app.multica.test",
+				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			rep.Reply(context.Background(), Installation{AppID: "cli_x"}, InboundMessage{ChatID: "oc_chat", SenderOpenID: "ou_user"},
+				DispatchResult{Outcome: OutcomeNeedsBinding, SenderOpenID: "ou_user"})
+			if gotName != tc.want || len(stub.bindingCalls) != 1 {
+				t.Fatalf("minted with name %q and sent %d prompts, want %q and one", gotName, len(stub.bindingCalls), tc.want)
+			}
+		})
 	}
 }
 

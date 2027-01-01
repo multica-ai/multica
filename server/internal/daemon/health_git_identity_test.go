@@ -22,8 +22,38 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 		t.Fatalf("expected empty block in host mode, got %q", got)
 	}
 	got := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "")
-	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: @alice-gh") || !strings.Contains(got, "Issue: MUL-10855") {
+	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: alice-gh ·") || !strings.Contains(got, "Issue: MUL-10855") {
 		t.Fatalf("unexpected bot git identity block:\n%s", got)
+	}
+	for _, login := range []string{"alice-gh", "@alice-gh"} {
+		if block := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", login, "MUL-10855", ""); strings.Contains(block, "@alice-gh") {
+			t.Fatalf("attribution for login %q must not @mention the requester on GitHub:\n%s", login, block)
+		}
+	}
+	// Only an "@" that GitHub would read as a mention goes; addresses stay whole.
+	for name, want := range map[string]string{
+		"@alice":                        "alice",
+		"@@alice":                       "alice",
+		"Alice (@alice)":                "Alice (alice)",
+		"dev-@alice":                    "dev-alice",
+		"dev-@alice.":                   "dev-alice.",
+		"dev@example.test":              "dev@example.test",
+		"dev-@example.test":             "dev-@example.test",
+		"dev+@example.test":             "dev+@example.test",
+		"Dev <dev-@a-b.test> or @alice": `Dev \<dev-@a-b.test> or alice`,
+	} {
+		for _, got := range []string{
+			execenv.BuildGitIdentityBlock("bot", "Emacs", name, "", "MUL-1", ""),
+			execenv.BuildGitIdentityBlock("bot", "Emacs", "", "", "MUL-1", name),
+			execenv.BuildGitIdentityBlock("bot", name, "Alice", "", "MUL-1", ""),
+		} {
+			if !strings.Contains(got, ": "+want+" · ") {
+				t.Errorf("attribution for %q: want %q in:\n%s", name, want, got)
+			}
+		}
+	}
+	if block := execenv.BuildGitIdentityBlock("bot", "@", "@", "", "MUL-1", "Nightly"); !strings.Contains(block, "`Agent: Multica Agent · Triggered by Autopilot: Nightly · Issue: MUL-1`") {
+		t.Fatalf("a name that is only an @ must fall back:\n%s", block)
 	}
 	if strings.Contains(got, "MULTICA_GH_PATH") {
 		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)

@@ -31,6 +31,12 @@ describe("project creator compatibility", () => {
 });
 
 describe("TaskMessageListSchema", () => {
+  it("keeps a runtime notice apart from agent text", () => {
+    expect(TaskMessageListSchema.parse([{ type: "notice", content: "Heads up" }])[0]).toMatchObject({
+      type: "notice", content: "Heads up",
+    });
+  });
+
   it("keeps an incomplete row renderable with safe defaults", () => {
     const parsed = TaskMessageListSchema.parse([
       {

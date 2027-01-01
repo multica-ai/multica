@@ -79,5 +79,6 @@
 /* Borderless chat media images with a subtle 1px inner ring (U3). */
 [data-mc="chat-message"] .rich-text-editor.rich-content-compact img {
   border-radius: 0.75rem;
+  corner-shape: var(--surface-corner-shape, round);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
 }

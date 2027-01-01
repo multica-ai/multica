@@ -145,8 +145,8 @@ func autopilotChildIssueRequest(t *testing.T, assigneeType, assigneeID, parentIs
 
 func cleanupAutopilotChildIssue(t *testing.T, issueID string) {
 	t.Helper()
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 }
 
 // createUnassignedIssueAsRun has the run create a parentless issue with no
@@ -335,7 +335,7 @@ func TestCreateIssue_AutopilotRunAssignsPrivateAgent(t *testing.T) {
 				INSERT INTO issue (workspace_id, creator_type, creator_id, title, status, number)
 				VALUES ($1, 'member', $2, 'MUL-6951 foreign parent', 'todo', 1) RETURNING id
 			`, foreignWorkspaceID, foreignUserID).Scan(&foreignIssueID)
-			dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, foreignIssueID)
+			dbfx.Cleanup(t, testutil.DeleteIssueByID, foreignIssueID)
 
 			testutil.Call(t, testHandler.CreateIssue,
 				autopilotChildIssueRequest(t, "agent", workerID, foreignIssueID, "todo", fx.LeaderAgentID, fx.LeaderTaskID),

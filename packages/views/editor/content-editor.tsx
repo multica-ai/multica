@@ -41,6 +41,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import type { EditorProps } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
@@ -51,7 +52,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
-import type { AgentSkillSummary, Attachment } from "@multica/core/types";
+import type { AgentSkillRef, Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
   MARKDOWN_CHUNK_THRESHOLD,
@@ -210,6 +211,13 @@ interface ContentEditorBaseProps {
   onUploadPlaceholdersChange?: (uploadIds: string[]) => void;
   /** Show the floating formatting toolbar on text selection. Defaults true. */
   showBubbleMenu?: boolean;
+  /**
+   * Where to render the formatting toolbar, `null` until that element mounts.
+   * Defaults to inside the editor. Needed when the editor sits in a scroller
+   * with `contain: layout` (`useScrollFade`), where the fixed toolbar would
+   * count toward the scroll height.
+   */
+  bubbleMenuContainer?: HTMLElement | null;
   /** Additional non-editing action for the current text selection. */
   selectionAction?: { label: string; onSelect: () => boolean | void };
   /**
@@ -252,7 +260,7 @@ interface ContentEditorBaseProps {
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
   skillPickerMode?: "execute" | "reference";
   /** Target agent's enabled skills pinned first in the `$` picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
    * line below, and the grip drags the block or opens turn-into, duplicate and
@@ -277,9 +285,9 @@ interface ContentEditorBaseProps {
   /** True while the caller's attachment inventory is still being fetched. */
   attachmentsLoading?: boolean;
   /**
-   * Flush a pending debounced `onUpdate` when the editor unmounts instead of
-   * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * without first consuming the pending update (comment edit cancel,
+   * Flush a pending debounced `onUpdate` when the editor unmounts or the page
+   * closes instead of dropping it. Default false ON PURPOSE: most composers
+   * clear their draft without first consuming the pending update (comment edit cancel,
    * feedback submit), and a flush there would hand the discarded content
    * right back to `onUpdate`, resurrecting the cleared draft. A host that must
    * order the write against its own cleanup (create-issue) calls
@@ -459,6 +467,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       onUploadingChange,
       onUploadPlaceholdersChange,
       showBubbleMenu = true,
+      bubbleMenuContainer,
       selectionAction,
       currentIssueId,
       docIssueCreate,
@@ -484,6 +493,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
+    const deferUpdateDuringCompositionRef = useRef(deferUpdateDuringComposition);
     // The document at `onUpdate` time, awaiting its debounce fire. The unmount
     // flush serializes this copy — it runs mid-teardown and can't assume the
     // editor instance is still readable. Holding the document rather than its
@@ -511,7 +521,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // set is built once at mount, so a directly-captured options object would
     // freeze whatever closures existed then and stop seeing new quick actions.
     const quickActionMenuRef = useRef<BuiltinCommandSuggestionOptions | undefined>(quickActionMenu);
-    const slashSkillsRef = useRef<AgentSkillSummary[]>(slashSkills ?? []);
+    const slashSkillsRef = useRef<AgentSkillRef[]>(slashSkills ?? []);
     const quickActionMenuListeners = useRef(new Set<() => void>());
     const lastEmittedRef = useRef<string | null>(null);
     // `content` already consumes the initial synchronized value when Tiptap
@@ -631,6 +641,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     quickActionMenuRef.current = quickActionMenu;
     slashSkillsRef.current = slashSkills ?? [];
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
+    deferUpdateDuringCompositionRef.current = deferUpdateDuringComposition;
 
     const queryClient = useQueryClient();
 
@@ -934,8 +945,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // not flushed — see the `flushPendingOnUnmount` prop doc for why. When the
     // owner opted in, emit the markdown cached at `onUpdate` time so a long
     // debounce can't swallow the last edit when the surrounding modal closes.
+    // Closing the window or reloading never unmounts, so `pagehide` flushes too.
     useEffect(() => {
-      return () => {
+      const flushPending = () => {
         if (!debounceRef.current) return;
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
@@ -949,6 +961,19 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (pending === lastEmittedRef.current) return;
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
+      };
+      const onPageHide = () => {
+        if (!flushPendingOnUnmountRef.current) return;
+        // Unconfirmed IME text stays local, as it does for the timer. The timer
+        // is left armed in case the back/forward cache restores the page.
+        const ed = pendingFlushRef.current?.editor;
+        if (deferUpdateDuringCompositionRef.current && ed && !ed.isDestroyed && ed.view.composing) return;
+        flushPending();
+      };
+      window.addEventListener("pagehide", onPageHide);
+      return () => {
+        window.removeEventListener("pagehide", onPageHide);
+        flushPending();
       };
     }, []);
 
@@ -1213,6 +1238,15 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
 
     if (!editor) return null;
 
+    const bubbleMenu = showBubbleMenu && (
+      <EditorBubbleMenu
+        editor={editor}
+        currentIssueId={currentIssueId}
+        selectionAction={selectionAction}
+        onCreateIssueFromSelection={docIssueCreate ? handleCreateIssueFromSelection : undefined}
+      />
+    );
+
     return (
       <AttachmentDownloadProvider attachments={providerAttachments} loading={attachmentsLoading}>
         <div
@@ -1232,14 +1266,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
               selectionTriggerRef={selectionCreateIssueRef}
             />
           )}
-          {showBubbleMenu && (
-            <EditorBubbleMenu
-              editor={editor}
-              currentIssueId={currentIssueId}
-              selectionAction={selectionAction}
-              onCreateIssueFromSelection={docIssueCreate ? handleCreateIssueFromSelection : undefined}
-            />
-          )}
+          {bubbleMenuContainer === undefined
+            ? bubbleMenu
+            : bubbleMenuContainer && createPortal(bubbleMenu, bubbleMenuContainer)}
           <LinkHoverCard {...hover} />
           {attachmentLink.modal}
         </div>

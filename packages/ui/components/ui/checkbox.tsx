@@ -18,9 +18,13 @@ function Checkbox({ className, indeterminate, ...props }: CheckboxPrimitive.Root
     >
       <CheckboxPrimitive.Indicator
         data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-[scale,opacity] duration-120 ease-ui-out data-[starting-style]:scale-50 data-[starting-style]:opacity-0 data-[ending-style]:scale-50 data-[ending-style]:opacity-0 motion-reduce:transition-none [&>svg]:size-3.5"
+        className="grid place-content-center text-current transition-[scale,opacity] duration-150 ease-ui-out data-[starting-style]:scale-50 data-[starting-style]:opacity-0 data-[ending-style]:scale-50 data-[ending-style]:opacity-0 motion-reduce:transition-none [&>svg]:size-3.5"
       >
-        {indeterminate ? <MinusIcon /> : <CheckIcon />}
+        {indeterminate ? (
+          <MinusIcon />
+        ) : (
+          <CheckIcon className="animate-checkbox-draw motion-reduce:animate-none" />
+        )}
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

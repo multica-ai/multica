@@ -162,7 +162,7 @@ func newAppsFixture(t *testing.T, opts ...func(*connectedapps.Config)) *appsFixt
 			testPool.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, testWorkspaceID)
 		}
 		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type LIKE 'app\_%'`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 
 	return &appsFixture{

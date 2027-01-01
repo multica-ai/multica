@@ -78,7 +78,7 @@ func TestListGroupedIssuesAssigneePaginatesPerGroup(t *testing.T) {
 			t.Fatalf("create issue %q: %v", title, err)
 		}
 		t.Cleanup(func() {
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, id)
 		})
 		return id
 	}

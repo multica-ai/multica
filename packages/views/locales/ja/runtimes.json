@@ -151,6 +151,20 @@
       "toast_failed": "マシンの名前変更に失敗しました"
     }
   },
+  "run_verification": {
+    "title": "2 段階認証",
+    "require": "実行の開始前に認証する",
+    "scope": "各自が自分の実行について認証します。すべてのワークスペースに適用されます。",
+    "window": "再認証までの時間",
+    "custom": "カスタム...",
+    "custom_label": "分（{{min}}-{{max}}）",
+    "required": "実行の開始前に必要",
+    "verified_until": "{{time}} まで認証済みです。",
+    "end_now": "今すぐ終了",
+    "save_failed": "2 段階認証の設定を保存できませんでした",
+    "end_failed": "認証を終了できませんでした",
+    "agent_note": "このマシンでは、2 段階認証の後に実行が始まります。"
+  },
   "health": {
     "online": {
       "label": "オンライン",
@@ -270,7 +284,9 @@
     "toast_deleted": "ランタイムを削除しました",
     "toast_delete_failed": "ランタイムを削除できませんでした",
     "running_chip_other": "· 実行中 {{count}} 件",
-    "queued_chip_other": "· キュー待ち {{count}} 件"
+    "queued_chip_other": "· キュー待ち {{count}} 件",
+    "registration_error_title": "カスタムランタイムの登録に失敗しました",
+    "registration_error_hint": "コマンドがインストールされ、このマシンのデーモンが使用する PATH に含まれていることを確認してから、デーモンを再起動してください。コマンド自体が間違っている場合は、ワークスペース管理者がカスタムランタイムで修正できます。"
   },
   "detail_page": {
     "not_found_title": "ランタイムが見つかりません",

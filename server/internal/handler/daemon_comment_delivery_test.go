@@ -194,7 +194,7 @@ func createCommentDeliveryFixture(t *testing.T, label string) commentDeliveryFix
 		t.Fatalf("insert comment delivery task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	return commentDeliveryFixture{
@@ -759,7 +759,7 @@ func TestCreateRetryTask_PreservesCommentPlanAndResetsReceipt(t *testing.T) {
 		t.Fatalf("insert retry parent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	child, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: util.MustParseUUID(parentID)})
@@ -820,7 +820,7 @@ func TestRerunIssue_PreservesSourceCommentPlanAndResetsReceipt(t *testing.T) {
 		t.Fatalf("insert manual rerun source: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	rerun, err := testHandler.TaskService.RerunIssue(ctx, util.MustParseUUID(issueID), util.MustParseUUID(sourceID), pgtype.UUID{}, pgtype.UUID{}, false, nil)
@@ -919,7 +919,7 @@ func TestSetTaskDeliveredCommentIDs_CASAndSubset(t *testing.T) {
 		t.Fatalf("insert receipt CAS task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 	task, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(taskID))
 	if err != nil {
@@ -984,7 +984,8 @@ func TestClaimTaskByRuntime_FinalizationFailureRequeuesImmediately(t *testing.T)
 	// shared service and restore it when the test ends. failingHandler shares the
 	// same *TaskService pointer, so it observes the failing starter.
 	originalTxStarter := testHandler.TaskService.TxStarter
-	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 2}
+	// Begin 1 lists the claim candidates, 2 claims the task, 3 finalizes it.
+	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 3}
 	defer func() { testHandler.TaskService.TxStarter = originalTxStarter }()
 
 	w := httptest.NewRecorder()

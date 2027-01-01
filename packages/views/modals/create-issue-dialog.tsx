@@ -1,10 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import { useCreateModeStore } from "@multica/core/issues/stores/create-mode-store";
+import { useVisualViewportKeyboard } from "../chat/components/use-visual-viewport-keyboard";
 import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 import { CreateIssuePanel, createIssueDialogContentClass } from "./create-issue";
 import { sourceContextPreviewOptions } from "@multica/core/issues/queries";
@@ -225,10 +226,14 @@ function CreateIssueDialogBody({
 
   const className = cn(
     createIssueDialogContentClass(isExpanded),
-    sourceContextExpanded && "!h-5/6",
+    sourceContextExpanded && "sm:!h-5/6",
   );
 
   const finalFocus = useDialogReturnFocus(open);
+  // The popup is positioned inside the safe area. Follow both the keyboard
+  // and the browser panning the visual viewport to the active editor.
+  const popup = useRef<HTMLDivElement>(null);
+  const keyboard = useVisualViewportKeyboard(popup);
 
   return (
     <Dialog
@@ -239,11 +244,17 @@ function CreateIssueDialogBody({
       onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
+        ref={popup}
+        style={keyboard ? {
+          top: `calc(100% - ${keyboard.occludedBottom + keyboard.viewportHeight / 2}px)`,
+          maxHeight: keyboard.viewportHeight - 16,
+        } : undefined}
+        animateSize
         finalFocus={finalFocus}
         showCloseButton={false}
         className={className}
       >
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <CreateIssuePanel
             onClose={onClose}
             data={effectiveData}

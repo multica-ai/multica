@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlarmClock, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X } from "@multica/ui/icons";
+import { AlarmClock, BellOff, CheckCircle2, ChevronDown, ChevronUp, Clock, RotateCcw, X } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
-import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger, type PopoverHandle } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { chatWakeupsOptions } from "@multica/core/chat/queries";
 import { useCancelChatWakeup, useFireChatWakeup, useRetryChatWakeup } from "@multica/core/chat/mutations";
@@ -29,7 +29,7 @@ export function useChatWakeups(sessionId: string | null | undefined): ChatWakeup
 }
 
 /** Re-renders on a coarse clock so countdowns stay roughly current. */
-function useNow(intervalMs = 30_000): number {
+export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), intervalMs);
@@ -38,7 +38,7 @@ function useNow(intervalMs = 30_000): number {
   return now;
 }
 
-function relativeTime(locale: string, targetIso: string | null | undefined, now: number): string {
+export function relativeTime(locale: string, targetIso: string | null | undefined, now: number): string {
   const target = targetIso ? Date.parse(targetIso) : NaN;
   if (Number.isNaN(target)) return "";
   const diff = target - now;
@@ -90,12 +90,21 @@ export function activeWakeupsByDeadline(wakeups: ChatWakeup[]): ChatWakeup[] {
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
 }
 
+/** Everything still owed: failed reports first, then by deadline. */
+export function openWakeups(wakeups: ChatWakeup[]): ChatWakeup[] {
+  const failed = (w: ChatWakeup) => Number(wakeupReportState(w) === "failed");
+  return wakeups
+    .filter((w) => w.status === "active" || wakeupReportState(w))
+    .sort((a, b) => failed(b) - failed(a) || Date.parse(a.expires_at) - Date.parse(b.expires_at));
+}
+
 function useWakeupText() {
   const { t } = useT("chat");
   const locale = useLocale();
   return {
     t,
     status: (w: ChatWakeup) => {
+      if (w.end_reason === "silent_dismissed") return t(($) => $.wakeup.status.silent_dismissed);
       const report = wakeupReportState(w);
       return report ? t(($) => $.wakeup.report[report]) : t(($) => $.wakeup.status[w.status]);
     },
@@ -208,14 +217,14 @@ function useRetry(sessionId: string) {
   };
 }
 
-function RetryButton({ wakeup, sessionId }: { wakeup: ChatWakeup; sessionId: string }) {
+export function RetryButton({ wakeup, sessionId, className }: { wakeup: ChatWakeup; sessionId: string; className?: string }) {
   const { t } = useT("chat");
   const retry = useRetry(sessionId);
   return (
     <Button
       variant="ghost"
       size="xs"
-      className="shrink-0"
+      className={cn("shrink-0", className)}
       disabled={retry.pending}
       onClick={() => retry.run(wakeup.id)}
     >
@@ -228,7 +237,7 @@ function RetryButton({ wakeup, sessionId }: { wakeup: ChatWakeup; sessionId: str
 export function WakeupIssueList({ items }: { items: NonNullable<ChatWakeup["progress"]>["items"] }) {
   const labelOf = useStatusLabel(useWorkspaceId());
   return (
-    <div className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto">
+    <div className="mt-3 max-h-48 space-y-1.5 overflow-y-auto">
       {items.map((item) => (
         <div key={item.issue_id} className="flex min-w-0 items-center gap-2 text-caption">
           <StatusIcon status={item.status} className="size-3.5 shrink-0" />
@@ -304,7 +313,7 @@ function WakeupRow({
 
         <WakeupIssueList items={progress.items} />
 
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-surface-border pt-2.5">
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-surface-border pt-3">
           <span className={cn("inline-flex items-center gap-1 text-caption text-muted-foreground tabular-nums", urgent && "text-warning")}>
             <Clock aria-hidden className="size-3.5 shrink-0" />
             <span>{deadlineClock ? text.t(($) => $.wakeup.due, { time: deadlineClock }) : text.timing(wakeup, now)}</span>
@@ -341,10 +350,14 @@ function WakeupRow({
       className={cn("rounded-md px-2 py-1.5 transition-colors", isEditing && "bg-surface-hover")}
     >
       <div className="flex min-w-0 items-start gap-2">
-        <AlarmClock
-          aria-hidden
-          className={cn("mt-0.5 size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")}
-        />
+        {wakeup.end_reason === "silent_dismissed" ? (
+          <BellOff aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success" />
+        ) : (
+          <AlarmClock
+            aria-hidden
+            className={cn("mt-0.5 size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")}
+          />
+        )}
         <div className="min-w-0 flex-1">
           <div className={cn("truncate text-body", !active && "text-muted-foreground")}>{wakeup.title}</div>
           <div
@@ -356,9 +369,11 @@ function WakeupRow({
           >
             {active ? details.join(" · ") : text.status(wakeup)}
           </div>
-          {wakeup.last_check_note && active && (
+          {wakeup.last_check_note && (active || wakeup.end_reason === "silent_dismissed") && (
             <div className="truncate text-caption text-muted-foreground">
-              {text.t(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
+              {wakeup.end_reason === "silent_dismissed"
+                ? wakeup.last_check_note
+                : text.t(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
             </div>
           )}
           {failure && <div className="truncate text-caption text-destructive">{failure}</div>}
@@ -465,7 +480,16 @@ const PANEL_CLASS = "max-h-[min(28rem,var(--available-height))] w-80 gap-0 overf
  * soonest, its deadline, live multi-issue progress when available, and the rest
  * behind "+N". Briefly confirms cancellation without disturbing the draft.
  */
-export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | null; wakeups: ChatWakeup[] }) {
+export function ChatWakeupStrip({
+  sessionId,
+  wakeups,
+  v1,
+}: {
+  sessionId: string | null;
+  wakeups: ChatWakeup[];
+  /** Multica 1.0's list and cancel, which offers Undo instead of a notice here. */
+  v1?: { panel: (close: () => void) => ReactNode; onCancel: (wakeup: ChatWakeup) => void };
+}) {
   const text = useWakeupText();
   const now = useNow();
   const [open, setOpen] = useState(false);
@@ -508,7 +532,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
         <div
           className={cn(
             CHAT_COLUMN,
-            "flex min-w-0 items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
+            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border",
           )}
         >
           <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-success" />
@@ -536,10 +560,12 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex min-w-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-caption ring-1",
+          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1 ring-inset",
           urgent
             ? "bg-warning/10 text-foreground ring-warning/30"
-            : "bg-surface text-muted-foreground ring-surface-border",
+            : v1
+              ? "bg-brand/10 text-foreground ring-brand/30"
+              : "bg-surface text-muted-foreground ring-surface-border",
         )}
       >
         <Popover open={open} onOpenChange={setOpen}>
@@ -589,13 +615,24 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
               <span className="shrink-0 rounded-sm bg-muted px-1 text-foreground">+{active.length - 1}</span>
             )}
           </PopoverTrigger>
-          <PopoverContent align="start" side="top" sideOffset={8} aria-label={label} className={PANEL_CLASS}>
-            <WakeupPanel
-              wakeups={wakeups}
-              sessionId={sessionId}
-              onCancelled={handleCancelled}
-              onFired={() => setOpen(false)}
-            />
+          <PopoverContent
+            align="start"
+            side="top"
+            sideOffset={8}
+            aria-label={label}
+            // The 1.0 list brings its own padding.
+            className={cn(PANEL_CLASS, v1 && "p-0")}
+          >
+            {v1 ? (
+              v1.panel(() => setOpen(false))
+            ) : (
+              <WakeupPanel
+                wakeups={wakeups}
+                sessionId={sessionId}
+                onCancelled={handleCancelled}
+                onFired={() => setOpen(false)}
+              />
+            )}
           </PopoverContent>
         </Popover>
         <IconButton
@@ -603,7 +640,7 @@ export function ChatWakeupStrip({ sessionId, wakeups }: { sessionId: string | nu
           size="icon-xs"
           className="shrink-0 text-current"
           label={text.t(($) => $.wakeup.cancel)}
-          onClick={() => cancel(head)}
+          onClick={() => (v1 ? v1.onCancel(head) : cancel(head))}
         >
           <X aria-hidden />
         </IconButton>
@@ -635,6 +672,11 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
   );
 }
 
+/** The project's check-in card. Where one is given, each check-in divider opens it. */
+export const CheckinCardContext = createContext<CheckinCard | null>(null);
+/** The payload aligns the card with the trigger that opened it. */
+export type CheckinCard = PopoverHandle<"start" | "center">;
+
 /**
  * The input row of a wakeup turn: a divider saying why the agent came back,
  * in place of a message the person never wrote.
@@ -642,6 +684,15 @@ export function ChatWakeupHeaderButton({ sessionId, wakeups }: { sessionId: stri
 export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; wakeup: ChatWakeup | undefined }) {
   const { t } = useT("chat");
   const { t: projects } = useT("projects");
+  const card = useContext(CheckinCardContext);
+  // The virtualized list drops this row once it is scrolled away. An open card
+  // would be left without an anchor, so it closes with the row.
+  const trigger = useCallback(
+    (node: HTMLElement | null) => () => {
+      if (node?.hasAttribute("data-popup-open")) card?.close();
+    },
+    [card],
+  );
   const isProjectCheckin = message.message_kind === "project_checkin";
   let reason = isProjectCheckin ? projects(($) => $.wakeup.project) : t(($) => $.wakeup.divider.generic);
   let suffix = "";
@@ -654,43 +705,68 @@ export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; w
   } else if (isProjectCheckin) {
     suffix = formatDeadlineClock(message.created_at);
   }
-  return (
-    <div data-slot="chat-wakeup-divider" className="flex items-center gap-2 py-1 text-caption text-muted-foreground">
-      <span aria-hidden className="h-px flex-1 bg-surface-border" />
+  const label = (
+    <>
       <AlarmClock aria-hidden className="size-3.5 shrink-0 text-brand" />
       <span className="min-w-0 truncate">
         {suffix ? `${reason} · ${suffix}` : reason}
       </span>
+    </>
+  );
+  return (
+    <div data-slot="chat-wakeup-divider" className="flex items-center gap-2 py-1 text-caption text-muted-foreground">
+      <span aria-hidden className="h-px flex-1 bg-surface-border" />
+      {isProjectCheckin && card ? (
+        <PopoverTrigger
+          ref={trigger}
+          handle={card}
+          payload="center"
+          className="-my-0.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
+        >
+          {label}
+          <ChevronDown aria-hidden className="-ml-1 size-3 shrink-0 text-faint-foreground" />
+        </PopoverTrigger>
+      ) : label}
       <span aria-hidden className="h-px flex-1 bg-surface-border" />
     </div>
   );
 }
 
-/** Under the reply that made a promise: what it will come back for, and when. */
-export function ChatWakeupCards({ wakeups }: { wakeups: ChatWakeup[] }) {
+/** Quiet inline receipt inside the reply that made a promise (rendered above the reply timestamp). */
+export function ChatWakeupCards({
+  wakeups,
+  hideActiveTiming = false,
+}: {
+  wakeups: ChatWakeup[];
+  /** Hide live countdown/progress on active rows when the bottom strip already displays it. */
+  hideActiveTiming?: boolean;
+}) {
   const text = useWakeupText();
   const now = useNow();
   if (wakeups.length === 0) return null;
   return (
-    <div data-slot="chat-wakeup-cards" className="mt-2 flex flex-col gap-1">
+    <div data-slot="chat-wakeup-cards" className="mt-1.5 flex flex-col gap-1">
       {wakeups.map((w) => {
         const active = w.status === "active";
         const urgent = isWakeupRunningOut(w, now);
         const failed = wakeupReportState(w) === "failed";
+        const showMeta = !active || !hideActiveTiming;
         return (
           <div
             key={w.id}
-            className="flex min-w-0 items-center gap-2 rounded-md border border-surface-border bg-surface px-2.5 py-1.5 text-caption"
+            className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground"
           >
             <AlarmClock aria-hidden className={cn("size-3.5 shrink-0", active ? "text-brand" : "text-faint-foreground")} />
             <span className="min-w-0 flex-1 truncate">
               {text.t(($) => $.wakeup.card, { title: w.title })}
             </span>
-            <span
-              className={cn("shrink-0 text-muted-foreground", urgent && "text-warning", failed && "text-destructive")}
-            >
-              {active ? text.timing(w, now) : text.status(w)}
-            </span>
+            {showMeta && (
+              <span
+                className={cn("shrink-0 tabular-nums", urgent && "text-warning", failed && "text-destructive")}
+              >
+                {active ? text.timing(w, now) : text.status(w)}
+              </span>
+            )}
             {failed && <RetryButton wakeup={w} sessionId={w.chat_session_id} />}
           </div>
         );
@@ -699,7 +775,7 @@ export function ChatWakeupCards({ wakeups }: { wakeups: ChatWakeup[] }) {
   );
 }
 
-/** Wakeups grouped by the turn that created them, for reply cards. */
+/** Wakeups grouped by the turn that created them, for inline reply receipts. */
 export function useWakeupsBySourceTask(wakeups: ChatWakeup[] | undefined) {
   return useMemo(() => {
     const map = new Map<string, ChatWakeup[]>();

@@ -9,6 +9,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { SubmitButton } from "@multica/ui/components/common/submit-button";
 import {
+  UI_CLIP_UNTIL_SETTLED,
   UI_EASE_IN,
   UI_EASE_OUT,
   UI_INDICATOR_SPRING,
@@ -67,7 +68,7 @@ function DraftQuoteBar({
       animate={{
         opacity: 1,
         height: "auto",
-        transitionEnd: { overflow: "visible" },
+        ...UI_CLIP_UNTIL_SETTLED,
       }}
       exit={
         reduceMotion
@@ -387,9 +388,9 @@ function Reveal({
       {show && (
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-          animate={{ opacity: 1, height: "auto", transitionEnd: { overflow: "visible" } }}
+          animate={{ opacity: 1, height: "auto", ...UI_CLIP_UNTIL_SETTLED }}
           exit={reduceMotion ? undefined : { opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+          transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
           onAnimationComplete={(def) => {
             if (typeof def === "object" && "height" in def && def.height === "auto") onShown?.();
           }}
@@ -539,7 +540,7 @@ function ThreadCard({
         }
       }}
       className={cn(
-        "group/thread rounded-lg border bg-card px-3 py-2.5 outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none",
+        "group/thread rounded-lg border bg-card p-3 outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none",
         active ? "border-input shadow-menu" : "cursor-pointer hover:border-input",
       )}
     >
@@ -624,7 +625,7 @@ function ThreadPresenceSlot({
       animate={{
         opacity: 1,
         height: "auto",
-        transitionEnd: { overflow: "visible" },
+        ...UI_CLIP_UNTIL_SETTLED,
       }}
       exit={
         reduceMotion

@@ -210,10 +210,12 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		"whoever the assignee is",
 		// Delivery lands in in_review and the ceiling keeps `done` human.
 		"`done` stays human",
-		// Delivery is in_review, but stage barriers and the parent's
-		// child_done wakeup only count done/closed sub-issues, so the
-		// brief must not claim in_review advances either (MUL-10465).
-		"`in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup",
+		// Delivery is in_review, but stage barriers only count done/closed
+		// sub-issues, and so does the parent's child_done wakeup unless its
+		// timing is delivery, so the brief must not claim in_review always
+		// advances either (MUL-10465, MUL-11217).
+		"`in_review` does not start a later stage",
+		"automatic sub-issue wakeup waits for that too, unless the parent wakes once its sub-issues are delivered",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.
@@ -845,6 +847,29 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 	}
 }
 
+// A resumed session keeps the briefs of earlier runs, so every kind of brief
+// says once, ahead of any per-run list, that only the latest copy counts.
+func TestBriefSupersedesEarlierCopies(t *testing.T) {
+	t.Parallel()
+	const rule = "Follow only the latest copy"
+	for name, ctx := range map[string]TaskContextForEnv{
+		"issue":        {IssueID: "11111111-2222-3333-4444-555555555555"},
+		"chat":         {ChatSessionID: "chat-1"},
+		"autopilot":    {AutopilotRunID: "run-1"},
+		"quick-create": {QuickCreatePrompt: "file a bug"},
+	} {
+		ctx.AgentName = "Lead"
+		ctx.AgentInstructions = "## Squad Roster"
+		out := buildMetaSkillContent("claude", ctx)
+		if strings.Count(out, rule) != 1 || strings.Index(out, rule) > strings.Index(out, "\n## ") {
+			t.Errorf("%s: want %q once, before the first section", name, rule)
+		}
+		if !strings.Contains(out, "What earlier runs did still stands") {
+			t.Errorf("%s: brief must keep earlier runs' work valid", name)
+		}
+	}
+}
+
 func TestWorkspaceContextHeadingSkippedWhenEmpty(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -915,6 +940,15 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	}
 	if !strings.Contains(out, "`multica app list` / `multica app feishu <args...>`") {
 		t.Errorf("brief Available Commands must include static multica app command pointer\n---\n%s", out)
+	}
+	for _, want := range []string{
+		"When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly",
+		"check `multica app list` if unsure",
+		"when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief Available Commands missing local lark-cli condition %q\n---\n%s", want, out)
+		}
 	}
 }
 
@@ -2618,7 +2652,9 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 }
 
 // TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
-// byte-for-byte. TRAE's file-loading index has separate coverage.
+// byte-for-byte: names, then the install directory for runtimes that load
+// skills from the work directory. TRAE's file-loading index has separate
+// coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 	t.Parallel()
 
@@ -2635,7 +2671,22 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 		},
 	}
 
-	for _, provider := range []string{"claude", "codex", "opencode", "hermes", "grok", "some-unknown-provider"} {
+	for provider, skillsDir := range map[string]string{
+		"claude":                ".claude/skills",
+		"codebuddy":             ".codebuddy/skills",
+		"cursor":                ".cursor/skills",
+		"opencode":              ".opencode/skills",
+		"openclaw":              "skills",
+		"kimi":                  ".kimi/skills",
+		"qwen":                  ".qwen/skills",
+		"grok":                  ".grok/skills",
+		"omp":                   ".omp/skills",
+		"some-unknown-provider": ".agent_context/skills",
+		// These load skills from a private per-task home, not the work directory.
+		"codex":   "",
+		"hermes":  "",
+		"qwenpaw": "",
+	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			out := buildMetaSkillContent(provider, ctx)
@@ -2645,7 +2696,10 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 				t.Fatal("brief has no Skills section")
 			}
 			section, _, _ = strings.Cut(section, "## Mentions\n\n")
-			const want = "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			want := "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			if skillsDir != "" {
+				want += "Skill files, including scripts, are under `" + skillsDir + "/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n"
+			}
 			if section != want {
 				t.Errorf("native-discovery Skills section changed:\ngot  %q\nwant %q", section, want)
 			}

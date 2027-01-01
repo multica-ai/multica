@@ -22,7 +22,7 @@ export function WorkspaceErrorBoundary({ retry }: ErrorBoundaryProps) {
         <Pressable
           onPress={() => void retry()}
           accessibilityRole="button"
-          className="mt-3 h-11 items-center justify-center rounded-lg bg-primary px-6 active:opacity-80"
+          className="mt-3 min-h-11 py-2 items-center justify-center rounded-lg bg-primary px-6 active:opacity-80"
         >
           <Text className="text-base font-medium text-primary-foreground">{t("actions.retry")}</Text>
         </Pressable>
@@ -30,7 +30,7 @@ export function WorkspaceErrorBoundary({ retry }: ErrorBoundaryProps) {
           <Pressable
             onPress={() => router.replace(`/${workspace}/inbox`)}
             accessibilityRole="button"
-            className="h-11 items-center justify-center rounded-lg px-6 active:opacity-60"
+            className="min-h-11 py-2 items-center justify-center rounded-lg px-6 active:opacity-60"
           >
             <Text className="text-base text-foreground">{t("error_boundary.back_to_inbox")}</Text>
           </Pressable>
