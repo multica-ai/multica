@@ -54,7 +54,9 @@ export function parseMarkdownChunked(
   // Indentation of the current top-level list item's marker, -1 outside lists.
   // Text indented further belongs to that item.
   let itemIndent = -1;
+  // The next line that is not blank, and its indentation (-1 past the end).
   let nextText = 0;
+  let nextIndent = -1;
 
   for (const [index, line] of lines.entries()) {
     // Use the same fence boundaries as link preprocessing; shorter or mixed
@@ -91,11 +93,11 @@ export function parseMarkdownChunked(
       }
     }
 
-    // First line after this one that is not blank. It only moves forward, so a
-    // long run of blank lines is scanned once.
+    // Only moves forward, so a long run of blank lines is scanned once.
     if (nextText <= index) {
       nextText = index + 1;
       while (nextText < lines.length && lines[nextText]!.trim() === "") nextText += 1;
+      nextIndent = (lines[nextText] ?? "").search(/\S/);
     }
 
     // Cut only at a paragraph boundary (blank line) outside a fence, a list item
@@ -105,7 +107,7 @@ export function parseMarkdownChunked(
       !inFence &&
       detailsDepth === 0 &&
       line.trim() === "" &&
-      !(itemIndent >= 0 && (lines[nextText] ?? "").search(/\S/) > itemIndent)
+      !(itemIndent >= 0 && nextIndent > itemIndent)
     ) {
       chunks.push(current.join("\n"));
       current = [];

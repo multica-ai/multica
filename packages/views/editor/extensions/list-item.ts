@@ -7,7 +7,7 @@ import {
   type MarkdownToken,
   parseIndentedBlocks,
 } from "@tiptap/core";
-import { ListItem, ORDERED_LIST_MARKER_PATTERN, OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
+import { ListItem, OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
 import type { Node as PMNode, NodeType } from "@tiptap/pm/model";
@@ -131,10 +131,9 @@ function listItemKeymap(editor: Editor, name: string) {
 /**
  * Drops indentation that leaked into the start of a list item's paragraphs.
  * Children are written 3 spaces deep, but Tiptap's list tokenizers strip only
- * the marker's width (2 for `- `, and 2 for `8. ` as they skip the period), so
- * a paragraph after a nested list kept a space, and every save added another
- * until the paragraph turned into a code block. Leading spaces of a Markdown
- * paragraph are never content.
+ * the marker's width (2 for `- `), so a paragraph after a nested list kept a
+ * space, and every save added another until the paragraph turned into a code
+ * block. Leading spaces of a Markdown paragraph are never content.
  */
 function trimItemParagraphs<T>(item: T): T {
   if (!item || typeof item !== "object" || Array.isArray(item)) return item;
@@ -156,75 +155,9 @@ export const PatchedListItem = ListItem.extend({
   parseMarkdown: (token, helpers) => trimItemParagraphs(ListItem.config.parseMarkdown!(token, helpers)),
 });
 
-// The same item lines Tiptap's ordered list tokenizer accepts.
-const ORDERED_ITEM_RE = new RegExp(`^(\\s*)(${ORDERED_LIST_MARKER_PATTERN})[.)]\\s+`);
-
-/**
- * Lines up the fenced code blocks of ordered list items with the indentation
- * Tiptap's tokenizer strips. It strips one column less than the marker's width
- * (it skips the period) and then trims the item's first block, so the opening
- * fence lost the leftover space but the code lines kept it, and every save
- * pushed the code one column further right.
- *
- * Only fences that belong to the item itself are touched: after a nested
- * bullet the tokenizer hands the lines on with their relative indentation.
- */
-function alignOrderedItemFences(lines: string[]): string[] {
-  const aligned = [...lines];
-  let stripped = 0; // Columns the tokenizer strips in the current item.
-  let nested = false;
-  let fence: { indent: number; close: RegExp } | null = null;
-  for (const [index, line] of lines.entries()) {
-    const item = ORDERED_ITEM_RE.exec(line);
-    if (item) {
-      stripped = item[1]!.length + item[2]!.length + 1;
-      nested = false;
-      fence = null;
-      continue;
-    }
-    const indent = line.search(/\S/);
-    // Unindented text after a blank line ends the list.
-    if (indent === 0 && !lines[index - 1]?.trim()) break;
-    if (nested || indent <= 0) continue;
-
-    const text = line.slice(indent);
-    let codeIndent: number;
-    if (fence) {
-      codeIndent = Math.min(indent, fence.indent);
-      if (fence.close.test(text)) {
-        codeIndent = indent;
-        fence = null;
-      }
-    } else {
-      const open = /^(`{3,}|~{3,})/.exec(text)?.[1];
-      // Four columns past the item's content is indented code, not a fence.
-      if (!open || indent > stripped + 4) {
-        nested = /^[-+*]\s/.test(text);
-        continue;
-      }
-      codeIndent = indent;
-      fence = { indent, close: new RegExp(`^${open[0]}{${open.length},}\\s*$`) };
-    }
-    aligned[index] = " ".repeat(stripped) + line.slice(codeIndent);
-  }
-  return aligned;
-}
-
-const orderedListTokenizer = OrderedList.config.markdownTokenizer!;
-
 /** Ordered lists build their items without ListItem's parser, so they get the
  *  same trim here. */
 export const PatchedOrderedList = OrderedList.extend({
-  markdownTokenizer: {
-    ...orderedListTokenizer,
-    tokenize(src, tokens, lexer) {
-      const lines = src.split("\n");
-      if (!ORDERED_ITEM_RE.test(lines[0]!)) return undefined;
-      const token = orderedListTokenizer.tokenize(alignOrderedItemFences(lines).join("\n"), tokens, lexer);
-      // The lexer advances by `raw`, which must match the original source.
-      return token && { ...token, raw: lines.slice(0, token.raw!.split("\n").length).join("\n") };
-    },
-  },
   parseMarkdown: (token, helpers) => {
     const list = OrderedList.config.parseMarkdown!(token, helpers);
     if (!list || typeof list !== "object" || Array.isArray(list) || !list.content) return list;

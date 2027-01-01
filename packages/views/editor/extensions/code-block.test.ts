@@ -129,6 +129,9 @@ describe("indented fences", () => {
   });
 });
 
+// Covers patches/@tiptap__extension-list@3.31.3.patch: keep these passing when
+// upgrading Tiptap. Upstream strips the full marker width since 3.35, but still
+// trims the indentation of an item's first block.
 describe("code in ordered list items", () => {
   const content = "if x:\n    print(1)\n\nprint(2)";
   const block = (indent: number, fence = "```") =>
@@ -143,6 +146,7 @@ describe("code in ordered list items", () => {
     ["1. with tildes", `1. item\n\n${block(3, "~~~")}`],
     ["1. after another paragraph", `1. item\n\n   more\n\n${block(3)}`],
     ["10.", `10. item\n\n${block(4)}`],
+    ["10. with a narrower indent", `10. item\n\n${block(3)}`],
     ["a.", `a. item\n\n${block(3)}`],
     ["viii.", `viii. item\n\n${block(6)}`],
     ["1. in a bullet", `- item\n  1. nested\n\n${block(5)}`],
@@ -153,6 +157,26 @@ describe("code in ordered list items", () => {
       expect(codeTexts(markdown)).toEqual([content]);
       markdown = load(markdown).getMarkdown();
     }
+  });
+
+  it.each(["```", "~~~"])("keeps a literal %s line that is indented inside the code", (fence) => {
+    const literal = `before\n    ${fence}\nafter`;
+    let markdown = `1. demo\n\n   text\n\n   ${fence}md\n   before\n       ${fence}\n   after\n   ${fence}`;
+    for (let save = 0; save < 3; save += 1) {
+      expect(codeTexts(markdown)).toEqual([literal]);
+      markdown = load(markdown).getMarkdown();
+    }
+  });
+
+  it.each([
+    ["a task list", "1. item\n   - [ ] nested\n   more", ["item", "nested", "more"]],
+    ["a shallower list", "1. item\n\n   1. nested\n\n      more\n\n   - [ ] task\n\n     last", ["item", "nested", "more", "task", "last"]],
+  ])("keeps the text after %s", (_name, source, texts) => {
+    const found: string[] = [];
+    load(source).state.doc.descendants((node) => {
+      if (node.isTextblock && node.textContent) found.push(node.textContent.trim());
+    });
+    expect(found).toEqual(texts);
   });
 
   it("leaves the text after the list alone", () => {
