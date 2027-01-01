@@ -164,9 +164,21 @@ export function resolveShortcut(
   overrides: ShortcutOverrides,
   actionId: ShortcutActionId,
 ): ShortcutChord | null {
-  return Object.prototype.hasOwnProperty.call(overrides, actionId)
-    ? overrides[actionId] ?? null
-    : SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
+  if (Object.prototype.hasOwnProperty.call(overrides, actionId)) {
+    return overrides[actionId] ?? null;
+  }
+
+  const shortcut = SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
+  if (shortcut?.then) {
+    const first = shortcutFirstStep(shortcut);
+    // A saved single key takes the whole prefix. A sequence takes only its exact match.
+    if (Object.values(overrides).some((override) =>
+      override != null && shortcutChordEquals(override, override.then ? shortcut : first),
+    )) {
+      return null;
+    }
+  }
+  return shortcut;
 }
 
 export function useShortcut(actionId: ShortcutActionId): ShortcutChord | null {
@@ -188,9 +200,15 @@ export function findShortcutConflict(
   shortcut: ShortcutChord,
   event?: KeyboardEvent,
 ): ShortcutConflictId | null {
+  // Replacing a single key with a sequence can restore defaults it hid.
+  const { overrides } = useShortcutStore.getState();
+  const previous = overrides[actionId];
+  const remaining = shortcut.then && previous && !previous.then
+    ? { ...overrides, [actionId]: null }
+    : overrides;
   for (const action of SHORTCUT_ACTIONS) {
     if (action.id === actionId) continue;
-    const existing = getShortcut(action.id);
+    const existing = resolveShortcut(remaining, action.id);
     if (!existing) continue;
     if (
       shortcutChordEquals(existing, shortcut) ||
