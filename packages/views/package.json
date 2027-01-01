@@ -77,6 +77,7 @@
     "./settings": "./settings/index.ts",
     "./settings/layout": "./settings/components/settings-layout.tsx",
     "./channel-binding": "./channel-binding/index.ts",
+    "./sharecrm": "./sharecrm/index.ts",
     "./invitations": "./invitations/index.ts",
     "./onboarding": "./onboarding/index.ts",
     "./star-prompt": "./star-prompt/index.ts",
