@@ -414,6 +414,20 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
 ORDER BY i.id
 FOR UPDATE OF i;
 
+-- name: IssueParentWouldCycle :one
+-- Whether making parent_id the parent of issue_id would put issue_id under
+-- itself. Walks the whole chain; UNION drops ids already visited, so the walk
+-- ends even on a tree that already has a loop. A write checks this under
+-- LockIssueBlockerGraph.
+WITH RECURSIVE ancestors(id) AS (
+    SELECT sqlc.arg('parent_id')::uuid
+    UNION
+    SELECT i.parent_issue_id FROM issue AS i
+    JOIN ancestors AS a ON i.id = a.id
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.parent_issue_id IS NOT NULL
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = sqlc.arg('issue_id')::uuid)::boolean;
+
 -- A mark only counts while the duplicate is cancelled and its original still
 -- exists. Writes keep that true, but a server predating this feature (after a
 -- rollback that kept the column) can reopen a duplicate or delete an original
@@ -494,7 +508,11 @@ WHERE workspace_id = $1
   AND triage_state IS NULL
   AND project_id IS NOT DISTINCT FROM sqlc.arg('project_id')::uuid
   AND parent_issue_id IS NOT DISTINCT FROM sqlc.arg('parent_issue_id')::uuid
-  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')
+  -- The hash is the key of idx_issue_workspace_normalized_title and must match
+  -- its expression; without it this reads every issue in the workspace. The
+  -- title comparison still decides, so a hash collision is never a duplicate.
+  AND md5(lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))))::uuid = md5(sqlc.arg('normalized_title')::text)::uuid
+  AND lower(btrim(regexp_replace(title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')::text
 ORDER BY created_at ASC
 LIMIT 1;
 
@@ -734,6 +752,18 @@ WHERE i.workspace_id = $1
 SELECT * FROM issue
 WHERE parent_issue_id = $1
 ORDER BY number ASC;
+
+-- name: GetSubIssueLayout :one
+-- What the issue page needs to reserve its sub-issue list's height: the direct
+-- children the caller can see, how many have a stage, and how many stages.
+SELECT COUNT(*)::int AS total,
+       COUNT(stage)::int AS staged,
+       COUNT(DISTINCT stage)::int AS stages
+FROM issue
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND parent_issue_id = sqlc.arg('parent_issue_id')
+  -- MUL-8472: private projects the caller cannot see.
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
 
 -- name: ListChildrenByParents :many
 -- Batched variant of ListChildIssues: returns all children for the given

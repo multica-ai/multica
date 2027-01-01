@@ -25,13 +25,42 @@ export interface InboxAnchorOptions {
 }
 
 /**
- * The timeline entry a notification is about: its comment, or the failed run
- * it reports, which the timeline addresses by task id like a comment.
+ * The timeline entry a notification is about: its comment, or the run it
+ * reports (one that failed, or that waits for the viewer's verification),
+ * which the timeline addresses by task id like a comment.
  */
 function inboxTimelineTarget(item: InboxItem): string | undefined {
   if (item.details?.comment_id) return item.details.comment_id;
-  if (item.type === "task_failed" && item.details?.task_id) return item.details.task_id;
+  if ((item.type === "task_failed" || item.type === "run_verification_required") && item.details?.task_id) {
+    return item.details.task_id;
+  }
   return undefined;
+}
+
+/** Where on its issue a notification points; nothing for one about the issue itself. */
+export interface InboxItemTarget {
+  /** A timeline entry: a comment, or a run by its task id. */
+  commentId?: string;
+  appRequestId?: string;
+}
+
+/** The place this notification itself points at, never one of another notification. */
+export function inboxItemTarget(item: InboxItem): InboxItemTarget {
+  if (item.type.startsWith("app_") && item.details?.request_id) {
+    return { appRequestId: item.details.request_id };
+  }
+  const { comment_id: _borrowed, ...own } = item.details ?? {};
+  const commentId = inboxTimelineTarget(item.comment_id_borrowed ? { ...item, details: own } : item);
+  return commentId ? { commentId } : {};
+}
+
+/**
+ * The row of the group `newest` leads, presenting another of its notifications.
+ * It stays the newest one to every action, count and guard: an issue's read
+ * state is that of its newest notification.
+ */
+export function inboxRowShowing(newest: InboxItem, shown: InboxItem): InboxItem {
+  return shown.id === newest.id ? newest : { ...shown, id: newest.id, read: newest.read };
 }
 
 /**

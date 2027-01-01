@@ -77,7 +77,8 @@ type RequestProgress int
 
 const (
 	// RequestFinished: nothing runs or is queued for the request, and its last
-	// run ended cleanly. A wakeup it waits for does not keep it open.
+	// run ended cleanly, or failed without anyone being told and the report still
+	// stands. A wakeup it waits for does not keep it open.
 	RequestFinished RequestProgress = iota
 	// RequestRunning: some run of the request is still going or about to start.
 	RequestRunning
@@ -89,6 +90,12 @@ const (
 // retryDecision is how long the server may take to retry a run after marking it
 // failed. Past this, the server that was about to has gone away.
 const retryDecision = time.Minute
+
+// recoveryDecision is how long a failed run waits for its coordinator to be
+// woken. The delegated_failure_recovery job tries again every five minutes, so
+// past this nobody is coming for now: the issue is closed or parked, or the
+// coordinator is archived or lost access.
+const recoveryDecision = 15 * time.Minute
 
 // RequestRuns answers RequestProgress for the requests of one issue.
 type RequestRuns struct {
@@ -270,11 +277,75 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 		if last.ID != r.handled && time.Since(last.EndedAt.Time) < retryDecision {
 			return RequestRunning, nil
 		}
-		// A coordinator is about to take the failed run over.
 		recovering, err := r.queries.TaskHasActiveDelegatedRecovery(ctx, last.ID)
-		if err != nil || recovering {
+		if err != nil {
 			return RequestRunning, err
+		}
+		if recovering {
+			// A coordinator is about to take the failed run over, or has.
+			if time.Since(last.EndedAt.Time) < recoveryDecision {
+				return RequestRunning, nil
+			}
+			stranded, err := r.queries.IsDelegatedRecoveryStranded(ctx, last.ID)
+			if err != nil || !stranded {
+				return RequestRunning, err
+			}
+			another, err := r.anyRunRecovering(ctx, report)
+			if err != nil || another {
+				return RequestRunning, err
+			}
+			return r.withoutRecovery(ctx, report)
 		}
 	}
 	return RequestAborted, nil
+}
+
+// anyRunRecovering reports whether a run is taking over any failed run of the
+// report's request. That can be one that failed before the runs loaded here, and
+// the run that takes it over can belong to another request.
+func (r *RequestRuns) anyRunRecovering(ctx context.Context, report db.IssuePendingReport) (bool, error) {
+	failed, err := r.queries.ListFailedRunsBeingRecovered(ctx, report.IssueID)
+	if err != nil {
+		return false, err
+	}
+	for _, run := range failed {
+		request, err := r.queries.GetTaskRequest(ctx, run)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if err == nil && request == report.RequestTaskID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// withoutRecovery is what becomes of a report when nobody takes over the
+// failure that ended its request. That failure was not announced because
+// someone would, so a report that still stands is all there is to deliver. It
+// stands or falls with the run that wrote it, as if that one had ended last: a
+// failure that was taken over or announced, or a cancelled run, leaves nothing.
+// If a recovery starts after all, say once the issue is reopened, it reports
+// what it adds.
+func (r *RequestRuns) withoutRecovery(ctx context.Context, report db.IssuePendingReport) (RequestProgress, error) {
+	author, err := r.queries.GetReportRun(ctx, report.CommentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RequestFinished, nil
+	}
+	if err != nil {
+		return RequestRunning, err
+	}
+	switch author.Status {
+	case "cancelled":
+		return RequestAborted, nil
+	case "failed":
+		unsettled, err := r.queries.TaskHasActiveDelegatedRecovery(ctx, author.ID)
+		if err != nil {
+			return RequestRunning, err
+		}
+		if !unsettled {
+			return RequestAborted, nil
+		}
+	}
+	return RequestFinished, nil
 }

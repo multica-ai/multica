@@ -3,6 +3,7 @@ import {
   mockApiObj,
   mockOpenModal,
   scrollToIndexSpy,
+  scrollIntoViewIndexSpy,
   mockVirtualWindow,
   mockIssue,
   mockTimeline,
@@ -11,6 +12,7 @@ import {
   renderIssueDetailWithStatusCatalog,
   renderIssueDetailWithHighlight,
   COMMENT_HIGHLIGHTED_ATTR,
+  hasHighlightedComment,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
@@ -22,6 +24,7 @@ import type { AgentTask, Issue, IssueStatusEntry, Label, TimelineEntry } from "@
 import enIssues from "../../locales/en/issues.json";
 import { issueKeys } from "@multica/core/issues/queries";
 import { onIssueCreated, onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { createQueryClient } from "@multica/core/query-client";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { toast } from "sonner";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
@@ -838,6 +841,78 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     });
   });
 
+  describe("while the sub-issue list is loading", () => {
+    const subscribed = [{
+      issue_id: "issue-1",
+      user_type: "member" as const,
+      user_id: "user-1",
+      reason: "manual" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    }];
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it.each([
+      ["Unsubscribe from this issue", "unsubscribeFromIssue", "unsubscribeFromIssueSubtree"],
+      ["Unsubscribe from this issue and its sub-issues", "unsubscribeFromIssueSubtree", "unsubscribeFromIssue"],
+    ] as const)("lets the reader choose %s", async (name, called, untouched) => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      const control = await screen.findByText("Unsubscribe");
+      expect(control).toBeVisible();
+      fireEvent.click(control);
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+      await waitFor(() => expect(mockApiObj[called]).toHaveBeenCalledWith("issue-1", "user-1", "member"));
+      expect(mockApiObj[untouched]).not.toHaveBeenCalled();
+    });
+
+    it("holds the height of a list whose count another surface already loaded", async () => {
+      const child = { ...mockIssue, id: "child-1", identifier: "TES-2", title: "Late child", parent_issue_id: "issue-1" };
+      let resolve!: (value: { issues: Issue[] }) => void;
+      mockApiObj.listChildIssues.mockReturnValue(new Promise((done) => { resolve = done; }));
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(issueKeys.childProgress("ws-1"), {
+        progress: [{ parent_issue_id: "issue-1", done: 0, total: 1 }],
+      });
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const placeholder = await screen.findByTestId("sub-issues-placeholder");
+      expect(placeholder.lastElementChild!.lastElementChild).toHaveStyle({ height: "36px" });
+      await act(async () => resolve({ issues: [child] }));
+      expect(await screen.findByText("Late child")).toBeInTheDocument();
+      expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
+    });
+
+    it("holds the rows and stage headings the detail read announced, with nothing cached", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 5, groups: 3 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      const list = (await screen.findByTestId("sub-issues-placeholder")).lastElementChild!;
+      expect(list.children).toHaveLength(4);
+      expect(list.lastElementChild).toHaveStyle({ height: "184px" });
+      // The hint reserves space. It must not settle the opt-out scope.
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
+    });
+
+    it("does not take an announced zero for a settled answer", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 0, groups: 0 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
+      expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
+    });
+  });
+
   // The reported bug: on an issue with no sub-issues the only way to leave was
   // a menu whose second item pointed at a sub-tree that does not exist
   // (MUL-5714).
@@ -1001,6 +1076,80 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       await waitFor(() =>
         expect((button as HTMLButtonElement).disabled).toBe(false),
       );
+    });
+  });
+
+  // Opening an issue again reuses its sub-issue list instead of refetching it
+  // (MUL-12114), so the control answers from the cache unless that list was
+  // marked outdated in the meantime.
+  describe("unsubscribe when the issue is opened again", () => {
+    const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", revision: 1 };
+    const childrenKey = issueKeys.children("ws-1", "issue-1");
+    const control = () => screen.findByText("Unsubscribe");
+
+    beforeEach(() => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue([
+        {
+          issue_id: "issue-1",
+          user_type: "member" as const,
+          user_id: "user-1",
+          reason: "manual" as const,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+    });
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    /** Opens the issue with `children`, leaves it, and returns how to reopen it. */
+    async function visit(children: Issue[]) {
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: children });
+      const queryClient = createQueryClient();
+      const open = () =>
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      const { unmount } = open();
+      await control();
+      await waitFor(() => expect(queryClient.getQueryData(childrenKey)).toEqual(children));
+      unmount();
+      return { queryClient, open };
+    }
+
+    it("acts directly without sub-issues, with no new request", async () => {
+      const { open } = await visit([]);
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBeNull();
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the scope menu with sub-issues, with no new request", async () => {
+      const { open } = await visit([child]);
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBe("menu");
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the scope menu on an outdated empty list until the refetch settles it", async () => {
+      const { queryClient, open } = await visit([]);
+      let land = (_: { issues: Issue[] }) => {};
+      mockApiObj.listChildIssues.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+      // A reconnect, then an update that rewrites the empty list in place.
+      await queryClient.invalidateQueries({ queryKey: issueKeys.all("ws-1") });
+      onIssueUpdated(queryClient, "ws-1", { id: child.id, title: "renamed", revision: 2 }, { parentChanged: false, prevParentIssueId: "issue-1" });
+
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBe("menu");
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(2);
+
+      act(() => land({ issues: [] }));
+      await waitFor(() => expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBeNull());
     });
   });
 
@@ -1325,6 +1474,61 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
+  });
+
+  // #12017 review: the run's row can leave the list while a header-chip jump is
+  // still landing, because the run finished quietly and folded away or because
+  // the reader switched filters. The jump must end there, not fire when the run
+  // is shown again later.
+  it.each(["folds away", "is filtered out"] as const)("drops a run jump whose run %s before it lands", async (kind) => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number): AgentTask => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    const live: AgentTask = { ...quiet("live", 50), status: "running", completed_at: null };
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), live]);
+    const { container, queryClient } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+    const goToRun = await screen.findByRole("button", { name: /Go to run/ });
+    // Keep the landing frame queued while React Query delivers the task update.
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      scrollToIndexSpy.mockClear();
+      scrollIntoViewIndexSpy.mockClear();
+      fireEvent.click(goToRun);
+
+      if (kind === "folds away") {
+        const completedTasks = [quiet("check-1", 10), quiet("check-2", 40), quiet("live", 50)];
+        mockApiObj.listTasksByIssue.mockResolvedValue(completedTasks);
+        act(() => queryClient.setQueryData(issueKeys.tasks("issue-1"), completedTasks));
+      } else {
+        fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+      }
+      await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).toBeNull());
+      act(() => { vi.advanceTimersToNextFrame(); });
+
+      fireEvent.click(kind === "folds away"
+        ? await screen.findByRole("button", { name: /ran 3 times without commenting/ })
+        : screen.getByRole("tab", { name: /^All$/i }));
+      await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(scrollToIndexSpy).not.toHaveBeenCalled();
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      expect(hasHighlightedComment(container)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("folds only older non-focus long comments when auto-fold preference is enabled (MUL-10733)", async () => {

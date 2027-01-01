@@ -56,6 +56,7 @@ import {
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
+import { RunVerificationSection } from "./run-verification-section";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
@@ -83,6 +84,8 @@ export interface RuntimeDetailPageProps {
   localMachineName?: string | null;
   localMachineActions?: React.ReactNode;
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   bootstrapping?: boolean;
 }
 
@@ -130,6 +133,7 @@ export function RuntimeDetailPage({
   localMachineName,
   localMachineActions,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimeDetailPageProps) {
   const { t } = useT("runtimes");
@@ -248,7 +252,7 @@ export function RuntimeDetailPage({
 
   const segments = [{ href: paths.runtimes(), label: t(($) => $.page.title) }];
 
-  if (isLoading) {
+  if (isLoading || identityLoading) {
     return (
       <ObjectPage
         type="runtime"
@@ -376,6 +380,8 @@ export function RuntimeDetailPage({
               )}
             </ObjectSection>
           )}
+
+          <RunVerificationSection runtimes={machine.runtimes} currentUserId={currentUserId} now={now} />
 
           <ObjectSection
             title={t(($) => $.machine.metrics.runtimes)}

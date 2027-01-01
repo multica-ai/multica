@@ -39,7 +39,8 @@ func (c wakeCause) person() bool {
 // mayWake reports whether everyone whose change satisfied the rule may run the
 // agent. It fails closed when nobody is on record.
 //
-// A sub-issue rule is judged by the newest change that can close a stage. When
+// A sub-issue rule is judged by the newest change that can close a stage or,
+// when it waits for delivery, finish a round. When
 // this pass carries none, someone changed the parent instead (moving it out of
 // a parked status, say), and they are the ones who count. A dependency rule is
 // judged by whoever ended the wait and by anyone who changed the issue since.
@@ -53,8 +54,12 @@ func (s *IssueWakeupService) mayWake(ctx context.Context, q *db.Queries, w db.Is
 		if condition.ReleasedBy != nil {
 			causes = append(causes, *condition.ReleasedBy)
 		}
-	} else if hints.closing || len(causes) == 0 {
-		last, err := q.GetLastClosingChildEvent(ctx, w.IssueID)
+	} else if delivery := readsDelivery(w); hints.closing || delivery && len(hints.events) > 0 || len(causes) == 0 {
+		kinds := []string{"closed", "detached", "restaged"}
+		if delivery {
+			kinds = append(kinds, "changed", "ran")
+		}
+		last, err := q.GetLastChildEvent(ctx, db.GetLastChildEventParams{ParentID: w.IssueID, Kinds: kinds})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -107,7 +112,7 @@ func (s *IssueWakeupService) causeMayInvoke(ctx context.Context, q *db.Queries, 
 			return false, err
 		}
 		if err == nil {
-			attr := s.Tasks.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
+			attr := attributionForIssueTaskWithQueries(ctx, q, issue, pgtype.UUID{}, attribution.SourceDelegation, pgtype.UUID{})
 			originator = util.UUIDToString(attr.UserID)
 			linkers, err := q.ListIssuePullRequestLinkers(ctx, issue.ID)
 			if err != nil {
@@ -137,7 +142,7 @@ func (s *IssueWakeupService) causeMayInvoke(ctx context.Context, q *db.Queries, 
 // closed to them; no run could start there anyway.
 func (s *IssueWakeupService) wakeResponsible(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (pgtype.UUID, error) {
 	person := agent.OwnerID
-	runAs, err := s.childDoneRunAs(ctx, issue, agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, agent)
 	if err != nil && !errors.Is(err, ErrAttributionFailClosed) {
 		return pgtype.UUID{}, err
 	}
@@ -150,7 +155,7 @@ func (s *IssueWakeupService) wakeResponsible(ctx context.Context, q *db.Queries,
 			person = behind
 		}
 	}
-	if err = s.Tasks.guardRunProjectAccess(ctx, issue, agent, person, person); err != nil {
+	if err = guardRunProjectsAccess(ctx, q, issue.WorkspaceID, agent, person, person, issue.ProjectID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return pgtype.UUID{}, nil
 		}

@@ -70,6 +70,8 @@
     --color-status-backlog: var(--status-backlog, var(--muted-foreground));
     --color-status-todo: var(--status-todo, var(--muted-foreground));
     --color-status-in-progress: var(--status-in-progress, var(--warning));
+    --color-status-started: var(--status-started, var(--warning));
+    --color-status-started-foreground: var(--status-started-foreground, white);
     --color-status-in-review: var(--status-in-review, var(--success));
     --color-status-done: var(--status-done, var(--info));
     --color-status-blocked: var(--status-blocked, var(--destructive));

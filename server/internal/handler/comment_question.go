@@ -311,7 +311,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if started {
-		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID, answer.CreatedAt)
 	}
 	// Retire this question's own agent_question reminders before returning 201
 	// so an immediate primary inbox read (`?fresh=1`) never sees the answered

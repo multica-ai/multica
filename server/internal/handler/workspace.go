@@ -36,6 +36,13 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 var workspaceSlugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var issuePrefixPattern = regexp.MustCompile(`^[A-Z0-9]{1,10}$`)
 
+// Member join sources persisted on member.join_source (MUL-12580).
+const (
+	memberJoinSourceCreator     = "creator"
+	memberJoinSourceEmailInvite = "email_invite"
+	memberJoinSourceShareLink   = "share_link"
+)
+
 // defaultIssuePrefixFromSlug derives a new workspace's default issue prefix
 // from its slug: alphanumerics only, first 4 chars, uppercased.
 // Examples: "acme" → "ACME", "front-end" → "FRON", "team-2" → "TEAM".
@@ -413,9 +420,11 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	// New workspaces default to Managed Bot Git identity; existing workspaces
 	// without this key retain host compatibility mode until opted in (MUL-10855).
+	// They also wake a parent's assignee once its sub-issues are delivered;
+	// existing workspaces keep waiting until they close (MUL-11217).
 	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
 		ID:       ws.ID,
-		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
+		Settings: []byte(`{"agent_git_identity_mode":"bot","` + service.WorkspaceSettingChildDoneTiming + `":"` + service.ChildDoneTimingDelivered + `"}`),
 	})
 	if err != nil {
 		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -428,6 +437,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: ws.ID,
 		UserID:      parseUUID(userID),
 		Role:        "owner",
+		JoinSource:  pgtype.Text{String: memberJoinSourceCreator, Valid: true},
 	})
 	if err != nil {
 		slog.Warn("add owner failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -527,6 +537,13 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 	return out, nil
 }
 
+// workspaceQuietHours is what an autopilot without quiet hours of its own gets
+// from the workspace settings; the zero value when they are off.
+func workspaceQuietHours(settings []byte) service.CheckinQuietHours {
+	hours, _ := service.ResolveEffectiveQuietHours(nil, service.ParseWorkspaceAutomationSettings(settings).QuietHours)
+	return hours
+}
+
 func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := workspaceIDFromURL(r, "id")
 	idUUID, ok := parseUUIDOrBadRequest(w, id, "workspace id")
@@ -543,6 +560,8 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
 	}
+	// The default quiet hours before this update; nil when they are unknown.
+	var quietBefore *service.CheckinQuietHours
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
@@ -558,6 +577,11 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		params.Context = pgtype.Text{String: *req.Context, Valid: true}
 	}
 	if req.Settings != nil {
+		existing, existingErr := h.Queries.GetWorkspace(r.Context(), idUUID)
+		if existingErr == nil {
+			quiet := workspaceQuietHours(existing.Settings)
+			quietBefore = &quiet
+		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
 			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
@@ -570,10 +594,8 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			// Only an old client's flip of the retired PR switch needs the
 			// stored value; see reconcilePRMergeSettings.
 			var stored map[string]any
-			if _, sent := incoming[prAutoCompleteLegacyKey]; sent {
-				if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
-					_ = json.Unmarshal(existing.Settings, &stored)
-				}
+			if _, sent := incoming[prAutoCompleteLegacyKey]; sent && existingErr == nil {
+				_ = json.Unmarshal(existing.Settings, &stored)
 			}
 			reconcilePRMergeSettings(stored, incoming)
 		}
@@ -620,22 +642,18 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Most settings edits leave the quiet hours alone. When they do change, the
+	// next runs shown for the autopilots that inherit them move too. The save
+	// itself has succeeded by now, and the scheduler applies quiet hours on its
+	// own, so a failure here only leaves an outdated time on display.
 	if req.Settings != nil {
-		wsQuiet := service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
-		effQuiet, _ := service.ResolveEffectiveQuietHours(nil, wsQuiet)
-		if triggers, tErr := h.Queries.ListScheduleTriggersInheritingWorkspaceQuietHours(r.Context(), ws.ID); tErr == nil && len(triggers) > 0 {
-			now := time.Now()
-			for _, trig := range triggers {
-				tz := "UTC"
-				if trig.Timezone.Valid && trig.Timezone.String != "" {
-					tz = trig.Timezone.String
-				}
-				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
-					_ = h.Queries.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
-						ID:        trig.ID,
-						NextRunAt: nextRunTimestamp(next),
-					})
-				}
+		if quiet := workspaceQuietHours(ws.Settings); quietBefore == nil || quiet != *quietBefore {
+			autopilotIDs, err := h.Queries.ListAutopilotIDsInheritingWorkspaceQuietHours(r.Context(), ws.ID)
+			if err == nil {
+				err = refreshAutopilotsNextRun(r.Context(), h.Queries, autopilotIDs, quiet)
+			}
+			if err != nil {
+				slog.Warn("refresh next runs after a quiet hours change failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
 			}
 		}
 	}

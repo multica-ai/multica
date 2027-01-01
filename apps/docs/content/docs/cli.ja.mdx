@@ -41,6 +41,8 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+Homebrew を使わない場合、新規インストール先は、現在のユーザーが書き込めるなら `/usr/local/bin`、書き込めないなら `~/.local/bin` です。そのため CLI は `sudo` なしで自身を更新できます。ターミナルで `multica` が見つからない場合は、スクリプトが表示した `export PATH` コマンドを実行するか、新しいターミナルを開きます。別のディレクトリにインストールするには、スクリプトに `MULTICA_BIN_DIR` を設定します（例: `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`）。スクリプトをもう一度実行すると、CLI は今ある場所でアップグレードされます。
+
 ## 初回接続
 
 接続先のサービスを選びます:
@@ -130,6 +132,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` はタイトル、説明、コメントを検索します。コメントの多いワークスペースでは、時間内にすべてのコメントを検索できないことがあります。その場合はタイトルと説明に一致したタスクだけを表示し、stderr に注意を出力します。`--output json` では結果に `"comments_incomplete": true` が含まれます。コメントにだけ一致するタスクは漏れている可能性があるため、`--project <project-id>` で範囲を絞るか、時間をおいて再実行してください。
+
 長い説明やコメントは stdin から読み込むと、改行や引用符の扱いに悩まずに済みます:
 
 ```bash
@@ -158,7 +162,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 コメント本文の単独の `@名前` は通常のテキストです。CLI は名前を解決したり、コメントを変更したり、コマンドを失敗させたりせず、stderr に警告を表示します。エージェント、メンバー、スクワッドをメンションするには、`[@名前](mention://agent/<id>)` のように、対象の種類と ID を含む正規のリンクを使ってください。コード、リンク、メールアドレス、パッケージ名やパスはこの診断の対象外です。
 
-別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
+コメントが別のエージェントへの返信である場合、またはタスクの担当が別のエージェントかスクワッドである場合に、そのコメントでどのエージェントも起動しなかったときは、`issue comment add` が `no_agent_route: true` を返します。CLI は標準エラー出力にも表示します。別のエージェントの対応がまだ必要で、それをカバーするウェイクアップがなければ、続けてコメントを投稿し、そのエージェントをメンションしてください。メモ、質問カード、人が他のメンバーをメンションしたコメントにはこの通知は出ません。旧バージョンのサーバーは、このフィールドを返さないか、別のエージェントから委任された作業でのみ返します。
 
 コメントに[操作ボタン](/comments#reply-actions)を追加できるのは実行中のエージェントだけです。異なる操作を `--action` で最大 3 回指定できます。次の例では、メンバーがタスクの完了と議論の解決を個別に選べます。
 
@@ -235,9 +239,10 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` はトップレベルのコメントだけを返し、それぞれに返信数と最終アクティビティ時刻が付きます。
+- 範囲指定のない `comment list` はデフォルトで最新 200 件のコメントを返します（返信の親チェーンを保持し、過去のコメントを辿るための `--before` / `--before-id` を stderr に出力します。ページをまたぐ場合は `id` で重複を除外してください）。より広い範囲が必要な場合は `--limit`（最大 2000）を指定してください。
 - `--summary` は各コメントを短いプレビューに切り詰めます。
 - `--compact` は JSON 出力にだけ効き、情報のないフィールド（繰り返される `issue_id`、空の配列など）を省きます。
-- `--summary` または `--compact` を指定すると、JSON から `question` と `question_answer` が省かれ、カードの状態は残ります。回答待ちなら `question_open: true`、回答済みなら `question_answer_comment_id`、未回答のまま閉じた場合は `question_dismissed: true` が返ります。
+- `--compact` を指定すると、JSON から `question` と `question_answer` も省かれ、カードの状態は残ります。回答待ちなら `question_open: true`、回答済みなら `question_answer_comment_id`、未回答のまま閉じた場合は `question_dismissed: true` が返ります。
 - `--recent N` は最近動きのあった N 件のスレッドを、すべての返信付きで返します。返信が多いと出力は長くなります。
 - 解決済みのスレッドは既定で最初のコメントと結論に折りたたまれます。全文が必要なら `--full` を付けます。
 
@@ -279,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` は現在のチャットのうち Multica に保存されたメッセージを検索します。`matches` から結果の `id` をコピーして `--around` に渡すと、前後のメッセージを時系列で読めます。`--window` で前後それぞれの件数を指定します（既定は 4 件、最大 10 件）。`--around` と `--before` は併用できません。
+`chat search` は現在のチャットのうち Multica に保存されたメッセージを検索します。`matches` から結果の `id` をコピーして `--around` に渡すと、前後のメッセージを時系列で読めます。`--window` で前後それぞれの件数を指定します（既定は 4 件、最大 10 件）。`--around` と `--before` は併用できません。自動送信された[プロジェクトの巡回](/projects#project-check-ins)のメッセージは最後に並びます。除外するには `--exclude-checkins` を渡します。
 
 ## チャットのウェイクアップ [#chat-wakeups]
 
@@ -298,7 +303,9 @@ multica chat wakeup list
 
 条件には `--until-issue` と `--state` または `--status`、`--until-children-done` と任意の `--stage`、`--until-pr`、`--until-run`、`--until-reply` と任意の `--from <user-id>` を使えます。PR 条件は、このワークスペースにミラーされた GitHub PR を `owner/repo#N[:merged|closed|checks]` 形式で指定します。`checks` は現在の head のチェック終了を待ち、成功も失敗も対象です。`checks` 条件は、サーバーが GitHub から CI 状態を読み取れる場合にのみ作成できます。セルフホストのサーバーでは `GITHUB_APP_ID` と `GITHUB_APP_PRIVATE_KEY` が必要です（[GitHub 連携](/github-integration)を参照）。作成時にすでに終了しているチェック結果は基準として記録され、その結果だけでは直ちにエージェントを起動しません。
 
-`list`、`get <id>` で確認し、`cancel <id>` でキャンセルします。定期確認の実行中は、`checkin <id> --note "..."` で返信を送らずに状況を記録できます。目的を達成したら `finish <id>` で確認を終えます。期限到来による最後の実行では必ず報告し、無言のチェックインはできません。
+`--until-issues MUL-1,MUL-2` は最大 50 件のタスクを見守り、すべての準備が整うとエージェントを起動します。準備が整った状態とは、`in_review`、または完了・クローズのカテゴリに属するステータスです。別の状態を待つには `--state` または `--status` を使います。見守っているタスクが `blocked` または `awaiting_decision` になると早めに起動します。これを無効にするには `--wake-on-blocked=false` を渡します。
+
+`list`、`get <id>` で確認し、`cancel <id>` でキャンセルします。定期確認の実行中は、`checkin <id> --note "..."` で返信を送らずに状況を記録できます。目的を達成したら `finish <id>` で確認を終えます。期限到来による最後の実行では必ず報告し、無言のチェックインはできません。[プロジェクト](/projects)の会話では、結果をあなたがすでに処理している場合、`finish <id> --silent --note "..."` で返信を送らずにウェイクアップを終えられます。使えるのはそのウェイクアップが開始した実行の中だけで、期限到来による最後の実行では使えません。
 
 ## エージェントとスキル
 
@@ -367,9 +374,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+ローカルプロセスがプロファイルロックを保持したままヘルスエンドポイントにアクセスできない場合、`daemon status` にその状態が表示されます。JSON 出力には `profile_lock_held: true` が追加され、スクリプト向けの `status` の値は従来どおりです。この場合、`daemon stop` はエラーで終了します。
 
 ```bash
 multica daemon autostart enable
@@ -565,7 +575,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |
 | | `pull-requests link <id> <pr-url>` | タイトルとブランチにタスクキーがない同期済み PR を関連付け | `unlink` で外した PR の復元にも使えます |
 | | `pull-requests unlink <id> <pr>` | 関連付けた PR を外し、以後自動で関連付けない | `<pr>` は PR の URL、番号、または id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
 | | `question ask <issue-id>` | エージェントの次の実行が待つ質問カードを投稿；[エージェントの質問に答える](/comments#エージェントの質問に答える)を参照 | `--file`（必須、JSON の質問）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | タスクのウェイクアップを管理。詳しくは[タスクのウェイクアップ](/issue-wakeups) | `create` / `update`: `--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`: `--note` |
@@ -578,7 +588,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `usage <issue-id>` | 集計されたトークン使用量を表示 | |
 | | `rerun-task <run-id>` | 元のエージェントとトリガーのコンテキストで指定した実行を再試行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 進行中またはキュー中の実行をキャンセル | `--issue` |
-| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business または Scale プランが必要 |
+| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--lead-agent`（自分の Lead Agent を設定）、`--kickoff`（`--lead-agent` と併用。ランタイムがオンラインなら Lead Agent が最初に挨拶する）、`--checkin` / `--checkin-every`（`30m`、`1h`、`4h`、`1d`。`--lead-agent` と併用し、[巡回](/projects#project-check-ins)をオンにする）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--lead-agent`（設定または切り替え）、`--kickoff`（プロジェクトで最初の Lead Agent との会話でのみ有効）、`--clear-lead-agent`、`--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business または Scale プランが必要 |
+| | `edit-description <id>` | 全文を書き換えずにプロジェクト概要の該当テキストを正確に置換 | `--old` / `--old-file`（必須。一致箇所は 1 つだけであること）、`--new` / `--new-file`（省略するとそのテキストを削除）、`--expected-revision`（`project get` の `description_revision`。その後に概要が変更されていれば編集を拒否） |
 | | `list` | プロジェクトを一覧表示・絞り込み | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | プロジェクト詳細、進捗、リソース、実行中エージェント、最近のアクティビティを 1 回で取得 | `--output`（既定は `json`、または `table`） |
 | | `progress <id>` | プロジェクトの進捗、週次推移、完了見込み、内訳を表示 | `--history`、`--by`（`assignee` または `label`）、`--output`（`table` または `json`） |
@@ -588,6 +599,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `resource list/add/update/remove` | プロジェクトの追加リソースを管理 | `--type`、`--url`、`--default-branch-hint`、`--ref`、`--sparse-paths`（`github_repo`）、`--clear-sparse-paths`（`update`、`github_repo`）、`--local-path`、`--daemon-id`、`--execution-mode`（ローカルディレクトリの `in_place` / `worktree`） |
 | | `member list/add/remove` | プライベートプロジェクトのメンバーを一覧・追加・削除。追加と削除はリストに載っている `owner`/`admin` とプロジェクトのアクセス管理者のみ。エージェントはアクセス権を変更できない | `add <project-id> <member>...`、`remove <project-id> <member>`。メンバーは名前、メールアドレス、またはユーザー ID |
 | | `workflow get/set <project-id>` | プロジェクトで有効なワークフローを表示または切り替え | `set <project-id> <workflow\|default>`: `--map old=new`（繰り返し可）、`--dry-run` でステータス移行計画を表示。切り替えはタスクの再割り当てや実行の開始を行いません。管理者とプロジェクトリードのみ |
+| | `checkin get/run/set/silent` | 自分の Lead Agent の巡回を表示、実行、設定。`get` と `run` は人間のみ | `set <project-id>`: `--enabled` / `--disabled`、`--every`（`30m`、`1h`、`4h`、`1d`）、`--quiet-hours HH:MM-HH:MM` / `--no-quiet-hours`、`--timezone`；`silent`: メッセージを送らずに巡回を終了、`--note`（必須） |
 | `workflow` | `list/get/create/update/delete` | ワークフローを管理。`get` などは ID、ID プレフィックス、正確な名前、または `default` を受け付けます。ワークフローが宣言するステータスはワークスペースのカタログ項目で、`issue-status` で編集します | `create` / `update`: `--name`、`--description`、`--steps-file`（ステップの JSON 配列；全置換）；`update`: `--map old=new`（繰り返し可）、`--dry-run`。編集・削除はワークフロー所有者とワークスペース管理者のみ。プロジェクトで使用中のワークフローは削除不可 |
 | | `handoff set <workflow> <status-key>` | ステップの担当者、指示、遷移先を更新。`--route-by-instructions` を付けずに `--next` または `--back` を指定すると固定ルートに戻る | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（エージェントとスクワッドのみ。両方の固定ルートを解除し、指示に従って遷移先を決定）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | すべてのワークフローが参照するワークスペースのステータスカタログを管理。タスクの現在ステータス変更は `issue status` を使用 | `create`: `--name`、`--category`、`--color`、`--key`、`--icon`；`update`: `--name`、`--description`、`--color`、`--icon`（空文字でカテゴリ既定に戻す）、`--position`；`list`: `--include-archived`。変更はワークスペースの owner / admin のみ |
@@ -601,7 +613,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `history/restore <doc-id>` | バージョンを一覧または 1 つを表示、以前のバージョンを新しいバージョンとして復元 | `history`: `--version`；`restore`: `--version`、`--base-revision`（どちらも必須） |
 | | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う。文書全体への親コメントでは、表の `QUOTE` は `-`、JSON の `anchor_quote` は空になります。 | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `list`: `--scope`（`workspace`、`private`、`all`）；`create`: `--title`、`--parent`、`--visibility`（`workspace` または `private`）；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
-| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |
@@ -614,10 +626,11 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | スケジュールと webhook のトリガーを管理 | `trigger-add`: `--kind`（`schedule` または `webhook`）、`--cron`、`--timezone`（既定は UTC）、`--label` |
 | `workspace` | `list/get/create/update/switch` | ワークスペースを管理。`switch` は現在のプロファイルのデフォルトワークスペースを設定。エージェントの実行では `list` は自身のワークスペースのみ | `create`: `--name`、`--slug`（いずれも必須）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` は slug 以外の同じ項目を変更 |
 | | `mcp list/add/update/remove` | ワークスペースの MCP サーバーライブラリを管理 | 書き込みは owner/admin のみ。ここに追加したサーバーはどのエージェントにも割り当てられません — `multica agent mcp add` で割り当てます。`list` は名前と transport のみを表示し、保存されたエントリは書き込み専用でどのロールにも返りません。`--server-config-file` / `--server-config-stdin` はトークンをシェル履歴から守ります |
-| | `member list/invite <email>` | メンバーの表示と招待 | `invite`: `--role`（member または admin。デフォルトは member） |
+| | `member list/invitations/invite <email>` | メンバーの表示、招待、保留中の招待一覧 | `invite`: `--role`（member または admin。デフォルトは member） |
 | `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
-| `skill` | `list/get/create/update/delete` | スキルを管理 | `get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
+| `skill` | `list/get/create/update/delete` | スキルを管理 | `create` / `update`: `--visibility`（`workspace` または `members`）、`--visible-to`（ユーザー ID、`--visibility members` と併用）；`get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
 | | `import` | URL、ローカルファイル、またはディレクトリからスキルをインポート | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
+| | `refresh <skill-id>` | インポート済みのスキルをソースから再ダウンロードしてその場で置き換え、ID とエージェントへの割り当てを維持 | |
 | | `search <query>` | スキルを検索 | |
 | | `files list/upsert/delete <skill-id>` | スキル内のファイルを管理 | `list`: `--with-content`；`upsert` / `delete`: `--base-revision`（更新済みなら HTTP 409 で上書きを拒否） |
 | | `label list/add/remove <skill-id>` | スキルのラベルを管理 | `add` / `remove`: `<label-id>` は完全な UUID または短いプレフィックス |
@@ -628,8 +641,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
 | `chat` | `history` | 現在のチャットの最新メッセージを読む | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 現在の Slack チャンネルのスレッドを読む | `--limit`、`--before` |
-| | `search <query>` | [現在のチャットに保存されたメッセージを検索する](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [現在のチャットに保存されたメッセージを検索する](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
 | | `count` | このワークスペースと所属する各ワークスペースの未読件数。エージェントの実行では自身のワークスペースのみ | `--output` |
 | | `read [<id>...]` | 通知を既読にする（各通知のタスク全体に適用）。または 1 つのタスクのすべての通知、またはすべて | `--issue`、`--all`（`--yes` が必要） |
@@ -649,7 +662,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `disk-usage` | ローカルのディスク使用量を表示 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | デーモンのワークスペースとリポジトリキャッシュを手動クリーンアップ（デーモン管理タスク内では利用不可） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` または `json`） |
 | | `autostart enable/disable/status` | 現在のプロファイルのログイン時自動起動を登録・解除 | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします。既存のカスタムプロファイルのインスタンスには使えません。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`rename`: `--machine`（現在のワークスペース内で、一般メンバーは同じマシン上の自分のランタイムのみ一括変更でき、ワークスペースのオーナー・管理者は同じマシン上のすべてのランタイムを変更可能）；`concurrency <runtime-id> <limit\|none>`: そのランタイムに紐づくすべてのエージェント合計の同時実行上限を設定（1〜50）または解除（`none`）；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします（既存のカスタムプロファイルのインスタンスには使えません）。 |
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 配列）；`update`: `--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` で消去） |
 | | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | `set-path` では `--path` に絶対パスを指定 |
 | `env` | `start <name>` / `stop <name>` / `list` | このタスクの宣言された環境を起動・停止・一覧表示。エージェントの実行の中でのみ使えます。[環境](/environments)を参照 | `start`: `--wait`（既定 `true`）；すべて: `--output`（`table` または `json`） |
@@ -661,11 +674,11 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 認証状態を確認。`logout` はローカルに保存されたトークンを削除するだけで、サーバー側のトークンは失効させません | |
 | `user` | `profile get/update` | 現在のユーザーのプロフィールを表示・更新 | |
-| `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力）、`--remote`（別のデバイスのブラウザで承認し、コードを貼り付けてサインイン） |
-| `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `--remote`、`self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | ブラウザでサインインし、すべてのワークスペースを自動設定 | `--token`（値なしで渡すとターミナルで対話的に入力）、`--remote`（別のデバイスのブラウザで承認し、コードを貼り付けてサインイン）、`--callback-host`（ブラウザのコールバックホストを指定。既定は `localhost` または `127.0.0.1`、セルフホストサーバーが `ALLOW_PRIVATE_CLI_CALLBACK=true` を有効にしている場合は RFC 1918 IPv4 も可。プライベート IP のアプリ URL を持つそのサーバー本体への SSH セッションでは、サーバーの LAN IPv4 が自動選択されます） |
+| `setup` | `cloud`（デフォルト）、`self-host` | サーバーアドレスを保存し、サインインを完了してデーモンを起動 | `--remote`、`--callback-host`、`self-host`: `--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 添付ファイルをダウンロード、またはチャットの返信にローカルファイルを添付 | `download`: `-o` / `--output-dir`；`upload`: `--task` |
 | `config` | `show`、`set <key> <value>` | 現在のプロファイルのローカル設定を表示・編集 | 優先順位: コマンドラインフラグ > 環境変数 > `config.json` > 組み込みデフォルト。空文字列を設定すると値をクリア |
-| `update` | — | CLI を最新バージョンに更新 | |
+| `update` | — | CLI を最新バージョンに更新 | `--download-timeout`（デフォルト `2m`。回線が遅い場合は長くします） |
 | `version` | — | バージョン情報を表示 | `--output`（`text` または `json`） |
 
 ## 別のコーディングエージェントから Multica を操作する

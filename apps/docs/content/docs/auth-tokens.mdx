@@ -9,7 +9,7 @@ In day-to-day use of Multica you mainly deal with two kinds of credentials: brow
 
 ## Browser sign-in sessions
 
-After signing in with an email verification code or Google, Multica stores a JWT in an HttpOnly cookie named `multica_auth`. The browser sends it automatically; JavaScript cannot read it directly.
+After signing in with an email verification code, Google, or a [passkey](/two-step-verification), Multica stores a JWT in an HttpOnly cookie named `multica_auth`. The browser sends it automatically; JavaScript cannot read it directly.
 
 By default a session lasts 30 days, but that is not a countdown from sign-in: a session in continuous use is re-issued before it expires, so staying signed in does not require signing in again on a schedule. It is only re-issued once it is past the halfway point of its lifetime, so a session left unused can end sooner than 30 days after its last use. Self-hosting admins can adjust the lifetime with `AUTH_TOKEN_TTL`; see [Sign-in and signup configuration](/auth-setup#session-lifetime). Logging out clears the auth and CSRF cookies in the current browser.
 
@@ -91,6 +91,9 @@ Every counted response carries these headers:
 | `X-RateLimit-Requests-Limit` | Requests allowed per hour |
 | `X-RateLimit-Requests-Remaining` | Requests you can make right now |
 | `X-RateLimit-Requests-Reset` | When the bucket is full again, in UTC epoch milliseconds |
+| `X-RateLimit-Requests-Cost` | Allowance units consumed by a large personal access token response (present when greater than `1`) |
+
+For personal access tokens, responses up to 64 KiB count as `1` request, and larger responses count as `1` unit per 64 KiB (uncompressed). Repeated large comment-list responses on a single issue also carry a separate per-issue hourly limit; use `--since <RFC3339>` or `--roots-only --summary` instead of re-fetching full histories.
 
 A request past the limit gets HTTP `429` with a `Retry-After` header in seconds and a body like:
 

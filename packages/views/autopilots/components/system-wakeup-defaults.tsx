@@ -10,7 +10,6 @@ import { useUpdateWorkspaceSystemWakeup, workspaceSystemWakeupsOptions } from "@
 import type { WorkspaceSystemWakeup } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
-import { Switch } from "@multica/ui/components/ui/switch";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
   Dialog,
@@ -22,6 +21,7 @@ import {
   DialogTrigger,
 } from "@multica/ui/components/ui/dialog";
 import { useT } from "../../i18n";
+import { ChildDoneTimingSelect } from "../../issues/components/child-done-timing-select";
 
 const MAX_INSTRUCTION_BYTES = 4000;
 
@@ -36,7 +36,6 @@ export function SystemWakeupDefaults({ onShowCustomized }: { onShowCustomized: (
   const { role } = useCurrentMember(wsId);
   const canManage = role === "owner" || role === "admin";
   const update = useUpdateWorkspaceSystemWakeup(wsId);
-  const id = useId();
   const rule = rules.find((candidate) => candidate.rule === "child_done");
   if (isError) {
     return (
@@ -63,7 +62,9 @@ export function SystemWakeupDefaults({ onShowCustomized }: { onShowCustomized: (
             </span>
           </div>
           <p className="mt-0.5 text-caption leading-5 text-muted-foreground">
-            {t(($) => $.wakeups.defaults.description)}
+            {rule.timing === "delivered"
+              ? t(($) => $.wakeups.defaults.description_delivered)
+              : t(($) => $.wakeups.defaults.description)}
             {rule.customized > 0 && (
               <>
                 {" "}
@@ -82,19 +83,14 @@ export function SystemWakeupDefaults({ onShowCustomized }: { onShowCustomized: (
       </div>
       <div className="flex shrink-0 items-center gap-3">
         <InstructionDialog rule={rule} canManage={canManage} />
-        <span
-          className="flex items-center gap-2"
-          title={canManage ? undefined : t(($) => $.wakeups.defaults.admin_only)}
-        >
-          <label htmlFor={`${id}-enabled`} className="text-caption text-muted-foreground">
-            {t(($) => $.wakeups.defaults.enabled)}
-          </label>
-          <Switch
-            id={`${id}-enabled`}
-            checked={rule.enabled}
-            disabled={!canManage || update.isPending}
-            onCheckedChange={(enabled) =>
-              void update.mutateAsync({ rule: rule.rule, enabled }).catch(() =>
+        <span title={canManage ? undefined : t(($) => $.wakeups.defaults.admin_only)}>
+          <ChildDoneTimingSelect
+            setting={rule}
+            label={title}
+            disabled={!canManage}
+            pending={update.isPending}
+            onChange={(input) =>
+              void update.mutateAsync({ rule: rule.rule, ...input }).catch(() =>
                 toast.error(t(($) => $.wakeups.defaults.save_error)),
               )
             }

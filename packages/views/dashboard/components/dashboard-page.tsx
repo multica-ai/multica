@@ -683,31 +683,35 @@ export function DashboardPage() {
                 : tzLabel}
             </span>
           ) : null}
-          <TimeRangeFilter
-            days={days}
-            onChange={setSelectedDays}
-            maxDays={history.maxDays}
-            planForDays={(range) =>
-              planForRange(range, planLimits, {
-                prices,
-                humanMembers: summary?.humanMembers,
-              })
-            }
-            onViewPlans={billingEnabled ? viewPlans : null}
-            ranges={ranges}
-          />
-          <ProjectFilter
-            projects={projects}
-            projectValue={projectValue}
-            onProjectChange={setProjectValue}
-          />
-          {squads.length > 0 ? (
-            <SquadFilter
-              squads={squads}
-              squadValue={squadValue}
-              onSquadChange={setSquadValue}
-            />
-          ) : null}
+          {!squadsQuery.isLoading && (
+            <>
+              <TimeRangeFilter
+                days={days}
+                onChange={setSelectedDays}
+                maxDays={history.maxDays}
+                planForDays={(range) =>
+                  planForRange(range, planLimits, {
+                    prices,
+                    humanMembers: summary?.humanMembers,
+                  })
+                }
+                onViewPlans={billingEnabled ? viewPlans : null}
+                ranges={ranges}
+              />
+              <ProjectFilter
+                projects={projects}
+                projectValue={projectValue}
+                onProjectChange={setProjectValue}
+              />
+              {squads.length > 0 ? (
+                <SquadFilter
+                  squads={squads}
+                  squadValue={squadValue}
+                  onSquadChange={setSquadValue}
+                />
+              ) : null}
+            </>
+          )}
           <IconButton
             label={t(($) => $.header.refresh)}
             tooltipSide="bottom"

@@ -22,7 +22,7 @@ export function NoAgentBanner() {
   const { t } = useT("chat");
   return (
     <div className={cn(CHAT_GUTTER, "mb-2")}>
-      <div className={cn(CHAT_COLUMN, "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-surface-border")}>
+      <div className={cn(CHAT_COLUMN, "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border")}>
         <Bot className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 leading-snug">{t(($) => $.no_agent_banner)}</span>
       </div>

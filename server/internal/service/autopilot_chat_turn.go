@@ -10,10 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -24,14 +22,13 @@ type resolvedChatTurnTarget struct {
 	principal pgtype.UUID
 }
 
-// resolveChatTurnTarget verifies every rollout, target-binding, readiness,
-// invocation, and private-project invariant for an autopilot whose
-// execution_mode is "chat_turn":
-//  1. Workspace flag `multica_v1` must be enabled.
-//  2. The autopilot must target a non-archived project with an active main chat
+// resolveChatTurnTarget verifies every target-binding, readiness, invocation,
+// and private-project invariant for an autopilot whose execution_mode is
+// "chat_turn":
+//  1. The autopilot must target a non-archived project with an active main chat
 //     session (`is_project_main = true`, matching `project.chat_session_id` and
 //     `session.project_id = project.id`); ordinary chat sessions are rejected.
-//  3. Readiness, invocation authorization, and private-project visibility are
+//  2. Readiness, invocation authorization, and private-project visibility are
 //     checked against the project's ACTUAL current Lead Agent (`session.agent_id`)
 //     and the resolved human principal (never falling back to session.creator_id).
 func (s *AutopilotService) resolveChatTurnTarget(
@@ -41,20 +38,6 @@ func (s *AutopilotService) resolveChatTurnTarget(
 	triggerID pgtype.UUID,
 ) (resolvedChatTurnTarget, *errDispatchSkipped, error) {
 	var out resolvedChatTurnTarget
-
-	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: util.UUIDToString(ap.WorkspaceID),
-	})
-	var ff *featureflag.Service
-	if s.TaskSvc != nil {
-		ff = s.TaskSvc.FeatureFlags
-	}
-	if !featureflags.MulticaV1Enabled(wsCtx, ff) {
-		return out, &errDispatchSkipped{
-			reason: "project workbench is not enabled for this workspace",
-			code:   dispatch.ReasonTargetUnavailable,
-		}, nil
-	}
 
 	if !ap.ProjectID.Valid {
 		return out, &errDispatchSkipped{
@@ -75,6 +58,13 @@ func (s *AutopilotService) resolveChatTurnTarget(
 			}, nil
 		}
 		return out, nil, fmt.Errorf("load target project for chat_turn: %w", err)
+	}
+	if ap.TargetChatSessionID.Valid {
+		chat, err := ProjectChatForSession(ctx, s.Queries, project, ap.TargetChatSessionID)
+		if err != nil {
+			return out, nil, fmt.Errorf("resolve project chat for chat_turn: %w", err)
+		}
+		project = chat.Project
 	}
 	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		return out, &errDispatchSkipped{
@@ -196,13 +186,22 @@ func (s *AutopilotService) dispatchChatTurn(
 		return skipped
 	}
 
+	fallbackLang := "their UI language (or English if unset)"
+	if target.principal.Valid && s.Queries != nil {
+		if owner, err := s.Queries.GetUser(ctx, target.principal); err == nil {
+			if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+				_, label := ResolveSupportedUILocale(lang)
+				fallbackLang = fmt.Sprintf("their UI language: %s", label)
+			}
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Scheduled Project Check-In: %s]\n", ap.Title)
 	if desc := strings.TrimSpace(ap.Description.String); desc != "" {
 		b.WriteString(desc)
 		b.WriteString("\n")
 	}
-	b.WriteString("\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end the turn with no text output so the chat stays quiet.")
+	fmt.Fprintf(&b, "\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end the turn with no text output so the chat stays quiet.\nLanguage: write your private digest in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language, falling back to %s only if there is no conversation language basis yet. Do not switch languages because of this English prompt, issue titles/comments, task receipts, or quoted text. Keep shared issues and the Project Overview in the project's existing language convention (or the deliverable language the member requested).", fallbackLang)
 
 	ctxMeta, _ := json.Marshal(map[string]any{
 		"autopilot_chat_turn": true,

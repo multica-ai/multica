@@ -150,14 +150,9 @@ function resolveReactionActorId(actorId?: string): string {
 }
 
 function findFreshCachedIssueTasks(qc: QueryClient, issueId: string): AgentTask[] | null {
-  for (const key of [
-    issueKeys.tasks(issueId),
-    [...issueKeys.tasks(issueId), "history"] as const,
-  ]) {
-    const state = qc.getQueryState<AgentTask[]>(key);
-    if (state && !state.isInvalidated && Array.isArray(state.data)) {
-      return state.data;
-    }
+  const state = qc.getQueryState<AgentTask[]>(issueKeys.tasks(issueId));
+  if (state && !state.isInvalidated && Array.isArray(state.data)) {
+    return state.data;
   }
   return null;
 }
@@ -1784,8 +1779,9 @@ export function useToggleIssueReaction(issueId: string) {
     onMutate: ({ emoji, existing, actorId }) => {
       const detailKey = issueKeys.detail(wsId, issueId);
       // Fire-and-forget cancelQueries keeps the optimistic cache update
-      // synchronous (0ms) in the same tick as mutate().
-      void qc.cancelQueries({ queryKey: detailKey, exact: true });
+      // synchronous (0ms) in the same tick as mutate(). A first load is left
+      // alone: there is nothing to patch yet, and nothing would restart it.
+      if (qc.getQueryData(detailKey)) void qc.cancelQueries({ queryKey: detailKey, exact: true });
 
       if (existing) {
         let removedIndex = -1;

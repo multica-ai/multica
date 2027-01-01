@@ -3,6 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { ProjectActivityProvider } from "../projects/components/project-chat-activity";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { WorkspaceTrialNotices } from "../billing/trial-notices";
@@ -24,6 +25,7 @@ import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
+import { PreferenceSaveFailureToast } from "./preference-save-failure-toast";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -100,6 +102,7 @@ function DashboardShellBody({
     <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
       <ShellRouteDataPrefetch>
         <GlobalShortcuts />
+        <PreferenceSaveFailureToast />
         <WorkspacePresencePrefetch />
         {v1Enabled ? (
           <>
@@ -139,17 +142,20 @@ function DashboardShellFrame({
   return (
     <SidebarProvider
       data-app-shell=""
+      data-app-shell-v1={v1Enabled ? "" : undefined}
       compactBreakpoint={v1Enabled ? 901 : undefined}
       className={cn(
-        "h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)]",
+        "h-svh bg-page-canvas pt-[var(--pwa-top-inset,env(safe-area-inset-top))] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)]",
         v1Enabled
           ? "min-[901px]:bg-app-shell min-[901px]:[--sidebar-wrapper-fill:var(--app-shell)]"
           : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
       )}
     >
-      <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
-        {children}
-      </DashboardShellBody>
+      <ProjectActivityProvider>
+        <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+          {children}
+        </DashboardShellBody>
+      </ProjectActivityProvider>
     </SidebarProvider>
   );
 }

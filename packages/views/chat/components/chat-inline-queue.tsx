@@ -11,6 +11,7 @@ import type { ChatQueuedTask, ChatWakeup } from "@multica/core/types";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useT } from "../../i18n";
 import { QuotedMessageLine } from "./chat-quote";
+import { sentRowId } from "./chat-view-memory";
 
 export interface InlineChatQueueProps {
   tasks: ChatQueuedTask[];
@@ -204,7 +205,7 @@ export function InlineChatQueue({
 
           return (
             <motion.div
-              key={task.task_id}
+              key={sentRowId(task.task_id)}
               data-slot="chat-queue-bubble"
               data-editing={isEditing ? "true" : undefined}
               initial={reduceMotion ? false : { opacity: 0, y: 6 }}

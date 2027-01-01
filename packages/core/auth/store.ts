@@ -31,6 +31,13 @@ export interface AuthState {
   status: AuthStatus;
   retryGeneration: number;
   /**
+   * The last transition to `unauthenticated` was an explicit `logout()` call
+   * (user clicked Sign out, deleted account, or switched account). Workspace
+   * layouts use this to avoid carrying `?next=` into `/login`, so signing in as
+   * another user does not return to the previous person's page.
+   */
+  loggedOut: boolean;
+  /**
    * The last transition to `unauthenticated` was the server rejecting our
    * credential, not the user asking to leave. Purely presentational — the
    * login page uses it to say why the session ended. Cleared by any
@@ -79,7 +86,7 @@ export function createAuthStore(options: AuthStoreOptions) {
     }
     onLogin?.();
     identifyAnalytics(user.id, { email: user.email, name: user.name });
-    store.setState({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+    store.setState({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
     return user;
   }
 
@@ -90,6 +97,7 @@ export function createAuthStore(options: AuthStoreOptions) {
     retryGeneration: 0,
     expired: false,
     accessNotAllowed: false,
+    loggedOut: false,
 
     retryAuthentication: () => {
       set((state) => ({
@@ -121,7 +129,7 @@ export function createAuthStore(options: AuthStoreOptions) {
       const user = await api.getMe();
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
       return user;
     },
 
@@ -141,6 +149,7 @@ export function createAuthStore(options: AuthStoreOptions) {
         status: "unauthenticated",
         expired: false,
         accessNotAllowed: false,
+        loggedOut: true,
       });
     },
 
@@ -192,7 +201,12 @@ export function createAuthStore(options: AuthStoreOptions) {
       // workspace identity and the login route overwrites it on the next
       // entry. Mirrors AuthInitializer's boot-time rejection.
       if (!cookieAuth) setCurrentWorkspace(null, null);
-      resetAnalytics();
+      // Only reset PostHog when this browser actually held an identified
+      // session (live, stored token, or persisted PostHog identity). A first
+      // anonymous visit to marketing pages gets a 401 on `/api/me` too —
+      // resetting there would rotate its anonymous distinct_id and drop
+      // buffered `$pageview` events before signup can merge them.
+      resetAnalytics({ onlyIfIdentified: !(hadCredential || accessNotAllowed) });
       (onSessionExpired ?? onLogout)?.();
       set({
         user: null,
@@ -203,16 +217,17 @@ export function createAuthStore(options: AuthStoreOptions) {
         // client-side (a cookie session at boot).
         expired: hadCredential || accessNotAllowed,
         accessNotAllowed,
+        loggedOut: false,
       });
     },
 
     setUser: (user: User) => {
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
     },
 
     refreshMe: async () => {
       const user = await api.getMe();
-      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false, loggedOut: false });
     },
   }));
 

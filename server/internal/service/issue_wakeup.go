@@ -347,7 +347,13 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if in.Instruction != w.Instruction {
+		s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+	}
+	return nil
 }
 
 // Enable reads the configuration under Save's locks; clients never round-trip
@@ -627,6 +633,10 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
+	if len(activities) == 0 {
+		// An edit writes no timeline entry.
+		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
+	}
 	return out, nil
 }
 
@@ -672,13 +682,13 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 }
 
 // authorizeRun is authorize plus the private-project rule every issue run
-// obeys (guardRunProjectAccess): the rule's creator and the agent's owner must
+// obeys (guardRunProjectsAccess): the rule's creator and the agent's owner must
 // both still see the issue's project.
 func (s *IssueWakeupService) authorizeRun(ctx context.Context, q *db.Queries, issue db.Issue, member pgtype.UUID, a db.Agent) error {
 	if err := s.authorize(ctx, q, issue.WorkspaceID, member, a); err != nil {
 		return err
 	}
-	if err := s.Tasks.guardRunProjectAccess(ctx, issue, a, member, member); err != nil {
+	if err := guardRunProjectsAccess(ctx, q, issue.WorkspaceID, a, member, member, issue.ProjectID); err != nil {
 		if errors.Is(err, ErrProjectAccessDenied) {
 			return ErrWakeupForbidden
 		}
@@ -909,8 +919,13 @@ func (s *IssueWakeupService) dispatchFromTick(ctx context.Context, w db.IssueWak
 	if err := dispatch(ctx, w); err != nil {
 		errs = append(errs, fmt.Errorf("wakeup %s: %w", util.UUIDToString(w.ID), err))
 		outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_ = s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}})
+		lastError := pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}
+		noteErr := s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: lastError})
 		cancel()
+		// A rule that keeps failing the same way is written again every pass.
+		if noteErr == nil && w.LastError != lastError {
+			s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+		}
 	}
 	return errs
 }
@@ -1049,7 +1064,7 @@ func (s *IssueWakeupService) systemRuleRunWaiting(ctx context.Context, q *db.Que
 	if err != nil || !target.Agent.ID.Valid {
 		return false, err
 	}
-	runAs, err := s.childDoneRunAs(ctx, issue, target.Agent)
+	runAs, err := childDoneRunAs(ctx, q, issue, target.Agent)
 	if err != nil {
 		return false, err
 	}
@@ -1137,7 +1152,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if _, err = q.CancelUnstartedWakeupTasks(ctx, util.UUIDToString(w.ID)); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		return s.commitDispatch(ctx, tx, q, w, nil)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
@@ -1157,13 +1172,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	// Timeline entries are written with the rule's changes and published only
 	// once they commit.
 	var activities []wakeupActivity
-	commit := func() error {
-		if err := tx.Commit(ctx); err != nil {
-			return err
-		}
-		s.publishWakeupActivities(activities...)
-		return nil
-	}
+	before := w
+	commit := func() error { return s.commitDispatch(ctx, tx, q, before, activities) }
 	note := func(action string, details map[string]any) error {
 		a, err := recordWakeupActivity(ctx, q, w, action, "system", pgtype.UUID{}, details)
 		if err == nil {
@@ -1455,7 +1465,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
+		// wakeup_mode decides whether issues this run files subscribe the member
+		// who asked for it (GetDelegatedSubscriptionFacts).
+		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_mode": w.Mode, "wakeup_evidence": evidence, "wakeup_chain": chain})
 		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: leaderSquadID.Valid, Valid: true}, SquadID: leaderSquadID, UsageSquadID: usageSquadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	}
 	if err != nil {

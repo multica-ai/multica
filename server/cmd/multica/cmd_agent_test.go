@@ -2534,3 +2534,34 @@ func TestParseConversationStarters(t *testing.T) {
 		}
 	})
 }
+
+// New instructions that a person still has to confirm must not read as saved.
+func TestAgentUpdateSaysWhenInstructionsWaitForConfirmation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]any{"status": "waiting_for_confirmation", "message": "Not in effect yet.", "agent_id": "agent-123"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_AGENT_ID", "")
+	t.Setenv("MULTICA_TASK_ID", "")
+
+	for _, output := range []string{"json", "table"} {
+		cmd := &cobra.Command{Use: "update"}
+		cmd.Flags().String("name", "", "")
+		cmd.Flags().String("output", output, "")
+		cmd.Flags().String("profile", "", "")
+		if err := cmd.Flags().Set("name", "x"); err != nil {
+			t.Fatal(err)
+		}
+		out, err := captureStdout(t, func() error { return runAgentUpdate(cmd, []string{"agent-123"}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "Not in effect yet.") || strings.Contains(out, "Agent updated") {
+			t.Errorf("%s output = %q", output, out)
+		}
+	}
+}

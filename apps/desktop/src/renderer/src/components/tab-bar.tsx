@@ -42,7 +42,7 @@ import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { cn } from "@multica/ui/lib/utils";
 import { useTabStore, useActiveGroup, type Tab } from "@/stores/tab-store";
-import { paths } from "@multica/core/paths";
+import { openIssueTab, useIssueTabTitle } from "@/stores/issue-tabs";
 import { useT } from "@multica/views/i18n";
 import {
   useTabPresentation,
@@ -185,7 +185,9 @@ function SortableTabItem({
   // query cache — a resource's own icon/status/avatar and its real title,
   // updated as the cache updates. `tab.title` is only a persisted first-frame
   // fallback. See @multica/views useTabPresentation.
-  const { visual, title, titleResolved, issueIdentity } = useTabPresentation(tab.url, tab.title, { fetch: true });
+  const { visual, title: resolvedTitle, titleResolved, issueIdentity } = useTabPresentation(tab.url, tab.title, { fetch: true });
+  const draftTitle = useIssueTabTitle(tab.url);
+  const title = draftTitle || resolvedTitle;
   const issueUuid = issueIdentity?.id;
   const issueIdentifier = issueIdentity?.identifier;
   useEffect(() => {
@@ -210,9 +212,9 @@ function SortableTabItem({
   // replaces the old document.title → MutationObserver → tab.title path (the OS
   // window title resolves from the same URL via DocumentTitleSync).
   useEffect(() => {
-    if (!titleResolved) return;
+    if (!titleResolved || draftTitle !== null) return;
     if (tab.title !== title) updateTab(tab.id, { title });
-  }, [titleResolved, title, tab.id, tab.title, updateTab]);
+  }, [draftTitle, titleResolved, title, tab.id, tab.title, updateTab]);
 
   const isPresent = useIsPresent();
   // The sortable node is the tab frame so its drag boundary is the entire strip.
@@ -498,10 +500,12 @@ function SortableTabItem({
               <PinToggleIcon pinned={Boolean(tab.pinned)} />
               {pinLabel}
             </ContextMenuItem>
-            <ContextMenuItem onClick={handleCopyLink}>
-              <Link2 />
-              {t(($) => $.desktop.tab_bar.copy_link)}
-            </ContextMenuItem>
+            {draftTitle === null && (
+              <ContextMenuItem onClick={handleCopyLink}>
+                <Link2 />
+                {t(($) => $.desktop.tab_bar.copy_link)}
+              </ContextMenuItem>
+            )}
             <ContextMenuSeparator />
             <ContextMenuItem
               variant="destructive"
@@ -650,25 +654,13 @@ function NewTabEdgeFeedback({
 
 function NewTabButton() {
   const { t } = useT("settings");
-  const addTab = useTabStore((s) => s.addTab);
-  const setActiveTab = useTabStore((s) => s.setActiveTab);
   const newTabLabel = t(($) => $.desktop.tab_bar.new);
-
-  const handleClick = () => {
-    // New tab opens in the currently active workspace — tabs are scoped
-    // per workspace, so there is no cross-workspace ambiguity to resolve.
-    const activeSlug = useTabStore.getState().activeWorkspaceSlug;
-    if (!activeSlug) return;
-    const path = paths.workspace(activeSlug).issues();
-    const tabId = addTab(path, "");
-    if (tabId) setActiveTab(tabId);
-  };
 
   return (
     <TooltipHint label={newTabLabel} side="bottom">
       <button
         type="button"
-        onClick={handleClick}
+        onClick={openIssueTab}
         aria-label={newTabLabel}
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
         className="flex size-7 shrink-0 items-center justify-center self-center rounded-md text-faint-foreground transition-colors hover:bg-muted/50 hover:text-muted-foreground"

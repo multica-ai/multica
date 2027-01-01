@@ -40,6 +40,14 @@ export function saveWorkbenchTab(projectId: string, tab: WorkbenchRightTab): voi
   }
 }
 
+export function hasWorkbenchChoice(projectId: string): boolean {
+  try {
+    return window.localStorage.getItem(WORKBENCH_EXPANDED_STORAGE_PREFIX + projectId) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function readSavedWorkbenchExpanded(projectId: string): boolean {
   if (typeof window === "undefined") return false;
   try {

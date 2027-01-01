@@ -21,7 +21,7 @@ import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { selectableProjects } from "@multica/core/projects";
+import { useProjectChoices } from "../../projects/use-project-choices";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import type { Issue, IssuePriority, Label } from "@multica/core/types";
 import { StatusIcon } from "../../issues/components/status-icon";
@@ -39,6 +39,7 @@ import { usePalette } from "../palette-context";
 import { PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowCheck, RowHint } from "../rows";
 import { AgentPresenceText, ActorRow, IssueResultRow } from "../result-rows";
 import { useActorDirectory } from "../use-actor-directory";
+import { ServerSearchStatus } from "../server-search-status";
 import { useServerSearch } from "../use-server-search";
 import type { IssueTarget } from "../types";
 import { paletteColor } from "@multica/core/appearance";
@@ -515,7 +516,8 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
   const writer = useIssueTargetWriter(target);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const current = common(writer.issues, (issue) => issue.project_id);
-  const live = selectableProjects(projects, current).filter(
+  const { choices, recordProject } = useProjectChoices(projects, current);
+  const live = choices.filter(
     (project) => project.status !== "cancelled" || project.id === current,
   );
   const visible = filterByLabel(live, query, (project) => project.title);
@@ -548,6 +550,7 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
           value={`project:${project.id}`}
           onSelect={() => {
             palette.close();
+            recordProject(project.id);
             writer.apply({ project_id: project.id });
           }}
           className={ROW_CLASS}
@@ -570,7 +573,8 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
   const palette = usePalette();
   const writer = useIssueTargetWriter(target);
   const selectedIds = useMemo(() => new Set(writer.issues.map((issue) => issue.id)), [writer.issues]);
-  const { results, isLoading, stale } = useServerSearch(query, { projects: false });
+  const search = useServerSearch(query, { projects: false });
+  const { results, stale } = search;
   const candidates = results.issues.filter((issue) => !selectedIds.has(issue.id));
   const hasParent = writer.issues.some((issue) => !!issue.parent_issue_id);
 
@@ -596,6 +600,7 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
       {!query.trim() && (
         <div className="px-4 py-3 text-caption text-muted-foreground">{t(($) => $.empty.type_to_find_issue)}</div>
       )}
+      <ServerSearchStatus search={search} empty={!stale && !!query.trim() && candidates.length === 0} />
       {candidates.length > 0 && (
         <PaletteGroup heading={t(($) => $.groups.issues)}>
           {candidates.map((issue) => (
@@ -611,9 +616,6 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
             />
           ))}
         </PaletteGroup>
-      )}
-      {!isLoading && !stale && query.trim() && candidates.length === 0 && (
-        <div className="py-8 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
       )}
     </>
   );

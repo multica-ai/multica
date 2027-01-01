@@ -41,6 +41,8 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+不使用 Homebrew 時，如果目前使用者可以寫入 `/usr/local/bin`，新安裝的 CLI 會放在那裡，否則放在 `~/.local/bin`，這樣 CLI 不需要 `sudo` 就能自行更新。如果終端機找不到 `multica`，執行腳本輸出的 `export PATH` 命令，或開啟新終端機。要安裝到其他目錄，請為腳本設定 `MULTICA_BIN_DIR`，例如 `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`。重新執行腳本會在原位置升級 CLI。
+
 ## 第一次連線
 
 按連線的服務選擇：
@@ -130,6 +132,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` 會搜尋標題、描述和評論。工作區評論很多時，可能來不及搜尋完全部評論。這時命令只列出標題和描述符合的任務，並在 stderr 給出提示；使用 `--output json` 時，結果裡會帶上 `"comments_incomplete": true`。只在評論裡符合的任務可能沒有列出，可以用 `--project <project-id>` 縮小範圍，或稍後再試。
+
 長描述或評論從 stdin 讀取，避免處理換行和引號：
 
 ```bash
@@ -158,7 +162,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 留言正文中單獨的 `@名稱` 是純文字。CLI 會在 stderr 輸出警告，但不會解析名稱、修改留言或讓命令失敗。若要提及 AI 代理、成員或小隊，請使用包含目標類型和 ID 的標準連結，例如 `[@名稱](mention://agent/<id>)`。程式碼、連結、電子郵件地址，以及套件名稱或路徑不在此診斷範圍內。
 
-如果這次執行由另一個 AI 代理委派，在目前任務下執行 `issue comment add` 時可能收到 `no_agent_route: true`。CLI 也會在 stderr 提示，提及和小隊規則都沒有觸發 AI 代理。只有需要交接時，才要檢查提及連結和現有的喚醒規則。使用者直接發起的請求和 AI 代理為自己設定的喚醒都不會觸發這則提示。舊版伺服器會省略此欄位。
+如果評論回覆的是另一個 AI 代理，或者任務的負責人是另一個 AI 代理或小隊，而這則評論沒有觸發任何 AI 代理，`issue comment add` 會回傳 `no_agent_route: true`，CLI 也會在 stderr 提示。如果仍需要另一個 AI 代理處理，且沒有喚醒規則涵蓋，再發一則評論提及它。備註、提問卡片，以及使用者提及其他成員的評論不會觸發這則提示。舊版伺服器會省略此欄位，或只在工作由另一個 AI 代理委派時回傳。
 
 只有執行中的 AI 代理能在留言加上[操作按鈕](/comments#reply-actions)。每則留言最多可傳入 3 次 `--action`，操作不能重複。下例讓成員分別選擇完成任務或解決討論。
 
@@ -235,9 +239,10 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` 只返回頂層評論，每條附帶回複數和最近活動時間。
+- 不帶範圍參數的 `comment list` 預設返回最新 200 條評論（保留回覆所需的祖先評論，並在 stderr 輸出 `--before` / `--before-id` 翻頁游標，跨頁讀取時按 `id` 去重）；需要更大視窗時可傳 `--limit`（最大 2000）。
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
-- 使用 `--summary` 或 `--compact` 時，JSON 會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。
+- 使用 `--compact` 時，JSON 還會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
@@ -270,7 +275,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` 搜尋 Multica 儲存的目前對話訊息。從 `matches` 複製一筆結果的 `id`，傳給 `--around` 即可依時間順序查看前後文。`--window` 指定前後各取幾則訊息，預設各 4 則，最多各 10 則。`--around` 和 `--before` 不能同時使用。
+`chat search` 搜尋 Multica 儲存的目前對話訊息。從 `matches` 複製一筆結果的 `id`，傳給 `--around` 即可依時間順序查看前後文。`--window` 指定前後各取幾則訊息，預設各 4 則，最多各 10 則。`--around` 和 `--before` 不能同時使用。自動傳送的[專案巡檢](/projects#project-check-ins)訊息排在最後，傳入 `--exclude-checkins` 可以排除。
 
 ## 聊天喚醒 [#chat-wakeups]
 
@@ -289,7 +294,9 @@ multica chat wakeup list
 
 條件包括 `--until-issue` 搭配 `--state` 或 `--status`、`--until-children-done` 搭配可選的 `--stage`、`--until-pr`、`--until-run`，以及 `--until-reply` 搭配可選的 `--from <user-id>`。PR 條件使用目前工作區已鏡像的 GitHub PR，格式為 `owner/repo#N[:merged|closed|checks]`。`checks` 等待目前 head 的檢查結束，成功或失敗都算結束。只有伺服器能從 GitHub 讀取 CI 狀態時才能建立 `checks` 條件；自託管伺服器需要設定 `GITHUB_APP_ID` 和 `GITHUB_APP_PRIVATE_KEY`（見 [GitHub 整合](/github-integration)）。建立時已經結束的檢查結果會作為基準，不會立即喚醒 AI 代理。
 
-用 `list`、`get <id>` 查看記錄，`cancel <id>` 取消喚醒。定期檢查執行中，`checkin <id> --note "..."` 記錄進展但不傳送回覆；目標達成後用 `finish <id>` 結束檢查。到期的最後一次執行必須回報，不能靜默簽到。
+`--until-issues MUL-1,MUL-2` 最多同時關注 50 個任務，全部就緒後喚醒 AI 代理。就緒指狀態為 `in_review`，或屬於已完成、已關閉類別；用 `--state` 或 `--status` 可以改為等待其他狀態。任一任務進入 `blocked` 或 `awaiting_decision` 時會提前喚醒，傳入 `--wake-on-blocked=false` 可關閉。
+
+用 `list`、`get <id>` 查看記錄，`cancel <id>` 取消喚醒。定期檢查執行中，`checkin <id> --note "..."` 記錄進展但不傳送回覆；目標達成後用 `finish <id>` 結束檢查。到期的最後一次執行必須回報，不能靜默簽到。在[專案](/projects)對話中，如果結果你已經自己處理，AI 代理可以用 `finish <id> --silent --note "..."` 結束喚醒而不傳送回覆。它只能在該喚醒啟動的執行中使用，到期的最後一次執行除外。
 
 ## AI 代理和 skill
 
@@ -358,9 +365,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+如果本機程序仍持有設定檔鎖定，但健康檢查端點無法使用，`daemon status` 會回報此狀態。JSON 輸出會新增 `profile_lock_held: true`，並保留指令碼使用的原有 `status` 值。此時，`daemon stop` 會回報錯誤並結束。
 
 ```bash
 multica daemon autostart enable
@@ -556,7 +566,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `pull-requests <id>` | 列出關聯的 PR | |
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除關聯的 PR，之後不會再自動關聯 | `<pr>` 可以是 PR 連結、編號或 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置頂或取消置頂任務評論 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`：置頂或取消置頂任務評論 |
 | | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
@@ -569,7 +579,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單）。在 Multica Cloud 上，把專案改為私有或新增成員需要 Business 或 Scale 套餐 |
+| `project` | `get/create/update/delete` | 管理專案 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（設定你的 Lead Agent）、`--kickoff`（搭配 `--lead-agent`；執行時在線時由 Lead Agent 先打招呼）、`--checkin` / `--checkin-every`（`30m`、`1h`、`4h`、`1d`；搭配 `--lead-agent`，開啟[巡檢](/projects#project-check-ins)）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重複）、`--visibility`（`workspace` 或 `private`）、`--member`（可重複，搭配 `--visibility private`）；`update`：`--lead-agent`（設定或切換）、`--kickoff`（僅對專案的第一個 Lead Agent 對話有效）、`--clear-lead-agent`、`--visibility`、`--member`（專案正在改為私有或已經是私有時都會加入名單）。在 Multica Cloud 上，把專案改為私有或新增成員需要 Business 或 Scale 套餐 |
+| | `edit-description <id>` | 精確替換專案概覽中的局部文字，無需整篇重寫 | `--old` / `--old-file`（必填，必須只符合一處）、`--new` / `--new-file`（不填則刪除該文字）、`--expected-revision`（取自 `project get` 的 `description_revision`；概覽在此之後有變更時拒絕修改） |
 | | `list` | 列出和篩選專案 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次讀取專案詳情、進度、資源、執行中 AI 代理和近期活動 | `--output`（預設 `json`，可選 `table`） |
 | | `progress <id>` | 檢視專案進度、每週趨勢、完成預測與分組分佈 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -579,6 +590,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `resource list/add/update/remove` | 管理專案附加資源 | `--type`、`--url`、`--default-branch-hint`、`--ref`、`--sparse-paths`（`github_repo`）、`--clear-sparse-paths`（`update`，`github_repo`）、`--local-path`、`--daemon-id`、`--execution-mode`（本地目錄的 `in_place` / `worktree`） |
 | | `member list/add/remove` | 檢視、新增或移除私有專案的成員。只有名單裡的 `owner`/`admin` 和專案的存取管理者能新增或移除；AI 代理不能修改存取權限 | `add <project-id> <member>...`、`remove <project-id> <member>`；成員可以是名稱、信箱或使用者 ID |
 | | `workflow get/set <project-id>` | 檢視專案當前生效的工作流，或切換工作流 | `set <project-id> <workflow\|default>`：`--map old=new`（可重複），`--dry-run` 列印狀態遷移計劃；切換不會重新分配任務，也不會啟動執行。僅管理員和專案負責人可操作 |
+| | `checkin get/run/set/silent` | 檢視、立即執行或設定你自己的 Lead Agent 巡檢；`get` 和 `run` 僅限真人使用 | `set <project-id>`：`--enabled` / `--disabled`、`--every`（`30m`、`1h`、`4h`、`1d`）、`--quiet-hours HH:MM-HH:MM` / `--no-quiet-hours`、`--timezone`；`silent`：結束一次巡檢而不發訊息，`--note`（必填） |
 | `workflow` | `list/get/create/update/delete` | 管理工作流；`get` 等命令接受 ID、ID 字首、完整名稱或 `default`。工作流宣告的狀態屬於工作區狀態目錄，用 `issue-status` 修改 | `create` / `update`：`--name`、`--description`、`--steps-file`（步驟的 JSON 陣列，整體替換）；`update`：`--map old=new`（可重複）、`--dry-run`。編輯和刪除僅限工作流所有者和工作區管理員；仍被專案使用的工作流不能刪除 |
 | | `handoff set <workflow> <status-key>` | 更新步驟的處理人、說明或流轉方式。指定 `--next` 或 `--back` 時，若未加 `--route-by-instructions`，會恢復固定路徑 | `--handler`（`none`、`project_lead`、`creator`，或成員/ AI 代理/小隊的名稱或 UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（僅限 AI 代理和小隊，清除兩條固定路徑，由處理人依說明選擇下一步）、`--copy-for-project` |
 | `issue-status` | `list/get/create/update/archive` | 管理工作區狀態目錄，即所有工作流共用的狀態。修改任務目前狀態請用 `issue status` | `create`：`--name`、`--category`、`--color`、`--key`、`--icon`；`update`：`--name`、`--description`、`--color`、`--icon`（空值恢復為分類預設圖示）、`--position`；`list`：`--include-archived`。變更需要工作區擁有者或管理員權限 |
@@ -592,7 +604,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做。針對整份文件的首則留言在表格的 `QUOTE` 欄顯示 `-`，JSON 中的 `anchor_quote` 為空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 檢視 AI 代理的執行 | |
 | | `avatar <id>` | 上傳頭像 | |
@@ -605,10 +617,11 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定時和 webhook 觸發器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（預設 UTC）、`--label` |
 | `workspace` | `list/get/create/update/switch` | 管理工作區；`switch` 設定當前 profile 的預設工作區；AI 代理執行時 `list` 只回傳所在工作區 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同類欄位 |
 | | `mcp list/add/update/remove` | 管理工作區的 MCP 服務庫 | 寫操作需要 owner/admin。這裡新增的服務不會分配給任何 agent——用 `multica agent mcp add` 分配給某個 agent。`list` 只列出名稱與 transport；儲存的條目是只寫的，任何角色都讀不回。`--server-config-file` / `--server-config-stdin` 避免 token 進入 shell 歷史 |
-| | `member list/invite <email>` | 檢視成員、發出邀請 | `invite`：`--role`（member 或 admin，預設 member） |
+| | `member list/invitations/invite <email>` | 檢視成員、發出邀請、列出待接受邀請 | `invite`：`--role`（member 或 admin，預設 member） |
 | `repo` | `list/add/remove/checkout` | 管理工作區儲存庫。`checkout <url>` 僅在 AI 代理執行期間可用 | `add` / `remove` 可重複指定 `--url`。單一 URL 的 `add` 還支援 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支援 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
-| `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
+| `skill` | `list/get/create/update/delete` | 管理 skill | `create` / `update`：`--visibility`（`workspace` 或 `members`）、`--visible-to`（使用者 ID，搭配 `--visibility members`）；`get`：`--with-content`（預設只回傳後設資料和 `revision`）；`update`：`--base-revision`（取自 `skill get`，內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `import` | 從 URL、本地檔案或資料夾匯入 skill | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，預設 `fail`） |
+| | `refresh <skill-id>` | 從來源重新下載已匯入的 skill 並就地替換，保留 ID 和 AI 代理關聯 | |
 | | `search <query>` | 搜尋 skill | |
 | | `files list/upsert/delete <skill-id>` | 管理 skill 內的檔案 | `list`：`--with-content`；`upsert` / `delete`：`--base-revision`（內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `label list/add/remove <skill-id>` | 管理 skill 上的標籤 | `add` / `remove`：`<label-id>` 可使用完整 UUID 或短字首 |
@@ -619,8 +632,8 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
 | `chat` | `history` | 讀取目前對話的最新訊息 | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 讀取目前 Slack 頻道中的討論串 | `--limit`、`--before` |
-| | `search <query>` | [搜尋目前對話中已儲存的訊息](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [搜尋目前對話中已儲存的訊息](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |
 | | `read [<id>...]` | 將通知標為已讀（作用於所在任務的全部通知）；或一個任務上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |
@@ -640,7 +653,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `disk-usage` | 檢視本機磁碟佔用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手動清理守護程序工作區與倉庫快取（守護程序託管任務內不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `autostart enable/disable/status` | 登記或取消當前 profile 的開機自啟 | `status`：`--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解除 AI 代理的繫結、保留其資料並取消其執行。現有自訂配置的例項不支援此選項。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`rename`：`--machine`（在目前工作區內，一般成員只批次改名同電腦上自己擁有的執行時，工作區擁有者或管理員可改同電腦全部執行時）；`concurrency <runtime-id> <limit\|none>`：為繫結到該執行時的所有 AI 代理設定（1–50）或清除（`none`）總併發上限；`delete`：`--cascade` 解除 AI 代理的繫結、保留其資料並取消其執行（現有自訂配置的例項不支援此選項）。 |
 | | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | `set-path` 必須用 `--path` 指定絕對路徑 |
 | `env` | `start <name>` / `stop <name>` / `list` | 啟動、停止或列出這條任務的宣告式環境；只能在 AI 代理的執行中使用。見[環境](/environments) | `start`：`--wait`（預設 `true`）；全部：`--output`（`table` 或 `json`） |
@@ -652,11 +665,11 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 檢視認證狀態；`logout` 只刪除本地儲存的令牌，不弔銷服務端令牌 | |
 | `user` | `profile get/update` | 檢視或更新當前使用者資料 | |
-| `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入） |
-| `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | 瀏覽器登入並自動配置全部工作區 | `--token`（不帶值時在終端互動式輸入）；`--remote`（在另一台裝置的瀏覽器中授權，貼上登入碼完成登入）；`--callback-host`（指定瀏覽器回呼主機：預設僅 `localhost` 或 `127.0.0.1`，自託管服務端啟用 `ALLOW_PRIVATE_CLI_CALLBACK=true` 時允許 RFC 1918 區域網 IPv4；透過 SSH 登入到使用私網 IP 的該自託管伺服器本機時會自動使用伺服器區域網 IPv4） |
+| `setup` | `cloud`（預設）、`self-host` | 儲存服務地址、完成登入並啟動守護程序 | `--remote`、`--callback-host`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下載附件或在對話回覆中附加本機檔案 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 檢視或修改當前 profile 的本地配置 | 優先順序：命令列 flag > 環境變數 > `config.json` > 內建預設；設為空串可清除 |
-| `update` | — | 更新 CLI 到最新版本 | |
+| `update` | — | 更新 CLI 到最新版本 | `--download-timeout`（預設 `2m`，網路較慢時可以調大） |
 | `version` | — | 檢視版本資訊 | `--output`（`text` 或 `json`） |
 
 ## 在其他編碼 AI 代理裡操作 Multica

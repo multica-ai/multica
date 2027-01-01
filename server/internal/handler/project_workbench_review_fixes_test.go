@@ -23,11 +23,11 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
+func newWorkbenchHandler(t *testing.T, multicaV1 bool) (*Handler, *events.Bus) {
 	t.Helper()
 	bus := events.New()
 	p := featureflag.NewStaticProvider()
-	if enabled {
+	if multicaV1 {
 		p.Set(featureflags.MulticaV1, featureflag.Rule{
 			Default: false,
 			AllowBy: "workspace_id",
@@ -47,20 +47,29 @@ func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
 	return &h, bus
 }
 
-func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+func cleanupProjectChat(t *testing.T, chatSessionID string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		if chatSessionID != nil && *chatSessionID != "" {
-			testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteChatSessionByID, *chatSessionID)
-		}
+		testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
+	})
+}
+
+func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+	t.Helper()
+	if chatSessionID != nil && *chatSessionID != "" {
+		cleanupProjectChat(t, *chatSessionID)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testPool.Exec(ctx, `DELETE FROM project_member_chat WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_resource WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM search_index_change WHERE workspace_id = $1 AND entity_id = $2`, testWorkspaceID, projectID)
@@ -78,69 +87,6 @@ func withMemberEvalCtx(t *testing.T, r *http.Request, userID string) *http.Reque
 		t.Fatalf("load member %s: %v", userID, err)
 	}
 	return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
-}
-
-// TestProjectWorkbench_FeatureFlagGate verifies Must-fix #4 on HTTP write routes:
-// when multica_v1 is disabled, classic project routes keep working
-// while workbench-only fields and endpoints return 403 feature_disabled.
-func TestProjectWorkbench_FeatureFlagGate(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("database not available")
-	}
-	h, _ := newWorkbenchHandler(t, false)
-	agentID := createHandlerTestAgent(t, "FlagGateAgent", []byte("[]"))
-
-	// Classic project create & update still succeed when flag is off.
-	var classic ProjectResponse
-	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
-		"title":       "Classic Project",
-		"description": "No workbench fields",
-	}), testUserID)).Want(http.StatusCreated).JSON(&classic)
-	cleanupCreatedProject(t, classic.ID, classic.ChatSessionID)
-
-	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+classic.ID, map[string]any{
-		"title": "Classic Project Updated",
-	}), testUserID), "id", classic.ID)).Want(http.StatusOK)
-
-	// Workbench fields on create -> 403 feature_disabled.
-	rec := httptest.NewRecorder()
-	h.CreateProject(rec, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
-		"title":         "Blocked Workbench Project",
-		"lead_agent_id": agentID,
-	}), testUserID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off CreateProject(lead_agent_id) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// Workbench fields on update -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.UpdateProject(rec, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+classic.ID, map[string]any{
-		"lead_agent_id": agentID,
-	}), testUserID), "id", classic.ID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off UpdateProject(lead_agent_id) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// EditProjectDescription -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.EditProjectDescription(rec, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/"+classic.ID+"/description-edit", map[string]any{
-		"description": "override",
-	}), testUserID), "id", classic.ID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off EditProjectDescription = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
-
-	// chat_turn autopilot create -> 403 feature_disabled.
-	rec = httptest.NewRecorder()
-	h.CreateAutopilot(rec, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/autopilots", map[string]any{
-		"title":          "Flagged Chat Turn",
-		"assignee_id":    agentID,
-		"execution_mode": "chat_turn",
-		"project_id":     classic.ID,
-	}), testUserID))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
-		t.Fatalf("flag-off CreateAutopilot(chat_turn) = %d %s, want 403 feature_disabled", rec.Code, rec.Body.String())
-	}
 }
 
 // TestProjectWorkbench_KickoffUTF8AndQueuedHandoff verifies Must-fix #6:
@@ -967,13 +913,19 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 		t.Fatalf("wakeup stayed active after clear Lead")
 	}
 
-	// Non-owner attempting to re-bind must be rejected with 403.
-	rec := httptest.NewRecorder()
-	h.UpdateProject(rec, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
-		"lead_agent_id": agentA,
-	}), otherMemberID), "id", proj.ID))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner re-bind status = %d %s, want 403", rec.Code, rec.Body.String())
+	// Another member's pick opens their own chat. It neither revives nor takes
+	// over the owner's (MUL-12129).
+	othersLead := dbfx.Agent(t, "Other member's lead", testRuntimeID, testutil.Cols{"owner_id": otherMemberID, "visibility": "private"})
+	var others ProjectResponse
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": othersLead,
+	}), otherMemberID), "id", proj.ID)).Want(http.StatusOK).JSON(&others)
+	cleanupProjectChat(t, *others.ChatSessionID)
+	if *others.ChatSessionID == sessionID || *others.ChatSessionOwnerID != otherMemberID {
+		t.Fatalf("another member's pick = chat %v of %v, want their own", *others.ChatSessionID, *others.ChatSessionOwnerID)
+	}
+	if sess, err := h.Queries.GetChatSession(ctx, parseUUID(sessionID)); err != nil || sess.Status != "archived" {
+		t.Fatalf("owner's chat after another member's pick = %q (err=%v), want archived", sess.Status, err)
 	}
 
 	// Owner re-binds back to Lead A -> 200, session active, check-in stays off, wakeup stays off.
@@ -2317,7 +2269,7 @@ func TestProjectWorkbench_QuietHours(t *testing.T) {
 	assertNext()
 	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false, checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
 
-	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
 	if err != nil || !resumed.CheckinEnabled || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed, err)
 	}
@@ -2403,7 +2355,7 @@ func TestProjectWorkbench_CheckinInstructionsAndDailyTime(t *testing.T) {
 
 	// An idle pause resumes on the same daily slot.
 	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false,checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
-	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
 	if err != nil || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed.CheckinNextAt, err)
 	}

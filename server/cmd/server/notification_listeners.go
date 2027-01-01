@@ -1201,7 +1201,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			}
 		}
 
-		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issue.ID, e.ActorType, e.ActorID, archiveActions...)
+		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issue.ID, e.ActorType, e.ActorID, pgtype.Timestamptz{}, archiveActions...)
 	})
 
 	bus.Subscribe(protocol.EventIssueLabelsChanged, func(e events.Event) {
@@ -1210,7 +1210,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			return
 		}
 		issueID, _ := payload["issue_id"].(string)
-		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, inbox.AutoArchiveLabelsPref)
+		inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, pgtype.Timestamptz{}, inbox.AutoArchiveLabelsPref)
 	})
 
 	// comment:created — notify all subscribers except the commenter
@@ -1332,7 +1332,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.
 		if authorType == "member" {
-			inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, inbox.AutoArchiveCommentPref)
+			inbox.ArchiveActorIssueInbox(ctx, queries, bus, e.WorkspaceID, issueID, e.ActorType, e.ActorID, pgtype.Timestamptz{}, inbox.AutoArchiveCommentPref)
 		}
 	})
 

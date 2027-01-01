@@ -1,5 +1,5 @@
 import { render } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ReducedMotionProvider } from "../../../lib/reduced-motion"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "../input-otp"
@@ -67,5 +67,31 @@ describe("InputOTP motion & invalid feedback", () => {
     for (const slot of container.querySelectorAll("[data-slot='input-otp-slot']")) {
       expect(slot).toHaveAttribute("aria-invalid", "true")
     }
+  })
+})
+
+describe("InputOTP selection timers", () => {
+  afterEach(() => vi.useRealTimers())
+
+  // input-otp re-syncs its selection on short timers after every value or focus
+  // change. Any that outlive the component fire without a `window` once jsdom
+  // is torn down and fail the whole run with an unhandled error.
+  it("leaves no timer running after a value change and unmount", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const otp = (value: string) => (
+      <InputOTP maxLength={2} value={value} onChange={() => {}}>
+        <InputOTPGroup>
+          <InputOTPSlot index={0} />
+          <InputOTPSlot index={1} />
+        </InputOTPGroup>
+      </InputOTP>
+    )
+
+    const { rerender, unmount } = render(otp("1"))
+    rerender(otp("12"))
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

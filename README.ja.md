@@ -109,7 +109,19 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 - **[タスクを割り当てる](https://multica.ai/docs/ja/assigning-issues) →** 同僚を指名するようにエージェントを担当者に選べば、あとはエージェントが引き受けます。
 - **[オートパイロット](https://multica.ai/docs/ja/autopilots) →** スタンドアップ、監査、レポートを cron で定期実行します。誰かがリマインドする必要はありません。
 - **[チャット](https://multica.ai/docs/ja/chat) →** ワークスペースに質問したり、何も登録せずに作業を始めたりできます。
-- **[プロジェクト](https://multica.ai/docs/ja/projects) →** 仕事をまとめ、エージェントがコンテキストとして必要とするリポジトリやドキュメントを紐付けます。
+
+## エージェントにはタスクリストではなく、目標を。
+
+*ほしい結果と、どこで止めるかを伝えるだけ。段取りは Lead Agent が考えます。*
+
+<p align="center">
+  <img src="docs/assets/readme/projects.webp" alt="Multica のプロジェクト。左は Lead Agent との非公開チャットで、目標を 2 件のタスクに分け、判断を 1 つ求めています。右はチームで共有するプロジェクトのタスクです" width="100%">
+</p>
+
+- **[プロジェクト](https://multica.ai/docs/ja/projects) →** Lead Agent が目標をタスクに分け、専門のエージェントやスクワッドに割り当てます。互いに依存しないタスクは並行して進みます。Lead Agent は進捗を追い、判断や確認が必要なときだけ戻ってきます。
+- **[会話は非公開、仕事は共有](https://multica.ai/docs/ja/projects#private-chat-and-shared-boundaries) →** 概要、タスク、リソースはチームで共有します。Lead Agent はメンバーがそれぞれ選び、会話は本人にしか見えません。
+- **コンテキストはプロジェクトに残る →** 目標、制約、リポジトリはプロジェクトにまとまり、どの作業も実際のタスクとして開いて確認できます。
+- **[はじめてのプロジェクト](https://multica.ai/docs/ja/first-project-tutorial) →** サンプルアプリを使い、一文の目標から自分で確認した機能まで進めます。
 
 ## 状況を把握し続ける。
 
@@ -135,7 +147,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 - **[ワークスペース](https://multica.ai/docs/ja/workspaces) →** エージェント、タスク、設定をチームごとに分けられます。
 - **[ロール](https://multica.ai/docs/ja/members-roles)と[アクセススコープ](https://multica.ai/docs/ja/agents#権限と-access) →** ゲストに特定のプロジェクトを共有し、ワークスペースのロールや各エージェントを実行できる人を設定できます。
 - **[セキュリティモデル](https://multica.ai/docs/ja/security-model) →** エージェントが何にアクセスでき、何にアクセスできないか。
-- **[Slack、Feishu/Lark、DingTalk、WeCom、Telegram、WeChat](https://multica.ai/docs/ja/channels) →** チームが普段やり取りしている場所から、エージェントに作業を頼み、その進み具合を追えます。WeChat は接続用 QR コードをスキャンしたアカウントからの DM のみ受け付けます。Feishu/Lark の新しい接続は、現在は中国本土の Feishu でのみ利用できます。DingTalk、WeCom、Telegram、WeChat は[コミュニティによるメンテナンス](https://multica.ai/docs/ja/community-maintained)です。
+- **[Slack、Feishu/Lark、DingTalk、WeCom、Telegram、WeChat](https://multica.ai/docs/ja/channels) →** チームが普段やり取りしている場所から、エージェントに作業を頼み、その進み具合を追えます。WeChat は接続用 QR コードをスキャンしたアカウントからの DM のみ受け付けます。Feishu/Lark の新しい接続は、現在は中国本土の Feishu でのみ利用できます。WeCom はセルフホスト専用です。DingTalk、WeCom、Telegram、WeChat は[コミュニティによるメンテナンス](https://multica.ai/docs/ja/community-maintained)です。
 - **Web、[デスクトップ](https://multica.ai/docs/ja/desktop-app)、[モバイル](https://multica.ai/docs/ja/mobile-app) →** macOS、Windows、Linux、iPhone、iPad で同じワークスペースを使えます。iOS アプリは現在ソースからビルドする形で、まだ App Store では提供していません。
 - **[CLI と API](https://multica.ai/docs/ja/cli) →** すべての機能をスクリプトから操作できます。エージェントも、あなたと同じ CLI で Multica を操作します。
 
@@ -247,6 +259,7 @@ Gemini CLI には対応していません。組み込みツールから削除さ
 | やりたいこと | 最初に読むもの |
 | --- | --- |
 | 今日からエージェントに何かをさせたい | [クイックスタート](https://multica.ai/docs/ja/cloud-quickstart) · [チュートリアル](https://multica.ai/docs/ja/tutorial) |
+| タスクではなく目標を任せたい | [プロジェクト](https://multica.ai/docs/ja/projects) · [はじめてのプロジェクト](https://multica.ai/docs/ja/first-project-tutorial) |
 | 各部分がどう組み合わさっているかを理解したい | [コアコンセプト](https://multica.ai/docs/ja/concepts) · [Multica の仕組み](https://multica.ai/docs/ja/how-multica-works) |
 | チームでエージェントを共有したい | [エージェントプールの共有](https://multica.ai/docs/ja/team-agent-pool) · [メンバーとロール](https://multica.ai/docs/ja/members-roles) · [スクワッド](https://multica.ai/docs/ja/squads) |
 | エージェントを作成して設定したい | [エージェント](https://multica.ai/docs/ja/agents) · [エージェントの作成](https://multica.ai/docs/ja/agents-create) · [スキル](https://multica.ai/docs/ja/skills) |

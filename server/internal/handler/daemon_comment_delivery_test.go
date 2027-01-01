@@ -984,7 +984,8 @@ func TestClaimTaskByRuntime_FinalizationFailureRequeuesImmediately(t *testing.T)
 	// shared service and restore it when the test ends. failingHandler shares the
 	// same *TaskService pointer, so it observes the failing starter.
 	originalTxStarter := testHandler.TaskService.TxStarter
-	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 2}
+	// Begin 1 lists the claim candidates, 2 claims the task, 3 finalizes it.
+	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 3}
 	defer func() { testHandler.TaskService.TxStarter = originalTxStarter }()
 
 	w := httptest.NewRecorder()

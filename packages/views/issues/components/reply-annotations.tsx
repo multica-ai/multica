@@ -6,7 +6,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
-import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
+import { trimQuoteBlankLines, type ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
 import { useT } from "../../i18n";
 
 export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnotation, className = "mb-2" }: {
@@ -51,7 +51,7 @@ export function ReplyAnnotations({ draftKey, annotations, disabled, onEditAnnota
                   else setUnavailable(annotation.id);
                 }}>
                 <blockquote className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">
-                  {annotation.quote}
+                  {trimQuoteBlankLines(annotation.quote)}
                 </blockquote>
                 {annotation.note && <p className="mt-1 whitespace-pre-wrap break-words">{annotation.note}</p>}
               </button>

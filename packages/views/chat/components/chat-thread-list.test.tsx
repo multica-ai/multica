@@ -20,6 +20,11 @@ import enIssues from "../../locales/en/issues.json";
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
 
+const shell = vi.hoisted(() => ({ v1Enabled: false }));
+vi.mock("../../layout/app-shell-context", () => ({
+  useAppShell: () => (shell.v1Enabled ? { v1Enabled: true } : null),
+}));
+
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
     <span data-testid={`avatar-${actorId}`} />
@@ -131,6 +136,20 @@ function renderList(
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
+
+describe("ChatThreadList unread count", () => {
+  it.each([
+    [true, "text-brand"],
+    [false, "text-white"],
+  ])("follows the layout's badge style (1.0: %s)", (v1Enabled, className) => {
+    shell.v1Enabled = v1Enabled;
+    renderList(null, {
+      renderedSessions: [makeSession({ id: "s1", has_unread: true, unread_count: 2 })],
+    });
+    shell.v1Enabled = false;
+    expect(screen.getByText("2")).toHaveClass(className);
+  });
+});
 
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {

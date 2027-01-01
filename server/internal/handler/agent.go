@@ -317,6 +317,42 @@ func openclawModelOverride(raw []byte) string {
 	return strings.TrimSpace(rc.ModelOverride)
 }
 
+// runtimeBriefConfigKey is the runtime_config key that selects an agent's
+// runtime brief. The daemon reads it in
+// server/internal/daemon/runtime_brief_mode.go.
+const runtimeBriefConfigKey = "runtime_brief"
+
+// withoutRuntimeBrief returns runtime_config without the runtime brief choice,
+// for a claim made while the minimal_runtime_brief flag is off. Every other
+// key is forwarded as stored, and a payload left empty is omitted like any
+// empty runtime_config. The key is matched without regard to case because the
+// daemon's decoder matches it that way.
+func withoutRuntimeBrief(raw json.RawMessage) json.RawMessage {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		// Not an object, so the daemon cannot read the key from it either.
+		return raw
+	}
+	found := false
+	for key := range cfg {
+		if strings.EqualFold(key, runtimeBriefConfigKey) {
+			delete(cfg, key)
+			found = true
+		}
+	}
+	if !found {
+		return raw
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
@@ -408,6 +444,10 @@ type AgentTaskResponse struct {
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
 
+	// NeedsVerificationFrom is the user whose two-step verification this run
+	// waits for (status "deferred"); empty when it waits for none.
+	NeedsVerificationFrom string `json:"needs_verification_from,omitempty"`
+
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
@@ -482,17 +522,18 @@ type AgentTaskResponse struct {
 	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
 	// (Provider == "multica_cli") needs a daemon-managed local auth sidecar.
-	AppsGatewayToken   string                `json:"apps_gateway_token,omitempty"`
-	Repos              []RepoData            `json:"repos,omitempty"`
-	ProjectID          string                `json:"project_id,omitempty"`          // issue's project, when present
-	ProjectTitle       string                `json:"project_title,omitempty"`       // for surfacing in agent context
-	ProjectDescription string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
-	ProjectArchived    bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
-	ProjectResources   []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
-	CreatedAt          string                `json:"created_at"`
-	PriorSessionID     string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
-	IsProjectMainChat  bool                  `json:"is_project_main_chat,omitempty"`
-	PriorWorkDir       string                `json:"prior_work_dir,omitempty"` // work_dir from a previous task on same issue
+	AppsGatewayToken        string                `json:"apps_gateway_token,omitempty"`
+	Repos                   []RepoData            `json:"repos,omitempty"`
+	ProjectID               string                `json:"project_id,omitempty"`          // issue's project, when present
+	ProjectTitle            string                `json:"project_title,omitempty"`       // for surfacing in agent context
+	ProjectDescription      string                `json:"project_description,omitempty"` // durable project-level context injected into the brief
+	ProjectArchived         bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
+	ProjectResources        []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
+	CreatedAt               string                `json:"created_at"`
+	PriorSessionID          string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	IsProjectMainChat       bool                  `json:"is_project_main_chat,omitempty"`
+	ProjectChatMemberLocale string                `json:"project_chat_member_locale,omitempty"` // saved UI locale of this private project chat's member; optional and ignored by installed daemons
+	PriorWorkDir            string                `json:"prior_work_dir,omitempty"`             // work_dir from a previous task on same issue
 	// ModelOverride snapshots the agent's persistent OpenClaw model override at
 	// claim time. Later config edits affect subsequent claims, not this payload.
 	// Mirrors internal/daemon/types.go with the same JSON name; empty for other
@@ -549,6 +590,11 @@ type AgentTaskResponse struct {
 	NewCommentsSince      string                 `json:"new_comments_since,omitempty"`      // RFC3339 anchor (last run's started_at) the count is measured from; omitempty so old daemons ignore it. Suppressed with the count when the delta is zero — NewCommentsDeltaKnown, not this field, is what says the server looked
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
+
+	// StartProgressPublished is set only on the start response. It tells the
+	// daemon that the server published the run's start milestone, so the daemon
+	// must not report it. Absent on older servers, which rely on that report.
+	StartProgressPublished bool `json:"start_progress_published,omitempty"`
 
 	// MUL-8218: set only when the trigger comment was edited AFTER the run
 	// whose session this claim resumes had started, so that session's history
@@ -718,6 +764,10 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	// RequestedAt is when the caller asked for the work an agent handoff, an
+	// automatic retry or a wakeup now continues. Only the workspace task snapshot sets it, on the
+	// caller's own active runs.
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -1003,6 +1053,10 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	if t.HandoffNote.Valid {
 		handoffNote = t.HandoffNote.String
 	}
+	needsVerificationFrom := ""
+	if service.TaskHeldForVerification(t) {
+		needsVerificationFrom = uuidToString(t.OriginatorUserID)
+	}
 	return AgentTaskResponse{
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
@@ -1026,6 +1080,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		IssueID:                uuidToString(t.IssueID),
 		WorkspaceID:            workspaceID,
 		Status:                 t.Status,
+		NeedsVerificationFrom:  needsVerificationFrom,
 		Priority:               t.Priority,
 		DispatchedAt:           timestampToPtr(t.DispatchedAt),
 		StartedAt:              timestampToPtr(t.StartedAt),
@@ -1314,12 +1369,31 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := requestUserID(r)
 
+	needsFullRows := agentListNeedsFullRows(r)
 	var agents []db.Agent
 	var err error
-	if r.URL.Query().Get("include_archived") == "true" {
-		agents, err = h.Queries.ListAllAgents(r.Context(), parseUUID(workspaceID))
+	if needsFullRows {
+		if r.URL.Query().Get("include_archived") == "true" {
+			agents, err = h.Queries.ListAllAgents(r.Context(), parseUUID(workspaceID))
+		} else {
+			agents, err = h.Queries.ListAgents(r.Context(), parseUUID(workspaceID))
+		}
 	} else {
-		agents, err = h.Queries.ListAgents(r.Context(), parseUUID(workspaceID))
+		// Summary clients read prompts and skill descriptions from the agent
+		// detail endpoint, so leave `instructions` in the database instead of
+		// de-TOASTing every row and trimming it during serialization.
+		rows, listErr := h.Queries.ListAgentSummaries(r.Context(), db.ListAgentSummariesParams{
+			WorkspaceID:     parseUUID(workspaceID),
+			IncludeArchived: r.URL.Query().Get("include_archived") == "true",
+		})
+		if listErr != nil {
+			err = listErr
+		} else {
+			agents = make([]db.Agent, len(rows))
+			for i, row := range rows {
+				agents[i] = db.Agent(row)
+			}
+		}
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agents")
@@ -1348,8 +1422,21 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Batch-load skills for all agents to avoid N+1.
-	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
+	// Batch-load skills for all agents to avoid N+1. Summary clients do not
+	// receive skill descriptions, so skip reading them from the skill rows.
+	var skillRows []db.ListAgentSkillsByWorkspaceRow
+	if needsFullRows {
+		skillRows, err = h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
+	} else {
+		var summaryRows []db.ListAgentSkillSummariesByWorkspaceRow
+		summaryRows, err = h.Queries.ListAgentSkillSummariesByWorkspace(r.Context(), parseUUID(workspaceID))
+		if err == nil {
+			skillRows = make([]db.ListAgentSkillsByWorkspaceRow, len(summaryRows))
+			for i, row := range summaryRows {
+				skillRows[i] = db.ListAgentSkillsByWorkspaceRow(row)
+			}
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -1435,6 +1522,75 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeAgentList(w, r, visible)
+}
+
+// AgentNameResponse is all a member learns about an agent they may not open.
+type AgentNameResponse struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	AvatarURL *string `json:"avatar_url"`
+}
+
+// ListAgentNames returns the name and avatar of the agents ListAgents leaves
+// out for this member but that appear in issues, projects and docs they can
+// read. ListAgents itself stays the directory: clients build pickers and
+// profile links from it, so an agent the member may not open cannot be added
+// there. Agents, owners and admins are listed every agent and get none here.
+func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	names := []AgentNameResponse{}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	if actorType != "member" || roleAllowed(member.Role, "owner", "admin") || projectaccess.IsGuestRole(member.Role) {
+		writeJSON(w, http.StatusOK, names)
+		return
+	}
+	access, err := h.Queries.ListAgentAccessRows(r.Context(), member.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	agents := agentAccessFromUserRows(access)
+	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, member.Role)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	var unlisted []pgtype.UUID
+	for _, a := range agents {
+		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, member.Role) {
+			unlisted = append(unlisted, a.ID)
+		}
+	}
+	if len(unlisted) == 0 {
+		writeJSON(w, http.StatusOK, names)
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListMetAgentNames(r.Context(), db.ListMetAgentNamesParams{
+		WorkspaceID:      member.WorkspaceID,
+		ViewerID:         h.docViewerID(r),
+		AgentIds:         unlisted,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	for _, row := range rows {
+		names = append(names, AgentNameResponse{
+			ID:        uuidToString(row.ID),
+			Name:      row.Name,
+			AvatarURL: h.resolveAvatarURLPtr(textToPtr(row.AvatarUrl)),
+		})
+	}
+	writeJSON(w, http.StatusOK, names)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -2723,6 +2879,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.submitInstructionChange(w, r, existing, req, rawFields) {
+		return
+	}
+	if !h.verifyAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
+		return
+	}
+
 	// Paid feature check after every permission and validation check above.
 	var invocationAdmission featureAdmission
 	if invocationAddition {
@@ -2823,6 +2986,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if pendingMovedTo.Valid {
+			// Runs held for the old machine wait for a verification that may no
+			// longer be needed, or for another machine's now.
+			held, err := h.Queries.ListHeldTasksForAgent(r.Context(), existing.ID)
+			if err == nil {
+				err = h.TaskService.RecheckHeldRuns(r.Context(), held)
+			}
+			if err != nil {
+				slog.Warn("update agent: recheck held runs failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+			}
 			h.TaskService.NotifyRuntimeMayHaveWork(pendingMovedTo)
 		}
 	}
@@ -3801,8 +3973,44 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
+	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
+// active issue runs that they did not start themselves: an agent, a wakeup or
+// an automatic retry (which copies direct_human) did. The Inbox compares it
+// with a notification's time to tell whether the viewer asked for more work
+// after it. Limited to those runs because every client reads the snapshot often.
+// Best-effort: without it, the Inbox keeps the issue in Needs me.
+func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if viewerID == "" {
+		return
+	}
+	byID := make(map[string]*TaskAttribution)
+	var ids []pgtype.UUID
+	for i, t := range tasks {
+		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
+			t.Status == "completed" || t.Status == "failed" ||
+			(t.OriginatorSource.String == attribution.SourceDirectHuman.String() && !t.RetryOfTaskID.Valid) ||
+			uuidToString(t.OriginatorUserID) != viewerID {
+			continue
+		}
+		byID[uuidToString(t.ID)] = resp[i].Attribution
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListTaskRequestTimes(ctx, ids)
+	if err != nil {
+		slog.Warn("agent task snapshot: resolve request times failed", "error", err)
+		return
+	}
+	for _, row := range rows {
+		byID[uuidToString(row.TaskID)].RequestedAt = timestampToString(row.RequestedAt)
+	}
 }
 
 // hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on

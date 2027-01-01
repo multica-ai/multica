@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -41,6 +42,7 @@ import {
   ListChevronsDownUp,
   ListChevronsUpDown,
   Lock,
+  Monitor,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -125,6 +127,7 @@ import {
   ISSUE_DRAG_OVERLAY_CLASS,
 } from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
   ConfirmVisibilityChangeDialog,
@@ -425,6 +428,7 @@ function InlineNameInput({
   placeholder,
   maxLength,
   ariaLabel,
+  creating = false,
   onCommit,
   onCancel,
 }: {
@@ -432,6 +436,8 @@ function InlineNameInput({
   placeholder?: string;
   maxLength: number;
   ariaLabel: string;
+  /** Names something that does not exist yet, so leaving the page drops it. */
+  creating?: boolean;
   onCommit: (value: string) => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -439,6 +445,9 @@ function InlineNameInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const finishedRef = useRef(false);
   const readyForBlurRef = useRef(false);
+  useSaveOnLeave(() => {
+    if (!creating) inputRef.current?.blur();
+  });
 
   useEffect(() => {
     const focusInput = () => {
@@ -591,6 +600,7 @@ function DocTreeSettingsPopover({
 
 export function DocTree({ leading }: { leading?: ReactNode } = {}) {
   const { t } = useT("docs");
+  const { t: tCommon } = useT("common");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
@@ -1007,7 +1017,7 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
       typeof navigation.getShareableUrl === "function"
         ? navigation.getShareableUrl(path)
         : path;
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(url, "_blank", "noopener");
   };
 
   const openDocInNewWindow = navigation.openDocInNewWindow
@@ -1016,6 +1026,11 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
           p.docDetail(doc.id),
           doc.title || t(($) => $.untitled),
         );
+      }
+    : undefined;
+  const openDocInDesktop = navigation.openInDesktop
+    ? (doc: DocSummary) => {
+        navigation.openInDesktop?.(p.docDetail(doc.id));
       }
     : undefined;
 
@@ -1060,6 +1075,12 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
                 <DropdownMenuItem onClick={() => openDocInNewWindow(target.item)}>
                   <AppWindow />
                   {t(($) => $.actions.open_in_new_window)}
+                </DropdownMenuItem>
+              )}
+              {openDocInDesktop && (
+                <DropdownMenuItem onClick={() => openDocInDesktop(target.item)}>
+                  <Monitor />
+                  {tCommon(($) => $.navigation.open_in_desktop)}
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
@@ -1192,6 +1213,7 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
               placeholder={t(($) => $.tree.folder_name_placeholder)}
               maxLength={200}
               ariaLabel={t(($) => $.actions.new_folder)}
+              creating
               onCommit={(title) =>
                 void commitInlineCreateFolder(parent, scope, title)
               }
@@ -1430,20 +1452,26 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
               </PanelSection>
             </>
           )}
-          <DragOverlay dropAnimation={dropAnimation}>
-            {dragged && (
-              <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
-                {dragged.kind === "folder" ? (
-                  <Folder className="size-4 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+          {/* Fixed to the viewport, so it cannot live in PanelBody: the
+              scroll fade's containment would offset it by the panel. */}
+          {typeof document !== "undefined" &&
+            createPortal(
+              <DragOverlay dropAnimation={dropAnimation}>
+                {dragged && (
+                  <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
+                    {dragged.kind === "folder" ? (
+                      <Folder className="size-4 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="min-w-0 truncate">
+                      {dragged.item.title || t(($) => $.untitled)}
+                    </span>
+                  </div>
                 )}
-                <span className="min-w-0 truncate">
-                  {dragged.item.title || t(($) => $.untitled)}
-                </span>
-              </div>
+              </DragOverlay>,
+              document.body,
             )}
-          </DragOverlay>
         </DndContext>
       </PanelBody>
       <MoveDialog

@@ -11,14 +11,15 @@ import { useAuthStore } from "@multica/core/auth";
 import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
+  V1_SIDEBAR_AGENTS_ENABLED,
   agentEntryKey,
   getV1LatestChatByAgent,
   isV1AgentInSidebar,
   resolveV1SidebarAgents,
   squadEntryKey,
-  useV1SidebarActions,
   useV1SidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "./use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { useT } from "../i18n";
@@ -41,7 +42,7 @@ function useV1AgentSidebarState(
   const qc = useQueryClient();
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarActions = useV1SidebarEdits(wsId);
 
   const needsSessionLookup = entry.kind === "agent" && lastChatAtOverride === undefined;
   const { data: sessions = EMPTY_SESSIONS } = useQuery({
@@ -198,7 +199,7 @@ export function V1AgentSidebarMenuItem({
       ? Boolean(entry.agent.archived_at)
       : Boolean(entry.squad.archived_at);
 
-  if (!shell?.v1Enabled || archived) return null;
+  if (!V1_SIDEBAR_AGENTS_ENABLED || !shell?.v1Enabled || archived) return null;
 
   return (
     <V1AgentSidebarMenuItemGate

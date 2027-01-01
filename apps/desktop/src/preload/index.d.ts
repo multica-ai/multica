@@ -24,6 +24,7 @@ import type {
   LocalRuntimeProbe,
   StorageCleanRequest,
   StorageCleanResult,
+  StorageFetchOptions,
   StorageFetchResult,
   StorageRevealResult,
 } from "../shared/daemon-types";
@@ -116,6 +117,7 @@ interface DesktopAPI {
     itemId: string;
     issueKey?: string;
     chatSessionId?: string;
+    projectId?: string;
     title: string;
     body: string;
   }) => void;
@@ -136,6 +138,7 @@ interface DesktopAPI {
       itemId: string;
       issueKey?: string;
       chatSessionId?: string;
+      projectId?: string;
     }) => void,
   ) => () => void;
   /** Listen for native macOS back/forward swipe gestures. Returns an unsubscribe function. */
@@ -310,7 +313,7 @@ interface DaemonAPI {
   stopLogStream: () => void;
   onLogLine: (callback: (line: string) => void) => () => void;
   openLogFile: () => Promise<{ success: boolean; error?: string }>;
-  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }) => Promise<StorageFetchResult>;
+  getStorage: (opts?: StorageFetchOptions) => Promise<StorageFetchResult>;
   cleanStorage: (req: StorageCleanRequest) => Promise<StorageCleanResult>;
   revealStoragePath: (targetPath: string) => Promise<StorageRevealResult>;
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,21 +33,57 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return service.ComputeNextRun(cronExpr, timezone)
 }
 
-// nextRunTimestamp maps a computed next run onto the nullable next_run_at
-// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
-// the cron library reports "no next occurrence" as the zero time: that is
-// stored as NULL, not as a next run in year 0001.
-func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+func computeNextRunForAutopilot(ctx context.Context, q *db.Queries, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
 	var wsQuiet *service.CheckinQuietHours
-	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+	if ws, err := q.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
 		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 	}
 	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
 	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
 }
 
+// nextRunTimestamp maps a computed next run onto the nullable next_run_at
+// column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
+// the cron library reports "no next occurrence" as the zero time: that is
+// stored as NULL, not as a next run in year 0001.
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
+}
+
+// quietHoursRefreshBatch bounds how many autopilots refreshAutopilotsNextRun
+// reads, and how many triggers it writes, in one statement.
+const quietHoursRefreshBatch = 100
+
+// refreshAutopilotsNextRun recomputes the display-only next_run_at of the
+// autopilots' schedule triggers after the quiet hours that apply to them
+// changed. All of them must resolve to the same quietHours.
+func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs []pgtype.UUID, quietHours service.CheckinQuietHours) error {
+	now := time.Now()
+	for ids := range slices.Chunk(autopilotIDs, quietHoursRefreshBatch) {
+		triggers, err := q.ListScheduleTriggersForAutopilots(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("list schedule triggers: %w", err)
+		}
+		// One autopilot can have any number of triggers.
+		for batch := range slices.Chunk(triggers, quietHoursRefreshBatch) {
+			var params db.RefreshTriggersNextRunParams
+			for _, trig := range batch {
+				next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				if err != nil {
+					continue // An unreadable schedule keeps the time it shows.
+				}
+				params.TriggerIds = append(params.TriggerIds, trig.ID)
+				params.NextRunAts = append(params.NextRunAts, nextRunTimestamp(next))
+			}
+			if len(params.TriggerIds) == 0 {
+				continue
+			}
+			if err := q.RefreshTriggersNextRun(ctx, params); err != nil {
+				return fmt.Errorf("refresh next runs: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -1435,28 +1472,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if params.QuietHoursSet {
-		if triggers, tErr := qtx.ListAutopilotTriggers(r.Context(), autopilot.ID); tErr == nil {
-			var wsQuiet *service.CheckinQuietHours
-			if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
-				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
-			}
-			effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
-			now := time.Now()
-			for _, trig := range triggers {
-				if trig.Kind != "schedule" || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
-					continue
-				}
-				tz := "UTC"
-				if trig.Timezone.Valid && trig.Timezone.String != "" {
-					tz = trig.Timezone.String
-				}
-				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
-					_ = qtx.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
-						ID:        trig.ID,
-						NextRunAt: nextRunTimestamp(next),
-					})
-				}
-			}
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+		if err := refreshAutopilotsNextRun(r.Context(), qtx, []pgtype.UUID{autopilot.ID}, effQuiet); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
+			return
 		}
 	}
 
@@ -1522,9 +1545,6 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 	projectID pgtype.UUID,
 	targetChatSessionID pgtype.UUID,
 ) (pgtype.UUID, bool) {
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return pgtype.UUID{}, false
-	}
 	if !projectID.Valid {
 		writeError(w, http.StatusBadRequest, "chat_turn execution_mode requires a project_id")
 		return pgtype.UUID{}, false
@@ -1545,6 +1565,16 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		writeProjectArchived(w)
 		return pgtype.UUID{}, false
 	}
+	chat, err := service.ProjectChatForUser(r.Context(), qtx, project, actor.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		return pgtype.UUID{}, false
+	}
+	if !chat.IsOriginal() && !chat.Project.ChatSessionID.Valid {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	project = chat.Project
 	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
 		return pgtype.UUID{}, false
@@ -1588,7 +1618,7 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		return pgtype.UUID{}, false
 	}
 	actorID := uuidToString(actor.UserID)
-	if !h.canInvokeAgent(r.Context(), leadAgent, "member", actorID, actorID, workspaceID) {
+	if !canInvokeAgentWithQueries(r.Context(), qtx, leadAgent, "member", actorID, actorID, workspaceID) {
 		writeError(w, http.StatusForbidden, "you do not have access to this project's Lead Agent")
 		return pgtype.UUID{}, false
 	}
@@ -1957,7 +1987,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), h.Queries, ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2202,7 +2232,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 		// Private-leader gate: the member configuring the autopilot must have
 		// access to the private leader, same as validateAssigneePair.
 		actorType, actorID := h.resolveActor(r, requestUserID(r), util.UUIDToString(workspaceID))
-		if !h.canInvokeAgent(r.Context(), leader, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), util.UUIDToString(workspaceID)) {
+		if !canInvokeAgentWithQueries(r.Context(), q, leader, actorType, actorID, invokeOriginatorWithQueries(r, q, actorType, actorID), util.UUIDToString(workspaceID)) {
 			writeError(w, http.StatusForbidden, "cannot assign autopilot to squad with private leader")
 			return false
 		}
@@ -2340,7 +2370,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
+		t, err := computeNextRunForAutopilot(r.Context(), qtx, ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

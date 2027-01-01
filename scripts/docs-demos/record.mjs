@@ -29,7 +29,6 @@ if (!env.PORT || !/^dev-/.test(env.MULTICA_DEV_PROFILE ?? "")) {
 }
 
 const outDir = join(repoRoot, "apps/docs/public/videos/demos");
-const manifestJsonPath = join(outDir, "manifest.json");
 const manifestTsPath = join(repoRoot, "apps/docs/components/demos/clip-manifest.ts");
 mkdirSync(outDir, { recursive: true });
 
@@ -1205,21 +1204,85 @@ function buildScenarios(ctx) {
     },
 
     project: async (browser, theme) => {
-      return recordClip(browser, "project", theme, `/projects/${ctx.project.id}`, async ({ page, mark, setPoster }) => {
-        mark("overview");
-        await sleep(750);
-        setPoster();
-
-        mark("issues");
-        if (!(await clickButtonInZone(page, /^Issues/i, { minX: 300, maxY: 80, pauseAfter: 900 }))) {
-          await trySmoothClick(page, page.getByRole("tab", { name: /^Issues/i }).first(), { pauseAfter: 900 });
-        }
-
-        mark("resources");
-        if (!(await clickButtonInZone(page, /^Activity$/i, { minX: 300, maxY: 80, pauseAfter: 900 }))) {
-          await clickButtonInZone(page, /^Overview$/i, { minX: 300, maxY: 80, pauseAfter: 900 });
-        }
+      clearStaleQueuedTasks();
+      const lead = await ensureAgent(
+        "Product Lead",
+        "Plans the work, hands out issues, and follows them through.",
+        "Suggest a plan, wait for confirmation, then create issues and follow them.",
+      );
+      // One project per theme, removed with its issues afterwards, so both takes start from the same sidebar.
+      const project = await api("POST", "/api/projects", {
+        title: "Feedback list export",
+        description: "Let the support team export feedback as CSV.\n\n- Deliver a version we can try locally\n- Don't deploy or publish it",
+        status: "in_progress",
+        priority: "high",
+        lead_type: "member",
+        lead_id: ctx.me.id,
+        lead_agent_id: lead.id,
+        resources: [{ resource_type: "github_repo", resource_ref: { url: "https://github.com/acme/feedback-list" } }],
       });
+      const sessionId = project.chat_session_id;
+      const claimLeadTurn = async () => {
+        const task = await claimTaskMatching((t) => t.chat_session_id === sessionId, 6000);
+        if (!task) throw new Error("project: the Lead Agent turn was never queued");
+        await startTask(task.id);
+        return task;
+      };
+      await api("POST", `/api/chat/sessions/${sessionId}/messages`, {
+        content: "Add CSV export to the feedback list. Give me a version I can try, and don't ship it yet.",
+      });
+      const planTurn = await claimLeadTurn();
+      await completeTask(
+        planTurn.id,
+        "I'd split this into two issues:\n\n1. **Build the export** for Engineer\n2. **Check the file against the list** for Reviewer\n\nNothing gets deployed. Shall I create them and start?",
+      );
+
+      const issueIds = [];
+      try {
+        return await recordClip(browser, "project", theme, `/projects/${project.id}`, async ({ page, mark, setPoster }) => {
+          mark("goal");
+          await sleep(900);
+          const input = page.locator('[data-mc="chat-input-editor"] [contenteditable="true"]').first();
+          await smoothClick(page, input, { pauseAfter: 150 });
+          await page.keyboard.type("Looks good, go ahead.", { delay: 22 });
+          await sleep(250);
+          await page.keyboard.press("ControlOrMeta+Enter");
+
+          const turn = await claimLeadTurn();
+          await sleep(500);
+          mark("issues");
+          const createIssue = (title, status, agent, description, blockedBy = []) =>
+            api("POST", "/api/issues", {
+              title,
+              description,
+              status,
+              priority: "high",
+              project_id: project.id,
+              assignee_type: "agent",
+              assignee_id: agent.id,
+              blocked_by: blockedBy,
+              allow_duplicate: true,
+            });
+          const build = await createIssue("Add CSV export to the feedback list", "in_progress", ctx.engineer, "Export button above the list. Do not deploy.");
+          const check = await createIssue("Check the exported file against the list", "todo", ctx.reviewer, "Compare IDs, titles, and order.", [build.id]);
+          issueIds.push(build.id, check.id);
+          await completeTask(
+            turn.id,
+            `Both are created, and Engineer has started:\n\n- [${build.identifier}](mention://issue/${build.id})\n- [${check.identifier}](mention://issue/${check.id})\n\nOne decision for you: should the file include **all feedback**, or **only the filtered results**?`,
+          );
+          const buildTask = await claimTaskMatching((t) => t.issue_id === build.id, 6000);
+          if (buildTask) await startTask(buildTask.id);
+          await sleep(1900);
+          setPoster();
+          await sleep(500);
+
+          mark("overview");
+          await smoothClick(page, page.getByRole("tab", { name: "Overview" }), { pauseAfter: 1500 });
+        });
+      } finally {
+        for (const id of issueIds) await safeApi("DELETE", `/api/issues/${id}`);
+        await safeApi("DELETE", `/api/projects/${project.id}`);
+      }
     },
 
     skill: async (browser, theme) => {
@@ -1469,8 +1532,14 @@ function buildScenarios(ctx) {
   };
 }
 
+/** The committed manifest is the only copy, so `--only` keeps every other clip's timings. */
+function readManifest() {
+  if (!existsSync(manifestTsPath)) return {};
+  const source = readFileSync(manifestTsPath, "utf8");
+  return JSON.parse(source.slice(source.indexOf("= {", source.indexOf("CLIP_MANIFEST")) + 2, source.lastIndexOf(";")));
+}
+
 function writeManifest(manifest) {
-  writeFileSync(manifestJsonPath, `${JSON.stringify(manifest, null, 2)}\n`);
   const ts = `// Auto-generated by scripts/docs-demos/record.mjs — do not edit by hand.
 export interface ClipManifestTiming {
   duration: number;
@@ -1487,9 +1556,7 @@ export const CLIP_MANIFEST: Record<string, ClipManifestEntry> = ${JSON.stringify
 }
 
 async function main() {
-  const existingManifest = existsSync(manifestJsonPath)
-    ? JSON.parse(readFileSync(manifestJsonPath, "utf8"))
-    : {};
+  const existingManifest = readManifest();
   const shared = await seedShared();
   const scenarios = buildScenarios(shared);
   const browser = await chromium.launch();

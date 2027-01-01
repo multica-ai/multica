@@ -1549,6 +1549,36 @@ func (q *Queries) ListAutopilotIDsForCollaborator(ctx context.Context, userID pg
 	return items, nil
 }
 
+const listAutopilotIDsInheritingWorkspaceQuietHours = `-- name: ListAutopilotIDsInheritingWorkspaceQuietHours :many
+SELECT id FROM autopilot
+WHERE workspace_id = $1
+  AND status != 'archived'
+  AND quiet_hours IS NULL
+`
+
+// The autopilots a change of the workspace's default quiet hours applies to.
+// Their triggers are read separately, by autopilot id: autopilot_trigger has no
+// workspace_id, and a generic plan for the join reads every workspace's rows.
+func (q *Queries) ListAutopilotIDsInheritingWorkspaceQuietHours(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listAutopilotIDsInheritingWorkspaceQuietHours, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutopilotInboxTitlesByTaskIDs = `-- name: ListAutopilotInboxTitlesByTaskIDs :many
 SELECT t.id AS task_id,
        t.trigger_summary,
@@ -2061,36 +2091,33 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 	return items, nil
 }
 
-const listScheduleTriggersInheritingWorkspaceQuietHours = `-- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
-SELECT t.id, t.cron_expression, t.timezone
-FROM autopilot_trigger t
-JOIN autopilot a ON a.id = t.autopilot_id
-WHERE a.workspace_id = $1
-  AND a.status != 'archived'
-  AND a.quiet_hours IS NULL
-  AND t.kind = 'schedule'
-  AND t.cron_expression IS NOT NULL
-  AND t.cron_expression <> ''
+const listScheduleTriggersForAutopilots = `-- name: ListScheduleTriggersForAutopilots :many
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY($1::uuid[])
+  AND kind = 'schedule'
+  AND cron_expression <> ''
+ORDER BY id
 `
 
-type ListScheduleTriggersInheritingWorkspaceQuietHoursRow struct {
+type ListScheduleTriggersForAutopilotsRow struct {
 	ID             pgtype.UUID `json:"id"`
-	CronExpression pgtype.Text `json:"cron_expression"`
-	Timezone       pgtype.Text `json:"timezone"`
+	CronExpression string      `json:"cron_expression"`
+	Timezone       string      `json:"timezone"`
 }
 
-// Lists schedule triggers in a workspace whose autopilot inherits the
-// workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
-// updating workspace automation_quiet_hours can refresh their next_run_at.
-func (q *Queries) ListScheduleTriggersInheritingWorkspaceQuietHours(ctx context.Context, workspaceID pgtype.UUID) ([]ListScheduleTriggersInheritingWorkspaceQuietHoursRow, error) {
-	rows, err := q.db.Query(ctx, listScheduleTriggersInheritingWorkspaceQuietHours, workspaceID)
+// Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
+// idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
+// RefreshTriggersNextRun needs across batches.
+func (q *Queries) ListScheduleTriggersForAutopilots(ctx context.Context, autopilotIds []pgtype.UUID) ([]ListScheduleTriggersForAutopilotsRow, error) {
+	rows, err := q.db.Query(ctx, listScheduleTriggersForAutopilots, autopilotIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListScheduleTriggersInheritingWorkspaceQuietHoursRow{}
+	items := []ListScheduleTriggersForAutopilotsRow{}
 	for rows.Next() {
-		var i ListScheduleTriggersInheritingWorkspaceQuietHoursRow
+		var i ListScheduleTriggersForAutopilotsRow
 		if err := rows.Scan(&i.ID, &i.CronExpression, &i.Timezone); err != nil {
 			return nil, err
 		}
@@ -2484,6 +2511,42 @@ func (q *Queries) RecoverPartialAutopilotRun(ctx context.Context, id pgtype.UUID
 	return column_1, err
 }
 
+const refreshTriggersNextRun = `-- name: RefreshTriggersNextRun :exec
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE id = ANY($1::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE
+), refreshed AS (
+    SELECT unnest($1::uuid[]) AS id,
+           unnest($2::timestamptz[]) AS next_run_at
+)
+UPDATE autopilot_trigger t
+SET next_run_at = refreshed.next_run_at,
+    updated_at = now()
+FROM locked
+JOIN refreshed ON refreshed.id = locked.id
+WHERE t.id = ANY($1::uuid[])
+  AND t.id = locked.id
+  AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at
+`
+
+type RefreshTriggersNextRunParams struct {
+	TriggerIds []pgtype.UUID        `json:"trigger_ids"`
+	NextRunAts []pgtype.Timestamptz `json:"next_run_ats"`
+}
+
+// Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
+// trigger_ids[i]. A row that already holds its value is not written again.
+// Rows are locked in id order, so statements covering the same triggers cannot
+// deadlock; a transaction that runs several batches must pass ascending ids.
+// The UPDATE repeats the id filter because, with the join alone, the planner can
+// read the whole table to find the locked rows.
+func (q *Queries) RefreshTriggersNextRun(ctx context.Context, arg RefreshTriggersNextRunParams) error {
+	_, err := q.db.Exec(ctx, refreshTriggersNextRun, arg.TriggerIds, arg.NextRunAts)
+	return err
+}
+
 const resumeFailedWebhookIssueDelivery = `-- name: ResumeFailedWebhookIssueDelivery :one
 WITH candidate AS (
     SELECT retry.id AS retry_id, prior.id AS prior_id,
@@ -2723,9 +2786,17 @@ func (q *Queries) SetAutopilotTriggerPublisher(ctx context.Context, arg SetAutop
 }
 
 const setAutopilotTriggerPublishersByAutopilot = `-- name: SetAutopilotTriggerPublishersByAutopilot :exec
-UPDATE autopilot_trigger
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE autopilot_id = $1
+    ORDER BY id
+    FOR NO KEY UPDATE
+)
+UPDATE autopilot_trigger t
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
-WHERE autopilot_id = $1
+FROM locked
+WHERE t.autopilot_id = $1
+  AND t.id = locked.id
 `
 
 type SetAutopilotTriggerPublishersByAutopilotParams struct {
@@ -2739,6 +2810,9 @@ type SetAutopilotTriggerPublishersByAutopilotParams struct {
 // Such a change governs every trigger's future runs, so responsibility transfers to
 // the editing member for all of them; a per-trigger edit uses the single-trigger
 // variant so it never reassigns another trigger (MUL-4302).
+//
+// Rows are locked in id order, as in RefreshTriggersNextRun: the two can cover
+// the same triggers at once, and opposite orders deadlock.
 func (q *Queries) SetAutopilotTriggerPublishersByAutopilot(ctx context.Context, arg SetAutopilotTriggerPublishersByAutopilotParams) error {
 	_, err := q.db.Exec(ctx, setAutopilotTriggerPublishersByAutopilot, arg.AutopilotID, arg.PublishedByType, arg.PublishedByID)
 	return err

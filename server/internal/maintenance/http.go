@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +18,16 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
+// Server is the maintenance listener. Every request must carry the token it
+// writes to TokenPath when it starts.
+type Server struct {
+	*http.Server
+	port, token string
+}
+
 // NewServer is a separate listener; never mount its handler on the public router.
 // Empty port disables it. Only the port is configurable, never the bind address.
-func NewServer(port string, service *Service) (*http.Server, error) {
+func NewServer(port string, service *Service, accounts Accounts) (*Server, error) {
 	if port == "" {
 		return nil, nil
 	}
@@ -27,11 +35,30 @@ func NewServer(port string, service *Service) (*http.Server, error) {
 	if err != nil || n < 1 || n > 65535 {
 		return nil, fmt.Errorf("MAINTENANCE_PORT must be 1..65535")
 	}
-	return &http.Server{Addr: net.JoinHostPort("127.0.0.1", port), Handler: NewHandler(service),
-		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 15 * time.Second}, nil
+	port = strconv.Itoa(n)
+	token := rand.Text()
+	return &Server{port: port, token: token, Server: &http.Server{
+		Addr: net.JoinHostPort("127.0.0.1", port), Handler: requireToken(token, NewHandler(service, accounts)),
+		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 15 * time.Second}}, nil
 }
-func NewHandler(s *Service) http.Handler {
+
+// ListenAndServe publishes the token once the port is bound, so a second
+// process that cannot bind it never replaces the running server's token.
+func (s *Server) ListenAndServe() error {
+	ln, err := net.Listen("tcp", s.Addr)
+	if err != nil {
+		return err
+	}
+	if err := writeToken(s.port, s.token); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("write maintenance token: %w", err)
+	}
+	return s.Serve(ln)
+}
+
+func NewHandler(s *Service, accounts Accounts) http.Handler {
 	mux := http.NewServeMux()
+	handleAccounts(mux, accounts)
 	mux.HandleFunc("POST /maintenance/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var request CreateRequest
 		if !readRequest(w, r, &request) {
@@ -120,23 +147,28 @@ func readRequest(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+func errorStatus(err error) int {
+	switch {
+	case err == nil:
+		return http.StatusOK
+	case errors.Is(err, ErrInvalid):
+		return http.StatusBadRequest
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrAccountNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, ErrBusy), errors.Is(err, ErrConflict):
+		return http.StatusConflict
+	case errors.Is(err, ErrThrottled):
+		return http.StatusTooManyRequests
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 func respond(w http.ResponseWriter, j Job, err error) {
-	status := http.StatusOK
+	status := errorStatus(err)
 	message := ""
 	if err != nil {
 		message = err.Error()
-		switch {
-		case errors.Is(err, ErrInvalid):
-			status = http.StatusBadRequest
-		case errors.Is(err, ErrNotFound):
-			status = http.StatusNotFound
-		case errors.Is(err, ErrBusy), errors.Is(err, ErrConflict):
-			status = http.StatusConflict
-		case errors.Is(err, ErrThrottled):
-			status = http.StatusTooManyRequests
-		default:
-			status = http.StatusInternalServerError
-		}
 		slog.Warn("maintenance request failed", "job_id", j.ID, "revision", j.Revision, "error", err)
 	}
 	w.Header().Set("Content-Type", "application/json")

@@ -9,6 +9,7 @@ import { test, expect, type FileChooser, type Page } from "@playwright/test";
 // Tests read the mode from `data-doc-mode`. The few that exist in one mode only
 // skip in the other and say why; run both setups to cover everything.
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 type DocMode = "live" | "solo";
 
@@ -32,10 +33,7 @@ test.beforeEach(async ({ page }) => {
   const ws = await api.ensureWorkspace("Product team", `docs-${suffix}`);
   slug = ws.slug;
   await api.markUserOnboarded();
-  await page.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, api.getToken());
+  await signIn(page, api.getToken());
   await page.setViewportSize({ width: 1440, height: 1000 });
 });
 test.afterEach(async () => {
@@ -624,4 +622,48 @@ test("create a personal doc, publish it to a workspace folder, and reclaim it", 
   await expect.poll(async () => (await api.getDoc(docId)).visibility).toBe("private");
   expect((await api.getDoc(docId)).folder_id).toBeNull();
   await expect(privateBadge).toBeVisible();
+});
+
+test("mention a personal doc in an issue without showing its title to teammates", async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  const shot = { animations: "disabled", style: "nextjs-portal { display: none; }" } as const;
+  const doc = await api.createDoc("Launch plan draft", "Only for me.", undefined, "private");
+  const issue = await api.createIssue("Prepare the launch");
+  await page.goto(`/${slug}/issues/${issue.identifier}`);
+
+  // The composer is a static shell until it is clicked.
+  await page.getByTestId("comment-composer-shell").click();
+  const composer = page.locator('[data-mc=comment-composer] .ProseMirror[contenteditable="true"]').first();
+  await composer.click();
+  await page.keyboard.type("See @Launch plan");
+  const option = page.getByRole("button", { name: /Launch plan draft/ });
+  await expect(option.getByRole("img", { name: "Private doc" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("mention-private-doc.png"), ...shot });
+  await option.click();
+  // The author keeps seeing the real title.
+  await expect(composer.locator(".doc-chip")).toHaveText("Launch plan draft");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const link = page.locator(`a[href$="/docs/${doc.id}"]`);
+  await expect(link).toHaveText("Launch plan draft");
+  await page.screenshot({ path: info.outputPath("mention-author.png"), ...shot });
+
+  const teammate = new TestApiClient();
+  const email = `docs-teammate-${Date.now()}-${info.workerIndex}@multica.ai`;
+  await teammate.login(email, "Sam Rivera");
+  await api.addMemberByEmail(email);
+  await teammate.markUserOnboarded();
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
+  await signIn(context, teammate.getToken());
+  const other = await context.newPage();
+  await other.goto(`/${slug}/issues/${issue.identifier}`);
+  const hidden = other.locator(`a[href$="/docs/${doc.id}"]`);
+  await expect(hidden).toHaveText("Private doc");
+  await expect(other.getByText("Launch plan draft")).toHaveCount(0);
+  await other.screenshot({ path: info.outputPath("mention-teammate.png"), ...shot });
+  await hidden.click();
+  await expect(other.getByText("Doc not found", { exact: true })).toBeVisible();
+  await context.close();
 });

@@ -126,6 +126,19 @@ describe("AgentDetailInspector profile", () => {
     expect(onUpdate).toHaveBeenCalledExactlyOnceWith("agent-1", { name: "Mu" });
   });
 
+  it("saves a concurrency limit when the page goes away", async () => {
+    const onUpdate = vi.fn(async () => {});
+    renderProfileHarness(onUpdate);
+
+    const input = screen.getByLabelText("Concurrency");
+    input.focus();
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent(window, new Event("pagehide"));
+    await advance(0);
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith("agent-1", { max_concurrent_tasks: 3 });
+  });
+
   it("keeps the typed name when an optimistic save is rolled back", async () => {
     renderProfileHarness(async (_id, data) => {
       setAgent(data);

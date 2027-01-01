@@ -5,7 +5,7 @@
  *   - Live (under the StatusPill while a task is in flight), AND
  *   - Persisted (under the assistant bubble once the message has landed)
  *
- * Process steps (thinking / tool_use / tool_result / error) collapse
+ * Process steps (everything but text) collapse
  * behind a single "N steps" toggle. Final text is NOT rendered here —
  * the parent renders the assistant message's `content` (or the latest
  * streaming text) as its own markdown block.
@@ -20,6 +20,7 @@
  * starts closed (matches web's `OuterProcessFold` behaviour in
  * `packages/views/chat/components/chat-message-list.tsx`).
  */
+import { memo } from "react";
 import { View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { TaskMessagePayload } from "@multica/core/types";
@@ -29,6 +30,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 
 interface Props {
@@ -55,7 +57,11 @@ export function ChatTimeline({ items, isStreaming = false }: Props) {
         >
           <Ionicons name="chevron-forward" size={12} color="#71717a" />
           {isStreaming ? <StreamingDot /> : null}
-          <Text className="text-xs text-muted-foreground">
+          <Text
+            className="text-xs text-muted-foreground shrink"
+            numberOfLines={1}
+            style={TABULAR_NUMS}
+          >
             {t("timeline.steps_count", { count: processSteps.length })}
           </Text>
         </View>
@@ -78,7 +84,8 @@ function StreamingDot() {
   return <View className="h-1.5 w-1.5 rounded-full bg-primary" />;
 }
 
-function StepRow({ item }: { item: TaskMessagePayload }) {
+// A live run re-renders the list on every step; earlier rows have not changed.
+const StepRow = memo(function StepRow({ item }: { item: TaskMessagePayload }) {
   switch (item.type) {
     case "thinking":
       return <ThinkingRow item={item} />;
@@ -88,10 +95,12 @@ function StepRow({ item }: { item: TaskMessagePayload }) {
       return <ToolResultRow item={item} />;
     case "error":
       return <ErrorRow item={item} />;
+    case "notice":
+      return <NoticeRow item={item} />;
     default:
       return null;
   }
-}
+});
 
 function ThinkingRow({ item }: { item: TaskMessagePayload }) {
   const text = item.content ?? "";
@@ -132,14 +141,21 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
   // wrapping a static row in Collapsible adds a wasted tap target.
   if (!hasInput) {
     return (
-      <View className="py-0.5 flex-row items-center gap-1.5">
+      <View className="py-0.5 flex-row items-center gap-1.5 min-w-0">
         <View style={{ width: 12 }} />
-        <Text className="text-xs font-medium text-foreground">
+        <Text
+          className={
+            summary
+              ? "text-xs font-medium text-foreground shrink-0 max-w-[45%]"
+              : "flex-1 min-w-0 text-xs font-medium text-foreground"
+          }
+          numberOfLines={1}
+        >
           {item.tool ?? t("timeline.tool")}
         </Text>
         {summary ? (
           <Text
-            className="flex-1 text-xs text-muted-foreground"
+            className="flex-1 min-w-0 text-xs text-muted-foreground"
             numberOfLines={1}
           >
             {summary}
@@ -151,14 +167,21 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
   return (
     <Collapsible>
       <CollapsibleTrigger asChild>
-        <View className="py-0.5 flex-row items-center gap-1.5 active:opacity-70">
+        <View className="py-0.5 flex-row items-center gap-1.5 min-w-0 active:opacity-70">
           <Ionicons name="chevron-forward" size={12} color="#71717a" />
-          <Text className="text-xs font-medium text-foreground">
+          <Text
+            className={
+              summary
+                ? "text-xs font-medium text-foreground shrink-0 max-w-[45%]"
+                : "flex-1 min-w-0 text-xs font-medium text-foreground"
+            }
+            numberOfLines={1}
+          >
             {item.tool ?? t("timeline.tool")}
           </Text>
           {summary ? (
             <Text
-              className="flex-1 text-xs text-muted-foreground"
+              className="flex-1 min-w-0 text-xs text-muted-foreground"
               numberOfLines={1}
             >
               {summary}
@@ -229,6 +252,23 @@ function ErrorRow({ item }: { item: TaskMessagePayload }) {
       />
       <Text className="flex-1 text-xs text-destructive" numberOfLines={3}>
         {item.content || t("timeline.error")}
+      </Text>
+    </View>
+  );
+}
+
+function NoticeRow({ item }: { item: TaskMessagePayload }) {
+  if (!item.content) return null;
+  return (
+    <View className="py-0.5 flex-row items-start gap-1.5">
+      <Ionicons
+        name="warning-outline"
+        size={12}
+        color="#71717a"
+        style={{ marginTop: 2 }}
+      />
+      <Text className="flex-1 text-xs text-muted-foreground">
+        {item.content.trim()}
       </Text>
     </View>
   );

@@ -60,6 +60,11 @@ Moving issues on the board, in the list, and between swimlanes.
 - On drop, `createIssueDropAnimation` glides the overlay into its new slot and straightens it, 170ms, `UI_EASE_OUT`. The slot stays hidden with `visibility` until the overlay lands; hiding it with `opacity` would set off the slot's own opacity transition and flash it.
 - A cancelled drop, an intercepted one (a workflow block or handoff, an archived status, a no-op in a sort-locked view), and any drop under reduced motion skip the glide. Clear the ref you pass to `createIssueDropAnimation` in `onDragStart`, and set it in `onDragEnd` or `onDragCancel` when the move does not land.
 
+Reordering rows in the 1.0 sidebar, which move in place without an overlay.
+
+- `useSortableRow` glides the released row from the pointer to its slot, 150ms, `UI_EASE_OUT`. Reduced motion skips the glide.
+- `useHeldOrder` shows the dropped order in the same commit as the drop. An optimistic Query write renders a task later, and until then every row would jump back to its old place. Pass it the write's promise, so a failed write gives the saved order back.
+
 ### Content switch
 
 Tabs, views, a filter that changes a list, the next or previous item in a detail pane.
@@ -89,7 +94,7 @@ Counts, progress, copy, send/stop, save state, toggles.
 
 An animated container must not break the controls inside it, while it moves or after it settles.
 
-- Clip only while the size changes. A permanent `overflow-hidden` cuts off the focus rings and drop rings of the rows inside it. `PanelDisclosure` in `packages/views/layout/panel-nav.tsx` toggles `overflow-hidden` from its settled/presence state so clipping clears cleanly once open and never traps `position: sticky` descendants (avoiding `transitionEnd: { overflow: "visible" }` on mixed JS + WAAPI animations); `ChatBarChip` in `packages/views/chat/components/chat-bar.tsx` sets `overflow: "hidden"` on `initial`/`exit` and `transitionEnd: { overflow: "visible" }` on `animate`. `CollapsibleContent` already clips only while its height moves. A container that clips by design, such as a drawer that slides in from an edge or a card with rounded corners, keeps its rows inside their own scroll area, with room for the ring.
+- Clip only while the size changes. A permanent `overflow-hidden` cuts off the focus rings and drop rings of the rows inside it. `PanelDisclosure` in `packages/views/layout/panel-nav.tsx` toggles `overflow-hidden` from its settled/presence state so clipping clears cleanly once open and never traps `position: sticky` descendants. A motion container of your own, such as `ChatBarChip` in `packages/views/chat/components/chat-bar.tsx`, sets `overflow: "hidden"` on `initial`/`exit` and spreads `UI_CLIP_UNTIL_SETTLED` into `animate`. Do not write `transitionEnd: { overflow: "visible" }` by hand: without `overflow` in the target too, Motion never renders the change and the container stays clipped. A lint rule in `packages/views` rejects it. `CollapsibleContent` already clips only while its height moves. A container that clips by design, such as a drawer that slides in from an edge or a card with rounded corners, keeps its rows inside their own scroll area, with room for the ring.
 - Content that is leaving takes no clicks and no focus. Read `useIsPresent()` in the component that `AnimatePresence` renders, and set `inert={!isPresent}` on the leaving element. `pointer-events-none` alone still lets Tab land on it. `CollapsibleContent` is inert while it closes.
 - motion owns every size it animates. motion writes `width` and `height` as inline styles, which win over a Tailwind class for the same property, such as `max-md:w-full`. When the size depends on the breakpoint, choose motion's target by breakpoint (`useIsMobile()`), as `StepInspectorDrawer` in `packages/views/common/task-transcript/agent-transcript-dialog.tsx` does.
 - A focus ring has to be drawn before it can be kept whole. In Tailwind v4, `outline-none` also sets `--tw-outline-style: none`, which `focus-visible:outline-2` reads, so on the same element the two draw nothing. Add `focus-visible:outline-solid`, as `PANEL_ROW_CLASS` in `packages/views/layout/panel-nav.tsx` does. A ring on `::after` (`focus-visible:after:outline-2`) is unaffected, because the variable does not inherit. `pnpm check:ui-outlines` reports a width left without its style.
@@ -125,6 +130,7 @@ These stay instant:
 
 | Need | Use | Where |
 | --- | --- | --- |
+| Clip a motion container only while it resizes | `UI_CLIP_UNTIL_SETTLED` | `packages/ui/lib/motion.ts` |
 | Durations and curves | `UI_MOTION_DURATION`, `UI_EASE_OUT`, `UI_EASE_IN`, `UI_INDICATOR_SPRING`, `UI_SPRING_SNAPPY`, `UI_SPRING_PANEL`, `UI_SPRING_GENTLE` | `packages/ui/lib/motion.ts` |
 | Reduced motion inside `@multica/ui` | `ReducedMotionProvider`, `useUIReducedMotion` (wired by `MotionProvider`) | `packages/ui/lib/reduced-motion.tsx` |
 | Overlay enter and exit | The overlay components; Dialog's `--dialog-*` tokens | `packages/ui/components/ui/`, `packages/ui/styles/tokens.css` |
@@ -134,6 +140,7 @@ These stay instant:
 | Smooth container height (multi-step dialogs, async banners) | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | Expand and collapse driven by an `open` prop (panel sections, tree rows, object page groups) | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue drag lift and drop settle (board, list, swimlanes) | `ISSUE_DRAG_OVERLAY_CLASS`, `createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
+| Sidebar row reorder and drop settle | `useSortableRow`, `useHeldOrder` | `packages/views/layout/use-sortable-list.ts` |
 | motion container that clips only while it resizes, and leaves without taking input | `PanelDisclosure`, `ChatBarChip` | `packages/views/layout/panel-nav.tsx`, `packages/views/chat/components/chat-bar.tsx` |
 | Tabs indicator | `Tabs` | `packages/ui/components/ui/tabs.tsx` |
 | Segmented control indicator | `SegmentedToggle` | `packages/views/common/segmented-toggle.tsx` |
@@ -164,9 +171,11 @@ Testing motion/react in jsdom:
 
 - Run tests that wait for an animation with real timers and `waitFor`. Motion's frame loop is shared by the whole test file: when it first starts under `vi.useFakeTimers()`, it stays stuck after `vi.useRealTimers()`, and later animations in that file never finish either. Keep fake timers to the reduced-motion branch, which does not animate.
 - A `duration: 0` value reaches the element's style on Motion's next frame, not in the same commit. Wait a frame before asserting it.
-- jsdom never applies discrete values from `transitionEnd`, such as `overflow` or `display`. Check those in the real app.
+- jsdom applies a discrete `transitionEnd` value, such as `overflow`, only when the same property is also in the target, as in `UI_CLIP_UNTIL_SETTLED`. A value that never arrives in a test is likely stuck in the real app too.
 
-A UI PR whose interaction changes size, position, or what is on screen attaches a GIF of it and the results of a frame-by-frame sample from the real app. `scripts/motion/capture.mjs` does both against a `make up` environment; `scripts/motion/inbox-tabs.mjs` is a complete scenario to copy:
+When an interaction changes size, position, or what appears on screen, capture a GIF and frame-by-frame measurements from the running app. For internal PRs, share both on the Multica issue. Only external PRs require [GitHub attachments](../../../CONTRIBUTING.md#screenshots-and-recordings).
+
+Run `scripts/motion/capture.mjs` against a `make up` environment to capture both. Use `scripts/motion/inbox-tabs.mjs` as a sample scenario.
 
 ```bash
 make up C=api,web ARGS="--ephemeral"

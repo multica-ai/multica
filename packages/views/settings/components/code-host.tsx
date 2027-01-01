@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
+import type { VCSProvider } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
+
+export const VCS_PROVIDER_LABELS: Record<VCSProvider, string> = {
+  forgejo: "Forgejo",
+  gitea: "Gitea",
+  gitlab: "GitLab",
+};
 
 /** The square logo tile code hosts share on this page. */
 export function HostMark({ children }: { children: ReactNode }) {
@@ -23,12 +30,12 @@ export function HostStatus({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 text-caption font-normal",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-caption font-normal",
         tone === "success" ? "text-success" : "text-muted-foreground",
       )}
     >
       {tone === "success" ? (
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
       ) : null}
       {label}
     </span>

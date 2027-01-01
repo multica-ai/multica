@@ -46,7 +46,6 @@
   "list": {
     "loading_selection": "通知を読み込み中…",
     "empty": "通知はありません",
-    "archive_tooltip": "アーカイブ",
     "time": {
       "just_now": "たった今",
       "minutes": "{{count}}分",
@@ -57,7 +56,6 @@
     "waiting_title": "待機中",
     "snoozed_title": "スヌーズ中",
     "archived_empty": "アーカイブされた通知はありません",
-    "unarchive_tooltip": "アーカイブ解除",
     "actions_aria": "通知の操作",
     "load_more": "さらに読み込む",
     "loading_more": "読み込み中…",
@@ -69,6 +67,7 @@
     "needs_me_caught_up_hint": "質問、メンション、失敗があるとここに表示されます",
     "working_display_settings": "表示設定",
     "working_settings_title": "実行中ビュー",
+    "notifications_title": "通知",
     "working_compact_label": "コンパクト表示",
     "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
@@ -78,7 +77,8 @@
     "working_scope_all_badge": "すべて",
     "working_workspace_others": "ワークスペースのその他",
     "working_collapse_aria": "セクションを折りたたむ",
-    "working_expand_aria": "セクションを展開"
+    "working_expand_aria": "セクションを展開",
+    "open_questions_other": "未回答の質問 {{count}} 件"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",
@@ -91,8 +91,10 @@
     "quick_create_failed_body": "今回はエージェントがタスクを作成できませんでした。入力内容は下に残っているので、もう一度送信できます。",
     "technical_details": "技術的な詳細",
     "resubmit": "もう一度送信",
-    "app_tool_calls_quota_exceeded_body": "このワークスペースは今月のアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
+    "app_tool_calls_quota_exceeded_body": "このワークスペースはアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
     "app_tool_calls_quota_action": "請求を管理",
+    "storage_quota_exceeded_body": "このワークスペースは添付ファイルの保存容量 {{limit}} のうち {{used}} を使用しています。空き容量に収まらない新しいファイルは、容量を整理するか、アップグレードまたはシートを追加するまでアップロードできません。既存の添付ファイルには影響しません。",
+    "storage_quota_action": "請求を管理",
     "project_owner_joined_body": "{{name}} はワークスペースのオーナーで、このプライベートプロジェクトに自分を追加しました。タスク、コメント、添付ファイルを閲覧できるようになりました。",
     "open_project": "プロジェクトを開く",
     "open_app": "アプリを開く",
@@ -126,16 +128,33 @@
     "project_owner_joined": "オーナーがプロジェクトに参加",
     "autopilot_quota_exceeded": "自動化の実行上限に達しました",
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
+    "storage_quota_exceeded": "添付ファイルの保存容量が上限に達しました",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",
     "question_follow_up": "要フォロー",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
+    "run_verification_required": "2 段階認証が必要です",
+    "run_verification_expired": "実行をキャンセル：時間内に認証されませんでした",
+    "instruction_change_requested": "新しい指示の確認",
     "app_action_result": "アプリ操作の結果",
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",
     "blockers_done": "待機中のタスクが終了しました",
     "issue_snoozed": "スヌーズリマインダー"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} が {{agent}} の指示を変更しようとしています。",
+    "asks_self": "{{agent}} が自分の指示を変更しようとしています。",
+    "until": "確認するまでは現在の指示が使われます。24 時間以内に回答がない場合、この変更は破棄されます。",
+    "confirm": "確認",
+    "reject": "却下",
+    "confirmed": "確認しました。{{agent}} は次の実行から新しい指示を使います。",
+    "rejected": "却下しました。{{agent}} は現在の指示を使い続けます。",
+    "outdated": "提出後に指示が変更されたため、この変更は確認できません。{{submitter}} に再提出を依頼してください。",
+    "gone": "この変更はもう確認待ちではありません。回答済みか、新しい変更に置き換えられたか、24 時間が過ぎて破棄されました。",
+    "load_failed": "変更を読み込めませんでした。",
+    "failed": "回答を保存できませんでした。もう一度お試しください。"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -150,8 +169,11 @@
     "commented": "コメントしました",
     "created_with_agent": "エージェントで作成: {{identifier}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
-    "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
+    "app_tool_calls_quota_blocked": "リセットされるまでエージェントはアプリのツールを実行できません",
+    "storage_quota_blocked": "空き容量が足りないため、新しいファイルをアップロードできません",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "children_delivered": "サブタスクがすべて提出されました",
+    "children_stopped": "サブタスクが止まり、うち {{undelivered}} 件は未提出です",
     "autopilot_quota_not_run": "{{title}} は実行されませんでした"
   },
   "toasts": {

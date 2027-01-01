@@ -193,6 +193,9 @@
       "short_hint": "保持長討論時間軸緊湊"
     },
     "comments_title": "評論與討論",
+    "layout_title": "版面配置",
+    "classic_layout": "使用舊版配置",
+    "classic_layout_description": "僅影響目前裝置，專案仍使用新版。舊版配置將在日後移除。",
     "region_title": "語言與時間",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {
@@ -209,7 +212,12 @@
     "chat_agents_title": "對話與智能體",
     "issues_section_title": "任務",
     "reset_fields": "恢復預設",
-    "issue_fields_short_hint": "其餘收納於 ⋯ 選單"
+    "issue_fields_short_hint": "其餘收納於 ⋯ 選單",
+    "desktop_app_title": "桌面版",
+    "auto_open_in_desktop": {
+      "title": "自動在桌面版開啟連結",
+      "hint": "從瀏覽器外部開啟任務、聊天、專案與文件連結時，自動轉到桌面版。僅對目前瀏覽器生效。"
+    }
   },
   "appearance": {
     "reset": "恢復預設",
@@ -661,6 +669,12 @@
     "ask_agent_last_used": "上次使用的"
   },
   "issue": {
+    "new_tab": {
+      "label": "新分頁開啟",
+      "hint": "僅影響本機，適用於所有工作區。",
+      "create": "新建任務",
+      "issues": "全部任務"
+    },
     "opening": {
       "title": "開啟任務",
       "click": "點選卡片或行時開啟",
@@ -1154,6 +1168,22 @@
       "toast_not_configured": "目前部署未設定 GitHub 整合",
       "toast_save_failed": "儲存 Git 身分失敗"
     },
+    "linked_chats": {
+      "title": "已綁定的聊天帳號",
+      "description": "這些帳號傳給機器人的訊息會以你的身分執行。",
+      "empty": "尚未綁定聊天帳號。",
+      "load_failed": "無法載入已綁定的聊天帳號。",
+      "retry": "重試",
+      "linked_at": "{{date}} 綁定",
+      "unlink": "解除綁定",
+      "unlink_aria": "解除綁定 {{name}}",
+      "dialog_title": "解除綁定這個聊天帳號？",
+      "dialog_description": "{{account}} 傳送的訊息將不再以你的身分在 {{workspace}} 中執行。",
+      "dialog_slack": "對該工作區的所有 Slack 機器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除綁定聊天帳號",
+      "toast_failed": "無法解除綁定聊天帳號"
+    },
     "email_label": "電子郵件"
   },
   "notifications": {
@@ -1254,11 +1284,19 @@
     },
     "browser": {
       "label": "瀏覽器通知",
-      "hint": "允許此瀏覽器為收件匣通知和聊天回覆顯示橫幅。",
       "enable": "啟用",
-      "granted": "當前瀏覽器可以彈出通知橫幅。",
       "denied": "已被瀏覽器攔截。請在瀏覽器設定中為本站點開啟通知權限。",
-      "enabled_badge": "已啟用"
+      "insecure": "請透過 HTTPS 開啟本站以啟用通知。",
+      "install": "在分享選單中選擇\"加入主畫面\"，再從主畫面開啟 Multica 啟用通知。",
+      "unsupported": "此瀏覽器不支援通知，請換用其他瀏覽器。",
+      "permission": "允許在網頁保持連線時接收提醒。",
+      "online": "僅在網頁保持連線時提醒。此網站或瀏覽器暫不支援背景推播。",
+      "available": "啟用背景推播，關閉網頁後也能收到提醒。",
+      "active": "已啟用背景推播。關閉網頁後也能收到提醒。",
+      "failed": "無法更新推播設定，請檢查網路後重試。",
+      "start": "啟用推播",
+      "stop": "關閉推播",
+      "retry": "重試"
     }
   },
   "tokens": {
@@ -1404,7 +1442,8 @@
       "incomplete_callback": "GitHub 傳回的連線資訊不完整。請從設定 → 程式碼重新連線。",
       "bad_workspace": "找不到此次連線的工作區。請開啟目標工作區，從設定 → 程式碼重試。",
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
-      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
+      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。",
+      "admin_required": "只有工作區所有者或管理員可以連線 GitHub。請讓他們從設定 → 程式碼發起連線。"
     },
     "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
     "permissions_update_needed": "待更新權限",
@@ -1421,7 +1460,12 @@
       "statuses": "Commit statuses 唯讀"
     },
     "connect_existing": "綁定已有安裝",
-    "install_new": "安裝到其他帳號或組織"
+    "install_new": "安裝到其他帳號或組織",
+    "connect_confirm_title": "把 GitHub 帳號 {{login}} 連線到 {{workspace}}？",
+    "connect_choose_title": "選擇要連線到 {{workspace}} 的 GitHub 帳號",
+    "connect_confirm_description": "連線後，此工作區的 AI 代理可以使用該 GitHub App 安裝有權存取的倉庫。",
+    "connect_confirm_action": "連線",
+    "connect_confirming": "連線中..."
   },
   "vcs": {
     "section_title": "自託管 Git",
@@ -1654,6 +1698,15 @@
     "description_placeholder": "描述（例如：Go 後端 + Next.js 前端）",
     "add": "新增倉庫",
     "connect_github": "連線 GitHub",
+    "choose_from_vcs": "從 {{host}} 選擇",
+    "vcs_picker_title": "從 {{host}} 選擇儲存庫",
+    "vcs_picker_description": "新增後，工作區成員都能看到這些儲存庫。執行環境仍使用自己的 Git 憑證。",
+    "vcs_load_failed": "無法載入儲存庫。請檢查連線是否有讀取權限。",
+    "vcs_access_denied": "存取遭拒。請檢查連線權杖是否同時具備 read:user 和 read:repository 權限。",
+    "vcs_url_mismatch": "已略過 {{count}} 個儲存庫，複製網址的主機、通訊協定或連接埠與執行個體網址不符。請檢查執行個體網址，或透過網址新增這些儲存庫。",
+    "vcs_url_mismatch_other": "已略過 {{count}} 個儲存庫，複製網址的主機、通訊協定或連接埠與執行個體網址不符。請檢查執行個體網址，或透過網址新增這些儲存庫。",
+    "vcs_empty": "此連線沒有可用的儲存庫。",
+    "retry": "重試",
     "choose_from_github": "從 GitHub 選擇",
     "github_browse_not_configured": "瀏覽倉庫需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "無法連線 GitHub，請重試。",
@@ -1754,12 +1807,10 @@
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
       "show_tray_task_count_title": "在選單列顯示進行中任務數",
-      "show_tray_task_count_description": "有本機任務執行時，在選單列圖示旁顯示數量。",
       "cli_status": "CLI 狀態",
-      "cli_checking": "檢查中...",
-      "cli_installed": "multica CLI 已安裝，並可透過 PATH 呼叫。",
       "cli_missing": "未找到 multica CLI。安裝後才能管理守護程序。",
       "installation_guide": "安裝指南",
+      "advanced_title": "進階",
       "diagnostics_title": "診斷資訊",
       "state": "狀態",
       "uptime": "執行時長",
@@ -1862,6 +1913,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守護程序未執行，啟動後可查看儲存空間占用。",
       "error_reveal_failed": "無法開啟此資料夾。",
+      "error_scan_timeout": "儲存空間掃描逾時，請稍後重試。",
+      "scanning_progress": "正在計算儲存空間占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1883,7 +1936,19 @@
     "invite_email_placeholder": "user@company.com",
     "invite_button": "邀請",
     "inviting": "邀請中...",
-    "toast_invitation_sent": "已傳送邀請",
+    "invitation_created": "已建立邀請",
+    "invitation_pending": "邀請待接受",
+    "invite_link_hint": "寄出邀請郵件後，還可以複製專屬連結傳給對方。",
+    "personal_link_hint": "可透過私訊分享此連結。僅限受邀帳號登入後接受。",
+    "copy_personal_link": "複製專屬連結",
+    "copied": "已複製",
+    "copy_manually": "請選取下方連結並手動複製。",
+    "invite_another": "繼續邀請",
+    "invite_done": "完成",
+    "view_invitation": "查看原邀請",
+    "replace_link": "替換通用連結",
+    "replace_link_hint": "替換後，舊通用連結立即失效。個人邀請不受影響。",
+    "confirm_replace": "確認替換",
     "toast_invitation_failed": "傳送邀請失敗",
     "toast_seat_capacity_unavailable": "暫時無法核驗成員席位，請稍後重試。",
     "toast_seat_capacity_rate_limited": "同時進行的席位變更過多，請稍後再試。",
@@ -1929,31 +1994,29 @@
         "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
       }
     },
-    "share_links_create_title": "建立分享連結",
+    "share_links_create_title": "建立通用連結",
     "share_links_create_button": "生成",
     "share_links_creating": "生成中...",
     "share_link_uses": "已用 {{used}} / {{max}} 次",
     "share_link_expires": "過期：{{date}}",
     "share_link_copy_tooltip": "複製連結",
     "share_link_revoke_tooltip": "撤銷連結",
-    "toast_share_link_created": "分享連結已建立",
-    "toast_share_link_failed": "建立分享連結失敗",
-    "toast_share_link_revoked": "分享連結已撤銷",
-    "toast_share_link_revoke_failed": "撤銷分享連結失敗",
-    "toast_share_link_copied": "連結已複製",
+    "toast_share_link_created": "通用連結已建立",
+    "toast_share_link_failed": "建立通用連結失敗",
+    "toast_share_link_revoked": "通用連結已撤銷",
+    "toast_share_link_revoke_failed": "撤銷通用連結失敗",
     "toast_share_link_copy_failed": "複製連結失敗",
     "expiry_24h": "24 小時",
     "expiry_7d": "7 天",
     "expiry_30d": "30 天",
-    "expiry_never": "永久有效",
     "members_label": "成員",
     "pending_label": "待接受邀請",
-    "share_links_label": "分享連結",
-    "share_links_description": "拿到連結的人都可以以所選角色加入，直到連結過期或被撤銷。",
+    "share_links_label": "通用連結",
+    "share_links_description": "拿到連結的人都可以以所選角色加入，直到連結過期、加入滿 {{max}} 人或被撤銷。",
     "search_placeholder": "搜尋姓名或信箱",
     "no_results": "沒有匹配的成員。",
     "no_invitations": "沒有待接受的邀請。",
-    "no_share_links": "還沒有分享連結。",
+    "no_share_links": "還沒有通用連結。",
     "email_label": "信箱",
     "role_label": "角色",
     "expiry_label": "有效期",
@@ -2014,7 +2077,19 @@
     "save_projects": "儲存",
     "toast_projects_updated": "已更新可存取的專案",
     "revoke_invitation_confirm": "撤銷邀請",
-    "remove_member_confirm": "移除成員"
+    "remove_member_confirm": "移除成員",
+    "retry": "重試",
+    "clear_search": "清除搜尋",
+    "members_load_failed": "無法載入成員清單。",
+    "members_refresh_failed": "重新整理成員清單失敗，目前顯示上次載入的結果。",
+    "invitations_load_failed": "無法載入待接受的邀請。",
+    "invitations_refresh_failed": "重新整理待接受邀請失敗，目前顯示上次載入的結果。",
+    "share_links_load_failed": "無法載入通用連結。",
+    "share_links_refresh_failed": "重新整理通用連結失敗，目前顯示上次載入的結果。",
+    "share_links_no_permission": "只有工作區擁有者與管理員可以查看通用連結。",
+    "loading_members": "正在載入成員",
+    "loading_invitations": "正在載入待接受邀請",
+    "loading_share_links": "正在載入通用連結"
   },
   "integrations": {
     "status_connected": "已連線",

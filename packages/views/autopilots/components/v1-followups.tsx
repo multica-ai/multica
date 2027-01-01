@@ -53,6 +53,12 @@ import { FilterSub, SystemWakeupControl, useSystemTitle, wakeupRowId, WAKEUP_SCO
 
 const PAGE_SIZE = 100;
 
+/** When the rule comes back, if a time decides that. On an event rule
+ *  `next_fire_at` is when the platform next checks its condition. */
+function issueFollowupTime(row: WorkspaceWakeup): string | null {
+  return row.kind === "event" ? null : row.next_fire_at;
+}
+
 type Followup =
   | { kind: "chat"; id: string; at: string | null; wakeup: ChatWakeup }
   | { kind: "issue"; id: string; at: string | null; row: WorkspaceWakeup };
@@ -150,7 +156,7 @@ export function V1Followups({
       const id = wakeupRowId(row);
       if (seen.has(id)) continue;
       seen.add(id);
-      rows.push({ kind: "issue", id, at: row.enabled ? row.next_fire_at : null, row });
+      rows.push({ kind: "issue", id, at: row.enabled ? issueFollowupTime(row) : null, row });
     }
     if (filters.scope !== "active") return rows;
     const at = (f: Followup) => (f.at ? Date.parse(f.at) : Number.POSITIVE_INFINITY);
@@ -451,7 +457,7 @@ function IssueFollowup({ row }: { row: WorkspaceWakeup }) {
         running
           ? text.runState(row.task?.status)
           : live
-            ? time(row.next_fire_at) || t(($) => $.automation.followups.on_condition)
+            ? time(issueFollowupTime(row)) || t(($) => $.automation.followups.on_condition)
             : (text.paused(row) ?? text.state(row, row.issue_closed))
       }
       timeTone={running ? "active" : "default"}

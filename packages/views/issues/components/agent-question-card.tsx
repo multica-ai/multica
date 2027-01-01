@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, isMissingRouteError } from "@multica/core/api/errors";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
 import {
@@ -20,7 +20,7 @@ import {
   type QuestionItemDraft,
 } from "@multica/core/issues/stores/question-draft-store";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
-import { EMPTY_REPLY_ANNOTATIONS } from "@multica/core/drafts/reply-annotation";
+import { EMPTY_REPLY_ANNOTATIONS, trimQuoteBlankLines } from "@multica/core/drafts/reply-annotation";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
@@ -42,6 +42,9 @@ import { ReplyAnnotations } from "./reply-annotations";
 // client that does not draw the card.
 
 const OTHER = QUESTION_OTHER_OPTION;
+
+/** Above this many questions a tab is only its number: a title would be cut to a letter or two. */
+const MAX_TITLED_TABS = 4;
 
 /** The question a comment carries, or null for a plain or deleted comment. */
 export function commentQuestion(entry: TimelineEntry): AgentQuestion | null {
@@ -145,6 +148,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
   const current = questions[Math.min(step, questions.length - 1)]!;
   const draft = drafts[current.id];
   const multi = questions.length > 1;
+  const titledTabs = questions.length <= MAX_TITLED_TABS;
   const isLast = step >= questions.length - 1;
   const answers = questions.flatMap((q) => toAnswer(q, drafts[q.id]) ?? []);
   const isAnswered = (id: string) => answers.some((a) => a.question_id === id);
@@ -181,8 +185,8 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     updateCard((prev) => ({ ...prev, step: clamped }));
   };
 
-  // React reuses Next for Skip or Submit. Move focus after navigation so a
-  // second Enter cannot activate the new action. Restoring a draft stays quiet.
+  // Next turns into Skip on an unanswered question. Move focus after navigation
+  // so a second Enter cannot activate it. Restoring a draft stays quiet.
   useLayoutEffect(() => {
     if (!focusAfterStep.current) return;
     focusAfterStep.current = false;
@@ -208,7 +212,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     answer.mutateAsync({
       commentId: entry.id,
       answers,
-      ...(sent.length > 0 ? { annotations: sent.map(({ quote, note }) => ({ quote, note })) } : {}),
+      ...(sent.length > 0 ? { annotations: sent.map(({ quote, note }) => ({ quote: trimQuoteBlankLines(quote), note })) } : {}),
       ...(trimmedNote ? { note: trimmedNote } : {}),
     }).then(
       (result) => {
@@ -302,24 +306,29 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     >
       {multi && (
         <div className="flex flex-wrap-reverse items-center gap-1 border-b border-border/60 px-2 py-1.5">
-          <div role="tablist" className="flex min-w-0 grow basis-48 items-center gap-1">
+          <div role="tablist" className={cn("flex min-w-0 grow items-center gap-1", titledTabs ? "basis-48" : "flex-wrap")}>
             {questions.map((q, i) => {
               const done = isAnswered(q.id);
               return (
-                <button
-                  key={q.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={i === step}
-                  onClick={() => setStep(i)}
-                  className={cn(
-                    "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-sm px-2 text-caption font-medium transition-colors",
-                    i === step ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {done ? <Check className="size-3 shrink-0 text-success" /> : <span className="tabular-nums text-faint-foreground">{i + 1}</span>}
-                  <span className="truncate">{q.title}</span>
-                </button>
+                <TooltipHint key={q.id} label={titledTabs ? null : q.title}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={i === step}
+                    aria-label={titledTabs ? undefined : `${i + 1}. ${q.title}`}
+                    onClick={() => setStep(i)}
+                    className={cn(
+                      "inline-flex h-6 items-center rounded-sm text-caption font-medium transition-colors",
+                      titledTabs ? "min-w-0 gap-1.5 px-2" : "w-6 shrink-0 justify-center",
+                      i === step ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {done
+                      ? <Check className="size-3 shrink-0 text-success" />
+                      : <span className={cn("tabular-nums", titledTabs && "text-faint-foreground")}>{i + 1}</span>}
+                    {titledTabs && <span className="truncate">{q.title}</span>}
+                  </button>
+                </TooltipHint>
               );
             })}
           </div>
@@ -423,7 +432,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         <span className="flex min-w-0 grow basis-40 items-center gap-1.5 text-caption text-muted-foreground">
           <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="xs" />
           <span className="truncate">
-            {isLast && canSubmit && unanswered > 0
+            {canSubmit && unanswered > 0
               ? t(($) => $.comment.question.unanswered_hint, { count: unanswered, name: agentName })
               : t(($) => $.comment.question.continues, { name: agentName })}
           </span>
@@ -434,12 +443,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
               {t(($) => $.comment.question.previous)}
             </Button>
           )}
-          {isLast ? (
-            <Button size="sm" onClick={submit} disabled={!canSubmit || busy} data-testid="agent-question-submit">
-              {request === "answer" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
-              {t(($) => $.comment.question.submit)}
-            </Button>
-          ) : (
+          {!isLast && (
             <Button size="sm" variant="outline" onClick={() => setStep(step + 1)} disabled={busy} data-testid="agent-question-next">
               {/* Both labels hold the width, so choosing an option does not resize the button. */}
               <span className="grid justify-items-center">
@@ -454,6 +458,21 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
               </span>
             </Button>
           )}
+          {/* Before the last question this is the quiet way out for someone who
+              has answered all they want to. It keeps its place while there is
+              nothing to send, so appearing moves nothing, and it follows Next in
+              the tab order, so Tab and Enter from the note still go to Next. */}
+          <Button
+            size="sm"
+            variant={isLast ? "default" : "ghost"}
+            onClick={submit}
+            disabled={!canSubmit || busy}
+            data-testid="agent-question-submit"
+            className={cn(!isLast && "order-first", !isLast && !canSubmit && "invisible")}
+          >
+            {request === "answer" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+            {t(($) => $.comment.question.submit)}
+          </Button>
         </div>
       </div>
     </div>
@@ -479,6 +498,8 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
     if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
     const closed = closedFirst(err);
     if (closed) return closedMessage(closed, t);
+    // Servers before v0.17.2 cannot dismiss, so retrying never helps.
+    if (isMissingRouteError(err)) return t(($) => $.comment.question.dismiss_unsupported);
   }
   return t(($) => $.comment.question.dismiss_failed);
 }
@@ -613,7 +634,7 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-label text-muted-foreground hover:text-foreground"
       >
         {icon}
-        <span className="truncate">
+        <span className="min-w-0 truncate">
           {summary}
           {" · "}
           {question.questions.map((q) => q.title).join(" · ")}
@@ -621,17 +642,17 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
         <ChevronRight className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", open && "rotate-90")} />
       </button>
       <PanelDisclosure open={open} id={contentId}>
-        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-border/60 px-3 py-2">
+        <dl className="space-y-2 border-t border-border/60 px-3 py-2">
           {question.questions.map((q) => (
-            <div key={q.id} className="contents">
-              <dt className="text-label text-muted-foreground">{q.title}</dt>
-              <dd className="text-label text-foreground">{value(q)}</dd>
+            <div key={q.id} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{q.title}</dt>
+              <dd className="text-label text-foreground wrap-anywhere">{value(q)}</dd>
             </div>
           ))}
           {extraRows?.map((row) => (
-            <div key={row.label} className="contents">
-              <dt className="text-label text-muted-foreground">{row.label}</dt>
-              <dd className="whitespace-pre-wrap text-label text-foreground">{row.value}</dd>
+            <div key={row.label} className="min-w-0 space-y-0.5">
+              <dt className="text-label text-muted-foreground wrap-anywhere">{row.label}</dt>
+              <dd className="whitespace-pre-wrap text-label text-foreground wrap-anywhere">{row.value}</dd>
             </div>
           ))}
         </dl>
@@ -719,7 +740,9 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
         <div data-testid="agent-question-answer-annotations" className="mt-2 space-y-3 border-t border-border/60 pt-2">
           {entry.question_answer.annotations.map((a, i) => (
             <div key={i}>
-              <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">{a.quote}</blockquote>
+              <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2 text-muted-foreground">
+                {trimQuoteBlankLines(a.quote)}
+              </blockquote>
               <div className="mt-1"><ReadonlyContent content={a.note} /></div>
             </div>
           ))}

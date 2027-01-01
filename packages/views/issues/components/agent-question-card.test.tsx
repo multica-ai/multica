@@ -160,6 +160,53 @@ describe("agent question card", () => {
     });
   });
 
+  it("submits from any question once there is something to send", () => {
+    render(questionEntry());
+    const submit = () => screen.getByTestId("agent-question-submit") as HTMLButtonElement;
+
+    // Out of sight and out of reach until then, but already holding its place.
+    expect(submit().disabled).toBe(true);
+    expect(submit()).toHaveClass("invisible");
+
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(submit()).not.toHaveClass("invisible");
+    expect(screen.getByText("1 unanswered, left to Elon")).toBeTruthy();
+    fireEvent.click(submit());
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["filtered"] }],
+    });
+  });
+
+  it("goes to the next question, not to submit, with Tab and Enter from the note", async () => {
+    const user = userEvent.setup();
+    render(questionEntry());
+    await user.click(screen.getByRole("radio", { name: /Current filter/ }));
+    await user.type(screen.getByTestId("agent-question-note"), "Include refunds");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+  });
+
+  it("numbers the tabs of a long card and keeps each title as the tab's name", () => {
+    const [scope] = questionEntry().question!.questions;
+    const questions = Array.from({ length: 10 }, (_, i) => ({ ...scope!, id: `q${i + 1}`, title: `Topic ${i + 1}?` }));
+    const long = render(questionEntry({ question: { questions } }));
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "10. Topic 10?" }));
+    expect(screen.getByText("10 / 10")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Topic 10?" })).toBeTruthy();
+    long.unmount();
+
+    render(questionEntry({ id: "q-2", question: { questions: questions.slice(0, 4) } }));
+    expect(screen.getAllByRole("tab")[3]!.textContent).toBe("4Topic 4?");
+  });
+
   it.each([2, 3])("keeps repeated Enter on the unanswered second question of %i", async (count) => {
     const user = userEvent.setup();
     const entry = questionEntry();
@@ -358,6 +405,24 @@ describe("agent question card", () => {
     render(questionEntry());
     fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
+  });
+
+  it.each([
+    [
+      "the server has no dismiss route",
+      new ApiError("API error: 404 Not Found", 404, "Not Found"),
+      "This server doesn't support dismissing questions yet. Ask your administrator to update it.",
+    ],
+    [
+      "the comment is gone",
+      new ApiError("comment not found", 404, "Not Found", { error: "comment not found" }),
+      "Couldn't dismiss the question. Try again.",
+    ],
+  ])("explains a failed dismissal when %s", async (_case, error, message) => {
+    dismissAsync.mockRejectedValue(error);
+    render(questionEntry());
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith(message));
   });
 
   it("collapses a dismissed question to what it asked and opens to its options", async () => {
@@ -639,7 +704,7 @@ describe("agent question card", () => {
 
     beforeEach(() => {
       useCommentDraftStore.getState().addAnnotation(draftKey, {
-        id: "a1", sourceCommentId: "plan", sourceActorName: "Elon", quote: "send an email", note: "Use the inbox", start: 0, prefix: "", suffix: "",
+        id: "a1", sourceCommentId: "plan", sourceActorName: "Elon", quote: "send an email\n\n", note: "Use the inbox", start: 0, prefix: "", suffix: "",
       });
     });
 
@@ -686,15 +751,15 @@ describe("agent question card", () => {
     expect(option.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("shows submitted annotations in the answer", () => {
+  it("omits boundary lines from previously submitted quotes while keeping formatting", () => {
     const question = questionEntry({ question_answered_at: "2026-12-16T09:00:00Z", question_answer_comment_id: "a-1" });
     const answer: TimelineEntry = {
       type: "comment", id: "a-1", actor_type: "member", actor_id: "user-1", content: "copy", parent_id: "q-1", created_at: "2026-12-16T09:00:00Z",
-      question_answer: { question_comment_id: "q-1", answers: [], annotations: [{ quote: "send an email", note: "Use the **inbox**" }] },
+      question_answer: { question_comment_id: "q-1", answers: [], annotations: [{ quote: "\n  send\n\nan email\n\n\n", note: "Use the **inbox**" }] },
     };
     render(answer, [question, answer]);
     const list = screen.getByTestId("agent-question-answer-annotations");
-    expect(list.querySelector("blockquote")!.textContent).toBe("send an email");
+    expect(list.querySelector("blockquote")!.textContent).toBe("  send\n\nan email");
     expect(list.textContent).toContain("Use the **inbox**");
   });
 });

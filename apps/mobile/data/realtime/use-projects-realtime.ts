@@ -43,6 +43,8 @@ export function useProjectsRealtime() {
           upsertIntoProjectsList(qc, wsId, payload.project);
         }),
         ws.on("project:updated", (payload) => {
+          // Changes to a member's own check-in arrive with an id only.
+          if (!payload.project) return;
           patchProjectsList(qc, wsId, payload.project);
           patchProjectDetail(qc, wsId, payload.project);
         }),

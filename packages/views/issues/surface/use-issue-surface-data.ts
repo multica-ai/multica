@@ -85,7 +85,7 @@ export interface IssueSurfaceData {
   statusPagination: IssueStatusPagination;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
-  projectMap: Map<string, Project>;
+  projectMap: Map<string, Project> | undefined;
   resolveTableExportLookups: (needs: {
     projects: boolean;
     childProgress: boolean;
@@ -100,10 +100,8 @@ export interface IssueSurfaceData {
   /** The viewer's subscriptions / agents behind a relation filter this
    *  surface applies itself. */
   relationDependency: FilterDependencyState;
-  /** The window's data is being revalidated while the previous snapshot is
-   *  shown as a placeholder (sort/date change, or any grouped-board filter
-   *  change). Drives the header's deferred refresh indicator — content stays
-   *  put, so this is NOT a loading state. */
+  /** Revalidating current data or showing a previous query as a placeholder.
+   *  Drives the deferred header indicator independently of empty state. */
   isRefreshing: boolean;
   isEmpty: boolean;
 }
@@ -560,10 +558,12 @@ export function useIssueSurfaceData({
     statusPagination: serverStatusBranches.pagination,
     activeFilters,
     childProgressMap,
-    projectMap,
+    projectMap: projectsQuery.isLoading ? undefined : projectMap,
     resolveTableExportLookups,
     isLoading,
     isRefreshing,
+    // A background refresh retains the current total. A previous query's
+    // placeholder can keep rows visible but cannot establish emptiness.
     // isEmpty asserts "this window has no issues". The board/list/swimlane
     // data IS the full window, so an empty result proves it. The gantt query
     // is a scheduled-only PROJECTION — an empty subset cannot prove the
@@ -588,6 +588,7 @@ export function useIssueSurfaceData({
             (visibleStatuses.length > 0 || statusFilters.length > 0 || advancedFilter !== null)
           : serverGroupBranches.enabled &&
             !serverGroupBranches.isError &&
+            serverGroupBranches.isTotalKnown &&
             serverGroupBranches.total === 0),
     projectCatalogDependency,
     relationDependency,

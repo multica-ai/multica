@@ -206,7 +206,7 @@ export const enPricingCopy: PricingDict = {
       {
         question: "What happens when the trial ends?",
         answer:
-          "New workspaces get 14 days of Business without a credit card, and existing workspaces can start the same trial from Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading. Comment secret scanning pauses until you upgrade.",
+          "Each person gets one 14-day Business trial without a credit card: the first workspace you create starts it automatically, and an older workspace that has never had one can start it from Billing. The trial has its own allowance for app calls and storage, shown in Billing. When it ends, you pick a plan or move to Free. Nothing is deleted, and Business settings you already set up keep working; you can change them again after upgrading. Comment secret scanning pauses until you upgrade.",
       },
       {
         question: "How are seats billed?",

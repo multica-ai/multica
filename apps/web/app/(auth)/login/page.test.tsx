@@ -316,9 +316,6 @@ describe("LoginPage", () => {
       authStateRef.state.verifyCode.mockReset();
       authStateRef.state.completeTwoFactor.mockReset();
       mockIssueCliToken.mockReset();
-      // input-otp leaves short selection-sync timers behind; let them fire
-      // while this test still owns the jsdom window.
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
   });
 
@@ -344,14 +341,11 @@ describe("LoginPage", () => {
       authStateRef.state.sendCode.mockResolvedValue(undefined);
     });
 
-    afterEach(async () => {
+    afterEach(() => {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
       authStateRef.state.sendCode.mockReset();
       authStateRef.state.verifyCode.mockReset();
       mockIssueCliToken.mockReset();
-      // input-otp leaves short selection-sync timers behind; let them fire
-      // while this test still owns the jsdom window.
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     });
 
     // Signs in through the form as `account`, the way a passkey or an email
@@ -521,6 +515,104 @@ describe("LoginPage", () => {
         expect(mockReplace).toHaveBeenCalledWith("/invite/abc");
       });
       expect(mockListWorkspaces).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Desktop open link on sign-in page", () => {
+    const originalNavigator = window.navigator;
+    const originalLocation = window.location;
+
+    afterEach(() => {
+      window.localStorage.clear();
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: originalNavigator,
+      });
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    });
+
+    it("offers Open MUL-123 in Desktop for a supported detail next URL and confirms Desktop on click", async () => {
+      const hrefSetter = vi.fn();
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          platform: "MacIntel",
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0",
+          maxTouchPoints: 0,
+        },
+      });
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          ...originalLocation,
+          origin: "https://app.multica.ai",
+          set href(v: string) {
+            hrefSetter(v);
+          },
+        },
+      });
+      searchParamsState.params = new URLSearchParams({
+        next: "/acme/issues/MUL-123#comment-c1",
+      });
+
+      render(<LoginPage />, { wrapper: createWrapper() });
+
+      expect(await screen.findByText("Already have Desktop?")).toBeInTheDocument();
+      const button = screen.getByRole("button", { name: "Open MUL-123 in Desktop" });
+      await userEvent.setup().click(button);
+
+      expect(hrefSetter).toHaveBeenCalledWith(
+        `multica://open/issue?url=${encodeURIComponent("https://app.multica.ai/acme/issues/MUL-123#comment-c1")}`,
+      );
+      expect(window.localStorage.getItem("multica_desktop_confirmed")).toContain(
+        '"os":"macos"',
+      );
+    });
+
+    it("does not show the desktop open link on iPad or mobile browsers", async () => {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          platform: "MacIntel",
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+          maxTouchPoints: 5,
+        },
+      });
+      searchParamsState.params = new URLSearchParams({
+        next: "/acme/issues/MUL-123",
+      });
+
+      render(<LoginPage />, { wrapper: createWrapper() });
+      await act(async () => {});
+
+      expect(screen.queryByText("Already have Desktop?")).not.toBeInTheDocument();
+      expect(screen.getByText("Prefer the desktop app?")).toBeInTheDocument();
+    });
+
+    it("records browser confirmation when Desktop starts web sign-in", async () => {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          platform: "MacIntel",
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0",
+          maxTouchPoints: 0,
+        },
+      });
+      searchParamsState.params = new URLSearchParams({
+        platform: "desktop",
+        desktop_nonce: "nonce-confirm",
+      });
+
+      render(<LoginPage />, { wrapper: createWrapper() });
+
+      await waitFor(() => {
+        expect(window.localStorage.getItem("multica_desktop_confirmed")).toContain(
+          '"source":"desktop_login"',
+        );
+      });
     });
   });
 });

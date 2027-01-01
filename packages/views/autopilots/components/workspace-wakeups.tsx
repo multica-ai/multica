@@ -85,7 +85,9 @@ export const wakeupRowId = (row: WorkspaceWakeup) => (row.source === "system" ? 
 export function useSystemTitle() {
   const { t } = useT("issues");
   return (row: WorkspaceWakeup) =>
-    row.system_stage != null
+    row.condition?.type === "children_done" && row.condition.timing === "delivered"
+      ? t(($) => $.wakeups.system.title_delivered)
+      : row.system_stage != null
       ? t(($) => $.wakeups.system.title_stage, { stage: row.system_stage })
       : t(($) => $.wakeups.system.title_all);
 }
@@ -170,7 +172,7 @@ function EndsCell({ row }: { row: WorkspaceWakeup }) {
     <span
       className={cn("flex min-w-0 items-center gap-1.5", row.paused_reason && "text-warning")}
       title={
-        row.next_fire_at && row.enabled
+        row.kind !== "event" && row.next_fire_at && row.enabled
           ? `${new Date(row.next_fire_at).toLocaleString(locale, { timeZone: viewTZ })} · ${viewTZ}`
           : undefined
       }

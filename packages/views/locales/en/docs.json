@@ -92,7 +92,7 @@
   },
   "not_found": {
     "title": "Doc not found",
-    "description": "It may have been deleted."
+    "description": "It may have been deleted, or you may not have access to it."
   },
   "edited": "Edited {{time}}",
   "view_history": "View history",

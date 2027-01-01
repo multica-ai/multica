@@ -8,6 +8,7 @@
     "autopilots": "オートパイロット",
     "agents": "エージェント",
     "squads": "スクワッド",
+    "agents_and_squads": "エージェントとスクワッド",
     "usage": "分析",
     "runtimes": "ランタイム",
     "skills": "スキル",
@@ -64,6 +65,59 @@
       "next": "次へ",
       "done": "了解",
       "page": "{{total}} 件中 {{current}} 件目"
+    }
+  },
+  "layout_tour": {
+    "skip": "スキップ",
+    "next": "次へ",
+    "go_to_project": "プロジェクトで見る",
+    "done": "了解",
+    "progress": "ステップ {{current}} / {{total}}",
+    "top": {
+      "title": "毎日はここから",
+      "new_issue": "どの画面からも作成可能",
+      "new_issue_collapsed": "サイドバーを開くと最上部に",
+      "inbox": "まず「要対応」を確認",
+      "chat": "過去の会話はここに"
+    },
+    "dock": {
+      "title": "そのほかは下部に",
+      "agents": "エージェントを新規作成",
+      "runtimes": "稼働中のマシンを確認",
+      "usage": "使用量とコストを確認",
+      "quota": "残りの枠を確認",
+      "settings": "メンバー、設定、Skills"
+    },
+    "lead": {
+      "title": "まず Lead Agent を選ぶ",
+      "title_chosen": "{{agent}} に目標を伝える",
+      "title_on_board": "Lead Agent とチャット",
+      "body": "目標を伝えると、タスク分解と進捗管理を進めます。",
+      "body_chosen": "タスク分解と進捗管理を進めます。名前から切り替えられます。",
+      "body_on_board": "「{{chat}}」を開いて目標を伝えると、タスク分解と進捗管理を進めます。"
+    },
+    "create": {
+      "title": "プロジェクトから始める",
+      "body": "プロジェクトを作成し、Lead Agent を選んで目標を伝えます。"
+    },
+    "board": {
+      "title": "{{view}}はここに",
+      "body": "「{{chat}}」といつでも切り替えられ、この端末が選択を記憶します。"
+    },
+    "classic_note": "クラシックレイアウトに戻すにはアバターメニューから。この端末のみ有効で、プロジェクトは新版のままです。旧版は今後廃止されます。",
+    "card": {
+      "title": "画面が新しくなりました",
+      "close": "閉じる",
+      "open_sidebar": "左上の {{icon}} からサイドバーを開く",
+      "new_issue": "サイドバー上部",
+      "inbox": "まず「要対応」を確認",
+      "agents": "サイドバー下部、新規作成可",
+      "board": "プロジェクト上部で切替"
+    },
+    "replay": {
+      "title": "新しいレイアウトの紹介",
+      "body": "チャット、エージェント、インボックス、ボードの場所を確認できます。",
+      "action": "もう一度見る"
     }
   },
   "star_prompt": {
@@ -211,6 +265,7 @@
       "new_agent": "新規エージェント",
       "needs_attention": "要対応",
       "stuck_other": "オフラインのランタイム待ちの実行 {{count}} 件",
+      "machine_offline_other": "{{machine}} がオフライン · {{count}} 件の実行が待機中",
       "working_now": "作業中",
       "show_more_agents": "さらに {{count}} 件を表示…",
       "show_fewer_agents": "表示を減らす",
@@ -325,6 +380,7 @@
     "quota_attention": "ランタイム使用枠が残りわずか",
     "add_to_sidebar": "サイドバーに追加",
     "remove_from_sidebar": "サイドバーから削除",
+    "sidebar_not_loaded": "サイドバーを読み込めていなかったため、変更は保存されませんでした。もう一度お試しください。",
     "open_project": "プロジェクトを開く",
     "create_first_agent": "最初のエージェントを作成",
     "create_first_project": "最初のプロジェクトを作成",
@@ -347,6 +403,7 @@
     "hide_section": "「{{section}}」セクションを隠す",
     "hide_entry": "サイドバーから「{{name}}」を隠す",
     "toggle_item_visibility": "{{name}}の表示を切り替え",
-    "drag_section_handle": "{{section}}を並べ替え"
+    "drag_section_handle": "{{section}}を並べ替え",
+    "save_failed": "レイアウトの変更を保存できませんでした"
   }
 }

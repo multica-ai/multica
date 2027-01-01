@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -563,8 +565,13 @@ var issueSearchCmd = &cobra.Command{
 		"put an unrelated local issue at the top of the results.\n\n" +
 		"The MATCH column (match_source in --output json) reports the strongest\n" +
 		"field that matched — title, description, or comment — and falls back to\n" +
-		"\"comment\" for a number-only hit. Treat it as a display hint, not a\n" +
-		"filter.",
+		"\"comment\" for a number-only hit (\"title\" when the comments were not\n" +
+		"fully searched). Treat it as a display hint, not a filter.\n\n" +
+		"If the comments cannot all be searched in time, the command still\n" +
+		"succeeds with the title and description matches. A note on stderr says\n" +
+		"so, and --output json carries \"comments_incomplete\": true. An issue that\n" +
+		"matches only in a comment may then be missing; narrow the search with\n" +
+		"--project, or try again later.",
 	Args: cobra.ExactArgs(1),
 	RunE: runIssueSearch,
 }
@@ -628,7 +635,7 @@ var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), fun
 // emits it, never GetIssue.
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
-	"source_context", "autopilot_origin", "pinned_comments",
+	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is
@@ -834,6 +841,7 @@ func init() {
 
 	// issue comment list
 	issueCommentListCmd.Flags().String("output", "table", "Output format: table or json")
+	issueCommentListCmd.Flags().Int("limit", 0, "Maximum comments to return on the default list (1–2000; server default is 200). Each page also includes any ancestor comments needed to keep reply chains connected, so deduplicate by id across --before pages. Cannot be combined with --since, --roots-only, --recent, or --thread.")
 	issueCommentListCmd.Flags().String("since", "", "Only return comments created after this timestamp (RFC3339)")
 	issueCommentListCmd.Flags().String("thread", "", "Comment UUID — return the thread containing this comment (root + every descendant). May be a root or a reply id.")
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
@@ -841,9 +849,9 @@ func init() {
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
-	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
-	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr as \"Next thread cursor\" / \"Next reply cursor\"; must be paired with --before-id.")
-	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
+	issueCommentListCmd.Flags().Bool("full", false, "Do not fold resolved threads. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. --full only turns folding off: the default list still returns one --limit page, so read a folded discussion with --thread <id> --full. If truncated, use --tail and follow the reply cursors. No effect on --since/--tail/--roots-only reads, which are never folded.")
+	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). On the default list or --roots-only (without --since): comment cursor (created_at). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr; must be paired with --before-id.")
+	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. On the default list or --roots-only (without --since): oldest comment UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
 
 	// issue runs
 	issueRunsCmd.Flags().String("output", "table", "Output format: table or json")
@@ -1781,6 +1789,9 @@ func collectLocalAttachments(cmd *cobra.Command, attachments []string) ([]pendin
 	return pending, nil
 }
 
+// issueAttachmentPaths returns the --attachment values. When there are any, it
+// also makes the process survive a closed output pipe, so every caller must
+// read them before it prints anything.
 func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	flag := cmd.Flags().Lookup("attachment")
 	if flag == nil {
@@ -1792,7 +1803,19 @@ func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	}
 	// GetStringArray round-trips through CSV and loses a single empty string.
 	// Read the stored values so an explicit empty path reaches file validation.
-	return paths.GetSlice(), nil
+	attachments := paths.GetSlice()
+	if len(attachments) > 0 {
+		ignoreClosedOutputPipe()
+	}
+	return attachments, nil
+}
+
+// ignoreClosedOutputPipe ignores SIGPIPE for the rest of the process. Commands
+// with attachments print warnings and upload progress before they send the
+// issue or comment. With `2>&1 | head`, the reader can be gone by then, and
+// SIGPIPE would end the command with nothing posted.
+func ignoreClosedOutputPipe() {
+	signal.Ignore(syscall.SIGPIPE)
 }
 
 // appendAttachmentReferences appends the markdown snippet of every uploaded
@@ -3025,6 +3048,9 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
 
+	output, _ := cmd.Flags().GetString("output")
+	limit, _ := cmd.Flags().GetInt("limit")
+	limitSet := cmd.Flags().Changed("limit")
 	since, _ := cmd.Flags().GetString("since")
 	thread, _ := cmd.Flags().GetString("thread")
 	recent, _ := cmd.Flags().GetInt("recent")
@@ -3047,6 +3073,12 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	// Mirror the server-side combination rules client-side so the user gets
 	// a clear local error instead of a 400 round-trip. These match the
 	// validation in handler.ListComments (server/internal/handler/comment.go).
+	if limitSet && (limit < 1 || limit > 2000) {
+		return fmt.Errorf("--limit must be between 1 and 2000")
+	}
+	if limitSet && (since != "" || rootsOnly || recentSet || thread != "") {
+		return fmt.Errorf("--limit cannot be combined with --since, --roots-only, --recent, or --thread")
+	}
 	if recentSet && recent <= 0 {
 		return fmt.Errorf("--recent must be a positive integer")
 	}
@@ -3065,8 +3097,8 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if rootsOnly && tailSet {
 		return fmt.Errorf("--roots-only and --tail are mutually exclusive")
 	}
-	if rootsOnly && before != "" {
-		return fmt.Errorf("--roots-only does not support --before / --before-id")
+	if rootsOnly && since != "" && before != "" {
+		return fmt.Errorf("--roots-only with --since does not support --before / --before-id")
 	}
 	if tailSet && thread == "" {
 		return fmt.Errorf("--tail requires --thread (it is a thread-scoped limit)")
@@ -3074,25 +3106,35 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if (before == "") != (beforeID == "") {
 		return fmt.Errorf("--before and --before-id must be set together (composite cursor for stable pagination)")
 	}
-	if before != "" && !recentSet && !(thread != "" && tailSet) {
-		return fmt.Errorf("--before / --before-id require --recent (thread cursor) or --thread + --tail (reply cursor)")
+	if before != "" && thread != "" && !tailSet {
+		return fmt.Errorf("--before / --before-id with --thread require --tail (reply cursor)")
+	}
+	if before != "" && since != "" && !rootsOnly && !recentSet && !(thread != "" && tailSet) {
+		return fmt.Errorf("--since without --recent or --thread + --tail does not support --before / --before-id")
 	}
 
 	params := url.Values{}
+	if limitSet {
+		params.Set("limit", strconv.Itoa(limit))
+	}
 	if since != "" {
 		params.Set("since", since)
 	}
 	if rootsOnly {
 		params.Set("roots_only", "true")
 	}
-	if summary {
+	// Table output clips content to 77 runes and prints neither question cards
+	// nor attachments, so requesting the server's 200-rune summary and compact
+	// projections preserves identical table output while cutting payload bytes.
+	tableProjection := output != "json"
+	if summary || tableProjection {
 		params.Set("summary", "true")
 	}
 	// compactComments cannot tell an open question card from an ordinary
 	// comment once the card is gone, so the server leaves it out and says which
 	// state the question is in.
 	compact, _ := cmd.Flags().GetBool("compact")
-	if compact {
+	if compact || tableProjection {
 		params.Set("compact", "true")
 	}
 	// Resolve-aware folding is the default on the complete-thread reads (default
@@ -3137,17 +3179,44 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	// to dig into the raw HTTP response. Label depends on which paging mode
 	// the caller is in — under --recent the cursor is a thread cursor;
 	// under --thread + --tail it is a reply cursor inside that thread.
-	if nb := respHeaders.Get("X-Multica-Next-Before"); nb != "" {
-		if nbid := respHeaders.Get("X-Multica-Next-Before-Id"); nbid != "" {
-			label := "Next thread cursor"
-			if thread != "" && tailSet {
-				label = "Next reply cursor"
+	nb := respHeaders.Get("X-Multica-Next-Before")
+	nbid := respHeaders.Get("X-Multica-Next-Before-Id")
+	if nb != "" && nbid != "" {
+		label := "Next comment cursor"
+		if recentSet {
+			label = "Next thread cursor"
+		} else if thread != "" && tailSet {
+			label = "Next reply cursor"
+		}
+		fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
+	}
+	if respHeaders.Get("X-Comments-Truncated") == "true" {
+		if nb != "" && nbid != "" {
+			if rootsOnly {
+				fmt.Fprintln(os.Stderr, "Note: older root comments were omitted by the 2000-comment cap; use --before / --before-id to page back.")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; use --before / --before-id to page back (deduplicate by id across pages), or --roots-only --summary to scan threads.")
 			}
-			fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
+		} else if thread != "" {
+			if since != "" {
+				fmt.Fprintln(os.Stderr, "Note: older replies in this thread matching --since were omitted by the 2000-comment cap; re-run keeping the original --since with --tail 50, then follow --before / --before-id to page older replies (deduplicate by id).")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: older replies in this thread were omitted by the 2000-comment cap; re-run with --tail 50, then follow --before / --before-id to page older replies.")
+			}
+		} else if since != "" {
+			if rootsOnly {
+				fmt.Fprintln(os.Stderr, "Note: more than 2000 root comments matched --since; drop --since and page back from the newest root comments with --roots-only and --before / --before-id down to your original timestamp boundary (deduplicate by id) so tied timestamps are not skipped.")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: more than 2000 comments matched --since; drop --since and page back from the newest comments with --full and --before / --before-id down to your original timestamp boundary (deduplicate by id) so tied timestamps are not skipped.")
+			}
+		} else {
+			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; add --tail 50 with --before / --before-id to page older replies.")
 		}
 	}
+	if respHeaders.Get("X-Comments-Context-Incomplete") == "true" {
+		fmt.Fprintln(os.Stderr, "Note: a deeply nested reply chain exceeded the per-page ancestor budget; older ancestors appear on earlier --before pages.")
+	}
 
-	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		if compact {
 			compactComments(comments)
@@ -3340,9 +3409,9 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
-		reportBlockedMentions(os.Stderr, steerTargets, result)
-		if result["no_agent_route"] == true {
-			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+		implicitRefusal := reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true && !implicitRefusal {
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}
 
@@ -3941,6 +4010,8 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 
 	params := url.Values{}
 	params.Set("q", args[0])
+	// The notice below is what makes a partial result safe to accept.
+	params.Set("allow_partial", "true")
 	if v, _ := cmd.Flags().GetInt("limit"); v > 0 {
 		params.Set("limit", fmt.Sprintf("%d", v))
 	}
@@ -3997,6 +4068,9 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 		})
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
+	if incomplete, _ := result["comments_incomplete"].(bool); incomplete {
+		fmt.Fprintln(os.Stderr, "Note: comments were not fully searched before the time limit. Only title and description matches are listed, so an issue that matches in a comment may be missing. Narrow the search with --project, or try again later.")
+	}
 	return nil
 }
 

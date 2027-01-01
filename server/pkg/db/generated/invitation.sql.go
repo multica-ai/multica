@@ -110,6 +110,21 @@ func (q *Queries) DeclineInvitation(ctx context.Context, id pgtype.UUID) (Worksp
 	return i, err
 }
 
+const deletePendingInvitation = `-- name: DeletePendingInvitation :execrows
+DELETE FROM workspace_invitation
+WHERE id = $1 AND status = 'pending'
+`
+
+// Hard-deletes a pending invitation during account deletion so a deleted
+// account's email address and closing-workspace invitations are not retained.
+func (q *Queries) DeletePendingInvitation(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePendingInvitation, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expireStalePendingInvitations = `-- name: ExpireStalePendingInvitations :many
 UPDATE workspace_invitation
 SET status = 'expired', updated_at = now()
@@ -363,7 +378,8 @@ func (q *Queries) ListPendingInvitationsForUser(ctx context.Context, arg ListPen
 }
 
 const revokeInvitation = `-- name: RevokeInvitation :execrows
-DELETE FROM workspace_invitation
+UPDATE workspace_invitation
+SET status = 'revoked', updated_at = now()
 WHERE id = $1 AND status = 'pending'
 `
 

@@ -156,6 +156,21 @@ describe("ActorAvatar profile link", () => {
     expect(screen.getByRole("link")).toBeInTheDocument();
   });
 
+  // Someone else's private agent is named wherever it took part (#12377), but
+  // opening it would only answer "no access".
+  it("shows an agent outside the directory without a link or profile card", () => {
+    actorDirectory.known = false;
+    const { container } = render(
+      <NavigationProvider value={makeAdapter()}>
+        <ActorAvatar actorType="agent" actorId="agent-2" enableHoverCard />
+      </NavigationProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="avatar"]')).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-slot="hover-card-trigger"]')).not.toBeInTheDocument();
+  });
+
   it("does not change non-timeline avatar interactions when the directory misses", () => {
     actorDirectory.known = false;
     render(
@@ -228,7 +243,7 @@ describe("ActorAvatar profile link", () => {
       1,
       `https://app.example${HREF}`,
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     expect(push).not.toHaveBeenCalled();
   });

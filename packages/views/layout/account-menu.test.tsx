@@ -7,6 +7,7 @@ import { configStore } from "@multica/core/config";
 import { useModalStore } from "@multica/core/modals";
 import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import { renderWithI18n } from "../test/i18n";
+import { useLayoutTourStore } from "@multica/core/layout-tour";
 import { AccountMenu } from "./account-menu";
 import { AppShellProvider } from "./app-shell-context";
 
@@ -99,22 +100,6 @@ describe("AccountMenu theme submenu", () => {
     fireEvent.click(screen.getByRole("button", { name: "Account" }));
 
     expect(screen.getByRole("menuitem", { name: /Theme/ })).toHaveTextContent("Dark·GitHub");
-  });
-
-  it("truncates a long installed theme name instead of the row label", () => {
-    const name = "A very long community theme name, forty!";
-    useInstalledThemesStore.setState({
-      themes: [{ apiVersion: 1, id: "long", name, css: "" }],
-      folders: {},
-      fromStore: {},
-    });
-    useAppearanceStore.setState({ theme: "long" });
-    renderWithI18n(<AccountMenu />);
-    fireEvent.click(screen.getByRole("button", { name: "Account" }));
-
-    const row = screen.getByRole("menuitem", { name: /Theme/ });
-    expect(within(row).getByText("Theme")).toHaveClass("shrink-0");
-    expect(within(row).getByText(name)).toHaveClass("truncate");
   });
 
   it("omits the single-item theme list when only Default exists and offers Get more themes", async () => {
@@ -266,5 +251,37 @@ describe("AccountMenu v1 layout toggle", () => {
     fireEvent.click(item);
 
     expect(useV1LayoutOverrideStore.getState().classicByUserId).toEqual({});
+  });
+});
+
+describe("AccountMenu What's new entry", () => {
+  const openWhatsNew = async (v1Enabled: boolean) => {
+    renderWithI18n(
+      <AppShellProvider v1Enabled={v1Enabled} workspaceV1>
+        <AccountMenu />
+      </AppShellProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    await screen.findByRole("menuitem", { name: "Changelog" });
+    return screen.queryByRole("menuitem", { name: "What's new" });
+  };
+
+  afterEach(() => useLayoutTourStore.setState({ available: false, replayRequested: false }));
+
+  it("opens the panel in the new layout and replays the tour from it", async () => {
+    useLayoutTourStore.setState({ available: true });
+    fireEvent.click((await openWhatsNew(true))!);
+    fireEvent.click(await screen.findByRole("button", { name: "Show me again" }));
+    expect(useLayoutTourStore.getState().replayRequested).toBe(true);
+  });
+
+  it("offers no replay where no tour is mounted, as for guests", async () => {
+    fireEvent.click((await openWhatsNew(true))!);
+    await screen.findByRole("heading", { name: "What's new" });
+    expect(screen.queryByRole("button", { name: "Show me again" })).not.toBeInTheDocument();
+  });
+
+  it("stays out of the classic menu, whose Help menu already has it", async () => {
+    expect(await openWhatsNew(false)).toBeNull();
   });
 });

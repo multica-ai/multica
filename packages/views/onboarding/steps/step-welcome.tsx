@@ -376,7 +376,11 @@ function StatusFooter({
   return (
     <div className="mt-3 flex items-center gap-2 text-caption">
       <span
-        className={cn("flex items-center gap-1.5 font-medium", cfg.iconColor)}
+        className={cn(
+          "flex items-center gap-1.5 font-medium",
+          // The started mark is too light for text; the icon sets its own colour.
+          category === "started" ? "text-warning" : cfg.iconColor,
+        )}
       >
         <StatusIcon
           status={status}

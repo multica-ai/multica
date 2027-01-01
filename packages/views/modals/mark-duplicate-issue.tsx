@@ -66,7 +66,9 @@ export function MarkDuplicateIssueModal({
   const title = issue?.title.trim() ?? "";
   const { data: sameTitle } = useQuery({
     queryKey: [...issueKeys.all(wsId), "duplicate-candidates", issueId, title],
-    queryFn: () => searchIssues({ q: title, limit: SUGGESTION_LIMIT, include_closed: true }),
+    // The suggestions are issues with a similar title; comment matches are extra.
+    queryFn: () =>
+      searchIssues({ q: title, limit: SUGGESTION_LIMIT, include_closed: true, allow_partial: true }),
     enabled: title !== "",
     staleTime: 60_000,
   });

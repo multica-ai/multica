@@ -92,7 +92,7 @@
   },
   "not_found": {
     "title": "Document introuvable",
-    "description": "Il a peut-être été supprimé."
+    "description": "Il a peut-être été supprimé, ou vous n'y avez pas accès."
   },
   "edited": "Modifié {{time}}",
   "view_history": "Voir l'historique",

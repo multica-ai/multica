@@ -193,6 +193,9 @@
       "short_hint": "保持长讨论时间线紧凑"
     },
     "comments_title": "评论与讨论",
+    "layout_title": "布局",
+    "classic_layout": "使用旧版布局",
+    "classic_layout_description": "仅影响当前设备，项目仍使用新版。旧版布局将在未来移除。",
     "region_title": "语言与时间",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {
@@ -209,7 +212,12 @@
     "chat_agents_title": "对话与智能体",
     "issues_section_title": "任务",
     "reset_fields": "恢复默认",
-    "issue_fields_short_hint": "其余收纳在 ⋯ 菜单"
+    "issue_fields_short_hint": "其余收纳在 ⋯ 菜单",
+    "desktop_app_title": "桌面端",
+    "auto_open_in_desktop": {
+      "title": "自动在桌面端打开链接",
+      "hint": "从浏览器外部打开任务、聊天、项目和文档链接时，自动转到桌面端。仅对当前浏览器生效。"
+    }
   },
   "appearance": {
     "reset": "恢复默认",
@@ -661,6 +669,12 @@
     "ask_agent_last_used": "上次使用的"
   },
   "issue": {
+    "new_tab": {
+      "label": "新标签页打开",
+      "hint": "仅影响本机，适用于所有工作区。",
+      "create": "新建任务",
+      "issues": "全部任务"
+    },
     "opening": {
       "title": "打开任务",
       "click": "点击卡片或行时打开",
@@ -1154,6 +1168,22 @@
       "toast_not_configured": "当前部署未配置 GitHub 集成",
       "toast_save_failed": "保存 Git 身份失败"
     },
+    "linked_chats": {
+      "title": "已绑定的聊天账号",
+      "description": "这些账号发给机器人的消息会以你的身份运行。",
+      "empty": "还没有绑定聊天账号。",
+      "load_failed": "无法加载已绑定的聊天账号。",
+      "retry": "重试",
+      "linked_at": "{{date}} 绑定",
+      "unlink": "解除绑定",
+      "unlink_aria": "解除绑定 {{name}}",
+      "dialog_title": "解除绑定这个聊天账号？",
+      "dialog_description": "{{account}} 发送的消息将不再以你的身份在 {{workspace}} 中运行。",
+      "dialog_slack": "对该工作区的所有 Slack 机器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除绑定聊天账号",
+      "toast_failed": "无法解除绑定聊天账号"
+    },
     "email_label": "邮箱"
   },
   "notifications": {
@@ -1254,11 +1284,19 @@
     },
     "browser": {
       "label": "浏览器通知",
-      "hint": "允许此浏览器为收件箱通知和聊天回复显示横幅。",
       "enable": "启用",
-      "granted": "当前浏览器可以弹出通知横幅。",
       "denied": "已被浏览器拦截。请在浏览器设置中为本站点开启通知权限。",
-      "enabled_badge": "已启用"
+      "insecure": "请通过 HTTPS 打开本站以启用通知。",
+      "install": "在分享菜单中选择\"添加到主屏幕\"，再从主屏幕打开 Multica 开启通知。",
+      "unsupported": "此浏览器不支持通知，请换用其他浏览器。",
+      "permission": "允许在网页保持连接时接收提醒。",
+      "online": "仅在网页保持连接时提醒。此站点或浏览器暂不支持后台推送。",
+      "available": "开启后台推送，关闭网页后也能收到提醒。",
+      "active": "已开启后台推送。关闭网页后也能收到提醒。",
+      "failed": "无法更新推送设置，请检查网络后重试。",
+      "start": "开启推送",
+      "stop": "关闭推送",
+      "retry": "重试"
     }
   },
   "tokens": {
@@ -1404,7 +1442,8 @@
       "incomplete_callback": "GitHub 返回的连接信息不完整。请从设置 → 代码重新连接。",
       "bad_workspace": "找不到此次连接的工作区。请打开目标工作区，从设置 → 代码重试。",
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
-      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
+      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。",
+      "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
@@ -1421,7 +1460,12 @@
       "statuses": "Commit statuses 只读"
     },
     "connect_existing": "绑定已有安装",
-    "install_new": "安装到其他账号或组织"
+    "install_new": "安装到其他账号或组织",
+    "connect_confirm_title": "把 GitHub 账号 {{login}} 连接到 {{workspace}}？",
+    "connect_choose_title": "选择要连接到 {{workspace}} 的 GitHub 账号",
+    "connect_confirm_description": "连接后，此工作区的智能体可以使用该 GitHub App 安装有权访问的仓库。",
+    "connect_confirm_action": "连接",
+    "connect_confirming": "连接中..."
   },
   "vcs": {
     "section_title": "自托管 Git",
@@ -1654,6 +1698,15 @@
     "description_placeholder": "描述（例如：Go 后端 + Next.js 前端）",
     "add": "添加仓库",
     "connect_github": "连接 GitHub",
+    "choose_from_vcs": "从 {{host}} 选择",
+    "vcs_picker_title": "从 {{host}} 选择仓库",
+    "vcs_picker_description": "添加后，工作区成员都能看到这些仓库。运行环境仍使用自己的 Git 凭据。",
+    "vcs_load_failed": "无法加载仓库。请检查连接是否有读取权限。",
+    "vcs_access_denied": "访问被拒绝。请检查连接令牌是否同时具有 read:user 和 read:repository 权限。",
+    "vcs_url_mismatch": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_url_mismatch_other": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_empty": "此连接没有可用的仓库。",
+    "retry": "重试",
     "choose_from_github": "从 GitHub 选择",
     "github_browse_not_configured": "浏览仓库需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "无法连接 GitHub，请重试。",
@@ -1754,12 +1807,10 @@
       "auto_stop_title": "退出应用时自动停止",
       "auto_stop_description": "关闭桌面端时停止守护进程。",
       "show_tray_task_count_title": "在菜单栏显示活跃任务数",
-      "show_tray_task_count_description": "有本地任务运行时，在菜单栏图标旁显示数量。",
       "cli_status": "CLI 状态",
-      "cli_checking": "检查中...",
-      "cli_installed": "multica CLI 已安装，并可通过 PATH 调用。",
       "cli_missing": "未找到 multica CLI。安装后才能管理守护进程。",
       "installation_guide": "安装指南",
+      "advanced_title": "高级",
       "diagnostics_title": "诊断信息",
       "state": "状态",
       "uptime": "运行时长",
@@ -1862,6 +1913,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守护进程未运行，启动后可查看存储占用。",
       "error_reveal_failed": "无法打开此文件夹。",
+      "error_scan_timeout": "存储空间扫描超时，请稍后重试。",
+      "scanning_progress": "正在计算存储占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1881,9 +1934,21 @@
   "members": {
     "invite_title": "邀请成员",
     "invite_email_placeholder": "user@company.com",
-    "invite_button": "邀请",
+    "invite_button": "发送邀请",
     "inviting": "邀请中...",
-    "toast_invitation_sent": "已发送邀请",
+    "invitation_created": "邀请已创建",
+    "invitation_pending": "邀请待接受",
+    "invite_link_hint": "发送邮件邀请后，你还可以复制专属链接发给对方。",
+    "personal_link_hint": "可私信分享此链接。仅限受邀账号登录后接受。",
+    "copy_personal_link": "复制专属链接",
+    "copied": "已复制",
+    "copy_manually": "请选中下方链接，手动复制。",
+    "invite_another": "继续邀请",
+    "invite_done": "完成",
+    "view_invitation": "查看原邀请",
+    "replace_link": "替换通用链接",
+    "replace_link_hint": "替换后，旧通用链接立即失效。个人邀请不受影响。",
+    "confirm_replace": "确认替换",
     "toast_invitation_failed": "发送邀请失败",
     "toast_seat_capacity_unavailable": "暂时无法核验成员席位，请稍后重试。",
     "toast_seat_capacity_rate_limited": "席位请求过于频繁，请稍后重试。",
@@ -1929,31 +1994,29 @@
         "description": "只能查看和评论分享给其的项目，无法运行智能体。"
       }
     },
-    "share_links_create_title": "创建分享链接",
+    "share_links_create_title": "创建通用链接",
     "share_links_create_button": "生成",
     "share_links_creating": "生成中...",
     "share_link_uses": "已用 {{used}} / {{max}} 次",
-    "share_link_expires": "过期：{{date}}",
+    "share_link_expires": "{{date}} 过期",
     "share_link_copy_tooltip": "复制链接",
     "share_link_revoke_tooltip": "撤销链接",
-    "toast_share_link_created": "分享链接已创建",
-    "toast_share_link_failed": "创建分享链接失败",
-    "toast_share_link_revoked": "分享链接已撤销",
-    "toast_share_link_revoke_failed": "撤销分享链接失败",
-    "toast_share_link_copied": "链接已复制",
+    "toast_share_link_created": "通用链接已创建",
+    "toast_share_link_failed": "创建通用链接失败",
+    "toast_share_link_revoked": "通用链接已撤销",
+    "toast_share_link_revoke_failed": "撤销通用链接失败",
     "toast_share_link_copy_failed": "复制链接失败",
     "expiry_24h": "24 小时",
     "expiry_7d": "7 天",
     "expiry_30d": "30 天",
-    "expiry_never": "永久有效",
     "members_label": "成员",
     "pending_label": "待接受邀请",
-    "share_links_label": "分享链接",
-    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期或被撤销。",
+    "share_links_label": "通用链接",
+    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期、加入满 {{max}} 人或被撤销。",
     "search_placeholder": "搜索姓名或邮箱",
     "no_results": "没有匹配的成员。",
     "no_invitations": "没有待接受的邀请。",
-    "no_share_links": "还没有分享链接。",
+    "no_share_links": "还没有通用链接。",
     "email_label": "邮箱",
     "role_label": "角色",
     "expiry_label": "有效期",
@@ -2014,7 +2077,19 @@
     "save_projects": "保存",
     "toast_projects_updated": "已更新可访问的项目",
     "revoke_invitation_confirm": "撤销邀请",
-    "remove_member_confirm": "移除成员"
+    "remove_member_confirm": "移除成员",
+    "retry": "重试",
+    "clear_search": "清除搜索",
+    "members_load_failed": "无法加载成员列表。",
+    "members_refresh_failed": "刷新成员列表失败，当前显示上次加载的结果。",
+    "invitations_load_failed": "无法加载待接受的邀请。",
+    "invitations_refresh_failed": "刷新待接受邀请失败，当前显示上次加载的结果。",
+    "share_links_load_failed": "无法加载通用链接。",
+    "share_links_refresh_failed": "刷新通用链接失败，当前显示上次加载的结果。",
+    "share_links_no_permission": "只有工作区所有者和管理员可以查看通用链接。",
+    "loading_members": "正在加载成员",
+    "loading_invitations": "正在加载待接受邀请",
+    "loading_share_links": "正在加载通用链接"
   },
   "integrations": {
     "status_connected": "已连接",

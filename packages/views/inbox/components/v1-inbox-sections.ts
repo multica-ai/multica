@@ -1,6 +1,7 @@
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import type { OpenInboxRowSection } from "@multica/core/inbox/selection-store";
-import { inboxSnoozeReturnedAt, isInboxItemSnoozed } from "@multica/core/inbox/snooze";
+import { inboxRowTime, inboxSnoozeReturnedAt, isInboxItemSnoozed } from "@multica/core/inbox/snooze";
+import { buildIssueStatusCatalog, type IssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
 import type {
   AppRequest,
@@ -14,6 +15,7 @@ import type { IssueActivityState } from "../../issues/surface/activity";
 export type V1InboxWorkingStatus = "running" | "queued";
 
 const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
+const BUILT_IN_STATUSES = buildIssueStatusCatalog(undefined);
 
 /**
  * Where a notification shows in the Multica 1.0 Inbox. An issue is in exactly
@@ -21,14 +23,16 @@ const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
  *
  * 1. `needs_me`: it holds something only the viewer can settle. It stays until
  *    they do, whatever else runs or waits on the issue.
- * 2. `updates`: it holds a finished result they have not read. Shown once, and
- *    likewise never hidden behind other work on the issue.
+ * 2. `updates`: an unread result or a read follow-up on a finished issue.
  * 3. `working`: an agent runs or is queued on it.
  * 4. `waiting`: an agent stopped until something happens and starts again by
  *    itself. The Waiting tab lists it (`buildV1WaitingEntries`).
  * 5. `updates` again: everything else is news, read or not.
  */
 export type V1InboxSection = "needs_me" | "updates" | "working" | "waiting";
+
+/** A question or app request still to be answered, or anything else to act on. */
+type V1InboxAsk = "request" | "follow_up";
 
 export interface V1InboxPlacement {
   /** Issues with a running or queued agent. */
@@ -37,10 +41,14 @@ export interface V1InboxPlacement {
   waitingIssueIds: ReadonlySet<string>;
   /** Issues holding something only the viewer can settle. */
   needsMeIssueIds: ReadonlySet<string>;
-  /** Issues that stay out of Working and Waiting: `needsMeIssueIds` and those with an unread result. */
+  /** The notifications those issues are in Needs me for, by id. */
+  asks: ReadonlyMap<string, V1InboxAsk>;
+  /** Issues held in Needs me or Updates even while an agent runs or waits. */
   heldIssueIds: ReadonlySet<string>;
   /** Issues with a live (unarchived, non-snoozed) notification. */
   liveIssueIds: ReadonlySet<string>;
+  /** How many live questions to the viewer each issue has, set aside or not. */
+  questionCounts: ReadonlyMap<string, number>;
   openRow?: OpenInboxRowSection | null;
 }
 
@@ -95,6 +103,9 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
+  run_verification_required: "ask",
+  run_verification_expired: "ask",
+  instruction_change_requested: "ask",
   // Someone called the viewer by name.
   mentioned: "ask",
   doc_mentioned: "ask",
@@ -105,6 +116,7 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   autopilot_paused: "ask",
   autopilot_quota_exceeded: "ask",
   app_tool_calls_quota_exceeded: "ask",
+  storage_quota_exceeded: "ask",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",
   issue_assigned: "ask",
@@ -173,6 +185,8 @@ export function isV1ResultInboxItem(item: Pick<InboxItem, "type" | "details">): 
 export interface V1InboxPlacementInput {
   /** The viewer's notifications, not deduplicated: an older one can still need them. */
   items: readonly InboxItem[];
+  /** Resolves custom statuses in the active workspace. */
+  categoryOf?: IssueStatusCatalog["categoryOf"];
   activityByIssueId: ReadonlyMap<string, IssueActivityState>;
   waitingIssueIds?: ReadonlySet<string>;
   /**
@@ -181,7 +195,7 @@ export interface V1InboxPlacementInput {
    * a decided or expired one does not, even with its notification unarchived.
    * While `undefined`, the live notifications stand in for them.
    */
-  pendingAppRequests?: readonly Pick<AppRequest, "issue_id" | "status" | "can_decide">[];
+  pendingAppRequests?: readonly Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide">[];
   /** The open row, which stays in the section it was opened in. */
   openRow?: OpenInboxRowSection | null;
   now?: number;
@@ -190,6 +204,7 @@ export interface V1InboxPlacementInput {
 /** Works out what every issue's notifications hold for the viewer (`placeV1InboxItem`). */
 export function buildV1InboxPlacement({
   items,
+  categoryOf = BUILT_IN_STATUSES.categoryOf,
   activityByIssueId,
   waitingIssueIds = NO_ISSUE_IDS,
   pendingAppRequests,
@@ -198,24 +213,62 @@ export function buildV1InboxPlacement({
 }: V1InboxPlacementInput): V1InboxPlacement {
   const liveIssueIds = new Set<string>();
   const needsMeIssueIds = new Set<string>();
-  const resultIssueIds = new Set<string>();
+  const heldUpdates = new Set<string>();
+  const asks = new Map<string, V1InboxAsk>();
+  const questionCounts = new Map<string, number>();
+  const openAppRequests = (pendingAppRequests ?? []).filter(
+    (request) => request.status === "pending" && request.can_decide !== false,
+  );
+  const openAppRequestIds = new Set(openAppRequests.map((request) => request.id));
 
-  for (const item of items) {
-    if (!item.issue_id || item.archived || isInboxItemSnoozed(item, now)) continue;
+  // A row can show an older mention while its newest comment is still unread.
+  // Decide whether it can leave Needs me across the whole live group.
+  const unreadIssueIds = new Set<string>();
+  const live = items.filter((item) => !item.archived && !isInboxItemSnoozed(item, now));
+  for (const item of live) {
+    if (item.issue_id && item.read !== true) unreadIssueIds.add(item.issue_id);
+  }
+
+  for (const item of live) {
+    if (!item.issue_id) continue;
     liveIssueIds.add(item.issue_id);
-    if (V1_APP_ACTION_INBOX_TYPES.has(item.type) && pendingAppRequests) continue;
-    // Only a still-answerable question survives a new run unconditionally.
-    // A dismissed card is an ordinary personal follow-up.
-    if (item.type !== "agent_question" && askedAgain(item, activityByIssueId.get(item.issue_id))) continue;
+    const isAppRequest = V1_APP_ACTION_INBOX_TYPES.has(item.type);
+    if (isAppRequest && pendingAppRequests) {
+      if (openAppRequestIds.has(item.details?.request_id ?? "")) asks.set(item.id, "request");
+      continue;
+    }
+    // A request still to be answered survives a new run: answering one question
+    // starts a run too, and says nothing about the others. The viewer sets a
+    // question aside by commenting to put an agent to work, which only the server
+    // can tell apart. A dismissed card is an ordinary personal follow-up.
+    const isQuestion = item.type === "agent_question";
+    const isRequest = isAppRequest || isQuestion;
+    if (isQuestion) {
+      if (item.details?.squad_handoff !== "true") {
+        questionCounts.set(item.issue_id, (questionCounts.get(item.issue_id) ?? 0) + 1);
+      }
+      if (isSettled(item, now)) continue;
+    } else if (!isRequest && askedAgain(item, activityByIssueId.get(item.issue_id), now)) {
+      continue;
+    }
     if (isV1NeedsMeInboxItem(item, now)) {
+      // Opening a row marks it read. Keep it in place until the viewer leaves.
+      const stillOpen = openRow?.section === "needs_me" && openRow.key === item.issue_id;
+      if (!isRequest && !stillOpen && !unreadIssueIds.has(item.issue_id) && item.issue_status) {
+        const category = categoryOf(item.issue_status);
+        if (category === "done" || category === "closed") {
+          heldUpdates.add(item.issue_id);
+          continue;
+        }
+      }
       needsMeIssueIds.add(item.issue_id);
+      asks.set(item.id, isRequest ? "request" : "follow_up");
     } else if (isV1ResultInboxItem(item)) {
       const stillOpen = openRow?.section === "updates" && openRow.key === item.issue_id;
-      if (item.read !== true || stillOpen) resultIssueIds.add(item.issue_id);
+      if (item.read !== true || stillOpen) heldUpdates.add(item.issue_id);
     }
   }
-  for (const request of pendingAppRequests ?? []) {
-    if (request.status !== "pending" || request.can_decide === false) continue;
+  for (const request of openAppRequests) {
     // Without a notification there is no row to show it on.
     if (request.issue_id && liveIssueIds.has(request.issue_id)) needsMeIssueIds.add(request.issue_id);
   }
@@ -224,28 +277,57 @@ export function buildV1InboxPlacement({
     activeIssueIds: new Set(activityByIssueId.keys()),
     waitingIssueIds,
     needsMeIssueIds,
-    heldIssueIds: new Set([...needsMeIssueIds, ...resultIssueIds]),
+    asks,
+    heldIssueIds: new Set([...needsMeIssueIds, ...heldUpdates]),
     liveIssueIds,
+    questionCounts,
     openRow,
   };
 }
 
+/** From when a row asks what it asks: its arrival, its return from a snooze, or when it became a result. */
+function askedSince(item: Pick<InboxItem, "created_at" | "snoozed_until" | "result_at">, now: number): number {
+  return Math.max(inboxRowTime(item, now), parseTimestampMs(item.result_at ?? ""));
+}
+
+/** Whether the server recorded that the viewer has dealt with what the row asked, or set it aside. */
+function isSettled(
+  item: Pick<InboxItem, "created_at" | "snoozed_until" | "settled_at" | "result_at">,
+  now: number,
+): boolean {
+  return !!item.settled_at && parseTimestampMs(item.settled_at) >= askedSince(item, now);
+}
+
 /**
  * Asking for more work on an issue settles what it held before, as
- * `auto_archive_on_comment` does by archiving it: while a run the viewer started
- * after the notification is active, the issue belongs to Working.
+ * `auto_archive_on_agent_trigger` does by archiving it. The server records that
+ * on the notification (`settled_at`), so it still holds once the run is over.
+ * Active work the viewer asked for after the notification says the same, for
+ * servers that do not record it. That includes the runs their own one hands over
+ * to and its automatic retries, which count from when the viewer asked
+ * (`requested_at`): a mention from an agent on the way still needs them. A snooze
+ * that ends later brings the notification back.
+ *
+ * A handoff that became a result is news since then. Only a server that records
+ * `settled_at` says when (`result_at`), so its word is final: a run is queued a
+ * moment after the viewer asked for it, and a result that arrived in between
+ * would look older than what they asked.
  */
 function askedAgain(
-  item: Pick<InboxItem, "recipient_id" | "created_at">,
+  item: Pick<InboxItem, "recipient_id" | "created_at" | "snoozed_until" | "settled_at" | "result_at">,
   activity: IssueActivityState | undefined,
+  now: number,
 ): boolean {
-  if (!activity) return false;
-  return [...activity.runningTasks, ...activity.queuedTasks].some(
-    ({ attribution, created_at }) =>
-      attribution?.source === "direct_human" &&
-      attribution.originator?.id === item.recipient_id &&
-      parseTimestampMs(created_at) > parseTimestampMs(item.created_at),
-  );
+  if (isSettled(item, now)) return true;
+  if (parseTimestampMs(item.result_at ?? "") > 0 || !activity) return false;
+  const since = askedSince(item, now);
+  return [...activity.runningTasks, ...activity.queuedTasks].some(({ attribution, created_at }) => {
+    if (!attribution?.originator || attribution.originator.id !== item.recipient_id) return false;
+    // An automatic retry copies `direct_human` from the run it repeats.
+    const startedByViewer = attribution.source === "direct_human" && !attribution.retry_of_task_id;
+    const askedAt = startedByViewer ? created_at : attribution.requested_at;
+    return !!askedAt && parseTimestampMs(askedAt) > since;
+  });
 }
 
 /** The one section a row belongs to. See `V1InboxSection` for the order. */
@@ -266,6 +348,38 @@ export function placeV1InboxItem(
     return isV1NeedsMeInboxItem(item) ? "needs_me" : "updates";
   }
   return "updates";
+}
+
+/**
+ * The notification an issue's row shows and opens, from those the filters
+ * leave (newest first): in Needs me the newest request still to be answered,
+ * then the newest other thing to act on; otherwise simply the newest.
+ */
+export function presentV1InboxItem(
+  matches: readonly InboxItem[],
+  { asks }: Pick<V1InboxPlacement, "asks">,
+): InboxItem {
+  return (
+    matches.find((item) => asks.get(item.id) === "request") ??
+    matches.find((item) => asks.has(item.id)) ??
+    matches[0]!
+  );
+}
+
+/**
+ * The rows of Updates to mark with the questions still open on their issue, by
+ * notification id. A row that shows its issue's only question says so already.
+ */
+export function v1OpenQuestionMarks(
+  updates: readonly InboxItem[],
+  { questionCounts }: Pick<V1InboxPlacement, "questionCounts">,
+): ReadonlyMap<string, number> {
+  const marks = new Map<string, number>();
+  for (const item of updates) {
+    const count = (item.issue_id && questionCounts.get(item.issue_id)) || 0;
+    if (count > (item.type === "agent_question" ? 1 : 0)) marks.set(item.id, count);
+  }
+  return marks;
 }
 
 /** Splits the visible rows into the sections of the Inbox tab, leaving out the Waiting tab's. */
@@ -315,19 +429,17 @@ function parseTimestampMs(raw: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function entrySortTime(entry: V1InboxWorkingEntry): number {
-  const raw =
-    entry.kind === "inbox"
-      ? (entry.taskCreatedAt ?? entry.item.created_at)
-      : entry.createdAt;
-  return parseTimestampMs(raw);
+export function workingEntryTime(entry: V1InboxWorkingEntry): string {
+  return entry.kind === "inbox"
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
 }
 
 function compareWorkingEntriesNewestFirst(
   a: V1InboxWorkingEntry,
   b: V1InboxWorkingEntry,
 ): number {
-  const diff = entrySortTime(b) - entrySortTime(a);
+  const diff = parseTimestampMs(workingEntryTime(b)) - parseTimestampMs(workingEntryTime(a));
   if (diff !== 0) return diff;
   return a.issueId.localeCompare(b.issueId);
 }

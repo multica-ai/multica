@@ -6,6 +6,7 @@ import {
   DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
   agentEntryKey,
+  availableV1Sections,
   computeAddAgent,
   computeAddProject,
   computeRemoveAgent,
@@ -551,10 +552,43 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
     expect(result.totalCount).toBe(5);
     expect(result.visible.map((v) => v.project.id)).toEqual(["p-added", "p-created", "p-led"]);
     expect(result.visible[1]?.active).toBe(true);
+    // A project the person has their own chat in stays; someone else's does not count.
+    expect(isV1ProjectInSidebar({ ...projects[3]!, chat_session_owner_id: "u-1" }, prefs, "u-1")).toBe(true);
+    expect(isV1ProjectInSidebar({ ...projects[3]!, chat_session_owner_id: "u-2" }, prefs, "u-1")).toBe(false);
     expect(isV1ProjectInSidebar(projects[0]!, prefs, "u-1")).toBe(true);
     expect(isV1ProjectInSidebar(projects[2]!, prefs, "u-1")).toBe(true);
     expect(isV1ProjectInSidebar(projects[3]!, prefs, "u-1")).toBe(false);
     expect(isV1ProjectInSidebar(projects[4]!, prefs, "u-1")).toBe(false);
+  });
+
+  it("keeps snapshot membership when relationships change and only masks pins", () => {
+    const projects = [
+      makeProject("mine", "Mine", { creatorId: "u-1" }),
+      makeProject("peer", "Peer", { creatorId: "u-2" }),
+    ];
+    const prefs = { ...DEFAULT_V1_SIDEBAR_PREFS, projectsInitialized: true };
+    const input = { projects, activeProjectId: null, userId: "u-1", prefs };
+    expect(resolveV1SidebarProjects(input).visible).toEqual([]);
+    const saved = { ...input, prefs: { ...prefs, projectOrder: ["peer"] } };
+    expect(resolveV1SidebarProjects({ ...saved, pinnedIds: new Set(["peer"]) }).visible).toEqual([]);
+    expect(resolveV1SidebarProjects(saved).visible.map(row => row.project.id)).toEqual(["peer"]);
+  });
+
+  it("keeps pinned projects in their saved slots across a drag and unpin", () => {
+    const projectOrder = ["a", "b", "c", "d"];
+    const input = {
+      projects: projectOrder.map((id) => makeProject(id, id)),
+      activeProjectId: null,
+      userId: "u-1",
+      prefs: { ...DEFAULT_V1_SIDEBAR_PREFS, projectsInitialized: true, projectOrder },
+    };
+    const pinnedIds = new Set(["a", "c"]);
+    const { visible } = resolveV1SidebarProjects({ ...input, pinnedIds });
+    expect(visible.map((row) => row.project.id)).toEqual(["b", "d"]);
+
+    const prefs = computeReorderProjects(input.prefs, ["d", "b"]);
+    const unpinned = resolveV1SidebarProjects({ ...input, prefs });
+    expect(unpinned.visible.map((row) => row.project.id)).toEqual(["a", "d", "c", "b"]);
   });
 
   it("excludes cancelled and completed projects by default even when created or led by the user, while allowing explicit star override", () => {
@@ -621,6 +655,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: true,
       inboxWorkingCollapsed: true,
       inboxWorkingOthersCollapsed: true,
+      inboxNotificationsCompact: true,
       inboxWorkingCompact: false,
       inboxWorkingScope: "workspace" as const,
       inboxWorkingShowInSidebar: false,
@@ -639,6 +674,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
       inboxWorkingOthersCollapsed: "nope",
+      inboxNotificationsCompact: "yes",
       inboxWorkingCompact: "no",
       inboxWorkingScope: "everything",
       inboxWorkingShowInSidebar: "never",
@@ -652,6 +688,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
     expect(resilient.inboxWorkingOthersCollapsed).toBe(false);
+    expect(resilient.inboxNotificationsCompact).toBe(false);
     expect(resilient.inboxWorkingCompact).toBe(true);
     expect(resilient.inboxWorkingScope).toBe("mine");
     expect(resilient.inboxWorkingShowInSidebar).toBe(true);
@@ -660,6 +697,19 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.hiddenSections).toEqual(["agents"]);
     // Always normalizes to contain all 4 valid sections with no duplicates
     expect(resilient.sectionOrder).toEqual(["issues", "pinned", "agents", "projects"]);
+  });
+
+  it("leaves the agents section out while it is off, and keeps its saved slot when the rest is reordered", () => {
+    expect(availableV1Sections(DEFAULT_V1_SECTION_ORDER)).toEqual(["pinned", "projects", "issues"]);
+
+    const saved = computeReorderSections(DEFAULT_V1_SIDEBAR_PREFS, [
+      "projects",
+      "agents",
+      "pinned",
+      "issues",
+    ]);
+    const reordered = computeReorderSections(saved, ["issues", "projects", "pinned"]);
+    expect(reordered.sectionOrder).toEqual(["issues", "agents", "projects", "pinned"]);
   });
 
   it("toggles top items, hides/reorders sections, and resets only layout without erasing curated items", () => {

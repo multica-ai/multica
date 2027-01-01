@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   userId: "u-1" as string | null,
   isGuest: false,
   v1Enabled: true,
+  agentsSection: true,
   prefs: null as V1WorkspaceSidebarPrefs | null,
   addAgent: vi.fn(),
   removeAgent: vi.fn(),
@@ -65,6 +66,9 @@ vi.mock("@multica/core/navigation", async () => {
   );
   return {
     ...actual,
+    get V1_SIDEBAR_AGENTS_ENABLED() {
+      return state.agentsSection;
+    },
     useV1SidebarPrefs: () => ({
       ...(state.prefs ?? actual.DEFAULT_V1_SIDEBAR_PREFS),
       loaded: true,
@@ -95,6 +99,7 @@ describe("V1AgentSidebarStarCell & V1AgentSidebarMenuItem", () => {
     state.userId = "u-1";
     state.isGuest = false;
     state.v1Enabled = true;
+    state.agentsSection = true;
     state.prefs = { ...DEFAULT_V1_SIDEBAR_PREFS };
     state.addAgent.mockReset();
     state.removeAgent.mockReset();
@@ -223,5 +228,19 @@ describe("V1AgentSidebarStarCell & V1AgentSidebarMenuItem", () => {
       </DropdownMenu>,
     );
     expect(screen.queryByRole("menuitem", { name: /sidebar/i })).toBeNull();
+  });
+
+  it("offers no menu item while the sidebar has no agents section", () => {
+    state.agentsSection = false;
+    renderWithProviders(
+      <DropdownMenu open>
+        <DropdownMenuContent>
+          <V1AgentSidebarMenuItem
+            entry={{ kind: "agent", agent: { id: "ag-1", owner_id: "u-1", archived_at: null } }}
+          />
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    expect(screen.queryByRole("menuitem")).toBeNull();
   });
 });

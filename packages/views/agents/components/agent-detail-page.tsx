@@ -495,7 +495,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     <>
       {!isArchived && (
         <IconButton
-          label={t(($) => $.detail.dm)}
+          label={t(($) => $.detail.dm, { name: agent.name })}
           tooltipSide="bottom"
           className="text-muted-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           disabled={permissionsLoading}
@@ -704,35 +704,35 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             agent={agent}
             scrollParent={scrollParent}
             onViewAll={() => openWork(true)}
-          />
+          >
+            <AgentChannelsSection agent={agent} />
 
-          <AgentChannelsSection agent={agent} />
+            <AgentInstructionsSection
+              agent={detailAgent}
+              loadFailed={!detailAgent && detailQuery.isError}
+              onRetry={() => void detailQuery.refetch()}
+              canEdit={canEdit.allowed}
+              onUpdate={handleUpdate}
+            />
 
-          <AgentInstructionsSection
-            agent={detailAgent}
-            loadFailed={!detailAgent && detailQuery.isError}
-            onRetry={() => void detailQuery.refetch()}
-            canEdit={canEdit.allowed}
-            onUpdate={handleUpdate}
-          />
-
-          {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
-          {runtime?.provider === "qoder_cloud" ? null : (
-            <>
-              {composioAppsEnabled && (
-                <AgentAppsSection
+            {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
+            {!detailQuery.isLoading && runtime?.provider !== "qoder_cloud" && (
+              <>
+                {composioAppsEnabled && (
+                  <AgentAppsSection
+                    agent={agent}
+                    canEdit={canEdit.allowed}
+                    onManage={() => openAdvanced("composio_mcp")}
+                  />
+                )}
+                <AgentSkillsSection
                   agent={agent}
                   canEdit={canEdit.allowed}
-                  onManage={() => openAdvanced("composio_mcp")}
+                  onManage={() => openAdvanced("skills")}
                 />
-              )}
-              <AgentSkillsSection
-                agent={agent}
-                canEdit={canEdit.allowed}
-                onManage={() => openAdvanced("skills")}
-              />
-            </>
-          )}
+              </>
+            )}
+          </AgentWorkSections>
         </div>
       </ObjectPage>
 
