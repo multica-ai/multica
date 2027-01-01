@@ -68,6 +68,8 @@ If the run completes successfully before the agent reads your comment, Multica q
 
 Nothing is queued automatically if the run failed or was stopped, if you retried the delivery, or if Multica can't tell whether the agent read the comment. Check the log, then retry or send it as a new run.
 
+If a delivery retry fails, its error notification still appears if you leave the issue while the request is pending.
+
 Open the full log to see each delivered message in context with its full text, author, and delivery time. You can search these messages and include them when copying the log.
 
 - Messages without skill links can join a running run, attachments included. A message with skill links is handled after the run ends.
