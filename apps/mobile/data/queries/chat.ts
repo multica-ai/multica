@@ -31,7 +31,9 @@ export const chatKeys = {
    *  `task:message` WS events append rows in place; once the task
    *  completes the cache stays warm so the persisted assistant message
    *  can render the same trace without refetching. */
-  taskMessages: (taskId: string) => ["task-messages", taskId] as const,
+  taskMessages: (taskId: string) =>
+    [...chatKeys.taskMessagesAll(), taskId] as const,
+  taskMessagesAll: () => ["task-messages"] as const,
 };
 
 // UUID gate mirrors `packages/core/chat/queries.ts`: optimistic task ids
@@ -76,7 +78,9 @@ export const taskMessagesOptions = (taskId: string | null | undefined) =>
     queryKey: chatKeys.taskMessages(taskId ?? ""),
     queryFn: ({ signal }) => api.listTaskMessages(taskId!, { signal }),
     enabled: isTaskMessageTaskId(taskId),
-    staleTime: Infinity,
+    // `appendTaskMessage` leaves 0 while steps may be missing, so the next open
+    // fetches the run.
+    staleTime: ({ state }) => (state.dataUpdatedAt ? Infinity : 0),
     // A backfill can snapshot before a live frame is persisted. Keep both
     // sets of seqs so its later response cannot erase the realtime tail.
     structuralSharing: (previous, incoming) => {
@@ -93,6 +97,20 @@ export const taskMessagesOptions = (taskId: string | null | undefined) =>
       return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     },
   });
+
+/**
+ * Whether this client has opened the run's timeline and still caches it.
+ *
+ * A `task:message` frame for any other run is dropped: the server stores a
+ * step before sending it, so the first open fetches it. This checks for the
+ * entry, not for data or observers, so frames that land during the first fetch
+ * or while another session is on screen are kept.
+ *
+ * Mirrors `isTaskMessageTimelineHeld` in `packages/core/chat/queries.ts`.
+ */
+export function isTaskMessageTimelineHeld(qc: QueryClient, taskId: string): boolean {
+  return qc.getQueryCache().find({ queryKey: chatKeys.taskMessages(taskId) }) !== undefined;
+}
 
 export const runTranscriptMessagesOptions = (taskId: string | null | undefined) =>
   queryOptions({
