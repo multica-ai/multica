@@ -266,9 +266,13 @@ describe("AttachmentPreviewPage", () => {
     expect(document.title).toBe("from-url.pdf");
   });
 
-  it("says the preview failed when the record cannot be loaded and lets the reader retry", async () => {
+  it.each([
+    ["network", new Error("network down")],
+    ["500", new ApiError("Internal Server Error", 500, "Internal Server Error")],
+    ["401", new ApiError("Unauthorized", 401, "Unauthorized")],
+  ])("shows neutral load failure copy on %s errors and lets the reader retry", async (_label, error) => {
     getAttachmentMock
-      .mockRejectedValueOnce(new Error("network down"))
+      .mockRejectedValueOnce(error)
       .mockResolvedValueOnce(makeAttachment({ filename: "report.html" }));
     const adapter = makeAdapter({ canGoBack: () => true });
     renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="report.html" />, adapter);
@@ -277,6 +281,7 @@ describe("AttachmentPreviewPage", () => {
     expect(card).toHaveAttribute("role", "alert");
     expect(card).toHaveAttribute("data-preview-error-kind", "load_failed");
     expect(card).toHaveTextContent("Couldn't load preview");
+    expect(card).toHaveTextContent("Something went wrong. Please try again.");
     expect(card).toHaveTextContent("report.html");
     expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
 
@@ -285,31 +290,17 @@ describe("AttachmentPreviewPage", () => {
     expect(getAttachmentMock).toHaveBeenCalledTimes(2);
   });
 
-  it.each([401, 403])("explains %i access errors without offering a futile retry", async (status) => {
-    getAttachmentMock.mockRejectedValue(new ApiError("Forbidden", status, "Forbidden"));
-    const adapter = makeAdapter({ canGoBack: () => true });
-    renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="secret.pdf" />, adapter);
-
-    const card = await screen.findByTestId("attachment-preview-page-error");
-    expect(card).toHaveAttribute("role", "alert");
-    expect(card).toHaveAttribute("data-preview-error-kind", "forbidden");
-    expect(card).toHaveTextContent("You don't have access to this file");
-    expect(card).toHaveTextContent("secret.pdf");
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(adapter.back).toHaveBeenCalledTimes(1);
-  });
-
-  it("explains 404 errors as not found without offering a futile retry", async () => {
-    getAttachmentMock.mockRejectedValue(new ApiError("Not Found", 404, "Not Found"));
+  it.each([404, 403])("shows unified unavailable copy on %i errors without offering a futile retry", async (status) => {
+    getAttachmentMock.mockRejectedValue(new ApiError("Not Found", status, "Not Found"));
     const adapter = makeAdapter({ canGoBack: () => false });
-    renderPage(<AttachmentPreviewPage attachmentId="att-1" />, adapter);
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="missing-report.pdf" />, adapter);
 
     const card = await screen.findByTestId("attachment-preview-page-error");
     expect(card).toHaveAttribute("role", "alert");
     expect(card).toHaveAttribute("data-preview-error-kind", "not_found");
-    expect(card).toHaveTextContent("File not found");
+    expect(card).toHaveTextContent("File not available");
+    expect(card).toHaveTextContent("This file doesn't exist or you don't have access.");
+    expect(card).toHaveTextContent("missing-report.pdf");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));

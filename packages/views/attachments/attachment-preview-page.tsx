@@ -34,7 +34,6 @@ import {
   ArrowLeft,
   FileQuestion,
   Loader2,
-  Lock,
   RefreshCw,
 } from "@multica/ui/icons";
 import { ApiError, api } from "@multica/core/api";
@@ -162,12 +161,11 @@ export function AttachmentPreviewPage({
   );
 }
 
-type AttachmentPreviewErrorKind = "forbidden" | "not_found" | "load_failed";
+type AttachmentPreviewErrorKind = "not_found" | "load_failed";
 
 function classifyPreviewError(error: unknown): AttachmentPreviewErrorKind {
-  if (error instanceof ApiError) {
-    if (error.status === 401 || error.status === 403) return "forbidden";
-    if (error.status === 404) return "not_found";
+  if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+    return "not_found";
   }
   return "load_failed";
 }
@@ -187,26 +185,19 @@ function AttachmentPreviewErrorCard({
 }) {
   const { t } = useT("editor");
   const config =
-    kind === "forbidden"
+    kind === "not_found"
       ? {
-          icon: Lock,
-          badgeClass: "bg-warning-soft text-warning",
-          title: t(($) => $.attachment.preview_forbidden_title),
-          description: t(($) => $.attachment.preview_forbidden_description),
+          icon: FileQuestion,
+          badgeClass: "bg-muted text-muted-foreground",
+          title: t(($) => $.attachment.preview_not_found_title),
+          description: t(($) => $.attachment.preview_not_found_description),
         }
-      : kind === "not_found"
-        ? {
-            icon: FileQuestion,
-            badgeClass: "bg-muted text-muted-foreground",
-            title: t(($) => $.attachment.preview_not_found_title),
-            description: t(($) => $.attachment.preview_not_found_description),
-          }
-        : {
-            icon: AlertTriangle,
-            badgeClass: "bg-destructive-soft text-destructive",
-            title: t(($) => $.attachment.preview_failed),
-            description: t(($) => $.attachment.preview_failed_description),
-          };
+      : {
+          icon: AlertTriangle,
+          badgeClass: "bg-destructive-soft text-destructive",
+          title: t(($) => $.attachment.preview_failed),
+          description: t(($) => $.attachment.preview_failed_description),
+        };
   const Icon = config.icon;
 
   return (
@@ -214,11 +205,11 @@ function AttachmentPreviewErrorCard({
       role="alert"
       data-testid="attachment-preview-page-error"
       data-preview-error-kind={kind}
-      className="flex w-full max-w-md flex-col items-center rounded-xl border border-border bg-surface px-6 py-7 text-center shadow-lg"
+      className="flex w-full max-w-md flex-col items-center rounded-xl border border-border bg-surface px-6 py-7 text-center shadow-surface"
     >
       <div
         className={cn(
-          "mb-3.5 flex size-10 items-center justify-center rounded-full",
+          "mb-3 flex size-10 items-center justify-center rounded-full",
           config.badgeClass,
         )}
       >
