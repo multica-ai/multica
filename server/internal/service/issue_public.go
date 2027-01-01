@@ -7,7 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -29,6 +31,13 @@ type IssueContentPatch struct {
 // remain separate operations because each has additional policy and side
 // effects.
 func (s *IssueService) UpdateContent(ctx context.Context, issue db.Issue, patch IssueContentPatch) (db.Issue, error) {
+	// Screened before the transaction: an external screen is a network call.
+	if err := contentscreen.Apply(ctx, s.ContentScreen, contentscreen.Request{
+		Kind:        contentscreen.KindIssueDescription,
+		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
+	}, patch.Description); err != nil {
+		return db.Issue{}, err
+	}
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Issue{}, fmt.Errorf("begin issue content update: %w", err)
