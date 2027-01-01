@@ -48,6 +48,7 @@ func TestValidateCustomArgs(t *testing.T) {
 		{"omp quoted resume", "omp", []string{"\"--resume=other\""}, "--resume"},
 		{"pi session options", "pi", []string{"--session-dir", "/other", "--no-session", "--continue", "-c", "--resume", "-r", "--fork", "other", "--session-id", "other"}, ""},
 		{"omp allowed flags", "omp", []string{"--tools", "read"}, ""},
+		{"additional task credential recipient", "areal", []string{"--task-credential-command=/other"}, "--task-credential-command"},
 		{"blocked subcommand", "mcode", []string{"login"}, "login"},
 		{"wire permission mode", "muse", []string{"--yolo"}, "--yolo"},
 		{"allowed flags", "claude", []string{"--tools", "Bash", "--allowedTools", "Bash(multica issue *)"}, ""},
@@ -152,13 +153,14 @@ func TestFilterLaunchPrefixKeepsSubcommandsDropsProtocolFlags(t *testing.T) {
 	}
 }
 
-func TestFilterLaunchPrefixMcodeAndMuse(t *testing.T) {
+func TestFilterLaunchPrefixArealMcodeAndMuse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		provider string
 		prefix   []string
 		want     []string
 	}{
+		{"areal", []string{"run", "areal", "--data-dir", "other", "--task-credential-command=/other", "-V", "--version"}, []string{"run", "areal"}},
 		{"mcode", []string{"acp", "--region", "test-region"}, []string{"acp"}},
 		{"muse", []string{"serve", "--yolo"}, []string{"serve"}},
 	} {

@@ -122,6 +122,8 @@ describe("harness helpers", () => {
   });
 
   it("reduces CLI version output to the version number", () => {
+    expect(shortVersion("areal 0.1.33")).toBe("0.1.33");
+    expect(shortVersion("areal-harness 0.1.33")).toBe("0.1.33");
     expect(shortVersion("codex-cli 0.161.0")).toBe("0.161.0");
     expect(shortVersion("kimi, version 1.37.0")).toBe("1.37.0");
     expect(shortVersion("2.1.300 (Claude Code)")).toBe("2.1.300");

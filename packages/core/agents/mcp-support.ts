@@ -28,6 +28,7 @@ const MCP_SUPPORTED_PROVIDERS = new Set([
   "qoderclicn",
   "qwen",
   "qwenpaw",
+  "areal",
   "mcode",
   "devin",
   "traecli",

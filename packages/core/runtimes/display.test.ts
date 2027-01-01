@@ -109,6 +109,13 @@ describe("runtimeDisplayLabel", () => {
     ).toBe("box (QwenPaw)");
     expect(
       runtimeDisplayLabel({
+        name: "AReaL Harness (host)",
+        custom_name: "box",
+        provider: "areal",
+      }),
+    ).toBe("box (AReaL Harness)");
+    expect(
+      runtimeDisplayLabel({
         name: "MiniMax Code (host)",
         custom_name: "box",
         provider: "mcode",

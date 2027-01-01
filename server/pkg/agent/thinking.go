@@ -1133,7 +1133,8 @@ var acpCatalogThinkingProviders = map[string]bool{
 	// capability question directly.
 	"hermes": true,
 	// dim (dimcode 0.3.10+): session/new advertises thought_level.
-	"dim": true,
+	"dim":   true,
+	"areal": true,
 	// mcode (MiniMax Code 0.7.4): session/new advertises option id
 	// `thinkingEffort` (category `thought_level`) built from the selected
 	// model's own effortOptions, and set_config_option validates the level
