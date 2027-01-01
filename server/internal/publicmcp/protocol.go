@@ -86,9 +86,10 @@ type rpcResponse struct {
 
 type callContext struct {
 	pat             middleware.PATAuth
-	urlWorkspace    string // from /w/{slug}/mcp when mounted on workspace-scoped URL
-	headerWorkspace string // optional X-Workspace-Slug / X-Workspace-ID hint (e.g. from `multica mcp`)
-	clientName      string // optional MCP-Client-Name or User-Agent for audit logs
+	urlWorkspace    string         // from /w/{slug}/mcp when mounted on workspace-scoped URL
+	headerWorkspace string         // optional X-Workspace-Slug / X-Workspace-ID hint (e.g. from `multica mcp`)
+	clientName      string         // optional MCP-Client-Name or User-Agent for audit logs
+	issueForLog     map[string]any // resolved issue before get_issue field selection
 }
 
 // ServeHTTP handles Streamable HTTP MCP requests (JSON responses).
@@ -347,8 +348,14 @@ func (s *Service) executeTool(ctx context.Context, cc *callContext, name string,
 		return toolError(errMsg)
 	}
 
-	payload, ws, err := s.runTool(ctx, cc, name, args)
-	meta := extractCallMetadata(name, args, payload)
+	// Each tool in a JSON-RPC batch has its own audit target.
+	call := *cc
+	payload, ws, err := s.runTool(ctx, &call, name, args)
+	logPayload := payload
+	if call.issueForLog != nil {
+		logPayload = map[string]any{"issue": call.issueForLog}
+	}
+	meta := extractCallMetadata(name, args, logPayload)
 	var text string
 	var truncated bool
 	if err == nil {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // issueFixture is an issue with its discussion, served the way the comment
@@ -291,6 +292,92 @@ func TestGetIssueSmallResultUnchanged(t *testing.T) {
 	}
 }
 
+func TestGetIssueSelectedFields(t *testing.T) {
+	var calls []recordedCall
+	var logged db.InsertMCPCallLogParams
+	svc := New(Config{
+		Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai",
+		OnCallLogged: func(entry db.InsertMCPCallLogParams) { logged = entry },
+	})
+	page := mustGetIssue(t, svc, map[string]any{
+		"issue": "ACM-42", "fields": []string{"identifier", "status"},
+	})
+	issue := page["issue"].(map[string]any)
+	if len(page) != 2 || page["workspace"] != "acme" || len(issue) != 2 || issue["identifier"] != "ACM-42" || issue["status"] != "in_progress" {
+		t.Fatalf("want only workspace and selected issue fields, got %v", page)
+	}
+	var reads int
+	for _, call := range calls {
+		if call.Path == "/api/workspaces" {
+			continue
+		}
+		reads++
+		q, _ := url.ParseQuery(call.Query)
+		keys := strings.Split(q.Get("fields"), ",")
+		if call.Path != "/api/issues/ACM-42" || q.Has("include") || !slices.Contains(keys, "status") ||
+			!slices.Contains(keys, "identifier") || slices.Contains(keys, "pinned_comments") || slices.Contains(keys, "description") {
+			t.Fatalf("unexpected backend read %s?%s", call.Path, call.Query)
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("got %d backend reads, want one issue read", reads)
+	}
+
+	page = mustGetIssue(t, svc, map[string]any{
+		"issue": "ACM-42", "fields": []string{"url", "description"}, "include_description": false,
+	})
+	issue = page["issue"].(map[string]any)
+	if len(issue) != 1 || issue["url"] != "https://multica.ai/acme/issues/ACM-42" {
+		t.Fatalf("expected just the derived URL, got %v", issue)
+	}
+	if logged.TargetID != "iss-1" || logged.IssueIdentifier != "ACM-42" {
+		t.Fatal("field selection dropped the issue identity from the audit log")
+	}
+}
+
+func TestGetIssueSelectiveDiscussion(t *testing.T) {
+	f := &issueFixture{
+		description: strings.Repeat("x", maxToolResultBytes),
+		thread:      []map[string]any{fixtureComment(0, nil, "root")},
+		pinned:      []map[string]any{fixtureComment(1, nil, "decision")},
+	}
+	svc := f.service(t)
+	page := mustGetIssue(t, svc, map[string]any{
+		"issue": "ACM-42", "fields": []string{"description"}, "include_description": false,
+	})
+	if len(page["issue"].(map[string]any)) != 0 || len(page) != 2 {
+		t.Fatal("excluding the only selected field must not restore the full issue")
+	}
+	page = mustGetIssue(t, svc, map[string]any{
+		"issue": "ACM-42", "thread_id": commentID(0), "include_description": false, "include_pinned": false,
+	})
+	issue := page["issue"].(map[string]any)
+	if _, ok := issue["description"]; ok || issue["description_next_offset"] != nil || page["pinned_comments"] != nil ||
+		issue["status"] != "in_progress" || !slices.Equal(listIDs(t, page, "comments"), []string{commentID(0)}) {
+		t.Fatal("expected the thread without a description, offset or pins")
+	}
+	page = mustGetIssue(t, svc, map[string]any{
+		"issue": "ACM-42", "include_comments": false, "include_pinned": true,
+	})
+	if page["comment_threads"] != nil || !slices.Equal(listIDs(t, page, "pinned_comments"), []string{commentID(1)}) {
+		t.Fatal("expected pins without thread summaries")
+	}
+}
+
+func TestGetIssueRejectsInvalidSelection(t *testing.T) {
+	svc := (&issueFixture{}).service(t)
+	for _, args := range []map[string]any{
+		{"fields": nil}, {"fields": "title"}, {"fields": []string{}}, {"fields": []any{"id", 1}},
+		{"fields": []string{" "}}, {"fields": []string{"status,pinned_comments"}}, {"fields": []string{"pinned_comments"}},
+		{"include_description": "false"}, {"include_pinned": 1},
+	} {
+		args["issue"] = "ACM-42"
+		if _, _, isErr := callGetIssue(t, svc, args); !isErr {
+			t.Errorf("expected a tool error for %v", args)
+		}
+	}
+}
+
 // A result that fills the limit exactly, with no comments, must not grow.
 func TestGetIssueFullResultWithoutCommentsUnchanged(t *testing.T) {
 	f := &issueFixture{}
@@ -487,6 +574,7 @@ func TestGetIssueRejectsBadCursors(t *testing.T) {
 		{"not a cursor", map[string]any{"cursor": "%%%"}, "not a next_cursor"},
 		{"other thread", map[string]any{"cursor": issueCursor{Thread: commentID(0)}.encode()}, "different thread_id"},
 		{"without comments", map[string]any{"cursor": issueCursor{}.encode(), "include_comments": false}, "include_comments=false"},
+		{"without pins", map[string]any{"cursor": issueCursor{Pinned: true}.encode(), "include_pinned": false}, "include_pinned=true"},
 		{"comment gone", map[string]any{"cursor": issueCursor{After: commentID(77)}.encode()}, "no longer exists"},
 	}
 	for _, tc := range cases {

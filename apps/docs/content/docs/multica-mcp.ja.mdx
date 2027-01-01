@@ -102,6 +102,8 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 `list_members` は名前またはメールアドレス（`query`）で表示可能なメンバーを検索し、`current_user_id` も返します。タスクの作成・更新時はメンバーの `user_id` を `assignee_id` とし、`assignee_type: member` を指定します。タスクの絞り込みにも同じ `user_id` を使います。メンバーシップ行の ID は担当者 ID ではありません。
 
+タスクのステータスを確認するには、`get_issue` に `{"issue":"MUL-123","fields":["identifier","status"]}` を渡します。`fields` を指定すると、既定では最初のページに議論とピン留めコメントは含まれません。スレッドの要約を取得するには `include_comments: true`、特定のスレッドを読むには `thread_id`、ピン留めコメントを取得するには `include_pinned: true` を追加します。タスクの説明とピン留めコメントを省いてスレッドを読むには、`include_description` と `include_pinned` を `false` にします。
+
 `list_docs` が `next_offset` を返す間は、`scope` を変えずにその値を次の `offset` に指定します。ここでの単位はドキュメント数です。フォルダー一覧は毎回返されます。途中でドキュメントを追加、削除すると、項目が抜けたり重複したりする場合があります。
 
 書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。

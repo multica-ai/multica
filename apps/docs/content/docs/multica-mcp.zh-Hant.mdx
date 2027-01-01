@@ -102,6 +102,8 @@ multica mcp --workspace <workspace-slug>
 
 `list_members` 可依姓名或電子郵件（`query`）尋找可見的工作區成員，並傳回 `current_user_id`。建立或更新任務時，將成員的 `user_id` 用作 `assignee_id` 並設定 `assignee_type: member`；篩選任務時也使用同一個 `user_id`。成員關係記錄的 ID 不是負責人 ID。
 
+要查看任務狀態，用 `{"issue":"MUL-123","fields":["identifier","status"]}` 呼叫 `get_issue`。指定 `fields` 後，第一頁預設省略討論和置頂評論。要取得討論串摘要，傳入 `include_comments: true`。要展開某個討論串，傳入 `thread_id`。要取得置頂評論，傳入 `include_pinned: true`。要在讀取討論串時省略任務描述和置頂評論，將 `include_description` 和 `include_pinned` 都設為 `false`。
+
 用 `list_docs` 分頁時，保持 `scope` 不變，把傳回的 `next_offset` 當作下次呼叫的 `offset`，直到回應中不再有 `next_offset`。這裡的偏移量按文件數計算。每頁都會傳回資料夾清單，翻頁期間增刪文件可能導致遺漏或重複。
 
 寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。

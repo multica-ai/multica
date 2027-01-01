@@ -102,6 +102,8 @@ Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_conte
 
 `list_members` recherche les membres visibles par nom ou e-mail (`query`) et renvoie `current_user_id`. Utilisez le `user_id` d'un membre comme `assignee_id` avec `assignee_type: member` pour créer ou modifier une tâche, ou pour filtrer les tâches. Les identifiants des lignes d'adhésion ne sont pas des identifiants d'assignation.
 
+Pour consulter le statut d’une tâche, appelez `get_issue` avec `{"issue":"MUL-123","fields":["identifier","status"]}`. Avec `fields`, la première page omet par défaut la discussion et les commentaires épinglés. Ajoutez `include_comments: true` pour les résumés des fils, `thread_id` pour un fil précis ou `include_pinned: true` pour les commentaires épinglés. Pour lire un fil sans la description de la tâche ni les commentaires épinglés, réglez `include_description` et `include_pinned` sur `false`.
+
 Tant que `list_docs` renvoie `next_offset`, passez cette valeur dans `offset` à l’appel suivant en gardant le même `scope`. Ce décalage compte les documents. Chaque page reprend la liste des dossiers. Un ajout ou une suppression entre deux appels peut entraîner des doublons ou des omissions.
 
 Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
