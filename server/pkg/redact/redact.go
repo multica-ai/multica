@@ -38,10 +38,12 @@ var patterns = []secretPattern{
 		literals:    []string{"AKIA"},
 	},
 
-	// AWS secret access keys (40 char base64-ish, preceded by a common separator)
+	// AWS secret access keys (40+ char base64-ish, preceded by a common separator).
+	// Quotes, JSON-escaped or not, may sit on either side of the separator.
 	{
-		re:          regexp.MustCompile(`(?i)(?:aws_secret_access_key|secret_?access_?key)\s*[=:]\s*(?P<secret>[A-Za-z0-9/+=]{40})`),
-		replacement: "[REDACTED AWS SECRET]",
+		re:          regexp.MustCompile(`(?i)((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?\s*[=:]\s*(?:\\*["'])?)(?P<secret>[A-Za-z0-9/+=]{40,})`),
+		replacement: "${1}[REDACTED AWS SECRET]",
+		placeholder: "[REDACTED AWS SECRET]",
 		rule:        RuleAWSSecretKey,
 		foldLiteral: "access",
 	},
@@ -599,7 +601,7 @@ func Mask(m Match) string {
 
 // credentialNames are the variable names, or endings of names, whose value is
 // masked whatever it looks like.
-const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN`
+const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN`
 
 // The generic rule runs last so specific rules can label credentials first.
 // Keep this in sync with packages/core/security/redact-secrets.ts: transcripts

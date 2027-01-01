@@ -7,7 +7,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // AWS access key IDs
   { re: /\bAKIA[0-9A-Z]{16}\b/g, replacement: "[REDACTED AWS KEY]" },
   // AWS secret access keys
-  { re: /(?:aws_secret_access_key|secret_?access_?key)\s*[=:]\s*[A-Za-z0-9/+=]{40}/gi, replacement: "[REDACTED AWS SECRET]" },
+  { re: /((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?\s*[=:]\s*(?:\\*["'])?)[A-Za-z0-9/+=]{40,}/gi, replacement: "$1[REDACTED AWS SECRET]" },
   // PEM private keys
   { re: /-----BEGIN[A-Z\s]*PRIVATE KEY-----[\s\S]*?-----END[A-Z\s]*PRIVATE KEY-----/g, replacement: "[REDACTED PRIVATE KEY]" },
   // GitHub OAuth / classic tokens (ghp_/gho_/ghu_/ghs_/ghr_)
@@ -75,7 +75,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 // so the name keywords get per-letter classes instead of the `i` flag.
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
-  String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
+  String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
     String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );

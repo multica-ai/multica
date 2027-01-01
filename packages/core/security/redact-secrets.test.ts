@@ -508,4 +508,29 @@ describe("redactSecrets", () => {
       }
     });
   });
+
+  it("masks quoted, JSON, escaped, long, and env-assigned AWS secret keys idempotently", () => {
+    const k40 = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"].join("");
+    const k64 = "0123456789abcdef".repeat(4);
+    for (const [input, want] of [
+      [`AWS_SECRET_ACCESS_KEY=${k40}`, "AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]"],
+      [`AWS_SECRET_ACCESS_KEY="${k40}"`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]"],
+      [`export AWS_SECRET_ACCESS_KEY='${k40}'`, "export AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]"],
+      [`{"SecretAccessKey": "${k40}"}`, '{"SecretAccessKey": "[REDACTED AWS SECRET]"}'],
+      [String.raw`{\"SecretAccessKey\": \"${k40}\"}`, String.raw`{\"SecretAccessKey\": \"[REDACTED AWS SECRET]\"}`],
+      [`AWS_SECRET_ACCESS_KEY=${k64}`, "AWS_SECRET_ACCESS_KEY=[REDACTED AWS SECRET]"],
+      ["AWS_SECRET_ACCESS_KEY=shortsecret123", "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]"],
+    ] as const) {
+      expect(redactSecrets(input)).toBe(want);
+      expect(redactSecrets(want)).toBe(want);
+    }
+    for (const safe of [`{"SecretAccessKey": "${k40.slice(0, 39)}"}`, "AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/aws", "Set AWS_SECRET_ACCESS_KEY before running."]) {
+      expect(redactSecrets(safe)).toBe(safe);
+    }
+    for (const input of ["SecretAccessKey" + "\\".repeat(200_000), "SecretAccessKey" + " ".repeat(200_000)]) {
+      const start = performance.now();
+      expect(redactSecrets(input)).toBe(input);
+      expect(performance.now() - start).toBeLessThan(2_000);
+    }
+  });
 });

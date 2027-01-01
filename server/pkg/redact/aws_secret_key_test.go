@@ -1,0 +1,63 @@
+package redact
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestRedactAWSSecretKeyForms(t *testing.T) {
+	t.Parallel()
+	const m = "[REDACTED AWS SECRET]"
+	k40, k64 := asm("wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"), asm("0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef")
+	for _, tc := range []struct {
+		in, want, comment string
+		wantJSON          bool
+	}{
+		{"AWS_SECRET_ACCESS_KEY=" + k40, "AWS_SECRET_ACCESS_KEY=" + m, "AWS_SECRET_ACCESS_KEY=" + m, false},
+		{`AWS_SECRET_ACCESS_KEY="` + k40 + `"`, "AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", `AWS_SECRET_ACCESS_KEY="` + m + `"`, false},
+		{"export AWS_SECRET_ACCESS_KEY='" + k40 + "'", "export AWS_SECRET_ACCESS_KEY=[REDACTED CREDENTIAL]", "export AWS_SECRET_ACCESS_KEY='" + m + "'", false},
+		{`{"SecretAccessKey": "` + k40 + `"}`, `{"SecretAccessKey": "` + m + `"}`, `{"SecretAccessKey": "` + m + `"}`, true},
+		{`"{\"SecretAccessKey\": \"` + k40 + `\"}"`, `"{\"SecretAccessKey\": \"` + m + `\"}"`, `"{\"SecretAccessKey\": \"` + m + `\"}"`, true},
+		{`{\\\\\\\"SecretAccessKey\\\\\\\": \\\\\\\"` + k40 + `\\\\\\\"}`, `{\\\\\\\"SecretAccessKey\\\\\\\": \\\\\\\"` + m + `\\\\\\\"}`, `{\\\\\\\"SecretAccessKey\\\\\\\": \\\\\\\"` + m + `\\\\\\\"}`, false},
+		{"AWS_SECRET_ACCESS_KEY=" + k64, "AWS_SECRET_ACCESS_KEY=" + m, "AWS_SECRET_ACCESS_KEY=" + m, false},
+	} {
+		for _, r := range []struct {
+			fn   func(string) string
+			want string
+		}{{Text, tc.want}, {Prose, tc.want}, {Comment, tc.comment}} {
+			got := r.fn(tc.in)
+			if got != r.want || strings.Contains(got, k40) || strings.Contains(got, k64) || (tc.wantJSON && !json.Valid([]byte(got))) || r.fn(got) != got {
+				t.Errorf("%q -> %q, want %q", tc.in, got, r.want)
+			}
+		}
+	}
+	for _, tc := range [][2]string{
+		{`{"name":"AWS_SECRET_ACCESS_KEY","value":"` + k40 + `"}`, `{"name":"AWS_SECRET_ACCESS_KEY","value":"[REDACTED CREDENTIAL]"}`},
+		{"- name: AWS_SECRET_ACCESS_KEY\n  value: " + k40, "- name: AWS_SECRET_ACCESS_KEY\n  value: [REDACTED CREDENTIAL]"},
+	} {
+		for _, fn := range []func(string) string{Text, Prose} {
+			if got := fn(tc[0]); got != tc[1] || fn(got) != got {
+				t.Errorf("env pair %q -> %q, want %q", tc[0], got, tc[1])
+			}
+		}
+	}
+	if got := InputMap(map[string]any{"name": "AWS_SECRET_ACCESS_KEY", "value": k40}); got["value"] != "[REDACTED CREDENTIAL]" {
+		t.Errorf("InputMap = %#v, want [REDACTED CREDENTIAL]", got)
+	}
+	for _, safe := range []string{`{"SecretAccessKey": "` + k40[:39] + `"}`, "AWS_SECRET_ACCESS_KEY_FILE=/run/secrets/aws", "Set AWS_SECRET_ACCESS_KEY before running."} {
+		if got := Text(safe); got != safe || len(Find(safe)) != 0 {
+			t.Errorf("safe input %q altered to %q", safe, got)
+		}
+	}
+	for _, tc := range []struct{ in, secret, want string }{
+		{`{"SecretAccessKey": "` + k40 + `"}`, k40, `{"SecretAccessKey": "` + m + `"}`},
+		{"AWS_SECRET_ACCESS_KEY=" + k64, k64, "AWS_SECRET_ACCESS_KEY=" + m},
+		{`aws\_secret\_access\_key="` + k40 + `"`, k40, `aws\_secret\_access\_key="` + m + `"`},
+	} {
+		ms := FindBoundedMarkdownEscaped(tc.in, 1<<20)
+		if len(ms) != 1 || ms[0].Rule != RuleAWSSecretKey || ms[0].Value != tc.secret || ms[0].Placeholder != m || Mask(ms[0]) != "••••" || Replace(tc.in, ms) != tc.want || (strings.HasPrefix(tc.in, "{") && !json.Valid([]byte(Replace(tc.in, ms)))) {
+			t.Errorf("Find(%q) = %+v, Replace = %q, want %q", tc.in, ms, Replace(tc.in, ms), tc.want)
+		}
+	}
+}
