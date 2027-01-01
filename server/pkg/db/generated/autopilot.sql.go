@@ -109,31 +109,32 @@ INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
     target_chat_session_id, quiet_hours,
-    created_by_type, created_by_id
+    created_by_type, created_by_id, label_ids
 )
 SELECT
     $1, $2, $9, $3, $4,
     $5, $6, $10, $11,
     $12, $13::jsonb,
-    $7, $8
+    $7, $8, COALESCE($14::uuid[], '{}')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 type CreateAutopilotParams struct {
-	WorkspaceID         pgtype.UUID `json:"workspace_id"`
-	Title               string      `json:"title"`
-	AssigneeType        string      `json:"assignee_type"`
-	AssigneeID          pgtype.UUID `json:"assignee_id"`
-	Status              string      `json:"status"`
-	ExecutionMode       string      `json:"execution_mode"`
-	CreatedByType       string      `json:"created_by_type"`
-	CreatedByID         pgtype.UUID `json:"created_by_id"`
-	Description         pgtype.Text `json:"description"`
-	IssueTitleTemplate  pgtype.Text `json:"issue_title_template"`
-	ProjectID           pgtype.UUID `json:"project_id"`
-	TargetChatSessionID pgtype.UUID `json:"target_chat_session_id"`
-	QuietHours          []byte      `json:"quiet_hours"`
+	WorkspaceID         pgtype.UUID   `json:"workspace_id"`
+	Title               string        `json:"title"`
+	AssigneeType        string        `json:"assignee_type"`
+	AssigneeID          pgtype.UUID   `json:"assignee_id"`
+	Status              string        `json:"status"`
+	ExecutionMode       string        `json:"execution_mode"`
+	CreatedByType       string        `json:"created_by_type"`
+	CreatedByID         pgtype.UUID   `json:"created_by_id"`
+	Description         pgtype.Text   `json:"description"`
+	IssueTitleTemplate  pgtype.Text   `json:"issue_title_template"`
+	ProjectID           pgtype.UUID   `json:"project_id"`
+	TargetChatSessionID pgtype.UUID   `json:"target_chat_session_id"`
+	QuietHours          []byte        `json:"quiet_hours"`
+	LabelIds            []pgtype.UUID `json:"label_ids"`
 }
 
 // Takes the workspace write fence (see LockWorkspaceForDelete).
@@ -152,6 +153,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		arg.ProjectID,
 		arg.TargetChatSessionID,
 		arg.QuietHours,
+		arg.LabelIds,
 	)
 	var i Autopilot
 	err := row.Scan(
@@ -173,6 +175,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }
@@ -822,7 +825,7 @@ func (q *Queries) GetActiveAutopilotRuleVersion(ctx context.Context, arg GetActi
 }
 
 const getAutopilot = `-- name: GetAutopilot :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids FROM autopilot
 WHERE id = $1
 `
 
@@ -848,12 +851,13 @@ func (q *Queries) GetAutopilot(ctx context.Context, id pgtype.UUID) (Autopilot, 
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }
 
 const getAutopilotInWorkspace = `-- name: GetAutopilotInWorkspace :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids FROM autopilot
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -884,6 +888,7 @@ func (q *Queries) GetAutopilotInWorkspace(ctx context.Context, arg GetAutopilotI
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }
@@ -1882,7 +1887,7 @@ func (q *Queries) ListAutopilotTriggers(ctx context.Context, autopilotID pgtype.
 const listAutopilots = `-- name: ListAutopilots :many
 
 SELECT
-  a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours,
+  a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours, a.label_ids,
   (
     SELECT array_agg(DISTINCT t.kind ORDER BY t.kind)
     FROM autopilot_trigger t
@@ -1961,6 +1966,7 @@ func (q *Queries) ListAutopilots(ctx context.Context, arg ListAutopilotsParams) 
 			&i.Autopilot.PauseReason,
 			&i.Autopilot.TargetChatSessionID,
 			&i.Autopilot.QuietHours,
+			&i.Autopilot.LabelIds,
 			&i.TriggerKinds,
 			&i.NextRunAt,
 			&i.LastRunStatus,
@@ -2130,7 +2136,7 @@ func (q *Queries) ListScheduleTriggersForAutopilots(ctx context.Context, autopil
 }
 
 const lockAutopilotForUpdate = `-- name: LockAutopilotForUpdate :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids FROM autopilot
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -2165,6 +2171,7 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }
@@ -2216,7 +2223,7 @@ SET status = 'paused',
 WHERE status = 'active'
   AND workspace_id = $1
   AND project_id = $2
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 type PauseAutopilotsByArchivedProjectParams struct {
@@ -2255,6 +2262,7 @@ func (q *Queries) PauseAutopilotsByArchivedProject(ctx context.Context, arg Paus
 			&i.PauseReason,
 			&i.TargetChatSessionID,
 			&i.QuietHours,
+			&i.LabelIds,
 		); err != nil {
 			return nil, err
 		}
@@ -2275,7 +2283,7 @@ WHERE workspace_id = $1
   AND created_by_type = 'member'
   AND created_by_id = $2
   AND status = 'active'
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 type PauseAutopilotsByCreatorParams struct {
@@ -2315,6 +2323,7 @@ func (q *Queries) PauseAutopilotsByCreator(ctx context.Context, arg PauseAutopil
 			&i.PauseReason,
 			&i.TargetChatSessionID,
 			&i.QuietHours,
+			&i.LabelIds,
 		); err != nil {
 			return nil, err
 		}
@@ -2344,7 +2353,7 @@ WHERE a.status = 'active'
       )
     )
   )
-RETURNING a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours
+RETURNING a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours, a.label_ids
 `
 
 // A runtime delete is a persistent admission failure, not a per-tick event.
@@ -2379,6 +2388,7 @@ func (q *Queries) PauseAutopilotsByUnboundAgents(ctx context.Context, agentIds [
 			&i.PauseReason,
 			&i.TargetChatSessionID,
 			&i.QuietHours,
+			&i.LabelIds,
 		); err != nil {
 			return nil, err
 		}
@@ -2398,7 +2408,7 @@ SET status = 'paused',
 WHERE status = 'active'
   AND assignee_type = 'squad'
   AND assignee_id = $1
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 // Rotating a squad to an already-unbound leader has the same persistent
@@ -2432,6 +2442,7 @@ func (q *Queries) PauseAutopilotsByUnrunnableSquad(ctx context.Context, squadID 
 			&i.PauseReason,
 			&i.TargetChatSessionID,
 			&i.QuietHours,
+			&i.LabelIds,
 		); err != nil {
 			return nil, err
 		}
@@ -3174,7 +3185,7 @@ const systemPauseAutopilot = `-- name: SystemPauseAutopilot :one
 UPDATE autopilot
 SET status = 'paused', pause_reason = NULL, updated_at = now()
 WHERE id = $1 AND status = 'active'
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 // Atomically pauses an autopilot only if it is currently active. Returns no
@@ -3203,6 +3214,7 @@ func (q *Queries) SystemPauseAutopilot(ctx context.Context, id pgtype.UUID) (Aut
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }
@@ -3242,24 +3254,27 @@ UPDATE autopilot SET
       WHEN $11::boolean THEN $12::jsonb
       ELSE quiet_hours
     END,
+    -- NULL keeps the current labels; an empty array clears them.
+    label_ids = COALESCE($13::uuid[], label_ids),
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours, label_ids
 `
 
 type UpdateAutopilotParams struct {
-	ID                  pgtype.UUID `json:"id"`
-	Title               pgtype.Text `json:"title"`
-	Description         pgtype.Text `json:"description"`
-	AssigneeType        pgtype.Text `json:"assignee_type"`
-	AssigneeID          pgtype.UUID `json:"assignee_id"`
-	Status              pgtype.Text `json:"status"`
-	ExecutionMode       pgtype.Text `json:"execution_mode"`
-	IssueTitleTemplate  pgtype.Text `json:"issue_title_template"`
-	ProjectID           pgtype.UUID `json:"project_id"`
-	TargetChatSessionID pgtype.UUID `json:"target_chat_session_id"`
-	QuietHoursSet       bool        `json:"quiet_hours_set"`
-	QuietHours          []byte      `json:"quiet_hours"`
+	ID                  pgtype.UUID   `json:"id"`
+	Title               pgtype.Text   `json:"title"`
+	Description         pgtype.Text   `json:"description"`
+	AssigneeType        pgtype.Text   `json:"assignee_type"`
+	AssigneeID          pgtype.UUID   `json:"assignee_id"`
+	Status              pgtype.Text   `json:"status"`
+	ExecutionMode       pgtype.Text   `json:"execution_mode"`
+	IssueTitleTemplate  pgtype.Text   `json:"issue_title_template"`
+	ProjectID           pgtype.UUID   `json:"project_id"`
+	TargetChatSessionID pgtype.UUID   `json:"target_chat_session_id"`
+	QuietHoursSet       bool          `json:"quiet_hours_set"`
+	QuietHours          []byte        `json:"quiet_hours"`
+	LabelIds            []pgtype.UUID `json:"label_ids"`
 }
 
 func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams) (Autopilot, error) {
@@ -3276,6 +3291,7 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		arg.TargetChatSessionID,
 		arg.QuietHoursSet,
 		arg.QuietHours,
+		arg.LabelIds,
 	)
 	var i Autopilot
 	err := row.Scan(
@@ -3297,6 +3313,7 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		&i.PauseReason,
 		&i.TargetChatSessionID,
 		&i.QuietHours,
+		&i.LabelIds,
 	)
 	return i, err
 }

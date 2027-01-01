@@ -372,6 +372,7 @@ type Autopilot struct {
 	PauseReason         pgtype.Text        `json:"pause_reason"`
 	TargetChatSessionID pgtype.UUID        `json:"target_chat_session_id"`
 	QuietHours          []byte             `json:"quiet_hours"`
+	LabelIds            []pgtype.UUID      `json:"label_ids"`
 }
 
 type AutopilotCollaborator struct {

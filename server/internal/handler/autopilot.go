@@ -94,6 +94,9 @@ type AutopilotResponse struct {
 	Title       string  `json:"title"`
 	Description *string `json:"description"`
 	ProjectID   *string `json:"project_id"`
+	// LabelIDs are the issue labels attached to every issue this autopilot
+	// creates. Always non-nil.
+	LabelIDs []string `json:"label_ids"`
 	// AssigneeType is "agent" or "squad". Path A from MUL-2429: when set
 	// to "squad", AssigneeID points at squad(id) rather than agent(id) and
 	// dispatch resolves to squad.leader_id at run time.
@@ -270,6 +273,7 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		Title:              a.Title,
 		Description:        textToPtr(a.Description),
 		ProjectID:          uuidToPtr(a.ProjectID),
+		LabelIDs:            autopilotLabelIDsToResponse(a.LabelIds),
 		AssigneeType:       assigneeType,
 		AssigneeID:         uuidToString(a.AssigneeID),
 		Status:             a.Status,
@@ -285,6 +289,13 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		UpdatedAt:          timestampToString(a.UpdatedAt),
 		Subscribers:        subResp,
 	}
+}
+
+func autopilotLabelIDsToResponse(ids []pgtype.UUID) []string {
+	if out := uuidsToStrings(ids); out != nil {
+		return out
+	}
+	return []string{}
 }
 
 func (h *Handler) triggerToResponse(t db.AutopilotTrigger) AutopilotTriggerResponse {
@@ -435,6 +446,8 @@ type CreateAutopilotRequest struct {
 	Title       string  `json:"title"`
 	Description *string `json:"description"`
 	ProjectID   *string `json:"project_id"`
+	// LabelIDs are issue labels to attach to each created issue.
+	LabelIDs []string `json:"label_ids"`
 	// AssigneeType is optional and defaults to "agent" — preserves backward
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
@@ -450,6 +463,8 @@ type UpdateAutopilotRequest struct {
 	Title               *string                    `json:"title"`
 	Description         *string                    `json:"description"`
 	ProjectID           *string                    `json:"project_id"`
+	// Wholesale replacement when present; omit to leave labels untouched.
+	LabelIDs            []string                   `json:"label_ids"`
 	AssigneeType        *string                    `json:"assignee_type"`
 	AssigneeID          *string                    `json:"assignee_id"`
 	Status              *string                    `json:"status"`
@@ -985,6 +1000,10 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	labelIDs, ok := h.parseAutopilotLabelIDs(w, r, req.LabelIDs, wsUUID)
+	if !ok {
+		return
+	}
 
 	// Parse before insert so a malformed payload doesn't open a transaction.
 	subscribers, ok := parseAutopilotSubscribers(w, req.Subscribers)
@@ -1058,6 +1077,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		ProjectID:           projectID,
 		TargetChatSessionID: targetChatSessionID,
 		QuietHours:          req.QuietHours.JSON(),
+		LabelIds:            labelIDs,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -1281,6 +1301,13 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.ProjectID = projectID
+	}
+	if _, ok := rawFields["label_ids"]; ok {
+		labelIDs, ok := h.parseAutopilotLabelIDs(w, r, req.LabelIDs, prev.WorkspaceID)
+		if !ok {
+			return
+		}
+		params.LabelIds = labelIDs
 	}
 	// assignee_type and assignee_id are validated as a pair: switching
 	// between agent and squad without supplying a new id would leave the
@@ -1646,6 +1673,35 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 // version is atomic with the autopilot write.
 func (h *Handler) recordAutopilotRuleVersion(ctx context.Context, q *db.Queries, ap db.Autopilot, publishedByType string, publishedByID pgtype.UUID) error {
 	return service.RecordAutopilotRuleVersion(ctx, q, ap, publishedByType, publishedByID)
+}
+
+// parseAutopilotLabelIDs checks that every id is an issue label in the
+// workspace and returns them de-duplicated in request order. The result is
+// never nil, so an empty list clears the autopilot's labels on update.
+func (h *Handler) parseAutopilotLabelIDs(
+	w http.ResponseWriter,
+	r *http.Request,
+	raw []string,
+	workspaceID pgtype.UUID,
+) ([]pgtype.UUID, bool) {
+	ids, ok := parseUUIDSliceOrBadRequest(w, raw, "label_ids")
+	if !ok {
+		return nil, false
+	}
+	labels, err := service.ValidateIssueLabels(r.Context(), h.Queries, workspaceID, ids)
+	if errors.Is(err, service.ErrIssueLabelNotFound) {
+		writeError(w, http.StatusBadRequest, "label_ids must reference issue labels in this workspace")
+		return nil, false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to validate labels")
+		return nil, false
+	}
+	out := make([]pgtype.UUID, len(labels))
+	for i, label := range labels {
+		out[i] = label.ID
+	}
+	return out, true
 }
 
 func (h *Handler) parseAutopilotProjectID(
