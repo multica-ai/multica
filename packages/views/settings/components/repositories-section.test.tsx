@@ -525,7 +525,7 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    expect(screen.getByText("Selected repositories only.")).toBeInTheDocument();
+    expect(screen.getByText("The GitHub App can access only some repositories.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Update access" }));
     expect(open).toHaveBeenCalledWith(
       "https://github.com/organizations/acme-org/settings/installations/4242",
@@ -551,7 +551,7 @@ describe("RepositoriesSection", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
     await screen.findByRole("heading", { name: "Choose GitHub repositories" });
     expect(
-      screen.queryByText("Selected repositories only."),
+      screen.queryByText("The GitHub App can access only some repositories."),
     ).toBeNull();
   });
 
@@ -562,7 +562,7 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    const hint = await screen.findByText("Connected accounts.");
+    const hint = await screen.findByText("Only accounts and organizations connected to this workspace are shown.");
     expect(hint.closest(".overflow-y-auto")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Connect existing installation" }));
     expect(connection.connectExisting).toHaveBeenCalledOnce();
@@ -675,7 +675,7 @@ describe("RepositoriesSection", () => {
 
     await openAddMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
-    const notice = await screen.findByText("Selected repositories only.");
+    const notice = await screen.findByText("The GitHub App can access only some repositories.");
     const scrollArea = notice.closest(".overflow-y-auto");
     expect(scrollArea).not.toBeNull();
     expect(scrollArea!.firstElementChild).toContainElement(notice);

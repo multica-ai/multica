@@ -7257,6 +7257,7 @@ export class ApiClient {
     workspaceId: string,
     installationId: string,
     params: { page?: number; per_page?: number } = {},
+    signal?: AbortSignal,
   ): Promise<ListGitHubRepositoriesResponse> {
     const search = new URLSearchParams();
     if (params.page !== undefined) search.set("page", String(params.page));
@@ -7264,6 +7265,7 @@ export class ApiClient {
     const suffix = search.size > 0 ? `?${search.toString()}` : "";
     const raw = await this.fetch<unknown>(
       `/api/workspaces/${workspaceId}/github/installations/${installationId}/repositories${suffix}`,
+      { signal },
     );
     return parseWithFallback(
       raw,

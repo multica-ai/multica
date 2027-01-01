@@ -101,12 +101,12 @@ describe("RepositoriesSection installation switching", () => {
     await user.click(screen.getByRole("button", { name: /Add repository/ }));
     await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
     expect(await screen.findByText("alice/personal")).toBeInTheDocument();
-    expect(listRepositories).toHaveBeenCalledWith("workspace-1", "personal-row", { page: 1, per_page: 100 });
+    expect(listRepositories).toHaveBeenCalledWith("workspace-1", "personal-row", { page: 1, per_page: 100 }, expect.any(AbortSignal));
 
     const trigger = screen.getByRole("combobox", { name: "GitHub account" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name: "acme-org" }));
     await waitFor(() => expect(screen.getByText("acme-org/org-repo")).toBeInTheDocument());
-    expect(listRepositories).toHaveBeenCalledWith("workspace-1", "org-row", { page: 1, per_page: 100 });
+    expect(listRepositories).toHaveBeenCalledWith("workspace-1", "org-row", { page: 1, per_page: 100 }, expect.any(AbortSignal));
   });
 });

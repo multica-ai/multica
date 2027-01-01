@@ -142,6 +142,8 @@ export function githubInstallationSettingsURL(installation: {
 }
 
 type PickerSource = "github" | { connectionId: string };
+/** Picker actions that continue on GitHub. */
+type LeaveAction = "connect" | "access";
 
 interface RepositoryDraft {
   /**
@@ -193,19 +195,17 @@ export function RepositoriesSection({
     Map<number, VCSRepository>
   >(new Map());
   const [repositorySearch, setRepositorySearch] = useState("");
-  const [confirmConnectOpen, setConfirmConnectOpen] = useState(false);
-  const [refreshingInstallationIDs, setRefreshingInstallationIDs] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const githubSelectionInstallations = useRef(new Map<number, string>());
-  const watchedRepositoryInstallations = useRef(new Set<string>());
-  const awayForRepositoryRefresh = useRef(false);
+  // Asks before a GitHub action clears the selection. The action outlives
+  // `open` so the button label holds while the dialog closes.
+  const [leaveConfirm, setLeaveConfirm] = useState<{ open: boolean; action: LeaveAction }>({
+    open: false,
+    action: "connect",
+  });
   const pickerSession = useRef(0);
 
   // Repository IDs are unique within one host, not across connections.
   const openPicker = useCallback((source: PickerSource) => {
     pickerSession.current += 1;
-    githubSelectionInstallations.current.clear();
     setSelections(new Map());
     setRepositorySearch("");
     setPicker(source);
@@ -242,7 +242,9 @@ export function RepositoriesSection({
   const githubBrowseConfigured =
     githubData?.repository_browse_configured === true;
   const githubRepositoriesQuery = useInfiniteQuery({
-    ...githubInstallationRepositoriesOptions(wsId, selectedInstallationID),
+    // No installation while closed, so the list is dropped and reopening the
+    // picker loads what GitHub grants now.
+    ...githubInstallationRepositoriesOptions(wsId, githubPickerOpen ? selectedInstallationID : ""),
     enabled:
       githubPickerOpen &&
       canManageGitHub &&
@@ -431,9 +433,6 @@ export function RepositoriesSection({
       return !repository.archived && !!identity && !existingRepositoryIdentities.has(identity);
     });
     if (additions.length) {
-      for (const repository of additions) {
-        githubSelectionInstallations.current.set(repository.id, selectedInstallationID);
-      }
       setSelections((current) => new Map([
         ...current,
         ...additions.map((repository) => [repository.id, repository] as const),
@@ -510,7 +509,6 @@ export function RepositoriesSection({
     setPicker(null);
     setPreselectInstallationID("");
     preselectedRepositoryIDs.current.clear();
-    githubSelectionInstallations.current.clear();
     setSelections(new Map());
     setRepositorySearch("");
   };
@@ -520,23 +518,28 @@ export function RepositoriesSection({
     if (ok && pickerSession.current === session) closePicker();
   };
 
-  const requestConnectAnotherInstallation = () => {
-    if (connection.connecting || saving || !githubConnectConfigured) return;
-    if (selectedRepositories.size > 0) {
-      setConfirmConnectOpen(true);
-      return;
-    }
-    void connectAnotherInstallation();
+  // Access changes on GitHub, so close the picker instead of leaving a list and
+  // a selection that may no longer match.
+  const updateRepositoryAccess = () => {
+    if (!selectedInstallationSettingsURL) return;
+    openExternal(selectedInstallationSettingsURL);
+    closePicker();
+  };
+
+  const leavePicker = (action: LeaveAction) => {
+    if (action === "connect") void connectAnotherInstallation();
+    else updateRepositoryAccess();
+  };
+
+  const requestLeavePicker = (action: LeaveAction) => {
+    if (selectedRepositories.size > 0) setLeaveConfirm({ open: true, action });
+    else leavePicker(action);
   };
 
   const toggleRepository = (
     repository: VCSRepository,
     checked: boolean,
   ) => {
-    if (githubPickerOpen) {
-      if (checked) githubSelectionInstallations.current.set(repository.id, selectedInstallationID);
-      else githubSelectionInstallations.current.delete(repository.id);
-    }
     setSelections((current) => {
       const next = new Map(current);
       if (checked) next.set(repository.id, repository);
@@ -544,81 +547,6 @@ export function RepositoriesSection({
       return next;
     });
   };
-
-  const refreshInstallationRepositories = useCallback(async (installationId: string) => {
-    setRefreshingInstallationIDs((current) => {
-      if (current.has(installationId)) return current;
-      const next = new Set(current);
-      next.add(installationId);
-      return next;
-    });
-    try {
-      const data = await queryClient.fetchInfiniteQuery({
-        ...githubInstallationRepositoriesOptions(wsId, installationId),
-        staleTime: 0,
-      });
-      const lastPage = data.pages[data.pages.length - 1];
-      if (!lastPage || lastPage.next_page != null) return;
-      const accessible = new Set<number>();
-      for (const page of data.pages) {
-        for (const repository of page.repositories) accessible.add(repository.id);
-      }
-      setSelections((current) => {
-        let changed = false;
-        const next = new Map(current);
-        for (const id of current.keys()) {
-          if (githubSelectionInstallations.current.get(id) !== installationId) continue;
-          if (accessible.has(id)) continue;
-          next.delete(id);
-          changed = true;
-        }
-        return changed ? next : current;
-      });
-    } catch {
-      // Keep the current selection when the refresh itself fails.
-    } finally {
-      setRefreshingInstallationIDs((current) => {
-        if (!current.has(installationId)) return current;
-        const next = new Set(current);
-        next.delete(installationId);
-        return next;
-      });
-    }
-  }, [queryClient, wsId]);
-
-  useEffect(() => {
-    const onLeave = () => {
-      awayForRepositoryRefresh.current = true;
-    };
-    const onReturn = () => {
-      if (document.visibilityState === "hidden") return;
-      if (!awayForRepositoryRefresh.current) return;
-      awayForRepositoryRefresh.current = false;
-      const installationIds = [...watchedRepositoryInstallations.current];
-      if (installationIds.length === 0) return;
-      for (const installationId of installationIds) {
-        void refreshInstallationRepositories(installationId);
-      }
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") onLeave();
-      else onReturn();
-    };
-    window.addEventListener("blur", onLeave);
-    window.addEventListener("focus", onReturn);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("blur", onLeave);
-      window.removeEventListener("focus", onReturn);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [refreshInstallationRepositories]);
-
-  useEffect(() => {
-    for (const id of githubSelectionInstallations.current.keys()) {
-      if (!selections.has(id)) githubSelectionInstallations.current.delete(id);
-    }
-  }, [selections]);
 
   const importRepositories = async () => {
     const additions: WorkspaceRepo[] = [];
@@ -961,11 +889,8 @@ export function RepositoriesSection({
                         variant="link"
                         size="sm"
                         className="h-auto p-0 font-medium"
-                        onClick={() => {
-                          watchedRepositoryInstallations.current.add(selectedInstallationID);
-                          awayForRepositoryRefresh.current = true;
-                          openExternal(selectedInstallationSettingsURL);
-                        }}
+                        disabled={connection.connecting || saving}
+                        onClick={() => requestLeavePicker("access")}
                       >
                         {t(($) => $.repositories.github_update_repository_access)}
                         <ExternalLink />
@@ -981,7 +906,7 @@ export function RepositoriesSection({
                     size="sm"
                     className="h-auto p-0 font-medium"
                     disabled={connection.connecting || saving || !githubConnectConfigured}
-                    onClick={requestConnectAnotherInstallation}
+                    onClick={() => requestLeavePicker("connect")}
                   >
                     {t(($) => $.github.connect_existing)}
                   </Button>
@@ -1112,7 +1037,6 @@ export function RepositoriesSection({
               disabled={
                 selectedRepositories.size === 0 ||
                 saving ||
-                (githubPickerOpen && refreshingInstallationIDs.size > 0) ||
                 (preselectingRepositories && (repositoriesQuery.hasNextPage || repositoriesQuery.isFetchingNextPage))
               }
               aria-busy={saving || undefined}
@@ -1124,29 +1048,31 @@ export function RepositoriesSection({
       </Dialog>
 
       <AlertDialog
-        open={confirmConnectOpen}
+        open={leaveConfirm.open}
         onOpenChange={(open) => {
-          if (!open) setConfirmConnectOpen(false);
+          if (!open) setLeaveConfirm((current) => ({ ...current, open: false }));
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t(($) => $.repositories.github_connect_discard_title)}
+              {t(($) => $.repositories.github_clear_selection_title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.repositories.github_connect_discard_description)}
+              {t(($) => $.repositories.github_clear_selection_description)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t(($) => $.repositories.github_cancel)}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                setConfirmConnectOpen(false);
-                void connectAnotherInstallation();
+                setLeaveConfirm((current) => ({ ...current, open: false }));
+                leavePicker(leaveConfirm.action);
               }}
             >
-              {t(($) => $.github.connect_existing)}
+              {leaveConfirm.action === "access"
+                ? t(($) => $.repositories.github_update_repository_access)
+                : t(($) => $.github.connect_existing)}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
