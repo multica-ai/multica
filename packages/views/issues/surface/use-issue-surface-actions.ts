@@ -45,7 +45,7 @@ export interface IssueSurfaceActionController {
     issueId: string,
     updates: MoveIssueUpdates,
     onSettled?: () => void,
-  ) => void;
+  ) => Promise<boolean>;
 }
 
 export function useIssueSurfaceActions({
@@ -154,7 +154,7 @@ export function useIssueSurfaceActions({
       const undoLabel = tIssues(($) => $.undo.action);
       const undoFailed = tIssues(($) => $.undo.failed);
 
-      void updateIssueMutation
+      return updateIssueMutation
         .mutateAsync(
           {
             id: issueId,
@@ -175,6 +175,7 @@ export function useIssueSurfaceActions({
                 undoFailedMessage: undoFailed,
               });
             }
+            return true;
           },
           (err: unknown) => {
             toast.error(
@@ -184,6 +185,7 @@ export function useIssueSurfaceActions({
                   ? err.message
                   : t(($) => $.detail.toast_move_issue_failed),
             );
+            return false;
           },
         );
     },

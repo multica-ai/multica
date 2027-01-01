@@ -76,7 +76,7 @@ import {
 import type { IssueCreateDefaults } from "./types";
 import {
   useIssueSurfaceActions,
-  type MoveIssueUpdates,
+  type IssueSurfaceActionController,
 } from "./use-issue-surface-actions";
 import { useIssueSurfaceData } from "./use-issue-surface-data";
 import {
@@ -168,11 +168,7 @@ export interface IssueSurfaceController {
    *  honoured. The surface shows a retryable error instead of rows. */
   filterDependencyError: FilterDependencyError | null;
   openCreateIssue: (defaults?: IssueCreateDefaults) => void;
-  moveIssue: (
-    issueId: string,
-    updates: MoveIssueUpdates,
-    onSettled?: () => void,
-  ) => void;
+  moveIssue: IssueSurfaceActionController["moveIssue"];
 }
 
 function issueDateFilterToApiParams(filter: IssueDateFilter | null, today: string) {
