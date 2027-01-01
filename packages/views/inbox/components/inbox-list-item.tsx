@@ -227,6 +227,7 @@ export function InboxListItem({
             <IssueAgentActivityIndicator
               issueId={item.issue_id}
               hoverCard={false}
+              showNeedsYou={false}
               dedupeActorId={actorType === "agent" ? item.actor_id : undefined}
             />
           )}

@@ -1099,6 +1099,7 @@
     "hover_header_queued_other": "{{count}} agents en attente",
     "status_running": "Au travail",
     "status_queued": "En file d'attente",
+    "status_needs_you": "Réponse attendue",
     "unread_completed": "{{agent}} a terminé · {{time}}",
     "unread_failed": "L'exécution de {{agent}} a échoué · {{time}}",
     "unread_manual": "Marqué comme non lu",

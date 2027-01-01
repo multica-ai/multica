@@ -1052,6 +1052,7 @@
     "hover_header_queued_other": "{{count}} 个智能体排队中",
     "status_running": "运行中",
     "status_queued": "排队中",
+    "status_needs_you": "待你回复",
     "unread_completed": "{{agent}} 已完成运行 · {{time}}",
     "unread_failed": "{{agent}} 运行失败 · {{time}}",
     "unread_manual": "已标为未读",

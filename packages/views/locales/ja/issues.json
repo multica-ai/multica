@@ -1052,6 +1052,7 @@
     "hover_header_queued_other": "待機中のエージェント {{count}} 件",
     "status_running": "作業中",
     "status_queued": "待機中",
+    "status_needs_you": "返信待ち",
     "unread_completed": "{{agent}} の実行が完了 · {{time}}",
     "unread_failed": "{{agent}} の実行が失敗 · {{time}}",
     "unread_manual": "未読にしました",

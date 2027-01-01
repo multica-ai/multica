@@ -1099,6 +1099,7 @@
     "hover_header_queued_other": "{{count}} agentes na fila",
     "status_running": "Trabalhando",
     "status_queued": "Na fila",
+    "status_needs_you": "Precisa de você",
     "unread_completed": "{{agent}} concluiu · {{time}}",
     "unread_failed": "A execução de {{agent}} falhou · {{time}}",
     "unread_manual": "Marcada como não lida",

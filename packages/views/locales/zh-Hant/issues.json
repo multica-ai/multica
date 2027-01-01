@@ -1052,6 +1052,7 @@
     "hover_header_queued_other": "{{count}} 個 AI 代理排隊中",
     "status_running": "正在工作",
     "status_queued": "排隊中",
+    "status_needs_you": "待你回覆",
     "unread_completed": "{{agent}} 已完成執行 · {{time}}",
     "unread_failed": "{{agent}} 執行失敗 · {{time}}",
     "unread_manual": "已標為未讀",
