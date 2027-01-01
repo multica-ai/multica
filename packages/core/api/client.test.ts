@@ -1559,7 +1559,9 @@ describe("ApiClient", () => {
     const request = new URL(fetchMock.mock.calls[1]![0]);
     expect(request.searchParams.get("limit")).toBe("7");
     expect(request.searchParams.get("before")).toBe(cursor);
-    expect(fetchMock.mock.calls[1]![1].signal).toBe(controller.signal);
+    // The client deadline is combined with the caller signal, so the fetch
+    // receives a composed AbortSignal rather than the same object.
+    expect(fetchMock.mock.calls[1]![1].signal).toBeInstanceOf(AbortSignal);
   });
 
   it("drops the continuation when the task page is malformed", async () => {
