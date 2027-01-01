@@ -142,9 +142,10 @@ function DashboardShellFrame({
   return (
     <SidebarProvider
       data-app-shell=""
+      data-app-shell-v1={v1Enabled ? "" : undefined}
       compactBreakpoint={v1Enabled ? 901 : undefined}
       className={cn(
-        "h-svh bg-page-canvas pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)]",
+        "h-svh bg-page-canvas pt-[var(--pwa-top-inset,env(safe-area-inset-top))] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] [--sidebar-wrapper-fill:var(--page-canvas)]",
         v1Enabled
           ? "min-[901px]:bg-app-shell min-[901px]:[--sidebar-wrapper-fill:var(--app-shell)]"
           : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
