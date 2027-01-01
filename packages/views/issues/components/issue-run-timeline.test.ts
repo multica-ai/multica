@@ -5,6 +5,7 @@ import {
   buildRunTimeline,
   cacheHitRate,
   cumulativeCostAt,
+  cumulativeCostStatusAt,
   groupRunsByDay,
   idleSpanAround,
   niceTicks,
@@ -258,6 +259,89 @@ describe("buildRunTimeline", () => {
     ]);
     const days = groupRunsByDay(timeline.runs);
     expect(days[0]?.costStatus).toBe("partial");
+  });
+
+  it("tracks cumulative cost completeness in completion order rather than reusing the final status", () => {
+    // Unpriced run finishes first (10:30), $5 priced run finishes second (15:10).
+    // Final timeline status is "partial", but at 10:30 and during the idle
+    // stretch between them no priced run has finished yet -> "unavailable".
+    const timeline = buildRunTimeline(
+      [
+        makeTask({
+          id: "unpriced-first",
+          started_at: "2026-09-24T10:00:00",
+          completed_at: "2026-09-24T10:30:00",
+          usage: [
+            {
+              provider: "acme",
+              model: "unknown-model-x",
+              input_tokens: 1_000_000,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cache_write_tokens: 0,
+            },
+          ],
+        }),
+        makeTask({
+          id: "priced-second",
+          started_at: "2026-09-24T15:00:00",
+          completed_at: "2026-09-24T15:10:00",
+          usage: usage(200_000), // $5
+        }),
+      ],
+      NOW,
+    );
+
+    expect(timeline.costStatus).toBe("partial");
+    expect(timeline.cumulative.map((s) => ({ cost: s.cost, costStatus: s.costStatus }))).toEqual([
+      { cost: 0, costStatus: "unavailable" },
+      { cost: 5, costStatus: "partial" },
+    ]);
+    expect(timeline.runs[0]?.costSoFarStatus).toBe("unavailable");
+    expect(timeline.runs[1]?.costSoFarStatus).toBe("partial");
+    expect(
+      cumulativeCostStatusAt(timeline.cumulative, new Date("2026-09-24T12:00:00").getTime()),
+    ).toBe("unavailable");
+    expect(
+      cumulativeCostStatusAt(timeline.cumulative, new Date("2026-09-24T16:00:00").getTime()),
+    ).toBe("partial");
+
+    // Reverse order: priced run finishes first -> complete during/after run 1,
+    // then becomes partial only after the unpriced run finishes.
+    const reverse = buildRunTimeline(
+      [
+        makeTask({
+          id: "priced-first",
+          started_at: "2026-09-24T10:00:00",
+          completed_at: "2026-09-24T10:30:00",
+          usage: usage(200_000),
+        }),
+        makeTask({
+          id: "unpriced-second",
+          started_at: "2026-09-24T15:00:00",
+          completed_at: "2026-09-24T15:10:00",
+          usage: [
+            {
+              provider: "acme",
+              model: "unknown-model-x",
+              input_tokens: 1_000_000,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cache_write_tokens: 0,
+            },
+          ],
+        }),
+      ],
+      NOW,
+    );
+    expect(reverse.runs[0]?.costSoFarStatus).toBe("complete");
+    expect(reverse.runs[1]?.costSoFarStatus).toBe("partial");
+    expect(
+      cumulativeCostStatusAt(reverse.cumulative, new Date("2026-09-24T12:00:00").getTime()),
+    ).toBe("complete");
+    expect(
+      cumulativeCostStatusAt(reverse.cumulative, new Date("2026-09-24T16:00:00").getTime()),
+    ).toBe("partial");
   });
 
   it("keeps a run without usage at no figure, not $0", () => {
@@ -525,8 +609,8 @@ describe("stepCurvePath", () => {
   it("rises at each step and holds flat to the right edge", () => {
     const { line, area } = stepCurvePath(
       [
-        { t: 250, cost: 5 },
-        { t: 750, cost: 10 },
+        { t: 250, cost: 5, costStatus: "complete" },
+        { t: 750, cost: 10, costStatus: "complete" },
       ],
       [0, 1000],
       10,

@@ -90,10 +90,17 @@ interface ClientBatcher {
 // isolated test clients never share a queue and get collected.
 const batchers = new WeakMap<QueryClient, ClientBatcher>();
 
-// Empty QueryClient passed to `useQueries({ queries: [] })` only in isolated
-// component unit tests that render without a QueryClientProvider. It never
-// executes or caches any query.
-const noopQueryClient = new QueryClient();
+// Empty QueryClient created lazily and passed to `useQueries({ queries: [] })`
+// only in isolated component unit tests that render without a
+// QueryClientProvider. Lazy construction keeps importing this module safe in
+// test suites that mock `@tanstack/react-query` without exporting `QueryClient`.
+let noopQueryClient: QueryClient | null = null;
+function getNoopQueryClient(): QueryClient {
+  if (!noopQueryClient) {
+    noopQueryClient = new QueryClient();
+  }
+  return noopQueryClient;
+}
 
 // Mounted QueryClients bound for synchronous utility reads (`lookupServerPrice`).
 // Uses a ref-counted stack so unmounting a child modal does not unbind the
@@ -478,14 +485,23 @@ function collectUniquePricingPairs(
 ): Array<{ provider: string; model: string }> {
   if (!subjects || subjects.length === 0) return [];
   const seen = new Map<string, { provider: string; model: string }>();
+  const addPair = (normProvider: string, normModel: string) => {
+    const key = `${normProvider}\0${normModel}`;
+    if (!seen.has(key)) {
+      seen.set(key, { provider: normProvider, model: normModel });
+    }
+  };
   for (const subject of subjects) {
     const normModel = (subject.model ?? "").trim();
     if (!normModel) continue;
     const normProvider = normalizeProvider(subject.provider);
     if (!isValidPair(normProvider, normModel)) continue;
-    const key = `${normProvider}\0${normModel}`;
-    if (!seen.has(key)) {
-      seen.set(key, { provider: normProvider, model: normModel });
+    addPair(normProvider, normModel);
+    // Also fetch the bare ("", model) pair so `modelGroupingKey` /
+    // `isSelfResolvingId(model)` can determine on a cold cache whether a model
+    // prices on its own without a provider qualifier.
+    if (normProvider) {
+      addPair("", normModel);
     }
   }
   return Array.from(seen.entries())
@@ -543,7 +559,7 @@ export function usePricingSnapshot(
 
   const results = useQueries(
     { queries },
-    queryClient ?? noopQueryClient,
+    queryClient ?? getNoopQueryClient(),
   );
 
   const serverSignature = results

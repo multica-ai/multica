@@ -50,11 +50,14 @@ export interface TimelineRun {
   breakdown: CostBreakdown | null;
   /** The issue's running total once this run ended — what the curve reads there. */
   costSoFar: number;
+  /** Completeness of `costSoFar` across runs finished up to this run. */
+  costSoFarStatus: CostStatus;
 }
 
 export interface CumulativeStep {
   t: number;
   cost: number;
+  costStatus: CostStatus;
 }
 
 export interface TimelineLane {
@@ -182,6 +185,7 @@ export function toTimelineRun(task: AgentTask, nowMs: number): TimelineRun | nul
     usage,
     breakdown: usage ? sumBreakdown(task) : null,
     costSoFar: 0,
+    costSoFarStatus: "complete",
   };
 }
 
@@ -257,12 +261,22 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
   // and completion order is not start order when runs overlap.
   const cumulative: CumulativeStep[] = [];
   let running = 0;
+  let runningCompleteness: CostCompleteness = COMPLETE_COST_COMPLETENESS;
   for (const run of runs.toSorted((a, b) => a.endMs - b.endMs)) {
     if (run.usage) {
       running += run.usage.cost;
-      cumulative.push({ t: run.endMs, cost: running });
+      runningCompleteness = mergeCostCompleteness([
+        runningCompleteness,
+        run.usage.costCompleteness,
+      ]);
+      cumulative.push({
+        t: run.endMs,
+        cost: running,
+        costStatus: runningCompleteness.status,
+      });
     }
     run.costSoFar = running;
+    run.costSoFarStatus = runningCompleteness.status;
   }
 
   const first = runs[0];
@@ -391,6 +405,20 @@ export function cumulativeCostAt(steps: readonly CumulativeStep[], t: number): n
     cost = step.cost;
   }
   return cost;
+}
+
+/** Cost completeness of the cumulative total at `t`, reflecting only runs that
+ *  had finished by `t`. */
+export function cumulativeCostStatusAt(
+  steps: readonly CumulativeStep[],
+  t: number,
+): CostStatus {
+  let status: CostStatus = "complete";
+  for (const step of steps) {
+    if (step.t > t) break;
+    status = step.costStatus;
+  }
+  return status;
 }
 
 /**

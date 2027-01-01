@@ -1140,17 +1140,19 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">
             {t(($) => $.runs_timeline.detail_breakdown)}
           </div>
-          <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-            {COST_PARTS.map((part) =>
-              breakdown[part.key] > 0 ? (
-                <span
-                  key={part.key}
-                  className={part.swatch}
-                  style={shareStyle(breakdown[part.key], sumOf(COST_PARTS.map((p) => breakdown[p.key])))}
-                />
-              ) : null,
-            )}
-          </div>
+          {usage.costStatus === "complete" && (
+            <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+              {COST_PARTS.map((part) =>
+                breakdown[part.key] > 0 ? (
+                  <span
+                    key={part.key}
+                    className={part.swatch}
+                    style={shareStyle(breakdown[part.key], sumOf(COST_PARTS.map((p) => breakdown[p.key])))}
+                  />
+                ) : null,
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-1 tabular-nums">
             {COST_PARTS.map((part) => (
               <RunDetailPart

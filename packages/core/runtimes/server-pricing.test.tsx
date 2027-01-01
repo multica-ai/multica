@@ -61,6 +61,16 @@ describe("server-pricing (TanStack Query)", () => {
     getUsagePricesMock.mockResolvedValueOnce({
       prices: [
         {
+          provider: "",
+          model: "claude-sonnet-4-6",
+          price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+        },
+        {
+          provider: "",
+          model: "unknown-model",
+          price: null,
+        },
+        {
           provider: "claude",
           model: "claude-sonnet-4-6",
           price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
@@ -99,8 +109,14 @@ describe("server-pricing (TanStack Query)", () => {
     expect(lookupServerPrice("cursor", "unknown-model", qc)).toEqual({
       state: "unpriced",
     });
+    expect(lookupServerPrice("", "claude-sonnet-4-6", qc)).toEqual({
+      state: "priced",
+      tier: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    });
     expect(getUsagePricesMock).toHaveBeenCalledTimes(1);
     expect(getUsagePricesMock).toHaveBeenCalledWith([
+      { provider: "", model: "claude-sonnet-4-6" },
+      { provider: "", model: "unknown-model" },
       { provider: "claude", model: "claude-sonnet-4-6" },
       { provider: "cursor", model: "unknown-model" },
     ]);
@@ -135,9 +151,11 @@ describe("server-pricing (TanStack Query)", () => {
       });
     });
 
-    expect(getUsagePricesMock).toHaveBeenCalledTimes(2);
+    // 205 provider-qualified subjects produce 410 pairs (205 qualified + 205 bare).
+    expect(getUsagePricesMock).toHaveBeenCalledTimes(3);
     expect(getUsagePricesMock.mock.calls[0]?.[0]).toHaveLength(200);
-    expect(getUsagePricesMock.mock.calls[1]?.[0]).toHaveLength(5);
+    expect(getUsagePricesMock.mock.calls[1]?.[0]).toHaveLength(200);
+    expect(getUsagePricesMock.mock.calls[2]?.[0]).toHaveLength(10);
 
     // Byte-cap splitting with escaped quotes (each quote doubles in JSON).
     getUsagePricesMock.mockClear();
@@ -196,6 +214,11 @@ describe("server-pricing (TanStack Query)", () => {
     getUsagePricesMock.mockResolvedValue({
       prices: [
         {
+          provider: "",
+          model: "present-model",
+          price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+        },
+        {
           provider: "claude",
           model: "present-model",
           price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
@@ -233,6 +256,11 @@ describe("server-pricing (TanStack Query)", () => {
       .mockRejectedValueOnce(new ApiError("not found", 404, "Not Found"))
       .mockResolvedValueOnce({
         prices: [
+          {
+            provider: "",
+            model: "claude-opus-4-6",
+            price: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
+          },
           {
             provider: "claude",
             model: "claude-opus-4-6",
@@ -305,6 +333,11 @@ describe("server-pricing (TanStack Query)", () => {
     getUsagePricesMock
       .mockResolvedValueOnce({
         prices: [
+          {
+            provider: "",
+            model: "claude-sonnet-4-6",
+            price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+          },
           {
             provider: "claude",
             model: "claude-sonnet-4-6",
@@ -450,7 +483,7 @@ describe("server-pricing (TanStack Query)", () => {
       const sizes = getUsagePricesMock.mock.calls.map((c) => (c[0] as unknown[]).length);
       const noPoll = status === 400 || status === 401 || status === 403;
       expect(hook.result.current.state).toBe(noPoll ? "failed" : "priced");
-      expect(sizes).toEqual(noPoll ? [12] : [12, 12]);
+      expect(sizes).toEqual(noPoll ? [24] : [24, 24]);
       hook.unmount();
     }
   });
@@ -484,7 +517,7 @@ describe("server-pricing (TanStack Query)", () => {
     );
 
     const sizes = getUsagePricesMock.mock.calls.map((c) => (c[0] as unknown[]).length);
-    expect(sizes).toEqual([12, 12]);
+    expect(sizes).toEqual([24, 24]);
   });
 
   it("cancels queued batch entries when unmounted and cleared before flush", async () => {
@@ -518,6 +551,7 @@ describe("server-pricing (TanStack Query)", () => {
 
     expect(getUsagePricesMock).toHaveBeenCalledTimes(1);
     expect(getUsagePricesMock).toHaveBeenCalledWith([
+      { provider: "", model: "new-model" },
       { provider: "codex", model: "new-model" },
     ]);
   });
@@ -559,5 +593,51 @@ describe("server-pricing (TanStack Query)", () => {
     expect(h2.result.current.viaHelper).toMatchObject({ state: "priced", tier: { input: 2 } });
     expect(h1.result.current.viaSnap).toMatchObject({ state: "priced", tier: { input: 1 } });
     expect(h2.result.current.viaSnap).toMatchObject({ state: "priced", tier: { input: 2 } });
+  });
+
+  it("refetches previously unpriced models immediately when usagePriceKeys.all is invalidated", async () => {
+    getUsagePricesMock
+      .mockResolvedValueOnce({
+        prices: [
+          { provider: "", model: "future-model", price: null },
+          { provider: "openai", model: "future-model", price: null },
+        ],
+      })
+      .mockResolvedValueOnce({
+        prices: [
+          {
+            provider: "",
+            model: "future-model",
+            price: { input: 4, output: 20, cache_read: 0.4, cache_write: 0 },
+          },
+          {
+            provider: "openai",
+            model: "future-model",
+            price: { input: 4, output: 20, cache_read: 0.4, cache_write: 0 },
+          },
+        ],
+      });
+
+    const qc = createTestQueryClient();
+    const subjects: PricingSubject[] = [{ provider: "openai", model: "future-model" }];
+    renderHook(() => usePricingSnapshot(subjects), { wrapper: makeWrapper(qc) });
+
+    await waitFor(() => {
+      expect(lookupServerPrice("openai", "future-model", qc)).toEqual({ state: "unpriced" });
+    });
+
+    // Even well within the 1h staleTime, invalidating usagePriceKeys.all
+    // (as the Dashboard Refresh button does) refetches the new server rate.
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: usagePriceKeys.all });
+    });
+
+    await waitFor(() => {
+      expect(lookupServerPrice("openai", "future-model", qc)).toEqual({
+        state: "priced",
+        tier: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 0 },
+      });
+    });
+    expect(getUsagePricesMock).toHaveBeenCalledTimes(2);
   });
 });

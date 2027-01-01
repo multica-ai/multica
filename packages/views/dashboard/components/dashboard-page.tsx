@@ -39,7 +39,10 @@ import {
   useDashboardHistoryLimit,
 } from "@multica/core/dashboard";
 import { toast } from "sonner";
-import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
+import {
+  usagePriceKeys,
+  usePricingSnapshot,
+} from "@multica/core/runtimes/server-pricing";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PageHeader } from "../../layout/page-header";
@@ -414,6 +417,7 @@ export function DashboardPage() {
     failuresBySquadQuery.isFetching;
   const handleRefresh = () => {
     void queryClient.invalidateQueries({ queryKey: dashboardKeys.all(wsId) });
+    void queryClient.invalidateQueries({ queryKey: usagePriceKeys.all });
   };
 
   const { tzLabel, updatedLabel } = useDataFreshness(

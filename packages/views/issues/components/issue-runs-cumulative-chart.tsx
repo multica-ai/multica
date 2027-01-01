@@ -9,6 +9,7 @@ import { useLocale, useT } from "../../i18n";
 import { formatUsd, formatUsdWithStatus, type CostStatus } from "../../runtimes/utils";
 import {
   cumulativeCostAt,
+  cumulativeCostStatusAt,
   idleSpanAround,
   niceTicks,
   runIndexAt,
@@ -315,12 +316,12 @@ export function RunCumulativeChart({
                 }}
               >
                 {hovered ? (
-                  <CumulativeRunCard run={hovered} totalCostStatus={timeline.costStatus} />
+                  <CumulativeRunCard run={hovered} />
                 ) : (
                   <IdleHoverCard
                     {...idleSpanAround(timeline.runs, hover.t, hover.lane)}
                     total={timeline.pricedCount > 0 ? cumulativeCostAt(steps, hover.t) : null}
-                    costStatus={timeline.costStatus}
+                    costStatus={cumulativeCostStatusAt(steps, hover.t)}
                   />
                 )}
               </div>
@@ -411,10 +412,8 @@ function PeakLabel({
 
 function CumulativeRunCard({
   run,
-  totalCostStatus,
 }: {
   run: TimelineRun;
-  totalCostStatus: CostStatus;
 }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
@@ -452,7 +451,7 @@ function CumulativeRunCard({
         <span className="text-muted-foreground">
           {" · "}
           {t(($) => $.runs_timeline.tooltip_total, {
-            cost: formatUsdWithStatus(run.costSoFar, totalCostStatus),
+            cost: formatUsdWithStatus(run.costSoFar, run.costSoFarStatus),
           })}
         </span>
       </span>

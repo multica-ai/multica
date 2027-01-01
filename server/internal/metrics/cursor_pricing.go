@@ -120,6 +120,8 @@ var (
 	cursorParamsRe        = regexp.MustCompile(`\[([^\]]*)\]$`)
 	cursorFastParamRe     = regexp.MustCompile(`(?:^|,)\s*fast\s*=\s*true\s*(?:,|$)`)
 	cursorVariantSuffixRe = regexp.MustCompile(`-(?:fast|thinking|none|minimal|low|medium|high|xhigh|extra-high|max)$`)
+	cursorVendorPrefixRe  = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])+`)
+	cursorDateOrLatestRe  = regexp.MustCompile(`(?:-20\d{2}-\d{2}-\d{2}|-20\d{6}|-latest)$`)
 )
 
 // cursorBaseModel splits a Cursor catalog id into its base model and whether
@@ -155,18 +157,33 @@ func cursorBaseModel(model string) (base string, fast bool) {
 var genericKimiShortRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*k3(?:\.1-pro)?$`)
 var explicitKimiPrefixRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(?:kimi|kimi-code)[/:]k3(?:\.1-pro)?$`)
 
+func isRestrictedBareKimi(model string) bool {
+	stripped := contextTagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(model)), "")
+	return genericKimiShortRe.MatchString(stripped) && !explicitKimiPrefixRe.MatchString(stripped)
+}
+
 // priceForCursorModel prices usage reported by the Cursor runtime. A Fast
 // variant resolves only through its own `<base>-fast` row, never the base
 // model's cheaper rate. A standard variant uses Cursor's row for the base
-// model, then the vendor row for the same SKU.
+// model (stripping any vendor routing prefix such as `google/` and optional
+// date/`-latest` tag), then the vendor row for the same SKU.
 func priceForCursorModel(model string) (ModelPrice, bool) {
 	base, fast := cursorBaseModel(model)
+	catalogKey := strings.TrimPrefix(cursorVendorPrefixRe.ReplaceAllString(base, ""), "cursor-")
 	if fast {
-		price, ok := cursorModelPrices[base+"-fast"]
+		price, ok := cursorModelPrices[catalogKey+"-fast"]
 		return price, ok
 	}
-	if price, ok := cursorModelPrices[base]; ok {
+	if price, ok := cursorModelPrices[catalogKey]; ok {
 		return price, true
+	}
+	if trimmed := cursorDateOrLatestRe.ReplaceAllString(catalogKey, ""); trimmed != catalogKey {
+		if price, ok := cursorModelPrices[trimmed]; ok {
+			return price, true
+		}
+	}
+	if isRestrictedBareKimi(base) {
+		return ModelPrice{}, false
 	}
 	return PriceForModelAlias(base)
 }
@@ -180,17 +197,14 @@ func priceForCursorModel(model string) (ModelPrice, bool) {
 func PriceForRuntimeModel(provider, model string) (ModelPrice, bool) {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	m := strings.ToLower(strings.TrimSpace(model))
+	if p != "kimi" && isRestrictedBareKimi(m) {
+		return ModelPrice{}, false
+	}
 	if p == "cursor" || (p == "" && strings.HasPrefix(m, "cursor/")) {
 		return priceForCursorModel(model)
 	}
 	if p == "antigravity" || (p == "" && strings.HasPrefix(m, "antigravity/")) {
 		return priceForAntigravityModel(model)
-	}
-	if p != "kimi" {
-		stripped := contextTagRe.ReplaceAllString(m, "")
-		if genericKimiShortRe.MatchString(stripped) && !explicitKimiPrefixRe.MatchString(stripped) {
-			return ModelPrice{}, false
-		}
 	}
 	return PriceForModelAlias(model)
 }
