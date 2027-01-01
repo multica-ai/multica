@@ -354,6 +354,14 @@ func TestTaskRunCannotReadItsRuntimeOwnersChats(t *testing.T) {
 	f := newRunAuthorityFixture(t)
 	db := f.db
 	session := db.ChatSession(t, f.agentA)
+	db.Insert(t, "chat_message", dbfx.Cols{"chat_session_id": session, "role": "user", "content": "searchable message"})
+	const search = "/api/chat/sessions/search?q=searchable"
+	f.want(t, "member-triggered run searching the owner's chats",
+		f.call(t, f.byMember, http.MethodGet, search, nil), http.StatusForbidden)
+	if rec := f.call(t, f.byOwner, http.MethodGet, search, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), session) {
+		t.Errorf("owner-triggered search: status %d, want 200 with the matching chat: %s", rec.Code, rec.Body)
+	}
+
 	chatTask := db.Task(t, f.agentA, dbfx.Cols{
 		"runtime_id": f.runtimeID, "status": "completed", "chat_session_id": session,
 		"originator_user_id": db.UserID, "accountable_user_id": db.UserID,

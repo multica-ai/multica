@@ -3,6 +3,7 @@ import type {
   Issue,
   IssueStatus,
   ProjectStatus,
+  SearchChatsResponse,
   SearchDocsResponse,
   SearchIssuesResponse,
   SearchProjectsResponse,
@@ -133,6 +134,11 @@ export async function searchProjectsLite(params: ProjectSearchParams): Promise<S
  */
 export async function searchDocs(params: Parameters<typeof api.searchDocs>[0]): Promise<SearchDocsResponse> {
   return api.searchDocs(params);
+}
+
+/** Chat messages stay on the server, outside the workspace index. */
+export async function searchChats(params: Parameters<typeof api.searchChatSessions>[0]): Promise<SearchChatsResponse> {
+  return api.searchChatSessions(params);
 }
 
 /** Whether searches in this tab are currently answered locally. */

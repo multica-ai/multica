@@ -39,10 +39,16 @@ export interface ObjectHits {
   members: Scored<MemberWithUser>[];
   views: Scored<PaletteView>[];
   autopilots: Scored<Autopilot>[];
-  chats: Scored<ChatSession>[];
+  chats: Scored<PaletteChat>[];
   skills: Scored<SkillSummary>[];
   docs: Scored<PaletteDoc>[];
   workspaces: Scored<Workspace>[];
+}
+
+export interface PaletteChat {
+  session: ChatSession;
+  snippet?: string;
+  stale?: boolean;
 }
 
 /** A doc and the folder it sits in, shown as the row's detail. */
@@ -108,12 +114,12 @@ export function useObjectSearch(
   const wsId = useWorkspaceId();
   const directory = useActorDirectory(open);
   const typing = open && query.length > 0;
-  // A guest (MUL-9420) has no autopilots, skills or docs; the server refuses the lists.
+  // Guests have no autopilots, chats, skills or docs.
   const guest = useIsGuest(wsId);
   const builtinLabel = useBuiltinViewLabel();
   const { data: savedViews = EMPTY_VIEWS } = useQuery({ ...issueViewEverywhereOptions(wsId), enabled: typing && !!wsId });
   const { data: autopilots = EMPTY_AUTOPILOTS } = useQuery({ ...autopilotListOptions(wsId), enabled: typing && !guest });
-  const { data: chats = EMPTY_CHATS } = useQuery({ ...chatSessionsOptions(wsId), enabled: typing });
+  const { data: chats = EMPTY_CHATS } = useQuery({ ...chatSessionsOptions(wsId), enabled: typing && !guest });
   const { data: skills = EMPTY_SKILLS } = useQuery({ ...skillListOptions(wsId), enabled: typing && !guest });
   const { data: docTree = EMPTY_DOC_TREE } = useQuery({
     ...docTreeOptions(wsId),
@@ -156,7 +162,7 @@ export function useObjectSearch(
         chats.filter((c) => c.status !== "archived"),
         (c) => scoreText(c.title, query),
         5,
-      ),
+      ).map(({ item: session, score }) => ({ item: { session }, score })),
       skills: rank(skills, (s) => scoreText(s.name, query), 5),
       docs: rank(docs, (d) => scoreText(d.doc.title, query), 6),
       // The current workspace is never a switch target, so a single-workspace

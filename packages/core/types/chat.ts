@@ -125,6 +125,14 @@ export interface ChatSession {
   updated_at: string;
 }
 
+export interface SearchChatResult extends ChatSession {
+  matched_snippet: string;
+}
+
+export interface SearchChatsResponse {
+  chats: SearchChatResult[];
+}
+
 export interface PendingChatTaskItem {
   task_id: string;
   status: string;

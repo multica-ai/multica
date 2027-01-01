@@ -3,6 +3,7 @@ export {
   getLocalSearchIndex,
   isLocalSearchReady,
   resolveSearchIssue,
+  searchChats,
   searchDocs,
   searchIssues,
   searchIssuesLite,

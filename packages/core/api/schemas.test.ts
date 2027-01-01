@@ -38,6 +38,7 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
+  SearchChatsResponseSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
@@ -202,6 +203,20 @@ describe("ChatSessionSchema", () => {
     expect(parseWithFallback({ id: 42 }, ChatSessionSchema, EMPTY_CHAT_SESSION, {
       endpoint: "GET /api/chat/sessions/:id",
     })).toEqual(EMPTY_CHAT_SESSION);
+  });
+
+  it("preserves chat search excerpts and isolates malformed hits", () => {
+    const { chats } = SearchChatsResponseSchema.parse({
+      chats: [
+        { ...baseSession, status: "archived", matched_snippet: "release notes" },
+        { id: 42 },
+        { id: "chat-2", matched_snippet: {} },
+      ],
+    });
+    expect(chats).toMatchObject([
+      { id: "chat-1", status: "archived", matched_snippet: "release notes" },
+      { id: "chat-2", matched_snippet: "" },
+    ]);
   });
 
   it("drops one malformed list item without hiding the other Chats", () => {

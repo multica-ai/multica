@@ -164,6 +164,7 @@ import type {
   WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
+  SearchChatsResponse,
   ChatPinnedAgent,
   ChatMessage,
   ChatMessagesPage,
@@ -399,6 +400,7 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
+  SearchChatsResponseSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -5667,6 +5669,17 @@ export class ApiClient {
     return parseWithFallback(raw, ChatSessionListSchema, EMPTY_CHAT_SESSION_LIST, {
       endpoint: "GET /api/chat/sessions",
     });
+  }
+
+  async searchChatSessions(params: { q: string; limit?: number; signal?: AbortSignal }): Promise<SearchChatsResponse> {
+    const search = new URLSearchParams({ q: params.q });
+    if (params.limit !== undefined) search.set("limit", String(params.limit));
+    return parseWithFallback(
+      await this.fetch<unknown>(`/api/chat/sessions/search?${search}`, { signal: params.signal }),
+      SearchChatsResponseSchema,
+      { chats: [] },
+      { endpoint: "GET /api/chat/sessions/search" },
+    );
   }
 
   async createChatSession(
