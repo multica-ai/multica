@@ -52,6 +52,18 @@ var (
 // quote forms land here.
 var subscriptionLimitRe = regexp.MustCompile(`\bhit your ([1-9][0-9]*-hour|session|weekly) limit\b`)
 
+// V8's JSON parse errors report offsets and sometimes line and column
+// numbers. Exclude just those coordinates so HTTP evidence on either side
+// still participates in the usual rule ordering.
+var jsonErrorPositionRe = regexp.MustCompile(`\bjson at position [0-9]+\b(?: \(line [0-9]+ column [0-9]+\))?`)
+
+func withoutJSONErrorPositions(lower string) string {
+	if !strings.Contains(lower, "json at position ") {
+		return lower
+	}
+	return jsonErrorPositionRe.ReplaceAllString(lower, "json")
+}
+
 // concurrentRequestLimitWitness is emitted by Anthropic-compatible providers
 // that use HTTP 403 for a transient concurrency rejection. Claude Code may
 // prefix it with an authentication or access-token failure, but credentials
@@ -305,6 +317,10 @@ func Classify(rawError string) Reason {
 }
 
 func classifyAgentErrorText(lower string) Reason {
+	return matchAgentError(withoutJSONErrorPositions(lower))
+}
+
+func matchAgentError(lower string) Reason {
 	switch {
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
@@ -1053,10 +1069,12 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 		strings.Contains(strings.ToLower(rawError), concurrentRequestLimitWitness) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isQuotaRejection403(strings.ToLower(rawError)) {
+	lowerError := strings.ToLower(strings.TrimSpace(rawError))
+	withoutPositions := withoutJSONErrorPositions(lowerError)
+	if legacyUsageLimit403Reasons[reason] && isQuotaRejection403(withoutPositions) {
 		return ReasonAgentProviderQuotaLimit
 	}
-	if legacyUsageLimit403Reasons[reason] && isPerMinuteQuota403(strings.ToLower(rawError)) {
+	if legacyUsageLimit403Reasons[reason] && isPerMinuteQuota403(withoutPositions) {
 		return ReasonAgentProviderCapacityOrRateLimit
 	}
 	if reason == ReasonAPIInvalidRequest.String() && InvalidRequestReason(rawError) == ReasonAgentProviderContentFilter {
@@ -1122,7 +1140,6 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// allowlist on exactly the un-upgraded hosts most likely to be hitting a
 	// flaky provider. Upgrading here makes the retry work the moment the server
 	// deploys, without waiting on the daemon fleet.
-	lowerError := strings.ToLower(strings.TrimSpace(rawError))
 	switch Reason(reason) {
 	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
 		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
@@ -1199,6 +1216,17 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// which tells the user nothing about what to fix.
 	if reason == legacyLocalDirectoryReason && strings.HasPrefix(lowerError, legacyLocalDirectoryMissingPrefix) {
 		return ReasonLocalDirectoryMissing
+	}
+	// Older daemons matched JSON coordinates as HTTP codes. Only correct
+	// a reported reason if the old rules reproduce it and removing just
+	// those coordinates changes the verdict. Keep unrelated explicit reasons.
+	switch Reason(reason) {
+	case ReasonAgentProviderAuthOrAccess, ReasonAgentProviderQuotaLimit,
+		ReasonAgentProviderCapacityOrRateLimit, ReasonAgentProviderServerError:
+		if withoutPositions != lowerError && matchAgentError(lowerError) == Reason(reason) &&
+			matchAgentError(withoutPositions) != Reason(reason) {
+			return Classify(rawError)
+		}
 	}
 	// GH #14212: last, so every rule above that recognizes a cause still wins.
 	if reason == ReasonAgentProviderServerError.String() && isUnattributedSessionStartFailure(lowerError) {
