@@ -89,6 +89,8 @@ func init() {
 	updateCmd.GroupID = groupAdditional
 	versionCmd.GroupID = groupAdditional
 
+	apiCmd.GroupID = groupAdditional
+	rootCmd.AddCommand(apiCmd)
 	rootCmd.AddCommand(issueCmd)
 	rootCmd.AddCommand(inboxCmd)
 	rootCmd.AddCommand(docCmd)
