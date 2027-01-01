@@ -1332,6 +1332,8 @@ jobs:
         # Chocolatey-installed opencode.exe is a real PE binary, not a .cmd
         # shim) with an oversized prompt and pins that the process starts, argv
         # stays free of the prompt, and the full payload arrives on stdin.
+        # The exit fixture also needs Windows to reproduce the full 32-bit
+        # teardown status (0xc0000409) reported in #5872.
         # Antigravity hit the same ceiling (#9148); its test also covers an agy
         # that exits, or is cancelled, while the prompt write is blocked on a
         # full pipe, which Windows unblocks differently from Unix.
@@ -1366,7 +1368,7 @@ jobs:
         run: |
           $run = @(
             '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)'
-            '^TestOpencodeExecuteOversizedPromptStartsOnWindows$'
+            '^(TestOpencodeExecuteOversizedPromptStartsOnWindows|TestOpencodeBackendCrashOnExit)$'
             '^TestAntigravityBackendDeliversPromptOnStdin$'
             '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$'
             '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
