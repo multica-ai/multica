@@ -37,13 +37,14 @@ under the kustomize layout when installed as `helm install multica ...`.
 {{- end -}}
 
 {{/*
-The CDN domain the backend reports (Storage.CdnDomain): CLOUDFRONT_DOMAIN with
-S3, otherwise the host of LOCAL_UPLOAD_BASE_URL.
+The CDN domain the backend reports (Storage.CdnDomain): none with GCS,
+CLOUDFRONT_DOMAIN with S3, otherwise the host of LOCAL_UPLOAD_BASE_URL.
 */}}
 {{- define "multica.collab.cdnDomain" -}}
 {{- $config := default dict (default dict .Values.collab).config -}}
 {{- if $config.cdnDomain -}}
 {{ $config.cdnDomain }}
+{{- else if eq (lower (default "" .Values.backend.config.storageProvider)) "gcs" -}}
 {{- else if .Values.backend.config.s3Bucket -}}
 {{ .Values.backend.config.cloudfrontDomain }}
 {{- else if .Values.backend.config.localUploadBaseUrl -}}

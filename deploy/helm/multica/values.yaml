@@ -105,11 +105,12 @@ backend:
     persistence:
       # When true (default) the chart provisions a PersistentVolumeClaim for
       # /app/data/uploads and mounts it into the backend pod. The backend only
-      # uses this directory when S3 is NOT configured (`backend.config.s3Bucket`
-      # empty) — see server/cmd/server/router.go for the storage selection.
+      # uses this directory when neither GCS (`backend.config.storageProvider:
+      # gcs`) nor S3 (`backend.config.s3Bucket`) is configured — see
+      # server/cmd/server/router.go for the storage selection.
       #
-      # Set to false when you have configured S3/CloudFront and don't want the
-      # chart to declare the uploads PVC at all. The default access mode is
+      # Set to false when you have configured GCS or S3/CloudFront and don't
+      # want the chart to declare the uploads PVC at all. The default access mode is
       # ReadWriteOnce, which prevents `backend.replicas > 1` from scheduling a
       # second pod (Multi-Attach error); disabling persistence — or switching
       # accessModes to a ReadWriteMany class — removes that constraint on the
@@ -226,6 +227,10 @@ backend:
       url: ""
     googleClientId: ""
     googleRedirectUri: http://multica.dev.lan/auth/callback
+    # "gcs" stores attachments in gcsBucket with the pod's Workload Identity
+    # service account; empty keeps S3 (s3Bucket) or local disk.
+    storageProvider: ""
+    gcsBucket: ""
     s3Bucket: ""
     s3Region: us-west-2
     cloudfrontDomain: ""

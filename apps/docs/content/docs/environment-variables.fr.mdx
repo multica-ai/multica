@@ -143,7 +143,7 @@ Pour l'ordre exact d'évaluation des listes d'autorisation, consultez [Connexion
 
 ## Stockage des pièces jointes
 
-Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
+Multica stocke les pièces jointes dans Google Cloud Storage lorsque `STORAGE_PROVIDER=gcs`, sinon dans S3 lorsque `S3_BUCKET` est défini, sinon sur le disque local.
 
 | Variable | Défaut | Description |
 |---|---|---|
@@ -167,6 +167,16 @@ Les aperçus Word (`.docx`), Excel (`.xlsx`, `.xls`) et d’archives (`.zip`, `.
 Lorsque `AWS_ENDPOINT_URL` pointe vers Google Cloud Storage, `Accept-Encoding` est automatiquement exclu de la signature des requêtes.
 
 Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un MinIO interne, par exemple — n'est pas accessible depuis le navigateur.
+
+### Google Cloud Storage
+
+| Variable | Valeur par défaut | Description |
+|---|---|---|
+| `STORAGE_PROVIDER` | vide | `gcs` sélectionne Google Cloud Storage ; vide, `s3` ou `local` conserve la sélection ci-dessus. Toute autre valeur empêche le serveur de démarrer |
+| `GCS_BUCKET` | vide | Nom du bucket, pas une URL `gs://` ; obligatoire avec `STORAGE_PROVIDER=gcs` |
+| `STORAGE_EMULATOR_HOST` | vide | Émulateur tel que fake-gcs-server, appelé sans identifiants |
+
+Les identifiants proviennent des Application Default Credentials, par exemple le compte de service associé à une VM Compute Engine, à une charge de travail GKE ou à un service Cloud Run : aucun fichier de clé ni clé HMAC n'est nécessaire. Laissez `ATTACHMENT_DOWNLOAD_MODE` sur `auto` ou définissez `proxy` : le serveur relaie les téléchargements, le bucket peut donc rester privé.
 
 ### Disque local
 

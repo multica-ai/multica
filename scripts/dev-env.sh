@@ -986,9 +986,13 @@ collab_healthy() {
 }
 
 # The CDN domain the API reports (Storage.CdnDomain): CLOUDFRONT_DOMAIN with
-# S3, otherwise the host of LOCAL_UPLOAD_BASE_URL. Collab needs the same value
-# to turn links to uploaded files into the same nodes the editor makes.
+# S3, nothing with GCS, otherwise the host of LOCAL_UPLOAD_BASE_URL. Collab
+# needs the same value to turn links to uploaded files into the same nodes the
+# editor makes.
 collab_cdn_domain() {
+  if [ "$(printf '%s' "${STORAGE_PROVIDER:-}" | tr '[:upper:]' '[:lower:]')" = gcs ]; then
+    return 0
+  fi
   if [ -n "${S3_BUCKET:-}" ]; then
     printf '%s' "${CLOUDFRONT_DOMAIN:-}"
     return 0

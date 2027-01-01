@@ -143,7 +143,7 @@ For the exact allowlist evaluation order, see [Sign-in and signup](/auth-setup#s
 
 ## Attachment storage
 
-When `S3_BUCKET` is unset, Multica uses local disk.
+Multica stores attachments in Google Cloud Storage when `STORAGE_PROVIDER=gcs`, otherwise in S3 when `S3_BUCKET` is set, otherwise on local disk.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -167,6 +167,16 @@ Word (`.docx`), Excel (`.xlsx`, `.xls`), and archive (`.zip`, `.tar`, `.tar.gz`,
 When `AWS_ENDPOINT_URL` points to Google Cloud Storage, `Accept-Encoding` is automatically excluded from request signing.
 
 Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, for example — is not reachable from the browser.
+
+### Google Cloud Storage
+
+| Variable | Default | Description |
+|---|---|---|
+| `STORAGE_PROVIDER` | empty | `gcs` selects Google Cloud Storage; empty, `s3`, or `local` keeps the selection above. Any other value stops the server at startup |
+| `GCS_BUCKET` | empty | Bucket name, not a `gs://` URL; required with `STORAGE_PROVIDER=gcs` |
+| `STORAGE_EMULATOR_HOST` | empty | Emulator such as fake-gcs-server, called without credentials |
+
+Credentials come from Application Default Credentials, such as the service account attached to a Compute Engine VM, a GKE workload, or a Cloud Run service, so no key file or HMAC key is needed. Keep `ATTACHMENT_DOWNLOAD_MODE` at `auto` or `proxy`: the server streams downloads, so the bucket can stay private.
 
 ### Local disk
 
