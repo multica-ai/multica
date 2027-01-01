@@ -90,7 +90,9 @@ func TestQoderEnvironmentsKeepArchivedAndTypeAndRedactSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 3 || items[0].Type != "cloud" || items[1].ArchivedAt == nil || items[2].Type != "self_hosted" {
+	// Usable cloud environments lead the picker; self-hosted and archived
+	// entries keep their details but sort after it.
+	if len(items) != 3 || items[0].ID != "env_cloud" || items[0].Type != "cloud" || items[1].ID != "env_self" || items[1].Type != "self_hosted" || items[2].ID != "env_archived" || items[2].ArchivedAt == nil {
 		t.Fatalf("unexpected environments: %+v", items)
 	}
 	raw, _ := json.Marshal(items)

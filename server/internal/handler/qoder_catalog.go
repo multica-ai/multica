@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,7 +76,9 @@ func fetchQoderCatalog(ctx context.Context, baseURL, token, kind string) ([]qode
 }
 
 // fetchQoderEnvironments keeps archived environments so callers can explain
-// why a saved selection is no longer usable.
+// why a saved selection is no longer usable. Usable cloud environments sort
+// first; self-hosted and archived entries follow so pickers lead with choices
+// that can actually take a run.
 func fetchQoderEnvironments(ctx context.Context, baseURL, token string) ([]qoderEnvironmentItem, error) {
 	entries, err := fetchQoderCatalogEntries(ctx, baseURL, token, "environments")
 	if err != nil {
@@ -93,7 +96,24 @@ func fetchQoderEnvironments(ctx context.Context, baseURL, token string) ([]qoder
 		}
 		items = append(items, qoderEnvironmentItem{ID: entry.ID, Name: entry.Name, ArchivedAt: archivedAt, Type: envType})
 	}
+	slices.SortStableFunc(items, func(a, b qoderEnvironmentItem) int {
+		return qoderEnvironmentUsabilityRank(a) - qoderEnvironmentUsabilityRank(b)
+	})
 	return items, nil
+}
+
+// qoderEnvironmentUsabilityRank orders the member environment picker: cloud
+// environments first, then self-hosted (repositories unsupported), then
+// archived environments.
+func qoderEnvironmentUsabilityRank(item qoderEnvironmentItem) int {
+	switch {
+	case item.ArchivedAt != nil:
+		return 2
+	case item.Type == "self_hosted":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func fetchQoderCatalogEntries(ctx context.Context, baseURL, token, kind string) ([]qoderCatalogEntry, error) {
