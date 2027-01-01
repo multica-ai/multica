@@ -1031,13 +1031,14 @@ function CallDetailBlock({
               className="max-h-56 rounded-md ring-1 ring-inset ring-foreground/10"
             />
           )}
-          {imageResult.base64 === null ? (
+          {imageResult.base64 === null && (
             <p className="text-micro text-faint-foreground">{t(($) => $.transcript.image_omitted)}</p>
-          ) : step.result?.output_truncated === true ? (
+          )}
+          {step.result?.output_truncated === true && (
             <p className="pt-1 text-micro text-faint-foreground">
               {t(($) => $.transcript.image_incomplete_note)}
             </p>
-          ) : null}
+          )}
         </div>
       )}
 

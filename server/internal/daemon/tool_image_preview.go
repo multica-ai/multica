@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	_ "image/gif"
 	"strings"
@@ -18,8 +19,8 @@ const (
 	// of its own and is reduced to fit instead of being clipped.
 	toolImagePreviewBudget = 48 << 10
 
-	// maxToolImageAttempts bounds how many images of one result are tried until
-	// one can be shown, because each attempt may decode a large picture.
+	// maxToolImageAttempts bounds how many over-budget images of one result are
+	// reduced until one can be shown, because each may be a large picture.
 	maxToolImageAttempts = 4
 
 	// maxToolImageBacklogTime bounds the time spent on images while messages
@@ -62,18 +63,19 @@ func (b toolContentBlock) imageData() string {
 // toolImagePreview turns a tool result that carries images into the block list
 // the transcript renders: the first image that can be shown, in Anthropic's
 // shape, then everything else the result held as text within the usual text
-// budget. When no image can be shown the image block is marked omitted, so the
-// text survives without a run of cut base64. ok is false when raw holds no
-// inline image, or none that decodes while raw fits the text budget as it is.
-// At most attempts images are tried; with 0 the images are omitted undecoded.
+// budget, its text blocks first and without binary data. When no image can be
+// shown the image block is marked omitted, so the text survives without a run of
+// cut base64. ok is false when raw holds no inline image, or none that decodes
+// while raw fits the text budget as it is. At most attempts over-budget images
+// are reduced; with 0 they are omitted undecoded.
 //
 // truncated has toolOutputPreview's meaning. It is also set when an image was
-// reduced or left out.
+// reduced or anything was left out.
 func toolImagePreview(raw string, attempts int) (preview string, truncated, ok bool) {
 	blocks, rest := toolContentBlocks(raw)
 	picture := toolContentBlock{Type: "image", Omitted: true}
-	images := 0
-	var texts []string
+	images, oversized := 0, false
+	var texts, others []string
 	for _, rawBlock := range blocks {
 		var block toolContentBlock
 		if json.Unmarshal(rawBlock, &block) != nil {
@@ -83,26 +85,41 @@ func toolImagePreview(raw string, attempts int) (preview string, truncated, ok b
 		switch {
 		case data != "":
 			images++
-			if !picture.Omitted || images > attempts {
+			if !picture.Omitted {
 				truncated = true
 				continue
 			}
-			source, reduced := fitToolImage(data)
-			if source != nil {
+			if len(data) > toolImagePreviewBudget {
+				if attempts <= 0 {
+					truncated = true
+					continue
+				}
+				attempts--
+			}
+			source, reduced, err := fitToolImage(data)
+			if err == nil {
 				picture = toolContentBlock{Type: "image", Source: source}
 			}
-			truncated = truncated || reduced || source == nil
+			oversized = oversized || errors.Is(err, errToolImagePixels)
+			truncated = truncated || reduced || err != nil
 		case block.Type == "text":
 			texts = append(texts, block.Text)
 		default:
-			texts = append(texts, string(rawBlock))
+			others = append(others, string(rawBlock))
 		}
 	}
-	if images == 0 || (picture.Omitted && len(raw) <= toolOutputPreviewBudget) {
+	// An oversized image never passes through: the reader's browser would decode
+	// it, however few bytes it has.
+	if images == 0 || (picture.Omitted && !oversized && len(raw) <= toolOutputPreviewBudget) {
 		return "", false, false
 	}
 	if rest != "" {
-		texts = append(texts, rest)
+		others = append(others, rest)
+	}
+	for _, other := range others {
+		text, dropped := dropBinaryFields(other)
+		texts = append(texts, text)
+		truncated = truncated || dropped
 	}
 
 	out := []toolContentBlock{picture}
@@ -137,7 +154,7 @@ func toolContentBlocks(raw string) (blocks []json.RawMessage, rest string) {
 	if json.Unmarshal([]byte(trimmed), &fields) != nil {
 		return nil, ""
 	}
-	if json.Unmarshal(fields["content"], &blocks) != nil {
+	if json.Unmarshal(fields["content"], &blocks) != nil || blocks == nil {
 		return []json.RawMessage{json.RawMessage(trimmed)}, ""
 	}
 	delete(fields, "content")
@@ -151,27 +168,78 @@ func toolContentBlocks(raw string) (blocks []json.RawMessage, rest string) {
 	return blocks, string(encoded)
 }
 
+// dropBinaryFields removes base64 payloads from a JSON value and keeps the
+// fields that describe them: the blob of an MCP resource, and the data of an
+// object that names its media type, such as MCP audio or an Anthropic document.
+func dropBinaryFields(raw string) (text string, dropped bool) {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber() // keep large ids exact
+	var value any
+	if decoder.Decode(&value) != nil {
+		return raw, false
+	}
+	var walk func(any)
+	walk = func(value any) {
+		switch value := value.(type) {
+		case []any:
+			for _, item := range value {
+				walk(item)
+			}
+		case map[string]any:
+			if _, ok := value["blob"].(string); ok {
+				delete(value, "blob")
+				dropped = true
+			}
+			_, mime := value["mimeType"].(string)
+			_, media := value["media_type"].(string)
+			if _, ok := value["data"].(string); ok && (mime || media) {
+				delete(value, "data")
+				dropped = true
+			}
+			for _, item := range value {
+				walk(item)
+			}
+		}
+	}
+	walk(value)
+	if !dropped {
+		return raw, false
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return raw, false
+	}
+	return string(encoded), true
+}
+
+// errToolImagePixels reports an image within the byte budget with more pixels
+// than a reader should have to decode.
+var errToolImagePixels = errors.New("tool image: too many pixels")
+
 // fitToolImage returns the image within toolImagePreviewBudget, reduced when it
-// has to be, or nil when it cannot be shown: it does not decode, it has too many
-// pixels, or it is over the budget in a format that cannot be reduced. The media
-// type is the one the bytes have, not the one the tool declared.
-func fitToolImage(data string) (source *toolImageSource, reduced bool) {
+// has to be. It fails when the image cannot be shown: it does not decode, it has
+// too many pixels, or it is over the budget in a format that cannot be reduced.
+// The media type is the one the bytes have, not the one the tool declared.
+func fitToolImage(data string) (source *toolImageSource, reduced bool, err error) {
 	decoded, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	if len(data) <= toolImagePreviewBudget {
 		cfg, format, err := image.DecodeConfig(bytes.NewReader(decoded))
-		if err != nil || int64(cfg.Width)*int64(cfg.Height) > thumbnail.MaxSourcePixels {
-			return nil, false
+		if err != nil {
+			return nil, false, err
 		}
-		return &toolImageSource{Type: "base64", MediaType: "image/" + format, Data: data}, false
+		if int64(cfg.Width)*int64(cfg.Height) > thumbnail.MaxSourcePixels {
+			return nil, false, errToolImagePixels
+		}
+		return &toolImageSource{Type: "base64", MediaType: "image/" + format, Data: data}, false, nil
 	}
 	thumb, err := thumbnail.GenerateWithin(decoded, base64.StdEncoding.DecodedLen(toolImagePreviewBudget))
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	return &toolImageSource{
 		Type: "base64", MediaType: thumb.ContentType, Data: base64.StdEncoding.EncodeToString(thumb.Data),
-	}, true
+	}, true, nil
 }

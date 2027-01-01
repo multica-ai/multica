@@ -12744,9 +12744,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
-		// Time spent on tool images since nothing was queued behind one.
+		// Time spent on tool images since this loop last caught up.
 		var imageBacklogTime time.Duration
 		for {
+			if len(session.Messages) == 0 {
+				imageBacklogTime = 0
+			}
 			select {
 			case msg, ok := <-session.Messages:
 				if !ok {
@@ -12851,9 +12854,6 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						if inFlightTools.CompareAndSwap(cur, cur-1) {
 							break
 						}
-					}
-					if len(session.Messages) == 0 {
-						imageBacklogTime = 0
 					}
 					imageAttempts := maxToolImageAttempts
 					if imageBacklogTime >= maxToolImageBacklogTime {

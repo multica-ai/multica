@@ -1536,13 +1536,15 @@ describe("tool output completeness", () => {
     expect(screen.queryByText(/may be incomplete/i)).not.toBeInTheDocument();
   });
 
-  it("keeps the text of an image it could not keep and says so", () => {
+  // The text beside an omitted image can be cut as well, so both remarks show.
+  it("keeps the text of an image it could not keep and says what is missing", () => {
     openStep(
       run(JSON.stringify([{ type: "image", omitted: true }, { type: "text", text: "Read image file" }]), true),
     );
 
     expect(screen.queryByRole("img", { name: "Image" })).not.toBeInTheDocument();
     expect(screen.getByText(/image could not be previewed/i)).toBeInTheDocument();
+    expect(screen.getByText(/may be incomplete/i)).toBeInTheDocument();
     expect(screen.getByText("Read image file")).toBeInTheDocument();
   });
 

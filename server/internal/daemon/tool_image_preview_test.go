@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -148,14 +149,78 @@ func TestToolImagePreviewTriesLaterImages(t *testing.T) {
 	}
 	decodePreview(t, preview)
 
-	if preview, truncated, ok := toolImagePreview(`[`+bad+good+`,{"type":"text","text":"`+strings.Repeat("a", 9000)+`"}]`, 0); !ok || !truncated || !strings.HasPrefix(preview, `[{"type":"image","omitted":true}`) {
-		t.Fatalf("no attempts: ok=%v truncated=%v preview=%.80s", ok, truncated, preview)
+	// Only so many over-budget images are tried, and none without attempts. An
+	// image within the budget costs next to nothing and is still shown.
+	broken := `{"type":"image","data":"` + strings.Repeat("aGVs", toolImagePreviewBudget) + `"},`
+	large := `{"type":"image","data":"` + testPNG(t, 400, 300, true) + `"}`
+	for name, tc := range map[string]struct {
+		raw      string
+		attempts int
+		shown    bool
+	}{
+		"within the limit": {broken + large, 2, true},
+		"past the limit":   {broken + broken + large, 2, false},
+		"no attempts":      {large, 0, false},
+		"small image":      {broken + good, 0, true},
+	} {
+		preview, truncated, ok := toolImagePreview(`[`+tc.raw+`]`, tc.attempts)
+		if omitted := preview == `[{"type":"image","omitted":true}]`; !ok || !truncated || omitted == tc.shown {
+			t.Errorf("%s: ok=%v truncated=%v preview=%.80s", name, ok, truncated, preview)
+		}
 	}
+}
 
-	// Past the attempt limit even a good image is left out.
-	raw := `[` + strings.Repeat(bad, maxToolImageAttempts) + good + `,{"type":"text","text":"` + strings.Repeat("a", 9000) + `"}]`
-	if preview, truncated, ok := toolImagePreview(raw, maxToolImageAttempts); !ok || !truncated || !strings.HasPrefix(preview, `[{"type":"image","omitted":true}`) {
-		t.Fatalf("ok=%v truncated=%v preview=%.80s", ok, truncated, preview)
+// A result small enough to keep as it is must still not hand the reader's
+// browser a picture of tens of megapixels.
+func TestToolImagePreviewOmitsSmallFileWithTooManyPixels(t *testing.T) {
+	t.Parallel()
+	var huge bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.BestCompression}
+	if err := encoder.Encode(&huge, image.NewPaletted(image.Rect(0, 0, 6400, 6252), color.Palette{color.Black})); err != nil {
+		t.Fatal(err)
+	}
+	data := base64.StdEncoding.EncodeToString(huge.Bytes())
+	for name, block := range map[string]string{
+		"anthropic": `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + data + `"}}`,
+		"mcp":       `{"type":"image","data":"` + data + `","mimeType":"image/png"}`,
+	} {
+		raw := `[` + block + `,{"type":"text","text":"Read image file"}]`
+		if len(raw) > toolOutputPreviewBudget {
+			t.Fatalf("result is %d bytes, want it within the text budget", len(raw))
+		}
+		for _, attempts := range []int{maxToolImageAttempts, 0} {
+			preview, truncated, ok := toolImagePreview(raw, attempts)
+			if want := `[{"type":"image","omitted":true},{"type":"text","text":"Read image file"}]`; !ok || !truncated || preview != want {
+				t.Errorf("%s, %d attempts: ok=%v truncated=%v preview=%.120s", name, attempts, ok, truncated, preview)
+			}
+		}
+	}
+}
+
+// Base64 beside the image must not fill the text budget ahead of the caption.
+func TestToolImagePreviewDropsBinaryFields(t *testing.T) {
+	t.Parallel()
+	blob := strings.Repeat("aGVs", 5000)
+	preview, truncated, ok := toolImagePreview(`{"content":[`+
+		`{"type":"resource","resource":{"uri":"file:///a.pdf","mimeType":"application/pdf","blob":"`+blob+`"}},`+
+		`{"type":"audio","mimeType":"audio/wav","data":"`+blob+`"},`+
+		`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"`+blob+`"}},`+
+		`{"type":"image","data":"`+testPNG(t, 8, 8, false)+`"},`+
+		`{"type":"text","text":"Read image file"}],`+
+		`"details":{"id":12345678901234567890,"data":"kept","attachments":[{"mimeType":"image/png","data":"`+blob+`"}]}}`, maxToolImageAttempts)
+	if !ok || !truncated {
+		t.Fatalf("ok=%v truncated=%v, want the binary data reported as left out", ok, truncated)
+	}
+	blocks, _ := decodePreview(t, preview)
+	want := strings.Join([]string{
+		"Read image file",
+		`{"resource":{"mimeType":"application/pdf","uri":"file:///a.pdf"},"type":"resource"}`,
+		`{"mimeType":"audio/wav","type":"audio"}`,
+		`{"source":{"media_type":"application/pdf","type":"base64"},"type":"document"}`,
+		`{"details":{"attachments":[{"mimeType":"image/png"}],"data":"kept","id":12345678901234567890}}`,
+	}, "\n")
+	if len(blocks) != 2 || blocks[1].Text != want {
+		t.Fatalf("text = %.600s\nwant %s", blocks[1].Text, want)
 	}
 }
 
@@ -305,6 +370,68 @@ func TestExecuteAndDrain_LastMessageAfterLargeImages(t *testing.T) {
 	if last := reported[images]; last.Type != "text" || last.Content != "Both pages match." {
 		t.Fatalf("last message = %s %q", last.Type, last.Content)
 	}
+}
+
+// Once the loop has caught up, a new batch gets its images again: time spent on
+// an earlier burst must not count against it.
+func TestExecuteAndDrain_ImageTimeResetsWhenIdle(t *testing.T) {
+	d, rec := newTranscriptRecorder(t)
+	// Few bytes to read, many pixels to resize.
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1200))
+	rng := rand.New(rand.NewPCG(1, 1))
+	for i := range img.Pix {
+		if i%4 == 3 {
+			img.Pix[i] = 0xff
+		} else if i < 4*1600*20 {
+			img.Pix[i] = byte(rng.IntN(256))
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	picture := agent.Message{Type: agent.MessageToolResult, Tool: "read",
+		Output: `[{"type":"image","data":"` + base64.StdEncoding.EncodeToString(buf.Bytes()) + `"}]`}
+
+	messages := make(chan agent.Message, 256)
+	results := make(chan agent.Result, 1)
+	backend := sessionBackend{session: &agent.Session{Messages: messages, Result: results}}
+	done := make(chan error, 1)
+	const burst = 120
+	for range burst {
+		messages <- picture
+	}
+	messages <- agent.Message{Type: agent.MessageText, Content: "First batch."}
+	go func() {
+		_, _, err := d.executeAndDrain(context.Background(), backend, "p", agent.ExecOptions{},
+			slog.Default(), "task-two-batches", "", new(atomic.Int32))
+		done <- err
+	}()
+	deadline := time.Now().Add(time.Minute)
+	for len(rec.snapshot()) < burst+1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("first batch: %d of %d messages arrived", len(rec.snapshot()), burst+1)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	messages <- picture
+	messages <- agent.Message{Type: agent.MessageStatus, Status: "running"}
+	messages <- agent.Message{Type: agent.MessageStatus, Status: "running"}
+	close(messages)
+	results <- agent.Result{Status: "completed"}
+	close(results)
+	if err := <-done; err != nil {
+		t.Fatalf("executeAndDrain: %v", err)
+	}
+
+	reported := rec.snapshot()
+	if len(reported) != burst+2 {
+		t.Fatalf("reported %d messages, want %d", len(reported), burst+2)
+	}
+	if !strings.Contains(reported[burst-1].Output, `"omitted":true`) {
+		t.Skip("the first batch did not use up the image time on this machine")
+	}
+	decodePreview(t, reported[burst+1].Output)
 }
 
 func BenchmarkToolImagePreview(b *testing.B) {

@@ -243,6 +243,7 @@ describe("ChatThinkingStream", () => {
     open();
     expect(screen.queryByRole("img", { name: "read" })).toBeNull();
     expect(screen.getByText(/image could not be previewed/i)).toBeInTheDocument();
+    expect(screen.getByText(/may be incomplete/i)).toBeInTheDocument();
     expect(screen.getByText("Read image file")).toBeInTheDocument();
   });
 

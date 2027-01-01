@@ -2443,7 +2443,7 @@ export function StepBody({ item }: { item: TimelineItem }) {
               ? t(($) => $.transcript.image_omitted)
               : `${t(($) => $.transcript.image_result)} · ${formatBytes(base64ByteLength(image.base64))}`}
           </figcaption>
-          {truncated && image.base64 !== null && (
+          {truncated && (
             <span className="block pt-1 text-micro text-faint-foreground">
               {t(($) => $.transcript.image_incomplete_note)}
             </span>
