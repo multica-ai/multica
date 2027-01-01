@@ -354,7 +354,7 @@ A tabela lista as variáveis que runtimes personalizados podem usar hoje. Ela in
 | `MULTICA_SERVER_URL` | URL do servidor do Multica selecionada pelo daemon | **Contrato de integração** |
 | `MULTICA_TASK_CONFIG_ROOT` | Raiz privada local da configuração da CLI do Multica para a execução | Informativo |
 | `MULTICA_TASK_WORKSPACES_ROOT` | Raiz dos workspaces de execução gerenciados pelo daemon | Informativo |
-| `MULTICA_WORKDIR` | Caminho absoluto do diretório em que a execução começa; ao contrário de `PWD`, não muda quando o agente faz `cd`, e `--content-file` / `--attachment` também aceitam arquivos dentro dele | Informativo |
+| `MULTICA_WORKDIR` | Caminho absoluto do diretório em que a execução começa; ao contrário de `PWD`, não muda quando o agente faz `cd`, e `--content-file` / `--attachment` também aceitam arquivos dentro dele. Não é definida para execuções em modo `in_place` em um diretório local do projeto | Informativo |
 | `MULTICA_AGENT_NAME` | Nome de exibição do agente atribuído | Informativo |
 | `MULTICA_DAEMON_PORT` | Porta local de saúde/API do daemon usada por comandos exclusivos de execução, como `multica repo checkout` | Informativo |
 | `MULTICA_TASK_SLOT` | Slot no pool global de concorrência do daemon; útil para recursos indexados por slot, como GPUs | Informativo |

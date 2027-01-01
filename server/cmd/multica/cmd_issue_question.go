@@ -39,7 +39,7 @@ var issueQuestionAskCmd = &cobra.Command{
 		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +
-		"--file is a UTF-8 JSON file inside the current working directory:\n\n" +
+		"--file is a UTF-8 JSON file inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it):\n\n" +
 		"  {\n" +
 		"    \"questions\": [\n" +
 		"      {\n" +
@@ -73,12 +73,12 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionAskCmd)
 
 	f := issueQuestionAskCmd.Flags()
-	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
+	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
-	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory")
+	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it)")
 	f.StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the text (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting")
-	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory (MUL-4252).")
+	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory and $MULTICA_WORKDIR (MUL-4252).")
 	f.String("parent", "", "Comment ID to ask under. A comment-triggered agent run asks under its trigger comment, or under the --parent listed for the thread when it answers several")
 	f.String("idempotency-key", "", "Key that makes resending this question safe. Inside an agent run the CLI derives one from the run, issue, parent, text, questions and attachments")
 	f.String("output", "json", "Output format: table or json")

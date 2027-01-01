@@ -346,55 +346,73 @@ func withWorkdirShape(t *testing.T, canonical bool) (outside string) {
 	return t.TempDir()
 }
 
-// TestFileWithinWorkingDirAcceptsTaskWorkdir guards that a run which cd'd into
-// a checkout can still pass a reply file under its task workdir
-// (MULTICA_WORKDIR), while everything outside both roots — including a symlink
-// in the task workdir pointing out of it — stays refused, and a relative
-// MULTICA_WORKDIR is ignored rather than resolved against the cwd.
-func TestFileWithinWorkingDirAcceptsTaskWorkdir(t *testing.T) {
+// withTaskWorkdirCheckout lays out an agent run that cd'd from its task workdir
+// into a checkout below it, and returns the workdir plus an unrelated directory.
+func withTaskWorkdirCheckout(t *testing.T) (taskWorkdir, outside string) {
+	t.Helper()
 	taskWorkdir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatalf("resolve task workdir: %v", err)
 	}
-	outside := t.TempDir()
+	outside = t.TempDir()
 	repo := filepath.Join(taskWorkdir, "repo")
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatalf("mkdir repo: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(taskWorkdir, "reply.md"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(outside, "stale.md"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	if err := os.Symlink(outside, filepath.Join(taskWorkdir, "escape")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
+	for _, path := range []string{filepath.Join(taskWorkdir, "reply.md"), filepath.Join(outside, "stale.md")} {
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
 	}
 	t.Chdir(repo)
+	t.Setenv("MULTICA_AGENT_ID", "")
+	withAgentContext(t)
+	t.Setenv(daemon.TaskWorkdirEnv, taskWorkdir)
+	return taskWorkdir, outside
+}
+
+// TestFileWithinWorkingDirAcceptsTaskWorkdir guards that a run which cd'd into
+// a checkout can still pass a reply file from its task workdir, and that the
+// second root counts only when an agent run carries an absolute one.
+func TestFileWithinWorkingDirAcceptsTaskWorkdir(t *testing.T) {
+	taskWorkdir, outside := withTaskWorkdirCheckout(t)
+	reply := filepath.Join(taskWorkdir, "reply.md")
 
 	cases := []struct {
-		name, env, path string
-		want            bool
+		name, env, taskID, path string
+		want                    bool
 	}{
-		{"reply file in the task workdir", taskWorkdir, filepath.Join(taskWorkdir, "reply.md"), true},
-		{"relative path up to the task workdir", taskWorkdir, filepath.Join("..", "reply.md"), true},
-		{"file in the cwd", taskWorkdir, "notes.md", true},
-		{"file outside both roots", taskWorkdir, filepath.Join(outside, "stale.md"), false},
-		{"symlink out of the task workdir", taskWorkdir, filepath.Join(taskWorkdir, "escape", "stale.md"), false},
-		{"no task workdir", "", filepath.Join(taskWorkdir, "reply.md"), false},
-		{"relative task workdir is ignored", "..", filepath.Join(taskWorkdir, "reply.md"), false},
+		{"reply file in the task workdir", taskWorkdir, "task-1", reply, true},
+		{"relative path up to the task workdir", taskWorkdir, "task-1", filepath.Join("..", "reply.md"), true},
+		{"file in the cwd", taskWorkdir, "task-1", "notes.md", true},
+		{"file outside both roots", taskWorkdir, "task-1", filepath.Join(outside, "stale.md"), false},
+		{"no task workdir, as in an in-place run", "", "task-1", reply, false},
+		{"relative task workdir is ignored", "..", "task-1", reply, false},
+		{"inherited value without task identity", taskWorkdir, "", reply, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(daemon.TaskWorkdirEnv, tc.env)
+			t.Setenv("MULTICA_TASK_ID", tc.taskID)
 			got, err := fileWithinWorkingDir(tc.path)
 			if err != nil {
 				t.Fatalf("fileWithinWorkingDir(%q): %v", tc.path, err)
 			}
 			if got != tc.want {
-				t.Errorf("fileWithinWorkingDir(%q) with %s=%q = %v, want %v", tc.path, daemon.TaskWorkdirEnv, tc.env, got, tc.want)
+				t.Errorf("fileWithinWorkingDir(%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFileWithinWorkingDirRefusesSymlinkOutOfTaskWorkdir(t *testing.T) {
+	taskWorkdir, outside := withTaskWorkdirCheckout(t)
+	if err := os.Symlink(outside, filepath.Join(taskWorkdir, "escape")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	path := filepath.Join(taskWorkdir, "escape", "stale.md")
+	if within, err := fileWithinWorkingDir(path); err != nil || within {
+		t.Errorf("fileWithinWorkingDir(%q) = %v, %v; want refused", path, within, err)
 	}
 }
 

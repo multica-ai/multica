@@ -129,10 +129,10 @@ context:
   missing task config root fails closed.
 - `auth status` may verify the task identity but omits all token material from
   its output.
-- `MULTICA_WORKDIR` is the absolute directory the run started in. It does not
-  follow `cd`, so address skills, helper scripts and reply files from it after
-  entering a checkout; `--content-file`, `--description-file` and `--attachment`
-  accept files under it as well as under the current directory.
+- `MULTICA_WORKDIR` is the absolute directory the run started in and does not
+  follow `cd`. `--content-file`, `--description-file` and `--attachment` accept
+  files under it as well as under the current directory. It is unset when the
+  run works in a project's local directory in place (`in_place`).
 - `daemon status` and `daemon disk-usage` report on the runtime hosting this
   task: `status` probes the daemon-injected health port, and `disk-usage` scans
   the daemon-injected workspaces root. Both refuse `--profile`, `disk-usage`

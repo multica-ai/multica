@@ -44,6 +44,28 @@ func createJunction(t *testing.T, src, dst string) {
 		dst, fi.Mode(), fi.Mode()&os.ModeSymlink != 0, fi.Mode()&os.ModeIrregular != 0)
 }
 
+// TestFileWithinWorkingDirWindowsTaskWorkdir covers the second root on Windows,
+// using a junction for the escape because it needs no symlink privilege.
+func TestFileWithinWorkingDirWindowsTaskWorkdir(t *testing.T) {
+	taskWorkdir, outside := withTaskWorkdirCheckout(t)
+	createJunction(t, outside, filepath.Join(taskWorkdir, "escape"))
+	for path, want := range map[string]bool{
+		filepath.Join(taskWorkdir, "reply.md"):      true,
+		filepath.ToSlash(taskWorkdir) + "/reply.md": true,
+		`..\reply.md`:                                    true,
+		filepath.Join(outside, "stale.md"):               false,
+		filepath.Join(taskWorkdir, "escape", "stale.md"): false,
+	} {
+		got, err := fileWithinWorkingDir(path)
+		if err != nil {
+			t.Fatalf("fileWithinWorkingDir(%q): %v", path, err)
+		}
+		if got != want {
+			t.Errorf("fileWithinWorkingDir(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 // TestFileWithinWorkingDirWindowsPaths runs the containment guard's core
 // judgments on Windows, where the path grammar the resolution walks is not the
 // one the Linux and macOS jobs exercise: paths carry a volume, both `\` and `/`

@@ -625,6 +625,28 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 	}
 }
 
+// An in-place local directory is shared with other tasks, so the run must not
+// tell the CLI file guard to trust it beyond the cwd.
+func TestTaskWorkdirNotExportedForInPlaceLocalDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  execenv.Environment
+		want string
+	}{
+		{"managed workdir", execenv.Environment{WorkDir: "/task/workdir"}, "/task/workdir"},
+		{"isolated worktree", execenv.Environment{WorkDir: "/task/worktree", LocalWorktree: &execenv.LocalWorktree{}}, "/task/worktree"},
+		{"in place", execenv.Environment{WorkDir: "/user/project", LocalDirectory: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", exportedTaskWorkdir(&tc.env), "", 0, 0, "/task/tmp")
+			got, set := env[TaskWorkdirEnv]
+			if got != tc.want || set != (tc.want != "") {
+				t.Errorf("%s = %q (set %v), want %q", TaskWorkdirEnv, got, set, tc.want)
+			}
+		})
+	}
+}
+
 func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 	t.Parallel()
 	names := execenv.HermesTaskEnvPassthroughNames()

@@ -25,12 +25,6 @@ func museappTaskPrompt(prompt string, env map[string]string, opts ExecOptions, g
 			values[key] = value
 		}
 	}
-	// the brief tells agents to build paths from
-	// $MULTICA_WORKDIR. The daemon's value is the run's cwd; fall back to the
-	// workdir this request sends so the worker still gets one.
-	if values["MULTICA_WORKDIR"] == "" && opts.Cwd != "" {
-		values["MULTICA_WORKDIR"] = opts.Cwd
-	}
 	keys = append(keys, "MULTICA_SERVER_URL", "MULTICA_WORKSPACE_ID")
 	values["MULTICA_SERVER_URL"] = opts.MulticaServerURL
 	values["MULTICA_WORKSPACE_ID"] = opts.MulticaWorkspaceID
@@ -52,20 +46,8 @@ func museappTaskPrompt(prompt string, env map[string]string, opts ExecOptions, g
 		}
 		command.WriteString(" " + shellQuote(cliPath))
 	}
-	// The CLI prefix sets MULTICA_WORKDIR for the CLI itself, but the shell
-	// expands an argument such as "$MULTICA_WORKDIR/reply.md" before that
-	// prefix runs, so the variable must already be set in the shell.
-	var workdirSetup string
-	if workdir := values["MULTICA_WORKDIR"]; workdir != "" {
-		setup := "export MULTICA_WORKDIR=" + shellQuote(workdir)
-		if goos == "windows" {
-			setup = "$env:MULTICA_WORKDIR = " + powerShellQuote(workdir)
-		}
-		workdirSetup = "Start every shell invocation with the following line, before any command that refers to MULTICA_WORKDIR, so paths built from it expand to this run's workdir:\n\n" +
-			"```\n" + setup + "\n```\n\n"
-	}
 	return "[Multica task CLI environment]\n" +
 		"For every Multica CLI command in the task or AGENTS.md, including commands shown as multica or $MULTICA_CLI_PATH, use the following prefix and append the original command arguments. Use it on every invocation, even in a new shell. The daemon and worker share these paths.\n\n" +
-		"```\n" + command.String() + "\n```\n\n" + workdirSetup +
+		"```\n" + command.String() + "\n```\n\n" +
 		"In each shell invocation, set MULTICA_TOKEN from this task's request.json task_token as instructed by the receptionist worker setup; do not rely on an earlier shell's exports. Never substitute an owner credential or an installed CLI for this task's credential and CLI.\n\n" + prompt
 }
