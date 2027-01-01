@@ -298,6 +298,17 @@ describe("IssueViewHeader assignee type save and reset", () => {
 });
 
 describe("IssueViewHeader sidebar star controls under Multica 1.0", () => {
+  it.each([false, true])("keeps No project out of the starred list (v1Enabled=%s)", async (v1Enabled) => {
+    viewer.v1Enabled = v1Enabled;
+    active.view = { ...savedView(), id: "no_project", name: "No project" };
+    renderHeader("workspace", "header-no-project");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "No project" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: /^(Add to|Remove from) sidebar$/ })).toBeNull();
+  });
+
   it("keeps Add to sidebar for built-in views in classic layout", async () => {
     viewer.v1Enabled = false;
     renderHeader("workspace", "header-star-classic");

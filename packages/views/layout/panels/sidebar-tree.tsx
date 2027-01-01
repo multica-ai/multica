@@ -335,6 +335,7 @@ export function SidebarIssueList({
   activeIssueId,
   openIssueId = activeIssueId,
   ownsOpen,
+  viewAll,
   onCollapse,
   issueDragEnabled = false,
 }: {
@@ -347,6 +348,12 @@ export function SidebarIssueList({
   activeIssueId: string | null;
   openIssueId?: string | null;
   ownsOpen?: (issue: Issue) => boolean;
+  viewAll?: {
+    href: string;
+    title: string;
+    active: boolean;
+    onNavigateInPlace: () => void;
+  };
   onCollapse: () => void;
   /** Rows become draggable so an issue can be dropped on another project's
    *  row (or "No project") to move it there. Only the projects section's
@@ -507,6 +514,22 @@ export function SidebarIssueList({
             )
           )}
         </>
+      )}
+      {viewAll && (
+        <li>
+          <AppLink
+            href={viewAll.href}
+            newTabTitle={viewAll.title}
+            onNavigateInPlace={viewAll.onNavigateInPlace}
+            onKeyDown={onKeyDown}
+            aria-current={viewAll.active ? "page" : undefined}
+            {...panelRowAnchor(viewAll.active)}
+            className={cn(TREE_CHILD_ROW_CLASS, panelRowStateClass(viewAll.active))}
+          >
+            <ChevronRight className="size-3.5 shrink-0" />
+            {t(($) => $.panels.work.view_all)}
+          </AppLink>
+        </li>
       )}
     </ul>
   );
