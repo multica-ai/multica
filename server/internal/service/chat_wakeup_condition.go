@@ -28,9 +28,10 @@ type ChatWakeupCondition struct {
 	IssueID    string `json:"issue_id,omitempty"`
 	Identifier string `json:"identifier,omitempty"` // display
 	// issues: arbitrary batch of issues watched together (1..50).
-	IssueIDs      []string `json:"issue_ids,omitempty"`
-	Identifiers   []string `json:"identifiers,omitempty"` // display
-	WakeOnBlocked bool     `json:"wake_on_blocked,omitempty"`
+	IssueIDs          []string `json:"issue_ids,omitempty"`
+	Identifiers       []string `json:"identifiers,omitempty"` // display
+	WakeOnBlocked     bool     `json:"wake_on_blocked,omitempty"`
+	ContinueOnBlocked bool     `json:"continue_on_blocked,omitempty"`
 	// issue / issues: ready | done | ended | in_review | blocked, or Status for one status key.
 	State  string `json:"state,omitempty"`
 	Status string `json:"status,omitempty"`
@@ -49,6 +50,31 @@ type ChatWakeupCondition struct {
 }
 
 const chatWakeupMaxWatchedIssues = 50
+
+// A continuing watch remembers the IDs still blocked at the last poll.
+// Switching between blocked and awaiting_decision is one uninterrupted wait.
+const chatWakeupBlockerPrefix = "issues:watching:"
+
+func chatWakeupBlockerIDs(state string) []string {
+	ids, ok := strings.CutPrefix(state, chatWakeupBlockerPrefix)
+	if !ok {
+		return nil
+	}
+	return strings.Split(ids, ",")
+}
+
+// A poll can see one issue recover and another get blocked at the same time.
+// Record the recovery immediately, even if dispatching the new alert fails.
+func retainedChatWakeupBlockers(previous, current string) string {
+	active := chatWakeupBlockerIDs(current)
+	retained := slices.DeleteFunc(chatWakeupBlockerIDs(previous), func(id string) bool {
+		return !slices.Contains(active, id)
+	})
+	if len(retained) == 0 {
+		return ""
+	}
+	return chatWakeupBlockerPrefix + strings.Join(retained, ",")
+}
 
 // ChatWakeupIssueProgress describes live status of one watched issue for UI display.
 type ChatWakeupIssueProgress struct {
@@ -186,6 +212,9 @@ func (s *ChatWakeupService) normalizeChatCondition(ctx context.Context, tx pgx.T
 	if err := dec.Decode(&c); err != nil {
 		return nil, badChatCondition("unreadable condition")
 	}
+	if c.ContinueOnBlocked && (c.Type != "issues" || !c.WakeOnBlocked) {
+		return nil, badChatCondition("continue_on_blocked requires an issues condition with wake_on_blocked")
+	}
 	issueRef := func() (pgtype.UUID, string, error) {
 		id, err := util.ParseUUID(c.IssueID)
 		if err != nil {
@@ -257,10 +286,11 @@ func (s *ChatWakeupService) normalizeChatCondition(ctx context.Context, tx pgx.T
 			identifiers = append(identifiers, identifier)
 		}
 		out = ChatWakeupCondition{
-			Type:          c.Type,
-			IssueIDs:      ids,
-			Identifiers:   identifiers,
-			WakeOnBlocked: c.WakeOnBlocked,
+			Type:              c.Type,
+			IssueIDs:          ids,
+			Identifiers:       identifiers,
+			WakeOnBlocked:     c.WakeOnBlocked,
+			ContinueOnBlocked: c.ContinueOnBlocked,
 		}
 		switch {
 		case c.Status != "" && c.State != "":
@@ -448,6 +478,8 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		blockedItems := make([]map[string]any, 0)
 		statusParts := make([]string, 0, len(c.IssueIDs))
 		blockedParts := make([]string, 0)
+		previous := chatWakeupBlockerIDs(w.ConditionState)
+		var newlyBlocked []string
 		readyCount := 0
 		for idx, rawID := range c.IssueIDs {
 			fallbackIdent := rawID
@@ -482,7 +514,14 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 					"title":      row.title,
 					"status":     row.status,
 				})
-				blockedParts = append(blockedParts, rawID+":"+row.status)
+				if c.ContinueOnBlocked {
+					blockedParts = append(blockedParts, rawID)
+					if !slices.Contains(previous, rawID) {
+						newlyBlocked = append(newlyBlocked, row.identifier)
+					}
+				} else {
+					blockedParts = append(blockedParts, rawID+":"+row.status)
+				}
 			}
 			statusParts = append(statusParts, rawID+":"+row.status)
 			items = append(items, ChatWakeupIssueProgress{
@@ -505,7 +544,11 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 			fingerprint = "issues:all:" + strings.Join(statusParts, ",")
 		} else if earlyBlocked {
 			trigger = "blocked"
-			fingerprint = "issues:blocked:" + strings.Join(blockedParts, ",")
+			if c.ContinueOnBlocked {
+				fingerprint = chatWakeupBlockerPrefix + strings.Join(blockedParts, ",")
+			} else {
+				fingerprint = "issues:blocked:" + strings.Join(blockedParts, ",")
+			}
 		}
 		observed := map[string]any{
 			"total":          total,
@@ -514,6 +557,10 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 			"trigger":        trigger,
 			"blocked_issues": blockedItems,
 			"items":          items,
+		}
+		if earlyBlocked && c.ContinueOnBlocked {
+			observed["newly_blocked"] = newlyBlocked
+			return len(newlyBlocked) > 0, fingerprint, observed, nil
 		}
 		return allSatisfied || earlyBlocked, fingerprint, observed, nil
 	case "children_done":
@@ -617,6 +664,9 @@ func describeChatCondition(raw []byte) string {
 			target = "in review, done, or closed"
 		}
 		list := strings.Join(c.Identifiers, ", ")
+		if c.ContinueOnBlocked {
+			return fmt.Sprintf("all %d issues (%s) are %s, with interim reports for new blockers", len(c.IssueIDs), list, target)
+		}
 		if c.WakeOnBlocked {
 			return fmt.Sprintf("all %d issues (%s) are %s (or any becomes blocked)", len(c.IssueIDs), list, target)
 		}

@@ -3,6 +3,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ChatWakeup } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
+import enIssues from "../../locales/en/issues.json";
 import enProjects from "../../locales/en/projects.json";
 
 const cancelMutate = vi.hoisted(() => vi.fn());
@@ -23,7 +24,7 @@ import {
   wakeupReportState,
 } from "./chat-wakeups";
 
-const TEST_RESOURCES = { en: { chat: enChat, projects: enProjects } };
+const TEST_RESOURCES = { en: { chat: enChat, projects: enProjects, issues: enIssues } };
 const HOUR = 3_600_000;
 
 function wakeup(overrides: Partial<ChatWakeup> & Pick<ChatWakeup, "id">): ChatWakeup {
@@ -149,6 +150,46 @@ describe("ChatWakeupDivider", () => {
       />,
     );
     expect(screen.getByText("Back to report · woken manually · PR #42 merged")).toBeInTheDocument();
+  });
+
+  it("keeps blocker reports distinct from the final review after the watch ends", () => {
+    const active = wakeup({
+      id: "w-1",
+      title: "Review QA",
+      condition: { type: "issues", wake_on_blocked: true, continue_on_blocked: true },
+      last_task_id: "task-9",
+    });
+    const { unmount } = renderWithI18n(<ChatWakeupDivider message={message} wakeup={active} />);
+    expect(screen.getByText("Back to report · Blocked · Review QA")).toBeInTheDocument();
+    unmount();
+
+    const final = wakeup({ ...active, status: "fired", end_reason: "condition", last_task_id: "task-10" });
+    renderWithI18n(
+      <>
+        <ChatWakeupDivider message={message} wakeup={final} />
+        <ChatWakeupDivider message={{ ...message, id: "m-2", task_id: "task-10" }} wakeup={final} />
+      </>,
+    );
+    expect(screen.getByText("Back to report · Blocked · Review QA")).toBeInTheDocument();
+    expect(screen.getByText("Back to report · it happened · Review QA")).toBeInTheDocument();
+  });
+
+  it("does not relabel a deadline report as a blocker after a retry", () => {
+    const expired = wakeup({
+      id: "w-1",
+      condition: { type: "issues", wake_on_blocked: true, continue_on_blocked: true },
+      status: "expired",
+      end_reason: "expired",
+      ended_at: message.created_at,
+      last_task_id: "retry",
+    });
+    renderWithI18n(
+      <>
+        <ChatWakeupDivider message={message} wakeup={expired} />
+        <ChatWakeupDivider message={{ ...message, id: "m-2", task_id: "retry" }} wakeup={expired} />
+      </>,
+    );
+    expect(screen.getAllByText("Back to report · deadline reached · PR #42 merged")).toHaveLength(2);
   });
 
   it("marks the turn the deadline started", () => {

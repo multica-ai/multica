@@ -303,6 +303,8 @@ multica chat wakeup list
 
 条件包括 `--until-issue` 搭配 `--state` 或 `--status`、`--until-children-done` 搭配可选的 `--stage`、`--until-pr`、`--until-run`，以及 `--until-reply` 搭配可选的 `--from <user-id>`。PR 条件使用当前工作区已镜像的 GitHub PR，格式为 `owner/repo#N[:merged|closed|checks]`。`checks` 等待当前 head 的检查结束，成功或失败都算结束。只有服务端能从 GitHub 读取 CI 状态时才能创建 `checks` 条件；自托管服务端需要配置 `GITHUB_APP_ID` 和 `GITHUB_APP_PRIVATE_KEY`（见 [GitHub 集成](/github-integration)）。创建时已经结束的检查结果会作为基线，不会立即唤醒智能体。
 
+用 `--until-issues MUL-123,MUL-124 --state ready` 跟进 1 到 50 个任务。默认情况下，遇到第一个阻塞（`blocked` 或 `awaiting_decision`）就会唤醒智能体并结束等待。加上 `--continue-on-blocked` 后，每次出现新的阻塞只提醒一次，智能体会继续等到所有任务都达到目标状态，原截止时间不变。只需要最终汇报时，用 `--wake-on-blocked=false`。
+
 用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。
 
 ## 智能体和 skill
@@ -639,7 +641,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `chat` | `history` | 读取当前对话的最近消息 | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 读取当前 Slack 频道里的讨论串 | `--limit`、`--before` |
 | | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--wake-on-blocked`, `--continue-on-blocked`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |
 | | `read [<id>...]` | 将通知标为已读（作用于所在任务的全部通知）；或一个任务上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |

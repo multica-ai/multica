@@ -683,6 +683,7 @@ export type CheckinCard = PopoverHandle<"start" | "center">;
  */
 export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; wakeup: ChatWakeup | undefined }) {
   const { t } = useT("chat");
+  const { t: issues } = useT("issues");
   const { t: projects } = useT("projects");
   const card = useContext(CheckinCardContext);
   // The virtualized list drops this row once it is scrolled away. An open card
@@ -697,10 +698,16 @@ export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; w
   let reason = isProjectCheckin ? projects(($) => $.wakeup.project) : t(($) => $.wakeup.divider.generic);
   let suffix = "";
   if (wakeup) {
-    const isLastTurn = wakeup.last_task_id === message.task_id;
-    if (isLastTurn && wakeup.end_reason === "manual") reason = t(($) => $.wakeup.divider.manual);
-    else if (isLastTurn && wakeup.status === "expired") reason = t(($) => $.wakeup.divider.expired);
-    else reason = t(($) => $.wakeup.divider[wakeup.kind]);
+    const reportsBlockers = wakeup.condition?.continue_on_blocked === true;
+    // Retrying a final report changes last_task_id. The original final input
+    // and any retries were created at or after the watch ended.
+    const isFinalTurn = wakeup.last_task_id === message.task_id ||
+      (reportsBlockers && wakeup.ended_at != null && Date.parse(message.created_at) >= Date.parse(wakeup.ended_at));
+    if (isFinalTurn && wakeup.end_reason === "manual") reason = t(($) => $.wakeup.divider.manual);
+    else if (isFinalTurn && wakeup.status === "expired") reason = t(($) => $.wakeup.divider.expired);
+    else if (reportsBlockers && (!isFinalTurn || wakeup.end_reason !== "condition")) {
+      reason = `${t(($) => $.wakeup.divider.generic)} · ${issues(($) => $.status.blocked)}`;
+    } else reason = t(($) => $.wakeup.divider[wakeup.kind]);
     suffix = wakeup.title;
   } else if (isProjectCheckin) {
     suffix = formatDeadlineClock(message.created_at);

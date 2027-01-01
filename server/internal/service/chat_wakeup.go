@@ -57,6 +57,7 @@ const (
 // Why a wakeup started a turn.
 const (
 	ChatWakeupReasonCondition = "condition"
+	ChatWakeupReasonBlocked   = "blocked"
 	ChatWakeupReasonTime      = "time"
 	ChatWakeupReasonCheck     = "check"
 	ChatWakeupReasonExpired   = "expired"
@@ -769,6 +770,8 @@ type chatWakeupDecision struct {
 	reason   string
 	observed map[string]any
 	snapshot db.ChatWakeup
+	// A blocker report advances the watch only if the enqueue commits.
+	blockerState string
 	// retry re-runs an ended wakeup's failed turn at the person's request.
 	retry bool
 }
@@ -872,13 +875,13 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 	if w.Kind == "at" {
 		return &chatWakeupDecision{reason: ChatWakeupReasonTime, snapshot: w}, nil
 	}
-	if w.Kind == "check" && w.LastTaskID.Valid {
+	if w.LastTaskID.Valid {
 		status, err := qtx.GetChatWakeupTaskStatus(ctx, db.GetChatWakeupTaskStatusParams{ChatSessionID: w.ChatSessionID, TaskID: w.LastTaskID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
 		if err == nil && !isTerminalTaskStatus(status) {
-			// The previous check is still running; look again shortly.
+			// Let the previous check or blocker report finish, including retries.
 			return nil, qtx.SetChatWakeupEvaluation(ctx, db.SetChatWakeupEvaluationParams{
 				ID: w.ID, ConditionState: w.ConditionState, NextEvalAt: pgtype.Timestamptz{Time: now.Add(chatWakeupBusyRetry), Valid: true}, LastError: w.LastError,
 			})
@@ -904,10 +907,13 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		next = w.ExpiresAt.Time
 	}
 	fires := met && fingerprint != w.ConditionState
-	// A firing condition keeps its old state: firing ends the wakeup, and if
-	// the enqueue fails the next tick must still see the change.
+	blockerReport := strings.HasPrefix(fingerprint, chatWakeupBlockerPrefix)
+	// Forget resolved blockers even when others remain. New blockers only
+	// become acknowledged in fire, so a failed enqueue can be retried.
 	state := w.ConditionState
-	if !met {
+	if blockerReport && fires {
+		state = retainedChatWakeupBlockers(w.ConditionState, fingerprint)
+	} else if !met && !blockerReport {
 		state = ""
 	} else if !fires {
 		state = fingerprint
@@ -918,6 +924,9 @@ func (s *ChatWakeupService) decide(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		return nil, err
 	}
 	if fires {
+		if blockerReport {
+			return &chatWakeupDecision{reason: ChatWakeupReasonBlocked, observed: observed, blockerState: fingerprint}, nil
+		}
 		return &chatWakeupDecision{reason: ChatWakeupReasonCondition, observed: observed}, nil
 	}
 	return nil, nil
@@ -1248,6 +1257,14 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 		if w.Kind != "condition" {
 			return nil
 		}
+		// A blocker turn may still be queued when its watch is cancelled,
+		// replaced or manually fired. Never claim it against a different
+		// condition's access checks. Auto-retries share the input owner.
+		if w.Status == "cancelled" || w.Status == "failed" ||
+			(w.LastTaskID != task.ID && w.LastTaskID != chatInputOwnerID(task)) ||
+			(w.Status == "active" && !strings.HasPrefix(w.ConditionState, chatWakeupBlockerPrefix)) {
+			return ErrChatWakeupClaimForbidden
+		}
 		agent, err := q.GetAgent(ctx, w.AgentID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrChatWakeupClaimForbidden
@@ -1417,8 +1434,12 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 			return err
 		}
 		endStatus, endReason := "", ""
+		state := current.ConditionState
 		next := s.clock()
 		switch d.reason {
+		case ChatWakeupReasonBlocked:
+			state = d.blockerState
+			next = current.NextEvalAt.Time
 		case ChatWakeupReasonExpired:
 			endStatus, endReason = "expired", "expired"
 		case ChatWakeupReasonCheck:
@@ -1431,7 +1452,8 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 		}
 		fired, err = qtx.RecordChatWakeupFire(ctx, db.RecordChatWakeupFireParams{
 			ID: current.ID, TaskID: task.ID, EndStatus: endStatus, EndReason: endReason,
-			NextEvalAt: pgtype.Timestamptz{Time: next, Valid: true},
+			ConditionState: state,
+			NextEvalAt:     pgtype.Timestamptz{Time: next, Valid: true},
 		})
 		return err
 	})
@@ -1658,6 +1680,8 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	switch reason {
 	case ChatWakeupReasonCondition:
 		b.WriteString("Why you are awake: the condition now holds.\n")
+	case ChatWakeupReasonBlocked:
+		fmt.Fprintf(&b, "Why you are awake: a watched issue needs attention. This wakeup is still active until %s.\n", w.ExpiresAt.Time.UTC().Format(time.RFC3339))
 	case ChatWakeupReasonTime:
 		b.WriteString("Why you are awake: the time you set has come.\n")
 	case ChatWakeupReasonCheck:
@@ -1744,6 +1768,8 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	}
 	id := util.UUIDToString(w.ID)
 	switch {
+	case reason == ChatWakeupReasonBlocked:
+		b.WriteString("Report only the newly_blocked issues and any decision the user needs to make. Save the final summary for the all_ready turn. Keep this wakeup active and do not create another one for the same work.\n")
 	case reason == ChatWakeupReasonExpired:
 		b.WriteString("Tell the user where things stand and why it has not happened yet, and ask whether to keep waiting. If they want you to, create a new wakeup in that later turn.\n")
 	case reason == ChatWakeupReasonCheck && w.Status == "active":
