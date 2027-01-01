@@ -28,6 +28,9 @@ type retainedWorktree struct {
 	// EmptyAt is the tip of a branch the run created and delivered nothing on,
 	// which goes with the worktree unless a later run has used it.
 	EmptyAt string `json:"empty_at,omitempty"`
+	// A replacement branch may point to the very same commit. Only the
+	// creation marker saved at delivery authorizes delayed deletion.
+	Incarnation string `json:"incarnation,omitempty"`
 }
 
 // retain takes a delivered worktree off its branch and marks it for
@@ -53,6 +56,7 @@ func (w *LocalWorktree) retain(tip string, empty bool) error {
 	kept := retainedWorktree{GitRoot: w.GitRoot, Branch: w.Branch, TaskID: w.taskID, Tree: tree}
 	if empty {
 		kept.EmptyAt = tip
+		kept.Incarnation = w.incarnation
 	}
 	data, err := json.Marshal(kept)
 	if err != nil {
@@ -122,7 +126,7 @@ func ReleaseRetainedWorktree(path string, reserve func(string) (func(), bool), t
 	if kept.EmptyAt != "" && ref == "" {
 		state, err := runGitTrimmed(w.GitRoot, "for-each-ref", "--format=%(objectname)%(worktreepath)", "refs/heads/"+w.Branch)
 		if err == nil && state == kept.EmptyAt {
-			dropBranch(w.GitRoot, w.Branch, logger)
+			dropBranch(w.GitRoot, w.Branch, kept.Incarnation, logger)
 		}
 	}
 	if logger != nil {
