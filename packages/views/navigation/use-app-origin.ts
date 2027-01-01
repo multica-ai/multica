@@ -4,7 +4,8 @@ import { useMemo } from "react";
 import { useOptionalNavigation } from "./context";
 
 /**
- * Origin of this deployment's public app URL, or `null` when the platform can't
+ * This deployment's public app URL: its origin, plus the base path when the app
+ * is served under one (`https://<host>/multica`). `null` when the platform can't
  * name one (server render, desktop before runtime config lands, or a component
  * mounted outside a NavigationProvider).
  *
@@ -24,7 +25,8 @@ export function useAppOrigin(): string | null {
   return useMemo(() => {
     if (!getShareableUrl) return null;
     try {
-      return new URL(getShareableUrl("/")).origin;
+      const { origin, pathname } = new URL(getShareableUrl("/"));
+      return origin + pathname.replace(/\/+$/, "");
     } catch {
       return null;
     }

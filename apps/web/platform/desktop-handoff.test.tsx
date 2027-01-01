@@ -262,6 +262,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanup();
   document.body.querySelectorAll("iframe").forEach((el) => el.remove());
   replaceStateSpy.mockRestore();
@@ -388,6 +389,24 @@ describe("Desktop auto-handoff", () => {
     );
   });
 
+  it("keeps the base path in the Desktop link and out of the login return path", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/multica");
+    setEnvironment({ path: "/multica/acme/issues/MUL-123#comment-c1" });
+    state.pathname = "/acme/issues/MUL-123";
+    state.user = null;
+    confirmDesktopInstallation({ os: "macos", kind: "issue", source: "open_click" });
+    renderWorkspaceWithCard();
+
+    await waitFor(() => {
+      expect(hrefSetter).toHaveBeenCalledWith(
+        `multica://open/issue?url=${encodeURIComponent("https://app.multica.ai/multica/acme/issues/MUL-123#comment-c1")}`,
+      );
+    });
+    expect(state.replace).toHaveBeenCalledWith(
+      `/login?next=${encodeURIComponent("/acme/issues/MUL-123#comment-c1")}`,
+    );
+  });
+
   it("redirects logged-out unconfirmed visitor to /login?next=... without jumping, and marks tab handled so post-login return stays on web", async () => {
     state.user = null;
     setEnvironment({ path: "/acme/issues/MUL-123?view=activity#comment-c1" });
@@ -448,6 +467,20 @@ describe("Desktop auto-handoff", () => {
       "/acme/issues/MUL-123?view=activity#comment-c1",
     );
     expect(state.listRecentDesktopClients).not.toHaveBeenCalled();
+    expect(hrefSetter).not.toHaveBeenCalled();
+  });
+
+  it("strips open_in_web without dropping the base path from the address bar", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/multica");
+    setEnvironment({ path: "/multica/acme/issues/MUL-123?open_in_web=1" });
+    state.pathname = "/acme/issues/MUL-123";
+    renderWorkspaceWithCard();
+
+    await waitFor(() =>
+      expect(replaceStateSpy.mock.calls.map((call) => call[2])).toContain(
+        "/multica/acme/issues/MUL-123",
+      ),
+    );
     expect(hrefSetter).not.toHaveBeenCalled();
   });
 

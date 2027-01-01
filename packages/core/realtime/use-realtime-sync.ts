@@ -1074,11 +1074,13 @@ export interface RealtimeSyncStores {
  * @param client - WebSocket client instance (null when not yet connected)
  * @param stores - Platform-created Zustand store instances for auth and workspace
  * @param onToast - Optional callback for showing toast messages (platform-specific)
+ * @param resolveHref - Maps an in-app path to its browser URL path; must be stable
  */
 export function useRealtimeSync(
   client: WSClient | null,
   stores: RealtimeSyncStores,
   onToast?: (message: string, type?: "info" | "error") => void,
+  resolveHref?: (path: string) => string,
 ) {
   const { authStore } = stores;
   const qc = useQueryClient();
@@ -2255,7 +2257,7 @@ export function useRealtimeSync(
       );
       if (typeof window !== "undefined") {
         // eslint-disable-next-line no-restricted-syntax -- in-app path, not an external URL; core has no router to hand it to
-        window.location.assign(target);
+        window.location.assign(resolveHref ? resolveHref(target) : target);
       }
     };
 
@@ -2904,7 +2906,7 @@ export function useRealtimeSync(
       unsubCoalescedRefreshFocus();
       discardCoalescedRefreshes(qc);
     };
-  }, [client, qc, authStore, onToast]);
+  }, [client, qc, authStore, onToast, resolveHref]);
 
   // Reconnect -> refetch all data to recover missed events
   useEffect(() => {

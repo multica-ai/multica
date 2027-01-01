@@ -20,7 +20,18 @@ import {
   useDesktopHandoffNoticeStore,
   type DesktopOS,
 } from "@multica/core/desktop-handoff";
+import { withBasePath, withoutBasePath } from "@/lib/base-path";
 import { detectWebOS } from "./client-os";
+
+type DesktopHandoffTarget = NonNullable<ReturnType<typeof parseDesktopHandoffTarget>>;
+
+/** Desktop resolves the link against the app URL, so it must carry the base path. */
+export function buildWebDesktopDeepLink(target: DesktopHandoffTarget): string | null {
+  return buildDesktopDeepLinkUrl(
+    { ...target, path: withBasePath(target.path) },
+    window.location.origin,
+  );
+}
 
 export const HANDLED_SESSION_STORAGE_KEY = "multica_desktop_handoff_handled";
 
@@ -29,6 +40,7 @@ interface InitialAppEntrySnapshot {
   hadStayInWebParam: boolean;
   navigationType: string;
   sameOriginReferrer: boolean;
+  /** App paths, without the deployment base path. */
   initialPathname: string;
   cleanPath: string;
   /** Prevents duplicate triggers across StrictMode remounts or effect re-runs. */
@@ -101,13 +113,14 @@ export function captureInitialAppEntry(): InitialAppEntrySnapshot | null {
     alreadyHandled = true;
   }
 
+  const initialPathname = withoutBasePath(window.location.pathname);
   const rawPath =
-    window.location.pathname + window.location.search + window.location.hash;
+    initialPathname + window.location.search + window.location.hash;
   const { path: cleanPath, hadParam: hadStayInWebParam } =
     stripOpenInWebParam(rawPath);
   if (hadStayInWebParam) {
     try {
-      window.history.replaceState(window.history.state, "", cleanPath);
+      window.history.replaceState(window.history.state, "", withBasePath(cleanPath));
     } catch {
       // Ignore history mutation errors in restricted environments.
     }
@@ -121,7 +134,7 @@ export function captureInitialAppEntry(): InitialAppEntrySnapshot | null {
       typeof document === "undefined" ? "" : document.referrer,
       window.location.origin,
     ),
-    initialPathname: window.location.pathname,
+    initialPathname,
     cleanPath,
     evaluationStarted: false,
   };
@@ -134,7 +147,7 @@ export function captureInitialAppEntry(): InitialAppEntrySnapshot | null {
  */
 export function buildCleanReturnPath(routedPathname: string): string {
   if (typeof window === "undefined") return routedPathname;
-  const livePathname = window.location.pathname;
+  const livePathname = withoutBasePath(window.location.pathname);
   const raw =
     livePathname === routedPathname
       ? livePathname + window.location.search + window.location.hash
@@ -145,7 +158,7 @@ export function buildCleanReturnPath(routedPathname: string): string {
 interface CommonPreflightResult {
   entry: InitialAppEntrySnapshot;
   os: DesktopOS;
-  target: NonNullable<ReturnType<typeof parseDesktopHandoffTarget>>;
+  target: DesktopHandoffTarget;
   deepLinkUrl: string;
 }
 
@@ -178,14 +191,19 @@ function runCommonPreflight(): CommonPreflightResult | null {
 
   // Ensure the tab did not already SPA-navigate elsewhere while auth resolved,
   // allowing in-place canonical rewrites of the same issue (UUID → MUL-123).
-  if (!isSameDesktopHandoffPathname(entry.initialPathname, window.location.pathname)) {
+  if (
+    !isSameDesktopHandoffPathname(
+      entry.initialPathname,
+      withoutBasePath(window.location.pathname),
+    )
+  ) {
     return null;
   }
 
   const target = parseDesktopHandoffTarget(entry.cleanPath);
   if (!target) return null;
 
-  const deepLinkUrl = buildDesktopDeepLinkUrl(target, window.location.origin);
+  const deepLinkUrl = buildWebDesktopDeepLink(target);
   if (!deepLinkUrl) return null;
 
   return { entry, os, target, deepLinkUrl };
@@ -258,7 +276,7 @@ export function useAuthenticatedDesktopAutoHandoff({
           return;
         }
         if (!getDesktopAutoOpenPreference()) return;
-        const currentPathname = window.location.pathname;
+        const currentPathname = withoutBasePath(window.location.pathname);
         if (
           !isSameDesktopHandoffPathname(entry.initialPathname, currentPathname)
         ) {
@@ -286,8 +304,7 @@ export function useAuthenticatedDesktopAutoHandoff({
         const effectiveTarget =
           parseDesktopHandoffTarget(effectivePath) ?? target;
         const effectiveDeepLinkUrl =
-          buildDesktopDeepLinkUrl(effectiveTarget, window.location.origin) ??
-          deepLinkUrl;
+          buildWebDesktopDeepLink(effectiveTarget) ?? deepLinkUrl;
 
         if (!shouldAutoLaunch) {
           useDesktopHandoffNoticeStore.getState().show({

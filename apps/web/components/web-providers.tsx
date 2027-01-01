@@ -15,6 +15,7 @@ import {
   setLoggedInCookie,
   clearLoggedInCookie,
 } from "@/features/auth/auth-cookie";
+import { withBasePath } from "@/lib/base-path";
 import { detectWebOS } from "@/platform/client-os";
 import { captureInitialAppEntry } from "@/platform/desktop-handoff";
 import { useUserLocaleSyncEnabled } from "@/platform/user-locale-sync";
@@ -108,6 +109,7 @@ export function WebProviders({
             localeAdapter={localeAdapter}
             syncUserLocale={syncUserLocale}
             posthogProxyPath={posthogProxyPath}
+            resolveHref={withBasePath}
           >
             <WebNavigationProvider>
               <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>

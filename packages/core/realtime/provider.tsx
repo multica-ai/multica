@@ -70,6 +70,8 @@ export interface WSProviderProps {
   identity?: ClientIdentity;
   /** Optional callback for showing toast messages (platform-specific, e.g. sonner) */
   onToast?: (message: string, type?: "info" | "error") => void;
+  /** Browser URL path for an in-app path, for full-page navigations. */
+  resolveHref?: (path: string) => string;
 }
 
 export function WSProvider({
@@ -80,6 +82,7 @@ export function WSProvider({
   cookieAuth,
   identity,
   onToast,
+  resolveHref,
 }: WSProviderProps) {
   const user = authStore((s) => s.user);
   // Reactive read of the current workspace slug (URL-driven singleton in
@@ -181,7 +184,7 @@ export function WSProvider({
   const stores: RealtimeSyncStores = { authStore };
 
   // Centralized WS -> store sync (uses state so it re-subscribes when WS changes)
-  useRealtimeSync(wsClient, stores, onToast);
+  useRealtimeSync(wsClient, stores, onToast, resolveHref);
 
   // Keeps this workspace's local search index attached and caught up.
   useLocalSearchIndexSync(wsClient, user?.id ?? null, wsId, wsSlug, isGuest);

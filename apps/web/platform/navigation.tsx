@@ -8,7 +8,6 @@ import {
   type NavigationAdapter,
 } from "@multica/views/navigation";
 import {
-  buildDesktopDeepLinkUrl,
   confirmDesktopInstallation,
   isDesktopOS,
   launchDesktopDeepLink,
@@ -22,6 +21,8 @@ import {
   replaceReturnEntry,
   returnEntryPath,
 } from "./in-app-history";
+import { withBasePath, withoutBasePath } from "@/lib/base-path";
+import { buildWebDesktopDeepLink } from "./desktop-handoff";
 
 /**
  * Web half of the `multica:navigate` bridge — the event shared content
@@ -46,7 +47,7 @@ function useInternalLinkHandler(router: ReturnType<typeof useRouter>) {
         detail?.disposition === "foreground-tab"
       ) {
         window.open(
-          window.location.origin + path,
+          window.location.origin + withBasePath(path),
           "_blank",
           "noopener",
         );
@@ -81,7 +82,7 @@ function subscribeToHash(onStoreChange: () => void): () => void {
  */
 function isCurrentPage(path: string): boolean {
   const { href, origin, pathname } = window.location;
-  const target = new URL(path, href);
+  const target = new URL(withBasePath(path), href);
   return target.origin === origin && target.pathname === pathname;
 }
 
@@ -97,6 +98,21 @@ function changesOnlyQuery(path: string): boolean {
   const target = new URL(path, href);
   return isCurrentPage(path) && target.search !== search && !target.hash;
 }
+
+/**
+ * The return-path helpers use the History API, which works on browser URLs:
+ * Next.js adds the base path only to its own router calls. Defined once so the
+ * functions stay stable across renders for effects that depend on them.
+ */
+const returnPathNavigation = {
+  pushWithReturnPath: (path) => pushWithReturnPath(withBasePath(path)),
+  backToReturnPath: (path) => backToReturnPath(withBasePath(path)),
+  returnEntryPath: (from) => {
+    const path = returnEntryPath(withBasePath(from));
+    return path === null ? null : withoutBasePath(path);
+  },
+  replaceReturnEntry: (path) => replaceReturnEntry(withBasePath(path)),
+} satisfies Partial<NavigationAdapter>;
 
 function NavigationProviderInner({
   children,
@@ -115,29 +131,29 @@ function NavigationProviderInner({
 
   const adapter: NavigationAdapter = {
     push: (path: string) => {
-      if (changesOnlyQuery(path)) window.history.pushState(null, "", path);
+      if (changesOnlyQuery(path)) window.history.pushState(null, "", withBasePath(path));
       else router.push(path);
     },
     replace: (path: string) => {
-      if (changesOnlyQuery(path)) window.history.replaceState(null, "", path);
+      if (changesOnlyQuery(path)) window.history.replaceState(null, "", withBasePath(path));
       else router.replace(path);
     },
     back: router.back,
     forward: router.forward,
     canGoBack: canGoBackInApp,
-    pushWithReturnPath,
-    backToReturnPath,
-    returnEntryPath,
-    replaceReturnEntry,
+    ...returnPathNavigation,
     pathname,
     searchParams: new URLSearchParams(searchParams.toString()),
     hash,
-    getShareableUrl: (path: string) =>
-      typeof window === "undefined" ? path : window.location.origin + path,
+    getShareableUrl: (path: string) => {
+      if (typeof window === "undefined" || !path.startsWith("/")) return path;
+      return window.location.origin + withBasePath(path);
+    },
+    resolveHref: withBasePath,
     openInDesktop: (path: string) => {
       const target = parseDesktopHandoffTarget(path);
       if (!target) return;
-      const deepLink = buildDesktopDeepLinkUrl(target, window.location.origin);
+      const deepLink = buildWebDesktopDeepLink(target);
       if (!deepLink) return;
       const os = detectWebOS();
       if (isDesktopOS(os)) {

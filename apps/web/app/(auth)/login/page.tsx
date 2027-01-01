@@ -25,12 +25,13 @@ import {
 } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
 import { Loader2 } from "@multica/ui/icons";
+import { withBasePath } from "@/lib/base-path";
+import { buildWebDesktopDeepLink } from "@/platform/desktop-handoff";
 import { CliCallbackError } from "@/features/auth/cli-callback-error";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
 import { LoginDesktopHandoffCard } from "@/components/desktop-handoff-card";
 import { detectWebOS } from "@/platform/client-os";
 import {
-  buildDesktopDeepLinkUrl,
   confirmDesktopInstallation,
   isDesktopOS,
   launchDesktopDeepLink,
@@ -379,10 +380,7 @@ function LoginPageContent() {
 
   const handleOpenNextInDesktop = () => {
     if (!nextDesktopTarget) return;
-    const deepLink = buildDesktopDeepLinkUrl(
-      nextDesktopTarget,
-      window.location.origin,
-    );
+    const deepLink = buildWebDesktopDeepLink(nextDesktopTarget);
     if (!deepLink) return;
     const os = detectWebOS();
     if (isDesktopOS(os)) {
@@ -403,7 +401,7 @@ function LoginPageContent() {
           googleClientId
             ? {
                 clientId: googleClientId,
-                redirectUri: `${window.location.origin}/auth/callback`,
+                redirectUri: window.location.origin + withBasePath("/auth/callback"),
                 statePayload: googleStatePayload,
               }
             : undefined

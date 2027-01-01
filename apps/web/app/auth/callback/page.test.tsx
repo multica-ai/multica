@@ -381,6 +381,22 @@ describe("CallbackPage", () => {
     expect(mockPush).not.toHaveBeenCalledWith(paths.onboarding());
   });
 
+  it("exchanges the code with the redirect URI under the base path", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/multica");
+    try {
+      mockLoginWithGoogle.mockResolvedValue(makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }));
+      renderCallback();
+      await waitFor(() =>
+        expect(mockLoginWithGoogle).toHaveBeenCalledWith(
+          expect.any(String),
+          `${window.location.origin}/multica/auth/callback`,
+        ),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("onboarded user with workspace lands in that workspace", async () => {
     mockLoginWithGoogle.mockResolvedValue(
       makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }),

@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { sanitizeNextUrl, useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { withBasePath } from "@/lib/base-path";
 import { paths, resolvePostAuthDestination } from "@multica/core/paths";
 import { api } from "@multica/core/api";
 import { createLogger } from "@multica/core/logger";
@@ -233,7 +234,7 @@ function CallbackContent() {
       return;
     }
 
-    const redirectUri = `${window.location.origin}/auth/callback`;
+    const redirectUri = window.location.origin + withBasePath("/auth/callback");
 
     if (cliCallback) {
       // CLI login flow: exchange the Google code for a JWT, then require
@@ -451,7 +452,7 @@ function CallbackContent() {
           </CardHeader>
           <CardContent className="flex justify-center">
             <a
-              href={retryUrl ?? paths.login()}
+              href={withBasePath(retryUrl ?? paths.login())}
               className="text-primary underline-offset-4 hover:underline"
             >
               {t(($) => $.web.callback.back_to_login)}

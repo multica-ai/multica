@@ -22,8 +22,21 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+const launchDesktopDeepLink = vi.hoisted(() => vi.fn());
+vi.mock("@multica/core/desktop-handoff", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/desktop-handoff")>()),
+  launchDesktopDeepLink,
+}));
+
+const ORIGINAL_BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH;
+
 import { WebNavigationProvider } from "./navigation";
 import { useNavigation, type NavigationAdapter } from "@multica/views/navigation";
+
+afterEach(() => {
+  if (ORIGINAL_BASE_PATH === undefined) delete process.env.NEXT_PUBLIC_BASE_PATH;
+  else process.env.NEXT_PUBLIC_BASE_PATH = ORIGINAL_BASE_PATH;
+});
 
 function navigate(path: string) {
   window.dispatchEvent(
@@ -233,5 +246,142 @@ describe("WebNavigationProvider prefetch", () => {
     adapter().prefetch?.("/acme/issues/MUL-1");
 
     expect(router.prefetch).toHaveBeenCalledWith("/acme/issues/MUL-1", { kind: "full" });
+  });
+});
+
+describe("WebNavigationProvider getShareableUrl with basePath", () => {
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+
+  it("returns origin + path when NEXT_PUBLIC_BASE_PATH is unset", () => {
+    delete process.env.NEXT_PUBLIC_BASE_PATH;
+    const adapter = renderAdapter();
+
+    expect(adapter().getShareableUrl("/acme/issues/MUL-1")).toBe(`${origin}/acme/issues/MUL-1`);
+  });
+
+  it("returns origin + basePath + path for a root-relative path", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    const adapter = renderAdapter();
+
+    expect(adapter().getShareableUrl("/acme/issues/MUL-1")).toBe(`${origin}/multica/acme/issues/MUL-1`);
+  });
+
+  it("strips trailing slash from basePath", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica/";
+    const adapter = renderAdapter();
+
+    expect(adapter().getShareableUrl("/acme/issues/MUL-1")).toBe(`${origin}/multica/acme/issues/MUL-1`);
+  });
+
+  it("returns path unchanged when it does not start with /", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    const adapter = renderAdapter();
+
+    expect(adapter().getShareableUrl("relative/path")).toBe("relative/path");
+  });
+});
+
+describe("WebNavigationProvider resolveHref with basePath", () => {
+  it("returns path unchanged when NEXT_PUBLIC_BASE_PATH is unset", () => {
+    delete process.env.NEXT_PUBLIC_BASE_PATH;
+    const adapter = renderAdapter();
+
+    expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/acme/issues/MUL-1");
+  });
+
+  it("prepends basePath to a root-relative path", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    const adapter = renderAdapter();
+
+    expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/multica/acme/issues/MUL-1");
+  });
+
+  it("prefixes a workspace whose slug equals the base path", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/acme";
+    const adapter = renderAdapter();
+
+    expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/acme/acme/issues/MUL-1");
+  });
+
+  it("strips trailing slash from basePath", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica/";
+    const adapter = renderAdapter();
+
+    expect(adapter().resolveHref!("/acme/issues/MUL-1")).toBe("/multica/acme/issues/MUL-1");
+  });
+
+  it("returns path unchanged when it does not start with /", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    const adapter = renderAdapter();
+
+    expect(adapter().resolveHref!("relative/path")).toBe("relative/path");
+  });
+
+  it("returns path without origin (relative), unlike getShareableUrl which is absolute", () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    const adapter = renderAdapter();
+
+    const resolved = adapter().resolveHref!("/acme/issues/MUL-1");
+    const shareable = adapter().getShareableUrl("/acme/issues/MUL-1");
+
+    expect(resolved).toBe("/multica/acme/issues/MUL-1");
+    expect(shareable).toBe(`${window.location.origin}/multica/acme/issues/MUL-1`);
+  });
+});
+
+describe("WebNavigationProvider history and Desktop links with basePath", () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_BASE_PATH = "/multica";
+    router.push.mockReset();
+    router.prefetch.mockReset();
+    launchDesktopDeepLink.mockReset();
+    window.history.replaceState(null, "", "/multica/acme/chat?session=a");
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("changes only the query in place, under the base path", () => {
+    const adapter = renderAdapter()();
+
+    adapter.push("/acme/chat?session=b");
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat?session=b");
+
+    adapter.replace("/acme/chat");
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("does not prefetch the page on screen", () => {
+    renderAdapter()().prefetch?.("/acme/chat?session=b");
+
+    expect(router.prefetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps return-path entries under the base path and reports app paths", () => {
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    const adapter = renderAdapter()();
+
+    adapter.pushWithReturnPath!("/acme/chat");
+    expect(window.location.pathname).toBe("/multica/acme/chat");
+    expect(adapter.returnEntryPath!("/acme/chat")).toBe("/acme/chat");
+
+    expect(adapter.replaceReturnEntry!("/acme/chat?session=c")).toBe(true);
+    expect(window.location.pathname + window.location.search).toBe("/multica/acme/chat?session=c");
+
+    expect(adapter.backToReturnPath!("/acme/chat")).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    back.mockRestore();
+  });
+
+  it("includes the base path in the Desktop deep link", () => {
+    renderAdapter()().openInDesktop!("/acme/issues/MUL-1");
+
+    const url = `${window.location.origin}/multica/acme/issues/MUL-1`;
+    expect(launchDesktopDeepLink).toHaveBeenCalledWith(
+      `multica://open/issue?url=${encodeURIComponent(url)}`,
+    );
   });
 });
