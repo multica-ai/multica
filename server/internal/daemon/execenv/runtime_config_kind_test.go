@@ -449,6 +449,7 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 		"`multica env start <name>`",
 		"verify readiness",
 		"URL, logs, and stop instructions",
+		"multica env preview <name>",
 		"service stops when the run ends",
 		"Never terminate `multica` or `multica.exe` by executable name",
 		"exact child PID you started",
