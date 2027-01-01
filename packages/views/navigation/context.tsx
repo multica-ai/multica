@@ -9,6 +9,7 @@ import {
   useState,
   useTransition,
 } from "react";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import type { NavigationAdapter } from "./types";
 
 const NavigationContext = createContext<NavigationAdapter | null>(null);
@@ -33,6 +34,14 @@ export function NavigationProvider({
   // Next.js commits the new RSC payload; on desktop it flips off quickly
   // because react-router commits synchronously — both are correct.
   const [isPending, startTransition] = useTransition();
+  // A link elsewhere (even to another issue in the column) ends the sequence.
+  // Only an explicit J/K step advances its expected destination.
+  useEffect(() => {
+    const { pageOrder } = useActiveIssueViewStore.getState();
+    if (pageOrder && pageOrder.paths[pageOrder.index] !== value.pathname) {
+      useActiveIssueViewStore.setState({ pageOrder: null });
+    }
+  }, [value.pathname]);
   // Second pending source: in-page content swaps reported through
   // `useReportNavigating`. The transition above only spans the adapter's
   // push/replace, which on desktop is a synchronous store write — it is

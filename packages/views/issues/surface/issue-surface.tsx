@@ -319,6 +319,9 @@ function IssueSurfaceContent({
     [clientFilter, controller.issues],
   );
   const firstIssue = issues[0] ?? tableLoadedIssues[0];
+  const pageIssues = controller.viewMode === "table" ? tableLoadedIssues
+    : controller.viewMode === "gantt" ? controller.filteredGanttIssues
+    : issues;
   useWarmRoute("issue", firstIssue ? paths.issueDetail(issueRouteRef(firstIssue)) : null);
   const swimlaneIssues = useMemo(
     () =>
@@ -405,7 +408,7 @@ function IssueSurfaceContent({
           )
         ) : (
           <IssueCursorProvider
-            issues={controller.viewMode === "table" ? tableLoadedIssues : issues}
+            issues={pageIssues}
             selectable={shouldShowBatchToolbar && controller.viewMode !== "board"}
             enabled={controller.viewMode === "list" || controller.viewMode === "table" || controller.viewMode === "board"}
           >
@@ -488,7 +491,11 @@ function IssueSurfaceContent({
         {/* Every view opens the side peek on Shift+Click. The host wraps the
             loading and empty states too, so a view switch that briefly shows
             a skeleton keeps the peek open. */}
-        {externalPeekHost ? surfaceBody : <IssuePeekHost onPeekOpen={onPeekOpen}>{surfaceBody}</IssuePeekHost>}
+        {externalPeekHost ? surfaceBody : (
+          <IssuePeekHost onPeekOpen={onPeekOpen} pageIssues={pageIssues}>
+            {surfaceBody}
+          </IssuePeekHost>
+        )}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
             compact={compact}

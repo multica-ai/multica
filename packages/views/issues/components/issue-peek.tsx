@@ -27,7 +27,9 @@ import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useModalStore } from "@multica/core/modals";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import type { Issue } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { prefetchIssuePage } from "@multica/core/issues/queries";
@@ -106,12 +108,15 @@ const ARROW_STEPS: Record<string, Step> = {
  */
 export function IssuePeekHost({
   children,
+  pageIssues,
   scopeLabel,
   scopeIcon,
   highlightStepMention = false,
   onPeekOpen,
 }: {
   children: ReactNode;
+  /** Issue surfaces supply the rows behind the published ids for full-page navigation. */
+  pageIssues?: readonly Issue[];
   scopeLabel?: string;
   scopeIcon?: ReactNode;
   /** When true, stepping via J / K or the header arrows highlights the target issue's first mention chip in the host content. */
@@ -138,6 +143,11 @@ export function IssuePeekHost({
   const hiddenRef = useRef(peekHidden);
   hiddenRef.current = peekHidden;
   const { hostRef, showDetails } = dock;
+  // Resolve identifiers only when leaving the surface. A column reorder must
+  // not change the actions object subscribed to by every card.
+  const paths = useWorkspacePaths();
+  const source = useRef({ columns, pageIssues, paths });
+  source.current = { columns, pageIssues, paths };
   const actions = useMemo<IssuePeekActions>(
     () => ({
       open: (issueId, options) => {
@@ -153,6 +163,19 @@ export function IssuePeekHost({
       },
       close: () => setPeek(null),
       publishColumns: setColumns,
+      rememberPage: (issueId) => {
+        const { columns, pageIssues, paths } = source.current;
+        const column = columns?.find((ids) => ids.includes(issueId));
+        if (!pageIssues || !column || column.length < 2) return;
+        const byId = new Map(pageIssues.map((issue) => [issue.id, issue]));
+        const pages: string[] = [];
+        for (const id of column) {
+          const issue = byId.get(id);
+          if (!issue) return;
+          pages.push(paths.issueDetail(issueRouteRef(issue)));
+        }
+        useActiveIssueViewStore.setState({ pageOrder: { paths: pages, index: column.indexOf(issueId) } });
+      },
     }),
     [showDetails],
   );
@@ -730,6 +753,7 @@ function IssuePeekNav({
 }
 
 function IssuePeekFallbackOpenLink({ issueId }: { issueId: string }) {
+  const peek = useIssuePeekActions();
   const { t } = useT("issues");
   const paths = useWorkspacePaths();
   const issueRef = useIssueRouteRef(useWorkspaceId(), issueId);
@@ -741,6 +765,7 @@ function IssuePeekFallbackOpenLink({ issueId }: { issueId: string }) {
         render={
           <AppLink
             href={paths.issueDetail(issueRef)}
+            onNavigateInPlace={() => peek?.rememberPage?.(issueId)}
             aria-label={issueRef !== issueId ? `${issueRef}: ${openLabel}` : openLabel}
             className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
           />

@@ -4087,6 +4087,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       <TooltipHint label={peekOpenFullPageLabel} side="bottom">
         <AppLink
           href={paths.issueDetail(peekFallbackRef)}
+          onNavigateInPlace={() => outerPeek?.rememberPage?.(id)}
           aria-label={
             peekFallbackRef !== id
               ? `${peekFallbackRef}: ${peekOpenFullPageLabel}`
@@ -4682,6 +4683,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const headerLeaf = (
     <AppLink
       href={paths.issueDetail(issueRouteRef(issue))}
+      onNavigateInPlace={isPeek ? () => outerPeek?.rememberPage?.(id) : undefined}
       aria-label={
         isPeek
           ? `${issue.identifier}: ${peekOpenFullPageLabel}`
