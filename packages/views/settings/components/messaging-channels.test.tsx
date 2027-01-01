@@ -607,7 +607,7 @@ describe("shared connection dialog", () => {
 
   it("cancels a QR begin that resolves after switching to manual credentials", async () => {
     vi.mocked(api.listDingTalkInstallations).mockResolvedValue({
-      ...listing(), scan_install_supported: true,
+      ...listing(), installations: [], scan_install_supported: true,
     });
     let resolveBegin!: (session: DingTalkScanSession) => void;
     vi.mocked(api.beginDingTalkScan).mockReturnValueOnce(new Promise((resolve) => { resolveBegin = resolve; }));
