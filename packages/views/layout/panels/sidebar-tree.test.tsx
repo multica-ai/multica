@@ -8,6 +8,7 @@ import type { ApiClient } from "@multica/core/api/client";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { SidebarIssuesRequest } from "@multica/core/issues/sidebar-list";
+import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { issueUnreadOptions } from "@multica/core/issues/unread";
 import { workspaceWaitingSummariesOptions, workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
 import type { AgentTask, Issue, IssueUnread, IssueWaitingSummaryRow, IssueWakeupSummaryRow } from "@multica/core/types";
@@ -113,6 +114,7 @@ function renderList({
   }
   qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, tasks as AgentTask[]);
   qc.setQueryData(issueUnreadOptions("ws-1").queryKey, unread);
+  qc.setQueryData(issueKeys.childProgress("ws-1"), { progress: [] });
   qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, wakeups as IssueWakeupSummaryRow[]);
   if (waiting !== undefined) {
     qc.setQueryData(
@@ -163,9 +165,9 @@ describe("SidebarIssueList", () => {
     expect(rows()).toHaveLength(5);
     expect(screen.getByRole("link", { name: "Issue 2" })).toHaveAttribute("aria-current", "page");
 
-    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(rows()).toHaveLength(15);
-    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(rows()).toHaveLength(18);
     expect(screen.getByRole("button", { name: "Show less" }).parentElement).toHaveAttribute(
       "data-slot",
@@ -184,6 +186,7 @@ describe("SidebarIssueList", () => {
     }
     qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
     qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueKeys.childProgress("ws-1"), { progress: [] });
     qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
 
     const { container } = renderWithI18n(
@@ -203,8 +206,8 @@ describe("SidebarIssueList", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
 
     const scroller = container.firstElementChild as HTMLElement;
     const list = container.querySelector<HTMLElement>("[data-sidebar-list]")!;
@@ -236,6 +239,7 @@ describe("SidebarIssueList", () => {
     }
     qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
     qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueKeys.childProgress("ws-1"), { progress: [] });
     qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
     let resolveFirstPage!: () => void;
     const firstPage = new Promise<void>((resolve) => {
@@ -244,7 +248,7 @@ describe("SidebarIssueList", () => {
     setApiInstance({
       listIssueTableRows: vi.fn(async () => {
         await firstPage;
-        return { total: 18, rows: all.slice(0, 5).map((issue) => ({ issue })), next_cursor: null };
+        return { total: 18, rows: all.slice(0, 5).map((issue) => ({ issue })), next_cursor: "5" };
       }),
     } as unknown as ApiClient);
 
@@ -265,8 +269,8 @@ describe("SidebarIssueList", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Load more 13" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load more 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     // The first page was dropped from the cache while the list sat expanded.
     qc.removeQueries({ queryKey: issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), exact: true });
 
@@ -296,7 +300,7 @@ describe("SidebarIssueList", () => {
     await waitFor(() => expect(rows()).toHaveLength(5));
     // nextTop = 600 + (-250 - 300) + 16 = 66
     expect(scroller.scrollTop).toBe(66);
-    expect(screen.getByRole("button", { name: "Load more 13" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
   });
 
   it("offers neither control when everything fits", () => {
@@ -728,6 +732,184 @@ describe("SidebarIssueList", () => {
     fireEvent.click(status);
     fireEvent.click(screen.getByRole("button", { name: "Pick Done" }));
     expect(updateField).toHaveBeenCalledWith({ status: "done" });
+  });
+
+  it("groups sub-issues under their parent and shows completion progress", async () => {
+    useSidebarTreeStore.setState({ expanded: [] });
+    const parent = { ...issues(1)[0]!, id: "parent", identifier: "MUL-10", title: "Parent task" };
+    const child = {
+      ...issues(1)[0]!,
+      id: "child",
+      identifier: "MUL-11",
+      title: "Child task",
+      parent_issue_id: parent.id,
+      status: "done",
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), {
+      issues: [parent],
+      total: 2,
+      directChildCounts: { [parent.id]: 1 },
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5, parent.id), {
+      issues: [child],
+      total: 0,
+      directChildCounts: {},
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.childProgress("ws-1"), {
+      progress: [{ parent_issue_id: parent.id, done: 1, total: 2 }],
+    });
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <SidebarIssueList
+            id="tree"
+            wsId="ws-1"
+            source={SOURCE}
+            params={PARAMS}
+            activeIssueId={parent.id}
+            onCollapse={vi.fn()}
+          />
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("link", { name: /^Parent task/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Child task" })).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "1/2 completed" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Expand MUL-10/ }));
+    expect(screen.getByRole("button", { name: /Collapse MUL-10/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Child task" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Child task" }).closest("ul")).toHaveClass("ml-2");
+
+    fireEvent.click(screen.getByRole("button", { name: /Collapse MUL-10/ }));
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Child task" })).not.toBeInTheDocument());
+  });
+
+  it("reveals the ancestor branch when the open issue is a sub-issue", async () => {
+    useSidebarTreeStore.setState({ expanded: [] });
+    const parent = { ...issues(1)[0]!, id: "parent", identifier: "MUL-20", title: "Parent task" };
+    const child = {
+      ...issues(1)[0]!,
+      id: "child",
+      identifier: "MUL-21",
+      title: "Deep-linked child",
+      parent_issue_id: parent.id,
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), {
+      issues: [parent],
+      total: 2,
+      directChildCounts: { [parent.id]: 1 },
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5, parent.id), {
+      issues: [],
+      total: 0,
+      directChildCounts: {},
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.detail("ws-1", parent.id), parent);
+    qc.setQueryData(issueKeys.detail("ws-1", child.id), child);
+    qc.setQueryData(issueKeys.childProgress("ws-1"), { progress: [] });
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <SidebarIssueList
+            id="tree"
+            wsId="ws-1"
+            source={SOURCE}
+            params={PARAMS}
+            activeIssueId={child.id}
+            ownsOpen={() => true}
+            onCollapse={vi.fn()}
+          />
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Collapse MUL-20/ })).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(screen.getByRole("link", { name: "Deep-linked child" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("reveals every collapsed branch on the path to a deeply nested issue", async () => {
+    useSidebarTreeStore.setState({ expanded: [] });
+    const root = { ...issues(1)[0]!, id: "root", identifier: "MUL-30", title: "Root task" };
+    const middle = {
+      ...issues(1)[0]!,
+      id: "middle",
+      identifier: "MUL-31",
+      title: "Middle task",
+      parent_issue_id: root.id,
+    };
+    const leaf = {
+      ...issues(1)[0]!,
+      id: "leaf",
+      identifier: "MUL-32",
+      title: "Deeply nested task",
+      parent_issue_id: middle.id,
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5), {
+      issues: [root],
+      total: 3,
+      directChildCounts: { [root.id]: 1 },
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5, root.id), {
+      issues: [middle],
+      total: 0,
+      directChildCounts: { [middle.id]: 1 },
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.sidebar("ws-1", SOURCE, PARAMS, 5, middle.id), {
+      issues: [leaf],
+      total: 0,
+      directChildCounts: {},
+      hasMore: false,
+    });
+    qc.setQueryData(issueKeys.detail("ws-1", root.id), root);
+    qc.setQueryData(issueKeys.detail("ws-1", middle.id), middle);
+    qc.setQueryData(issueKeys.detail("ws-1", leaf.id), leaf);
+    qc.setQueryData(issueKeys.childProgress("ws-1"), { progress: [] });
+    qc.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
+    qc.setQueryData(issueUnreadOptions("ws-1").queryKey, []);
+    qc.setQueryData(workspaceWakeupSummariesOptions("ws-1").queryKey, []);
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueContextMenuProvider variant="sidebar">
+          <SidebarIssueList
+            id="tree"
+            wsId="ws-1"
+            source={SOURCE}
+            params={PARAMS}
+            activeIssueId={leaf.id}
+            ownsOpen={() => true}
+            onCollapse={vi.fn()}
+          />
+        </IssueContextMenuProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "Deeply nested task" })).toHaveAttribute("aria-current", "page"),
+    );
+    expect(screen.getByRole("button", { name: /Collapse MUL-30/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /Collapse MUL-31/ })).toHaveAttribute("aria-expanded", "true");
   });
 });
 

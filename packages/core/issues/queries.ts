@@ -214,8 +214,20 @@ export const issueKeys = {
    * One expanded sidebar row's issues. `source` (`project:{id}` / `view:{id}` / `builtin:{key}`)
    * sits at a fixed index so realtime refresh can target a project's lists.
    */
-  sidebar: (wsId: string, source: string, request: SidebarIssuesRequest, limit: number) =>
-    [...issueKeys.sidebarAll(wsId), source, request, limit] as const,
+  sidebar: (
+    wsId: string,
+    source: string,
+    request: SidebarIssuesRequest,
+    limit: number,
+    parentId?: string | null,
+  ) =>
+    [
+      ...issueKeys.sidebarAll(wsId),
+      source,
+      request,
+      limit,
+      ...(parentId ? [parentId] : []),
+    ] as const,
   detail: (wsId: string, id: string) =>
     [...issueKeys.all(wsId), "detail", id] as const,
   /** Resolve a bare issue identifier (e.g. "MUL-123") to an issue. */
@@ -545,8 +557,21 @@ export function projectGanttIssuesOptions(
 /** The table endpoint caps a page here, so a longer sidebar list is fetched in pages. */
 const SIDEBAR_MAX_PAGE = 100;
 
-async function listSidebarTableIssues(query: IssueTableQuerySpec, limit: number): Promise<ListIssuesResponse> {
+export interface SidebarIssuesData extends ListIssuesResponse {
+  /** Direct children currently matching this branch's filters. */
+  directChildCounts: Record<string, number>;
+  /** Whether the server has another root row or child branch row for this limit. */
+  hasMore: boolean;
+}
+
+async function listSidebarTableIssues(
+  query: IssueTableQuerySpec,
+  limit: number,
+  parentId: string | null = null,
+): Promise<SidebarIssuesData> {
   const issues: Issue[] = [];
+  const directChildCounts: Record<string, number> = {};
+  const hierarchy = parentId !== null || query.filters.include_sub_issues !== false;
   let total = 0;
   let cursor: string | null = null;
   do {
@@ -554,15 +579,19 @@ async function listSidebarTableIssues(query: IssueTableQuerySpec, limit: number)
       query,
       group: { kind: "none" },
       group_key: null,
-      hierarchy: { enabled: false },
-      parent_id: null,
+      hierarchy: { enabled: hierarchy },
+      parent_id: parentId,
       page: { limit: Math.min(limit - issues.length, SIDEBAR_MAX_PAGE), cursor },
     });
-    issues.push(...page.rows.map((row) => row.issue));
+    for (const row of page.rows) {
+      issues.push(row.issue);
+      directChildCounts[row.issue.id] = row.direct_child_count;
+    }
     total = page.total;
     cursor = page.next_cursor;
   } while (cursor && issues.length < limit);
-  return { issues, total };
+  const hasMore = cursor !== null || (!hierarchy && total > issues.length);
+  return { issues, total, directChildCounts, hasMore };
 }
 
 /** The first `limit` issues of a sidebar list, with the filtered total. */
@@ -571,10 +600,11 @@ export function sidebarIssuesOptions(
   source: string,
   request: SidebarIssuesRequest,
   limit: number,
+  parentId: string | null = null,
 ) {
   return queryOptions({
-    queryKey: issueKeys.sidebar(wsId, source, request, limit),
-    queryFn: () => listSidebarTableIssues(request.table, limit),
+    queryKey: issueKeys.sidebar(wsId, source, request, limit, parentId),
+    queryFn: () => listSidebarTableIssues(request.table, limit, parentId),
   });
 }
 

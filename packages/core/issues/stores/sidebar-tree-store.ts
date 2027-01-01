@@ -16,6 +16,7 @@ export interface SidebarIssueSettings {
   /** Status keys left out; `null` leaves out every finished (done / closed) status. */
   hiddenStatuses: string[] | null;
   assignee: SidebarIssueAssignee;
+  /** Nest matching sub-issues under their parent; off lists top-level issues only. */
   showSubIssues: boolean;
 }
 
