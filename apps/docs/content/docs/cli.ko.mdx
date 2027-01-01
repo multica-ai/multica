@@ -284,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search`는 현재 대화에서 Multica에 저장된 메시지를 검색합니다. `matches`에서 결과의 `id`를 복사해 `--around`에 전달하면 앞뒤 메시지를 시간순으로 볼 수 있습니다. `--window`는 앞뒤로 각각 가져올 메시지 수를 정합니다(기본 4개, 최대 10개). `--around`와 `--before`는 함께 사용할 수 없습니다.
+`chat search`는 현재 대화에서 Multica에 저장된 메시지를 검색합니다. `matches`에서 결과의 `id`를 복사해 `--around`에 전달하면 앞뒤 메시지를 시간순으로 볼 수 있습니다. `--window`는 앞뒤로 각각 가져올 메시지 수를 정합니다(기본 4개, 최대 10개). `--around`와 `--before`는 함께 사용할 수 없습니다. 자동으로 보낸 [프로젝트 점검](/projects#project-check-ins) 메시지는 맨 뒤에 표시되며, `--exclude-checkins`를 전달하면 제외됩니다.
 
 ## 채팅 웨이크업 [#chat-wakeups]
 
@@ -303,7 +303,9 @@ multica chat wakeup list
 
 조건은 `--until-issue`와 `--state` 또는 `--status`, `--until-children-done`과 선택 사항인 `--stage`, `--until-pr`, `--until-run`, `--until-reply`와 선택 사항인 `--from <user-id>`를 지원합니다. PR 조건은 이 워크스페이스에 미러링된 GitHub PR을 `owner/repo#N[:merged|closed|checks]` 형식으로 지정합니다. `checks`는 현재 head의 검사가 성공 또는 실패로 끝날 때까지 기다립니다. `checks` 조건은 서버가 GitHub에서 CI 상태를 읽을 수 있을 때만 만들 수 있습니다. 자체 호스팅 서버에는 `GITHUB_APP_ID`와 `GITHUB_APP_PRIVATE_KEY`가 필요합니다([GitHub 연동](/github-integration) 참고). 생성 시 이미 끝난 검사 결과는 기준으로 기록되며 그 결과만으로 에이전트를 즉시 깨우지는 않습니다.
 
-`list`, `get <id>`로 조회하고 `cancel <id>`로 취소하세요. 주기적 확인 실행에서는 `checkin <id> --note "..."`으로 답변 없이 상황을 기록할 수 있습니다. 목표를 달성하면 `finish <id>`로 확인을 끝냅니다. 기한에 도달한 마지막 실행은 반드시 보고해야 하며 조용히 체크인할 수 없습니다.
+`--until-issues MUL-1,MUL-2`는 태스크를 최대 50개까지 지켜보다가 모두 준비되면 에이전트를 깨웁니다. 준비된 상태란 `in_review`이거나 완료 또는 종료 카테고리에 속하는 상태입니다. 다른 상태를 기다리려면 `--state` 또는 `--status`를 사용하세요. 지켜보는 태스크가 `blocked` 또는 `awaiting_decision`이 되면 더 일찍 깨우며, `--wake-on-blocked=false`를 전달하면 이 동작을 끌 수 있습니다.
+
+`list`, `get <id>`로 조회하고 `cancel <id>`로 취소하세요. 주기적 확인 실행에서는 `checkin <id> --note "..."`으로 답변 없이 상황을 기록할 수 있습니다. 목표를 달성하면 `finish <id>`로 확인을 끝냅니다. 기한에 도달한 마지막 실행은 반드시 보고해야 하며 조용히 체크인할 수 없습니다. [프로젝트](/projects) 대화에서는 결과를 사용자가 이미 처리했다면 `finish <id> --silent --note "..."`로 답변 없이 웨이크업을 끝낼 수 있습니다. 해당 웨이크업이 시작한 실행에서만 쓸 수 있으며, 기한에 도달한 마지막 실행에서는 쓸 수 없습니다.
 
 ## 에이전트와 스킬
 
@@ -586,7 +588,8 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `usage <issue-id>` | 집계 token 사용량 확인 | |
 | | `rerun-task <run-id>` | 원래 에이전트와 트리거 컨텍스트로 지정한 실행을 재시도 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 진행 중 또는 큐 대기 중인 실행 취소 | `--issue` |
-| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--lead-agent`(내 Lead Agent 지정), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--lead-agent`(지정 또는 전환), `--clear-lead-agent`, `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가). Multica Cloud에서 프로젝트를 비공개로 바꾸거나 멤버를 추가하려면 Business 또는 Scale 요금제가 필요 |
+| `project` | `get/create/update/delete` | 프로젝트 관리 | `create`: `--title`(필수), `--lead`, `--lead-agent`(내 Lead Agent 지정), `--kickoff`(`--lead-agent`와 함께. 런타임이 온라인이면 Lead Agent가 먼저 인사), `--checkin` / `--checkin-every`(`30m`, `1h`, `4h`, `1d`. `--lead-agent`와 함께 사용해 [점검](/projects#project-check-ins) 켜기), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo`(반복 가능), `--visibility`(`workspace` 또는 `private`), `--member`(반복 가능, `--visibility private`와 함께); `update`: `--lead-agent`(지정 또는 전환), `--kickoff`(프로젝트의 첫 Lead Agent 대화에만 적용), `--clear-lead-agent`, `--visibility`, `--member`(프로젝트를 비공개로 바꿀 때나 이미 비공개일 때 모두 목록에 추가). Multica Cloud에서 프로젝트를 비공개로 바꾸거나 멤버를 추가하려면 Business 또는 Scale 요금제가 필요 |
+| | `edit-description <id>` | 전체를 다시 쓰지 않고 프로젝트 개요의 정확한 텍스트를 부분 치환 | `--old` / `--old-file`(필수, 정확히 한 곳과 일치해야 함), `--new` / `--new-file`(생략하면 해당 텍스트 삭제), `--expected-revision`(`project get`의 `description_revision`. 그 뒤 개요가 바뀌었으면 수정 거부) |
 | | `list` | 프로젝트 목록 조회 및 필터링 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 프로젝트 정보, 진행률, 리소스, 실행 중인 에이전트, 최근 활동을 한 번에 조회 | `--output`(기본 `json`, 또는 `table`) |
 | | `progress <id>` | 프로젝트 진행률, 주간 추이, 완료 예상일, 분포 확인 | `--history`, `--by`(`assignee` 또는 `label`), `--output`(`table` 또는 `json`) |
@@ -638,8 +641,8 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `activity <issue-id> <outcome>` | 리더 평가 기록 | |
 | `chat` | `history` | 현재 채팅의 최근 메시지 읽기 | `--limit`, `--before`, `--around`, `--window` |
 | | `thread [id]` | 현재 Slack 채널의 스레드 읽기 | `--limit`, `--before` |
-| | `search <query>` | [현재 채팅에 저장된 메시지 검색](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [현재 채팅에 저장된 메시지 검색](#chat-history) | `--limit`, `--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |
 | | `count` | 이 워크스페이스와 소속된 각 워크스페이스의 읽지 않은 알림 수. 에이전트 실행에서는 해당 워크스페이스만 | `--output` |
 | | `read [<id>...]` | 알림을 읽음으로 표시(각 알림의 태스크 전체에 적용). 또는 한 태스크의 모든 알림, 또는 전체 | `--issue`, `--all` (`--yes` 필요) |

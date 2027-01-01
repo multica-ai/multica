@@ -5679,6 +5679,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Clearing the assignee sends two explicit nulls, so check field presence.
+	_, batchTouchedType := rawUpdates["assignee_type"]
+	_, batchTouchedID := rawUpdates["assignee_id"]
 	seen := make(map[pgtype.UUID]bool, len(req.IssueIDs))
 	for _, issueID := range req.IssueIDs {
 		issueUUID, err := util.ParseUUID(issueID)
@@ -5728,14 +5731,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if req.Updates.Position != nil {
 			params.Position = pgtype.Float8{Float64: *req.Updates.Position, Valid: true}
 		}
-		if _, ok := rawUpdates["assignee_type"]; ok {
+		if batchTouchedType {
 			if req.Updates.AssigneeType != nil {
 				params.AssigneeType = pgtype.Text{String: *req.Updates.AssigneeType, Valid: true}
 			} else {
 				params.AssigneeType = pgtype.Text{Valid: false}
 			}
 		}
-		if _, ok := rawUpdates["assignee_id"]; ok {
+		if batchTouchedID {
 			if req.Updates.AssigneeID != nil {
 				assigneeUUID, err := util.ParseUUID(*req.Updates.AssigneeID)
 				if err != nil {
@@ -5843,8 +5846,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// agent-reachable authorization point — a task token authenticates as its
 			// bound workspace member, so requireUserID above is satisfied and
 			// resolveActor still classifies the caller as an agent (MUL-6691).
-			_, batchTouchedType := rawUpdates["assignee_type"]
-			_, batchTouchedID := rawUpdates["assignee_id"]
 			// Project workflow (MUL-7420), per issue: an issue whose workflow does
 			// not list the batch status is skipped like the other per-item guards;
 			// entering a handoff step reassigns this issue to the step's handler.
@@ -5953,7 +5954,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
 
 			fillBatch(&resp)
-			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
+			assigneeChanged := (batchTouchedType || batchTouchedID || handoff != nil) &&
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority

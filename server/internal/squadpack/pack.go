@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -481,6 +482,9 @@ func ensureSkillFrontmatter(content, name, description string) string {
 			}
 			return content + "\n"
 		}
+		if merged, ok := mergeSkillFrontmatter(strings.TrimLeftFunc(content, unicode.IsSpace), name, description); ok {
+			return merged
+		}
 	}
 	doc, err := renderFrontmatterDoc(skillFrontmatter{
 		Name:        name,
@@ -490,4 +494,288 @@ func ensureSkillFrontmatter(content, name, description string) string {
 		return content
 	}
 	return doc
+}
+
+type skillFrontmatterParts struct {
+	openDelim    string
+	eol          string
+	fmRaw        string
+	closeAndBody string
+}
+
+func splitSkillFrontmatter(content string) (skillFrontmatterParts, bool) {
+	var eol string
+	var fmStart int
+	switch {
+	case strings.HasPrefix(content, "---\r\n"):
+		eol, fmStart = "\r\n", 5
+	case strings.HasPrefix(content, "---\n"):
+		eol, fmStart = "\n", 4
+	default:
+		return skillFrontmatterParts{}, false
+	}
+	for pos := fmStart; pos < len(content); {
+		nlRel := strings.IndexByte(content[pos:], '\n')
+		lineEnd, nextPos := len(content), len(content)
+		if nlRel >= 0 {
+			lineEnd = pos + nlRel
+			nextPos = lineEnd + 1
+		}
+		line := strings.TrimSuffix(content[pos:lineEnd], "\r")
+		if strings.TrimRight(line, " \t") == "---" {
+			if pos == fmStart {
+				return skillFrontmatterParts{}, false
+			}
+			return skillFrontmatterParts{
+				openDelim:    content[:fmStart],
+				eol:          eol,
+				fmRaw:        content[fmStart:pos],
+				closeAndBody: content[pos:],
+			}, true
+		}
+		if strings.HasPrefix(line, "---") || strings.HasPrefix(line, "...") {
+			if len(line) == 3 {
+				return skillFrontmatterParts{}, false
+			}
+			if r, _ := utf8.DecodeRuneInString(line[3:]); unicode.IsSpace(r) {
+				return skillFrontmatterParts{}, false
+			}
+		}
+		pos = nextPos
+	}
+	return skillFrontmatterParts{}, false
+}
+
+func mergeSkillFrontmatter(content, name, description string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	parts, ok := splitSkillFrontmatter(content)
+	if !ok {
+		return "", false
+	}
+
+	// Decoding into a map validates YAML, rejects duplicate keys, and resolves
+	// merge keys (`<<:`) so inherited fields like description are respected.
+	var before map[string]any
+	if err := yaml.Unmarshal([]byte(parts.fmRaw), &before); err != nil || before == nil {
+		return "", false
+	}
+	if !isEmptyFrontmatterValue(before["name"]) {
+		return "", false
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(parts.fmRaw), &doc); err != nil ||
+		len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return "", false
+	}
+
+	desc := strings.TrimSpace(description)
+	needDesc := desc != "" && isEmptyFrontmatterValue(before["description"])
+	mapping := doc.Content[0]
+
+	// Fast path: when no existing top-level key needs replacement and the
+	// mapping is block-style, insert only the missing field line(s) right
+	// after the opening delimiter so the original YAML block (including
+	// comments, formatting, and trailing block-scalar newlines), closing
+	// delimiter, line endings, and body stay byte-for-byte untouched.
+	if mapping.Style&yaml.FlowStyle == 0 &&
+		findYAMLMappingKey(mapping, "name") < 0 &&
+		(!needDesc || findYAMLMappingKey(mapping, "description") < 0) {
+		prefixNodes := []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"},
+			newYAMLStringNode(name),
+		}
+		if needDesc {
+			prefixNodes = append(prefixNodes,
+				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "description"},
+				newYAMLStringNode(desc),
+			)
+		}
+		prefixMap := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: prefixNodes}
+		if prefix, ok := encodeYAMLWithEOL(prefixMap, parts.eol); ok {
+			candidate := ensureTrailingEOL(parts.openDelim+prefix+parts.fmRaw+parts.closeAndBody, parts.eol)
+			if verifySkillFrontmatterMerge(candidate, before, name, desc, needDesc) {
+				return candidate, true
+			}
+		}
+	}
+
+	return rewriteSkillFrontmatterNode(parts, &doc, before, name, desc, needDesc)
+}
+
+func rewriteSkillFrontmatterNode(
+	parts skillFrontmatterParts,
+	doc *yaml.Node,
+	before map[string]any,
+	name, desc string,
+	needDesc bool,
+) (string, bool) {
+	mapping := doc.Content[0]
+	mapping.Style = 0
+
+	set := func(key, value string) {
+		replacement := newYAMLStringNode(value)
+		if idx := findYAMLMappingKey(mapping, key); idx >= 0 {
+			old := mapping.Content[idx+1]
+			if old.Anchor != "" {
+				expandYAMLAliasesOf(doc, old)
+			}
+			replacement.HeadComment = old.HeadComment
+			replacement.LineComment = old.LineComment
+			replacement.FootComment = old.FootComment
+			mapping.Content[idx+1] = replacement
+			return
+		}
+		mapping.Content = append([]*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+			replacement,
+		}, mapping.Content...)
+	}
+
+	if needDesc {
+		set("description", desc)
+	}
+	set("name", name)
+
+	encoded, ok := encodeYAMLWithEOL(doc, parts.eol)
+	if !ok {
+		return "", false
+	}
+	candidate := ensureTrailingEOL(parts.openDelim+encoded+parts.closeAndBody, parts.eol)
+	if !verifySkillFrontmatterMerge(candidate, before, name, desc, needDesc) {
+		return "", false
+	}
+	return candidate, true
+}
+
+func verifySkillFrontmatterMerge(candidate string, before map[string]any, name, desc string, needDesc bool) bool {
+	parts, ok := splitSkillFrontmatter(candidate)
+	if !ok {
+		return false
+	}
+	var after map[string]any
+	if err := yaml.Unmarshal([]byte(parts.fmRaw), &after); err != nil || after == nil {
+		return false
+	}
+	if gotName, ok := after["name"].(string); !ok || gotName != name {
+		return false
+	}
+	if needDesc {
+		if gotDesc, ok := after["description"].(string); !ok || gotDesc != desc {
+			return false
+		}
+	}
+	parsedName, parsedDesc := skill.ParseSkillFrontmatter(candidate)
+	if parsedName != name || (needDesc && parsedDesc != desc) {
+		return false
+	}
+	for k, v := range before {
+		if k == "name" || (needDesc && k == "description") {
+			continue
+		}
+		afterV, exists := after[k]
+		if !exists || !reflect.DeepEqual(afterV, v) {
+			return false
+		}
+	}
+	for k := range after {
+		if k == "name" || (needDesc && k == "description") {
+			continue
+		}
+		if _, existed := before[k]; !existed {
+			return false
+		}
+	}
+	return true
+}
+
+func isEmptyFrontmatterValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && strings.TrimSpace(s) == ""
+}
+
+func findYAMLMappingKey(mapping *yaml.Node, key string) int {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		k := mapping.Content[i]
+		if k.Kind == yaml.AliasNode && k.Alias != nil {
+			k = k.Alias
+		}
+		if k.Kind == yaml.ScalarNode && k.Tag == "!!str" && k.Value == key {
+			return i
+		}
+	}
+	return -1
+}
+
+func newYAMLStringNode(value string) *yaml.Node {
+	var n yaml.Node
+	n.SetString(value)
+	if strings.ContainsAny(value, "\r\n") {
+		n.Style = yaml.DoubleQuotedStyle
+	}
+	return &n
+}
+
+func encodeYAMLWithEOL(node *yaml.Node, eol string) (string, bool) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(node); err != nil {
+		_ = enc.Close()
+		return "", false
+	}
+	if err := enc.Close(); err != nil {
+		return "", false
+	}
+	out := buf.String()
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	if eol == "\r\n" {
+		out = strings.ReplaceAll(out, "\n", "\r\n")
+	}
+	return out, true
+}
+
+func expandYAMLAliasesOf(n, target *yaml.Node) {
+	for i, child := range n.Content {
+		if child.Kind == yaml.AliasNode && child.Alias == target {
+			expanded := cloneYAMLNode(target)
+			expanded.HeadComment = child.HeadComment
+			expanded.LineComment = child.LineComment
+			expanded.FootComment = child.FootComment
+			n.Content[i] = expanded
+			continue
+		}
+		expandYAMLAliasesOf(child, target)
+	}
+}
+
+func cloneYAMLNode(n *yaml.Node) *yaml.Node {
+	clone := *n
+	clone.Anchor = ""
+	clone.Alias = nil
+	if len(n.Content) > 0 {
+		clone.Content = make([]*yaml.Node, len(n.Content))
+		for i, child := range n.Content {
+			clone.Content[i] = cloneYAMLNode(child)
+		}
+	}
+	return &clone
+}
+
+func ensureTrailingEOL(s, eol string) string {
+	if strings.HasSuffix(s, "\n") {
+		return s
+	}
+	if eol == "\r\n" && strings.HasSuffix(s, "\r") {
+		return s + "\n"
+	}
+	return s + eol
 }
