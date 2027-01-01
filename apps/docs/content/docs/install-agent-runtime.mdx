@@ -121,7 +121,7 @@ Verify the non-interactive path with `codearts run --model provider/model "Reply
 
 If you use Codex Desktop instead of installing a standalone `codex` CLI on `PATH`, the daemon discovers the bundled CLI automatically:
 
-- **macOS**: `/Applications` and `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex`, and legacy `Codex.app/Contents/Resources/codex` (in that order).
+- **macOS**: `/Applications` and `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`, `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex`, and legacy `Codex.app/Contents/Resources/codex` (in that order).
 - **Windows**: the per-user copy under `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (newest directory first), then the packaged MSIX executable under `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (highest package version first).
 
 An explicit `MULTICA_CODEX_PATH` or a `codex` on `PATH` takes precedence over bundled Desktop locations.

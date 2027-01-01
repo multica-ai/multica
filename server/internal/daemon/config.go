@@ -1175,13 +1175,9 @@ func zcodeDesktopBundlePathsFor(goos string, env func(string) string, home strin
 // that Codex Desktop (and, on macOS, ChatGPT Desktop) bundle instead of
 // installing `codex` onto PATH.
 //
-// macOS candidates are the historical app-bundle paths: OpenAI relocated the
-// Desktop app from Codex.app to ChatGPT.app (#5205), then nested the CLI under
-// Resources/codex-cli/bin (#8941). Candidates are ordered by install location
-// first (system /Applications before user ~/Applications). Within each
-// location the current ChatGPT.app nested path is tried before the flat
-// Resources/codex path, which is tried before the legacy Codex.app path, so
-// the newest install wins while older installs still resolve.
+// On macOS prefer the system installation over the user's. Within each
+// location, try CodexCLI.app (#8943), codex-cli/bin (#8941), the flat
+// ChatGPT.app layout (#5205), then the legacy Codex.app.
 //
 // Windows candidates come from the Codex Desktop MSIX layout (#11467): a
 // per-user copy under %LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe, and
@@ -1218,12 +1214,14 @@ func codexDesktopBundlePathsFor(goos string, env func(string) string, home strin
 
 func macosCodexDesktopBundlePaths(home string) []string {
 	paths := []string{
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Applications/Codex.app/Contents/Resources/codex",
 	}
 	if home != "" {
 		paths = append(paths,
+			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"),
 			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
 			filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"),
 			filepath.Join(home, "Applications", "Codex.app", "Contents", "Resources", "codex"),

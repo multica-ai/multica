@@ -121,7 +121,7 @@ Vérifiez le chemin non interactif avec `codearts run --model provider/model "Re
 
 Si vous utilisez Codex Desktop au lieu d'installer un CLI `codex` autonome dans le `PATH`, le daemon détecte automatiquement le CLI intégré :
 
-- **macOS** : `/Applications` puis `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex` et l'ancien chemin `Codex.app/Contents/Resources/codex` (dans cet ordre).
+- **macOS** : `/Applications` puis `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`, `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex` et l'ancien chemin `Codex.app/Contents/Resources/codex` (dans cet ordre).
 - **Windows** : la copie par utilisateur sous `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (répertoire le plus récent en premier), puis l'exécutable MSIX sous `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (version de paquet la plus élevée en premier).
 
 Une variable `MULTICA_CODEX_PATH` explicite ou un `codex` présent dans le `PATH` reste prioritaire sur les chemins intégrés des applications de bureau.
