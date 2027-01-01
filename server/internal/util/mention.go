@@ -9,6 +9,8 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
@@ -57,7 +59,10 @@ func (m Mention) IsMentionAll() bool {
 // Each link must also use MentionRe's canonical inline source form and have
 // visible label text. Reference links and other Markdown link forms are inert.
 func ParseMentions(content string) []Mention {
-	occurrences := ParseMentionOccurrences(content)
+	return uniqueMentions(ParseMentionOccurrences(content))
+}
+
+func uniqueMentions(occurrences []MentionOccurrence) []Mention {
 	if len(occurrences) == 0 {
 		return nil
 	}
@@ -80,6 +85,41 @@ func ParseMentions(content string) []Mention {
 // earlier brackets or Markdown links on the same line (e.g. `[Web]` or
 // `[PR #1](https://...)`) never shift a mention's Start offset.
 func ParseMentionOccurrences(content string) []MentionOccurrence {
+	occurrences, _ := parseMentionOccurrences(content, false)
+	return occurrences
+}
+
+// ParseCommentTriggerMentions ignores crossed-out agent and squad requests.
+// Report their presence so a member's edit cannot wake an implicit assignee.
+// Other consumers (including guest validation) still use ParseMentions.
+func ParseCommentTriggerMentions(content string) ([]Mention, bool) {
+	occurrences, struck := parseMentionOccurrences(content, strings.Contains(content, "~~"))
+	return uniqueMentions(occurrences), struck
+}
+
+// The clients use remark-gfm with singleTilde disabled. Goldmark's default
+// parser also accepts single tildes, so only pass it double delimiters.
+type doubleTildeParser struct{ parser.InlineParser }
+
+func (p doubleTildeParser) Parse(parent ast.Node, r text.Reader, ctx parser.Context) ast.Node {
+	line, _ := r.PeekLine()
+	if len(line) < 2 || line[1] != '~' {
+		return nil
+	}
+	return p.InlineParser.Parse(parent, r, ctx)
+}
+
+func struckMention(link *ast.Link) bool {
+	for node := link.Parent(); node != nil; node = node.Parent() {
+		if _, ok := node.(*extast.Strikethrough); ok {
+			return true
+		}
+	}
+	_, ok := link.FirstChild().(*extast.Strikethrough)
+	return ok && link.ChildCount() == 1
+}
+
+func parseMentionOccurrences(content string, filterStrikes bool) ([]MentionOccurrence, bool) {
 	source := []byte(content)
 	links := &mentionLinkParser{InlineParser: parser.NewLinkParser(), spans: make(map[*ast.Link]text.Segment)}
 	inlineParsers := parser.DefaultInlineParsers()
@@ -88,6 +128,10 @@ func ParseMentionOccurrences(content string) []MentionOccurrence {
 			inlineParsers[i].Value = links
 		}
 	}
+	if filterStrikes {
+		inlineParsers = append(inlineParsers, goldmarkutil.Prioritized(doubleTildeParser{extension.NewStrikethroughParser()}, 500))
+	}
+	struck := false
 	markdown := parser.NewParser(
 		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
 		parser.WithInlineParsers(inlineParsers...),
@@ -111,6 +155,10 @@ func ParseMentionOccurrences(content string) []MentionOccurrence {
 		if !ok {
 			return ast.WalkContinue, nil
 		}
+		if filterStrikes && (mention.Type == "agent" || mention.Type == "squad") && struckMention(link) {
+			struck = true
+			return ast.WalkContinue, nil
+		}
 		result = append(result, MentionOccurrence{
 			Mention: mention,
 			Start:   span.Start,
@@ -119,7 +167,7 @@ func ParseMentionOccurrences(content string) []MentionOccurrence {
 		})
 		return ast.WalkContinue, nil
 	})
-	return result
+	return result, struck
 }
 
 // PlainMentions replaces every mention that would notify or start someone
@@ -232,7 +280,7 @@ func parseMentionLink(link *ast.Link, span text.Segment, source []byte) (Mention
 // This HTML is only inspected in memory; it is never served or executed.
 func renderedMentionLabelText(link *ast.Link, source []byte) string {
 	var rendered bytes.Buffer
-	markdown := goldmark.New(goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
+	markdown := goldmark.New(goldmark.WithExtensions(extension.Strikethrough), goldmark.WithRendererOptions(goldmarkhtml.WithUnsafe()))
 	if err := markdown.Renderer().Render(&rendered, source, link); err != nil {
 		return ""
 	}
