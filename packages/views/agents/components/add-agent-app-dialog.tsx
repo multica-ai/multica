@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2, Plus } from "@multica/ui/icons";
@@ -60,6 +60,10 @@ export function AddAgentAppDialog({
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
   const [page, setPage] = useState({ query: "", limit: PAGE_SIZE });
+  const pickerSession = useRef(0);
+  useEffect(() => () => {
+    pickerSession.current += 1;
+  }, [agent.id, open]);
 
   const available = useMemo(() => {
     const onAgent = new Set((appsQuery.data ?? []).map((a) => a.toolkit_slug));
@@ -86,6 +90,7 @@ export function AddAgentAppDialog({
     const current = appsQuery.data;
     if (!current || !overview.data || adding) return;
     const name = app.name || app.slug;
+    const session = pickerSession.current;
     setAdding(app.slug);
     update
       .mutateAsync({
@@ -110,7 +115,8 @@ export function AddAgentAppDialog({
       .then(
         () => {
           toast.success(t(($) => $.add_app_dialog.added_toast, { app: name, agent: agent.name }));
-          onOpenChange(false);
+          // A dismissed picker may already have reopened for another choice.
+          if (pickerSession.current === session) onOpenChange(false);
         },
         (e: unknown) =>
           toast.error(e instanceof Error && e.message ? e.message : t(($) => $.tab_body.connected_apps.save_failed_toast)),
@@ -140,7 +146,10 @@ export function AddAgentAppDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setQuery("");
+        if (!next) {
+          pickerSession.current += 1;
+          setQuery("");
+        }
         onOpenChange(next);
       }}
     >
