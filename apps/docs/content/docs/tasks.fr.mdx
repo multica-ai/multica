@@ -74,6 +74,8 @@ Dans le journal d'exécution, vous pouvez :
 - Relancer une exécution en échec ou annulée.
 - Cocher **Inclure les sous-tâches**, proposé quand la tâche a des sous-tâches, pour ajouter les exécutions de toutes ses sous-tâches, à tous les niveaux, à la liste, au nombre d'exécutions et au coût. Ce choix est mémorisé sur cet appareil pour toutes les tâches ; le modifier dans la boîte de dialogue **Exécutions** ne concerne que celle-ci.
 
+Quand Antigravity signale une étape `error_message` pendant le tour en cours, la transcription affiche son numéro une seule fois. L’exécution peut encore réussir. Ces avis ne réinitialisent pas le délai d’inactivité.
+
 Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.
 
 <RunLifecycleDemo />

@@ -12531,7 +12531,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 	var toolCount atomic.Int32
 	// lastActivityAt records (as awakeclock nanos) when the drain loop most
-	// recently received a message from the backend. The idle watchdog
+	// recently observed backend activity. The idle watchdog
 	// reads this to decide whether the agent has gone silent for too long.
 	// It is an awake-time reading, not wall time, so a host suspend is never
 	// charged to the agent as silence (GitHub #9024).
@@ -12771,7 +12771,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// slow downstream call (mu.Lock contention, batch resize)
 				// can't be misattributed to backend silence.
 				observedAt := time.Now().UTC()
-				lastActivityAt.Store(int64(awakeclock.Now()))
+				// A runtime can keep reporting errors without making progress.
+				if msg.Type != agent.MessageDiagnostic {
+					lastActivityAt.Store(int64(awakeclock.Now()))
+				}
 				switch msg.Type {
 				case agent.MessageStatus:
 					// Persist the session/work_dir as soon as the backend
@@ -12887,7 +12890,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					if msg.Content != "" {
 						flushFirstVisible()
 					}
-				case agent.MessageError:
+				case agent.MessageError, agent.MessageDiagnostic:
 					taskLog.Error("agent error", "content", msg.Content)
 					mu.Lock()
 					sealPendingLocked()
