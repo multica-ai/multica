@@ -2617,10 +2617,10 @@ describe("ApiClient", () => {
       }), { status: 201 }));
       vi.stubGlobal("fetch", fetchMock);
       const sent = await new ApiClient("https://api.example.test").sendChatMessage("session-1", "use this", undefined, {
-        resendMessageId: "m1",
+        resendMessageId: "m1", expectedRuntimeId: "r1",
       });
       expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
-        content: "use this", steer: true, resend_message_id: "m1",
+        content: "use this", steer: true, resend_message_id: "m1", expected_runtime_id: "r1",
       });
       expect(sent.attachment_ids).toEqual(["copy"]);
     });

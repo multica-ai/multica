@@ -63,7 +63,9 @@ function harness() {
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: qc }, children);
   const { result } = renderHook(
-    () => useBuilderSession({ sessionId, encodeInput: (text: string) => text }),
+    () => useBuilderSession({
+      sessionId, encodeInput: (text: string) => text, runtimeId: "runtime", onRuntimeChanged: () => {},
+    }),
     { wrapper },
   );
   return { qc, result };

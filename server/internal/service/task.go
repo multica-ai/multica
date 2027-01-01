@@ -2892,10 +2892,19 @@ func (s *TaskService) sendDirectChatMessage(
 		return nil, err
 	}
 	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
-	content = pointToChatCopies(content, mode.ResendCopies)
+	content = pointToChatCopies(content, mode.ResendCopies.Files)
 
 	var out DirectChatSendResult
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		// Creating attachment rows locks the workspace. Workspace deletion takes
+		// the workspace before its sessions, so this must too.
+		if len(mode.ResendCopies.Files) > 0 {
+			if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, session.WorkspaceID); errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			} else if err != nil {
+				return fmt.Errorf("lock workspace: %w", err)
+			}
+		}
 		// Serialise this send against a concurrent runtime rebind of the same
 		// session (MUL-5163). The lock must be taken first and the agent re-read
 		// under it: the runtime_id the caller loaded can already be stale by the
@@ -2967,6 +2976,9 @@ func (s *TaskService) sendDirectChatMessage(
 		}
 		if !carrier.RuntimeID.Valid {
 			return ErrChatTaskAgentNoRuntime
+		}
+		if mode.ExpectedRuntimeID != "" && mode.ExpectedRuntimeID != util.UUIDToString(carrier.RuntimeID) {
+			return &ChatRuntimeChangedError{RuntimeID: carrier.RuntimeID}
 		}
 
 		quotedMessageID, err := resolveQuotedChatMessage(ctx, qtx, session.ID, mode.QuotedMessageID)
@@ -3105,16 +3117,12 @@ func (s *TaskService) sendDirectChatMessage(
 			}
 		}
 
-		for _, c := range mode.ResendCopies {
-			if _, err := qtx.CreateAttachment(ctx, db.CreateAttachmentParams{
-				ID: c.ID, WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
-				UploaderType: uploaderType, UploaderID: uploaderID,
-				Filename: c.Source.Filename, Url: c.URL, ContentType: c.Source.ContentType,
-				SizeBytes: c.Source.SizeBytes, Width: c.Source.Width, Height: c.Source.Height,
-			}); err != nil {
-				return fmt.Errorf("create resent chat attachment: %w", err)
+		if len(mode.ResendCopies.Files) > 0 {
+			copied, err := bindChatResendCopies(ctx, qtx, session, mode.ResendCopies, uploaderType, uploaderID)
+			if err != nil {
+				return err
 			}
-			attachmentIDs = append(attachmentIDs, c.ID)
+			attachmentIDs = append(attachmentIDs, copied...)
 		}
 
 		if len(attachmentIDs) > 0 {

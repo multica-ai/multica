@@ -1066,14 +1066,12 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
 	}
-	if len(req.ResendCopies) > 0 && (err != nil || sent.Replayed) {
-		h.discardUnusedChatCopies(r.Context(), session.WorkspaceID, req.ResendCopies)
-	}
 	if err != nil {
+		var runtimeChanged *service.ChatRuntimeChangedError
 		switch {
 		case errors.Is(err, service.ErrChatSubmissionConflict):
 			h.writeChatSubmissionError(w, err)
-		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
+		case (submissionID.Valid || len(req.ResendCopies.Files) > 0) && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
 		case errors.Is(err, service.ErrQuotedMessageUnavailable):
 			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
@@ -1081,6 +1079,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
 			writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
+		case errors.As(err, &runtimeChanged):
+			// The client shows this runtime next, so that trying again works.
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": runtimeChanged.Error(), "code": "chat_runtime_changed", "runtime_id": uuidToString(runtimeChanged.RuntimeID),
+			})
 		case errors.Is(err, service.ErrProjectLeadInactive):
 			writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
@@ -1111,7 +1114,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// AttachmentIDs actually bound by the server. Requested-but-unbound ids are
 	// surfaced to the client so it can warn the user (see SendChatMessageResponse).
 	var boundAttachmentIDs []string
-	if len(attachmentIDs) > 0 || len(req.ResendCopies) > 0 {
+	if len(attachmentIDs) > 0 || len(req.ResendCopies.Files) > 0 {
 		boundAttachmentIDs = make([]string, 0, len(sent.BoundAttachmentIDs))
 		for _, id := range sent.BoundAttachmentIDs {
 			boundAttachmentIDs = append(boundAttachmentIDs, uuidToString(id))

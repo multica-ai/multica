@@ -319,6 +319,7 @@
       "start_failed": "Não foi possível iniciar o Criador de agentes.",
       "send_failed": "Não foi possível enviar sua mensagem.",
       "stop_failed": "Não foi possível interromper a geração atual.",
+      "runtime_changed": "O runtime foi trocado e nada foi enviado. Envie de novo para usar o novo.",
       "switch_runtime_failed": "Não foi possível trocar de runtime. A conversa continua rodando no anterior.",
       "switch_runtime_pending": "Interrompa a resposta atual para trocar de runtime.",
       "switch_runtime_success": "Runtime trocado. Seu rascunho foi mantido e a conversa continua no novo runtime com uma nova sessão de modelo.",

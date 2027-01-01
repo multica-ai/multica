@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import { chatKeys } from "@multica/core/chat/queries";
 import { createQueryClient } from "@multica/core/query-client";
 import type { Attachment, ChatMessagesPage } from "@multica/core/types";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
+import enAgents from "../../locales/en/agents.json";
 import enChat from "../../locales/en/chat.json";
 import { renderWithI18n } from "../../test/i18n";
 import { BuilderConversation } from "./builder-conversation";
@@ -44,7 +46,10 @@ const prompt = `![workflow](${file.markdown_url})\n\nUse this workflow`;
 const accepted = { message_id: "message", task_id: "task", created_at: file.created_at };
 
 function Conversation({ online }: { online: boolean }) {
-  const builder = useBuilderSession({ sessionId, encodeInput: encode });
+  const [runtimeId, setRuntimeId] = useState("runtime-a");
+  const builder = useBuilderSession({
+    sessionId, encodeInput: encode, runtimeId, onRuntimeChanged: setRuntimeId,
+  });
   const messages = builder.messages.map((m) => ({ ...m, content: decodeBuilderInput(m.content) }));
   return (
     <BuilderConversation
@@ -186,7 +191,7 @@ describe("Builder chat attachments", () => {
     fireEvent.click(retry);
     await waitFor(() => expect(client.sendChatMessage).toHaveBeenCalledTimes(2));
     expect(client.sendChatMessage).toHaveBeenLastCalledWith(
-      sessionId, encode(prompt), undefined, { resendMessageId: "source" },
+      sessionId, encode(prompt), undefined, { resendMessageId: "source", expectedRuntimeId: "runtime-a" },
     );
     // The server makes the copy: the browser uploaded only the next draft's file.
     expect(client.uploadFile).toHaveBeenCalledTimes(1);
@@ -207,6 +212,25 @@ describe("Builder chat attachments", () => {
     await mount();
     fireEvent.click(await screen.findByRole("button", { name: enChat.message_list.retry_action }));
     expect(await screen.findByRole("alert")).toHaveTextContent(enChat.input.storage_full_toast);
+  });
+
+  it("sends to the new runtime only after saying that it changed", async () => {
+    failedTurn();
+    vi.mocked(client.sendChatMessage)
+      .mockRejectedValueOnce(new ApiError("switched", 409, "Conflict", {
+        code: "chat_runtime_changed", runtime_id: "runtime-b",
+      }))
+      .mockResolvedValue({ ...accepted, attachment_ids: ["copy"] });
+    await mount();
+    const retry = await screen.findByRole("button", { name: enChat.message_list.retry_action });
+    fireEvent.click(retry);
+    expect(await screen.findByRole("alert"))
+      .toHaveTextContent(enAgents.creation_studio.builder.runtime_changed);
+    expect(client.sendChatMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(client.sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(client.sendChatMessage).mock.calls.map((call) => call[3]?.expectedRuntimeId))
+      .toEqual(["runtime-a", "runtime-b"]);
   });
 
   it("says so when the server sent the text without the files", async () => {

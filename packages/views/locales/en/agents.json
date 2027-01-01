@@ -319,6 +319,7 @@
       "start_failed": "Could not start Agent Builder.",
       "send_failed": "Could not send your message.",
       "stop_failed": "Could not stop the current generation.",
+      "runtime_changed": "The runtime was switched, so nothing was sent. Send it again to use the new one.",
       "switch_runtime_failed": "Could not switch runtime. The conversation is still running on the previous one.",
       "switch_runtime_pending": "Stop the current reply to switch runtime.",
       "switch_runtime_success": "Runtime switched. Your draft is kept and the conversation continues on the new runtime with a fresh model session.",

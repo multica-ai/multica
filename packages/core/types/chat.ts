@@ -231,6 +231,8 @@ export interface ChatSendOptions {
   quotedMessage?: ChatQuotedMessage;
   /** The earlier message being sent again. The server copies its files to the new one. */
   resendMessageId?: string;
+  /** Refuse the send with `chat_runtime_changed` if the chat's agent now runs elsewhere. */
+  expectedRuntimeId?: string;
   /** Client only: a quoting send that must not scroll the reader to the live end. */
   keepReadingPosition?: boolean;
 }

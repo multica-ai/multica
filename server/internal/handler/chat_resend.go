@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -17,97 +18,101 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
+// chatResendCopyTimeout bounds the copying a send waits for. It must stay well
+// under the hour after which recorded copies are reclaimed.
+const chatResendCopyTimeout = 5 * time.Minute
+
 // copyChatResendAttachments stores a copy of every file on the message being
 // resent. An attachment belongs to one message, so the new message needs its
 // own. Only the objects are written here: the send transaction creates the
 // rows, so a send that fails leaves nothing that counts toward storage.
 //
-// The caller has already gated the session. On failure the response is
-// written and every object stored so far is removed.
-func (h *Handler) copyChatResendAttachments(w http.ResponseWriter, r *http.Request, session db.ChatSession, userID, messageID string) ([]service.ChatAttachmentCopy, bool) {
+// Each object is recorded before it is stored, in the same table sub-issue
+// captures use, and the send transaction removes the records when it creates
+// the rows. Whatever keeps that transaction from committing, the records
+// outlive it and CleanupSourceContextObjectIntents deletes the objects. Nothing
+// is deleted here, because a commit that returned an error may have succeeded.
+//
+// The caller has already gated the session. On failure the response is written.
+func (h *Handler) copyChatResendAttachments(w http.ResponseWriter, r *http.Request, session db.ChatSession, userID, messageID string) (service.ChatResendCopies, bool) {
+	var none service.ChatResendCopies
 	sourceID, ok := parseUUIDOrBadRequest(w, messageID, "resend_message_id")
 	if !ok {
-		return nil, false
+		return none, false
 	}
 	source, err := h.Queries.GetVisibleChatMessageInSession(r.Context(), db.GetVisibleChatMessageInSessionParams{
 		ID: sourceID, ChatSessionID: session.ID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && source.Role != "user") {
 		writeErrorCode(w, http.StatusConflict, "resend_message_unavailable", "the message to resend is not available in this chat")
-		return nil, false
+		return none, false
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load the message to resend")
-		return nil, false
+		return none, false
 	}
 	files, err := h.Queries.ListAttachmentsByChatMessage(r.Context(), db.ListAttachmentsByChatMessageParams{
 		ChatMessageID: source.ID, WorkspaceID: session.WorkspaceID,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load the files to resend")
-		return nil, false
+		return none, false
 	}
 	if len(files) == 0 {
-		return nil, true
+		return none, true
 	}
 
+	workspaceID := uuidToString(session.WorkspaceID)
+	var size int64
+	for _, file := range files {
+		// A file can also belong to an issue the sender has since lost access
+		// to. The copy would not carry that restriction.
+		if !h.requireAttachmentVisible(w, r, workspaceID, file) {
+			return none, false
+		}
+		size += file.SizeBytes
+	}
 	uploader, ok := h.Storage.(sourceContextStreamUploader)
 	if !ok {
 		writeFeatureDisabled(w, "file_upload_not_configured", "file upload not configured")
-		return nil, false
-	}
-	var size int64
-	for _, file := range files {
-		size += file.SizeBytes
+		return none, false
 	}
 	if err := h.storageQuota().Admit(r.Context(), session.WorkspaceID, size, service.StorageSourceUpload); err != nil {
-		workspaceID := uuidToString(session.WorkspaceID)
 		if !writeStorageLimitReached(w, err, !h.isGuest(r, workspaceID, userID)) {
 			writeError(w, http.StatusInternalServerError, "failed to check attachment storage")
 		}
-		return nil, false
+		return none, false
 	}
 
-	copies := make([]service.ChatAttachmentCopy, 0, len(files))
+	ctx, cancel := context.WithTimeout(r.Context(), chatResendCopyTimeout)
+	defer cancel()
+	copies := service.ChatResendCopies{BatchID: dbid.NewV7()}
 	for _, file := range files {
-		id := dbid.NewV7()
-		key := fmt.Sprintf("workspaces/%s/%s%s", uuidToString(session.WorkspaceID), uuidToString(id), storage.KeyExt(file.Filename))
-		// Recorded before the upload, so a failed one is cleaned up too.
-		copies = append(copies, service.ChatAttachmentCopy{Source: file, ID: id, URL: h.Storage.ObjectURL(key)})
-		if err := h.copyStoredAttachment(r.Context(), uploader, file, key); err != nil {
-			h.discardUnusedChatCopies(r.Context(), session.WorkspaceID, copies)
+		c, err := h.copyStoredAttachment(ctx, uploader, session.WorkspaceID, copies.BatchID, file)
+		if err != nil {
 			slog.Warn("chat resend: copy attachment failed", append(logger.RequestAttrs(r), "attachment_id", uuidToString(file.ID), "error", err)...)
 			writeErrorCode(w, http.StatusBadGateway, "resend_attachment_copy_failed", "failed to copy the files to resend")
-			return nil, false
+			return none, false
 		}
+		copies.Files = append(copies.Files, c)
 	}
 	return copies, true
 }
 
-func (h *Handler) copyStoredAttachment(ctx context.Context, uploader sourceContextStreamUploader, file db.Attachment, key string) error {
+func (h *Handler) copyStoredAttachment(ctx context.Context, uploader sourceContextStreamUploader, workspaceID, batchID pgtype.UUID, file db.Attachment) (service.ChatAttachmentCopy, error) {
+	id := dbid.NewV7()
+	key := fmt.Sprintf("workspaces/%s/%s%s", uuidToString(workspaceID), uuidToString(id), storage.KeyExt(file.Filename))
+	c := service.ChatAttachmentCopy{Source: file, ID: id, URL: h.Storage.ObjectURL(key)}
 	reader, err := h.Storage.GetReader(ctx, h.Storage.KeyFromURL(file.Url))
 	if err != nil {
-		return err
+		return c, err
 	}
 	defer reader.Close()
+	if _, err := h.Queries.RecordSourceContextObjectIntent(ctx, db.RecordSourceContextObjectIntentParams{
+		StorageKey: key, WorkspaceID: workspaceID, SourceContextID: batchID, AttachmentID: id, ObjectUrl: c.URL,
+	}); err != nil {
+		return c, fmt.Errorf("record stored copy: %w", err)
+	}
 	_, err = uploader.UploadStream(ctx, key, reader, file.SizeBytes, file.ContentType, file.Filename)
-	return err
-}
-
-// discardUnusedChatCopies removes the copies no attachment row refers to. A
-// failed commit can still have gone through, so the row decides, and a copy
-// whose row cannot be read is kept.
-func (h *Handler) discardUnusedChatCopies(ctx context.Context, workspaceID pgtype.UUID, copies []service.ChatAttachmentCopy) {
-	// The request may have been cancelled, which is when this matters most.
-	ctx = context.WithoutCancel(ctx)
-	var unused []string
-	for _, c := range copies {
-		_, err := h.Queries.GetAttachment(ctx, db.GetAttachmentParams{ID: c.ID, WorkspaceID: workspaceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			unused = append(unused, c.URL)
-		}
-	}
-	if err := h.deleteStoredObjects(ctx, h.storedObjectKeys(unused)); err != nil {
-		slog.Error("chat resend: stored copies left behind", "error", err)
-	}
+	return c, err
 }

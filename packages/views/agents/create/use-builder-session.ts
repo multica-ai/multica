@@ -36,6 +36,15 @@ interface BuilderSendInput {
   resendMessageId?: string;
 }
 
+/** Where the conversation runs now, when a send was refused over it. */
+function runtimeChangedFromError(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as { code?: unknown; runtime_id?: unknown } | null | undefined;
+  return body?.code === "chat_runtime_changed" && typeof body.runtime_id === "string"
+    ? body.runtime_id
+    : null;
+}
+
 /**
  * Lifecycle of one AI-builder conversation: exchange messages on the hidden
  * carrier session, rebind its runtime, and destroy it on request.
@@ -58,6 +67,10 @@ export function useBuilderSession(options: {
   sessionId: string;
   /** Encodes composer text into the builder wire format for the current draft. */
   encodeInput: (text: string) => string;
+  /** The runtime shown for this conversation. */
+  runtimeId: string;
+  /** Another tab switched the conversation to this runtime. */
+  onRuntimeChanged: (runtimeId: string) => void;
 }) {
   const { t } = useT("agents");
   const { t: tChat } = useT("chat");
@@ -77,6 +90,9 @@ export function useBuilderSession(options: {
 
   const [closing, setClosing] = useState(false);
   const [switchingRuntime, setSwitchingRuntime] = useState(false);
+  // The server is copying files for this runtime. Switching now would only
+  // get the resend refused.
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [restoreDraft, setRestoreDraft] = useState<BuilderRestore | null>(null);
 
@@ -224,6 +240,7 @@ export function useBuilderSession(options: {
     // user cannot tell which runtime answered it.
     if (!text || !sessionId || pending || switchingRuntime || sending.current) return false;
     sending.current = true;
+    setResending(!!input?.resendMessageId);
     setError(null);
     try {
       const encodedContent = options.encodeInput(text);
@@ -231,7 +248,9 @@ export function useBuilderSession(options: {
         sessionId,
         encodedContent,
         input?.attachmentIds,
-        input?.resendMessageId ? { resendMessageId: input.resendMessageId } : undefined,
+        input?.resendMessageId
+          ? { resendMessageId: input.resendMessageId, expectedRuntimeId: options.runtimeId }
+          : undefined,
       );
       const bound = new Set(result.attachment_ids ?? input?.attachmentIds);
       // A resend shows the original files until the refetch below brings in
@@ -279,16 +298,24 @@ export function useBuilderSession(options: {
       void invalidateDraftList();
       return true;
     } catch (err) {
-      setError(
-        storageLimitReachedFromError(err)
-          ? tChat(($) => $.input.storage_full_toast)
-          : err instanceof Error
+      const changedRuntime = runtimeChangedFromError(err);
+      if (changedRuntime) {
+        options.onRuntimeChanged(changedRuntime);
+        void invalidateDraftList();
+        setError(t(($) => $.creation_studio.builder.runtime_changed));
+      } else if (storageLimitReachedFromError(err)) {
+        setError(tChat(($) => $.input.storage_full_toast));
+      } else {
+        setError(
+          err instanceof Error
             ? err.message
             : t(($) => $.creation_studio.builder.send_failed),
-      );
+        );
+      }
       return false;
     } finally {
       sending.current = false;
+      setResending(false);
     }
   };
 
@@ -340,6 +367,7 @@ export function useBuilderSession(options: {
     pending,
     closing,
     switchingRuntime,
+    resending,
     error,
     restoreDraftRequest,
     handleRestoreDraftApplied: () => {
