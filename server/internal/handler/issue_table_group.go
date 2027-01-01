@@ -170,6 +170,9 @@ func (h *Handler) resolveStatusCategoryMaps(
 
 func issueTableGroupIdentity(group issueTableGroupSpec) string {
 	identity := issueTableGroupBaseIdentity(group)
+	if group.FollowParent {
+		identity += ":follow_parent"
+	}
 	if group.Kind == "status_category" || (group.Kind == "compound" && group.Secondary == "status_category") {
 		format := group.CategoryFormat
 		if format == "" {
@@ -197,6 +200,10 @@ func issueTableGroupBaseIdentity(group issueTableGroupSpec) string {
 }
 
 func (h *Handler) resolveIssueTableGroup(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, group issueTableGroupSpec, allowNone bool) (resolvedIssueTableGroup, bool) {
+	if group.FollowParent && (group.Kind == "compound" || group.Kind == "none") {
+		writeError(w, http.StatusBadRequest, "follow_parent requires a single grouping")
+		return resolvedIssueTableGroup{}, false
+	}
 	if group.CategoryFormat != "" && (group.CategoryFormat != "lifecycle" ||
 		(group.Kind != "status_category" && !(group.Kind == "compound" && group.Secondary == "status_category"))) {
 		writeError(w, http.StatusBadRequest, "category_format=lifecycle requires status_category grouping")
@@ -962,6 +969,13 @@ func (h *Handler) ListIssueTableGroups(w http.ResponseWriter, r *http.Request) {
 ))`, orderRef, sortRef, keyRef)
 	}
 	limitRef := addArg(limit + 1)
+	// With parent grouping, the headers count visible roots. A matching child
+	// becomes a root when its parent falls outside the same filters.
+	if request.Group.FollowParent {
+		compiled.where = fmt.Sprintf(`(%[1]s) AND (i.parent_issue_id IS NULL OR NOT EXISTS (
+  SELECT 1 FROM (SELECT i.id FROM issue i WHERE %[1]s) parent WHERE parent.id = i.parent_issue_id
+))`, compiled.where)
+	}
 	groupedCTE := fmt.Sprintf(`grouped AS (
   SELECT %s AS group_value, COUNT(*)::bigint AS issue_count,
          COUNT(*)::bigint AS visible_count, '{}'::jsonb AS secondary_counts

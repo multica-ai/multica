@@ -410,6 +410,7 @@ export interface IssueViewState {
   tableCollapsedGroups: string[];
   tableCollapsedParents: string[];
   tableHierarchy: boolean;
+  tableFollowParentGroup: boolean;
   tableCalculation: TableCalculation;
   setViewMode: (mode: ViewMode) => void;
   setGanttZoom: (zoom: GanttZoom) => void;
@@ -473,6 +474,7 @@ export interface IssueViewState {
   toggleTableGroupCollapsed: (key: string) => void;
   toggleTableParentCollapsed: (issueId: string) => void;
   toggleTableHierarchy: () => void;
+  toggleTableFollowParentGroup: () => void;
   setTableCalculation: (calculation: TableCalculation) => void;
 }
 
@@ -517,6 +519,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   tableCollapsedGroups: [],
   tableCollapsedParents: [],
   tableHierarchy: true,
+  tableFollowParentGroup: false,
   tableCalculation: "none",
 
   setViewMode: (mode) =>
@@ -846,6 +849,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
     })),
   toggleTableHierarchy: () =>
     set((state) => ({ tableHierarchy: !state.tableHierarchy })),
+  toggleTableFollowParentGroup: () =>
+    set((state) => ({ tableFollowParentGroup: !state.tableFollowParentGroup })),
   setTableCalculation: (tableCalculation) => set({ tableCalculation }),
 });
 
@@ -893,6 +898,7 @@ export const viewStorePersistOptions = (name: string) => ({
     tableCollapsedGroups: state.tableCollapsedGroups,
     tableCollapsedParents: state.tableCollapsedParents,
     tableHierarchy: state.tableHierarchy,
+    tableFollowParentGroup: state.tableFollowParentGroup,
     tableCalculation: state.tableCalculation,
   }),
   // Default Zustand merge is shallow, so a persisted `cardProperties` snapshot

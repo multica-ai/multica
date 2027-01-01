@@ -1379,7 +1379,7 @@ func TestIssueTableCompoundParentGroupsReturnExactStatusCells(t *testing.T) {
 	}
 }
 
-func TestIssueTableHierarchyDoesNotCrossGroups(t *testing.T) {
+func TestIssueTableHierarchyParentGrouping(t *testing.T) {
 	ctx := context.Background()
 	var projectID string
 	if err := testPool.QueryRow(ctx, `
@@ -1440,12 +1440,15 @@ func TestIssueTableHierarchyDoesNotCrossGroups(t *testing.T) {
 		inner:       testHandler.TxStarter,
 		rowQuerySQL: &rowQuerySQL,
 	}
+	followParent := false
+	var branchParent *string
 	listGroup := func(groupKey string) issueTableRowsResponse {
 		t.Helper()
 		w := httptest.NewRecorder()
 		rowsHandler.ListIssueTableRows(w, newRequest("POST", "/api/issues/table/rows", issueTableRowsRequest{
 			Query:     query,
-			Group:     issueTableGroupSpec{Kind: "status"},
+			Group:     issueTableGroupSpec{Kind: "status", FollowParent: followParent},
+			ParentID:  branchParent,
 			GroupKey:  &groupKey,
 			Hierarchy: issueTableHierarchyRequest{Enabled: true},
 			Page:      issueTablePageRequest{Limit: 50},
@@ -1478,6 +1481,30 @@ func TestIssueTableHierarchyDoesNotCrossGroups(t *testing.T) {
 		strings.Contains(rowQuerySQL, "child_counts AS") {
 		t.Fatalf("hierarchy rows query must preserve ordered paging and page-local counts:\n%s", rowQuerySQL)
 	}
+	followParent = true
+	if got := listGroup("status:done"); len(got.Rows) != 0 {
+		t.Fatalf("child appeared as a root: %#v", got.Rows)
+	}
+	if got := listGroup("status:todo"); len(got.Rows) != 1 || got.Rows[0].DirectChildCount != 1 {
+		t.Fatalf("root should have one visible child: %#v", got.Rows)
+	}
+	branchParent = &parentID
+	if got := listGroup("status:todo"); len(got.Rows) != 1 || got.Rows[0].Issue.ID != childID {
+		t.Fatalf("missing child in parent group: %#v", got.Rows)
+	}
+	var groups issueTableGroupsResponse
+	testutil.Call(t, testHandler.ListIssueTableGroups, newRequest("POST", "/api/issues/table/groups", issueTableGroupsRequest{
+		Query: query, Group: issueTableGroupSpec{Kind: "status", FollowParent: true},
+	})).Want(http.StatusOK).JSON(&groups)
+	if groups.Total != 1 || len(groups.Groups) != 1 || groups.Groups[0].Key != "status:todo" || groups.Groups[0].Count != 1 {
+		t.Fatalf("expected one root in the todo group: %#v", groups)
+	}
+	query.Search = "Done child"
+	branchParent = nil
+	if got := listGroup("status:done"); len(got.Rows) != 1 || got.Rows[0].Issue.ID != childID {
+		t.Fatalf("matching child with filtered parent should be a root: %#v", got.Rows)
+	}
+
 }
 
 // TestIssueTableSelectPropertySortKeysetPagination walks the keyset cursor
