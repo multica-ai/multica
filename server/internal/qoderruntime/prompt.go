@@ -37,6 +37,7 @@ func (b *Bridge) prepare(ctx context.Context, t *claimedTask) (*run, error) {
 		return nil, err
 	}
 	r.AgentID = binding.AgentID
+	r.EnvironmentID, r.EnvironmentSource = b.resolveEnvironment(binding)
 	if quickCreate {
 		// Quick-create attachments stay blocked, matching the modal and API guards.
 		if len(t.QuickCreateAttachmentIDs) > 0 {
@@ -178,8 +179,9 @@ type Repository struct {
 
 // AgentConfig is the runtime_config of a Multica agent bound to Qoder.
 type AgentConfig struct {
-	AgentID    string      `json:"qoder_agent_id"`
-	Repository *Repository `json:"repository,omitempty"`
+	AgentID       string      `json:"qoder_agent_id"`
+	EnvironmentID string      `json:"qoder_environment_id,omitempty"`
+	Repository    *Repository `json:"repository,omitempty"`
 }
 
 // ParseAgentConfig validates the Qoder binding stored on a Multica agent.
@@ -187,6 +189,9 @@ func ParseAgentConfig(raw json.RawMessage) (AgentConfig, error) {
 	var cfg AgentConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil || !ValidAgentID(cfg.AgentID) {
 		return cfg, fmt.Errorf("associate an agent from Qoder Cloud Agents in the Multica agent runtime configuration")
+	}
+	if cfg.EnvironmentID != "" && !ValidEnvironmentID(cfg.EnvironmentID) {
+		return cfg, fmt.Errorf("invalid Qoder environment identifier")
 	}
 	if cfg.Repository != nil && cfg.Repository.URL != "" {
 		if _, err := repositoryResource(*cfg.Repository); err != nil {
@@ -248,4 +253,9 @@ func hasCustomSkills(skills []claimedSkill) bool {
 // ValidAgentID validates the public Qoder Cloud Agents identifier without accepting URL fragments.
 func ValidAgentID(id string) bool {
 	return regexp.MustCompile(`^agent_[a-zA-Z0-9_-]{1,128}$`).MatchString(id)
+}
+
+// ValidEnvironmentID validates the public Qoder Cloud Agents environment identifier.
+func ValidEnvironmentID(id string) bool {
+	return regexp.MustCompile(`^env_[a-zA-Z0-9_-]{1,128}$`).MatchString(id)
 }

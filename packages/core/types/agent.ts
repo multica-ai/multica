@@ -878,6 +878,7 @@ export type AgentPermissionScope = "private" | "workspace" | "members";
 export interface StoredAgentDraft {
   default_avatar_url?: string;
   qoder_agent_id?: string;
+  qoder_environment_id?: string;
   name: string;
   description: string;
   instructions: string;

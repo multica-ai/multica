@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -241,17 +242,32 @@ func (h *Handler) CheckQoderConnection(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, fmt.Sprintf("Qoder Cloud Agents access check returned HTTP %d", res.StatusCode))
 			return
 		}
-		var resource struct {
-			ID string `json:"id"`
-		}
-		err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&resource)
+		status, message := checkQoderEnvironmentResponse(res.Body, expectedID)
 		res.Body.Close()
-		if err != nil || resource.ID != expectedID {
-			writeError(w, 502, "invalid Qoder Cloud Agents resource response")
+		if status != 0 {
+			writeError(w, status, message)
 			return
 		}
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// checkQoderEnvironmentResponse validates a GET /environments/{id} response.
+// Qoder answers 200 with archived_at set for archived environments, so the
+// body must be inspected instead of trusting the status alone. A non-zero
+// status and message mean the environment cannot be used.
+func checkQoderEnvironmentResponse(body io.Reader, expectedID string) (int, string) {
+	var resource struct {
+		ID         string  `json:"id"`
+		ArchivedAt *string `json:"archived_at"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&resource); err != nil || resource.ID != expectedID {
+		return 502, "invalid Qoder Cloud Agents resource response"
+	}
+	if resource.ArchivedAt != nil && strings.TrimSpace(*resource.ArchivedAt) != "" {
+		return 400, "the selected Qoder environment is archived; choose an active environment"
+	}
+	return 0, ""
 }
 
 // SaveQoderConnection keeps a paused connection paused; only
@@ -491,7 +507,7 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 			if err != nil {
 				continue
 			}
-			bridge, err := qoderruntime.New(qoderruntime.Config{DaemonID: "qoder-managed-" + ws, MulticaURL: serverURL, MulticaToken: cfg.MulticaToken, WorkspaceID: ws, QoderURL: cfg.BaseURL, QoderToken: cfg.QoderToken, EnvironmentID: cfg.EnvironmentID, Name: cfg.Name, MaxConcurrency: cfg.MaxConcurrency, RunTimeout: time.Duration(cfg.RunTimeoutMinutes) * time.Minute, GitHubTokens: cfg.GitHubTokens,
+			bridge, err := qoderruntime.New(qoderruntime.Config{DaemonID: "qoder-managed-" + ws, MulticaURL: serverURL, MulticaToken: cfg.MulticaToken, WorkspaceID: ws, QoderURL: cfg.BaseURL, QoderToken: cfg.QoderToken, EnvironmentID: cfg.EnvironmentID, AgentEnvironmentsEnabled: featureflags.QoderAgentEnvironmentEnabled(ctx, h.FeatureFlags), Name: cfg.Name, MaxConcurrency: cfg.MaxConcurrency, RunTimeout: time.Duration(cfg.RunTimeoutMinutes) * time.Minute, GitHubTokens: cfg.GitHubTokens,
 				LoadState: func(loadCtx context.Context) ([]byte, error) {
 					var encrypted string
 					if err := h.DB.QueryRow(loadCtx, `SELECT journal_encrypted FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, ws).Scan(&encrypted); err != nil {

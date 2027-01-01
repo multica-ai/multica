@@ -69,6 +69,7 @@ function listResult(models: RuntimeModel[]): RuntimeModelListRequest {
 
 const baseDraft: AgentDraft = {
   qoderAgentId: "",
+  qoderEnvironmentId: "",
   name: "Fast Codex",
   description: "",
   instructions: "",

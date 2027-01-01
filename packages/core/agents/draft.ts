@@ -1,4 +1,4 @@
-import { qoderAgentId } from "./qoder-runtime-config";
+import { qoderAgentId, qoderEnvironmentId } from "./qoder-runtime-config";
 import { isRuntimeUsableForUser } from "../runtimes/access";
 import type {
   Agent,
@@ -36,6 +36,7 @@ export interface AgentDraft {
   defaultAvatarUrl?: string;
   runtimeId: string;
   qoderAgentId: string;
+  qoderEnvironmentId: string;
   model: string;
   /** Runtime-native reasoning/effort token, scoped to `model`. */
   thinkingLevel: string;
@@ -56,6 +57,7 @@ export const EMPTY_AGENT_DRAFT: AgentDraft = {
   avatarUrl: null,
   runtimeId: "",
   qoderAgentId: "",
+  qoderEnvironmentId: "",
   model: "",
   thinkingLevel: "",
   serviceTier: "",
@@ -82,6 +84,7 @@ export function applyDraftRuntimeChange(
     ...draft,
     runtimeId,
     qoderAgentId: "",
+    qoderEnvironmentId: "",
     model: "",
     thinkingLevel: "",
     serviceTier: "",
@@ -210,6 +213,9 @@ export function buildDuplicateDraft(
       ? (source.runtime_id as string)
       : options.fallbackRuntimeId,
     qoderAgentId: keepsRuntime ? qoderAgentId(source.runtime_config) : "",
+    qoderEnvironmentId: keepsRuntime
+      ? qoderEnvironmentId(source.runtime_config)
+      : "",
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
@@ -248,8 +254,15 @@ export function buildCreateAgentRequest(options: {
         skillIds: new Set(),
       }
     : runtimeProvider
-      ? { ...options.draft, qoderAgentId: "" }
+      ? { ...options.draft, qoderAgentId: "", qoderEnvironmentId: "" }
       : options.draft;
+  const qoderRuntimeConfig: Record<string, string> = {};
+  if (draft.qoderAgentId) {
+    qoderRuntimeConfig.qoder_agent_id = draft.qoderAgentId;
+  }
+  if (qoder && draft.qoderEnvironmentId) {
+    qoderRuntimeConfig.qoder_environment_id = draft.qoderEnvironmentId;
+  }
   const request: CreateAgentRequest = {
     name: draft.name.trim(),
     description: draft.description.trim(),
@@ -264,7 +277,9 @@ export function buildCreateAgentRequest(options: {
       : {}),
     avatar_url: draft.avatarUrl ?? draft.defaultAvatarUrl,
     runtime_id: runtimeId,
-    ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
+    ...(Object.keys(qoderRuntimeConfig).length > 0
+      ? { runtime_config: qoderRuntimeConfig }
+      : {}),
     model: draft.model.trim() || undefined,
     thinking_level: draft.thinkingLevel.trim() || undefined,
     service_tier: draft.serviceTier.trim() || undefined,
