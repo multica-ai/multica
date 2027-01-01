@@ -714,6 +714,9 @@ func (d *Daemon) cleanWorkdirCheckouts(ctx context.Context, taskDir string, shou
 		if sizeErr != nil {
 			continue
 		}
+		if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, absCheckout) {
+			continue
+		}
 		if !dryRun {
 			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !shouldRemove(c.State) {
 				continue

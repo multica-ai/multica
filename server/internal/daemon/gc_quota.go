@@ -407,6 +407,9 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if !inspectTaskWorkdir(ctx, taskDir, ask).allCleanAndPushed() {
 		return 0, false
 	}
+	if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, taskDir) {
+		return 0, false
+	}
 	if rc.dryRun {
 		size, err := dirSizeContext(ctx, taskDir)
 		if err != nil {
@@ -541,6 +544,9 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		}
 		size, sizeErr := dirSizeContext(ctx, absCheckout)
 		if sizeErr != nil {
+			continue
+		}
+		if d.cfg.GCRequirePushed && d.retainForGitWork(ctx, absCheckout) {
 			continue
 		}
 		if rc.dryRun {
