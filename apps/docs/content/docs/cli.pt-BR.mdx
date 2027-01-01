@@ -284,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` pesquisa as mensagens da conversa atual armazenadas no Multica. Copie o `id` de um resultado em `matches` e passe-o a `--around` para ler as mensagens próximas em ordem cronológica. `--window` define quantas mensagens incluir de cada lado (4 por padrão, no máximo 10). Não combine `--around` com `--before`.
+`chat search` pesquisa as mensagens da conversa atual armazenadas no Multica. Copie o `id` de um resultado em `matches` e passe-o a `--around` para ler as mensagens próximas em ordem cronológica. `--window` define quantas mensagens incluir de cada lado (4 por padrão, no máximo 10). Não combine `--around` com `--before`. As mensagens automáticas das [verificações do projeto](/projects#project-check-ins) aparecem por último; passe `--exclude-checkins` para excluí-las.
 
 ## Despertar no chat [#chat-wakeups]
 
@@ -303,7 +303,9 @@ Use exatamente uma condição `--until-*`, `--at` / `--after` ou `--every`. A cr
 
 As condições suportam `--until-issue` com `--state` ou `--status`, `--until-children-done` com `--stage` opcional, `--until-pr`, `--until-run` e `--until-reply` com `--from <user-id>` opcional. Uma condição de PR usa um PR do GitHub espelhado neste espaço de trabalho: `owner/repo#N[:merged|closed|checks]`. `checks` aguarda os checks terminarem no head atual, passem ou falhem. Uma condição `checks` só pode ser criada quando o servidor lê status de CI do GitHub; um servidor self-hosted precisa de `GITHUB_APP_ID` e `GITHUB_APP_PRIVATE_KEY` (veja [Integração com GitHub](/github-integration)). Um resultado de check já concluído no momento da criação é gravado como linha de base e não desperta o agente imediatamente.
 
-Use `list`, `get <id>` ou `cancel <id>` para inspecionar ou cancelar um despertar. Durante uma verificação periódica, `checkin <id> --note "..."` registra uma atualização silenciosa sem enviar resposta; `finish <id>` encerra a verificação quando o objetivo é atingido. O turno final do prazo precisa responder de volta e não pode fazer check-in silencioso.
+`--until-issues MUL-1,MUL-2` acompanha até 50 tarefas e desperta o agente quando todas estiverem prontas: em `in_review` ou em uma categoria concluída ou fechada. Use `--state` ou `--status` para esperar outra coisa. O agente também desperta antes se uma tarefa acompanhada entrar em `blocked` ou `awaiting_decision`; passe `--wake-on-blocked=false` para desativar isso.
+
+Use `list`, `get <id>` ou `cancel <id>` para inspecionar ou cancelar um despertar. Durante uma verificação periódica, `checkin <id> --note "..."` registra uma atualização silenciosa sem enviar resposta; `finish <id>` encerra a verificação quando o objetivo é atingido. O turno final do prazo precisa responder de volta e não pode fazer check-in silencioso. Na conversa de um [projeto](/projects), `finish <id> --silent --note "..."` encerra um despertar sem resposta quando você mesmo já tratou o resultado. O comando só funciona na execução iniciada por esse despertar, e não no turno final do prazo.
 
 ## Agentes e skills
 
@@ -594,7 +596,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `usage <issue-id>` | Ver uso agregado de tokens | |
 | | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |
-| `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--lead-agent` (define seu Lead Agent), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--lead-agent` (define ou troca), `--clear-lead-agent`, `--visibility`, `--member` (adiciona os membros se o projeto já for privado ou estiver sendo tornado privado). No Multica Cloud, tornar um projeto privado ou adicionar membros exige o plano Business ou Scale |
+| `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--lead-agent` (define seu Lead Agent), `--kickoff` (com `--lead-agent`; o Lead Agent abre a conversa com uma saudação se o runtime dele estiver online), `--checkin` / `--checkin-every` (`30m`, `1h`, `4h`, `1d`; com `--lead-agent`, ativa as [verificações](/projects#project-check-ins)), `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--lead-agent` (define ou troca), `--kickoff` (só para a primeira conversa do projeto com um Lead Agent), `--clear-lead-agent`, `--visibility`, `--member` (adiciona os membros se o projeto já for privado ou estiver sendo tornado privado). No Multica Cloud, tornar um projeto privado ou adicionar membros exige o plano Business ou Scale |
+| | `edit-description <id>` | Substituir texto exato na visão geral de um projeto sem reescrever o texto inteiro | `--old` / `--old-file` (obrigatório; precisa corresponder a um único trecho), `--new` / `--new-file` (omita para excluir o texto), `--expected-revision` (`description_revision` de `project get`; recusa a edição se a visão geral mudou desde então) |
 | | `list` | Listar e filtrar projetos | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Retornar o projeto, seu progresso, recursos, agentes em execução e atividade recente em uma única leitura | `--output` (`json` por padrão, ou `table`) |
 | | `progress <id>` | Exibir progresso do projeto, histórico semanal, previsão e detalhamento | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
@@ -646,8 +649,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
 | `chat` | `history` | Ler as mensagens recentes do chat atual | `--limit`, `--before`, `--around`, `--window` |
 | | `thread [id]` | Ler uma thread do canal atual do Slack | `--limit`, `--before` |
-| | `search <query>` | [Pesquisar mensagens armazenadas no chat atual](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [Pesquisar mensagens armazenadas no chat atual](#chat-history) | `--limit`, `--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
 | | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |
 | | `read [<id>...]` | Marcar notificações como lidas (toda a tarefa para cada uma), ou todas as notificações de uma tarefa, ou todas | `--issue`, `--all` (exige `--yes`) |

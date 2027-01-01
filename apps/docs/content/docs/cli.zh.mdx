@@ -284,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。
+`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。自动发送的[项目巡检](/projects#project-check-ins)消息排在最后，传 `--exclude-checkins` 可以排除。
 
 ## 聊天唤醒 [#chat-wakeups]
 
@@ -303,7 +303,9 @@ multica chat wakeup list
 
 条件包括 `--until-issue` 搭配 `--state` 或 `--status`、`--until-children-done` 搭配可选的 `--stage`、`--until-pr`、`--until-run`，以及 `--until-reply` 搭配可选的 `--from <user-id>`。PR 条件使用当前工作区已镜像的 GitHub PR，格式为 `owner/repo#N[:merged|closed|checks]`。`checks` 等待当前 head 的检查结束，成功或失败都算结束。只有服务端能从 GitHub 读取 CI 状态时才能创建 `checks` 条件；自托管服务端需要配置 `GITHUB_APP_ID` 和 `GITHUB_APP_PRIVATE_KEY`（见 [GitHub 集成](/github-integration)）。创建时已经结束的检查结果会作为基线，不会立即唤醒智能体。
 
-用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。
+`--until-issues MUL-1,MUL-2` 最多同时关注 50 个任务，全部就绪后唤醒智能体。就绪指状态为 `in_review`，或属于已完成、已关闭类别；用 `--state` 或 `--status` 可以改为等待其他状态。任一任务进入 `blocked` 或 `awaiting_decision` 时会提前唤醒，传 `--wake-on-blocked=false` 可关闭。
+
+用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。在[项目](/projects)对话中，如果结果你已经自己处理，智能体可以用 `finish <id> --silent --note "..."` 结束唤醒而不发送回复。它只能在该唤醒启动的运行中使用，到期的最后一次运行除外。
 
 ## 智能体和 skill
 
@@ -586,7 +588,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（设置你的 Lead Agent）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--lead-agent`（设置或切换）、`--clear-lead-agent`、`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
+| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（设置你的 Lead Agent）、`--kickoff`（配合 `--lead-agent`；运行时在线时由 Lead Agent 先打招呼）、`--checkin` / `--checkin-every`（`30m`、`1h`、`4h`、`1d`；配合 `--lead-agent`，开启[巡检](/projects#project-check-ins)）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--lead-agent`（设置或切换）、`--kickoff`（仅对项目的第一个 Lead Agent 对话有效）、`--clear-lead-agent`、`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
+| | `edit-description <id>` | 精确替换项目概览中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填，必须只匹配一处）、`--new` / `--new-file`（不填则删除该文本）、`--expected-revision`（取自 `project get` 的 `description_revision`；概览在此之后有改动时拒绝修改） |
 | | `list` | 列出和筛选项目 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次读取项目详情、进度、资源、运行中智能体和近期活动 | `--output`（默认 `json`，可选 `table`） |
 | | `progress <id>` | 查看项目进度、每周趋势、完成预测与分组分布 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -638,8 +641,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
 | `chat` | `history` | 读取当前对话的最近消息 | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 读取当前 Slack 频道里的讨论串 | `--limit`、`--before` |
-| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |
 | | `read [<id>...]` | 将通知标为已读（作用于所在任务的全部通知）；或一个任务上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |

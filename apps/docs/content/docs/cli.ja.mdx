@@ -284,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` は現在のチャットのうち Multica に保存されたメッセージを検索します。`matches` から結果の `id` をコピーして `--around` に渡すと、前後のメッセージを時系列で読めます。`--window` で前後それぞれの件数を指定します（既定は 4 件、最大 10 件）。`--around` と `--before` は併用できません。
+`chat search` は現在のチャットのうち Multica に保存されたメッセージを検索します。`matches` から結果の `id` をコピーして `--around` に渡すと、前後のメッセージを時系列で読めます。`--window` で前後それぞれの件数を指定します（既定は 4 件、最大 10 件）。`--around` と `--before` は併用できません。自動送信された[プロジェクトの巡回](/projects#project-check-ins)のメッセージは最後に並びます。除外するには `--exclude-checkins` を渡します。
 
 ## チャットのウェイクアップ [#chat-wakeups]
 
@@ -303,7 +303,9 @@ multica chat wakeup list
 
 条件には `--until-issue` と `--state` または `--status`、`--until-children-done` と任意の `--stage`、`--until-pr`、`--until-run`、`--until-reply` と任意の `--from <user-id>` を使えます。PR 条件は、このワークスペースにミラーされた GitHub PR を `owner/repo#N[:merged|closed|checks]` 形式で指定します。`checks` は現在の head のチェック終了を待ち、成功も失敗も対象です。`checks` 条件は、サーバーが GitHub から CI 状態を読み取れる場合にのみ作成できます。セルフホストのサーバーでは `GITHUB_APP_ID` と `GITHUB_APP_PRIVATE_KEY` が必要です（[GitHub 連携](/github-integration)を参照）。作成時にすでに終了しているチェック結果は基準として記録され、その結果だけでは直ちにエージェントを起動しません。
 
-`list`、`get <id>` で確認し、`cancel <id>` でキャンセルします。定期確認の実行中は、`checkin <id> --note "..."` で返信を送らずに状況を記録できます。目的を達成したら `finish <id>` で確認を終えます。期限到来による最後の実行では必ず報告し、無言のチェックインはできません。
+`--until-issues MUL-1,MUL-2` は最大 50 件のタスクを見守り、すべての準備が整うとエージェントを起動します。準備が整った状態とは、`in_review`、または完了・クローズのカテゴリに属するステータスです。別の状態を待つには `--state` または `--status` を使います。見守っているタスクが `blocked` または `awaiting_decision` になると早めに起動します。これを無効にするには `--wake-on-blocked=false` を渡します。
+
+`list`、`get <id>` で確認し、`cancel <id>` でキャンセルします。定期確認の実行中は、`checkin <id> --note "..."` で返信を送らずに状況を記録できます。目的を達成したら `finish <id>` で確認を終えます。期限到来による最後の実行では必ず報告し、無言のチェックインはできません。[プロジェクト](/projects)の会話では、結果をあなたがすでに処理している場合、`finish <id> --silent --note "..."` で返信を送らずにウェイクアップを終えられます。使えるのはそのウェイクアップが開始した実行の中だけで、期限到来による最後の実行では使えません。
 
 ## エージェントとスキル
 
@@ -586,7 +588,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `usage <issue-id>` | 集計されたトークン使用量を表示 | |
 | | `rerun-task <run-id>` | 元のエージェントとトリガーのコンテキストで指定した実行を再試行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 進行中またはキュー中の実行をキャンセル | `--issue` |
-| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--lead-agent`（自分の Lead Agent を設定）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--lead-agent`（設定または切り替え）、`--clear-lead-agent`、`--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business または Scale プランが必要 |
+| `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--lead-agent`（自分の Lead Agent を設定）、`--kickoff`（`--lead-agent` と併用。ランタイムがオンラインなら Lead Agent が最初に挨拶する）、`--checkin` / `--checkin-every`（`30m`、`1h`、`4h`、`1d`。`--lead-agent` と併用し、[巡回](/projects#project-check-ins)をオンにする）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--lead-agent`（設定または切り替え）、`--kickoff`（プロジェクトで最初の Lead Agent との会話でのみ有効）、`--clear-lead-agent`、`--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business または Scale プランが必要 |
+| | `edit-description <id>` | 全文を書き換えずにプロジェクト概要の該当テキストを正確に置換 | `--old` / `--old-file`（必須。一致箇所は 1 つだけであること）、`--new` / `--new-file`（省略するとそのテキストを削除）、`--expected-revision`（`project get` の `description_revision`。その後に概要が変更されていれば編集を拒否） |
 | | `list` | プロジェクトを一覧表示・絞り込み | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | プロジェクト詳細、進捗、リソース、実行中エージェント、最近のアクティビティを 1 回で取得 | `--output`（既定は `json`、または `table`） |
 | | `progress <id>` | プロジェクトの進捗、週次推移、完了見込み、内訳を表示 | `--history`、`--by`（`assignee` または `label`）、`--output`（`table` または `json`） |
@@ -638,8 +641,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `activity <issue-id> <outcome>` | リーダーの評価を記録 | |
 | `chat` | `history` | 現在のチャットの最新メッセージを読む | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 現在の Slack チャンネルのスレッドを読む | `--limit`、`--before` |
-| | `search <query>` | [現在のチャットに保存されたメッセージを検索する](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [現在のチャットに保存されたメッセージを検索する](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 現在のチャット実行の予定を管理。[チャットのウェイクアップ](#chat-wakeups)を参照 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | 既読にせずに[通知を一覧表示](/inbox)。`--archived` または `--snoozed` ではそれらを一覧表示 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` または `json`）；`--archived` は全ページを読む |
 | | `count` | このワークスペースと所属する各ワークスペースの未読件数。エージェントの実行では自身のワークスペースのみ | `--output` |
 | | `read [<id>...]` | 通知を既読にする（各通知のタスク全体に適用）。または 1 つのタスクのすべての通知、またはすべて | `--issue`、`--all`（`--yes` が必要） |
