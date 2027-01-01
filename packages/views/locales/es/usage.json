@@ -100,6 +100,19 @@
     "show_less": "Mostrar los {{count}} principales",
     "by_squad": "Errores por squad"
   },
+  "unreported": {
+    "title": "{{name}} · Ejecuciones sin uso registrado",
+    "explanation": "Estas ejecuciones tienen hora de inicio y fin, pero carecen de registros de uso. Un informe parcial o de uso cero cuenta incluso si los totales siguen en proceso. El resultado por sí solo no indica si se llamó al modelo.",
+    "unavailable": "Los detalles de las ejecuciones no están disponibles.",
+    "empty": "Ya no hay ejecuciones sin uso registrado.",
+    "reasons": {
+      "cancelled": "Cancelada",
+      "failed_before_launch": "Fallo antes de iniciar el agente",
+      "failed": "Fallida sin uso registrado",
+      "completed": "Completada sin uso registrado",
+      "unknown": "Causa desconocida"
+    }
+  },
   "leaderboard": {
     "title": "Clasificación",
     "caption": "{{count}} agentes",

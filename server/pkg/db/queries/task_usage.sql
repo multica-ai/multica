@@ -328,6 +328,30 @@ WHERE a.workspace_id = $1
 GROUP BY atq.agent_id
 ORDER BY total_seconds DESC;
 
+-- name: ListDashboardUnreportedRuns :many
+-- Keep the window and attribution identical to ListDashboardAgentRunTime.
+-- Only return metadata retained even by restrictedTaskResponse.
+SELECT atq.id, atq.completed_at, atq.status, atq.failure_reason
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND atq.status IN ('completed', 'failed', 'cancelled')
+  AND atq.started_at IS NOT NULL
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at >= @since::timestamptz
+  AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (
+      sqlc.arg('squad_scope')::text = ''
+      OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR (sqlc.arg('squad_scope')::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = sqlc.narg('squad_id')::uuid)
+  )
+  AND atq.agent_id = @agent_id::uuid
+  AND NOT EXISTS (SELECT 1 FROM task_usage tu WHERE tu.task_id = atq.id)
+  AND (atq.completed_at, atq.id) < (@before_completed_at::timestamptz, @before_id::uuid)
+ORDER BY atq.completed_at DESC, atq.id DESC
+LIMIT @page_limit;
+
 -- name: ListDashboardSquadRunTime :many
 -- Per-(squad, agent) terminal-task run time and task counts for the workspace.
 -- squad_id IS NULL represents standalone (non-squad-triggered) agent runs.

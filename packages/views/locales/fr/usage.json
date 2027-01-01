@@ -100,6 +100,19 @@
     "show_less": "Afficher le top {{count}}",
     "by_squad": "Erreurs par squad"
   },
+  "unreported": {
+    "title": "{{name}} · Exécutions sans consommation déclarée",
+    "explanation": "Ces exécutions ont une heure de début et de fin, mais aucune consommation enregistrée. Une déclaration nulle ou partielle compte même pendant le calcul des totaux. Le résultat seul ne permet pas de savoir si le modèle a été appelé.",
+    "unavailable": "Détails des exécutions indisponibles.",
+    "empty": "Toutes les exécutions ont maintenant une consommation déclarée.",
+    "reasons": {
+      "cancelled": "Annulée",
+      "failed_before_launch": "Échec avant le lancement de l’agent",
+      "failed": "Échec sans consommation déclarée",
+      "completed": "Terminée sans consommation déclarée",
+      "unknown": "Cause inconnue"
+    }
+  },
   "leaderboard": {
     "title": "Classement",
     "caption": "{{count}} agents",

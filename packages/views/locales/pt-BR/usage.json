@@ -100,6 +100,19 @@
     "show_less": "Mostrar os {{count}} principais",
     "by_squad": "Erros por squad"
   },
+  "unreported": {
+    "title": "{{name}} · Execuções sem uso informado",
+    "explanation": "Estas execuções têm horário de início e fim, mas nenhum registro de uso. Um informe parcial ou de uso zero conta mesmo durante o cálculo dos totais. Só o resultado não indica se houve chamada ao modelo.",
+    "unavailable": "Detalhes das execuções indisponíveis.",
+    "empty": "Não há mais execuções sem registro de uso.",
+    "reasons": {
+      "cancelled": "Cancelada",
+      "failed_before_launch": "Falha antes de iniciar o agente",
+      "failed": "Falhou sem informar uso",
+      "completed": "Concluída sem informar uso",
+      "unknown": "Motivo desconhecido"
+    }
+  },
   "leaderboard": {
     "title": "Ranking",
     "caption": "{{count}} agentes",

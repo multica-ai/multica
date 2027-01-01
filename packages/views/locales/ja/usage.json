@@ -100,6 +100,19 @@
     "show_less": "上位 {{count}} 件のみ",
     "by_squad": "Squad 別エラー"
   },
+  "unreported": {
+    "title": "{{name}} · 使用量が未報告の実行",
+    "explanation": "開始・終了時刻があり、使用量の記録がない実行です。使用量がゼロでも一部だけでも、集計中を含め報告済みとして扱います。実行結果だけではモデルが呼び出されたかどうかは分かりません。",
+    "unavailable": "実行の詳細を表示できません。",
+    "empty": "現在、使用量が未報告の実行はありません。",
+    "reasons": {
+      "cancelled": "キャンセル済み",
+      "failed_before_launch": "エージェントの起動前に失敗",
+      "failed": "失敗、使用量の報告なし",
+      "completed": "完了、使用量の報告なし",
+      "unknown": "原因不明"
+    }
+  },
   "leaderboard": {
     "title": "リーダーボード",
     "caption": "{{count}} 件のエージェント",

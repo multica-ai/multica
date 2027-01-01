@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type CSSProperties } from "react";
 import { motion } from "motion/react";
+import type { DashboardScope } from "@multica/core/dashboard/queries";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronRight, EyeOff, Trash2 } from "@multica/ui/icons";
 import { UI_SPRING_GENTLE } from "@multica/ui/lib/motion";
@@ -21,6 +22,7 @@ import {
   type AgentDashboardRow,
   type SquadDashboardRow,
 } from "../utils";
+import { UnreportedRuns } from "./unreported-runs";
 import { Segmented } from "./dashboard-shared";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
@@ -60,6 +62,7 @@ type LeaderboardSquad = {
 };
 
 export function Leaderboard({
+  scope,
   rows,
   agents,
   deletedAgentCount,
@@ -70,6 +73,7 @@ export function Leaderboard({
   onGroupByChange,
   selectedSquad = null,
 }: {
+  scope: DashboardScope;
   rows: AgentDashboardRow[];
   agents: { id: string; name: string }[];
   deletedAgentCount: number;
@@ -175,7 +179,7 @@ export function Leaderboard({
       indented?: boolean;
       parentMaxValue?: number;
       leaderId?: string;
-      keyPrefix?: string;
+      squadId?: string;
     },
   ) => {
     const isDeletedBucket = row.agentId === DELETED_AGENTS_ROW_ID;
@@ -202,7 +206,7 @@ export function Leaderboard({
 
     return (
       <motion.li
-        key={opts?.keyPrefix ? `${opts.keyPrefix}:${row.agentId}` : row.agentId}
+        key={opts?.squadId ? `${opts.squadId}:${row.agentId}` : row.agentId}
         layout={reduceMotion ? false : "position"}
         transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_GENTLE }}
         className={`${LEADERBOARD_GRID} px-4 ${opts?.indented ? "bg-muted/25 py-1.5" : "py-2"}`}
@@ -256,7 +260,14 @@ export function Leaderboard({
                     </span>
                   ) : null}
                 </span>
-                {coverageText ? (
+                {coverageText && usageIncomplete && opts?.squadId !== DELETED_SQUADS_ROW_ID ? (
+                  <UnreportedRuns
+                    scope={{ ...scope, squadId: opts?.squadId ?? scope.squadId }}
+                    agentId={row.agentId}
+                    agentName={agent?.name ?? row.agentId}
+                    label={coverageText}
+                  />
+                ) : coverageText ? (
                   <TruncatedTooltip content={coverageText}>
                     <span className="block truncate text-caption text-muted-foreground">
                       {coverageText}
@@ -544,7 +555,7 @@ export function Leaderboard({
                                   indented: true,
                                   parentMaxValue: Math.max(value, 1),
                                   leaderId: squad?.leader_id,
-                                  keyPrefix: row.squadId,
+                                  squadId: row.squadId,
                                 }),
                               )}
                             </ul>

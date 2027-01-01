@@ -821,6 +821,7 @@ export function DashboardPage() {
                 />
 
                 <Leaderboard
+                  scope={{ wsId, days, projectId, tz: viewTZ, historyLimit, squadId: squadFilterParam }}
                   rows={visibleAgentRows}
                   agents={agents}
                   deletedAgentCount={deletedAgentCount}

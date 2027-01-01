@@ -100,6 +100,19 @@
     "show_less": "只看前 {{count}} 个",
     "by_squad": "问题最多的 Squad"
   },
+  "unreported": {
+    "title": "{{name}} · 未上报用量的运行",
+    "explanation": "这里列出有起止时间、但没有用量记录的运行。上报了零用量或部分用量，即使汇总还在处理中，也算已上报。仅凭运行结果无法判断是否调用过模型。",
+    "unavailable": "暂时无法查看运行明细。",
+    "empty": "当前没有缺少用量记录的运行。",
+    "reasons": {
+      "cancelled": "已取消",
+      "failed_before_launch": "智能体启动前失败",
+      "failed": "运行失败，未上报用量",
+      "completed": "运行完成，未上报用量",
+      "unknown": "原因未知"
+    }
+  },
   "leaderboard": {
     "title": "排行榜",
     "caption": "{{count}} 个智能体",

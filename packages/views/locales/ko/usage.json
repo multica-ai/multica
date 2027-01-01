@@ -100,6 +100,19 @@
     "show_less": "상위 {{count}}개만",
     "by_squad": "Squad별 오류"
   },
+  "unreported": {
+    "title": "{{name}} · 사용량 미보고 실행",
+    "explanation": "시작 및 종료 시간은 있지만 사용량 기록이 없는 실행입니다. 사용량이 0이거나 일부만 보고된 경우 집계 중에도 보고된 것으로 봅니다. 실행 결과만으로는 모델 호출 여부를 알 수 없습니다.",
+    "unavailable": "실행 세부 정보를 확인할 수 없습니다.",
+    "empty": "현재 사용량 기록이 없는 실행이 없습니다.",
+    "reasons": {
+      "cancelled": "취소됨",
+      "failed_before_launch": "에이전트 시작 전 실패",
+      "failed": "실패, 사용량 미보고",
+      "completed": "완료, 사용량 미보고",
+      "unknown": "원인 알 수 없음"
+    }
+  },
   "leaderboard": {
     "title": "리더보드",
     "caption": "에이전트 {{count}}개",
