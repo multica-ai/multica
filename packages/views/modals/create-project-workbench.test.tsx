@@ -440,6 +440,21 @@ beforeEach(() => {
 });
 
 describe("CreateProjectModal workbench flow", () => {
+  it("keeps a manual lead change after returning from agent creation", async () => {
+    const user = userEvent.setup();
+    renderModal({ agents: [AGENT_1, AGENT_NEW], data: { leadAgentId: AGENT_NEW.id } });
+
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
+    await user.type(screen.getByPlaceholderText(/project title/i), "Edited draft");
+
+    expect(useProjectDraftStore.getState().draft.leadAgentId).toBe(AGENT_1.id);
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({ lead_agent_id: AGENT_1.id }),
+    );
+  });
+
   it("stays open when the second click of a double-click lands on the backdrop", () => {
     const onClose = vi.fn();
     renderModal({ onClose });
