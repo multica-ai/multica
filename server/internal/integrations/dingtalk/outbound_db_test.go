@@ -129,7 +129,7 @@ func testOutboundSealedInput(t *testing.T, scenario string, restart bool) {
 	tasks := service.NewTaskService(q, pool, nil, events.New())
 	var task db.AgentTaskQueue
 	enqueue := func() {
-		task, err = tasks.EnqueueChannelChatTask(ctx, session, userID, false, appended.ContextRevision, appended.BindingID, appended.RouteRevision)
+		task, err = tasks.EnqueueChannelChatTask(ctx, session, userID, false, appended.ContextRevision, appended.BindingID, appended.RouteRevision, service.ChatTaskEnqueueOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

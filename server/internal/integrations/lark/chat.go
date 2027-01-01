@@ -26,4 +26,7 @@ type AuditDropParams struct {
 	LarkEventID    string
 	LarkMessageID  string
 	Reason         DropReason
+	// SenderOpenID is who sent the event, so the audit answers "who was
+	// refused in which chat" and not only "what was refused".
+	SenderOpenID OpenID
 }

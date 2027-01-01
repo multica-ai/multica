@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Agent } from "@multica/core/types";
+import { toast } from "sonner";
+import type { Agent, LarkInstallation } from "@multica/core/types";
 import { dingtalkAgentGroupsOptions } from "@multica/core/dingtalk";
+import { useSetLarkGroupOpenAccess } from "@multica/core/lark";
 import { Button } from "@multica/ui/components/ui/button";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { ExternalLink, MoreHorizontal, Plus } from "@multica/ui/icons";
 import {
@@ -333,6 +336,12 @@ function AgentChannelRow({
           </DropdownMenu>
         ) : null}
       </div>
+      {connection.channel === "lark" ? (
+        <LarkGroupOpenAccess
+          installation={connection.installation}
+          canManage={canManage}
+        />
+      ) : null}
       {missingChatPermission && canManage ? (
         <p role="status" className="mt-2 text-caption text-muted-foreground">
           {t(($) => $.dingtalk.bot_permission_tooltip_prefix)}{" "}
@@ -373,6 +382,57 @@ function AgentChannelRow({
         connection={connection}
         open={confirm}
         onOpenChange={setConfirm}
+      />
+    </div>
+  );
+}
+
+/**
+ * The per-Bot switch that lets anyone in a group chat the Bot belongs to
+ * @-mention it without joining the workspace or binding an account. It is off
+ * by default, applies to every group chat that Bot is in, leaves private chats
+ * alone, and takes effect on the next inbound message. Anyone who cannot manage
+ * the agent sees the current state but cannot flip it — the same gate the
+ * server enforces.
+ */
+function LarkGroupOpenAccess({
+  installation,
+  canManage,
+}: {
+  installation: LarkInstallation;
+  canManage: boolean;
+}) {
+  const { t } = useT("settings");
+  const setGroupOpenAccess = useSetLarkGroupOpenAccess(
+    installation.workspace_id,
+  );
+  const label = t(($) => $.lark.group_open_access_label);
+  // While the request is in flight the switch shows what was asked for; what it
+  // settles on is the refetched list, including after a refusal.
+  const checked = setGroupOpenAccess.isPending
+    ? setGroupOpenAccess.variables.enabled
+    : installation.group_open_access_enabled === true;
+  return (
+    <div className="mt-3 flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="text-caption font-medium">{label}</p>
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.lark.group_open_access_description)}
+        </p>
+      </div>
+      <Switch
+        checked={checked}
+        disabled={!canManage || setGroupOpenAccess.isPending}
+        aria-label={label}
+        onCheckedChange={(enabled) =>
+          setGroupOpenAccess.mutate(
+            { installationId: installation.id, enabled },
+            {
+              onError: () =>
+                toast.error(t(($) => $.lark.group_open_access_failed)),
+            },
+          )
+        }
       />
     </div>
   );

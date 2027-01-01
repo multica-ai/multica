@@ -1077,7 +1077,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	var preparedSwap []service.PreparedChatTaskEnqueue
 	if newLeadAgent != nil && prevProject.ChatSessionID.Valid && newLeadAgent.RuntimeID.Valid && h.TaskService != nil {
 		if creatorUUID, ok := h.parseUserUUIDOrZero(userID); ok && creatorUUID.Valid {
-			if prep, prepErr := h.TaskService.PrepareChatTaskEnqueue(r.Context(), newLeadAgent.ID, creatorUUID); prepErr == nil {
+			if prep, prepErr := h.TaskService.PrepareChatTaskEnqueue(r.Context(), newLeadAgent.ID, creatorUUID, service.ChatTaskEnqueueOptions{}); prepErr == nil {
 				preparedSwap = append(preparedSwap, prep)
 			}
 		}

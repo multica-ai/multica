@@ -93,7 +93,20 @@ func (r *feishuInstallationResolver) ResolveInstallation(ctx context.Context, ms
 
 // ---- identity ----
 
-type feishuIdentityResolver struct{ store *ChannelStore }
+// identityStore is the slice of ChannelStore the identity resolver reads and
+// audits through. Declared as an interface so the group open-access decision
+// is unit-tested with a fake; *ChannelStore is the production value.
+type identityStore interface {
+	GetLarkUserBindingByOpenID(ctx context.Context, arg GetUserBindingByOpenIDParams) (UserBinding, error)
+	IsWorkspaceMember(ctx context.Context, workspaceID, userID pgtype.UUID) (bool, error)
+	RecordLarkInboundAccepted(ctx context.Context, arg RecordInboundAcceptedParams) error
+}
+
+type feishuIdentityResolver struct{ store identityStore }
+
+// actorKindGroupOpenAccess is the channel_inbound_audit.actor_kind written for
+// a sender the installation's group open access admitted.
+const actorKindGroupOpenAccess = "group_open_access"
 
 func (r *feishuIdentityResolver) ResolveSender(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
 	binding, err := r.store.GetLarkUserBindingByOpenID(ctx, GetUserBindingByOpenIDParams{
@@ -102,7 +115,7 @@ func (r *feishuIdentityResolver) ResolveSender(ctx context.Context, inst engine.
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
+			return r.openAccessIdentity(ctx, inst, msg, engine.ErrSenderUnbound)
 		}
 		return engine.ResolvedIdentity{}, err
 	}
@@ -111,9 +124,47 @@ func (r *feishuIdentityResolver) ResolveSender(ctx context.Context, inst engine.
 		return engine.ResolvedIdentity{}, err
 	}
 	if !isMember {
-		return engine.ResolvedIdentity{}, engine.ErrSenderNotMember
+		return r.openAccessIdentity(ctx, inst, msg, engine.ErrSenderNotMember)
 	}
 	return engine.ResolvedIdentity{UserID: binding.MulticaUserID}, nil
+}
+
+// openAccessIdentity admits a sender the binding / membership checks refused,
+// when the installation has group open access on and the message came from a
+// group chat. Private chats keep the refused verdict: the switch is about
+// group chats, where the bot was added by someone else and the people in it
+// were never invited to the workspace.
+//
+// The admitted sender acts as the installer: every gate after this one (account
+// access, invoke permission, the run's role) judges the installer, so open
+// access stops working by itself the moment the installer can no longer reach
+// the agent. The identity is flagged OpenAccess so the Router keeps the
+// installer's connected apps off every run this message triggers.
+//
+// The audit row is written before the identity is returned and its failure is
+// returned as an error, not swallowed: an open-access turn is never processed
+// without a record of who was let in. The Router releases the dedup claim on
+// an error, so the platform's redelivery is the message's remaining chance.
+func (r *feishuIdentityResolver) openAccessIdentity(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage, refused error) (engine.ResolvedIdentity, error) {
+	larkInst, ok := inst.Platform.(Installation)
+	if !ok || !larkInst.GroupOpenAccessEnabled || msg.Source.ChatType != channel.ChatTypeGroup {
+		return engine.ResolvedIdentity{}, refused
+	}
+	// event_type is platform-specific (read from Raw); a decode failure only
+	// costs the audit row its event type.
+	lm, _ := larkMsgFromRaw(msg)
+	if err := r.store.RecordLarkInboundAccepted(ctx, RecordInboundAcceptedParams{
+		EventType:        lm.EventType,
+		ActorKind:        actorKindGroupOpenAccess,
+		InstallationID:   inst.ID,
+		ChannelChatID:    textIfNonEmpty(msg.Source.ChatID),
+		ChannelEventID:   textIfNonEmpty(msg.EventID),
+		ChannelMessageID: textIfNonEmpty(msg.MessageID),
+		ChannelSenderID:  textIfNonEmpty(msg.Source.SenderID),
+	}); err != nil {
+		return engine.ResolvedIdentity{}, fmt.Errorf("audit group open access sender: %w", err)
+	}
+	return engine.ResolvedIdentity{UserID: inst.InstallerUserID, OpenAccess: true}, nil
 }
 
 // ---- dedup ----
@@ -173,8 +224,8 @@ func (r *feishuSessionBinder) StartSession(ctx context.Context, p engine.StartSe
 			InstallationID: p.Installation.ID, Sender: p.Creator,
 			BindingKey: bindingKey, BindingConfig: config, ChatType: p.Message.Source.ChatType,
 		},
-		Initiator: p.Sender,
-		Body:      p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID, ThreadID: p.Message.Source.ThreadID,
+		Initiator: p.Sender, OpenAccess: p.OpenAccess,
+		Body: p.Message.Text, CommandText: p.Message.CommandText, MessageID: p.Message.MessageID, ThreadID: p.Message.Source.ThreadID,
 		SenderChannelID: p.Message.Source.SenderID,
 		ClaimToken:      p.ClaimToken, MediaPendingSeconds: p.MediaPendingSeconds,
 		PersistMessage: p.PersistMessage, HistoryBoundaryPending: p.HistoryBoundaryPending,
@@ -235,6 +286,7 @@ func (r *feishuSessionBinder) AppendMessage(ctx context.Context, p engine.Append
 		SessionID:           p.SessionID,
 		Sender:              p.Sender,
 		InstallationID:      p.InstallationID,
+		OpenAccess:          p.OpenAccess,
 		Body:                p.Message.Text,
 		CommandText:         commandText,
 		MessageID:           p.Message.MessageID,
@@ -281,6 +333,7 @@ func (r *feishuAuditor) RecordDrop(ctx context.Context, instID pgtype.UUID, msg 
 		LarkEventID:    msg.EventID,
 		LarkMessageID:  msg.MessageID,
 		Reason:         DropReason(string(reason)),
+		SenderOpenID:   OpenID(msg.Source.SenderID),
 	})
 }
 

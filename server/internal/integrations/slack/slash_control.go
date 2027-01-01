@@ -18,7 +18,7 @@ import (
 )
 
 type slashControlTasks interface {
-	PrepareChatTaskEnqueue(ctx context.Context, agentID, initiator pgtype.UUID) (service.PreparedChatTaskEnqueue, error)
+	PrepareChatTaskEnqueue(ctx context.Context, agentID, initiator pgtype.UUID, opts service.ChatTaskEnqueueOptions) (service.PreparedChatTaskEnqueue, error)
 	EnqueuePreparedChannelChatTaskInTx(ctx context.Context, tx pgx.Tx, session db.ChatSession, initiator pgtype.UUID, forceFresh bool, contextRevision int64, prepared service.PreparedChatTaskEnqueue) (db.AgentTaskQueue, error)
 	FinalizeChatTaskEnqueue(ctx context.Context, task db.AgentTaskQueue)
 }
@@ -58,7 +58,7 @@ func (s *slackDMControlStarter) StartSlackDMChat(ctx context.Context, inst engin
 	body := strings.TrimSpace(cmd.Text)
 	var prepared service.PreparedChatTaskEnqueue
 	if body != "" {
-		prepared, err = s.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, userID)
+		prepared, err = s.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, userID, service.ChatTaskEnqueueOptions{})
 		if err != nil {
 			return fmt.Errorf("slack /new: prepare task: %w", err)
 		}
@@ -136,7 +136,7 @@ func (s *slackDMControlStarter) ClearSlackDMContext(ctx context.Context, inst en
 	body := strings.TrimSpace(cmd.Text)
 	var prepared service.PreparedChatTaskEnqueue
 	if body != "" {
-		prepared, err = s.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, userID)
+		prepared, err = s.tasks.PrepareChatTaskEnqueue(ctx, inst.AgentID, userID, service.ChatTaskEnqueueOptions{})
 		if err != nil {
 			return fmt.Errorf("slack /clear: prepare task: %w", err)
 		}
