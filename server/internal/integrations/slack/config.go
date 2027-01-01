@@ -29,7 +29,7 @@ import (
 // per-installation routing key: the generic GetChannelInstallationByAppID query
 // (config->>'app_id') and the (channel_type, app_id) unique index map an inbound
 // event's api_app_id to its installation, so several apps — several agents — in
-// one Slack workspace stay distinct. team_id is kept for display only.
+// one Slack workspace stay distinct. team_id scopes routing to the installed workspace.
 //
 // bot_token_encrypted (xoxb-, outbound Web API: chat.postMessage) and
 // app_token_encrypted (xapp-, this installation's own Socket Mode connection)
@@ -42,6 +42,7 @@ type installConfig struct {
 	BotUserID         string `json:"bot_user_id,omitempty"`
 	BotTokenEncrypted string `json:"bot_token_encrypted"`
 	AppTokenEncrypted string `json:"app_token_encrypted,omitempty"`
+	ThreadFollowUps   bool   `json:"thread_follow_ups,omitempty"`
 }
 
 // credentials is the decoded, decrypted form the outbound sender runs on. The
@@ -87,9 +88,10 @@ func decodeCredentials(raw json.RawMessage, decrypt Decrypter) (credentials, err
 // PublicConfig is the non-secret subset of an installation config, safe to
 // surface on the management API (the encrypted bot token is never included).
 type PublicConfig struct {
-	AppID     string
-	TeamID    string
-	BotUserID string
+	ThreadFollowUps bool
+	AppID           string
+	TeamID          string
+	BotUserID       string
 }
 
 // DecodePublicConfig extracts the display-safe fields from a stored config blob.
@@ -102,7 +104,7 @@ func DecodePublicConfig(raw json.RawMessage) PublicConfig {
 	if teamID == "" {
 		teamID = cfg.AppID
 	}
-	return PublicConfig{AppID: cfg.AppID, TeamID: teamID, BotUserID: cfg.BotUserID}
+	return PublicConfig{AppID: cfg.AppID, TeamID: teamID, BotUserID: cfg.BotUserID, ThreadFollowUps: cfg.ThreadFollowUps}
 }
 
 // decryptToken base64-decodes the stored ciphertext (tolerating the MIME

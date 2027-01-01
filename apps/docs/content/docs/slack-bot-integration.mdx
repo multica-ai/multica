@@ -140,9 +140,15 @@ Open the Bot from **Apps** in the Slack sidebar and message it directly. No @-me
 
 ### Channels and group chats
 
-Run `/invite @your-bot` to add the Bot to the channel first, then send `@your-bot your request`. Each thread forms its own session; for follow-ups, keep @-mentioning the Bot in the original thread.
+Run `/invite @your-bot` to add the Bot to the channel first, then send `@your-bot your request`. By default, @-mention the Bot on every turn. Each thread has its own Chat. The agent can read recent thread context within its existing permissions.
 
-The Bot only responds to channel messages that explicitly @-mention it. When it runs, it reads the thread's recent context within the scopes its permissions allow.
+To allow follow-ups for one Bot, the agent owner or a workspace owner/admin can include `"thread_follow_ups": true` alongside `bot_token` and `app_token` in the authenticated request to `POST /api/workspaces/{id}/slack/install/byo?agent_id={agent_id}`. Omit the field or set it to `false` when registering again to turn it off.
+
+After registration, @-mention the Bot with a request. Once that turn is saved, replies from members already linked to this Bot who can invoke the agent continue the same Chat. This applies only to that channel thread. Other threads, top-level messages and message commands still need an @-mention. DMs are unchanged.
+
+A reply must be newer than the last accepted turn and arrive within two minutes of its Slack timestamp. The thread itself can be older. After an empty `/new` or `/clear`, mention the Bot again.
+
+The manifest already includes `message.channels` with `channels:history` for public channels and `message.groups` with `groups:history` for private channels. With only `app_mention`, Slack cannot deliver unmentioned replies.
 
 Agents can use `multica chat thread [<thread_id>] --output json` to read a thread in the current channel. The JSON includes the Slack `channel_id` when available, plus optional `channel_name` and `permalink` fields. An explicit thread ID selects that thread's source, while each task's prompt identifies its own triggering message or thread. A DM without a thread has no `thread_id`; its history response omits the permalink when there is no specific message to link.
 

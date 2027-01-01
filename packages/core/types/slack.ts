@@ -12,6 +12,8 @@ export interface SlackInstallation {
   team_id: string;
   /** The installed bot's Slack user id. */
   bot_user_id: string;
+  /** Defaults to false on servers without channel thread follow-ups. */
+  thread_follow_ups?: boolean;
   installer_user_id: string;
   status: "active" | "revoked" | string;
   installed_at: string;
@@ -39,6 +41,7 @@ export interface ListSlackInstallationsResponse {
 export interface RegisterSlackBYORequest {
   bot_token: string;
   app_token: string;
+  thread_follow_ups?: boolean;
 }
 
 /** Post-redemption echo: the Slack user id the token carried is now bound to

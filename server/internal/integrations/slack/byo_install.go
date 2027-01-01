@@ -33,11 +33,12 @@ var (
 // this bot represents, who is installing, and the two tokens the user pasted
 // from their own Slack app.
 type RegisterBYOParams struct {
-	WorkspaceID pgtype.UUID
-	AgentID     pgtype.UUID
-	InitiatorID pgtype.UUID
-	BotToken    string // xoxb-… — outbound Web API (chat.postMessage)
-	AppToken    string // xapp-… — this app's OWN Socket Mode connection (inbound)
+	ThreadFollowUps bool
+	WorkspaceID     pgtype.UUID
+	AgentID         pgtype.UUID
+	InitiatorID     pgtype.UUID
+	BotToken        string // xoxb-… — outbound Web API (chat.postMessage)
+	AppToken        string // xapp-… — this app's OWN Socket Mode connection (inbound)
 }
 
 // RegisterBYO installs a user-supplied ("bring your own") Slack app for an agent.
@@ -106,6 +107,7 @@ func (s *InstallService) RegisterBYO(ctx context.Context, p RegisterBYOParams) (
 		return db.ChannelInstallation{}, fmt.Errorf("encrypt slack app token: %w", err)
 	}
 	cfgJSON, err := json.Marshal(installConfig{
+		ThreadFollowUps:   p.ThreadFollowUps,
 		AppID:             appID,
 		TeamID:            auth.TeamID,
 		BotUserID:         auth.UserID,

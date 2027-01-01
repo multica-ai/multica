@@ -25,6 +25,7 @@ type SlackInstallationResponse struct {
 	AgentID         string `json:"agent_id"`
 	TeamID          string `json:"team_id"`
 	BotUserID       string `json:"bot_user_id"`
+	ThreadFollowUps bool   `json:"thread_follow_ups"`
 	InstallerUserID string `json:"installer_user_id"`
 	Status          string `json:"status"`
 	InstalledAt     string `json:"installed_at"`
@@ -40,6 +41,7 @@ func slackInstallationToResponse(row db.ChannelInstallation) SlackInstallationRe
 		AgentID:         uuidToString(row.AgentID),
 		TeamID:          info.TeamID,
 		BotUserID:       info.BotUserID,
+		ThreadFollowUps: info.ThreadFollowUps,
 		InstallerUserID: uuidToString(row.InstallerUserID),
 		Status:          row.Status,
 		InstalledAt:     row.InstalledAt.Time.UTC().Format(time.RFC3339),
@@ -86,8 +88,9 @@ func (h *Handler) ListSlackInstallations(w http.ResponseWriter, r *http.Request)
 // RegisterSlackBYORequest is the body for a bring-your-own-app install: the two
 // tokens the user pasted from their own Slack app.
 type RegisterSlackBYORequest struct {
-	BotToken string `json:"bot_token"`
-	AppToken string `json:"app_token"`
+	BotToken        string `json:"bot_token"`
+	AppToken        string `json:"app_token"`
+	ThreadFollowUps bool   `json:"thread_follow_ups"`
 }
 
 // RegisterSlackBYO (POST /api/workspaces/{id}/slack/install/byo?agent_id=…)
@@ -142,11 +145,12 @@ func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, err := h.SlackInstall.RegisterBYO(r.Context(), slack.RegisterBYOParams{
-		WorkspaceID: wsUUID,
-		AgentID:     agentUUID,
-		InitiatorID: initiatorUUID,
-		BotToken:    body.BotToken,
-		AppToken:    body.AppToken,
+		WorkspaceID:     wsUUID,
+		AgentID:         agentUUID,
+		InitiatorID:     initiatorUUID,
+		BotToken:        body.BotToken,
+		AppToken:        body.AppToken,
+		ThreadFollowUps: body.ThreadFollowUps,
 	})
 	if err != nil {
 		switch {

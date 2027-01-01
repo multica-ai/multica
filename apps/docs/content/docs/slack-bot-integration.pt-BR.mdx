@@ -140,9 +140,15 @@ Abra o bot em **Apps** na barra lateral do Slack e envie uma mensagem diretament
 
 ### Canais e chats em grupo
 
-Execute `/invite @your-bot` para adicionar o bot ao canal primeiro e depois envie `@your-bot sua solicitação`. Cada thread forma sua própria sessão; para mensagens de acompanhamento, continue mencionando o bot com `@` na thread original.
+Execute `/invite @your-bot` para adicionar o bot ao canal primeiro e depois envie `@your-bot sua solicitação`. Cada thread tem seu próprio Chat. Por padrão, mencione o bot em cada mensagem. O agente lê o contexto recente da thread dentro das permissões existentes.
 
-O bot responde apenas a mensagens de canal que o mencionam explicitamente com `@`. Quando é executado, ele lê o contexto recente da thread dentro dos escopos permitidos por suas permissões.
+Para ativar respostas sem menção por bot, o proprietário do agente ou um proprietário ou administrador do espaço de trabalho pode incluir `"thread_follow_ups": true` junto com `bot_token` e `app_token` na solicitação autenticada para `POST /api/workspaces/{id}/slack/install/byo?agent_id={agent_id}`. Omita o campo ou defina `false` ao registrar novamente para desativar a opção.
+
+Após o registro, mencione o bot em uma solicitação. Quando ela for salva no Chat, os membros já vinculados a esse bot e com permissão para acionar o agente poderão responder na mesma thread do mesmo canal. Outras threads, mensagens na raiz do canal e comandos por mensagem ainda exigem menção. As DMs continuam iguais.
+
+A resposta deve ser posterior à última mensagem aceita e chegar em até dois minutos após o horário de envio no Slack. A thread pode ser mais antiga. Depois de usar `/new` ou `/clear` sem texto, mencione o bot novamente.
+
+O manifesto já inclui `message.channels` com `channels:history` para canais públicos e `message.groups` com `groups:history` para canais privados. Apenas com `app_mention`, o Slack não entrega respostas sem menção.
 
 Os agentes podem usar `multica chat thread [<thread_id>] --output json` para ler uma thread no canal atual. O JSON inclui o `channel_id` do Slack quando disponível, além dos campos opcionais `channel_name` e `permalink`. Um ID de thread explícito seleciona a origem daquela thread, enquanto o prompt de cada tarefa identifica sua própria mensagem ou thread de origem. Uma DM sem thread não tem `thread_id`; sua resposta de histórico omite o permalink quando não há uma mensagem específica para vincular.
 

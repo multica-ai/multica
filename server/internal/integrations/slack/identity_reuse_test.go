@@ -157,3 +157,14 @@ func TestResolveSenderReuse(t *testing.T) {
 		}
 	})
 }
+
+func TestImplicitReplyDoesNotLinkAnotherBotsSender(t *testing.T) {
+	f := &fakeIdentityQueries{bindErr: pgx.ErrNoRows}
+	msg := inbound(channel.ChatTypeGroup, "C1", "1.0", "2.0")
+	msg.Source.SenderID = "UALICE"
+	inst := engine.ResolvedInstallation{Platform: db.ChannelInstallation{Config: []byte(`{"team_id":"T1"}`)}}
+	_, err := (&identityResolver{q: f}).ResolveSender(t.Context(), inst, msg)
+	if !errors.Is(err, engine.ErrSenderUnbound) || f.findCalls != 0 || f.createCalls != 0 {
+		t.Fatalf("implicit reply attempted to reuse a link: lookup=%d create=%d err=%v", f.findCalls, f.createCalls, err)
+	}
+}

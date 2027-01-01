@@ -468,3 +468,21 @@ func TestRegisterBYO_SwappingAppOrTeamCutsBindingsWhileRotationKeepsThem(t *test
 		})
 	}
 }
+
+func TestRegisterBYOThreadFollowUpsOptIn(t *testing.T) {
+	srv := authTestServer(t, true)
+	defer srv.Close()
+	q := &fakeInstallQueries{rowID: mustUUID(t, "44444444-4444-4444-4444-444444444444")}
+	svc := newTestInstallService(t, q)
+	svc.apiURL = srv.URL + "/"
+	p := byoParams("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
+	for _, enabled := range []bool{false, true, false} {
+		p.ThreadFollowUps = enabled
+		if _, err := svc.RegisterBYO(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		if got := DecodePublicConfig(q.upsertParams.Config).ThreadFollowUps; got != enabled {
+			t.Fatalf("stored thread_follow_ups = %v, want %v", got, enabled)
+		}
+	}
+}

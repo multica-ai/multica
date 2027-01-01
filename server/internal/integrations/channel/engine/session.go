@@ -393,6 +393,9 @@ type AppendInput struct {
 	ClaimToken          pgtype.UUID
 	MediaPendingSeconds float64
 	ForceFresh          bool
+	// ValidateRoute can reject an implicit reply under the same locks as
+	// the append, before it advances the generation's reply target.
+	ValidateRoute func(context.Context, pgx.Tx, db.ChatSession, db.ChannelChatSessionBinding, db.ChannelChatContextGeneration) error
 	// BeforeCommit adds work that must be atomic with this message and its
 	// context-generation change. Native slash commands use it to snapshot and
 	// enqueue the task before the message becomes visible.
@@ -699,6 +702,11 @@ func (s *ChatSession) AppendUserMessage(ctx context.Context, in AppendInput) (Ap
 	})
 	if err != nil {
 		return AppendResult{}, fmt.Errorf("lock channel chat context: %w", err)
+	}
+	if in.ValidateRoute != nil {
+		if err := in.ValidateRoute(ctx, tx, currentSession, binding, contextState); err != nil {
+			return AppendResult{}, err
+		}
 	}
 	contextRevision := binding.ContextRevision
 	if in.ForceFresh {
