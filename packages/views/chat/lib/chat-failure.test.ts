@@ -73,6 +73,7 @@ describe("resolveChatFailureMeta", () => {
       ["agent_error.provider_capacity_or_rate_limit", "provider_capacity_or_rate_limit"],
       ["agent_error.provider_server_error", "provider_server_error"],
       ["agent_error.process_failure", "process_failure"],
+      ["agent_error.malformed_tool_json", "malformed_tool_json"],
       ["timeout", "timeout"],
       ["skill_bundle_unavailable", "skill_bundle_unavailable"],
       ["runtime_offline", "runtime_offline"],
