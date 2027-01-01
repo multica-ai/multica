@@ -82,8 +82,15 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	if issueRef == "" {
 		return nil, fmt.Errorf("issue is required")
 	}
+	maxBytes, err := contentByteLimit(args)
+	if err != nil {
+		return nil, err
+	}
 	if contentOf := strings.TrimSpace(stringArg(args, "content_of")); contentOf != "" {
-		return s.readIssueContent(ctx, cc, ws, issueRef, contentOf, intArg(args, "offset", 0), strings.TrimSpace(stringArg(args, "digest")))
+		return s.readIssueContent(ctx, cc, ws, issueRef, contentOf, intArg(args, "offset", 0), maxBytes, strings.TrimSpace(stringArg(args, "digest")))
+	}
+	if maxBytes != 0 {
+		return nil, fmt.Errorf("max_bytes requires content_of when reading an issue")
 	}
 	includeComments := boolArg(args, "include_comments", true)
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
@@ -311,13 +318,13 @@ func commentsBefore(comments []map[string]any, after string) ([]map[string]any, 
 
 // readIssueContent returns the issue description, another issue field left
 // out of a result (as JSON), or one of the issue's comments from a byte
-// offset, as much as fits one result, with next_offset when more is left.
+// offset, with next_offset when more is left.
 // revision lets the reader notice an edit between parts. An issue field can
 // change while the issue revision does not (source_context reflects its
 // source), so a field read also returns the digest of the whole field, and a
 // later part must pass it back: a changed field fails instead of joining two
 // versions.
-func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef, contentOf string, offset int, digest string) (any, error) {
+func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef, contentOf string, offset, maxBytes int, digest string) (any, error) {
 	issue, _, err := s.fetchIssue(ctx, cc, ws, issueRef, false)
 	if err != nil {
 		return nil, err
@@ -361,7 +368,7 @@ func (s *Service) readIssueContent(ctx context.Context, cc *callContext, ws work
 	if offset < 0 || offset > len(content) {
 		return nil, fmt.Errorf("offset %d is outside the content (%d bytes)", offset, len(content))
 	}
-	if err := fillContentPart(out, out, "content", content, offset); err != nil {
+	if err := fillContentPart(out, out, content, offset, maxBytes); err != nil {
 		return nil, err
 	}
 	return out, nil

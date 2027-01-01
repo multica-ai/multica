@@ -1,6 +1,10 @@
 package publicmcp
 
-import "github.com/multica-ai/multica/server/internal/auth"
+import (
+	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/auth"
+)
 
 // Public MCP tool names (14 semantic tools).
 const (
@@ -37,6 +41,12 @@ func init() {
 	}
 	intProp := func(desc string) map[string]any {
 		return map[string]any{"type": "integer", "description": desc}
+	}
+	contentLimitProp := func(desc string) map[string]any {
+		return map[string]any{
+			"type": "integer", "minimum": utf8.UTFMax, "maximum": maxToolResultBytes,
+			"description": desc,
+		}
 	}
 	boolProp := func(desc string) map[string]any {
 		return map[string]any{"type": "boolean", "description": desc}
@@ -173,6 +183,7 @@ func init() {
 						"content_of":       strProp("Read one text in parts instead of the issue: \"description\", a field named in omitted_issue_fields, or a comment id."),
 						"offset":           intProp("Byte offset to read content_of from: a <field>_next_offset or next_offset from a previous call (default 0)."),
 						"digest":           strProp("digest from the first part of a field read, required with an offset when content_of names an issue field."),
+						"max_bytes":        contentLimitProp("With content_of, limit this part in UTF-8 bytes and return total_bytes for the full text."),
 					},
 					"required": []string{"issue"},
 				},
@@ -208,6 +219,7 @@ func init() {
 						"workspace": wsProp,
 						"doc_id":    strProp("Doc UUID."),
 						"offset":    intProp("next_offset from a previous get_doc call, to read the rest of a long doc."),
+						"max_bytes": contentLimitProp("Limit this part in UTF-8 bytes and return total_bytes for the full document text."),
 					},
 					"required": []string{"doc_id"},
 				},
