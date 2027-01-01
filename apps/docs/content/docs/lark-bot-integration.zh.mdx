@@ -67,6 +67,8 @@ Multica 靠这次绑定确认消息来自哪位工作区成员。非成员无法
 
 多条消息合并为一次执行时，`message_id` 指向该批消息中的最后一条，`sender_open_id` 指向这条消息的发送者。恢复话题中较早的一次执行时，即使缺少 `message_id`，也可能包含 `thread_id`。
 
+要查询触发本次运行的飞书消息，请在请求 `GET /api/tasks/{taskId}/feishu-source` 时带上 `X-Workspace-ID` 请求头。仅创建原聊天会话且有权读取本次运行的已登录工作区成员可查询。响应包含 `chat_id`、`chat_type`、`message_id`、`sender_open_id`、`task_id`、`chat_session_id`、`installation_id`、`route_revision`，如有话题还会返回 `thread_id`。路由已失效或无法核实发送者时，接口返回 `404`，例如合并多条群消息或自动唤醒触发的运行。
+
 ### 创建任务
 
 发送：
