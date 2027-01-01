@@ -28,6 +28,30 @@ type Notification struct {
 	// IgnorePreferences delivers a mutable type even when the recipient
 	// muted its group.
 	IgnorePreferences bool
+	// RequestedFailure is set only for the verified human requester of a
+	// terminal failure, never for an intermediate recovery attempt.
+	RequestedFailure bool
+}
+
+// excludedLevels narrows mutable notifications only. A broadcast mention
+// or an assignment change about somebody else is ordinary activity.
+func excludedLevels(n Notification) []string {
+	direct := false
+	switch n.Params.Type {
+	case "issue_assigned", "unassigned":
+		direct = true
+	case "mentioned":
+		var details struct {
+			Via string `json:"mention_via"`
+		}
+		direct = json.Unmarshal(n.Params.Details, &details) == nil && details.Via == MentionViaMember
+	case "task_failed":
+		direct = n.RequestedFailure
+	}
+	if direct {
+		return []string{"mute"}
+	}
+	return []string{"mute", "mentions"}
 }
 
 // Deliver is the one way an inbox row is written. It refuses an unregistered
@@ -54,6 +78,9 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 		if Muted(recipientPrefs, n.Params.Type) ||
 			MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details) {
 			return db.InboxItem{}, false, nil
+		}
+		if n.Params.IssueID.Valid {
+			n.Params.ExcludedLevels = excludedLevels(n)
 		}
 	}
 	item, inserted, err = createIfEligible(ctx, queries, n.Params)

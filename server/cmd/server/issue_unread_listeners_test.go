@@ -40,6 +40,7 @@ func TestIssueUnread_RunEndMarksSubscribedMembers(t *testing.T) {
 	emails := []string{
 		"unread-subscriber@multica.ai", "unread-delegated@multica.ai",
 		"unread-opted-out@multica.ai", "unread-outsider@multica.ai",
+		"quiet@example.test", "muted@example.test",
 	}
 	t.Cleanup(func() {
 		for _, email := range emails {
@@ -62,6 +63,11 @@ func TestIssueUnread_RunEndMarksSubscribedMembers(t *testing.T) {
 	addTestSubscriber(t, issueID, "member", optedOut, "manual")
 	addTestSubscriber(t, issueID, "member", outsider, "manual")
 	addTestSubscriber(t, issueID, "agent", agentID, "manual")
+	for i, level := range []string{"mentions", "mute"} {
+		user := createNotificationMember(t, emails[4+i])
+		addTestSubscriber(t, issueID, "member", user, "manual")
+		setTestNotifyLevel(t, issueID, user, level)
+	}
 	if _, err := testPool.Exec(context.Background(),
 		`UPDATE issue_subscriber SET unsubscribed_at = now() WHERE issue_id = $1 AND user_id = $2`, issueID, optedOut); err != nil {
 		t.Fatalf("opt out: %v", err)

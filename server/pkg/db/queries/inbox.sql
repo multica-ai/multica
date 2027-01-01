@@ -167,6 +167,13 @@ AND (($2::text = 'member' AND EXISTS (
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
+-- Decide before joining or waking a snooze, in the same snapshot as the
+-- insert. Deliver supplies no excluded levels for mandatory rows or agents.
+AND NOT EXISTS (
+    SELECT 1 FROM issue_notification_level l
+    WHERE l.workspace_id = $1 AND l.issue_id = $6 AND l.user_id = $3
+      AND l.level = ANY(sqlc.arg('excluded_levels')::text[])
+)
 -- MUL-8472: a member outside a private project gets no notification about its
 -- issues, whatever their workspace role. Only project members do.
 AND NOT ($2::text = 'member' AND EXISTS (
@@ -183,7 +190,7 @@ AND NOT ($2::text = 'member' AND EXISTS (
 -- foreign key used to take. A row for an issue that is being deleted waits for
 -- the delete and then is not written, the same quiet skip as a missing
 -- recipient.
-AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 AND issue.workspace_id = $1 FOR KEY SHARE))
 RETURNING *;
 
 -- name: MarkInboxRead :one

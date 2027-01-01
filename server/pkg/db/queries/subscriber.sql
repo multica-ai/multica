@@ -147,6 +147,9 @@ FOR SHARE;
 -- A hard DELETE, not a tombstone: a tombstone means "this person chose to
 -- leave this issue" and would suppress re-subscription if they rejoin, which
 -- is not what a workspace revoke means.
+WITH cleared_levels AS (
+    DELETE FROM issue_notification_level WHERE workspace_id = $1 AND user_id = $2
+)
 DELETE FROM issue_subscriber s
 USING issue i
 WHERE s.issue_id = i.id

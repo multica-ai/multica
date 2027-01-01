@@ -111,6 +111,7 @@ type AppConfig struct {
 	// Older handlers silently ignore unknown fields, so clients with values must
 	// fail closed when this declaration is absent.
 	IssueCreatePropertiesSupported bool `json:"issue_create_properties_supported"`
+	IssueNotifyLevelSupported      bool `json:"issue_notify_level_supported"`
 	IssueBlockersSupported         bool `json:"issue_blockers_supported"`
 
 	// IssueAutoTitleSupported tells clients that POST /api/issues and
@@ -157,6 +158,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		AgentConversationStartersSupported: true,
 		WebhookPayloadConditionsSupported:  true,
 		IssueCreatePropertiesSupported:     true,
+		IssueNotifyLevelSupported:          true,
 		IssueBlockersSupported:             true,
 		IssueAutoTitleSupported:            true,
 		IssueAutoTitleLLMEnabled:           h.LLM != nil && h.LLM.Enabled(),

@@ -285,6 +285,10 @@ func loadUserPrefs(
 	return inbox.LoadPreferences(ctx, queries, parseUUID(workspaceID), uuids)
 }
 
+// failureRequester belongs to the local fanout only. It never appears in
+// inbox details or on the wire.
+type failureRequester string
+
 // issueNotification is the inbox row an issue event writes for one recipient.
 func issueNotification(
 	e events.Event,
@@ -300,7 +304,9 @@ func issueNotification(
 	details []byte,
 	prefs inbox.Preferences,
 ) inbox.Notification {
+	requester, _ := e.Payload.(failureRequester)
 	return inbox.Notification{
+		RequestedFailure: requester != "" && string(requester) == recipientID,
 		Params: db.CreateInboxItemParams{
 			ID:            dbid.NewV7(),
 			WorkspaceID:   parseUUID(workspaceID),
@@ -693,7 +699,9 @@ func notifyIssueSubscribers(
 		statusIsHandoff = true
 	}
 
-	subs, err := queries.ListIssueSubscribers(ctx, parseUUID(subscriberIssueID))
+	subs, err := queries.ListIssueDeliverySubscribers(ctx, db.ListIssueDeliverySubscribersParams{
+		WorkspaceID: parseUUID(workspaceID), IssueID: parseUUID(subscriberIssueID),
+	})
 	if err != nil {
 		slog.Error("failed to list subscribers for notification",
 			"issue_id", subscriberIssueID, "error", err)
@@ -703,9 +711,7 @@ func notifyIssueSubscribers(
 	// Batch-load notification preferences for all member subscribers.
 	var memberIDs []string
 	for _, sub := range subs {
-		if sub.UserType == "member" {
-			memberIDs = append(memberIDs, util.UUIDToString(sub.UserID))
-		}
+		memberIDs = append(memberIDs, util.UUIDToString(sub.UserID))
 	}
 	userPrefs := loadUserPrefs(ctx, queries, workspaceID, memberIDs)
 	bystander := &bystanderTier{
@@ -714,11 +720,6 @@ func notifyIssueSubscribers(
 	}
 
 	for _, sub := range subs {
-		// Only notify member-type subscribers (not agents)
-		if sub.UserType != "member" {
-			continue
-		}
-
 		subID := util.UUIDToString(sub.UserID)
 
 		// Skip the actor
@@ -731,10 +732,19 @@ func notifyIssueSubscribers(
 			continue
 		}
 
-		// ListIssueSubscribers reports this same tier, so the issue page
-		// shows what the fanout actually delivers.
-		delivery := inbox.SubscriptionDelivery(sub.Reason, userPrefs[subID],
-			func() bool { return bystander.isSomeoneElses(subID) })
+		// A parent subscription can forward child status updates. Respect
+		// the parent's filter here and the child's at insertion, including
+		// on the independent project path.
+		if subscriberIssueID != targetIssueID && (sub.Level == "mute" || sub.Level == "mentions") {
+			continue
+		}
+		// An explicit choice supersedes the passive tier. Deliver still
+		// applies global mutes and checks the target's level atomically.
+		delivery := inbox.DeliveryAll
+		if sub.Level == "default" {
+			delivery = inbox.SubscriptionDelivery(sub.Reason, userPrefs[subID],
+				func() bool { return bystander.isSomeoneElses(subID) })
+		}
 		switch delivery {
 		case inbox.DeliveryDelegated:
 			if !deliverDelegated(notifType, statusIsHandoff) {
@@ -1468,12 +1478,21 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			settleEndedTask(ctx, pool, queries, bus, e.WorkspaceID, issueID, taskID)
 		}
 
+		var requester string
+		if id, err := util.ParseUUID(taskID); !hasRecovery && err == nil && util.UUIDToString(issue.WorkspaceID) == e.WorkspaceID {
+			task, err := queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: id, WorkspaceID: issue.WorkspaceID})
+			if err == nil && task.IssueID == issue.ID {
+				requester, _ = runRequester(ctx, queries, e.WorkspaceID, issueID, id)
+			}
+		}
+
 		notifySubscribers(ctx, queries, bus, issueID, issue.Status, e.WorkspaceID,
 			events.Event{
 				Type:        e.Type,
 				WorkspaceID: e.WorkspaceID,
 				ActorType:   "agent",
 				ActorID:     agentID,
+				Payload:     failureRequester(requester),
 			},
 			exclude, "task_failed", "action_required",
 			issue.Title, "",

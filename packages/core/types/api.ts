@@ -3,8 +3,11 @@ import type { IssuePropertyValues, PropertyFilterValue } from "./property";
 import type { MemberRole } from "./workspace";
 import type { Project, ProjectStatus } from "./project";
 
+import type { IssueNotifyLevel } from "./subscriber";
+
 // Issue API
 export interface CreateIssueRequest {
+  notify_level?: IssueNotifyLevel;
  blocked_by?: string[];
   title: string;
   description?: string;

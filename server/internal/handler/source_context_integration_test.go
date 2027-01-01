@@ -269,7 +269,8 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 		"mode":          "manual",
 		"capture_token": preview.CaptureToken,
 		"issue": map[string]any{
-			"title": "new independent task", "description": "new instructions", "status": "todo", "priority": "none", "stage": 2,
+			"notify_level": "mute",
+			"title":        "new independent task", "description": "new instructions", "status": "todo", "priority": "none", "stage": 2,
 		},
 	}), "commentId", selectedID)
 	testHandler.CreateCommentSubIssue(createRecorder, createRequest)
@@ -281,6 +282,10 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 		t.Fatalf("decode created issue: %v", err)
 	}
 	targetIssueID = created.ID
+	var level string
+	if err := testPool.QueryRow(ctx, `SELECT level FROM issue_notification_level WHERE issue_id = $1 AND user_id = $2`, targetIssueID, testUserID).Scan(&level); err != nil || level != "mute" {
+		t.Fatalf("manual sub-issue notification level = %q, err = %v", level, err)
+	}
 	if created.ParentIssueID == nil || *created.ParentIssueID != sourceIssueID || created.Stage == nil || *created.Stage != 2 {
 		t.Fatalf("created relation = parent %#v stage %#v", created.ParentIssueID, created.Stage)
 	}

@@ -5,6 +5,16 @@ import { useAuthStore } from "../auth";
 import type { MemberRole, MemberWithUser } from "../types";
 import { memberListOptions } from "../workspace/queries";
 
+// Member-only requests must wait for a positive match. !useIsGuest(wsId)
+// is also true before membership resolves and during workspace switches.
+export function isFullWorkspaceMember(
+  wsId: string,
+  member: Pick<MemberWithUser, "workspace_id" | "role"> | null,
+): boolean {
+  return !!wsId && member?.workspace_id === wsId &&
+    (member.role === "member" || member.role === "admin" || member.role === "owner");
+}
+
 /**
  * Resolves the current user's membership in the given workspace. Single source
  * of truth for "what role am I" — replaces ad-hoc `members.find(...)` lookups
