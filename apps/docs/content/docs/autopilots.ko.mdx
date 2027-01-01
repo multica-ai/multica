@@ -133,6 +133,10 @@ Actions에는 상태 단어(`opened`, `merged`, `closed`)가 아니라 동작 �
 
 CLI의 `--event-filters-file`로도 이 필터들을 모두 설정할 수 있습니다. 업데이트할 때 필터 옵션을 생략하면 기존 설정이 유지되고, `--clear-event-filters`를 지정하면 필터를 명시적으로 삭제하여 모든 이벤트를 받습니다. JSON 형식과 명령은 [CLI 예시](/cli#webhook-event-filters)를 참고하세요.
 
+웹훅을 만든 후 `pull_request` 규칙에서 **같은 GitHub PR에 기존 태스크 재사용**을 켭니다.
+
+이슈 생성 모드에서 필터 파일의 GitHub `pull_request` 규칙에 `"reuse_pr_issue": true`를 추가하면 같은 오토파일럿에서 저장소와 PR 번호별로 이슈를 재사용합니다. 일치하는 `opened` 및 `synchronize` 이벤트는 각각 실행되며 업데이트는 진행 중인 작업이 끝날 때까지 기다립니다. 기본값은 전송마다 새 이슈를 생성합니다.
+
 ### Webhook URL 보호
 
 <Callout type="warning">

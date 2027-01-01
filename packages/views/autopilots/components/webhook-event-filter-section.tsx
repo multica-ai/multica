@@ -5,6 +5,7 @@ import { X, Plus, Filter, ExternalLink } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Button } from "@multica/ui/components/ui/button";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import {
   Select,
@@ -39,6 +40,7 @@ interface WebhookEventFilterSectionProps {
   // Set once a save was attempted: incomplete fields are marked from then on,
   // and the first of them takes focus.
   showErrors: boolean;
+  createsIssues?: boolean;
 }
 
 const INPUT =
@@ -53,10 +55,12 @@ export function WebhookEventFilterSection({
   drafts,
   onChange,
   showErrors,
+  createsIssues,
 }: WebhookEventFilterSectionProps) {
   const { t, i18n } = useT("autopilots");
   const idPrefix = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const reuseSupported = useConfigStore((state) => state.webhookPRIssueReuseSupported);
   const payloadSupported = useConfigStore((state) => state.webhookPayloadConditionsSupported);
   const { errors } = resolveEventFilterDrafts(drafts);
   const docsHref = isTraditionalChinese(i18n.language)
@@ -132,6 +136,9 @@ export function WebhookEventFilterSection({
       </div>
 
       {drafts.map((rule) => {
+        const actions = rule.actions.split(",").map((a) => a.trim()).filter(Boolean);
+        const showReuse = createsIssues && reuseSupported && rule.event.trim() === "pull_request" &&
+          (actions.length === 0 || actions.some((a) => a === "opened" || a === "synchronize"));
         const eventError = showErrors ? errors.events[rule.key] : undefined;
         const eventErrorId = `${idPrefix}-${rule.key}-event-error`;
         const canAddCondition = payloadSupported && rule.conditions.length < MAX_CONDITIONS;
@@ -182,6 +189,20 @@ export function WebhookEventFilterSection({
                 </Button>
               </TooltipHint>
             </div>
+
+            {showReuse && (
+              <div className="flex items-center justify-between gap-3">
+                <span id={`${idPrefix}-${rule.key}-reuse`}>
+                  {t(($) => $.dialog.event_filter_reuse_pr_issue)}
+                </span>
+                <Switch
+                  size="sm"
+                  aria-labelledby={`${idPrefix}-${rule.key}-reuse`}
+                  checked={rule.reusePRIssue === true}
+                  onCheckedChange={(reusePRIssue) => updateRule(rule.key, { reusePRIssue })}
+                />
+              </div>
+            )}
 
             {rule.conditions.length > 0 && (
               <div className="space-y-2">

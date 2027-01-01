@@ -25,6 +25,7 @@ export interface ConditionRowDraft {
 }
 
 export interface EventFilterDraft {
+  reusePRIssue?: boolean;
   key: string;
   event: string;
   actions: string;
@@ -91,6 +92,7 @@ export function draftsFromEventFilters(filters: WebhookEventFilter[]): EventFilt
   return filters.map((f) => ({
     key: draftKey("r"),
     event: f.event,
+    ...(f.reuse_pr_issue ? { reusePRIssue: true } : {}),
     actions: (f.actions ?? []).join(", "),
     conditions: (f.conditions ?? []).map(conditionToDraft),
   }));
@@ -143,6 +145,7 @@ export function resolveEventFilterDrafts(drafts: EventFilterDraft[]): ResolvedEv
       if (condition) conditions.push(condition);
     }
     const filter: WebhookEventFilter = { event };
+    if (draft.reusePRIssue && event === "pull_request") filter.reuse_pr_issue = true;
     if (actions.length > 0) filter.actions = actions;
     if (conditions.length > 0) filter.conditions = conditions;
     filters.push(filter);

@@ -349,6 +349,7 @@
     "event_filter_actions_placeholder": "액션 (선택)",
     "event_filter_add_rule": "규칙 추가",
     "event_filter_event_label": "이벤트",
+    "event_filter_reuse_pr_issue": "같은 GitHub PR에 기존 태스크 재사용",
     "event_filter_actions_label": "액션",
     "event_filter_new_rule_label": "새 규칙",
     "event_filter_condition_label": "조건",

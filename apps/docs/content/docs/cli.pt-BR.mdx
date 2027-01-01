@@ -449,6 +449,7 @@ Cada item também pode incluir `conditions`, usando as mesmas regras de campo de
 ```json
 {
   "event": "pull_request",
+  "reuse_pr_issue": false,
   "conditions": [
     { "path": "pull_request.draft", "op": "equals", "value": false },
     { "path": "pull_request.base.ref", "op": "equals", "value": "main" }

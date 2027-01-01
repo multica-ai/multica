@@ -89,6 +89,7 @@ export interface WebhookPayloadCondition {
 }
 
 export interface WebhookEventFilter {
+  reuse_pr_issue?: boolean;
   event: string;
   actions?: string[];
   // Every condition must hold for the filter to match.

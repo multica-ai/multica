@@ -352,6 +352,7 @@
     "event_filter_actions_placeholder": "Действия (необязательно)",
     "event_filter_add_rule": "Добавить правило",
     "event_filter_event_label": "Событие",
+    "event_filter_reuse_pr_issue": "Использовать одну задачу на каждый PR в GitHub",
     "event_filter_actions_label": "Действия",
     "event_filter_new_rule_label": "Новое правило",
     "event_filter_condition_label": "Условие",

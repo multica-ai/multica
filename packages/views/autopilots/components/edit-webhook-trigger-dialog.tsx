@@ -27,11 +27,13 @@ export function EditWebhookTriggerDialog({
   onOpenChange,
   autopilotId,
   trigger,
+  createsIssues,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   autopilotId: string;
   trigger: AutopilotTrigger;
+  createsIssues?: boolean;
 }) {
   if (!open) return null;
   return (
@@ -39,6 +41,7 @@ export function EditWebhookTriggerDialog({
       onOpenChange={onOpenChange}
       autopilotId={autopilotId}
       trigger={trigger}
+      createsIssues={createsIssues}
     />
   );
 }
@@ -47,10 +50,12 @@ function EditWebhookTriggerDialogBody({
   onOpenChange,
   autopilotId,
   trigger,
+  createsIssues,
 }: {
   onOpenChange: (open: boolean) => void;
   autopilotId: string;
   trigger: AutopilotTrigger;
+  createsIssues?: boolean;
 }) {
   const { t } = useT("autopilots");
   const updateTrigger = useUpdateAutopilotTrigger();
@@ -118,7 +123,12 @@ function EditWebhookTriggerDialogBody({
       <DialogContent className="sm:max-w-lg">
         <DialogTitle>{t(($) => $.edit_webhook_dialog.title)}</DialogTitle>
         <div className="min-w-0 space-y-4 pt-2">
-          <WebhookEventFilterSection drafts={drafts} onChange={setDrafts} showErrors={showErrors} />
+          <WebhookEventFilterSection
+            drafts={drafts}
+            onChange={setDrafts}
+            showErrors={showErrors}
+            createsIssues={createsIssues}
+          />
 
           <div>
             <label className="text-caption font-medium text-muted-foreground">

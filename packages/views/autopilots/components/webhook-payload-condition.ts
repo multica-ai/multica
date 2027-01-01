@@ -102,6 +102,7 @@ export function serializeEventFilters(filters: WebhookEventFilter[]): string {
     filters.map((f) => ({
       event: f.event,
       actions: f.actions ?? [],
+      reuse_pr_issue: f.reuse_pr_issue ?? false,
       conditions: f.conditions ?? [],
     })),
   );

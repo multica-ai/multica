@@ -382,6 +382,27 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDe
 	return i, err
 }
 
+const deferPullRequestDelivery = `-- name: DeferPullRequestDelivery :execrows
+UPDATE webhook_delivery
+SET available_at = now() + interval '15 seconds',
+    lease_token = NULL, lease_expires_at = NULL
+WHERE id = $1 AND lease_token = $2 AND status = 'queued'
+`
+
+type DeferPullRequestDeliveryParams struct {
+	ID         pgtype.UUID `json:"id"`
+	LeaseToken pgtype.UUID `json:"lease_token"`
+}
+
+// Waiting for a previous review does not consume the transport retry budget.
+func (q *Queries) DeferPullRequestDelivery(ctx context.Context, arg DeferPullRequestDeliveryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deferPullRequestDelivery, arg.ID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteWebhookDeliveriesForTrigger = `-- name: DeleteWebhookDeliveriesForTrigger :exec
 DELETE FROM webhook_delivery
 WHERE autopilot_id = $1

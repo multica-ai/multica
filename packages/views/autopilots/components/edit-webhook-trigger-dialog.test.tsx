@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { configStore } from "@multica/core/config";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -42,7 +43,7 @@ function trigger(overrides: Partial<AutopilotTrigger> = {}): AutopilotTrigger {
   };
 }
 
-function renderDialog(trig: AutopilotTrigger = trigger()) {
+function renderDialog(trig: AutopilotTrigger = trigger(), createsIssues = true) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onOpenChange = vi.fn();
   const tree = (next: AutopilotTrigger) => (
@@ -52,6 +53,7 @@ function renderDialog(trig: AutopilotTrigger = trigger()) {
         onOpenChange={onOpenChange}
         autopilotId={AUTOPILOT_ID}
         trigger={next}
+        createsIssues={createsIssues}
       />
     </QueryClientProvider>
   );
@@ -68,6 +70,49 @@ beforeEach(() => {
 });
 
 describe("EditWebhookTriggerDialog", () => {
+  const reuse = { name: "Reuse one issue per GitHub PR" };
+
+  afterEach(() => configStore.getState().setWebhookPRIssueReuseSupported(false));
+
+  it("offers reuse on a new PR rule and saves the choice", async () => {
+    configStore.getState().setWebhookPRIssueReuseSupported(true);
+    const user = userEvent.setup();
+    renderDialog(trigger({ event_filters: [] }));
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    expect(screen.queryByRole("switch", reuse)).toBeNull();
+    await user.keyboard("pull_request");
+    const toggle = screen.getByRole("switch", reuse);
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await user.click(saveButton());
+    expect(mockUpdateTrigger.mock.calls[0]?.[0].event_filters).toEqual([
+      { event: "pull_request", reuse_pr_issue: true },
+    ]);
+  });
+
+  it("detects a change to the reuse switch alone", async () => {
+    configStore.getState().setWebhookPRIssueReuseSupported(true);
+    const user = userEvent.setup();
+    renderDialog(trigger({ event_filters: [{ event: "pull_request", reuse_pr_issue: true }] }));
+    const toggle = screen.getByRole("switch", reuse);
+    expect(toggle).toBeChecked();
+    expect(saveButton()).toBeDisabled();
+    await user.click(toggle);
+    await user.click(saveButton());
+    expect(mockUpdateTrigger.mock.calls[0]?.[0].event_filters).toEqual([{ event: "pull_request" }]);
+  });
+
+  it("hides reuse on older servers", () => {
+    renderDialog();
+    expect(screen.queryByRole("switch", reuse)).toBeNull();
+  });
+
+  it("hides reuse outside Create issue mode", () => {
+    configStore.getState().setWebhookPRIssueReuseSupported(true);
+    renderDialog(trigger(), false);
+    expect(screen.queryByRole("switch", reuse)).toBeNull();
+  });
+
   it("writes an added rule to this webhook as its whole filter list", async () => {
     const user = userEvent.setup();
     const { onOpenChange } = renderDialog();

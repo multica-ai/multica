@@ -133,6 +133,10 @@ An empty array expanded by `*` satisfies `not_equals`; a missing path still fail
 
 You can also configure these filters entirely through the CLI with `--event-filters-file`. Updating without either filter option preserves existing filters; `--clear-event-filters` explicitly removes them and accepts all events. See the [CLI examples](/cli#webhook-event-filters) for the JSON format and commands.
 
+After creating a webhook, edit its `pull_request` rule and turn on **Reuse one issue per GitHub PR**.
+
+In **Create issue** mode, add `"reuse_pr_issue": true` to the GitHub `pull_request` rule in your filter file to keep one issue per repository and PR within this autopilot. Each matching `opened` or `synchronize` event still gets a run. Updates wait for active work on that issue to finish. By default each delivery creates a separate issue.
+
 ### Protect the webhook URL
 
 <Callout type="warning">

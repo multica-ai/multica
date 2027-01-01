@@ -148,8 +148,17 @@ func sessionReportContracts() map[string]sessionReportContract {
 		},
 		"antigravity": {script: contractStreamLine(`{"event":"init","conversation_id":"%s","init":{}}`)},
 		"dsh": {
-			script: contractStreamScript(`printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
-printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"`),
+			// Execute writes the initial command before it reads stdout. Even
+			// on failure the fake must consume it before closing the pipe.
+			script: `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "9999.9.9"; exit 0; fi
+IFS= read -r command || exit 1
+if [ "$FAKE_MODE" = setup-failure ]; then echo "startup failed" >&2; exit 1; fi
+printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
+printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"
+if [ "$FAKE_MODE" = crash ]; then exit 1; fi
+exec sleep 60
+`,
 			cfg: Config{TaskID: "task-1"},
 		},
 		"copilot": {

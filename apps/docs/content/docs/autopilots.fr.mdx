@@ -133,6 +133,10 @@ Un tableau vide développé par `*` satisfait `not_equals` ; un chemin absent é
 
 Vous pouvez aussi configurer entièrement ces filtres via le CLI avec `--event-filters-file`. Une mise à jour sans option de filtrage conserve les filtres existants ; `--clear-event-filters` les supprime explicitement et accepte tous les événements. Voir les [exemples CLI](/cli#webhook-event-filters) pour le format JSON et les commandes.
 
+Après avoir créé le webhook, modifiez la règle `pull_request` et activez **Réutiliser la même tâche pour chaque PR GitHub**.
+
+En mode de création de ticket, ajoutez `"reuse_pr_issue": true` à la règle GitHub `pull_request` du fichier de filtres pour réutiliser un ticket par dépôt et par PR dans cet autopilote. Chaque événement `opened` ou `synchronize` correspondant lance une exécution distincte qui attend la fin du travail en cours. Par défaut, chaque livraison crée un ticket.
+
 ### Protéger l'URL du webhook
 
 <Callout type="warning">

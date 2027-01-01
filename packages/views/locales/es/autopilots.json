@@ -350,6 +350,7 @@
     "event_filter_actions_placeholder": "Acciones (opcional)",
     "event_filter_add_rule": "Añadir regla",
     "event_filter_event_label": "Evento",
+    "event_filter_reuse_pr_issue": "Reutilizar una tarea por cada PR de GitHub",
     "event_filter_actions_label": "Acciones",
     "event_filter_new_rule_label": "Nueva regla",
     "event_filter_condition_label": "Condición",

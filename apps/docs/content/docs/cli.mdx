@@ -464,6 +464,7 @@ Each row may also include `conditions`, using the same payload-field rules as th
 ```json
 {
   "event": "pull_request",
+  "reuse_pr_issue": false,
   "conditions": [
     { "path": "pull_request.draft", "op": "equals", "value": false },
     { "path": "pull_request.base.ref", "op": "equals", "value": "main" }

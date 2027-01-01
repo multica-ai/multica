@@ -133,6 +133,10 @@ Actions 请填写动作词（`open`、`update`、`reopen`、`merge`、`close`）
 
 也可以通过 CLI 的 `--event-filters-file` 完整配置这些条件。更新时不传过滤参数就保留原值；`--clear-event-filters` 明确清空条件、恢复接收所有事件。JSON 格式和命令见 [CLI 示例](/cli#webhook-event-filters)。
 
+创建 Webhook 后，编辑 `pull_request` 规则，开启「同一 GitHub PR 复用同一个任务」。
+
+在「创建任务」模式下，在过滤文件的 GitHub `pull_request` 规则中添加 `"reuse_pr_issue": true`，同一自动化便会按仓库和 PR 编号复用任务。每次匹配的 `opened` 或 `synchronize` 事件仍会单独运行，后续更新会等待当前任务执行结束。默认情况下，每次投递都会创建新任务。
+
 ### 保护 Webhook URL
 
 <Callout type="warning">
