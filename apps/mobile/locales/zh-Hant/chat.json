@@ -65,6 +65,11 @@
     "retrying": "重試中",
     "needs_verification": "請在網頁或桌面端完成兩步驟驗證"
   },
+  "jump": {
+    "to_latest": "跳到最新",
+    "new_reply": "新回覆",
+    "replying": "正在回覆"
+  },
   "alerts": {
     "no_permission_title": "無權執行該 AI 代理",
     "no_permission_message": "你已無權執行該 AI 代理，訊息未傳送。請聯絡該 AI 代理的所有者申請權限。",
