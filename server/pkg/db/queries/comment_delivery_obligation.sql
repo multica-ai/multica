@@ -82,6 +82,17 @@ RETURNING *;
 SELECT * FROM comment_delivery_obligation
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id;
 
+-- name: CountRecentAgentCommentTriggerTasks :one
+-- Runs that agent-authored comments started for this (issue, agent) pair in
+-- the recent window. Human-authored comments are excluded so a person can
+-- always restart the pair after the loop breaker pauses it.
+SELECT count(*) FROM agent_task_queue t
+JOIN comment c ON c.id = t.trigger_comment_id
+WHERE t.issue_id = @issue_id
+  AND t.agent_id = @agent_id
+  AND c.author_type = 'agent'
+  AND t.created_at > @since;
+
 -- name: DeleteCommentDeliveryObligation :exec
 -- A drain of an older comment revision must not settle a later edit.
 DELETE FROM comment_delivery_obligation

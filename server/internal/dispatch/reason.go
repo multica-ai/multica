@@ -106,6 +106,10 @@ const (
 	// but the squad's handoff guard (round or daily limit) sent it to the squad
 	// leader instead. The leader's run covers the comment.
 	ReasonHandedToLeader ReasonCode = "handed_to_leader"
+	// ReasonAgentCommentRunCap: this (issue, agent) pair already started the
+	// hourly allowance of runs triggered by agent-authored comments. The guard
+	// breaks agent-to-agent loops; human comments still trigger the agent.
+	ReasonAgentCommentRunCap ReasonCode = "agent_comment_run_cap"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )
