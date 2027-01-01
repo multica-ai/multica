@@ -260,8 +260,7 @@ const MODEL_PRICING: Record<
 
   // -- Google: https://ai.google.dev/gemini-api/docs/pricing (2026-10-19;
   //    Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and Carbon
-  //    2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS use the rates that
-  //    start 2027-01-01, checked 2026-12-30).
+  //    2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS 2027-01-01).
   //    Standard API-equivalent token estimates, not subscription charges.
   //    Gemini 4 cache writes move to 1.25x input on 2027-01-12. Update the
   //    static rows then.
@@ -546,10 +545,10 @@ const MODEL_PRICING: Record<
   "cursor/gemini-4-argon":       { input: 2,    output: 10,   cacheRead: 0.1,   cacheWrite: 0 },
   "cursor/gemini-4-carbon":      { input: 4,    output: 20,   cacheRead: 0.2,   cacheWrite: 0 },
   "cursor/gemini-4-hydrogen":    { input: 1.5,  output: 7.5,  cacheRead: 0.075, cacheWrite: 0 },
-  "cursor/gemini-3.8-flash":     { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
+  "cursor/gemini-3.8-flash":     { input: 1.5,  output: 7.5,  cacheRead: 0.15,  cacheWrite: 0 },
+  // Cursor lists 3.7 Flash below, and 3.5 Flash output above, Google's
+  // rerouted rates used by the bare rows; Cursor's sheet is the bill here.
   "cursor/gemini-3.7-flash":     { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
-  // Cursor bills 3.5 Flash output above Google's rerouted rate used by the
-  // bare row; Cursor's sheet is the bill here.
   "cursor/gemini-3.6-flash":     { input: 1.5,  output: 7.5,  cacheRead: 0.15,  cacheWrite: 0 },
   "cursor/gemini-3.5-flash":     { input: 1.5,  output: 9,    cacheRead: 0.15,  cacheWrite: 0 },
   "cursor/gemini-3.1-pro":       { input: 2,    output: 12,   cacheRead: 0.2,   cacheWrite: 0 },

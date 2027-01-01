@@ -657,7 +657,7 @@ describe("estimateCost", () => {
     }
   });
 
-  it("prices Cursor's 3.5 and 3.6 Flash at Cursor's sheet, not Google's routed rate", () => {
+  it("prices Cursor's 3.5 to 3.8 Flash at Cursor's sheet, not Google's routed rate", () => {
     const cost = (model: string) =>
       estimateCost({ ...zeroUsage, provider: "cursor", model,
         input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_tokens: 1_000_000,
@@ -665,6 +665,7 @@ describe("estimateCost", () => {
     expect(cost("gemini-3.5-flash")).toBeCloseTo(1.5 + 9 + 0.15, 5);
     expect(cost("gemini-3.6-flash-high")).toBeCloseTo(1.5 + 7.5 + 0.15, 5);
     expect(cost("gemini-3.7-flash-high")).toBeCloseTo(0.75 + 3.75 + 0.075, 5);
+    expect(cost("gemini-3.8-flash-high")).toBeCloseTo(1.5 + 7.5 + 0.15, 5);
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {

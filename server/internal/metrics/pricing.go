@@ -100,9 +100,8 @@ var modelPrices = map[string]ModelPrice{
 	"minimax:m2.7-highspeed": {Provider: "minimax", Model: "m2.7-highspeed", InputPerM: 0.60, CacheReadPerM: 0.06, CacheWritePerM: 0.375, OutputPerM: 2.40},
 	// Google standard token prices: ai.google.dev/gemini-api/docs/pricing
 	// (2026-10-19; Gemini 4 Neon and Hydrogen 2026-11-23; Gemini 4 Argon and
-	// Carbon 2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS use the rates
-	// that start 2027-01-01, checked 2026-12-30). Mirror
-	// packages/views/runtimes/utils.ts.
+	// Carbon 2026-12-01; Flash 3.5-3.8, Robotics and 3.8 TTS
+	// 2027-01-01). Mirror packages/views/runtimes/utils.ts.
 	// Gemini 4 cache writes move to 1.25x input on 2027-01-12. Update these
 	// static rows then.
 	// As documented at ai.google.dev/gemini-api/docs/deprecations, 3.5 Flash

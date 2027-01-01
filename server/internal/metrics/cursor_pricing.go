@@ -81,7 +81,7 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"gemini-4-argon", 2, 10, 0.1, 0},
 	{"gemini-4-carbon", 4, 20, 0.2, 0},
 	{"gemini-4-hydrogen", 1.5, 7.5, 0.075, 0},
-	{"gemini-3.8-flash", 0.75, 3.75, 0.075, 0},
+	{"gemini-3.8-flash", 1.5, 7.5, 0.15, 0},
 	{"gemini-3.7-flash", 0.75, 3.75, 0.075, 0},
 	{"gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
 	{"gemini-3.5-flash", 1.5, 9, 0.15, 0},
