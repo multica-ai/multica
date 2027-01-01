@@ -204,10 +204,10 @@ func TestOmpWindowBudget(t *testing.T) {
 		return snap.Windows
 	}
 	const blocked = `{"provider":"anthropic","limits":[
-		{"amount":{"usedFraction":1},"window":{"id":"5h","resetsAt":1800000100000}},
-		{"status":"exhausted","window":{"id":"7d","resetsAt":1800000100000}},
-		{"status":"exhausted","window":{"id":"7d","resetsAt":1800000300000}},
-		{"amount":{"usedFraction":0.9},"window":{"id":"7d","resetsAt":1800000100000}}]}`
+		{"amount":{"usedFraction":1},"window":{"id":"5h","resetsAt":1800003600000}},
+		{"status":"exhausted","window":{"id":"7d","resetsAt":1800003600000}},
+		{"status":"exhausted","window":{"id":"7d","resetsAt":1800010800000}},
+		{"amount":{"usedFraction":0.9},"window":{"id":"7d","resetsAt":1800003600000}}]}`
 	reports := make([]string, 8)
 	for i := range reports {
 		reports[i] = blocked
@@ -215,12 +215,30 @@ func TestOmpWindowBudget(t *testing.T) {
 	if w := parse(reports); len(w) != 16 || w[15].Label != "Anthropic #8 · Weekly" {
 		t.Fatalf("collapsed too early: %+v", w)
 	}
-	reports = append(reports, `{"provider":"anthropic","policy":{"state":"inside-reserve"},"limits":[
-		{"amount":{"usedFraction":0.1},"window":{"resetsAt":1800000200000}}]}`)
-	if w := parse(reports); len(w) != 1 || w[0].Status != RateLimitStatusRejected || w[0].ResetsAt.Unix() != 1800000200 {
-		t.Fatalf("wrong pool recovery: %+v", w)
+	const reserved = `{"provider":"anthropic","policy":{"state":"inside-reserve","reservePct":10},"limits":[
+		{"amount":{"usedFraction":0.95},"window":{"id":"5h","resetsAt":1800000600000}},
+		{"amount":{"usedFraction":0.92},"window":{"id":"7d","resetsAt":1800259200000}}]}`
+	if w := parse([]string{reserved, blocked}); len(w) != 4 || w[0].Status != RateLimitStatusRejected || w[1].Status != RateLimitStatusRejected {
+		t.Fatalf("both windows are within reserve: %+v", w)
 	}
-	reports = append(reports,
+	mixed := strings.NewReplacer("inside-reserve", "exhausted", "0.95", "1", "0.92", "0.90").Replace(reserved)
+	for _, tc := range []struct {
+		report string
+		want   time.Duration
+	}{
+		{reserved, 3 * time.Hour},
+		{mixed, 3 * time.Hour},
+		{strings.Replace(reserved, "7d", "5h", 1), 3 * time.Hour},
+		{strings.Replace(reserved, "0.92", "0.8", 1), 10 * time.Minute},
+		{strings.Replace(reserved, "1800259200000", "null", 1), 3 * time.Hour},
+		{strings.Replace(reserved, "1800259200000", "1800000000000", 1), 3 * time.Hour},
+	} {
+		w := parse(append(reports, tc.report))
+		if len(w) != 1 || w[0].Status != RateLimitStatusRejected || w[0].ResetsAt == nil || !w[0].ResetsAt.Equal(now.Add(tc.want)) {
+			t.Fatalf("pool recovery for %s: got %+v, want %v", tc.report, w, now.Add(tc.want))
+		}
+	}
+	reports = append(reports, reserved,
 		`{"provider":"anthropic","limits":[{"amount":{"usedFraction":0.05}},{"amount":{"usedFraction":0.7}}]}`,
 		`{"provider":"anthropic","limits":[{"amount":{"usedFraction":0.2},"window":{"id":"5h","resetsAt":1800000400000}}]}`)
 	w := parse(reports)

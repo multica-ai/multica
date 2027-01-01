@@ -45,7 +45,8 @@ func probeOmpRateLimits(ctx context.Context, cmd Command) (*RateLimitSnapshot, e
 type ompUsageReport struct {
 	Provider string `json:"provider"`
 	Policy   struct {
-		State string `json:"state"`
+		State      string   `json:"state"`
+		ReservePct *float64 `json:"reservePct"`
 	} `json:"policy"`
 	Limits []ompUsageLimit `json:"limits"`
 }
@@ -170,22 +171,35 @@ func (r ompUsageReport) planLimits() []*ompUsageLimit {
 	return models
 }
 
-func tighterOmpWindow(w, other RateLimitWindow) bool {
+func ompFutureReset(w RateLimitWindow, now time.Time) *time.Time {
+	if w.ResetsAt != nil && w.ResetsAt.After(now) {
+		return w.ResetsAt
+	}
+	return nil
+}
+
+func tighterOmpWindow(w, other RateLimitWindow, now time.Time) bool {
 	rejected, otherRejected := w.Status == RateLimitStatusRejected, other.Status == RateLimitStatusRejected
 	if rejected != otherRejected {
 		return rejected
 	}
 	if rejected {
 		// Both must reset before the account recovers. An unknown reset wins.
-		return other.ResetsAt != nil && (w.ResetsAt == nil || w.ResetsAt.After(*other.ResetsAt))
+		reset, otherReset := ompFutureReset(w, now), ompFutureReset(other, now)
+		return otherReset != nil && (reset == nil || reset.After(*otherReset))
 	}
 	return *w.UsedPercent > *other.UsedPercent
 }
 
-func (r ompUsageReport) account() ompAccount {
+func (r ompUsageReport) account(now time.Time) ompAccount {
 	var a ompAccount
 	periods := make(map[string]int)
 	limits := r.planLimits()
+	rejectAt := 100.0
+	if pct := r.Policy.ReservePct; pct != nil {
+		// Match omp's inclusive reserve check with its 1e-9 fraction tolerance.
+		rejectAt -= min(100, max(0, *pct)) + 1e-7
+	}
 	for _, limit := range limits {
 		used := limit.usedPercent()
 		if used == nil && limit.Status != "exhausted" {
@@ -196,14 +210,14 @@ func (r ompUsageReport) account() ompAccount {
 			Label: period, Kind: kind, WindowMinutes: minutes, UsedPercent: used,
 			ResetsAt: parseFlexibleTimestamp(limit.Window.ResetsAt), Status: RateLimitStatusAllowed,
 		}
-		if limit.Status == "exhausted" || *used >= 100 {
+		if limit.Status == "exhausted" || *used >= rejectAt {
 			w.Status = RateLimitStatusRejected
 		} else if limit.Status == "warning" {
 			w.Status = RateLimitStatusWarning
 		}
 		// Keep a single canonical period suffix for the UI's label parser.
 		if i, ok := periods[period]; ok {
-			if tighterOmpWindow(w, a.windows[i]) {
+			if tighterOmpWindow(w, a.windows[i], now) {
 				a.windows[i] = w
 			}
 		} else {
@@ -212,14 +226,14 @@ func (r ompUsageReport) account() ompAccount {
 		}
 	}
 	for i, w := range a.windows {
-		if tighterOmpWindow(w, a.windows[a.tightest]) {
+		if tighterOmpWindow(w, a.windows[a.tightest], now) {
 			a.tightest = i
 		}
 	}
-	// Without shared windows, omp's aggregate exhaustion can come from a
-	// filtered model or balance. A reserve still blocks routing before 100%.
+	// Fall back to account state when the threshold is missing. Filtered
+	// model or balance limits can also cause aggregate exhaustion.
 	exhausted := r.Policy.State == "exhausted" && len(limits) == len(r.Limits)
-	if len(a.windows) > 0 && (r.Policy.State == "inside-reserve" || exhausted) {
+	if r.Policy.ReservePct == nil && len(a.windows) > 0 && (r.Policy.State == "inside-reserve" || exhausted) {
 		a.windows[a.tightest].Status = RateLimitStatusRejected
 	}
 	return a
@@ -237,7 +251,7 @@ func parseOmpUsage(out []byte, now time.Time) (*RateLimitSnapshot, error) {
 	var providers []string
 	total := 0
 	for _, report := range payload.Reports {
-		account := report.account()
+		account := report.account(now)
 		if len(account.windows) == 0 {
 			continue
 		}
@@ -307,23 +321,9 @@ func summarizeOmpPool(name string, accounts []ompAccount, now time.Time) []RateL
 			}
 			continue
 		}
-		// An account resumes after its last blocking window resets.
-		var latest *time.Time
-		for _, limit := range account.windows {
-			if limit.Status != RateLimitStatusRejected {
-				continue
-			}
-			t := limit.ResetsAt
-			if t == nil || !t.After(now) {
-				latest = nil
-				break
-			}
-			if latest == nil || t.After(*latest) {
-				latest = t
-			}
-		}
-		if latest != nil && (earliest == nil || latest.Before(*earliest)) {
-			earliest = latest
+		// The tightest window is the account's last blocker.
+		if reset := ompFutureReset(w, now); reset != nil && (earliest == nil || reset.Before(*earliest)) {
+			earliest = reset
 		}
 	}
 	pool := RateLimitWindow{
