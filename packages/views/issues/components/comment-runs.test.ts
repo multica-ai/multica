@@ -1127,4 +1127,131 @@ describe("supplementsBeforeReply and late guidance anchoring", () => {
       "run:c3-r2",
     ]);
   });
+
+  it("keeps the row below post-reply guidance when stopped or failed, and folds back on silent completion", () => {
+    const activeRun = task("run", {
+      status: "running",
+      created_at: "2026-09-07T10:24:15Z",
+      trigger_comment_id: "root",
+      delivered_comment_ids: ["root"],
+      supplement_comment_ids: ["late"],
+    });
+    const laterComment = comment("laterComment", {
+      parent_id: "root",
+      created_at: "2026-09-07T10:44:00Z",
+    });
+
+    const activeView = buildCommentRunView([activeRun], [root, reply, late, laterComment]);
+    const activeOrder = orderThreadWithRuns(
+      root,
+      activeView.timeline.filter((e) => e.id !== root.id),
+      activeView.runs.get(root.id) ?? [],
+    ).map((row) => ("run" in row ? `run:${row.run.anchorCommentId}:${row.run.hasReply}` : row.id));
+    expect(activeOrder).toEqual(["reply", "late", "run:late:false", "laterComment"]);
+
+    // 1. Stopping (cancelling) the steered run keeps its card in the exact same
+    // slot below `late` instead of jumping back up onto `reply` (#13545).
+    const cancelledRun = {
+      ...activeRun,
+      status: "cancelled" as const,
+      completed_at: "2026-09-07T10:45:00Z",
+    };
+    const cancelledView = buildCommentRunView(
+      [cancelledRun],
+      [root, reply, late, laterComment],
+      activeView.runs,
+      undefined,
+      activeView.earlierLogs,
+    );
+    expect(cancelledView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: late.id,
+      commentId: late.id,
+      hasReply: false,
+    });
+    expect(cancelledView.earlierLogs.get(root.id)?.get(reply.id)?.task.id).toBe("run");
+    const cancelledOrder = orderThreadWithRuns(
+      root,
+      cancelledView.timeline.filter((e) => e.id !== root.id),
+      cancelledView.runs.get(root.id) ?? [],
+    ).map((row) => ("run" in row ? `run:${row.run.anchorCommentId}:${row.run.hasReply}` : row.id));
+    expect(cancelledOrder).toEqual(activeOrder);
+
+    // 2. Failing without a system failure notice keeps the failed card below
+    // `late` (sorted by completed_at) instead of attaching it to `reply`, and
+    // preserves earlierLogs on `reply`.
+    const failedRun = {
+      ...activeRun,
+      status: "failed" as const,
+      completed_at: "2026-09-07T10:45:00Z",
+      error: "process exited with code 1",
+    };
+    const failedView = buildCommentRunView([failedRun], [root, reply, late]);
+    expect(failedView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: late.id,
+      commentId: late.id,
+      hasReply: false,
+    });
+    expect(failedView.earlierLogs.get(root.id)?.get(reply.id)?.task.id).toBe("run");
+    const failedRows = orderThreadWithRuns(
+      root,
+      failedView.timeline.filter((e) => e.id !== root.id),
+      failedView.runs.get(root.id) ?? [],
+    );
+    expect(failedRows.map((row) => ("run" in row ? `failed:${row.run.anchorCommentId}` : row.id))).toEqual([
+      "reply",
+      "late",
+      "failed:late",
+    ]);
+
+    // 3. Failing WITH a platform failure notice comment anchors at the notice
+    // below `late` and keeps earlierLogs on the earlier `reply`.
+    const failureNotice = comment("failureNotice", {
+      actor_type: "agent",
+      actor_id: "agent",
+      comment_type: "system",
+      source_task_id: "run",
+      parent_id: "root",
+      created_at: "2026-09-07T10:45:00Z",
+    });
+    const failedWithNoticeView = buildCommentRunView([failedRun], [root, reply, late, failureNotice]);
+    expect(failedWithNoticeView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: late.id,
+      commentId: failureNotice.id,
+      hasReply: true,
+    });
+    expect(failedWithNoticeView.earlierLogs.get(root.id)?.get(reply.id)?.task.id).toBe("run");
+    const failedWithNoticeRows = orderThreadWithRuns(
+      root,
+      failedWithNoticeView.timeline.filter((e) => e.id !== root.id),
+      failedWithNoticeView.runs.get(root.id) ?? [],
+    );
+    expect(failedWithNoticeRows.map((row) => ("run" in row ? `notice:${row.reply?.id}` : row.id))).toEqual([
+      "reply",
+      "late",
+      "notice:failureNotice",
+    ]);
+
+    // 4. Completing without another reply folds cleanly back into `reply`'s header.
+    const completedRun = {
+      ...activeRun,
+      status: "completed" as const,
+      completed_at: "2026-09-07T10:45:00Z",
+    };
+    const completedView = buildCommentRunView([completedRun], [root, reply, late]);
+    expect(completedView.runs.get(root.id)?.[0]).toMatchObject({
+      anchorCommentId: root.id,
+      commentId: reply.id,
+      hasReply: true,
+    });
+    expect(completedView.earlierLogs.get(root.id)).toBeUndefined();
+    const completedRows = orderThreadWithRuns(
+      root,
+      completedView.timeline.filter((e) => e.id !== root.id),
+      completedView.runs.get(root.id) ?? [],
+    );
+    expect(completedRows.map((row) => ("run" in row ? `run:${row.reply?.id}` : row.id))).toEqual([
+      "run:reply",
+      "late",
+    ]);
+  });
 });

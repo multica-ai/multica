@@ -126,7 +126,7 @@ export function buildCommentRunView(
   const priorAnchors = new Map([...previous.values()].flatMap((runs) => runs.map((run) => [run.task.id, run.anchorCommentId] as const)));
   const placements: CommentRun[] = [];
   const parents = new Map<string, string | undefined>();
-  const activePostReplySteeredTasks = new Set<string>();
+  const postReplySteeredTasks = new Set<string>();
   for (const task of [...inlineTasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))) {
     const reply = replies.get(task.id);
     if (isObsoleteCommentRun(task) && !reply) continue;
@@ -198,14 +198,16 @@ export function buildCommentRunView(
       for (const output of topLevelOutputs.get(task.id) ?? []) parents.set(output.id, anchorId);
       parents.set(reply.id, anchorId);
     }
-    // If an active run already published an earlier reply and then received
-    // follow-up guidance (steer) after that reply, display the live execution
-    // block under the latest post-reply steer instead of hiding ongoing work
-    // inside the earlier reply's header icon. The earlier reply stays in place
-    // with an `earlierLogs` header button; once a new reply is posted, the run
-    // collapses back into the new reply's header.
-    let activePostReplyAnchorId: string | undefined;
-    if (reply && isActiveCommentRun(task)) {
+    // If an active, cancelled, or failed run already published an earlier reply
+    // and then received follow-up guidance (steer) after that reply, display
+    // the run block under the latest post-reply steer instead of hiding ongoing
+    // work inside — or jumping a stopped/failed card back up to — the earlier
+    // reply above the guidance (#13545). The earlier reply stays in place with
+    // an `earlierLogs` header button; once a new reply is posted, or if the run
+    // completes without another reply, it folds back into the reply's header.
+    let postReplyAnchorId: string | undefined;
+    const keepsPostReplyRow = isActiveCommentRun(task) || task.status === "cancelled" || task.status === "failed";
+    if (reply && !isRunFailureNotice(reply, task) && keepsPostReplyRow) {
       const postReplyIds = [
         ...new Set(
           supplementsAfterReply(
@@ -233,15 +235,15 @@ export function buildCommentRunView(
             b.created_at.localeCompare(a.created_at) ||
             (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1),
         );
-        activePostReplyAnchorId = postReplyComments[0]?.id;
+        postReplyAnchorId = postReplyComments[0]?.id;
       }
     }
-    if (activePostReplyAnchorId) {
-      activePostReplySteeredTasks.add(task.id);
+    if (postReplyAnchorId) {
+      postReplySteeredTasks.add(task.id);
       placements.push({
         task,
-        commentId: activePostReplyAnchorId,
-        anchorCommentId: activePostReplyAnchorId,
+        commentId: postReplyAnchorId,
+        anchorCommentId: postReplyAnchorId,
         hasReply: false,
         steers: steersByTask.get(task.id),
       });
@@ -283,7 +285,7 @@ export function buildCommentRunView(
   for (const entry of comments.values()) {
     if (entry.actor_type !== "agent" || !entry.source_task_id || isDeletedComment(entry)) continue;
     const task = byTask.get(entry.source_task_id);
-    if (!task || (replies.get(task.id) === entry && !activePostReplySteeredTasks.has(task.id)) || isRunFailureNotice(entry, task)) continue;
+    if (!task || (replies.get(task.id) === entry && !postReplySteeredTasks.has(task.id)) || isRunFailureNotice(entry, task)) continue;
     const root = projectedRoot(entry.id);
     if (!root) continue;
     const logs = earlierLogs.get(root.id) ?? new Map<string, CommentRunLog>();
