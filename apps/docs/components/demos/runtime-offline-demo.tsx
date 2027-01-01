@@ -7,6 +7,26 @@ import { EditorialFigure, useDemoCopy } from "./demo-kit";
 type Mode = "offline" | "online";
 
 const copy = {
+  ru: {
+    kicker: "ПРИВЯЗКА СРЕДЫ ВЫПОЛНЕНИЯ",
+    title: "Если среда выполнения отключена",
+    tabs: { offline: "Привязанный компьютер отключён", online: "Привязанный компьютер подключается" },
+    queueTitle: "ОЧЕРЕДЬ MULTICA",
+    runTag: "Запуск #42 · Engineer",
+    queuedState: "Ожидает в очереди",
+    claimedState: "Получен → Выполняется",
+    boundTitle: "MacBook Pro Майи",
+    boundRole: "Привязанная среда · Claude Code",
+    otherTitle: "Mac Studio Алекса",
+    otherRole: "Другой компьютер пространства · В сети",
+    neverMigrates: "Не переносится на другой компьютер",
+    drains: "Демон подключается → Забирает запуск",
+    status: { offline: "Не в сети", online: "В сети" },
+    captions: {
+      offline: "Запуски остаются привязаны к среде выполнения агента. Даже если компьютер коллеги доступен, запуск ждёт возвращения привязанного компьютера.",
+      online: "Когда приложение Desktop или `multica daemon start` подключит привязанный компьютер, запуск автоматически забирается из очереди.",
+    },
+  },
   en: {
     kicker: "RUNTIME BINDING",
     title: "What happens when a runtime is offline",

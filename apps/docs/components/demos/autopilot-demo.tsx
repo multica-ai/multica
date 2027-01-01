@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Регулярная работа с автопилотами",
+    chapters: ["Список автопилотов", "Расписание и Runbook", "Запустить сейчас"],
+    caption: "Автопилоты срабатывают по расписанию cron или вебхуку; проверить их сразу можно кнопкой «Запустить сейчас».",
+  },
   en: {
     title: "Run recurring work with Autopilots",
     chapters: ["Autopilot list", "Schedule & runbook", "Run now"],

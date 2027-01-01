@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Упоминание агента в комментарии",
+    chapters: ["Ввод @-упоминания", "Предпросмотр запуска", "Ответ агента"],
+    caption: "Предпросмотр под полем ввода показывает, кто запустится после отправки; исполнитель задачи не меняется.",
+  },
   en: {
     title: "@mention an agent in a comment",
     chapters: ["Type @mention", "Trigger preview", "Agent replies"],

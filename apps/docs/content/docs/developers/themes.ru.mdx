@@ -1,0 +1,325 @@
+---
+title: Создание темы
+description: Формат темы Multica — манифест, CSS-переменные, параметры и опорные элементы; создание, проверка и публикация в каталоге тем.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Тема Multica — папка с `manifest.json`, `theme.css` и используемыми CSS
+шрифтами и изображениями. CSS задаёт публичные переменные светлого и тёмного
+режимов и оформление стабильных опорных элементов. Манифест описывает тему
+и может объявлять параметры для **Настройки → Внешний вид**.
+Темы никогда не выполняют JavaScript.
+
+<Callout type="warn">
+  Формат темы — бета-API. До объявления стабильности переменные,
+  опорные элементы и манифест могут меняться. Полный сгенерированный список
+  переменных и элементов находится в [`docs/theming.md`](https://github.com/multica-ai/multica/blob/main/docs/theming.md).
+  Здесь описано, как они связаны.
+</Callout>
+
+## Быстрый старт [#quick-start]
+
+<Steps>
+<Step>
+
+### Начните с копии [#start-from-a-copy]
+
+В **Настройки → Внешний вид** выберите близкую к нужной тему,
+затем **Создайте свою → Импорт темы → Дублировать «…» как новую тему**.
+Копия получает собственный ID (`pop-copy`, `pop-copy-2`, …), исходные параметры
+и `theme.css` с одним объявлением на строку. Без изменений выглядит
+точно как оригинал.
+
+</Step>
+<Step>
+
+### Отредактируйте [#edit-it]
+
+- **Desktop** записывает копию в папку тем и открывает её. Редактируйте `theme.css` любым редактором: все открытые окна подхватывают сохранение примерно за секунду.
+- **Веб-приложение** загружает копию как `.zip`. Распакуйте, измените и снова импортируйте папку через **Импорт темы → Папка темы**. Тот же `id` заменяет установленную копию, сохраняя значения параметров.
+
+</Step>
+<Step>
+
+### Проверьте [#check-it]
+
+Перед передачей темы запустите проверки из рабочей копии
+[репозитория Multica](https://github.com/multica-ai/multica);
+см. [Проверка и предварительный просмотр](#check-and-preview).
+
+</Step>
+</Steps>
+
+## Папка [#the-folder]
+
+```text
+paper/
+├── manifest.json
+├── theme.css
+└── fonts/
+    └── serif.woff2
+```
+
+Содержимое может находиться в корне `.zip` или в единственной папке архива.
+Файлы, кроме шрифтов (`woff2`, `woff`, `ttf`, `otf`) и изображений
+(`png`, `jpg`, `webp`, `gif`, `avif`, `svg`), игнорируются.
+Максимальный размер темы — 1 МБ.
+
+### manifest.json [#manifestjson]
+
+```json
+{
+  "apiVersion": 1,
+  "id": "paper",
+  "name": "Paper",
+  "author": "Someone",
+  "version": "1.2.0",
+  "description": "Warm paper, serif reading text.",
+  "options": [
+    { "id": "page", "type": "heading", "label": "Page" },
+    { "id": "paper-color", "type": "color", "label": "Paper", "default": { "light": "#f6efdf", "dark": "#1d1b16" } },
+    { "id": "hyphens", "type": "toggle", "label": "Hyphenate", "default": true }
+  ]
+}
+```
+
+| Поле | Правила |
+|---|---|
+| `apiVersion` | Только `1`. |
+| `id` | 1–40 символов `a-z`, `0-9` и `-`. Встроенные ID `default`, `pop`, `github`, `blueprint`, `notion` зарезервированы. Импорт с уже установленным ID заменяет тему. |
+| `name` | Обязательно, до 40 символов. |
+| `author`, `version`, `description` | Необязательны; показываются при установке. Каталог требует `version`. |
+| `options` | До 24; см. [Параметры](#options). |
+
+### theme.css [#themecss]
+
+```css
+@font-face {
+  font-family: "Paper Serif";
+  src: url(fonts/serif.woff2);
+}
+
+.theme-light {
+  --page-canvas: var(--paper-color);
+  --brand: #8b4513;
+  --font-content-latin: "Paper Serif", Georgia;
+  --h1-style: italic;
+}
+
+.theme-dark {
+  --page-canvas: var(--paper-color);
+}
+
+:root[data-theme-option-hyphens] [data-mc="content"] p {
+  hyphens: auto;
+}
+```
+
+Задавайте переменные на `.theme-light` и `.theme-dark` у `<html>`.
+CSS темы загружается после стилей приложения, поэтому при одинаковой
+специфичности побеждает тема. Сохраняйте простые селекторы
+и избегайте `!important`.
+
+Личный выбор внешнего вида по-прежнему важнее темы: повышение контраста
+заменяет приглушённые цвета и границы, а нестандартный шрифт — переменные шрифта.
+Цветом управляет тема; чтобы дать пользователю выбор, объявите параметр.
+
+## Переменные [#variables]
+
+Переменные образуют слои:
+
+- **Основа** — цвета, поверхности, тени, `--radius`, шкала размеров текста и шрифты. Изменение `--surface` или `--radius` затрагивает все использующие их компоненты.
+- **Компоненты и продукт** — меню, кнопки, навигационные строки, строки задач, доска, цвета статусов. По умолчанию используют основу. Отдельная переменная меняет только компонент: `--menu-radius: 0` убирает скругления только меню.
+- **Содержимое редактора** — заголовки, списки, таблицы, цитаты, ссылки, код и цвета синтаксиса. Оформляет описания задач, комментарии, чаты и документы.
+
+Приложение никогда не объявляет переменную компонента: компонент читает её
+со стандартным значением как запасным. Поэтому задавать её можно на любом
+предке, не только `.theme-light`:
+
+```css
+.theme-light [data-mc="chat-window"] {
+  --code-block-background: transparent;
+}
+```
+
+[Справочник переменных](https://github.com/multica-ai/multica/blob/main/docs/theming.md#variable-reference)
+перечисляет их со стандартными значениями обоих режимов.
+
+## Параметры [#options]
+
+Параметры появляются в **Параметры темы** на странице внешнего вида,
+пока тема используется. `toggle` и `select` задают атрибут `<html>`.
+Остальные типы всегда задают на `<html>` переменную `--<id>` с выбранным
+или стандартным значением, доступную `theme.css` через обычный `var(--<id>)`.
+
+| Тип | Поля | Результат |
+|---|---|---|
+| `heading` | — | Начинает группу; под ней показывается `description`. |
+| `toggle` | `default`: `true` или `false` | При включении `data-theme-option-<id>="on"`, при выключении атрибута нет. |
+| `select` | `choices`: `[{ "value", "label", "swatch"? }]`, `default` | `data-theme-option-<id>="<value>"`. Если `swatch` есть у каждого варианта, выбор отображается цветными точками. |
+| `color` | `default`: цвет hex или `{ "light", "dark" }` | `--<id>`: цвет hex по режимам. |
+| `number` | `default`, необязательные `min`, `max`, `step`, `unit` | `--<id>`: число с `unit` — `px`, `rem`, `%` и другими единицами. |
+| `slider` | Как `number`, обязательны `min` и `max` | Как `number`. |
+| `text` | `default`: значение CSS | `--<id>`: введённое значение, если безопасно. |
+| `font` | `default`: список шрифтов | `--<id>`: список шрифтов. |
+| `variable-select` | `choices`: `[{ "value", "label" }]` со значениями CSS, `default` | `--<id>`: выбранное значение. |
+
+ID параметров содержат 1–48 символов `a-z`, `0-9` и `-` и начинаются с буквы.
+`label`, `description` и подписи вариантов — строки либо объекты с ключами
+локалей (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`).
+Запасной язык — английский.
+
+```json
+{ "id": "page-width", "type": "slider", "label": "Page width", "default": 46, "min": 30, "max": 60, "step": 2, "unit": "rem" }
+```
+
+```css
+[data-mc="content"] { max-width: var(--page-width); }
+```
+
+## Фон и стекло [#backdrop-and-glass]
+
+Тема может поместить за приложением градиент, изображение или анимированный
+SVG и превратить рамку и страницу в стекло над ним.
+Задайте значения для каждого режима:
+
+```css
+.theme-dark {
+  --backdrop: url(night.svg) center / cover no-repeat;
+  --backdrop-color: #1e1e4a;
+  --glass-opacity: 72%;
+  --glass-blur: 18px;
+  --frame-glass-opacity: 0%;
+  --frame-glass-blur: 0px;
+}
+```
+
+- `--backdrop` — значение CSS `background`, рисуемое под всем окном в Desktop и веб-приложении. Изображения должны лежать в папке темы; собственная анимация SVG воспроизводится.
+- `--backdrop-color` обязателен при фоне: сплошной цвет во время загрузки, на котором `theme:check` измеряет стекло.
+- `--glass-opacity` и `--glass-blur` задают покрытие фона собственным цветом страницы и размытие фона за ней. `--frame-glass-opacity` и `--frame-glass-blur` делают то же для панели приложения, панели окна, вкладок и нижней панели.
+
+Используйте эти переменные вместо прозрачного `--app-shell` или `background`
+у `body`: так приложение меняет фон без вспышек окна.
+Полный пример — [`examples/themes/night-sky`](https://github.com/multica-ai/multica/tree/main/examples/themes/night-sky).
+
+## Селекторы [#selectors]
+
+Обращайтесь к опорным элементам, слотам и признакам состояния,
+а не классам или структуре DOM, которые меняются без предупреждения.
+Элементы, слоты и признаки сохраняются до следующего `apiVersion`.
+
+- **Опорные элементы** — атрибуты `data-mc` основных частей: `app-rail`, `sidebar`, `nav-item`, `page`, `issue-row`, `board-card`, `content` (форматированный текст), `comment`, `chat-window`, `inbox-item` и другие. Многие содержат состояние, например `data-status` и `data-priority` строки задачи.
+- **Слоты** — атрибуты `data-slot` базовых UI-компонентов: `button` с `data-variant` и `data-size`, `input`, `dialog-content`, `dropdown-menu-item` и другие.
+- **Состояние `<html>`**: `.theme-light` / `.theme-dark`, `.is-desktop` / `.is-web`, `.mod-macos` / `.mod-windows` / `.mod-linux`, `.is-focused`, `.is-sidebar-collapsed`, `[data-theme="<id>"]` и собственный `[data-theme-option-<id>]` темы.
+
+```css
+.mod-macos.is-desktop:not(.is-focused) [data-mc="app-rail"] { opacity: 0.7; }
+.theme-dark [data-mc="issue-row"][data-priority="urgent"] { box-shadow: inset 2px 0 var(--priority-urgent); }
+```
+
+[Справочник селекторов](https://github.com/multica-ai/multica/blob/main/docs/theming.md#selectors)
+перечисляет опорные элементы, их атрибуты и все слоты.
+
+## Что запрещено CSS [#what-css-may-not-do]
+
+Загрузка ресурсов отклоняется: через селекторы атрибутов CSS может читать
+содержимое страницы и отправлять его запросом.
+
+- `url()` разрешает только файл папки темы (`url(fonts/serif.woff2)`) или фрагмент (`url(#filter)`). Файл преобразуется в `data:` URL.
+- Запрещены `@import`, `image()`, `image-set()`, `cross-fade()`, `element()`, `src()`, `expression()`, а также `behavior` и `-moz-binding`.
+
+Экранирование, регистр и комментарии не обходят проверку: она читает CSS
+как браузер. При ошибке тема не устанавливается; каждая проблема
+показывается со строкой `theme.css`.
+
+`pnpm theme:check` также отклоняет тему, если она:
+
+- использует непубличную переменную, кроме ID параметра или переменной, которую сама читает через `var()`;
+- задаёт переменные вне `.theme-light` и `.theme-dark` без селектора потомка, из-за чего список тем не может прочитать цвета;
+- указывает общее семейство (`sans-serif`, `serif`, …) или ключевое слово `ui-*` в списке шрифтов, подменяя личный выбор шрифта CJK;
+- не проходит контраст WCAG AA в одном из режимов: `--foreground` и `--muted-foreground` требуют 4.5:1 на каждой поверхности, `--brand` — 4.5:1 на поверхностях чтения, текст основной кнопки — 4.5:1 на кнопке, `--faint-foreground` — 3:1. Подсказки требуют 4.5:1 на `--tooltip`, текст нажатой плашки отображения — 4.5:1 на её заливке. Подсказки всегда используют текст тёмного режима; для смены задайте `--tooltip-foreground`. Заливка нажатой плашки берётся из `--input`, если не задан `--display-chip-pressed-background`. С фоном рамка и страница измеряются как стекло над `--backdrop-color`.
+
+## Проверка и предварительный просмотр [#check-and-preview]
+
+Из рабочей копии [репозитория Multica](https://github.com/multica-ai/multica):
+
+```bash
+pnpm theme:check path/to/paper          # a folder
+pnpm theme:check paper.zip --json       # a zip, as JSON for CI
+pnpm theme:preview path/to/paper --out preview   # preview/light.png and preview/dark.png
+```
+
+`theme:check` сообщает об ошибках манифеста, запрещённом CSS, непубличных
+переменных, общих семействах шрифтов и контрасте обоих режимов
+с номером строки `theme.css`. При ошибке код завершения — 1.
+Предупреждения, например неразрешимый цвет или слишком близкие `--accent`
+и `--popover`, скрывающие выбранную строку, не считаются ошибкой.
+
+`theme:preview` рисует скриншоты каталога: список задач рядом с открытой
+задачей на собственных стилях приложения, с параметрами темы по умолчанию.
+
+Если тема скрыла или нарушила интерфейс, откройте приложение
+с `?theme=default` либо удерживайте **Shift** сразу после загрузки;
+см. [Если тема нарушает работу интерфейса](/themes#when-a-theme-breaks-something).
+
+Проверка также работает без установки репозитория из разреженной копии
+с Node 22.18 или новее. Агенты получают те же команды из встроенного
+навыка Multica:
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/multica-ai/multica.git multica-themes
+git -C multica-themes sparse-checkout set docs scripts packages/core packages/ui
+node multica-themes/scripts/theme-check.mjs path/to/paper
+```
+
+## Публикация в каталоге тем [#publish-to-the-theme-store]
+
+Каталог берёт темы из реестра [multica-ai/multica-themes](https://github.com/multica-ai/multica-themes).
+Подробности — в его [руководстве для контрибутеров](https://github.com/multica-ai/multica-themes/blob/main/CONTRIBUTING.md).
+Основной порядок:
+
+<Steps>
+<Step>
+
+### Создайте отдельный репозиторий темы [#give-the-theme-its-own-repository]
+
+Храните тему в публичном репозитории GitHub.
+[multica-ai/multica-theme-sample](https://github.com/multica-ai/multica-theme-sample)
+предоставляет шаблон с процессом выпуска.
+
+</Step>
+<Step>
+
+### Опубликуйте выпуск [#publish-a-release]
+
+Создайте тег по `version` манифеста (`1.0.0` или `v1.0.0`)
+и прикрепите архив темы как `theme.zip`.
+
+</Step>
+<Step>
+
+### Добавьте в реестр [#add-it-to-the-registry]
+
+Откройте PR, добавляющий в реестр `themes/<id>.json` по `id` манифеста.
+У каждой темы отдельный файл, поэтому PR разных тем не конфликтуют.
+PR запускает `theme:check` и `theme:preview` для выпуска и публикует
+результат комментарием. После успешных проверок мейнтейнер сливает его.
+
+</Step>
+</Steps>
+
+Новые выпуски появляются в каталоге примерно за час после тех же проверок;
+установившие тему видят обновление. При ошибке остаётся предыдущая версия.
+Приложение устанавливает только тот `theme.zip`, который прошёл проверку,
+и использует тот же разбор и проверки CSS, что при импорте.
+
+Каждая карточка показывает число загрузок с этого сервера Multica.
+Установка и обновление считаются по одному разу; неустановленные темы
+идут по убыванию числа загрузок.
+
+## Что дальше [#next-steps]
+
+- [Темы и внешний вид](/themes) — установка, обновление и удаление тем.
+- [`docs/theming.md`](https://github.com/multica-ai/multica/blob/main/docs/theming.md) — сгенерированный справочник переменных и селекторов.

@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Переход задачи между категориями статусов",
+    chapters: ["Из бэклога в работу", "Из выполнения в проверку", "Завершение"],
+    caption: "Каждый статус относится к категории жизненного цикла: unstarted, started, done или closed. Переходы записываются в таймлайн активности.",
+  },
   en: {
     title: "Move an issue across status categories",
     chapters: ["Backlog → Active", "In Progress → Review", "Mark Done"],

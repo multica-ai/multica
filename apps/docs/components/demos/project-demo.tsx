@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Задачи и контекст внутри проекта",
+    chapters: ["Обзор проекта", "Задачи", "Общие ресурсы"],
+    caption: "Проект отслеживает прогресс задач и передаёт своё описание, репозитории и рабочий процесс каждому запуску внутри него.",
+  },
   en: {
     title: "Give a Lead Agent a goal inside a project",
     chapters: ["Confirm the plan", "Issues, shared", "Overview, shared"],

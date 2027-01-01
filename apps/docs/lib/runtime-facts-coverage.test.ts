@@ -24,7 +24,7 @@ const sources = {
   steering: "server/pkg/agent/version.go",
 } as const;
 
-const readmes = ["README.md", "README.zh.md", "README.ja.md", "README.pt-BR.md"] as const;
+const readmes = ["README.md", "README.zh.md", "README.ja.md", "README.pt-BR.md", "README.ru.md"] as const;
 
 type CountMention = { file: string; pattern: RegExp; min: number };
 
@@ -36,6 +36,7 @@ const providersCountPatterns: Record<Lang, RegExp> = {
   ja: /(\d+) 種類の AI コーディングツール/g,
   fr: /(\d+) outils de codage IA/g,
   "pt-BR": /(\d+) ferramentas de código com IA/g,
+  ru: /(\d+) ИИ-инструмент(?:ом)?/g,
 };
 
 // A count that links to the providers page: "[31 AI coding tools](/providers)".
@@ -48,6 +49,9 @@ const comparePages = ["linear-jira", "worktree-managers", "openhands-devin-facto
 // share a phrase, hence min: 2. Any other docs page that links a count to
 // /providers is checked too, without an entry here.
 const countMentions: CountMention[] = [
+  { file: "README.ru.md", pattern: /## Поддерживаемые CLI агентов \((\d+)\)/g, min: 1 },
+  { file: "README.ru.md", pattern: /#поддерживаемые-cli-агентов-(\d+)\)/g, min: 1 },
+  { file: "README.ru.md", pattern: /Поддерживается (\d+) инструмент/g, min: 1 },
   { file: "README.md", pattern: /## Supported agent CLIs \((\d+)\)/g, min: 1 },
   { file: "README.md", pattern: /#supported-agent-clis-(\d+)\)/g, min: 1 },
   { file: "README.md", pattern: /authenticated — (\d+) of them/g, min: 1 },
