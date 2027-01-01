@@ -209,6 +209,17 @@ describe("summarizeRateLimitViews", () => {
   const observed = new Date(RESET - HOUR).toISOString();
   const now = Date.parse(observed);
 
+  it("groups Oh-My-Pi windows by anonymous account and treats reserves as a partial limit", () => {
+    const views = [
+      session(25, { label: "Anthropic #1 · 5h" }),
+      session(85, { label: "Anthropic #1 · Weekly", kind: "weekly", window_minutes: 10080, status: "rejected" }),
+      session(30, { label: "Anthropic #2 · 5h" }),
+    ].map((window) => describeRateLimitWindow(window, observed, now));
+    const summary = summarizeRateLimitViews(views);
+    expect(summary?.kind).toBe("partial_limit");
+    expect(summary?.barViews).toEqual([views[2], views[1]]);
+  });
+
   it("reports partial_limit when only one pool of a multi-pool runtime is capped", () => {
     const gemini5h = describeRateLimitWindow(
       { kind: "session", label: "Gemini Models · Five Hour", used_percent: 3, window_minutes: 300, resets_at: new Date(RESET).toISOString(), status: "allowed" },
@@ -313,6 +324,7 @@ describe("runtimeReportsRateLimits", () => {
     expect(runtimeReportsRateLimits("codex")).toBe(true);
     expect(runtimeReportsRateLimits("antigravity")).toBe(true);
     expect(runtimeReportsRateLimits("grok")).toBe(true);
+    expect(runtimeReportsRateLimits("omp")).toBe(true);
     expect(runtimeReportsRateLimits("copilot")).toBe(false);
     expect(runtimeReportsRateLimits("kimi")).toBe(false);
     expect(runtimeReportsRateLimits("cursor")).toBe(false);

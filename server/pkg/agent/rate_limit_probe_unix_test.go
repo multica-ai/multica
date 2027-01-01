@@ -74,7 +74,7 @@ func TestProbeRateLimits_UsesProbeDirectoryAndMiseOfflineGuard(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 
 	// Part 1: When a mise shim's `mise which` reports the tool is not installed,
-	// none of the three CLIs may execute the shim (preventing auto-install).
+	// none of the CLIs may execute the shim (preventing auto-install).
 	t.Run("missing tool under mise shim never executes shim", func(t *testing.T) {
 		dir := t.TempDir()
 		miseBin := filepath.Join(dir, "mise")
@@ -99,6 +99,7 @@ exit 0
 			{"codex", "codex"},
 			{"antigravity", "agy"},
 			{"grok", "grok"},
+			{"omp", "omp"},
 		} {
 			shim := filepath.Join(dir, tc.tool)
 			if err := os.Symlink(miseBin, shim); err != nil {
@@ -119,14 +120,14 @@ exit 0
 		if err != nil {
 			t.Fatalf("expected mise which pre-checks, got error: %v", err)
 		}
-		for _, tool := range []string{"codex|true|false|false", "agy|true|false|false", "grok|true|false|false"} {
+		for _, tool := range []string{"codex|true|false|false", "agy|true|false|false", "grok|true|false|false", "omp|true|false|false"} {
 			if !strings.Contains(string(whichOut), tool) {
 				t.Fatalf("expected mise which offline check %q in:\n%s", tool, string(whichOut))
 			}
 		}
 	})
 
-	// Part 2: When a mise shim IS installed, all three CLIs must run inside an
+	// Part 2: When a mise shim IS installed, all CLIs must run inside an
 	// isolated temporary probe directory (not HOME or cwd) with offline mise env.
 	t.Run("installed mise shim runs in isolated probe dir with offline env", func(t *testing.T) {
 		dir := t.TempDir()
@@ -153,6 +154,14 @@ case "$name" in
       fi
     done
     printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Pro","buckets":[{"id":"b1","window":"5h","remaining_fraction":0.8}]}]}}}\n'
+    exit 0
+    ;;
+  omp)
+    if [ "$1" = "--version" ]; then
+      echo "omp/18.4.1"
+      exit 0
+    fi
+    echo '{"reports":[{"provider":"anthropic","limits":[{"amount":{"usedFraction":0.5}}]}]}'
     exit 0
     ;;
   grok)
@@ -185,6 +194,7 @@ esac
 			{"codex", "codex"},
 			{"antigravity", "agy"},
 			{"grok", "grok"},
+			{"omp", "omp"},
 		} {
 			shim := filepath.Join(dir, tc.tool)
 			if err := os.Symlink(miseBin, shim); err != nil {
@@ -200,8 +210,8 @@ esac
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-		if len(lines) < 4 { // codex + agy(--version) + agy(usage) + grok
-			t.Fatalf("expected >=4 shim invocations, got %d:\n%s", len(lines), string(raw))
+		if len(lines) < 6 { // codex + grok + version and usage for both agy and omp
+			t.Fatalf("expected >=6 shim invocations, got %d:\n%s", len(lines), string(raw))
 		}
 		for _, line := range lines {
 			parts := strings.Split(line, "|")
