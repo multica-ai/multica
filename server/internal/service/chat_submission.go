@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -69,26 +67,6 @@ type ChatAttachmentCopy struct {
 	Source db.Attachment
 	ID     pgtype.UUID
 	URL    string
-}
-
-// chatLinkTarget finds what a Markdown link, image or file card points at, and
-// the src of an image the editor wrote as HTML because it was resized. Builder
-// messages are JSON, so the quote before that src may be escaped.
-var chatLinkTarget = regexp.MustCompile(`(?:\]\(<?|\bsrc=\\?")[^\s()<>"\\]+`)
-
-// pointToChatCopies makes the links in content open the copies instead of the
-// files they were made from. A link holds either the attachment ID or, for
-// publicly readable storage, the object URL. The same ID written as text stays.
-func pointToChatCopies(content string, copies []ChatAttachmentCopy) string {
-	if len(copies) == 0 {
-		return content
-	}
-	pairs := make([]string, 0, len(copies)*4)
-	for _, c := range copies {
-		pairs = append(pairs, c.Source.Url, c.URL,
-			"/api/attachments/"+util.UUIDToString(c.Source.ID)+"/", "/api/attachments/"+util.UUIDToString(c.ID)+"/")
-	}
-	return chatLinkTarget.ReplaceAllStringFunc(content, strings.NewReplacer(pairs...).Replace)
 }
 
 // bindChatResendCopies creates the rows of the copies and takes their objects

@@ -30,6 +30,8 @@ type resendStorage struct {
 	copies     int
 	attempted  []string
 	deleteErr  error
+	// late makes the last copy outlast its deadline and then report success.
+	late bool
 }
 
 func (s *resendStorage) UploadStream(ctx context.Context, key string, reader io.Reader, size int64, contentType, filename string) (string, error) {
@@ -39,6 +41,9 @@ func (s *resendStorage) UploadStream(ctx context.Context, key string, reader io.
 		if err := s.beforeCopy(s.copies); err != nil {
 			return "", err
 		}
+	}
+	if s.late && s.copies == 2 {
+		<-ctx.Done()
 	}
 	return s.mockStorageNoCdn.UploadStream(ctx, key, reader, size, contentType, filename)
 }
@@ -266,6 +271,16 @@ func TestChatResendLeavesNothingBehindWhenItFails(t *testing.T) {
 		req := newRequest(http.MethodPost, "/messages", map[string]any{"content": f.content, "resend_message_id": f.messageID})
 		req = withURLParam(withChatTestWorkspaceCtx(t, req.WithContext(ctx)), "sessionId", f.sessionID)
 		testutil.Call(t, testHandler.SendChatMessage, req)
+		f.wantNothingSent(t, before)
+	})
+	t.Run("the last copy finishes too late", func(t *testing.T) {
+		limit := chatResendCopyTimeout
+		chatResendCopyTimeout = time.Second
+		t.Cleanup(func() { chatResendCopyTimeout = limit })
+		f := newChatResend(t)
+		before := f.store.keys()
+		f.store.late = true
+		f.send(t, nil).Want(http.StatusBadGateway)
 		f.wantNothingSent(t, before)
 	})
 	t.Run("cleanup already took a copy", func(t *testing.T) {

@@ -20,7 +20,7 @@ import (
 
 // chatResendCopyTimeout bounds the copying a send waits for. It must stay well
 // under the hour after which recorded copies are reclaimed.
-const chatResendCopyTimeout = 5 * time.Minute
+var chatResendCopyTimeout = 5 * time.Minute
 
 // copyChatResendAttachments stores a copy of every file on the message being
 // resent. An attachment belongs to one message, so the new message needs its
@@ -113,6 +113,10 @@ func (h *Handler) copyStoredAttachment(ctx context.Context, uploader sourceConte
 	}); err != nil {
 		return c, fmt.Errorf("record stored copy: %w", err)
 	}
-	_, err = uploader.UploadStream(ctx, key, reader, file.SizeBytes, file.ContentType, file.Filename)
-	return c, err
+	if _, err := uploader.UploadStream(ctx, key, reader, file.SizeBytes, file.ContentType, file.Filename); err != nil {
+		return c, err
+	}
+	// An upload that finished late is still late: the send that follows uses
+	// the request's own context and would go through.
+	return c, ctx.Err()
 }
