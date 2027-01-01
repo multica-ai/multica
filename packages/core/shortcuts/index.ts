@@ -44,6 +44,7 @@ export {
   useShortcut,
   resolveShortcut,
   getShortcut,
+  findSavedShortcutAction,
   findShortcutConflict,
   type ShortcutOverrides,
 } from "./store";

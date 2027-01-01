@@ -23,7 +23,7 @@ import { useIssuePeekActions } from "../surface/peek-context";
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Attachment, Issue, Label } from "@multica/core/types";
+import type { Attachment, Issue, Label, TimelineEntry } from "@multica/core/types";
 import { configStore } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -36,6 +36,8 @@ import { useAppearanceStore } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
 import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
+import { timelineJumpFor } from "./timeline-jump";
+import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 
 describe("IssueDetail (shared)", () => {
   beforeEach(() => {
@@ -1726,6 +1728,96 @@ describe("IssueDetail (shared)", () => {
       renderDetail({ variant: "peek", defaultSidebarOpen: true });
       await loaded("Title of issue-1");
       expectSidebarRequests(0);
+    });
+  });
+
+  // Runs last in this file on purpose: a jump to the bottom queues late
+  // renders and a follow loop that keep the jsdom event loop busy for a
+  // moment, and the quick-jump tests above poll for a landing on a one-second
+  // budget.
+  describe("Jump to bottom shortcut", () => {
+    it("registers its timeline for the Jump to bottom shortcut, and releases it on unmount", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      const adapter: ScrollRestorationAdapter = { get: () => undefined };
+      const { unmount } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+      expect(timelineJumpFor("issue-1")).not.toBeNull();
+      unmount();
+      expect(timelineJumpFor("issue-1")).toBeNull();
+    });
+
+    it("takes the Jump to bottom shortcut to the very end while new comments wait, and leaves the filter alone", async () => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      // A process event alongside the comments is what offers the timeline filter.
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          type: "activity", id: "a1", actor_type: "member", actor_id: "user-1",
+          action: "created", details: {}, created_at: "2026-01-15T00:00:00Z",
+        },
+        ...mockTimeline,
+      ] as TimelineEntry[]);
+      const queryClient = createTestQueryClient();
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <IssueDetail issueId="issue-1" />
+            </ScrollRestorationProvider>
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      await screen.findByText("Started working on this");
+
+      // The reader is more than a screen away from the newest entry. jsdom has
+      // no layout, so the scroller's geometry is stated here, and scrollTop is
+      // a variable the jump writes through.
+      const scroller = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      let top = 0;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+      Object.defineProperty(scroller, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      fireEvent.scroll(scroller);
+      await screen.findByRole("button", { name: "Jump to latest" });
+
+      // Four comments arrive while the reader is away: more than a screen of them.
+      act(() => {
+        queryClient.setQueryData<TimelineEntry[]>(["issues", "timeline", "issue-1"], (old) => [
+          ...(old ?? []),
+          ...[41, 42, 43, 44].map((n) => ({
+            ...mockTimeline[0]!,
+            id: `comment-${n}`,
+            actor_id: "user-2",
+            content: `Timeline entry ${n}`,
+            created_at: `2026-01-19T00:0${n - 41}:00Z`,
+          })),
+        ]);
+      });
+      await screen.findByRole("button", { name: "4 new comments" });
+
+      const activityTab = screen.getByRole("tab", { name: /Activity/i });
+      fireEvent.click(activityTab);
+      await waitFor(() => expect(activityTab).toHaveAttribute("aria-selected", "true"));
+
+      act(() => timelineJumpFor("issue-1")!.bottom());
+
+      // The very end, not the first new comment, and the filter the reader
+      // chose is untouched.
+      expect(top).toBe(4800);
+      expect(activityTab).toHaveAttribute("aria-selected", "true");
     });
   });
 });
