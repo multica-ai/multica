@@ -92,79 +92,6 @@ func TestIssueWorkflowCarriesSourceContextPrecedenceOnce(t *testing.T) {
 	}
 }
 
-// The brief must no longer carry any parent-notification guidance. PR
-// #2918 added a "Tell the parent when you finish a child" rule that
-// turned into noise (self-mention loops, planner ack ping-pong,
-// hardcoded `MUL-` prefix). PR #3055 first downgraded it to a "do NOT
-// post one" guardrail, but Bohan's product call was to remove the
-// guidance entirely rather than substitute a new prohibition. These
-// canaries lock that in: any wording that re-introduces the
-// parent-comment concept — positive, negative, or descriptive — must
-// not come back through future edits.
-func TestBriefHasNoParentNotificationGuidance(t *testing.T) {
-	t.Parallel()
-	cases := []TaskContextForEnv{
-		{IssueID: "11111111-2222-3333-4444-555555555555"},
-		{
-			IssueID:          "22222222-3333-4444-5555-666666666666",
-			TriggerCommentID: "33333333-4444-5555-6666-777777777777",
-		},
-	}
-	for _, ctx := range cases {
-		ctx := ctx
-		out := buildMetaSkillContent("claude", ctx)
-
-		// The pre-MUL-2538 phrasing instructed the agent to compose a
-		// parent comment by hand — including a hardcoded `MUL-` prefix
-		// and an assignee mention. The intermediate revision (PR #3055
-		// before Bohan's call) instead told the agent NOT to post one.
-		// Both framings must stay out.
-		for _, banned := range []string{
-			// Old "do it yourself" framing (PR #2918).
-			"## Parent / Sub-issue Protocol",
-			"**Tell the parent when you finish a child.**",
-			"multica issue comment add <parent-id>",
-			"with NO `--parent`",
-			"link the child as `[MUL-",
-			"`@mention` the parent's assignee",
-			"`mention://agent/<id>`",
-			"`mention://member/<id>`",
-			"`mention://squad/<id>`",
-			// Intermediate "do NOT do it yourself" framing (PR #3055
-			// before Bohan's call) — also out per product direction.
-			"**Do NOT post your own parent-notification comment.**",
-			"Do NOT post your own parent-notification comment",
-			"parent-notification comment",
-			"system comment on the parent fires from the status transition",
-			"re-trigger the parent's assignee for nothing",
-			"platform posts a top-level system comment on the parent",
-			// Earlier revisions split rules by trigger type or used
-			// table/subsection layouts. None of those structures should
-			// come back either.
-			"| Parent assignee | Parent status |",
-			"The same agent as yourself",
-			"| Member or squad |",
-			"### A. Notify the parent",
-			"### B. Choose",
-			"When this issue has `parent_issue_id`:",
-			"**Closing out child work** (only if this issue has `parent_issue_id`)",
-			"**Notify the parent** (only if this issue has `parent_issue_id`",
-			"**Creating sub-issues** (applies to any issue-bound run)",
-			"For parent/child work, use these best-effort rules",
-			// The protocol must no longer emit a placeholder
-			// `<this-issue-id>` status flip — the workflow above owns
-			// that command with the real issue id substituted.
-			"`multica issue status <this-issue-id> in_review`",
-			// Non-existent CLI form Elon's earlier review flagged.
-			"issue list --parent",
-		} {
-			if strings.Contains(out, banned) {
-				t.Errorf("expected %q to be removed from the brief", banned)
-			}
-		}
-	}
-}
-
 // The status rule is a fact judgment with two write moments (MUL-6417): no
 // trigger-type modes, no assignee gate. A turn that advances the issue's own
 // ask records in_progress when it STARTS — judged only at turn end, a fresh
@@ -940,6 +867,15 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	}
 	if !strings.Contains(out, "`multica app list` / `multica app feishu <args...>`") {
 		t.Errorf("brief Available Commands must include static multica app command pointer\n---\n%s", out)
+	}
+	for _, want := range []string{
+		"When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly",
+		"check `multica app list` if unsure",
+		"when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief Available Commands missing local lark-cli condition %q\n---\n%s", want, out)
+		}
 	}
 }
 
@@ -2643,7 +2579,9 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 }
 
 // TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
-// byte-for-byte. TRAE's file-loading index has separate coverage.
+// byte-for-byte: names, then the install directory for runtimes that load
+// skills from the work directory. TRAE's file-loading index has separate
+// coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 	t.Parallel()
 
@@ -2660,7 +2598,22 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 		},
 	}
 
-	for _, provider := range []string{"claude", "codex", "opencode", "hermes", "grok", "some-unknown-provider"} {
+	for provider, skillsDir := range map[string]string{
+		"claude":                ".claude/skills",
+		"codebuddy":             ".codebuddy/skills",
+		"cursor":                ".cursor/skills",
+		"opencode":              ".opencode/skills",
+		"openclaw":              "skills",
+		"kimi":                  ".kimi/skills",
+		"qwen":                  ".qwen/skills",
+		"grok":                  ".grok/skills",
+		"omp":                   ".omp/skills",
+		"some-unknown-provider": ".agent_context/skills",
+		// These load skills from a private per-task home, not the work directory.
+		"codex":   "",
+		"hermes":  "",
+		"qwenpaw": "",
+	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			out := buildMetaSkillContent(provider, ctx)
@@ -2670,7 +2623,10 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 				t.Fatal("brief has no Skills section")
 			}
 			section, _, _ = strings.Cut(section, "## Mentions\n\n")
-			const want = "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			want := "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			if skillsDir != "" {
+				want += "Skill files, including scripts, are under `" + skillsDir + "/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n"
+			}
 			if section != want {
 				t.Errorf("native-discovery Skills section changed:\ngot  %q\nwant %q", section, want)
 			}

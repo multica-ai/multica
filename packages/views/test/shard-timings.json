@@ -120,7 +120,6 @@
     "chat/chat-page.test.tsx": 1390,
     "chat/components/chat-bar-sessions.test.ts": 21,
     "chat/components/chat-bar.test.tsx": 547,
-    "chat/components/chat-column.test.tsx": 841,
     "chat/components/chat-conversation-body.test.tsx": 462,
     "chat/components/chat-conversation-integration.test.tsx": 2654,
     "chat/components/chat-empty-state.test.tsx": 201,
@@ -859,7 +858,6 @@
     "workspace/no-access-page.test.tsx": 252,
     "workspace/paths-hooks.test.tsx": 184,
     "workspace/slug.test.ts": 51,
-    "workspace/use-workspace-seen.test.ts": 582,
-    "workspace/workspace-avatar.test.tsx": 98
+    "workspace/use-workspace-seen.test.ts": 582
   }
 }

@@ -45,8 +45,7 @@ func newManualCheckin(t *testing.T) manualCheckinFixture {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id=$1`, sid)
 		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id=$1`), sid)
 	})
-	flags := projectWorkbenchFlags(ws)
-	svc := &ProjectCheckinService{Tasks: &TaskService{Queries: db.New(pool), TxStarter: pool, Bus: events.New(), FeatureFlags: flags}, FeatureFlags: flags}
+	svc := &ProjectCheckinService{Tasks: &TaskService{Queries: db.New(pool), TxStarter: pool, Bus: events.New()}}
 	return manualCheckinFixture{svc, fx, util.MustParseUUID(ws), util.MustParseUUID(owner), util.MustParseUUID(p), util.MustParseUUID(sid), rt}
 }
 
@@ -263,7 +262,7 @@ func TestProjectCheckinManual_BusyOfflineAndFailure(t *testing.T) {
 	if f.load(t).CheckinLastCheckedAt != p.CheckinLastCheckedAt {
 		t.Fatal("failed check-in swallowed an edit")
 	}
-	f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now() WHERE id=$1`, f.project)
+	f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()-interval '1 minute' WHERE id=$1`, f.project)
 	if err := f.processProject(ctx, f.project); err != nil {
 		t.Fatal(err)
 	}
@@ -526,6 +525,29 @@ func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
 		resultIssue("Asked again", "new_comment", `{}`, own),
 		resultIssue("Followed up", "question_follow_up", `{}`, own),
 	}
+
+	// 7) A question the user set aside no longer holds a running issue, until a
+	//    snooze that ends later brings it back.
+	question := func(title string, settledAt time.Time, snoozedUntil *time.Time) string {
+		t.Helper()
+		id, ident := createIssue(title, recentTime)
+		cols := testutil.Cols{
+			"workspace_id": util.UUIDToString(f.ws), "recipient_type": "member", "recipient_id": util.UUIDToString(f.owner),
+			"type": "agent_question", "issue_id": id, "title": title, "created_at": oldTime, "settled_at": settledAt,
+		}
+		if snoozedUntil != nil {
+			cols["snoozed_until"] = *snoozedUntil
+		}
+		f.fx.Insert(t, "inbox_item", cols)
+		f.fx.Task(t, util.UUIDToString(agentID), testutil.Cols{"runtime_id": f.runtime, "issue_id": id, "status": "running"})
+		return ident
+	}
+	snoozeEnded := now.Add(-time.Minute)
+	held = append(held, question("Question back from a snooze", recentTime, &snoozeEnded))
+	released = append(released,
+		question("Question set aside", recentTime, nil),
+		question("Question set aside after its snooze", now, &snoozeEnded),
+	)
 
 	proj := f.load(t)
 	var got []string

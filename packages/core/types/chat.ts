@@ -229,6 +229,10 @@ export interface ChatSendOptions {
   preserveOrder?: boolean;
   /** The message this one replies to. Only its id is sent. */
   quotedMessage?: ChatQuotedMessage;
+  /** The earlier message being sent again. The server copies its files to the new one. */
+  resendMessageId?: string;
+  /** Refuse the send with `chat_runtime_changed` if the chat's agent now runs elsewhere. */
+  expectedRuntimeId?: string;
   /** Client only: a quoting send that must not scroll the reader to the live end. */
   keepReadingPosition?: boolean;
 }
@@ -369,6 +373,8 @@ export interface ChatPendingTask {
    * servers predating the field, which renders as the bare waiting label.
    */
   wait_reason?: string;
+  /** Whose two-step verification a `deferred` task waits for; absent when it waits for none. */
+  needs_verification_from?: string;
   /** Explicit capability gate; absent on servers predating follow-up queues. */
   supports_queue?: boolean;
   /** This caller can add text to the exact running turn; absent on older servers. */

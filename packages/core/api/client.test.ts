@@ -2611,6 +2611,20 @@ describe("ApiClient", () => {
       });
     });
 
+    it("sendChatMessage names the message being sent again", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m2", task_id: "t1", created_at: "2026-08-01T00:00:00Z", attachment_ids: ["copy"],
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const sent = await new ApiClient("https://api.example.test").sendChatMessage("session-1", "use this", undefined, {
+        resendMessageId: "m1", expectedRuntimeId: "r1",
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "use this", steer: true, resend_message_id: "m1", expected_runtime_id: "r1",
+      });
+      expect(sent.attachment_ids).toEqual(["copy"]);
+    });
+
     it("sendChatMessage explicitly opts out of steering for Queue message", async () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
         message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
@@ -2696,6 +2710,18 @@ describe("ApiClient explicit workspace targeting", () => {
       "proxima-centauri",
     );
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
+  });
+
+  // The cached list is kept per workspace, so a refetch after a switch must
+  // still ask for the workspace the list belongs to.
+  it("binds the workflow list to the given workspace id", async () => {
+    const fetchMock = stubOk({ workflows: [] });
+    const { signal } = new AbortController();
+    await new ApiClient("https://api.example.test").listIssueWorkflows({ workspaceId: "ws-source", signal });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit & { headers: Record<string, string> };
+    expect(init.headers["X-Workspace-ID"]).toBe("ws-source");
+    expect(init.headers["X-Workspace-Slug"]).toBe("");
+    expect(init.signal).toBe(signal);
   });
 
   // A chat send that started in one workspace must land there even if the
@@ -4171,4 +4197,19 @@ describe("listRecentDesktopClients schema validation", () => {
       expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
     }
   });
+});
+
+it("keeps browser subscription secrets out of the request observer and fails closed on schema drift", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ active: "yes" })));
+  const onStart = vi.fn();
+  setApiRequestObserver({ onStart, onEnd: vi.fn() });
+  try {
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.browserPush({ action: "subscribe", user_id: "member",
+      subscription: { endpoint: "https://example.org/private" } }))
+      .resolves.toEqual({ public_key: "", active: false });
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ body: null }));
+  } finally {
+    setApiRequestObserver(null);
+  }
 });

@@ -103,6 +103,64 @@ func TestStorageCleanupPreviewExpiryIndexMigrationAndPlan(t *testing.T) {
 	assertIndexValidity(t, pool, schema, index, true)
 }
 
+// Storage cleanup reads one workspace's app action requests for file links, on
+// every preview and run, so that must not cost the other workspaces' requests.
+func TestAppActionRequestWorkspaceIndexMigrationAndPlan(t *testing.T) {
+	adminPool := openTestPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	schema := createScratchSchema(t, ctx, adminPool, "migrate_app_request_workspace_")
+	pool := openTestPoolWithSearchPath(t, schema)
+
+	const version, index = "1072_app_action_request_workspace_idx", "idx_app_action_request_workspace"
+	run := func(direction string, versions ...string) {
+		t.Helper()
+		if err := runMigrations(ctx, pool, runOptions{
+			Direction:             direction,
+			Files:                 realMigrationFiles(t, versions, direction),
+			SchemaMigrationsTable: schema + ".schema_migrations",
+			AdvisoryLockKey:       int64(rand.Uint64()&0x7fffffffffffffff) | 1,
+			Hooks:                 hooksForDirection(direction),
+		}); err != nil {
+			t.Fatalf("migrate %s %v: %v", direction, versions, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE app_action_request (
+			id UUID PRIMARY KEY, workspace_id UUID NOT NULL, summary TEXT NOT NULL,
+			arguments JSONB NOT NULL DEFAULT '{}', approved_arguments JSONB)`); err != nil {
+		t.Fatal(err)
+	}
+	run("up", version)
+	assertIndexValidity(t, pool, schema, index, true)
+	for _, statement := range []string{
+		`INSERT INTO app_action_request (id, workspace_id, summary)
+		 SELECT md5('request-' || i)::uuid, md5('ws-' || i % 400)::uuid, repeat('summary ', 20) FROM generate_series(1, 40000) i`,
+		`ANALYZE app_action_request`,
+	} {
+		if _, err := pool.Exec(ctx, statement); err != nil {
+			t.Fatalf("fixture: %v\n%s", err, statement)
+		}
+	}
+
+	var query string
+	for line := range strings.Lines(readNamedQuery(t, "storage_cleanup.sql", "ListReferencedAttachments :many")) {
+		if strings.Contains(line, " FROM app_action_request ") {
+			query = strings.TrimPrefix(strings.TrimSpace(line), "UNION ALL ")
+		}
+	}
+	if query == "" {
+		t.Fatal("ListReferencedAttachments no longer reads app_action_request")
+	}
+	query = strings.ReplaceAll(query, "sqlc.arg(workspace_id)", "$1")
+	assertKeyedPlans(t, ctx, pool, query, strings.NewReplacer("$1", "md5('ws-1')::uuid"), index)
+
+	run("down", version)
+	assertIndexExists(t, pool, schema, index, false)
+	run("up", version)
+	assertIndexValidity(t, pool, schema, index, true)
+}
+
 // The quota reconciler lists recoverable reservations every minute. With a few
 // thousand reserved, joining runs directly made the planner hash all of
 // autopilot_run, and NOT EXISTS made it hash all of agent_task_queue.

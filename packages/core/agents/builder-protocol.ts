@@ -1,4 +1,4 @@
-import type { RuntimeDevice, RuntimeModel } from "../types";
+import type { Attachment, RuntimeDevice, RuntimeModel } from "../types";
 import {
   AGENT_CONVERSATION_STARTER_LABEL_MAX_LENGTH,
   AGENT_CONVERSATION_STARTER_MAX_LENGTH,
@@ -12,7 +12,8 @@ import type { AgentDraft } from "./draft";
  * Two asymmetric directions:
  *   - Outbound, the composer's plain text is wrapped in a JSON envelope that
  *     also carries the current draft and the catalogs the builder may pick IDs
- *     from, so every turn re-states the full decision context.
+ *     from, so every turn re-states the full decision context. Files travel
+ *     alongside the envelope as chat attachment_ids, just as in regular chat.
  *   - Inbound, the builder appends one `<agent_draft>` JSON block to its natural
  *     language reply; the block updates the form and is stripped before the
  *     message is rendered.
@@ -206,6 +207,7 @@ export function decodeBuilderInput(content: string): string {
 export interface BuilderRestore {
   id: string;
   content: string;
+  attachments?: Attachment[];
 }
 
 /**
@@ -225,11 +227,15 @@ export interface BuilderRestore {
  */
 export function pickBuilderRestore(
   synchronous: BuilderRestore | null,
-  durable: { id: string; content: string } | null,
+  durable: BuilderRestore | null,
 ): BuilderRestore | null {
   if (synchronous) return synchronous;
   if (!durable) return null;
-  return { id: durable.id, content: decodeBuilderInput(durable.content) };
+  return {
+    id: durable.id,
+    content: decodeBuilderInput(durable.content),
+    attachments: durable.attachments,
+  };
 }
 
 export function mergeBuilderDraft(

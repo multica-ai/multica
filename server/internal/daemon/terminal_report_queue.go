@@ -96,17 +96,14 @@ type terminalReportStore struct {
 }
 
 func newTerminalReportStore(cfg Config) *terminalReportStore {
-	if strings.TrimSpace(cfg.WorkspacesRoot) == "" {
+	dir := daemonStateDir(cfg, ".pending-terminal-reports")
+	if dir == "" {
 		return nil
 	}
-	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
-	sum := sha256.Sum256([]byte(identity))
-	namespace := hex.EncodeToString(sum[:16])
-	root := filepath.Join(cfg.WorkspacesRoot, ".pending-terminal-reports", "v1")
 	return &terminalReportStore{
-		root:      root,
-		namespace: namespace,
-		dir:       filepath.Join(root, namespace),
+		root:      filepath.Dir(dir),
+		namespace: filepath.Base(dir),
+		dir:       dir,
 	}
 }
 

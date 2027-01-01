@@ -303,13 +303,6 @@ interface AttachmentPreviewModalProps {
   open: boolean;
   onClose: () => void;
   sequence?: PreviewSequence;
-  /** Fired when the image kind fails to load — lets a gallery skip the frame. */
-  onImageError?: () => void;
-  /**
-   * The image failed and the host is staying on it: show the failure on the
-   * stage (with a download) instead of a broken frame.
-   */
-  imageFailed?: boolean;
   /** Rendered after the file name, e.g. a version switcher. */
   titleAccessory?: ReactNode;
   /** Adds the info button and `I`. */
@@ -392,22 +385,18 @@ export function useAttachmentPreview(): AttachmentPreviewHandle {
 // previous frame: the image shows as itself and loads in place — handing the
 // PDF's URL to <img> would fail and be blamed on the image being opened.
 //
-// On load failure the hook reports the error and keeps the last good frame —
-// when the whole remaining sequence is broken the reader stays on the last
-// image that worked (with the "unavailable" toast) instead of a broken glyph.
+// Decoding offscreen is only an optimization. If the probe rejects, let
+// the visible image try the URL and report its own load error.
 //
 // Engines without `Image.decode()` (jsdom in tests) swap immediately: the old
 // pre-MUL-5752 behaviour, traded back for correctness there.
 function useSettledImageURL(
   targetUrl: string,
   enabled: boolean,
-  onLoadError?: () => void,
   identity = targetUrl,
   pending = false,
 ): string {
   const [settled, setSettled] = useState<{ url: string; identity: string } | null>(null);
-  const onErrorRef = useRef(onLoadError);
-  onErrorRef.current = onLoadError;
 
   useEffect(() => {
     if (!enabled) {
@@ -429,8 +418,7 @@ function useSettledImageURL(
         if (!cancelled) setSettled({ url: targetUrl, identity });
       },
       () => {
-        // Rejection covers both load failure and undecodable bytes.
-        if (!cancelled) onErrorRef.current?.();
+        if (!cancelled) setSettled(null);
       },
     );
     return () => {
@@ -540,8 +528,6 @@ export function AttachmentPreviewModal({
   onClose,
   onExitComplete,
   sequence,
-  onImageError,
-  imageFailed,
   titleAccessory,
   info,
   locate,
@@ -828,8 +814,6 @@ export function AttachmentPreviewModal({
             onDownload={handleDownload}
             onOpenInNewTab={canOpenInNewTab ? handleOpenInNewTab : undefined}
             sequence={sequence}
-            onImageError={onImageError}
-            imageFailed={imageFailed}
             reduceMotion={shouldReduceMotion}
             titleAccessory={titleAccessory}
             info={info}
@@ -947,8 +931,6 @@ function PreviewPanel({
   onDownload,
   onOpenInNewTab,
   sequence,
-  onImageError,
-  imageFailed,
   reduceMotion,
   titleAccessory,
   info,
@@ -974,8 +956,6 @@ function PreviewPanel({
   onDownload: () => void | Promise<unknown>;
   onOpenInNewTab?: () => void;
   sequence?: PreviewSequence;
-  onImageError?: () => void;
-  imageFailed?: boolean;
   reduceMotion: boolean;
   titleAccessory?: ReactNode;
   info?: PreviewInfoPanel;
@@ -1065,26 +1045,29 @@ function PreviewPanel({
       currentMetadata: kind === "image" ? currentImageMetadata : undefined,
     },
   );
-  useEffect(() => {
-    if (kind === "image" && resigned.failed) onImageError?.();
-  }, [kind, resigned.failed, onImageError]);
   // Until that upgrade lands the picked URL may be one this client cannot
   // load natively (desktop, split-origin web); handed to <img> it would fail
-  // and, in a sequence, read as a broken image to skip. Hold the previous
-  // frame — or show loading — instead.
+  // and read as a broken image. Hold the previous frame — or show loading —
+  // instead.
   const targetUrl = resigned.pending ? "" : resigned.url;
   // The previous image stays on the canvas until this one has decoded — the
   // swap itself is what used to flash. Also absorbs the re-sign URL upgrade
-  // (raw -> signed) without a second visible load.
+  // (raw -> signed) without a second visible load. A file that cannot be
+  // authorized has no frame to wait for, so nothing is held under its name.
   const mediaUrl = useSettledImageURL(
-    targetUrl, kind === "image", onImageError,
+    targetUrl, kind === "image" && !resigned.failed,
     state.attachmentId ?? state.mediaUrl, resigned.pending,
   );
-  // A load error from the <img> belongs to the file being opened only when
-  // that is what it shows — a frame held from the previous image never
-  // reports against the next one.
-  const imageLoadError =
-    mediaUrl !== "" && mediaUrl === targetUrl ? onImageError : undefined;
+  // The URL whose <img> failed, not a flag on the file: an error from a frame
+  // held from the previous image never counts against this one, and a fresh
+  // URL for the same file gets its own attempt.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setFailedUrl(null);
+  }, [state.attachmentId, state.mediaUrl]);
+  const imageFailed =
+    kind === "image" &&
+    (resigned.failed || (targetUrl !== "" && failedUrl === targetUrl));
 
   // Video, audio and PDF stream straight from a URL the reader has never
   // loaded, so they get a freshly signed one rather than the record's.
@@ -1119,7 +1102,7 @@ function PreviewPanel({
       toast.error(t(($) => $.attachment.copy_failed));
     }
   };
-  const copyableImageUrl = !resigned.pending && !resigned.failed && !imageFailed
+  const copyableImageUrl = !resigned.pending && !imageFailed
     ? mediaUrl
     : "";
   const handleCopyImage = async () => {
@@ -1138,7 +1121,9 @@ function PreviewPanel({
     null,
   );
   const natural =
-    kind === "image" && measured?.url === mediaUrl ? measured.size : null;
+    kind === "image" && !imageFailed && measured?.url === mediaUrl
+      ? measured.size
+      : null;
   // Left / right arrows belong to the sequence when there is one; the canvas
   // keeps them for panning otherwise. Vertical arrows always pan, and a
   // zoomed image still pans horizontally by drag / wheel.
@@ -1719,7 +1704,7 @@ function PreviewPanel({
                   </DocumentSheet>
                 )}
               />
-            ) : kind === "image" && (imageFailed || resigned.failed) ? (
+            ) : imageFailed ? (
               <UnsupportedFallback
                 message={t(($) => $.attachment.preview_failed)}
                 onDownload={handleDownload}
@@ -1732,7 +1717,7 @@ function PreviewPanel({
                 canvas={canvas}
                 natural={natural}
                 onNaturalSize={handleNaturalSize}
-                onError={imageLoadError}
+                onError={setFailedUrl}
               />
             ) : (
               <PreviewContent
@@ -1967,7 +1952,7 @@ function ImagePreview({
   canvas: ZoomCanvasApi;
   natural: Size | null;
   onNaturalSize: (url: string, size: Size) => void;
-  onError?: () => void;
+  onError: (url: string) => void;
 }) {
   const { t } = useT("editor");
   const url = mediaUrl;
@@ -2002,11 +1987,13 @@ function ImagePreview({
         autoFocus
       >
         <img
+          // A late error from the previous URL must not reach the new frame.
+          key={url}
           // A cached image is already `complete` before React attaches onLoad,
           // so that event never fires — measure from the ref as well.
           ref={readNaturalSize}
           onLoad={(e) => readNaturalSize(e.currentTarget)}
-          onError={onError}
+          onError={() => onError(url)}
           src={url}
           alt={state.filename}
           className={cn(
@@ -2722,7 +2709,10 @@ export function AttachmentPreviewStandalone({
   );
 
   return (
-    <div className="flex h-full w-full flex-col bg-black/95">
+    <div
+      data-slot="attachment-preview-standalone"
+      className="flex h-full w-full flex-col bg-black/95 pt-[var(--pwa-top-inset,env(safe-area-inset-top))]"
+    >
       <PreviewPanel
         currentImageMetadata={currentImageMetadata}
         surface="page"

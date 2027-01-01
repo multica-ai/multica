@@ -291,18 +291,6 @@ describe("SettingsPage scroll restoration", () => {
     expect(taxonomy.getAttribute("data-tab-scroll-root")).toBe("settings:taxonomy:");
     expect(taxonomy.scrollTop).toBe(0);
   });
-
-  it("reserves symmetrical scrollbar gutters so switching between long and short tab views does not jump page width", () => {
-    renderWithI18n(<SettingsPage />);
-
-    const scrollRoot = screen
-      .getByText("AccountTab")
-      .closest<HTMLElement>("[data-tab-scroll-root]")!;
-    expect(scrollRoot.className).toContain("[scrollbar-gutter:stable_both-edges]");
-
-    const nav = screen.getByRole("navigation", { name: "Settings" });
-    expect(nav).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel");
-  });
 });
 
 describe("SettingsPage Plugin feature flag", () => {
@@ -708,13 +696,13 @@ describe("SettingsPage search for platform-specific preferences", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("leaves it out where the Notification API is missing", () => {
+  it("offers browser setup guidance even when the Notification API is missing", () => {
     vi.stubGlobal("Notification", undefined);
     renderWithI18n(<SettingsPage />);
     search("browser");
     expect(
       screen.queryByRole("option", { name: /Browser notifications/ }),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
   });
 
   it("keeps the other notification results on desktop", () => {

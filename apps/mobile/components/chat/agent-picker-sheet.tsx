@@ -97,7 +97,7 @@ export function AgentPickerSheet({
                         )}
                       >
                         <ActorAvatar type="agent" id={agent.id} size={32} showPresence />
-                        <View className="flex-1">
+                        <View className="flex-1 min-w-0">
                           <Text
                             className="text-sm font-medium text-foreground"
                             numberOfLines={1}
@@ -114,12 +114,15 @@ export function AgentPickerSheet({
                           ) : null}
                         </View>
                         {!runtimeBound ? (
-                          <Text className="text-xs font-medium text-warning">
+                          <Text
+                            className="text-xs font-medium text-warning shrink-0"
+                            numberOfLines={1}
+                          >
                             {t("picker.needs_runtime")}
                           </Text>
                         ) : null}
                         {selected ? (
-                          <Text className="text-sm text-primary font-semibold">
+                          <Text className="text-sm text-primary font-semibold shrink-0">
                             ✓
                           </Text>
                         ) : null}

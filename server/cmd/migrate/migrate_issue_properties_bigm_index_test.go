@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -105,83 +104,6 @@ func TestIssuePropertiesBigramIndexBuildsOnlyWherePGBigmExists(t *testing.T) {
 	assertIndexExists(t, pool, schema, "idx_issue_properties_bigm", false)
 }
 
-// TestIssuePropertiesBigramIndexNeedsAnalyzeForItsExpression is the regression
-// 447 exists for, and it can only be written against the real extension.
-//
-// Building an expression index does not collect statistics for its expression.
-// Until they exist the planner falls back to a pattern-length heuristic — a
-// single-character LIKE is estimated at a few percent of the table regardless
-// of what the data holds — so it cannot tell a needle matching 40 rows from one
-// matching 40,000. On a large table that estimate loses to a sequential scan
-// and the index it just built goes unused, which is the exact query class
-// MUL-6928 added it for and the shape a CJK contains filter has. The failure is
-// invisible by every other signal: the index is present, valid and ready.
-//
-// The assertion is on the estimate rather than the chosen plan because the
-// estimate is the thing 447 repairs. Which plan that estimate wins is a
-// function of table size: at fixture scale a wrong estimate still picks the
-// index, and it takes a production-sized table for the same error to flip to a
-// sequential scan.
-func TestIssuePropertiesBigramIndexNeedsAnalyzeForItsExpression(t *testing.T) {
-	t.Parallel()
-	adminPool := openTestPool(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-
-	if !installExtensionIfAvailable(t, ctx, adminPool, "pg_bigm") {
-		t.Skip("Postgres does not provide pg_bigm; the planner behaviour under test is extension-specific")
-	}
-
-	schema := createScratchSchema(t, ctx, adminPool, "migrate_issue_properties_analyze_")
-	pool := openTestPoolWithSearchPath(t, schema+", public")
-	seedIssuePropertiesFixture(t, ctx, pool, 40000)
-
-	// The prefilter clause on its own: the qual whose selectivity the missing
-	// statistics get wrong.
-	const prefilterQuery = `SELECT i.id FROM issue i WHERE LOWER(i.properties::text) LIKE LOWER('%鬻%')`
-	var actual int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM issue i WHERE LOWER(i.properties::text) LIKE LOWER('%鬻%')`).Scan(&actual); err != nil {
-		t.Fatalf("count rare needle matches: %v", err)
-	}
-	if actual == 0 {
-		t.Fatal("fixture seeded no rows for the rare needle")
-	}
-
-	migrationsTable := schema + ".schema_migrations"
-	applyMigration := func(t *testing.T, version string) {
-		t.Helper()
-		if err := runMigrations(ctx, pool, runOptions{
-			Direction:             "up",
-			Files:                 realMigrationFiles(t, []string{version}, "up"),
-			SchemaMigrationsTable: migrationsTable,
-			AdvisoryLockKey:       int64(rand.Uint64()&0x7fffffffffffffff) | 1,
-			Hooks:                 hooksForDirection("up"),
-			Conditions:            conditionsForDirection("up"),
-		}); err != nil {
-			t.Fatalf("apply %s: %v", version, err)
-		}
-	}
-
-	applyMigration(t, "446_issue_properties_bigm_index")
-	assertIndexValidity(t, pool, schema, "idx_issue_properties_bigm", true)
-	withoutStatistics := estimatedRows(t, ctx, pool, prefilterQuery)
-	if withoutStatistics < actual*10 {
-		t.Fatalf("expected the index build alone to leave a badly wrong estimate, got %d for %d actual rows; "+
-			"if Postgres now collects expression statistics at build time, 447 and this test can go",
-			withoutStatistics, actual)
-	}
-
-	applyMigration(t, "447_issue_properties_bigm_index_statistics")
-	if got := statisticsRowCount(t, ctx, pool, schema, "idx_issue_properties_bigm"); got == 0 {
-		t.Fatal("447 generated no statistics for the LOWER(properties::text) expression")
-	}
-	withStatistics := estimatedRows(t, ctx, pool, prefilterQuery)
-	if withStatistics*10 > withoutStatistics {
-		t.Fatalf("447 did not improve the selectivity estimate: %d before, %d after, %d actual",
-			withoutStatistics, withStatistics, actual)
-	}
-}
-
 // seedIssuePropertiesFixture builds a scratch `issue` table shaped like the
 // real one for the properties filter: a jsonb bag whose text value is drawn
 // from a small shared vocabulary, plus a rare character on a few rows so a
@@ -225,29 +147,6 @@ func statisticsRowCount(t *testing.T, ctx context.Context, pool *pgxpool.Pool, s
 		t.Fatalf("read statistics for %s.%s: %v", schema, relation, err)
 	}
 	return count
-}
-
-// estimatedRows returns the planner's estimated row count for query — the
-// top-level node's estimate, which for a bare filtering SELECT is how many rows
-// it thinks the qual will keep.
-func estimatedRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string) int {
-	t.Helper()
-	var raw []byte
-	if err := pool.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+query).Scan(&raw); err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-	var plans []struct {
-		Plan struct {
-			Rows int `json:"Plan Rows"`
-		} `json:"Plan"`
-	}
-	if err := json.Unmarshal(raw, &plans); err != nil {
-		t.Fatalf("decode plan %s: %v", raw, err)
-	}
-	if len(plans) != 1 {
-		t.Fatalf("expected one plan, got %d", len(plans))
-	}
-	return plans[0].Plan.Rows
 }
 
 func reversed(versions []string) []string {

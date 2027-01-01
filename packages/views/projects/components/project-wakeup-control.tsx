@@ -7,8 +7,9 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
+import { useProjectWithPendingUpdates } from "@multica/core/projects/mutations";
 import type { ChatWakeup, Project } from "@multica/core/types";
-import { openWakeups } from "../../chat/components/chat-wakeups";
+import { openWakeups, type CheckinCard } from "../../chat/components/chat-wakeups";
 import { useLocale, useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import {
@@ -28,8 +29,12 @@ interface WakeupProps {
   wakeups: ChatWakeup[];
 }
 
-/** The project's check-in and the follow-ups still owed in this conversation. */
-export function ProjectWakeupControl({ project, wakeups }: WakeupProps) {
+/**
+ * The project's check-in and the follow-ups still owed in this conversation.
+ * The card is one popover: check-in dividers in the chat open it through the same handle.
+ */
+export function ProjectWakeupControl({ card, project: saved, wakeups }: WakeupProps & { card: CheckinCard }) {
+  const project = useProjectWithPendingUpdates(saved);
   const { t } = useT("projects");
   const locale = useLocale();
   // Closing the popover to check something in the chat must not lose the text.
@@ -43,9 +48,11 @@ export function ProjectWakeupControl({ project, wakeups }: WakeupProps) {
   const zh = locale.startsWith("zh");
 
   return (
-    <Popover>
+    <>
       <div className="@container/checkin min-w-6 flex-1">
         <PopoverTrigger
+          handle={card}
+          payload="start"
           aria-label={label}
           title={label}
           data-testid="project-wakeup-trigger"
@@ -67,16 +74,21 @@ export function ProjectWakeupControl({ project, wakeups }: WakeupProps) {
           </span>
         </PopoverTrigger>
       </div>
-      <PopoverContent
-        align="start"
-        collisionPadding={16}
-        sideOffset={6}
-        data-testid="project-wakeup-panel"
-        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(100vw-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
-      >
-        <WakeupPanel project={project} wakeups={open} draft={draft} onDraftChange={setDraft} />
-      </PopoverContent>
-    </Popover>
+      <Popover handle={card}>
+        {({ payload: align }) => (
+          <PopoverContent
+            align={align}
+            collisionPadding={16}
+            sideOffset={6}
+            data-testid="project-wakeup-panel"
+            // Hidden while the divider it hangs from is scrolled out of view.
+            className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(100vw-32px))] in-data-anchor-hidden:invisible gap-0 overflow-x-hidden overflow-y-auto p-0"
+          >
+            <WakeupPanel project={project} wakeups={open} draft={draft} onDraftChange={setDraft} />
+          </PopoverContent>
+        )}
+      </Popover>
+    </>
   );
 }
 
@@ -86,6 +98,7 @@ function WakeupPanel({ project, wakeups, draft, onDraftChange }: WakeupProps & {
   draft: string | undefined;
   onDraftChange: (draft: string | undefined) => void;
 }) {
+  const { t } = useT("projects");
   const { t: autopilots } = useT("autopilots");
   const slug = useWorkspaceSlug();
   const checkin = useProjectCheckin(project);
@@ -108,9 +121,10 @@ function WakeupPanel({ project, wakeups, draft, onDraftChange }: WakeupProps & {
   const previous = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (previous.current === current) return;
-    const buttons = panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
-    const returning = Array.from(buttons ?? []).find((b) => b.dataset.panelPage === previous.current);
-    (returning ?? buttons?.[0])?.focus();
+    const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+    const opener = (page: string | null) => buttons.find((b) => b.dataset.panelPage === page);
+    // The first button of the first screen changes something, so never land there unasked.
+    (opener(previous.current) ?? (current ? undefined : opener(SETTINGS_PAGE)) ?? buttons[0])?.focus();
     previous.current = current;
   }, [current]);
 
@@ -144,22 +158,33 @@ function WakeupPanel({ project, wakeups, draft, onDraftChange }: WakeupProps & {
             <CheckinSummary
               project={project}
               checkin={checkin}
-              onSettings={() => open(SETTINGS_PAGE)}
               onBrief={(next) => {
                 setBrief(next);
                 open(BRIEF_PAGE);
               }}
             />
             <FollowupSection wakeups={wakeups} onSelect={open} />
-            {slug && (
-              <div className="flex h-9 items-center justify-end border-t border-surface-border px-3">
-                <AppLink
-                  href={paths.workspace(slug).autopilots()}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-caption text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {autopilots(($) => $.automation.popover.all_automation)}
-                  <ArrowRight aria-hidden className="size-3" />
-                </AppLink>
+            {(slug || !checkin.locked) && (
+              <div className="flex h-9 items-center border-t border-surface-border px-1.5 text-caption text-muted-foreground">
+                {!checkin.locked && (
+                  <button
+                    type="button"
+                    data-panel-page={SETTINGS_PAGE}
+                    className="h-6 truncate rounded-xs px-2 outline-none transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                    onClick={() => open(SETTINGS_PAGE)}
+                  >
+                    {t(($) => $.wakeup.more_settings)}
+                  </button>
+                )}
+                {slug && (
+                  <AppLink
+                    href={paths.workspace(slug).autopilots()}
+                    className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-xs px-2 transition-colors hover:text-foreground"
+                  >
+                    {autopilots(($) => $.automation.popover.all_automation)}
+                    <ArrowRight aria-hidden className="size-3" />
+                  </AppLink>
+                )}
               </div>
             )}
           </>

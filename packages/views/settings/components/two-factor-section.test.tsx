@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { ApiClient, ApiError } from "@multica/core/api/client";
@@ -224,9 +224,6 @@ describe("TwoFactorSection", () => {
     vi.mocked(copyText).mockResolvedValue(true);
   });
   afterEach(() => vi.unstubAllGlobals());
-  // input-otp re-syncs its selection on short timers after every change and
-  // never clears them. Let the last test's fire before jsdom is torn down.
-  afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
 
   describe("availability", () => {
     it("renders nothing while the server has the feature off", async () => {

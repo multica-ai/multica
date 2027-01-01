@@ -31,7 +31,9 @@ For install script or manual installs, use:
 multica update
 ```
 
-`multica update` uses GitHub Releases by default. Self-hosted installations can
+`multica update` uses GitHub Releases by default. It reads the latest version and
+downloads the CLI from `github.com`, without calling the GitHub API, so it needs no
+token and is not subject to the API rate limit. Self-hosted installations can
 point the CLI at a GitHub Releases-compatible metadata mirror and an artifact
 mirror without changing the command. To let a daemon poll that source, also
 enable self-update explicitly because self-hosted auto-update is disabled by
@@ -47,7 +49,9 @@ multica update
 The metadata mirror must serve `/repos/multica-ai/multica/releases/latest` and
 `/repos/multica-ai/multica/releases/tags/<tag>`. The artifact mirror must serve
 `/<tag>/<asset-name>` and preserve the published `checksums.txt` contents.
-When these variables are unset, the GitHub defaults remain unchanged.
+When only `MULTICA_RELEASE_DOWNLOAD_BASE_URL` is set, the CLI still reads the latest
+version from `github.com`. If your network allows `api.github.com` but not
+`github.com`, also set `MULTICA_RELEASE_API_BASE_URL=https://api.github.com`.
 
 ## Quick Start
 
@@ -81,6 +85,8 @@ multica login
 ```
 
 For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
+
+To override the callback host that the browser redirects back to, pass `--callback-host <host>` (also supported by `multica setup`): `localhost` or `127.0.0.1` by default, or an RFC 1918 LAN IPv4 address when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`. Over SSH on a self-hosted server machine whose app URL is a private LAN IPv4 and where `ALLOW_PRIVATE_CLI_CALLBACK=true` is enabled, `multica login` automatically calls back on the server's LAN IPv4 without needing `--callback-host`, an SSH tunnel, or `--remote`.
 
 ### Remote Login (no browser on this machine)
 
@@ -237,6 +243,10 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If a local process holds the profile lock and the health endpoint is unavailable,
+`multica daemon stop` exits with an error. After a shutdown request, the CLI
+checks that the lock has been released before reporting that the daemon stopped.
+
 If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
 shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
 CLI tries to stop the agent process groups recorded for that daemon. If it cannot
@@ -264,6 +274,8 @@ multica daemon status --output json
 ```
 
 Shows PID, uptime, detected agents (including why any detected agent was skipped), and watched workspaces.
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts.
 
 ### Logs
 
@@ -305,6 +317,20 @@ multica daemon gc --output json
 ```
 
 Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
+
+### Managing Runtimes
+
+```bash
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"            # Add --machine to relabel runtimes on the same machine
+multica runtime concurrency <runtime-id> 2                  # Cap combined runs across all agents on this runtime (1–50)
+multica runtime concurrency <runtime-id> none               # Remove the runtime-wide concurrency cap
+multica runtime usage <runtime-id> --days 30
+multica runtime activity <runtime-id>
+multica runtime update <runtime-id> --target-version <version> --wait
+```
+
+`runtime concurrency` caps how many runs may be in progress at once across every agent bound to that runtime (unset by default; accepts `1`–`50` or `none`). Each agent's own concurrency limit and the daemon's `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` cap still apply. Only the runtime owner or a workspace owner/admin can rename a runtime or change its concurrency limit; with `rename --machine`, in the current workspace non-admin owners relabel only their own runtimes on that machine while workspace owners/admins relabel every runtime on it.
 
 ### Supported Agents
 
@@ -395,6 +421,12 @@ A declared environment's own servers are not listed a second time as detected on
 
 These commands use the running task's credential, so they work only inside a run. Environments belong to the issue, which means a later run on the same issue can list and stop what an earlier one started. Neither detected nor declared environments are supported on Windows yet.
 
+#### Links other machines can open
+
+Set `MULTICA_ENV_PUBLIC_HOST` in the daemon's environment to a hostname or IP address that members can reach over a LAN or VPN, and restart the daemon. Detected servers and declared URLs on `localhost` then link to that host; a declared URL on any other host, `127.0.0.1` included, stays as written. `start` and `stop` receive the host as `MULTICA_HOST`, and `url` and `ready` can use it as `$MULTICA_HOST`. Without `ready`, readiness is still checked on `localhost`.
+
+These links bypass Multica, which checks neither sign-in nor issue access: anyone who can reach the machine can open the server. Use this only on a trusted network. It does not change what a server listens on, and the link of a server that listens only on localhost opens nowhere.
+
 #### Sidebar controls
 
 - **Declared environments:** use **+** to start an environment reported by the latest run on a machine, using that run's checkout. An environment's menu offers **Stop**, **Restart**, and **View logs**. Restart reads the repository's current declaration, so it needs the checkout and `.multica/environments.toml` to still exist.
@@ -428,7 +460,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Agent idle watchdog | `--agent-idle-watchdog` | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
 | Agent tool watchdog | `--agent-tool-watchdog` | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
 | Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
-| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
+| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (checks a silent first turn every `60s`: ends it if Codex could not load its model catalog, never started the turn, or has stayed offline for `60s`; otherwise keeps waiting, including through numbered Codex retries such as `Reconnecting... 2/5`. The whole wait ends after `6m`). A positive value is a fixed limit |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
 | [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) | — | `MULTICA_CODEX_INHERIT_USER_HOOKS` | Off. `1` enables inheritance and `0` disables it, overriding the profile. Restart the daemon after changes. |
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
@@ -440,6 +472,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
+| [Environment link host](#links-other-machines-can-open) | — | `MULTICA_ENV_PUBLIC_HOST` | `localhost` |
 | Workspaces root | `--workspaces-root` | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` (dedicated directory used only by the daemon; once started, `multica` commands under this root are refused) |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |
@@ -653,7 +686,7 @@ multica daemon status --profile staging
 multica daemon status
 ```
 
-Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If the OS refuses that port, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. The record is valid only while its daemon is alive; do not edit it to configure a port.
+Each profile gets its own config directory (`~/.multica/profiles/<name>/`), daemon state, health port, and workspace root. Daemon state means that profile's own `daemon.log`, `daemon.err.log`, `daemon.pid`, and `daemon.port` live in that directory too — see [Start](#start) for the layout, and pass `--profile <name>` to `daemon status` / `daemon logs` to act on it. The daemon normally uses the profile-derived health port. If that port is unavailable, for example because another user on the same machine runs a daemon for a profile of the same name, it binds an available loopback port and records the actual port in `daemon.port` for lifecycle commands. Those commands act only on a daemon whose PID is in your own `daemon.port` or `daemon.pid`, never on another user's. The record is valid only while its daemon is alive; do not edit it to configure a port.
 
 ## Workspaces
 
@@ -697,10 +730,12 @@ multica workspace get <workspace-id> --output json
 
 Passing no `<workspace-id>` resolves to the current default workspace, so `multica workspace get` doubles as "what workspace am I on?".
 
-### List Members
+### Members & Invitations
 
 ```bash
 multica workspace member list <workspace-id>
+multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
+multica workspace member invitations <workspace-id>                  # list pending invitations
 ```
 
 ### Repositories & Sparse Checkout

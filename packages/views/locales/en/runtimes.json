@@ -151,6 +151,20 @@
       "toast_failed": "Failed to rename machine"
     }
   },
+  "run_verification": {
+    "title": "Two-step verification",
+    "require": "Verify before runs start",
+    "scope": "Everyone verifies for their own runs, in every workspace.",
+    "window": "Ask again after",
+    "custom": "Custom...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Required before runs start",
+    "verified_until": "You are verified until {{time}}.",
+    "end_now": "End now",
+    "save_failed": "Couldn't save two-step verification",
+    "end_failed": "Couldn't end your verification",
+    "agent_note": "Runs start after two-step verification on this machine."
+  },
   "health": {
     "online": {
       "label": "Online",

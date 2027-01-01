@@ -126,7 +126,7 @@ Les deux jetons sont stockés chiffrés sur le serveur Multica. Les jetons sont 
 
 ## Première utilisation
 
-La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Dans les canaux et discussions de groupe, ce lien est envoyé en privé sous forme de message éphémère visible uniquement par l'expéditeur (si Slack refuse le message éphémère, le bot publie un avis sans lien invitant à lui écrire en message direct). Connectez-vous avec le compte Multica de cet espace de travail, puis revenez dans Slack et renvoyez le message.
+La première fois qu'un membre envoie un message direct au bot ou le @mentionne, il reçoit un lien d'association de compte. Dans les canaux et discussions de groupe, ce lien est envoyé en privé sous forme de message éphémère visible uniquement par l'expéditeur (si Slack refuse le message éphémère, le bot publie un avis sans lien invitant à lui écrire en message direct). Connectez-vous avec le compte Multica de cet espace de travail, vérifiez les informations et cliquez sur **Associer le compte**. Revenez ensuite dans Slack et renvoyez le message.
 
 Le lien est à usage unique et expire au bout de 15 minutes. Une fois qu'il a expiré, écrivez de nouveau au bot pour en obtenir un nouveau. Plusieurs bots d'un même espace de travail Multica peuvent généralement réutiliser une association existante s'ils proviennent du même espace de travail Slack.
 
@@ -143,6 +143,10 @@ Ouvrez le bot depuis **Apps** dans la barre latérale de Slack et écrivez-lui d
 Exécutez d'abord `/invite @your-bot` pour ajouter le bot au canal, puis envoyez `@your-bot your request`. Chaque fil forme sa propre session ; pour les relances, continuez à @mentionner le bot dans le fil d'origine.
 
 Le bot ne répond qu'aux messages de canal qui le @mentionnent explicitement. Lorsqu'il s'exécute, il lit le contexte récent du fil dans les limites des portées que ses permissions autorisent.
+
+Les agents peuvent lire un fil du canal actuel avec `multica chat thread [<thread_id>] --output json`. Le JSON contient le `channel_id` Slack lorsqu'il est disponible, et parfois `channel_name` et `permalink`. Indiquer un ID de fil sélectionne ce fil, tandis que le prompt de chaque exécution précise le message ou le fil qui l'a déclenchée. Un message direct sans fil n'a pas de `thread_id` ; son historique omet le permalink lorsqu'il n'y a pas de message précis vers lequel pointer.
+
+Le nom du canal nécessite la permission Slack de lecture des conversations correspondante, que le manifeste par défaut ne demande pas. Les permalinks viennent de Slack et peuvent manquer si l'accès est refusé, si un message a été supprimé, ou si Slack expire ou limite les requêtes. Les métadonnées absentes sont omises sans empêcher la lecture de l'historique ni l'exécution des tâches ; aucune permission supplémentaire ni réinstallation n'est nécessaire.
 
 ### Envoyer des fichiers
 

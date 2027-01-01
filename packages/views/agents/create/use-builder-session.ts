@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -18,13 +18,32 @@ import {
 } from "@multica/core/chat/queries";
 import { upsertChatMessageToCaches } from "@multica/core/chat/message-cache";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
+import { storageLimitReachedFromError } from "@multica/core/billing";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { ChatMessage } from "@multica/core/types";
+import type { Attachment, ChatMessage } from "@multica/core/types";
 import { useAppForeground } from "../../common/use-app-foreground";
 import { useChatDraftRestore } from "../../chat/components/use-chat-draft-restore";
 import { useT } from "../../i18n";
 
 const EMPTY_CHAT_MESSAGES: ChatMessage[] = [];
+
+interface BuilderSendInput {
+  attachmentIds?: string[];
+  attachments?: Attachment[];
+  /** The composer's clear. Resend and prompt buttons have no composer. */
+  commitInput?: () => void;
+  /** The message being sent again. The server copies its files to the new one. */
+  resendMessageId?: string;
+}
+
+/** Where the conversation runs now, when a send was refused over it. */
+function runtimeChangedFromError(err: unknown): string | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const body = err.body as { code?: unknown; runtime_id?: unknown } | null | undefined;
+  return body?.code === "chat_runtime_changed" && typeof body.runtime_id === "string"
+    ? body.runtime_id
+    : null;
+}
 
 /**
  * Lifecycle of one AI-builder conversation: exchange messages on the hidden
@@ -48,8 +67,13 @@ export function useBuilderSession(options: {
   sessionId: string;
   /** Encodes composer text into the builder wire format for the current draft. */
   encodeInput: (text: string) => string;
+  /** The runtime shown for this conversation. */
+  runtimeId: string;
+  /** Another tab switched the conversation to this runtime. */
+  onRuntimeChanged: (runtimeId: string) => void;
 }) {
   const { t } = useT("agents");
+  const { t: tChat } = useT("chat");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const { sessionId } = options;
@@ -60,8 +84,15 @@ export function useBuilderSession(options: {
   const invalidateDraftList = () =>
     qc.invalidateQueries({ queryKey: agentBuilderSessionKeys.list(wsId) });
 
+  // Retry and prompt buttons bypass ChatInput's submit guard, and a resend
+  // waits for the server to copy its files. One send at a time across all three.
+  const sending = useRef(false);
+
   const [closing, setClosing] = useState(false);
   const [switchingRuntime, setSwitchingRuntime] = useState(false);
+  // The server is copying files for this runtime. Switching now would only
+  // get the resend refused.
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [restoreDraft, setRestoreDraft] = useState<BuilderRestore | null>(null);
 
@@ -201,17 +232,33 @@ export function useBuilderSession(options: {
    */
   const send = async (
     content: string,
-    commitInput?: () => void,
+    input?: BuilderSendInput,
   ): Promise<boolean> => {
     const text = content.trim();
     // switchingRuntime blocks the send while a rebind is in flight: the server
     // serialises the two anyway, but letting the message through would mean the
     // user cannot tell which runtime answered it.
-    if (!text || !sessionId || pending || switchingRuntime) return false;
+    if (!text || !sessionId || pending || switchingRuntime || sending.current) return false;
+    sending.current = true;
+    setResending(!!input?.resendMessageId);
     setError(null);
     try {
       const encodedContent = options.encodeInput(text);
-      const result = await api.sendChatMessage(sessionId, encodedContent);
+      const result = await api.sendChatMessage(
+        sessionId,
+        encodedContent,
+        input?.attachmentIds,
+        input?.resendMessageId
+          ? { resendMessageId: input.resendMessageId, expectedRuntimeId: options.runtimeId }
+          : undefined,
+      );
+      const bound = new Set(result.attachment_ids ?? input?.attachmentIds);
+      // A resend shows the original files until the refetch below brings in
+      // the copies. A server that predates resend_message_id makes none.
+      const attachments = input?.resendMessageId
+        ? bound.size > 0 ? input.attachments : undefined
+        : input?.attachments?.filter((file) => bound.has(file.id));
+      const filesMissing = (attachments?.length ?? 0) < (input?.attachments?.length ?? 0);
       const createdAt = new Date().toISOString();
       // Same door as the chat surfaces (MUL-5711). This path used to write the
       // flat cache only, so a Builder send left the paged cache — which the
@@ -224,6 +271,7 @@ export function useBuilderSession(options: {
           chat_session_id: sessionId,
           role: "user",
           content: encodedContent,
+          attachments: attachments?.length ? attachments : undefined,
           task_id: result.task_id,
           created_at: createdAt,
         },
@@ -235,7 +283,10 @@ export function useBuilderSession(options: {
         created_at: createdAt,
       });
       // Accepted and rendered — release the composer before reconciling.
-      commitInput?.();
+      input?.commitInput?.();
+      if (filesMissing) {
+        toast.error(tChat(($) => $.input.attachment_bind_failed_toast));
+      }
       void qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) });
       // Both caches are seeded above, so both need the authoritative refetch —
       // otherwise a seeded one-message page could outlive the send as the whole
@@ -247,12 +298,24 @@ export function useBuilderSession(options: {
       void invalidateDraftList();
       return true;
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : t(($) => $.creation_studio.builder.send_failed),
-      );
+      const changedRuntime = runtimeChangedFromError(err);
+      if (changedRuntime) {
+        options.onRuntimeChanged(changedRuntime);
+        void invalidateDraftList();
+        setError(t(($) => $.creation_studio.builder.runtime_changed));
+      } else if (storageLimitReachedFromError(err)) {
+        setError(tChat(($) => $.input.storage_full_toast));
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : t(($) => $.creation_studio.builder.send_failed),
+        );
+      }
       return false;
+    } finally {
+      sending.current = false;
+      setResending(false);
     }
   };
 
@@ -273,6 +336,7 @@ export function useBuilderSession(options: {
           setRestoreDraft({
             id: restored.message_id,
             content: decodeBuilderInput(restored.content),
+            attachments: restored.attachments,
           });
         }
       }
@@ -303,6 +367,7 @@ export function useBuilderSession(options: {
     pending,
     closing,
     switchingRuntime,
+    resending,
     error,
     restoreDraftRequest,
     handleRestoreDraftApplied: () => {

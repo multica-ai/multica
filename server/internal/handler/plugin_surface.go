@@ -218,6 +218,10 @@ func (h *Handler) GetPluginSurfaceLaunch(w http.ResponseWriter, r *http.Request)
 // to the installation's immutable version, so this route needs no session and
 // receives no app cookie.
 func (h *Handler) ServePluginSurface(w http.ResponseWriter, r *http.Request) {
+	// The app frames this document from another origin, and pluginSurfaceCSP has
+	// no frame-ancestors to override the header SecurityHeaders set.
+	w.Header().Del("X-Frame-Options")
+
 	origin, err := parsePluginSurfaceOrigin(h.cfg.PluginSurfaceOrigin)
 	if err != nil || !h.pluginSurfaceOriginIsDedicated(origin) || !strings.EqualFold(r.Host, origin.Host) {
 		http.NotFound(w, r)

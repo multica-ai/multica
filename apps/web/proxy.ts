@@ -202,9 +202,10 @@ export const config = {
   // request time instead of being baked into next.config.js at build time.
   matcher: [
     "/v1/:path*",
-    // Uploads stream through an App Router handler instead of Proxy's body clone.
+    // Uploads and the first-party PostHog relay run through App Router handlers
+    // instead of Proxy's upstream API rewrite.
     "/api",
-    "/api/((?!upload-file(?:/|$)).*)",
+    "/api/((?!upload-file(?:/|$)|relay(?:/|$)).*)",
     "/auth/:path*",
     "/docs/:path*",
     "/ws",

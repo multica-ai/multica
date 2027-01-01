@@ -49,7 +49,7 @@ MULTICA_VCS_SECRET_KEY=<base64 32 位元組金鑰>
 <Step>
 在程式碼託管中建立具備倉庫讀取權限的訪問令牌：
 
-- **Forgejo / Gitea**：設定 → 應用。
+- **Forgejo / Gitea**：設定 → 應用。驗證帳號需要 `read:user` 權限，列出倉庫還需要 `read:repository` 權限。
 - **GitLab**：具備 `read_api` 權限的個人（或群組/專案）訪問令牌。
 </Step>
 <Step>
@@ -72,6 +72,14 @@ Webhook 金鑰只顯示一次，請在離開頁面前複製。重新連線同一
 如果點選 **連線** 後提示提供方的憑證 "is signed by a certificate authority this server does not trust"，說明例項的 HTTPS 憑證由內部 CA 簽發（或是自簽名憑證），而 Multica 服務端不信任這個 CA。需要由服務端管理員把該 CA 加入後端的信任庫：使用 Helm 時設定 `backend.extraCACerts.configMap`；使用 Docker Compose 時掛載 CA 並設定 `SSL_CERT_DIR`。具體步驟見 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)。後端還會把該 CA 下發給守護程序，使守護程序的 git 也能克隆同一例項上的倉庫。
 
 Multica 不提供跳過憑證校驗的選項，因為連線請求會攜帶你的訪問令牌。如果提示憑證與主機名不匹配，或憑證校驗失敗（例如已過期），需要修復憑證本身，信任 CA 解決不了。
+
+## 從 Gitea 或 Forgejo 批次新增倉庫
+
+工作區擁有者或管理員可開啟**設定 → 程式碼 → 程式碼倉庫 → 新增倉庫**，選擇已連線的 Gitea 或 Forgejo 執行個體。清單顯示連線權杖有權讀取的倉庫。搜尋只會篩選已載入的倉庫。點選**載入更多**即可繼續瀏覽，並保留先前的勾選。
+
+如果複製網址的通訊協定、主機或連接埠與執行個體網址不符，Multica 會略過該倉庫並顯示略過的數量。預設連接埠可以省略。請檢查執行個體網址，或選擇**新增倉庫 → 輸入 URL** 手動新增倉庫。
+
+選好倉庫後，確認一次即可新增。已封存或已加入工作區的倉庫無法再選。工作區成員可以看到所新增倉庫的網址和說明，包含私人倉庫。執行環境仍需自己的 Git 認證。如需同步提取要求，請另外註冊 Webhook。
 
 ## 註冊 Webhook
 

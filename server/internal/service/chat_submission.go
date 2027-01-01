@@ -31,6 +31,69 @@ type ChatSendMode struct {
 	PreserveOrder bool `json:"preserve_order,omitempty"`
 	// QuotedMessageID is the earlier message of this chat being replied to.
 	QuotedMessageID string `json:"quoted_message_id,omitempty"`
+	// ResendMessageID is the earlier user message of this chat being sent
+	// again. The new message gets its own copies of that message's files.
+	ResendMessageID string `json:"resend_message_id,omitempty"`
+	// ResendCopies are those copies, stored by the handler before the send.
+	ResendCopies ChatResendCopies `json:"-"`
+	// ExpectedRuntimeID refuses the send when the chat's agent runs elsewhere
+	// by the time the message is written. Copying a resend's files takes long
+	// enough for another tab to switch it, and the files would go to a machine
+	// the sender did not pick.
+	ExpectedRuntimeID string `json:"expected_runtime_id,omitempty"`
+}
+
+// ChatRuntimeChangedError refuses a send whose ExpectedRuntimeID is outdated.
+type ChatRuntimeChangedError struct {
+	// RuntimeID is where the chat's agent runs now.
+	RuntimeID pgtype.UUID
+}
+
+func (e *ChatRuntimeChangedError) Error() string {
+	return "the runtime was switched; please send again"
+}
+
+// ChatResendCopies are the stored copies of an earlier message's files.
+type ChatResendCopies struct {
+	// BatchID is the source_context_id the objects are recorded under until
+	// the send transaction owns them.
+	BatchID pgtype.UUID
+	Files   []ChatAttachmentCopy
+}
+
+// ChatAttachmentCopy is a stored copy of one file. Its row is created by the
+// send transaction that binds it.
+type ChatAttachmentCopy struct {
+	Source db.Attachment
+	ID     pgtype.UUID
+	URL    string
+}
+
+// bindChatResendCopies creates the rows of the copies and takes their objects
+// over from cleanup, which must happen in one transaction.
+func bindChatResendCopies(ctx context.Context, q *db.Queries, session db.ChatSession, copies ChatResendCopies, uploaderType string, uploaderID pgtype.UUID) ([]pgtype.UUID, error) {
+	ids := make([]pgtype.UUID, 0, len(copies.Files))
+	for _, c := range copies.Files {
+		if _, err := q.CreateAttachment(ctx, db.CreateAttachmentParams{
+			ID: c.ID, WorkspaceID: session.WorkspaceID, ChatSessionID: session.ID,
+			UploaderType: uploaderType, UploaderID: uploaderID,
+			Filename: c.Source.Filename, Url: c.URL, ContentType: c.Source.ContentType,
+			SizeBytes: c.Source.SizeBytes, Width: c.Source.Width, Height: c.Source.Height,
+		}); err != nil {
+			return nil, fmt.Errorf("create resent chat attachment: %w", err)
+		}
+		ids = append(ids, c.ID)
+	}
+	owned, err := q.DeletePendingSourceContextObjectIntents(ctx, db.DeletePendingSourceContextObjectIntentsParams{
+		WorkspaceID: session.WorkspaceID, SourceContextID: copies.BatchID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("take over resent chat files: %w", err)
+	}
+	if len(owned) != len(copies.Files) {
+		return nil, fmt.Errorf("resent chat files are being cleaned up: own %d, want %d", len(owned), len(copies.Files))
+	}
+	return ids, nil
 }
 
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,

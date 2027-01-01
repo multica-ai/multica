@@ -1,6 +1,13 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { inboxKeys } from "@multica/core/inbox/queries";
+import { onInboxSummaryInvalidate } from "@multica/core/inbox/ws-updaters";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
+import { workspaceKeys } from "@multica/core/workspace/queries";
+import { NavigationProvider } from "../navigation";
 import { renderWithI18n } from "../test/i18n";
 import { RailWorkspaces } from "./rail-workspaces";
 
@@ -9,7 +16,9 @@ type Ws = { id: string; name: string; slug: string; avatar_url: string | null; p
 const state = vi.hoisted(() => ({
   workspaces: [] as Ws[],
   invitations: [] as { id: string; workspace_id: string; workspace_name?: string; inviter_name?: string }[],
-  summary: [] as { workspace_id: string; count: number }[],
+  summary: [] as { workspace_id: string; count: number }[] | undefined,
+  getInboxUnreadSummary: vi.fn(),
+  push: vi.fn(),
   setPinned: vi.fn(),
   workspaceCreationDisabled: false,
   openWorkspaceInNewWindow: undefined as undefined | Mock<(slug: string) => void>,
@@ -25,52 +34,17 @@ vi.mock("@multica/core/config", () => ({
     selector({ workspaceCreationDisabled: state.workspaceCreationDisabled }),
 }));
 
-vi.mock("../navigation", () => ({
-  AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-  useNavigation: () => ({
-    pathname: "/active/issues",
-    push: vi.fn(),
-    openWorkspaceInNewWindow: state.openWorkspaceInNewWindow,
-    workspacesInOtherWindows: state.workspacesInOtherWindows,
-  }),
-}));
-vi.mock("@multica/core/paths", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@multica/core/paths")>()),
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Active WS", slug: "active" }),
-}));
 vi.mock("@multica/core/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/api")>();
   return {
     ...actual,
     api: {
       ...actual.api,
+      getInboxUnreadSummary: state.getInboxUnreadSummary,
       getBaseUrl: () => "http://127.0.0.1:8080",
     },
   };
 });
-vi.mock("@multica/core/inbox/queries", () => ({
-  inboxUnreadSummaryOptions: () => ({ queryKey: ["inbox", "unread-summary"] }),
-  inboxUnreadSummaryEnabled: () => true,
-  unreadWorkspaceIds: (entries: { workspace_id: string; count: number }[]) =>
-    new Set(entries.filter((s) => s.count > 0).map((s) => s.workspace_id)),
-}));
-vi.mock("@multica/core/workspace/queries", () => ({
-  myInvitationListOptions: () => ({ queryKey: ["invitations"] }),
-  workspaceListOptions: () => ({ queryKey: ["workspaces"] }),
-}));
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
-    if (queryKey[0] === "workspaces") return { data: state.workspaces };
-    if (queryKey[0] === "invitations") return { data: state.invitations };
-    if (queryKey[0] === "inbox") return { data: state.summary };
-    return { data: undefined };
-  },
-}));
 vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
   TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -83,7 +57,38 @@ const openMenu = async () => {
   return screen.findByRole("menu");
 };
 
+function renderSwitcher(variant: "tile" | "row" = "tile") {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(workspaceKeys.list(), state.workspaces);
+  client.setQueryData(workspaceKeys.myInvitations(), state.invitations);
+  client.setQueryData(inboxKeys.unreadSummary(), state.summary);
+  const navigation = {
+    push: state.push,
+    replace: vi.fn(),
+    back: vi.fn(),
+    pathname: "/active/issues",
+    searchParams: new URLSearchParams(),
+    hash: "",
+    getShareableUrl: (path: string) => path,
+    openInNewTab: state.openWorkspaceInNewWindow ? vi.fn() : undefined,
+    openWorkspaceInNewWindow: state.openWorkspaceInNewWindow,
+    workspacesInOtherWindows: state.workspacesInOtherWindows,
+  };
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}>
+      <WorkspaceSlugProvider slug="active">
+        <NavigationProvider value={navigation}>
+          <RailWorkspaces variant={variant} />
+        </NavigationProvider>
+      </WorkspaceSlugProvider>
+    </QueryClientProvider>,
+  );
+  return { ...view, client };
+}
+
 beforeEach(() => {
+  state.getInboxUnreadSummary.mockReset().mockResolvedValue([]);
+  state.push.mockClear();
   state.workspaces = [ws(1), ws(2)];
   state.invitations = [];
   state.summary = [];
@@ -96,7 +101,7 @@ beforeEach(() => {
 describe("RailWorkspaces", () => {
   it("shows only the current workspace on the rail, however many there are", async () => {
     state.workspaces = [ws(2), ws(3), ws(4), ws(5), ws(6), ws(1)];
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     expect(screen.queryAllByRole("link")).toHaveLength(0);
 
     const menu = await openMenu();
@@ -109,12 +114,13 @@ describe("RailWorkspaces", () => {
   it("marks pinned workspaces and offers a pin control without navigating", async () => {
     state.workspaces = [{ ...ws(2), pinned_at: "2026-04-01T00:00:00Z" }, ws(1), ws(3)];
     state.summary = [{ workspace_id: "ws-2", count: 1 }];
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     const menu = await openMenu();
     const rows = within(menu).getAllByRole("menuitem").filter((item) => item.getAttribute("href")?.endsWith("/issues"));
     expect(rows.map((item) => item.getAttribute("href"))).toEqual(["/ws2/issues", "/active/issues", "/ws3/issues"]);
     const pinned = within(menu).getByRole("menuitem", { name: /WS 2/ });
-    expect(pinned.querySelector(".text-brand")).toBeInTheDocument();
+    expect(within(pinned).getByLabelText("Inbox · Unread count 1")).toBeInTheDocument();
+    expect(pinned.querySelector(".icon-pin.fill-current.text-brand")).toBeInTheDocument();
     const button = within(pinned).getByRole("button", { name: "Unpin workspace" });
     fireEvent.mouseOver(pinned);
     expect(fireEvent.click(button)).toBe(false);
@@ -123,18 +129,19 @@ describe("RailWorkspaces", () => {
     expect(within(menu).getAllByRole("button", { name: "Pin workspace" })).toHaveLength(2);
   });
 
-  it("uses unread tone for pins and keeps the current check beside its pin", async () => {
+  it("keeps the current check and count alongside the pin and colors other unread pins", async () => {
     state.workspaces = [{ ...ws(1), pinned_at: "2026-03-01T00:00:00Z" }, { ...ws(2), pinned_at: "2026-02-01T00:00:00Z" }, ws(3)];
-    state.summary = [{ workspace_id: "ws-3", count: 2 }];
-    renderWithI18n(<RailWorkspaces />);
+    state.summary = [{ workspace_id: "ws-1", count: 4 }, { workspace_id: "ws-3", count: 2 }];
+    renderSwitcher();
     const menu = await openMenu();
     const current = within(menu).getByRole("menuitem", { name: /Active WS/ });
+    expect(within(current).getByLabelText("Inbox · Unread count 4")).toBeInTheDocument();
     expect(current.querySelector(".icon-check")).toBeInTheDocument();
     expect(current.querySelector(".icon-pin.fill-current.text-muted-foreground")).toBeInTheDocument();
     const pinned = within(menu).getByRole("menuitem", { name: /WS 2/ });
     expect(pinned.querySelector(".icon-pin.fill-current.text-muted-foreground")).toBeInTheDocument();
     const unread = within(menu).getByRole("menuitem", { name: /WS 3/ });
-    expect(unread.querySelector(".bg-brand")).toBeInTheDocument();
+    expect(within(unread).getByLabelText("Inbox · Unread count 2")).toBeInTheDocument();
     const button = within(unread).getByRole("button", { name: "Pin workspace" });
     expect(button).toHaveClass("text-brand");
     expect(button.querySelector(".fill-current")).toBeNull();
@@ -142,21 +149,126 @@ describe("RailWorkspaces", () => {
     expect(button).toHaveClass("group-hover/workspace:opacity-100");
   });
 
-  it("dots the switcher while another workspace has unread inbox items", async () => {
-    state.summary = [{ workspace_id: "ws-2", count: 3 }];
-    renderWithI18n(<RailWorkspaces />);
+  it.each(["tile", "row"] as const)("shows counts for the current and other workspaces in the %s menu", async (variant) => {
+    state.workspaces = [ws(1), ws(2), ws(3), ws(4)];
+    state.summary = [
+      { workspace_id: "ws-2", count: 123 },
+      { workspace_id: "ws-1", count: 5 },
+      { workspace_id: "ws-3", count: 0 },
+      { workspace_id: "former-workspace", count: 7 },
+    ];
+    renderSwitcher(variant);
     expect(triggerHasDot()).toBe(true);
     const menu = await openMenu();
-    expect(within(menu).getByRole("menuitem", { name: /WS 2$/ }).querySelector(".bg-brand")).not.toBeNull();
+    const current = within(menu).getByRole("menuitem", { name: /Active WS/ });
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(within(current).getByLabelText("Inbox · Unread count 5")).toBeInTheDocument();
+    const other = within(menu).getByRole("menuitem", { name: /WS 2/ });
+    const large = within(other).getByLabelText("Inbox · Unread count 123");
+    expect(large).toHaveProperty("data.valueAsString", "99+");
+    expect(within(menu).getAllByLabelText(/Unread count/)).toHaveLength(2);
+    expect(state.getInboxUnreadSummary).not.toHaveBeenCalled();
   });
 
-  // The current workspace's unread is the Inbox space's count.
+  it("clears the open menu and trigger when only a former workspace has unread", async () => {
+    state.summary = undefined;
+    const { client } = renderSwitcher();
+    const menu = await openMenu();
+    expect(within(menu).queryByLabelText(/Unread count/)).toBeNull();
+    expect(state.getInboxUnreadSummary).toHaveBeenCalledTimes(1);
+
+    state.getInboxUnreadSummary.mockResolvedValueOnce([{ workspace_id: "ws-2", count: 8 }]);
+    await act(() => onInboxSummaryInvalidate(client));
+    expect(await within(menu).findByLabelText("Inbox · Unread count 8")).toBeInTheDocument();
+    expect(triggerHasDot()).toBe(true);
+
+    state.getInboxUnreadSummary.mockResolvedValueOnce([
+      { workspace_id: "ws-2", count: 0 },
+      { workspace_id: "former-workspace", count: 9 },
+    ]);
+    await act(() => onInboxSummaryInvalidate(client));
+    await waitFor(() => expect(within(menu).queryByLabelText(/Unread count/)).toBeNull());
+    expect(triggerHasDot()).toBe(false);
+    expect(state.getInboxUnreadSummary).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the count, trigger dot and pin highlight through a failed refresh until a successful zero", async () => {
+    state.workspaces = [{ ...ws(2), pinned_at: "2026-04-01T00:00:00Z" }, ws(1)];
+    state.summary = [{ workspace_id: "ws-2", count: 6 }];
+    const { client } = renderSwitcher();
+    const menu = await openMenu();
+    const pinned = within(menu).getByRole("menuitem", { name: /WS 2/ });
+    const pin = within(pinned).getByRole("button", { name: "Unpin workspace" });
+    const expectUnread = () => {
+      expect(within(pinned).getByLabelText("Inbox · Unread count 6")).toBeInTheDocument();
+      expect(triggerHasDot()).toBe(true);
+      expect(pinned.querySelector(".icon-pin.fill-current.text-brand")).toBeInTheDocument();
+      expect(pin).toHaveClass("text-brand");
+    };
+    expectUnread();
+
+    const error = new Error("Unavailable");
+    state.getInboxUnreadSummary.mockRejectedValueOnce(error);
+    await act(async () => {
+      await onInboxSummaryInvalidate(client);
+      // Let React Query deliver the failed refetch to observers before checking unchanged UI.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.getQueryState(inboxKeys.unreadSummary())?.error).toBe(error);
+    expectUnread();
+
+    state.getInboxUnreadSummary.mockResolvedValueOnce([{ workspace_id: "ws-2", count: 0 }]);
+    await act(() => onInboxSummaryInvalidate(client));
+    await waitFor(() => expect(within(menu).queryByLabelText(/Unread count/)).toBeNull());
+    expect(triggerHasDot()).toBe(false);
+    expect(pinned.querySelector(".icon-pin.fill-current.text-muted-foreground")).toBeInTheDocument();
+    expect(pin).toHaveClass("text-muted-foreground");
+  });
+
+  it("shows no previous session's counts when the first summary request fails", async () => {
+    state.summary = [{ workspace_id: "ws-2", count: 6 }];
+    const first = renderSwitcher();
+    expect(triggerHasDot()).toBe(true);
+    first.unmount();
+
+    state.summary = undefined;
+    const error = new Error("Unavailable");
+    state.getInboxUnreadSummary.mockRejectedValueOnce(error);
+    const { client } = renderSwitcher();
+    const menu = await openMenu();
+    await waitFor(() => expect(client.getQueryState(inboxKeys.unreadSummary())?.error).toBe(error));
+    expect(within(menu).queryByLabelText(/Unread count/)).toBeNull();
+    expect(triggerHasDot()).toBe(false);
+  });
+
+  it("keeps the pin and workspace link keyboard-accessible alongside the count", async () => {
+    const user = userEvent.setup();
+    state.summary = [{ workspace_id: "ws-2", count: 3 }];
+    renderSwitcher();
+    act(() => trigger().focus());
+    await user.keyboard("{ArrowDown}");
+    const menu = await screen.findByRole("menu");
+    const row = within(menu).getByRole("menuitem", { name: /WS 2/ });
+    await user.keyboard("{ArrowDown}");
+    expect(row).toHaveFocus();
+    const pin = within(row).getByRole("button", { name: "Pin workspace" });
+    act(() => pin.focus());
+    expect(pin).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(state.setPinned).toHaveBeenCalledWith({ workspaceId: "ws-2", pinned: true });
+    expect(state.push).not.toHaveBeenCalled();
+    expect(within(row).getByLabelText("Inbox · Unread count 3")).toBeInTheDocument();
+    act(() => row.focus());
+    await user.keyboard("{Enter}");
+    expect(state.push).toHaveBeenCalledWith("/ws2/issues");
+  });
+
   it("does not dot the switcher for the current workspace or zero counts", () => {
     state.summary = [
       { workspace_id: "ws-1", count: 5 },
       { workspace_id: "ws-2", count: 0 },
     ];
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     expect(triggerHasDot()).toBe(false);
   });
 
@@ -165,7 +277,7 @@ describe("RailWorkspaces", () => {
       { id: "inv-1", workspace_id: "ws-8", workspace_name: "Copilot Hub" },
       { id: "inv-2", workspace_id: "ws-9", workspace_name: "Lumen Labs" },
     ];
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     expect(triggerHasDot()).toBe(true);
     const menu = await openMenu();
     const entry = within(menu).getByRole("menuitem", { name: /Pending invitations/ });
@@ -175,18 +287,18 @@ describe("RailWorkspaces", () => {
   });
 
   it("offers no invitations entry when none are pending", async () => {
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     const menu = await openMenu();
     expect(within(menu).queryByRole("menuitem", { name: /Pending invitations/ })).toBeNull();
   });
 
   it("offers workspace creation unless the instance disables it", async () => {
-    const { unmount } = renderWithI18n(<RailWorkspaces />);
+    const { unmount } = renderSwitcher();
     expect(within(await openMenu()).getByRole("menuitem", { name: "Create workspace" })).toBeInTheDocument();
     unmount();
 
     state.workspaceCreationDisabled = true;
-    renderWithI18n(<RailWorkspaces />);
+    renderSwitcher();
     expect(within(await openMenu()).queryByRole("menuitem", { name: "Create workspace" })).toBeNull();
   });
 
@@ -199,7 +311,7 @@ describe("RailWorkspaces", () => {
     });
 
     it("keeps pin and new-window actions separate without following the row link", async () => {
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
       const target = row(menu, /WS 3/);
       fireEvent.click(within(target).getByRole("button", { name: "Pin workspace" }));
@@ -214,7 +326,7 @@ describe("RailWorkspaces", () => {
     });
 
     it("opens a workspace in a new window on shift-click", async () => {
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
       const target = row(menu, /WS 2/);
       const notPrevented = fireEvent.click(target, { shiftKey: true });
@@ -224,7 +336,7 @@ describe("RailWorkspaces", () => {
     });
 
     it("leaves a plain or cmd+shift click to the row link", async () => {
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
       fireEvent.click(row(menu, /WS 2/));
       fireEvent.click(row(menu, /WS 2/), { shiftKey: true, metaKey: true });
@@ -233,7 +345,7 @@ describe("RailWorkspaces", () => {
 
     it("marks a workspace another window shows instead of offering a new window for it", async () => {
       state.workspacesInOtherWindows = () => ["ws2"];
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
 
       const shown = row(menu, /WS 2/);
@@ -246,14 +358,14 @@ describe("RailWorkspaces", () => {
     });
 
     it("offers no new window for the current workspace", async () => {
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
       expect(within(row(menu, /Active WS/)).queryByRole("button", { name: "Open in new window" })).toBeNull();
     });
 
     it("offers no new windows on web", async () => {
       state.openWorkspaceInNewWindow = undefined;
-      renderWithI18n(<RailWorkspaces />);
+      renderSwitcher();
       const menu = await openMenu();
       expect(within(menu).queryByRole("button", { name: "Open in new window" })).toBeNull();
     });

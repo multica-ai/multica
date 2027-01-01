@@ -298,9 +298,6 @@ func (h *Handler) requireActiveProjectMainChat(
 	if !session.IsProjectMain {
 		return true
 	}
-	if !h.requireProjectWorkbenchEnabled(w, r) {
-		return false
-	}
 	if !session.ProjectID.Valid {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		return false
@@ -445,9 +442,6 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 	}
 	// loadChatSessionForUser already required access to the project. A chat whose
 	// lead changed is not a notification target, but its owner still reads it.
-	if session.IsProjectMain && !h.requireProjectWorkbenchEnabled(w, r) {
-		return db.ChatSession{}, false
-	}
 	return session, true
 }
 
@@ -1049,6 +1043,15 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Last before the send: every check above has passed, so files are copied
+	// only for a message that is about to be written.
+	if req.ResendMessageID != "" {
+		req.ResendCopies, ok = h.copyChatResendAttachments(w, r, session, userID, req.ResendMessageID)
+		if !ok {
+			return
+		}
+	}
+
 	// Persist the whole turn atomically (MUL-4351): the owning task, the user
 	// message bound to that task (so it belongs to the task's immutable input
 	// batch the instant it exists), attachment bindings, and the session touch
@@ -1064,10 +1067,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		sent, err = h.TaskService.SendDirectChatMessage(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), req.ChatSendMode)
 	}
 	if err != nil {
+		var runtimeChanged *service.ChatRuntimeChangedError
 		switch {
 		case errors.Is(err, service.ErrChatSubmissionConflict):
 			h.writeChatSubmissionError(w, err)
-		case submissionID.Valid && errors.Is(err, service.ErrChatSessionNotFound):
+		case (submissionID.Valid || len(req.ResendCopies.Files) > 0) && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
 		case errors.Is(err, service.ErrQuotedMessageUnavailable):
 			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
@@ -1075,6 +1079,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "chat session is archived")
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
 			writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
+		case errors.As(err, &runtimeChanged):
+			// The client shows this runtime next, so that trying again works.
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": runtimeChanged.Error(), "code": "chat_runtime_changed", "runtime_id": uuidToString(runtimeChanged.RuntimeID),
+			})
 		case errors.Is(err, service.ErrProjectLeadInactive):
 			writeError(w, http.StatusConflict, "project has no active Lead Agent")
 		case errors.Is(err, service.ErrChatTaskAgentArchived):
@@ -1105,7 +1114,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// AttachmentIDs actually bound by the server. Requested-but-unbound ids are
 	// surfaced to the client so it can warn the user (see SendChatMessageResponse).
 	var boundAttachmentIDs []string
-	if len(attachmentIDs) > 0 {
+	if len(attachmentIDs) > 0 || len(req.ResendCopies.Files) > 0 {
 		boundAttachmentIDs = make([]string, 0, len(sent.BoundAttachmentIDs))
 		for _, id := range sent.BoundAttachmentIDs {
 			boundAttachmentIDs = append(boundAttachmentIDs, uuidToString(id))
@@ -1131,7 +1140,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		ChatSessionID: resolvedSessionID,
 		MessageID:     uuidToString(msg.ID),
 		Role:          "user",
-		Content:       req.Content,
+		Content:       msg.Content,
 		TaskID:        uuidToString(msg.TaskID),
 		CreatedAt:     timestampToString(msg.CreatedAt),
 		QuotedMessage: h.chatQuotePreviews(r.Context(), session.ID, session.WorkspaceID, []pgtype.UUID{msg.QuotedMessageID})[msg.QuotedMessageID],
@@ -1139,7 +1148,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+	if session.IsProjectMain {
 		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
 			h.Bus.Publish(events.Event{
 				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
@@ -1431,10 +1440,13 @@ type PendingChatTaskResponse struct {
 	// the last hold's text, which would read as a live explanation for a task
 	// that is running fine. Absent on older servers, which the client renders
 	// as today's bare "Waiting for local directory".
-	WaitReason    string                   `json:"wait_reason,omitempty"`
-	SupportsQueue bool                     `json:"supports_queue"`
-	CanSupplement bool                     `json:"can_supplement"`
-	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
+	WaitReason string `json:"wait_reason,omitempty"`
+	// NeedsVerificationFrom is the user whose two-step verification the task
+	// waits for (status "deferred"); empty when it waits for none.
+	NeedsVerificationFrom string                   `json:"needs_verification_from,omitempty"`
+	SupportsQueue         bool                     `json:"supports_queue"`
+	CanSupplement         bool                     `json:"can_supplement"`
+	QueuedTasks           []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
 
 // waitReasonForStatus gates the stored hold text on the status it describes.
@@ -1485,7 +1497,7 @@ type UpdateQueuedChatTaskRequest struct {
 func (h *Handler) ProjectChatActivity(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	workspaceID := ctxWorkspaceID(r.Context())
-	if !ok || !h.requireProjectWorkbenchEnabled(w, r) || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+	if !ok || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return
 	}
 	workspace, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -1618,7 +1630,7 @@ func (h *Handler) ListChatDraftRestores(w http.ResponseWriter, r *http.Request) 
 		}
 		attachmentMode := attachmentURLModeFromRequest(r)
 		for _, a := range attRows {
-			attachmentsByID[uuidToString(a.ID)] = h.attachmentToResponse(a, attachmentMode)
+			attachmentsByID[uuidToString(a.ID)] = h.attachmentToResponseWithProjectChat(a, attachmentMode, session.IsProjectMain)
 		}
 	}
 
@@ -1868,14 +1880,19 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	needsVerificationFrom := ""
+	if head.NeedsVerification {
+		needsVerificationFrom = uuidToString(head.OriginatorUserID)
+	}
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
-		TaskID:        uuidToString(head.ID),
-		Status:        head.Status,
-		CreatedAt:     timestampToString(head.CreatedAt),
-		WaitReason:    waitReasonForStatus(head.Status, head.WaitReason),
-		SupportsQueue: true,
-		CanSupplement: activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
-		QueuedTasks:   queued,
+		NeedsVerificationFrom: needsVerificationFrom,
+		TaskID:                uuidToString(head.ID),
+		Status:                head.Status,
+		CreatedAt:             timestampToString(head.CreatedAt),
+		WaitReason:            waitReasonForStatus(head.Status, head.WaitReason),
+		SupportsQueue:         true,
+		CanSupplement:         activeRunningTaskID.Valid && h.canSupplementChatTask(r, session, activeRunningTaskID, "running"),
+		QueuedTasks:           queued,
 	})
 }
 
@@ -1896,7 +1913,8 @@ func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession,
 		return false
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), session.AgentID)
-	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID))
+	return err == nil && h.canInvokeAgent(r.Context(), agent, actorType, actorID, userID, uuidToString(session.WorkspaceID)) &&
+		h.TaskService.MayReachTask(r.Context(), parseUUID(userID), taskID)
 }
 
 // System kickoff and automated project check-in turns are never user-editable
@@ -2509,7 +2527,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 		attachments := make([]AttachmentResponse, 0, len(cancelled.CancelledChatMessage.Attachments))
 		attachmentMode := attachmentURLModeFromRequest(r)
 		for _, a := range cancelled.CancelledChatMessage.Attachments {
-			attachments = append(attachments, h.attachmentToResponse(a, attachmentMode))
+			attachments = append(attachments, h.attachmentToResponseForContext(r.Context(), a, attachmentMode))
 		}
 		resp.CancelledChatMessage = &CancelledChatMessageResponse{
 			ChatSessionID:  cancelled.CancelledChatMessage.ChatSessionID,

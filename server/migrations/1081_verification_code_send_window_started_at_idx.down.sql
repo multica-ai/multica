@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_verification_code_send_window_started_at;

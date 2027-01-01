@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 import { runtimeKeys } from "@multica/core/runtimes/queries";
 import { runtimeModelsKeys } from "@multica/core/runtimes";
@@ -11,16 +12,19 @@ import { workspaceKeys } from "@multica/core/workspace/queries";
 import type { AgentBuilderSessionSummary, RuntimeDevice } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { BuilderWorkspace } from "./builder-workspace";
+import type { useBuilderSession } from "./use-builder-session";
 
 const apiMocks = vi.hoisted(() => ({
   switchRuntime: vi.fn(),
   saveDraft: vi.fn().mockResolvedValue(undefined),
+  sendMessage: vi.fn(),
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
   api: {
     switchAgentBuilderRuntime: apiMocks.switchRuntime,
     saveAgentBuilderDraft: apiMocks.saveDraft,
+    sendChatMessage: apiMocks.sendMessage,
   },
 }));
 vi.mock("@multica/core/auth", () => {
@@ -39,7 +43,11 @@ vi.mock("./use-create-agent-submit", () => ({
 vi.mock("../../chat/components/use-chat-draft-restore", () => ({
   useChatDraftRestore: () => ({ restoreDraftRequest: null, handleRestoreDraftApplied: vi.fn() }),
 }));
-vi.mock("./builder-conversation", () => ({ BuilderConversation: () => null }));
+vi.mock("./builder-conversation", () => ({
+  BuilderConversation: ({ onSend }: { onSend: ReturnType<typeof useBuilderSession>["send"] }) => (
+    <button onClick={() => void onSend("Use this", { resendMessageId: "source" })}>Resend with files</button>
+  ),
+}));
 vi.mock("./create-agent-footer", () => ({ CreateAgentFooter: () => null }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../common/avatar-upload-control", () => ({ AvatarUploadControl: () => null }));
@@ -66,7 +74,7 @@ const session: AgentBuilderSessionSummary = {
   created_at: "", updated_at: "", last_message_content: "", last_message_role: "", last_message_at: "",
 };
 
-function mount(runtimes: RuntimeDevice[] = [runtime]) {
+function mount(runtimes: RuntimeDevice[] = [runtime], runtimeId = "") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(runtimeKeys.list("ws-1"), runtimes);
   qc.setQueryData(workspaceKeys.members("ws-1"), []);
@@ -77,7 +85,7 @@ function mount(runtimes: RuntimeDevice[] = [runtime]) {
   const view = renderWithI18n(
     <QueryClientProvider client={qc}>
       <BuilderWorkspace sessionId={session.session_id} squadId={null}
-        session={session} sessionSettled fallbackRuntimeId="stale-runtime-from-url"
+        session={{ ...session, runtime_id: runtimeId }} sessionSettled fallbackRuntimeId="stale-runtime-from-url"
         onDiscarded={vi.fn()} onRuntimeLabel={vi.fn()} />
     </QueryClientProvider>,
   );
@@ -121,4 +129,24 @@ describe("unbound Builder runtime recovery", () => {
     expect(view.trigger()).toBeDisabled();
     expect(apiMocks.switchRuntime).not.toHaveBeenCalled();
   });
+});
+
+it("holds the runtime while files are copied and shows the one another tab switched to", async () => {
+  const other = { ...runtime, id: "runtime-2", custom_name: "Other machine" };
+  let refuse!: (error: ApiError) => void;
+  apiMocks.sendMessage.mockImplementation(() => new Promise((_, reject) => { refuse = reject; }));
+  const view = mount([runtime, other], runtime.id);
+  await waitFor(() => expect(view.trigger()).toBeEnabled());
+  expect(view.trigger()).toHaveTextContent("Available machine");
+
+  fireEvent.click(screen.getByRole("button", { name: "Resend with files" }));
+  await waitFor(() => expect(view.trigger()).toBeDisabled());
+  expect(apiMocks.sendMessage.mock.calls[0]?.[3]).toEqual({ resendMessageId: "source", expectedRuntimeId: runtime.id });
+
+  await act(async () => refuse(new ApiError("switched", 409, "Conflict", {
+    code: "chat_runtime_changed", runtime_id: other.id,
+  })));
+  await waitFor(() => expect(view.trigger()).toHaveTextContent("Other machine"));
+  expect(view.trigger()).toBeEnabled();
+  cleanup();
 });

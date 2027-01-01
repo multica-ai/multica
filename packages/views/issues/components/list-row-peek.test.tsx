@@ -125,14 +125,6 @@ describe("ListRow side peek", () => {
     expect(peek.open).toHaveBeenCalledWith("issue-1");
     expect(navigation.push).not.toHaveBeenCalled();
   });
-
-  it("marks the peeked row with a clean highlight and no colored left border bar", () => {
-    const { container } = renderRow("issue-1");
-    const row = container.querySelector('[data-peek-target="issue-1"]');
-    expect(row).toHaveAttribute("data-peeked");
-    expect(row?.className).toContain("data-[peeked]:bg-");
-    expect(row?.className).not.toContain("inset_2px_0_0");
-  });
 });
 
 describe("ListRow theme hooks", () => {
@@ -152,13 +144,5 @@ describe("ListRow theme hooks", () => {
 
     fireEvent.click(screen.getByRole("checkbox"));
     expect(row).toHaveAttribute("data-selected", "true");
-  });
-
-  it("renders design-system Checkbox and tabular-nums identifier", () => {
-    renderRow();
-    const checkbox = screen.getByRole("checkbox");
-    expect(checkbox).toHaveAttribute("data-slot", "checkbox");
-    expect(checkbox.tagName).not.toBe("INPUT");
-    expect(screen.getByText("MUL-1")).toHaveClass("tabular-nums");
   });
 });

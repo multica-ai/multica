@@ -160,6 +160,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "wecom replier: offline notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeNeedsVerification:
+		if err := r.post(ctx, inst, msg, c.NeedsVerification(res)); err != nil {
+			r.logger.WarnContext(ctx, "wecom replier: verification notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
 	case engine.OutcomeAgentArchived:
 		if err := r.post(ctx, inst, msg, c.AgentArchived); err != nil {
 			r.logger.WarnContext(ctx, "wecom replier: archived notice failed",
@@ -251,7 +256,7 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	}
 	// A binding token is a bearer credential: binding.Redeem only checks that
 	// the redeemer belongs to the token's workspace, and the bind page redeems
-	// on load as whoever is signed in. Sending it to msg.Source.ChatID — which
+	// as whoever is signed in and confirms. Sending it to msg.Source.ChatID — which
 	// in a group IS the group — would let any member click first and bind the
 	// sender's WeCom userid to their own Multica account, after which the
 	// sender's messages (/issue included) resolve to the hijacker. So deliver
