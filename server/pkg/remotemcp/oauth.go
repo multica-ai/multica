@@ -170,41 +170,33 @@ func probeResourceMetadataURL(ctx context.Context, endpoint *url.URL) string {
 	return ""
 }
 
-func protectedResourceMetadataURL(resource *url.URL) string {
-	result := *resource
-	path := strings.TrimSuffix(resource.EscapedPath(), "/")
-	if path == "" {
-		path = "/"
-	}
-	if path == "/" {
-		result.Path = "/.well-known/oauth-protected-resource"
-	} else {
-		result.Path = "/.well-known/oauth-protected-resource" + path
-	}
-	result.RawPath = ""
+func oauthMetadataURL(base *url.URL, escapedPath string) string {
+	result := *base
+	// Unescaping is safe because callers only combine EscapedPath() with
+	// fixed segments. Decode after trimming so a final %2F survives.
+	result.RawPath = escapedPath
+	result.Path, _ = url.PathUnescape(escapedPath)
 	result.RawQuery = ""
 	result.Fragment = ""
 	return result.String()
 }
 
+func protectedResourceMetadataURL(resource *url.URL) string {
+	path := strings.TrimSuffix(resource.EscapedPath(), "/")
+	if path == "/" {
+		path = ""
+	}
+	return oauthMetadataURL(resource, "/.well-known/oauth-protected-resource"+path)
+}
+
 func authorizationMetadataURLs(issuer *url.URL) []string {
 	path := strings.TrimSuffix(issuer.EscapedPath(), "/")
-	result := make([]string, 0, 3)
-	for _, wellKnown := range []string{"oauth-authorization-server", "openid-configuration"} {
-		candidate := *issuer
-		candidate.Path = "/.well-known/" + wellKnown + path
-		candidate.RawPath = ""
-		candidate.RawQuery = ""
-		candidate.Fragment = ""
-		result = append(result, candidate.String())
+	result := []string{
+		oauthMetadataURL(issuer, "/.well-known/oauth-authorization-server"+path),
+		oauthMetadataURL(issuer, "/.well-known/openid-configuration"+path),
 	}
 	if path != "" {
-		candidate := *issuer
-		candidate.Path = path + "/.well-known/openid-configuration"
-		candidate.RawPath = ""
-		candidate.RawQuery = ""
-		candidate.Fragment = ""
-		result = append(result, candidate.String())
+		result = append(result, oauthMetadataURL(issuer, path+"/.well-known/openid-configuration"))
 	}
 	return result
 }
