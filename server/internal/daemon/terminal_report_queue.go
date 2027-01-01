@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -437,9 +439,9 @@ func (s *terminalReportStore) acknowledge(item pendingTerminalTaskReport) error 
 
 // terminalReportPermanentRejection classifies only response semantics that are
 // stable for an unchanged terminal request. Authentication expiry (401), rate
-// limiting (429), timeout (408), conflicts, and generic/missing-route 404s stay
+// limiting (429), timeout (408), generic conflicts, and missing-route 404s stay
 // pending because credentials, deployment version, or server state can recover.
-func terminalReportPermanentRejection(err error) (int, bool) {
+func terminalReportPermanentRejection(kind terminalTaskReportKind, err error) (int, bool) {
 	var reqErr *requestError
 	if !errors.As(err, &reqErr) {
 		return 0, false
@@ -449,6 +451,13 @@ func terminalReportPermanentRejection(err error) (int, bool) {
 		return reqErr.StatusCode, true
 	case http.StatusNotFound:
 		return reqErr.StatusCode, isTaskNotFoundError(err)
+	case http.StatusConflict:
+		var response struct {
+			Code string `json:"code"`
+		}
+		return reqErr.StatusCode, kind == terminalTaskReportComplete &&
+			json.Unmarshal([]byte(reqErr.Body), &response) == nil &&
+			response.Code == protocol.TaskCompletionRuntimeOfflineConflictCode
 	default:
 		return 0, false
 	}
@@ -655,7 +664,7 @@ func (d *Daemon) signalTerminalReportReplay() {
 // remain pending; a post-rename sync error is logged while compensation still
 // runs because there is no pending path left for a later pass to discover.
 func (d *Daemon) handleTerminalReportDeliveryError(ctx context.Context, item pendingTerminalTaskReport, deliveryErr error) bool {
-	status, permanent := terminalReportPermanentRejection(deliveryErr)
+	status, permanent := terminalReportPermanentRejection(item.report.kind, deliveryErr)
 	if !permanent || d.terminalReports == nil {
 		return false
 	}
@@ -682,8 +691,9 @@ func (d *Daemon) handleTerminalReportDeliveryError(ctx context.Context, item pen
 	// Preserve the complete payload in failed/ first, then make the legacy fail
 	// compensation as a separate request. It can settle the row but can never
 	// overwrite or delete the user's original successful result. A semantic
-	// task-not-found response needs no compensation because no row remains.
-	if item.report.kind == terminalTaskReportComplete && !isTaskNotFoundError(deliveryErr) {
+	// task-not-found response and an offline completion conflict need no
+	// compensation because no task is still running.
+	if item.report.kind == terminalTaskReportComplete && status != http.StatusConflict && !isTaskNotFoundError(deliveryErr) {
 		fallback := terminalTaskReport{
 			kind:                  terminalTaskReportFail,
 			taskID:                item.report.taskID,
