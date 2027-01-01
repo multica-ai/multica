@@ -11,8 +11,8 @@ import { FAILURE_CLASSES, type FailureClass } from "@multica/core/dashboard";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { KpiCard } from "../../runtimes/components/shared";
 import {
-  DailyErrorsChart,
-  WeeklyErrorsChart,
+  type ChartMode,
+  ErrorsChart,
   FAILURE_CLASS_COLOR,
   formatRate,
 } from "../../runtimes/components/charts";
@@ -38,6 +38,7 @@ import {
 import { type Dim } from "./dashboard-shared";
 import { Segmented } from "./dashboard-shared";
 import { DimSegmented } from "./dim-segmented";
+import { ChartModeSegmented } from "./chart-mode-segmented";
 
 // How many offenders the list shows before collapsing the tail behind a
 // toggle. The list is ranked by absolute failure count, so the tail is
@@ -236,6 +237,7 @@ function ErrorTrendCard({
   weeklyErrors: ReturnType<typeof aggregateWeeklyErrors>;
 }) {
   const { t } = useT("usage");
+  const [mode, setMode] = useState<ChartMode>("bar");
   const [dim, setDim] = useState<Dim>("daily");
   const effectiveDim: Dim = allowedDims.includes(dim) ? dim : allowedDims[0]!;
   const weekly = effectiveDim === "weekly";
@@ -246,14 +248,13 @@ function ErrorTrendCard({
         <h4 className="text-body font-semibold">
           {weekly ? t(($) => $.weekly.title_errors) : t(($) => $.daily.title_errors)}
         </h4>
-        <DimSegmented allowedDims={allowedDims} value={effectiveDim} onChange={setDim} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ChartModeSegmented value={mode} onChange={setMode} />
+          <DimSegmented allowedDims={allowedDims} value={effectiveDim} onChange={setDim} />
+        </div>
       </div>
       <div className="min-h-[240px]">
-        {weekly ? (
-          <WeeklyErrorsChart data={weeklyErrors} />
-        ) : (
-          <DailyErrorsChart data={dailyErrors} />
-        )}
+        <ErrorsChart mode={mode} data={weekly ? weeklyErrors : dailyErrors} />
       </div>
     </div>
   );

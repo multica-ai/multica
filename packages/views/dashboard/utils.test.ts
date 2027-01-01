@@ -65,7 +65,7 @@ describe("aggregateDailyCost", () => {
   });
 
   it("bills cache reads into the stack and its total (MUL-6334)", () => {
-    // The dashboard feeds the same DailyCostChart the runtime page does, so it
+    // The dashboard feeds the same CostChart the runtime page does, so it
     // has to bill the same categories. Before the fix this aggregator summed
     // input + output + cacheWrite only, hiding cache-read spend from the bar,
     // the tooltip Total and the card's headline.

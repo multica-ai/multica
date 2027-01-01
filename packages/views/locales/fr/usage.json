@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} au global (membres délégués inclus)",
     "cost_squad_share_hint": "Déclenché par Squad {{cost}} ({{pct}}%)"
   },
+  "chart": {
+    "type": "Type de graphique",
+    "bar": "Barres",
+    "line": "Courbes",
+    "completed": "Terminées",
+    "cancelled": "Annulées"
+  },
   "dim": {
     "label": "Intervalle",
     "daily": "Quotidien",

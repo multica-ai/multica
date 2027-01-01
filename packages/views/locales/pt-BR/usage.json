@@ -36,6 +36,13 @@
     "cost_squad_hint": "{{name}} no total (incl. membros delegados)",
     "cost_squad_share_hint": "Acionado por squad {{cost}} ({{pct}}%)"
   },
+  "chart": {
+    "type": "Tipo de gráfico",
+    "bar": "Barras",
+    "line": "Linhas",
+    "completed": "Concluídas",
+    "cancelled": "Canceladas"
+  },
   "dim": {
     "label": "Intervalo",
     "daily": "Diário",

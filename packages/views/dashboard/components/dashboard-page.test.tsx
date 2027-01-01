@@ -210,6 +210,7 @@ vi.mock("@tanstack/react-query", async () => {
                       date: todayIso(),
                       total_seconds: 3 * 3_600 + 17 * 60,
                       task_count: 12,
+                      cancelled_count: 2,
                       failed_count: 1,
                     },
                   ]
@@ -636,6 +637,42 @@ describe("DashboardPage — failure visibility", () => {
     expect(
       screen.getByText("agent_error.provider_auth_or_access"),
     ).toBeInTheDocument();
+  });
+
+  it("plots the active series as bars by default and lines at either interval", async () => {
+    const bounds = vi.spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        return this.classList.contains("recharts-responsive-container")
+          ? new DOMRect(0, 0, 640, 260)
+          : new DOMRect();
+      });
+    const user = userEvent.setup();
+    try {
+      const { container } = renderDashboard();
+      const click = (name: string) => user.click(screen.getByRole("button", { name }));
+      const lines = () => container.querySelectorAll(".recharts-line");
+      expect(container.querySelectorAll(".recharts-bar")).toHaveLength(4);
+      await click("Line");
+      expect(lines()).toHaveLength(4);
+      for (const interval of ["Weekly", "Daily"]) {
+        await click(interval);
+        for (const [metric, count] of [["Cost", 4], ["Time", 1], ["Runs", 3], ["Tokens", 4]] as const) {
+          const metrics = within(screen.getByRole("group", { name: "Metric" }));
+          await user.click(metrics.getByRole("button", { name: metric }));
+          expect(lines()).toHaveLength(count);
+        }
+      }
+      await openErrorsTab(user);
+      expect(container.querySelectorAll(".recharts-bar")).toHaveLength(2);
+      await click("Line");
+      expect(lines()).toHaveLength(2);
+      await click("Weekly");
+      expect(lines()).toHaveLength(2);
+      await click("Bar");
+      expect(lines()).toHaveLength(0);
+    } finally {
+      bounds.mockRestore();
+    }
   });
 
   it("gives failures their own chart instead of a slot on the spend toggle", async () => {

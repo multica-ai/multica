@@ -37,17 +37,17 @@ import {
   collectUnmappedModels,
   pctChange,
   sliceWindow,
-  type CostByKey,
 } from "../utils";
 import { KpiCard } from "./shared";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
-  DailyCostChart,
-  DailyTokensChart,
-  WeeklyCostChart,
-  WeeklyTokensChart,
+  type ChartMode,
+  CostChart,
+  TokensChart,
   ActivityHeatmap,
 } from "./charts";
+import { useSpendConfig } from "./charts/spend-chart";
+import { CostByChart } from "./charts/cost-by-chart";
 import { CustomPricingDialog } from "./custom-pricing-dialog";
 import { useT } from "../../i18n";
 import { ObjectSectionEmpty } from "../../layout/object-page";
@@ -59,6 +59,7 @@ import {
   type TimeRange as DashboardTimeRange,
 } from "../../dashboard/components/dashboard-shared";
 import { DimSegmented } from "../../dashboard/components/dim-segmented";
+import { ChartModeSegmented } from "../../dashboard/components/chart-mode-segmented";
 
 // Single source of truth for the period selector. KPIs, the When-chart, the
 // Cost-by tabs, and the CSV export all read from the same `days` value so
@@ -243,7 +244,7 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
 // so it never changes the period (MUL-5759). Heatmap is an independent view
 // toggled inside this card; it ignores both, always showing 26 weeks.
 
-type DailyMetric = "cost" | "tokens";
+type SpendMetric = "cost" | "tokens";
 
 function WhenChart({
   usage,
@@ -259,13 +260,14 @@ function WhenChart({
   const { t } = useT("runtimes");
   const { t: tUsage } = useT("usage");
   const allowedDims = dimsForDays(days);
+  const [mode, setMode] = useState<ChartMode>("bar");
   const [dim, setDim] = useState<Dim>("daily");
   // Derived, never written back: 7d and 180d each draw the one grain they
   // allow, and widening back to 30d / 90d restores the reader's choice.
   const effectiveDim: Dim = allowedDims.includes(dim) ? dim : allowedDims[0]!;
   const [showHeatmap, setShowHeatmap] = useState(false);
   // Daily and Weekly share a Cost-vs-Tokens metric toggle.
-  const [chartMetric, setChartMetric] = useState<DailyMetric>("cost");
+  const [chartMetric, setChartMetric] = useState<SpendMetric>("cost");
   // Memo dep — the aggregates below run `estimateCost`, which now consults
   // the user override store. Without listing pricings here the memos cache
   // pre-override totals when query data hasn't changed.
@@ -286,20 +288,12 @@ function WhenChart({
     [usage, tz, weekCount, pricings],
   );
 
-  const metricToggleVisible = !showHeatmap;
-  // Both metrics carry a cache-read segment now: the token stack always did,
-  // and the cost stack gained one when it stopped dropping cache-read spend
-  // from its total (MUL-6334).
-  const legendIncludesCacheRead = !showHeatmap;
-
   return (
     <div className="rounded-lg border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h4 className="text-body font-semibold">{t(($) => $.usage.when_title)}</h4>
-          {/* Metric and grain toggles — the heatmap has neither, so both
-              hide while it is on. */}
-          {metricToggleVisible && (
+          {!showHeatmap && (
             <>
               <Segmented
                 label={tUsage(($) => $.daily.metric_label)}
@@ -312,6 +306,7 @@ function WhenChart({
                   ] as const
                 }
               />
+              <ChartModeSegmented value={mode} onChange={setMode} />
               <DimSegmented
                 allowedDims={allowedDims}
                 value={effectiveDim}
@@ -334,9 +329,7 @@ function WhenChart({
             {t(($) => $.usage.when_tab_heatmap)}
           </button>
         </div>
-        {!showHeatmap && (
-          <ChartLegend includeCacheRead={legendIncludesCacheRead} />
-        )}
+        {!showHeatmap && <ChartLegend />}
       </div>
 
       {showHeatmap && (
@@ -348,18 +341,12 @@ function WhenChart({
       <div className="min-h-[260px]">
         {showHeatmap ? (
           <ActivityHeatmap usage={usage} tz={tz} />
-        ) : effectiveDim === "daily" ? (
-          <DailyTab
-            metric={chartMetric}
-            costData={dailyCostStack}
-            tokensData={dailyTokens}
-            usage={filtered}
-          />
         ) : (
-          <WeeklyTab
+          <UsageTrend
+            mode={mode}
             metric={chartMetric}
-            costData={weeklyCostStack}
-            tokensData={weeklyTokens}
+            costData={effectiveDim === "daily" ? dailyCostStack : weeklyCostStack}
+            tokensData={effectiveDim === "daily" ? dailyTokens : weeklyTokens}
             usage={filtered}
           />
         )}
@@ -368,15 +355,17 @@ function WhenChart({
   );
 }
 
-function DailyTab({
+function UsageTrend({
+  mode,
   metric,
   costData,
   tokensData,
   usage,
 }: {
-  metric: DailyMetric;
-  costData: Parameters<typeof DailyCostChart>[0]["data"];
-  tokensData: Parameters<typeof DailyTokensChart>[0]["data"];
+  mode: ChartMode;
+  metric: SpendMetric;
+  costData: Parameters<typeof CostChart>[0]["data"];
+  tokensData: Parameters<typeof TokensChart>[0]["data"];
   usage: RuntimeUsage[];
 }) {
   if (metric === "tokens") {
@@ -388,35 +377,11 @@ function DailyTab({
       0,
     );
     if (totalTokens === 0) return <EmptyChartState usage={usage} />;
-    return <DailyTokensChart data={tokensData} />;
+    return <TokensChart mode={mode} data={tokensData} />;
   }
   const totalCost = costData.reduce((s, d) => s + d.total, 0);
   if (totalCost === 0) return <EmptyChartState usage={usage} />;
-  return <DailyCostChart data={costData} />;
-}
-
-function WeeklyTab({
-  metric,
-  costData,
-  tokensData,
-  usage,
-}: {
-  metric: DailyMetric;
-  costData: Parameters<typeof WeeklyCostChart>[0]["data"];
-  tokensData: Parameters<typeof WeeklyTokensChart>[0]["data"];
-  usage: RuntimeUsage[];
-}) {
-  if (metric === "tokens") {
-    const totalTokens = tokensData.reduce(
-      (s, d) => s + d.input + d.output + d.cacheRead + d.cacheWrite,
-      0,
-    );
-    if (totalTokens === 0) return <EmptyChartState usage={usage} />;
-    return <WeeklyTokensChart data={tokensData} />;
-  }
-  const totalCost = costData.reduce((s, d) => s + d.total, 0);
-  if (totalCost === 0) return <EmptyChartState usage={usage} />;
-  return <WeeklyCostChart data={costData} />;
+  return <CostChart mode={mode} data={costData} />;
 }
 
 // EmptyChartState — drop-in replacement for "the chart would render empty".
@@ -449,7 +414,7 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
           <p className="text-caption text-muted-foreground">
             {t(($) => $.usage.empty_pricing_missing)}
           </p>
-          <p className="font-mono text-micro text-foreground">
+          <p className="max-w-full break-all font-mono text-micro text-foreground">
             {unmapped.join(", ")}
           </p>
           <p className="text-micro text-muted-foreground">
@@ -534,25 +499,11 @@ function CustomPricingBar({ usage }: { usage: RuntimeUsage[] }) {
   );
 }
 
-// Chart legend — one coloured dot + label per stack segment, rendered in
-// WhenChart's header so the chart body keeps its full vertical real estate.
-
-function ChartLegend({ includeCacheRead = false }: { includeCacheRead?: boolean }) {
-  const { t } = useT("runtimes");
-  // The cache-read pip sits between output and cache-write, matching the
-  // segment order both the token and the cost stacks draw. Only the heatmap,
-  // which has no stack at all, leaves it out.
-  const items = [
-    { label: t(($) => $.usage.legend_input), color: "var(--color-chart-1)" },
-    { label: t(($) => $.usage.legend_output), color: "var(--color-chart-2)" },
-    ...(includeCacheRead
-      ? [{ label: t(($) => $.usage.legend_cache_read), color: "var(--color-chart-4)" }]
-      : []),
-    { label: t(($) => $.usage.legend_cache_write), color: "var(--color-chart-3)" },
-  ];
+function ChartLegend() {
+  const config = useSpendConfig();
   return (
-    <div className="flex items-center gap-3 text-caption text-muted-foreground">
-      {items.map((it) => (
+    <div className="flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
+      {Object.values(config).map((it) => (
         <span key={it.label} className="inline-flex items-center gap-1.5">
           <span
             className="h-2 w-2 rounded-sm"
@@ -611,7 +562,7 @@ function CostByBlock({
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h4 className="text-body font-semibold">
             {tab === "agent"
               ? t(($) => $.usage.cost_by_title_agent)
@@ -633,15 +584,15 @@ function CostByBlock({
       </div>
       <div className="pt-4">
         {tab === "agent" && (
-          <CostByList
+          <CostByChart
             rows={byAgent}
             renderKey={(key) => {
-              const agent = agents.find((a) => a.id === key);
+              const name = agents.find((a) => a.id === key)?.name ?? key;
               return (
                 <div className="flex min-w-0 items-center gap-2">
                   <ActorAvatar actorType="agent" actorId={key} size="md" enableHoverCard />
-                  <span className="cursor-pointer truncate text-body font-medium">
-                    {agent?.name ?? key}
+                  <span title={name} className="truncate text-body font-medium">
+                    {name}
                   </span>
                 </div>
               );
@@ -649,66 +600,19 @@ function CostByBlock({
           />
         )}
         {tab === "model" && (
-          <CostByList
+          <CostByChart
             rows={byModel}
             renderKey={(key) => (
-              <span className="block truncate font-mono text-caption text-foreground">
+              <span
+                title={key}
+                className="block truncate font-mono text-caption text-foreground"
+              >
                 {key}
               </span>
             )}
           />
         )}
       </div>
-    </div>
-  );
-}
-
-// Generic horizontal-bar list shared by both Cost-by tabs. Each row scales
-// its bar relative to the heaviest row in the set, so the visual ranking
-// is always 0..max and the biggest spender visually fills the column.
-function CostByList({
-  rows,
-  renderKey,
-  emptyHint,
-}: {
-  rows: CostByKey[];
-  renderKey: (key: string) => React.ReactNode;
-  emptyHint?: string;
-}) {
-  const { t } = useT("runtimes");
-  if (rows.length === 0) {
-    return (
-      <p className="py-4 text-center text-caption text-muted-foreground">
-        {emptyHint ?? t(($) => $.usage.empty_no_usage)}
-      </p>
-    );
-  }
-  const maxCost = rows.reduce((m, r) => Math.max(m, r.cost), 0);
-  return (
-    <div className="space-y-2">
-      {rows.map((row) => {
-        const pct = maxCost > 0 ? (row.cost / maxCost) * 100 : 0;
-        return (
-          <div
-            key={row.key}
-            className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_5rem_5rem] items-center gap-3 py-1"
-          >
-            <div className="min-w-0">{renderKey(row.key)}</div>
-            <div className="relative h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-chart-1 transition-[width] duration-200 ease-ui-out motion-reduce:transition-none"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <div className="text-right text-caption tabular-nums text-muted-foreground">
-              {formatTokens(row.tokens)}
-            </div>
-            <div className="text-right text-body font-medium tabular-nums">
-              ${row.cost.toFixed(2)}
-            </div>
-          </div>
-        );
-      })}
     </div>
   );
 }

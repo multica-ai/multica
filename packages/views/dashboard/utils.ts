@@ -45,7 +45,7 @@ import type {
 // side.
 
 // Mirrors `DailyCostStackData` in the runtimes utils, including its cache-read
-// segment — the dashboard feeds the very same DailyCostChart, so a category
+// segment — the dashboard feeds the very same CostChart, so a category
 // missing here is a category missing from the chart's total (MUL-6334).
 export interface DailyCostStack {
   date: string;
@@ -491,7 +491,7 @@ export function aggregateWeeklyTasks(
 }
 
 // Per-date run-time rows → one row per date with `totalSeconds` for the
-// DailyTimeChart. Sorted ascending so the x-axis reads oldest-to-newest,
+// TimeChart. Sorted ascending so the x-axis reads oldest-to-newest,
 // matching the cost / tokens aggregators.
 export function aggregateDailyTime(rows: DashboardRunTimeDaily[]): DailyTimeData[] {
   return rows.toSorted((a, b) => a.date.localeCompare(b.date))
@@ -503,7 +503,7 @@ export function aggregateDailyTime(rows: DashboardRunTimeDaily[]): DailyTimeData
 }
 
 // Per-date run-time rows → one row per date with `completed`, `failed` and
-// `cancelled` counts for the DailyTasksChart's stacked bar. failed_count and
+// `cancelled` counts for the TasksChart's stacked bar. failed_count and
 // cancelled_count are disjoint subsets of task_count, so the succeeded count
 // is the remainder. Subtracting cancelled matters: without it a run the user
 // stopped would render in the green "completed" segment.

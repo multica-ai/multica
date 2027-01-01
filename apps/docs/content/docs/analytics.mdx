@@ -33,7 +33,7 @@ Four figures sit at the top:
 
 Run time and Runs count only runs that actually started executing (completed, failed, or cancelled mid-run); a run cancelled while still queued is left out.
 
-The trend card plots Tokens, Cost, Time, or Runs on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday, and the current, unfinished week is drawn lighter; hovering it marks the bar as partial and says how many of its 7 days have passed.
+The trend card plots Tokens, Cost, Time, or Runs on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday. **Bar** is the default. Choose **Line** to follow each series separately. A lighter bar or a hollow point marks the unfinished week. Hover to see how many days it covers.
 
 The **Leaderboard** lists tokens, cost, run time, and runs, ranked by whichever of the four you pick. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:
 
@@ -55,7 +55,7 @@ At the top are **Failed runs**, **Failure rate**, and **Agents affected**. The r
 
 Below them:
 
-- **Daily errors** (or Weekly errors): each colour in a bar is one failure class.
+- **Daily errors** (or Weekly errors): each bar segment or line represents one failure class.
 - **Failure mix**: every failure in the range, split by class. **Show error codes** swaps in the raw failure reason codes, which you can search logs for or paste into an issue.
 - **Errors by agent** (or **Errors by squad**): ranked by failure count by default, with anything past the first 8 behind a toggle. When ranked by **Rate**, entries with fewer than 10 runs sort last, because a rate from that few runs says little. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads** to view failures per squad alongside **Standalone agents (non-Squad)** and **Deleted squads**. Clicking an agent or squad name opens its detail page.
 
@@ -91,8 +91,8 @@ When the daemon confirms that a provider rejected the first Codex or Antigravity
 Open **Runtimes** and go into a runtime's detail page to see that runtime's usage. A private runtime's usage is visible only to its owner; a public runtime's usage is visible to every member.
 
 - At the top are **Cost**, **Cache savings**, and **Tokens**. Cost is compared with the previous period of the same length. Cache savings estimates how much more the cache reads would have cost at the full input rate, with the cache hit rate underneath.
-- **When this runtime spent**: cost or tokens per day or per week. The **Heatmap** view shades a square for each day of the last 26 weeks by its cost, regardless of the time range above.
-- **Cost by agent** and **Cost by model**: which agents and which models the period's cost went to.
+- **When this runtime spent**: daily or weekly cost or tokens, with the same **Bar** and **Line** options. The **Heatmap** view shades a square for each day of the last 26 weeks by its cost, regardless of the time range above.
+- **Cost by agent** and **Cost by model**: horizontal bars compare costs in USD. Each row shows the token count, share of the period’s cost and amount.
 - **Daily breakdown table**: expands into each type of token per date and model.
 
 The runtime page offers `7d`, `30d`, `90d`, and `180d`.
