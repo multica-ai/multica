@@ -11777,6 +11777,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		sessionProxy.ReleaseSlot(activeMCPSlotToken)
 		activeMCPSlotToken = ""
 	}
+	if promotedResult, promoted := promoteEmptyAgentResultFailure(result, tools); promoted {
+		taskLog.Warn("agent reported completed without output, usage, or tool activity; marking task failed",
+			"error", promotedResult.Error,
+		)
+		result = promotedResult
+	}
 	phaseRecorder.Mark(taskPhaseTurnCompleted)
 
 	stopCursorMcpAuthMirror()
