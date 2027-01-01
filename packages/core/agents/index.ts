@@ -21,3 +21,4 @@ export * from "./runtime-brief";
 export * from "./runtime-binding";
 
 export * from "./qoder-runtime-config";
+export * from "./opencode-runtime-config";
