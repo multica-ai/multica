@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { ORDERED_LIST_MARKER_PATTERN } from "@tiptap/extension-list";
 import { findBlockCodeRanges } from "@multica/ui/markdown/linkify";
 
 /**
@@ -16,7 +17,9 @@ export const MARKDOWN_CHUNK_THRESHOLD = 8_000;
 // while still avoiding hundreds of tiny ProseMirror documents.
 export const MARKDOWN_CHUNK_SIZE = 4_000;
 
-const LIST_ITEM_RE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:\s|$)/;
+// Every list marker the editor accepts, including `a.` and `iv.`, which are not
+// CommonMark.
+const LIST_ITEM_RE = new RegExp(`^\\s*(?:[-+*]|(?:${ORDERED_LIST_MARKER_PATTERN})[.)])(?:\\s|$)`);
 
 export interface MarkdownManagerLike {
   parse(markdown: string): JSONContent;
@@ -48,16 +51,10 @@ export function parseMarkdownChunked(
   let rangeIndex = 0;
   let offset = 0;
   let detailsDepth = 0;
-  let inList = false;
-
-  // Whether the blank line at `index` is followed by more of the same list
-  // item: cut off from its marker, that content would leave the list.
-  const splitsListItem = (index: number) => {
-    if (!inList) return false;
-    let next = index + 1;
-    while (next < lines.length && lines[next]!.trim() === "") next += 1;
-    return /^[ \t]/.test(lines[next] ?? "");
-  };
+  // Indentation of the current top-level list item's marker, -1 outside lists.
+  // Text indented further belongs to that item.
+  let itemIndent = -1;
+  let nextText = 0;
 
   for (const [index, line] of lines.entries()) {
     // Use the same fence boundaries as link preprocessing; shorter or mixed
@@ -67,18 +64,24 @@ export function parseMarkdownChunked(
     }
     const range = codeRanges[rangeIndex];
     const inFence = range !== undefined && offset >= range.start;
+    // A block can open on its item's own line (`- ```js`).
+    const inCode = inFence && offset > range.start;
     offset += line.length + 1;
     current.push(line);
     currentLen += line.length + 1;
 
-    if (!inFence) {
+    const indent = line.search(/\S/);
+    if (!inCode && indent >= 0) {
       if (LIST_ITEM_RE.test(line)) {
-        inList = true;
-      } else if (/^\S/.test(line) && !lines[index - 1]?.trim()) {
+        if (itemIndent < 0 || indent < itemIndent) itemIndent = indent;
+      } else if (indent === 0 && !lines[index - 1]?.trim()) {
         // Unindented text right below an item still belongs to it; after a
         // blank line it ends the list.
-        inList = false;
+        itemIndent = -1;
       }
+    }
+
+    if (!inFence) {
       for (const match of line.matchAll(/<(\/?)details(?:\s[^>]*)?>/gi)) {
         if (match[1] === "/") {
           detailsDepth = Math.max(0, detailsDepth - 1);
@@ -88,6 +91,13 @@ export function parseMarkdownChunked(
       }
     }
 
+    // First line after this one that is not blank. It only moves forward, so a
+    // long run of blank lines is scanned once.
+    if (nextText <= index) {
+      nextText = index + 1;
+      while (nextText < lines.length && lines[nextText]!.trim() === "") nextText += 1;
+    }
+
     // Cut only at a paragraph boundary (blank line) outside a fence, a list item
     // and `<details>` blocks, once the accumulated chunk is large enough.
     if (
@@ -95,7 +105,7 @@ export function parseMarkdownChunked(
       !inFence &&
       detailsDepth === 0 &&
       line.trim() === "" &&
-      !splitsListItem(index)
+      !(itemIndent >= 0 && (lines[nextText] ?? "").search(/\S/) > itemIndent)
     ) {
       chunks.push(current.join("\n"));
       current = [];

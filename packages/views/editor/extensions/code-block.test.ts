@@ -43,6 +43,14 @@ function load(markdown: string): Editor {
   return editor;
 }
 
+function codeTexts(markdown: string): string[] {
+  const blocks: string[] = [];
+  load(markdown).state.doc.descendants((node) => {
+    if (node.type.name === "codeBlock") blocks.push(node.textContent);
+  });
+  return blocks;
+}
+
 function roundTrip(source: string, content: string, language: string | null) {
   const editor = load(source);
   expect(editor.state.doc.child(1).type.name).toBe("codeBlock");
@@ -117,12 +125,40 @@ describe("indented fences", () => {
     ["a list item", "- item\n\n    ```\n    code\n    ```"],
     ["a blockquote", ">   ```\n>   code\n>   ```"],
   ])("keeps a block indented further inside %s", (_name, source) => {
-    const editor = load(source);
-    const blocks: string[] = [];
-    editor.state.doc.descendants((node) => {
-      if (node.type.name === "codeBlock") blocks.push(node.textContent);
-    });
-    expect(blocks).toEqual(["code"]);
+    expect(codeTexts(source)).toEqual(["code"]);
+  });
+});
+
+describe("code in ordered list items", () => {
+  const content = "if x:\n    print(1)\n\nprint(2)";
+  const block = (indent: number, fence = "```") =>
+    [`${fence}py`, ...content.split("\n"), fence]
+      .map((line) => (line ? " ".repeat(indent) + line : line))
+      .join("\n");
+
+  it.each([
+    ["1.", `1. item\n\n${block(3)}`],
+    ["1. with a wider indent", `1. item\n\n${block(4)}`],
+    ["1. without a blank line", `1. item\n${block(3)}`],
+    ["1. with tildes", `1. item\n\n${block(3, "~~~")}`],
+    ["1. after another paragraph", `1. item\n\n   more\n\n${block(3)}`],
+    ["10.", `10. item\n\n${block(4)}`],
+    ["a.", `a. item\n\n${block(3)}`],
+    ["viii.", `viii. item\n\n${block(6)}`],
+    ["1. in a bullet", `- item\n  1. nested\n\n${block(5)}`],
+    ["1. around a bullet", `1. item\n   - nested\n\n${block(5)}`],
+  ])("keeps the code's own indentation across saves under %s", (_name, source) => {
+    let markdown = source;
+    for (let save = 0; save < 3; save += 1) {
+      expect(codeTexts(markdown)).toEqual([content]);
+      markdown = load(markdown).getMarkdown();
+    }
+  });
+
+  it("leaves the text after the list alone", () => {
+    const editor = load("1. item\n\n   ```\n   code\n   ```\n\nafter\n\n  ```\n  last\n  ```");
+    expect(editor.state.doc.child(1).textContent).toBe("after");
+    expect(editor.state.doc.child(2).textContent).toBe("last");
   });
 });
 
@@ -200,6 +236,8 @@ describe("large documents with code inside list items", () => {
     const { doc } = load(source).state;
     expect(doc.child(0).type.name).toBe(type);
     expect(doc.child(0).toJSON()).toEqual(load(list).state.doc.child(0).toJSON());
+    expect(codeTexts(source)).toEqual(["one", "two"]);
+    expect(codeTexts(load(load(source).getMarkdown()).getMarkdown())).toEqual(["one", "two"]);
     expect(doc.child(1).type.name).toBe("paragraph");
     expect(doc.child(1).textContent).toMatch(/^0 x/);
   });

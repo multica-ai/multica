@@ -59,4 +59,18 @@ describe("parseMarkdownChunked", () => {
       "  again",
     ]);
   });
+
+  it("keeps the rest of an item that opens with a code block", () => {
+    const item = "- ```js\n  one\n  ```\n\n  ```js\n  two\n  ```\n";
+    expect(chunksOf(`${item}\nafter`)).toEqual([item, "after"]);
+  });
+
+  it.each(["a.", "iv.", "2)", "10."])("does not cut inside a %s item", (marker) => {
+    const item = `${marker} item\n\n   more\n`;
+    expect(chunksOf(`${item}\nafter`)).toEqual([item, "after"]);
+  });
+
+  it("cuts between sibling items that are all indented", () => {
+    expect(chunksOf(" - a\n\n   more\n\n - b\n\n - c")).toEqual([" - a\n\n   more\n", " - b\n", " - c"]);
+  });
 });
