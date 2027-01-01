@@ -851,6 +851,7 @@
     "patch_body_truncated": "...（內容已截斷）",
     "display_clipped": "...（內容過長，此處僅顯示開頭）",
     "output_truncated_note": "輸出內容過長，只保留了開頭部分。",
+    "image_reduced_note": "內容過大，只保留了縮小後的預覽。",
     "patch_no_content": "（未記錄內容）",
     "patch_summary_more": "{{path}}，另有 {{extra}} 個檔案",
     "status_queued": "排隊中",

@@ -1512,6 +1512,20 @@ describe("tool output completeness", () => {
     expect(screen.queryByText(/only the start is displayed/i)).not.toBeInTheDocument();
   });
 
+  // A reduced image is whole, so the text remark would be wrong about it.
+  it("shows a reduced image with its text and says it is a preview", () => {
+    const output = JSON.stringify([
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } },
+      { type: "text", text: "Read image file" },
+    ]);
+    openStep(run(output, true));
+
+    expect(screen.getByRole("img", { name: "Image" })).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    expect(screen.getByText("Read image file")).toBeInTheDocument();
+    expect(screen.getByText(/reduced preview/i)).toBeInTheDocument();
+    expect(screen.queryByText(/only the beginning was kept/i)).not.toBeInTheDocument();
+  });
+
   // Tool input has no server-side budget and keeps its existing render ceiling.
   // Nothing about how long an input renders is this change's business.
   it("still clips a tool input at its existing length", () => {

@@ -49,6 +49,45 @@ func TestGenerateScalesLargeJPEG(t *testing.T) {
 	}
 }
 
+// A photo-like image that misses the budget at full quality must lose quality
+// before it loses size, or text in a screenshot becomes unreadable.
+func TestGenerateWithinLowersQualityBeforeSize(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1200))
+	for y := range 1200 {
+		for x := range 1600 {
+			img.SetRGBA(x, y, color.RGBA{uint8(x * y / 90), uint8(x * 3), uint8(y * 2), 0xff})
+		}
+	}
+	src := encodePNG(t, img)
+	full, err := Generate(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := GenerateWithin(src, len(full.Data)-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(got.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Data) >= len(full.Data) || cfg.Width != 640 || cfg.Height != 480 {
+		t.Fatalf("got %dx%d in %d bytes, want 640x480 under %d", cfg.Width, cfg.Height, len(got.Data), len(full.Data))
+	}
+
+	small, err := GenerateWithin(src, len(full.Data)/10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(small.Data) > len(full.Data)/10 {
+		t.Fatalf("thumbnail is %d bytes, budget %d", len(small.Data), len(full.Data)/10)
+	}
+	if _, err := GenerateWithin(src, 10); err == nil {
+		t.Fatal("a budget nothing fits must be an error")
+	}
+}
+
 func TestGenerateKeepsTransparencyAsPNG(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1200, 900))
 	for i := range img.Pix {

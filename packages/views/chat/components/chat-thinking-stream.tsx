@@ -974,9 +974,7 @@ function CallDetailBlock({
   );
   const resultText = useMemo(
     () =>
-      rawOutput && !imageResult
-        ? redactSecrets(unwrapToolOutput(rawOutput))
-        : "",
+      redactSecrets(imageResult ? imageResult.text : unwrapToolOutput(rawOutput)),
     [imageResult, rawOutput],
   );
   // Skip redundant `{ "file_path": "..." }` JSON dump when the path header and

@@ -12850,7 +12850,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 							break
 						}
 					}
-					output, outputTruncated := toolOutputPreview(msg.Output)
+					output, outputTruncated, isImage := toolImagePreview(msg.Output)
+					if !isImage {
+						output, outputTruncated = toolOutputPreview(msg.Output)
+					}
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool

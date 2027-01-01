@@ -877,6 +877,7 @@
     "patch_body_truncated": "... (corps tronqué)",
     "display_clipped": "... (trop long pour tout afficher — seul le début est affiché)",
     "output_truncated_note": "La sortie était trop longue : seul le début a été conservé.",
+    "image_reduced_note": "Trop volumineuse pour être conservée en entier : ceci est un aperçu réduit.",
     "patch_no_content": "(aucun contenu communiqué)",
     "patch_summary_more": "{{path}} +{{extra}} de plus",
     "status_queued": "En file d'attente",

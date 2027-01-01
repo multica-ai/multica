@@ -64,28 +64,64 @@ func SupportedContentType(contentType string) bool {
 // Generate decodes a JPEG, PNG or WebP and returns a copy scaled to Size,
 // with JPEG EXIF orientation applied so it displays like the original.
 func Generate(data []byte) (Thumbnail, error) {
+	src, orientation, err := decode(data)
+	if err != nil {
+		return Thumbnail{}, err
+	}
+	return encode(scale(src, orientation, 1), jpegQuality)
+}
+
+// GenerateWithin is Generate for a caller with a byte budget. It lowers the
+// JPEG quality before the dimensions, because text in a screenshot survives
+// compression better than it survives shrinking.
+func GenerateWithin(data []byte, maxBytes int) (Thumbnail, error) {
+	src, orientation, err := decode(data)
+	if err != nil {
+		return Thumbnail{}, err
+	}
+	for shrink := 1.0; shrink > 0.1; shrink *= 0.7 {
+		scaled := scale(src, orientation, shrink)
+		for _, quality := range []int{jpegQuality, 60, 45} {
+			thumb, err := encode(scaled, quality)
+			if err != nil || len(thumb.Data) <= maxBytes {
+				return thumb, err
+			}
+			if thumb.ContentType != "image/jpeg" {
+				break // PNG has no quality to lower.
+			}
+		}
+	}
+	return Thumbnail{}, fmt.Errorf("thumbnail: does not fit %d bytes", maxBytes)
+}
+
+// decode returns the pixels of a JPEG, PNG or WebP and its EXIF orientation.
+func decode(data []byte) (image.Image, int, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return Thumbnail{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return nil, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	switch format {
 	case "jpeg", "png", "webp":
 	default:
-		return Thumbnail{}, fmt.Errorf("%w: format %s", ErrUnsupported, format)
+		return nil, 0, fmt.Errorf("%w: format %s", ErrUnsupported, format)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxSourcePixels {
-		return Thumbnail{}, fmt.Errorf("%w: %dx%d", ErrUnsupported, cfg.Width, cfg.Height)
+		return nil, 0, fmt.Errorf("%w: %dx%d", ErrUnsupported, cfg.Width, cfg.Height)
 	}
 
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return Thumbnail{}, fmt.Errorf("thumbnail: decode %s: %w", format, err)
+		return nil, 0, fmt.Errorf("thumbnail: decode %s: %w", format, err)
 	}
 	orientation := 1
 	if format == "jpeg" {
 		orientation = imagemetadata.JPEGOrientation(data)
 	}
+	return src, orientation, nil
+}
 
+// scale resizes src to Size times shrink and applies the orientation.
+func scale(src image.Image, orientation int, shrink float64) *image.RGBA {
 	srcW, srcH := src.Bounds().Dx(), src.Bounds().Dy()
 	transposed := orientation >= 5
 	displayW, displayH := srcW, srcH
@@ -93,6 +129,7 @@ func Generate(data []byte) (Thumbnail, error) {
 		displayW, displayH = srcH, srcW
 	}
 	outW, outH := Size(displayW, displayH)
+	outW, outH = max(1, int(float64(outW)*shrink)), max(1, int(float64(outH)*shrink))
 	scaledW, scaledH := outW, outH
 	if transposed {
 		scaledW, scaledH = outH, outW
@@ -100,11 +137,14 @@ func Generate(data []byte) (Thumbnail, error) {
 
 	scaled := image.NewRGBA(image.Rect(0, 0, scaledW, scaledH))
 	draw.CatmullRom.Scale(scaled, scaled.Bounds(), src, src.Bounds(), draw.Src, nil)
-	out := orient(scaled, orientation)
+	return orient(scaled, orientation)
+}
 
+// encode writes opaque images as JPEG and the rest as PNG.
+func encode(out *image.RGBA, quality int) (Thumbnail, error) {
 	var buf bytes.Buffer
 	if out.Opaque() {
-		if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: quality}); err != nil {
 			return Thumbnail{}, fmt.Errorf("thumbnail: encode jpeg: %w", err)
 		}
 		return Thumbnail{Data: buf.Bytes(), ContentType: "image/jpeg"}, nil

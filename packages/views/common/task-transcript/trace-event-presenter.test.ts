@@ -131,7 +131,17 @@ describe("readImageResult", () => {
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } },
     ]);
 
-    expect(readImageResult(output)).toEqual({ mediaType: "image/jpeg", base64: "AAAA" });
+    expect(readImageResult(output)).toEqual({ mediaType: "image/jpeg", base64: "AAAA", text: "" });
+  });
+
+  it("keeps the text a tool returned beside the image", () => {
+    const output = JSON.stringify([
+      { type: "image", source: { type: "base64", media_type: "image/webp", data: "AAAA" } },
+      { type: "text", text: "Read image file" },
+      { type: "text", text: "1568x666" },
+    ]);
+
+    expect(readImageResult(output)?.text).toBe("Read image file\n1568x666");
   });
 
   it("defaults the media type when the provider omits it", () => {

@@ -852,6 +852,7 @@
     "patch_body_truncated": "... (cuerpo truncado)",
     "display_clipped": "... (demasiado largo para mostrarlo completo: solo se muestra el inicio)",
     "output_truncated_note": "La salida era demasiado larga: solo se conservó el principio.",
+    "image_reduced_note": "Era demasiado grande para conservarla completa: esta es una vista previa reducida.",
     "patch_no_content": "(sin contenido registrado)",
     "patch_summary_more": "{{path}} +{{extra}} más",
     "status_queued": "En cola",
