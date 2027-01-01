@@ -12744,6 +12744,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
+		// Time spent on tool images since nothing was queued behind one.
+		var imageBacklogTime time.Duration
 		for {
 			select {
 			case msg, ok := <-session.Messages:
@@ -12850,7 +12852,16 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 							break
 						}
 					}
-					output, outputTruncated, hasImage := toolImagePreview(msg.Output)
+					if len(session.Messages) == 0 {
+						imageBacklogTime = 0
+					}
+					imageAttempts := maxToolImageAttempts
+					if imageBacklogTime >= maxToolImageBacklogTime {
+						imageAttempts = 0
+					}
+					previewStart := time.Now()
+					output, outputTruncated, hasImage := toolImagePreview(msg.Output, imageAttempts)
+					imageBacklogTime += time.Since(previewStart)
 					if !hasImage {
 						output, outputTruncated = toolOutputPreview(msg.Output)
 					}

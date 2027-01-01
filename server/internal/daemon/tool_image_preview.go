@@ -7,6 +7,7 @@ import (
 	"image"
 	_ "image/gif"
 	"strings"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/thumbnail"
 )
@@ -20,6 +21,12 @@ const (
 	// maxToolImageAttempts bounds how many images of one result are tried until
 	// one can be shown, because each attempt may decode a large picture.
 	maxToolImageAttempts = 4
+
+	// maxToolImageBacklogTime bounds the time spent on images while messages
+	// queue behind them. Images after that are omitted: the backend drops
+	// messages once its buffer is full, and the end of a run waits only 10s for
+	// the queue, so the text behind a burst of screenshots matters more.
+	maxToolImageBacklogTime = 2 * time.Second
 )
 
 // toolContentBlock is a content block of a tool result. Images come in two
@@ -58,10 +65,11 @@ func (b toolContentBlock) imageData() string {
 // budget. When no image can be shown the image block is marked omitted, so the
 // text survives without a run of cut base64. ok is false when raw holds no
 // inline image, or none that decodes while raw fits the text budget as it is.
+// At most attempts images are tried; with 0 the images are omitted undecoded.
 //
 // truncated has toolOutputPreview's meaning. It is also set when an image was
 // reduced or left out.
-func toolImagePreview(raw string) (preview string, truncated, ok bool) {
+func toolImagePreview(raw string, attempts int) (preview string, truncated, ok bool) {
 	blocks, rest := toolContentBlocks(raw)
 	picture := toolContentBlock{Type: "image", Omitted: true}
 	images := 0
@@ -75,7 +83,7 @@ func toolImagePreview(raw string) (preview string, truncated, ok bool) {
 		switch {
 		case data != "":
 			images++
-			if !picture.Omitted || images > maxToolImageAttempts {
+			if !picture.Omitted || images > attempts {
 				truncated = true
 				continue
 			}
