@@ -211,6 +211,7 @@ export type ChatStatusBannerKind =
   | "no_agent"
   | "agent_archived"
   | "session_archived"
+  | "project_archived"
   | "runtime_required"
   | "offline"
   | "unstable"
@@ -218,13 +219,14 @@ export type ChatStatusBannerKind =
 
 /**
  * Single priority rule for conversation status banners across all chat surfaces:
- * access_revoked > no_agent > agent_archived > session_archived > runtime_required > offline/unstable.
+ * access_revoked > no_agent > agent_archived > session_archived/project_archived > runtime_required > offline/unstable.
  */
 export function resolveChatStatusBannerKind(input: {
   isAgentAccessRevoked: boolean;
   noAgent: boolean;
   isAgentArchived: boolean;
   isReadOnly?: boolean;
+  readOnlyReason?: "session" | "project";
   hasAgent: boolean;
   isAgentRuntimeBound: boolean;
   availability: AgentAvailability | undefined;
@@ -232,7 +234,9 @@ export function resolveChatStatusBannerKind(input: {
   if (input.isAgentAccessRevoked) return "access_revoked";
   if (input.noAgent) return "no_agent";
   if (input.isAgentArchived) return "agent_archived";
-  if (input.isReadOnly) return "session_archived";
+  if (input.isReadOnly) {
+    return input.readOnlyReason === "project" ? "project_archived" : "session_archived";
+  }
   if (input.hasAgent && !input.isAgentRuntimeBound) return "runtime_required";
   if (input.availability === "offline" || input.availability === "unstable") {
     return input.availability;
@@ -330,6 +334,8 @@ export interface UseChatConversationCoreOptions {
   isActive?: boolean;
   /** Whether the conversation container itself is read-only (e.g. archived chat session or archived Space/Project). */
   isReadOnly?: boolean;
+  /** Distinguishes why `isReadOnly` is set so banners and placeholders name the archived container accurately. */
+  readOnlyReason?: "session" | "project";
   /** Whether the workspace has zero available agents (normal Chat surfaces NoAgentBanner). */
   noAgent?: boolean;
   /** Optional override for ChatInput's noAgent placeholder/lock (defaults to `noAgent`). */
@@ -456,6 +462,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     memberRole: memberRoleOverride,
     isActive = true,
     isReadOnly = false,
+    readOnlyReason = "session",
     noAgent = false,
     inputNoAgent: inputNoAgentOverride,
     draftKeyOverride,
@@ -512,11 +519,14 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const availability: AgentAvailability | undefined =
     presenceDetail === "loading" ? undefined : presenceDetail.availability;
 
+  const isProjectArchived = isReadOnly && readOnlyReason === "project";
+
   const statusBannerKind = resolveChatStatusBannerKind({
     isAgentAccessRevoked,
     noAgent,
     isAgentArchived,
     isReadOnly,
+    readOnlyReason,
     hasAgent: Boolean(agent),
     isAgentRuntimeBound,
     availability,
@@ -1510,6 +1520,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     agent,
     isActive,
     isReadOnly,
+    isProjectArchived,
     noAgent,
     isAgentArchived,
     isAgentAccessRevoked,

@@ -189,6 +189,7 @@ export function ProjectWorkbenchChat({
     isActive: visible && present,
     keepMessagesLoaded: true,
     isReadOnly: isArchived,
+    readOnlyReason: "project",
     noAgent: false,
     inputNoAgent: choosing,
     draftKeyOverride: draftKey,

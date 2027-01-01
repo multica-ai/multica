@@ -7,9 +7,13 @@ import { useT } from "../../i18n";
 
 // Sibling of ArchivedAgentBanner / AgentAccessRevokedBanner / RuntimeRequiredBanner,
 // occupying the same banner slot above the chat input. Shown when the conversation
-// itself is archived (read-only), so the reason stays visible above the composer even
-// if the user already has a draft in the editor.
-export function ArchivedSessionBanner() {
+// (or its owning project) is archived and read-only, so the reason stays visible
+// above the composer even if the user already has a draft in the editor.
+export function ArchivedSessionBanner({
+  variant = "session",
+}: {
+  variant?: "session" | "project";
+}) {
   const { t } = useT("chat");
   return (
     <div className={cn(CHAT_GUTTER, "mb-2")}>
@@ -22,7 +26,9 @@ export function ArchivedSessionBanner() {
       >
         <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 leading-snug">
-          {t(($) => $.archived_session_banner)}
+          {variant === "project"
+            ? t(($) => $.archived_project_banner)
+            : t(($) => $.archived_session_banner)}
         </span>
       </div>
     </div>

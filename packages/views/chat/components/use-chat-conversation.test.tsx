@@ -213,6 +213,19 @@ describe("resolveChatStatusBannerKind", () => {
         isAgentAccessRevoked: false,
         noAgent: false,
         isAgentArchived: false,
+        isReadOnly: true,
+        readOnlyReason: "project",
+        hasAgent: true,
+        isAgentRuntimeBound: false,
+        availability: "offline",
+      }),
+    ).toBe("project_archived");
+
+    expect(
+      resolveChatStatusBannerKind({
+        isAgentAccessRevoked: false,
+        noAgent: false,
+        isAgentArchived: false,
         isReadOnly: false,
         hasAgent: true,
         isAgentRuntimeBound: false,

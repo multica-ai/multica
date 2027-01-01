@@ -2686,4 +2686,37 @@ describe("ChatInput session-scoped attachment uploads (MUL-12470)", () => {
       expect.any(AbortSignal),
     );
   });
+
+  it("matches placeholder and disabled Send reason to the banner when a member cannot bind a runtime or a project is archived", async () => {
+    const { rerender } = renderInput({
+      disabled: true,
+      agentRuntimeRequired: true,
+      canEditAgent: false,
+    });
+    const expectedNoPerm =
+      "Ask the agent owner or a workspace admin to bind a runtime";
+    expect(editorProps.last?.placeholder).toBe(expectedNoPerm);
+    const buttons = screen.getAllByRole("button");
+    const sendButton = buttons[buttons.length - 1]!;
+    expect(sendButton).toHaveAttribute("aria-disabled", "true");
+    act(() => sendButton.focus());
+    expect(await screen.findByText(expectedNoPerm)).toBeInTheDocument();
+
+    rerender(
+      element({
+        disabled: true,
+        agentRuntimeRequired: true,
+        canEditAgent: true,
+      }),
+    );
+    expect(editorProps.last?.placeholder).toBe("Bind a runtime to continue");
+
+    rerender(
+      element({
+        disabled: true,
+        projectArchived: true,
+      }),
+    );
+    expect(editorProps.last?.placeholder).toBe("This project is archived");
+  });
 });

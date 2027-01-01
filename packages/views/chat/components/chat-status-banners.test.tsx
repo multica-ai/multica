@@ -30,26 +30,33 @@ function makeAdapter(): NavigationAdapter {
 }
 
 describe("chat status banners", () => {
-  it("renders AgentAccessRevokedBanner as a prominent warning status with next-step guidance", () => {
+  it("renders AgentAccessRevokedBanner as a prominent warning status naming only the agent owner", () => {
     renderWithI18n(<AgentAccessRevokedBanner agentName="Lambda" />);
     const banner = screen.getByRole("status");
     expect(banner).toHaveTextContent(
-      "You no longer have permission to run Lambda — this conversation is read-only. Ask the agent owner or a workspace admin to restore access.",
+      "You no longer have permission to run Lambda — this conversation is read-only. Ask the agent owner to restore access.",
     );
+    expect(banner).not.toHaveTextContent(/workspace admin/i);
     expect(banner.className).toContain("bg-warning-soft");
     expect(banner.className).toContain("text-foreground");
   });
 
-  it("renders ArchivedAgentBanner and ArchivedSessionBanner with status semantics", () => {
+  it("renders ArchivedAgentBanner and ArchivedSessionBanner (session and project variants) with status semantics", () => {
     const { unmount } = renderWithI18n(<ArchivedAgentBanner agentName="Lambda" />);
     expect(screen.getByRole("status")).toHaveTextContent(
       "Lambda is archived, so this chat is read-only.",
     );
     unmount();
 
-    renderWithI18n(<ArchivedSessionBanner />);
+    const { unmount: unmountSession } = renderWithI18n(<ArchivedSessionBanner />);
     expect(screen.getByRole("status")).toHaveTextContent(
       "This conversation is archived and read-only.",
+    );
+    unmountSession();
+
+    renderWithI18n(<ArchivedSessionBanner variant="project" />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This project is archived and read-only.",
     );
   });
 

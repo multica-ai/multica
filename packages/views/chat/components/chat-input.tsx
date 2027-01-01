@@ -203,6 +203,9 @@ interface ChatInputProps {
    *  as opposed to the session itself being archived — swaps the placeholder
    *  copy so the read-only reason reads accurately. */
   agentArchived?: boolean;
+  /** True when `disabled` is because the owning project is archived (read-only),
+   *  so placeholder and disabled Send reason name the project instead of the chat. */
+  projectArchived?: boolean;
   /** True when `disabled` is because the caller may no longer INVOKE the bound
    *  agent (flipped to personal, ownership moved, dropped from the allow-list).
    *  Distinct from `noAgent`: an agent IS bound and its transcript is readable,
@@ -211,6 +214,8 @@ interface ChatInputProps {
    *  one, both are true and "create an agent" would be the wrong instruction. */
   agentAccessRevoked?: boolean;
   agentRuntimeRequired?: boolean;
+  /** Whether the caller can edit the active agent (bind a runtime). Defaults to true. */
+  canEditAgent?: boolean;
   /** Name of the currently selected agent, used in the placeholder. */
   agentName?: string;
   /** Optional custom placeholder used while the composer is active/enabled. */
@@ -304,8 +309,10 @@ export function ChatInput({
   noAgent,
   noAgentPlaceholder,
   agentArchived,
+  projectArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
+  canEditAgent = true,
   agentName,
   placeholderOverride,
   slashSkills,
@@ -1196,8 +1203,12 @@ export function ChatInput({
     : disabled
       ? agentArchived
         ? t(($) => $.input.placeholder_archived_agent)
+        : projectArchived
+          ? t(($) => $.input.placeholder_archived_project)
         : agentRuntimeRequired
-          ? t(($) => $.input.placeholder_runtime_required)
+          ? canEditAgent
+            ? t(($) => $.input.placeholder_runtime_required)
+            : t(($) => $.input.placeholder_runtime_required_no_permission)
         : t(($) => $.input.placeholder_archived)
         : placeholderOverride
           ? placeholderOverride

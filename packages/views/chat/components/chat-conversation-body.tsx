@@ -66,7 +66,9 @@ function ChatStatusBanner({
     case "agent_archived":
       return <ArchivedAgentBanner agentName={agentName} />;
     case "session_archived":
-      return <ArchivedSessionBanner />;
+      return <ArchivedSessionBanner variant="session" />;
+    case "project_archived":
+      return <ArchivedSessionBanner variant="project" />;
     case "runtime_required":
       return agentId ? (
         <RuntimeRequiredBanner
@@ -541,8 +543,10 @@ export function ChatConversationBody({
             noAgent={conversation.inputNoAgent}
             noAgentPlaceholder={inputNoAgentPlaceholder}
             agentArchived={conversation.isAgentArchived}
+            projectArchived={conversation.isProjectArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}
+            canEditAgent={conversation.canEditAgent}
             agentName={agent?.name}
             slashSkills={conversation.slashSkills}
             leftAdornment={inputLeftAdornment}

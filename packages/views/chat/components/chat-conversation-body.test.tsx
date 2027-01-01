@@ -69,7 +69,9 @@ vi.mock("./archived-agent-banner", () => ({
   ArchivedAgentBanner: () => <div data-testid="banner-archived" />,
 }));
 vi.mock("./archived-session-banner", () => ({
-  ArchivedSessionBanner: () => <div data-testid="banner-session-archived" />,
+  ArchivedSessionBanner: ({ variant = "session" }: { variant?: "session" | "project" }) => (
+    <div data-testid="banner-session-archived" data-variant={variant} />
+  ),
 }));
 vi.mock("./runtime-required-banner", () => ({
   RuntimeRequiredBanner: ({ canEditAgent }: { canEditAgent?: boolean }) => (
@@ -101,6 +103,7 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     agent,
     isActive: true,
     isReadOnly: false,
+    isProjectArchived: false,
     noAgent: false,
     isAgentArchived: false,
     isAgentAccessRevoked: false,
@@ -215,7 +218,7 @@ describe("ChatConversationBody", () => {
     expect(captured.chatInputProps?.agentAccessRevoked).toBe(true);
   });
 
-  it("renders session_archived banner and passes canEditAgent to runtime_required banner", () => {
+  it("renders session_archived and project_archived banners and forwards canEditAgent/projectArchived to ChatInput", () => {
     const archivedConv = makeConversation({
       isReadOnly: true,
       canSend: false,
@@ -223,8 +226,27 @@ describe("ChatConversationBody", () => {
       statusBannerKind: "session_archived",
     });
     const { unmount } = renderStage(archivedConv);
-    expect(screen.getByTestId("banner-session-archived")).toBeInTheDocument();
+    expect(screen.getByTestId("banner-session-archived")).toHaveAttribute(
+      "data-variant",
+      "session",
+    );
+    expect(captured.chatInputProps?.projectArchived).toBe(false);
     unmount();
+
+    const archivedProjectConv = makeConversation({
+      isReadOnly: true,
+      isProjectArchived: true,
+      canSend: false,
+      inputDisabled: true,
+      statusBannerKind: "project_archived",
+    });
+    const { unmount: unmountProject } = renderStage(archivedProjectConv);
+    expect(screen.getByTestId("banner-session-archived")).toHaveAttribute(
+      "data-variant",
+      "project",
+    );
+    expect(captured.chatInputProps?.projectArchived).toBe(true);
+    unmountProject();
 
     const runtimeConv = makeConversation({
       isAgentRuntimeBound: false,
@@ -239,6 +261,7 @@ describe("ChatConversationBody", () => {
       "data-can-edit-agent",
       "false",
     );
+    expect(captured.chatInputProps?.canEditAgent).toBe(false);
   });
 
   it("supports floating Chat unmountMessagesWhenInactive and enables ImageReplyContext while open", () => {
