@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -61,7 +62,10 @@ it("captures layout switches after returning from a saved view to All issues", (
   initTabCoordinator();
   initIssueViewTabs();
 
-  const rendered = render(<Page mode="board" />);
+  const client = new QueryClient();
+  const rendered = render(<Page mode="board" />, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
   const board = () => rendered.container.querySelector<HTMLElement>('[data-tab-scroll-root="board"]')!;
   board().scrollLeft = 640;
   // The saved-view title menu's Back to All issues action only clears the

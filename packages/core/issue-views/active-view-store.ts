@@ -2,13 +2,13 @@
 
 import { create } from "zustand";
 import type { FilterDimension } from "../issues/stores/view-store";
+import { lastViewKey, readLastView, rememberView } from "./last-view";
 import type { IssueViewScope } from "./queries";
 
 /**
  * Which saved view is open on each surface container, keyed by
- * `${wsId}:${scope_type}[:${scope_id}]`. Client/view state (zustand per the
- * state rules): NOT persisted — the URL `?view=` param is the durable
- * carrier, and resurrecting a deleted view from storage would strand users.
+ * `${wsId}:${scope_type}[:${scope_id}]`. The URL names the current view. Only
+ * explicit workspace selections also update the next entry preference.
  * Desktop swaps the whole map with the active tab.
  */
 export function issueViewContainerKey(wsId: string, scope: IssueViewScope): string {
@@ -19,13 +19,17 @@ export function issueViewContainerKey(wsId: string, scope: IssueViewScope): stri
 
 interface ActiveIssueViewState {
   active: Record<string, string>;
-  setActive: (containerKey: string, viewId: string | null) => void;
+  setActive: (containerKey: string, viewId: string | null, source?: "selection" | "sync" | "missing") => void;
 }
 
 export const useActiveIssueViewStore = create<ActiveIssueViewState>((set) => ({
   active: {},
-  setActive: (containerKey, viewId) =>
+  setActive: (containerKey, viewId, source = "selection") =>
     set((state) => {
+      const key = source !== "sync" && lastViewKey(containerKey);
+      if (key && (source === "selection" || readLastView(key) === state.active[containerKey])) {
+        rememberView(key, viewId);
+      }
       const active = { ...state.active };
       if (viewId) active[containerKey] = viewId;
       else delete active[containerKey];

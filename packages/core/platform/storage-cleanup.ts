@@ -42,6 +42,10 @@ export function clearWorkspaceStorage(
   for (const key of WORKSPACE_SCOPED_KEYS) {
     adapter.removeItem(`${key}:${slug}`);
   }
+  // The last view also distinguishes API server, account and workspace id.
+  for (const key of adapter.keys?.() ?? []) {
+    if (key.startsWith(`multica_last_issue_view:${slug}:`)) adapter.removeItem(key);
+  }
   // Draft stores self-register their keys; clear them from the registry so a
   // new draft store can never be silently skipped by an out-of-date list.
   clearRegisteredWorkspaceDrafts(adapter, slug);
@@ -66,7 +70,7 @@ export function clearAllWorkspaceStorage(adapter: StorageAdapter): boolean {
   if (!storedKeys) return false;
 
   const drafts = registeredDraftKeys();
-  const prefixes = [...WORKSPACE_SCOPED_KEYS, ...drafts.workspaceScoped].map(
+  const prefixes = [...WORKSPACE_SCOPED_KEYS, "multica_last_issue_view", ...drafts.workspaceScoped].map(
     (base) => `${base}:`,
   );
   for (const key of storedKeys) {
