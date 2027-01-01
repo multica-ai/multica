@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -55,6 +56,81 @@ func NewPassthroughHeartbeatScheduler(queries *db.Queries) *PassthroughHeartbeat
 	return &PassthroughHeartbeatScheduler{queries: queries}
 }
 
+// offlineFlipResult reports what a heartbeat's offline → online attempt did.
+type offlineFlipResult int
+
+const (
+	// flipCommitted: this beat flipped the row online.
+	flipCommitted offlineFlipResult = iota
+	// flipAlreadyOnline: the row was already online when this beat got there;
+	// another writer performed the flip and bumped last_seen_at.
+	flipAlreadyOnline
+	// flipSuperseded: the runtime's profile is registered to a
+	// different active bridge; the row stays offline and the heartbeat is a
+	// no-op.
+	flipSuperseded
+	// flipGone: the runtime row no longer exists. The error carries
+	// pgx.ErrNoRows so existing deletion handling is preserved.
+	flipGone
+)
+
+// flipRuntimeOnlineIfAllowed performs a heartbeat's offline → online
+// transition, refusing to flip a superseded substrate instance back online
+//: once another daemon has registered as the profile's active
+// bridge, the displaced bridge's heartbeat must not revive its row.
+//
+// The gate lives in the SQL (MarkAgentRuntimeOnlineIfOffline): the profile
+// row is read under FOR NO KEY UPDATE — the same lock the registration path
+// holds while it persists the binding — so the flip serializes against a
+// concurrent takeover registration. Either the registration commits first
+// and the flip is refused, or the flip commits first and the registration's
+// fence check sees the flipped row online.
+//
+// A zero-row conditional update is ambiguous between "already online",
+// "refused as superseded" and "deleted" — and, since the stale sweeper can
+// demote an online row with a stale last_seen_at, a fourth case: a HEALTHY
+// bridge whose row raced offline. Classifying from the row status alone
+// would swallow that beat (recurring one-cycle claim stalls after
+// staleness blips, with no recovery refresh published), so classification
+// is binding-authoritative and heals the raced case in one statement:
+// ReconcileAgentRuntimeHeartbeatFlip locks the profile, reads the binding,
+// and flips the row online iff the binding matches (or is unset).
+// Shared by the direct HTTP heartbeat path and the passthrough/batched
+// schedulers so every offline → online write is gated identically.
+func flipRuntimeOnlineIfAllowed(ctx context.Context, q *db.Queries, runtimeID pgtype.UUID) (offlineFlipResult, error) {
+	flipped, err := q.MarkAgentRuntimeOnlineIfOffline(ctx, runtimeID)
+	if err != nil {
+		return flipGone, fmt.Errorf("mark runtime online if offline: %w", err)
+	}
+	if flipped > 0 {
+		return flipCommitted, nil
+	}
+	// The conditional update matched nothing. Classify from the binding —
+	// and heal a healthy bridge whose row raced offline — in one statement.
+	outcome, err := q.ReconcileAgentRuntimeHeartbeatFlip(ctx, runtimeID)
+	if err != nil {
+		return flipGone, fmt.Errorf("reconcile runtime heartbeat flip: %w", err)
+	}
+	switch outcome {
+	case reconcileOutcomeFlipped:
+		return flipCommitted, nil
+	case reconcileOutcomeSuperseded:
+		return flipSuperseded, nil
+	case reconcileOutcomeOnline:
+		return flipAlreadyOnline, nil
+	default: // reconcileOutcomeGone
+		return flipGone, pgx.ErrNoRows
+	}
+}
+
+// Outcomes of ReconcileAgentRuntimeHeartbeatFlip (see runtime.sql).
+const (
+	reconcileOutcomeGone       = "gone"
+	reconcileOutcomeSuperseded = "superseded"
+	reconcileOutcomeFlipped    = "flipped"
+	reconcileOutcomeOnline     = "online"
+)
+
 func (p *PassthroughHeartbeatScheduler) Schedule(ctx context.Context, runtimeID, workspaceID pgtype.UUID) error {
 	rows, err := p.queries.TouchAgentRuntimeLastSeen(ctx, runtimeID)
 	if err != nil {
@@ -63,21 +139,19 @@ func (p *PassthroughHeartbeatScheduler) Schedule(ctx context.Context, runtimeID,
 	if rows > 0 {
 		return nil
 	}
-	// The row either raced offline or was deleted. The conditional update
-	// reports an actual offline → online flip so the recovery refresh can fire;
-	// if another heartbeat already won the race (or the row is gone), the
-	// unconditional MarkAgentRuntimeOnline still bumps last_seen_at and
-	// preserves pgx.ErrNoRows for the deleted case.
-	flipped, err := p.queries.MarkAgentRuntimeOnlineIfOffline(ctx, runtimeID)
+	// The row either raced offline, is superseded (the profile is
+	// registered to a different active bridge), or was deleted. The gated
+	// update reports an actual offline → online flip so the recovery refresh
+	// can fire; pgx.ErrNoRows is preserved for the deleted case and a
+	// superseded bridge's heartbeat stays a silent no-op.
+	flip, err := flipRuntimeOnlineIfAllowed(ctx, p.queries, runtimeID)
 	if err != nil {
 		return err
 	}
-	if flipped > 0 {
+	if flip == flipCommitted {
 		p.notifyRuntimeRecovered(ctx, workspaceID)
-		return nil
 	}
-	_, err = p.queries.MarkAgentRuntimeOnline(ctx, runtimeID)
-	return err
+	return nil
 }
 
 func (p *PassthroughHeartbeatScheduler) notifyRuntimeRecovered(ctx context.Context, workspaceID pgtype.UUID) {
@@ -268,19 +342,26 @@ func (b *BatchedHeartbeatScheduler) flushOnce(ctx context.Context) {
 			preservedOffline++
 			continue
 		}
-		if _, err := b.queries.MarkAgentRuntimeOnline(ctx, state.ID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		flip, ferr := flipRuntimeOnlineIfAllowed(ctx, b.queries, state.ID)
+		if ferr != nil {
+			if errors.Is(ferr, pgx.ErrNoRows) {
 				missing++
 				b.notifyRuntimeGone(state.ID)
 				continue
 			}
 			b.requeue([]pgtype.UUID{state.ID})
 			slog.Warn("heartbeat batch offline recovery failed",
-				"runtime_id", uuidToString(state.ID), "error", err)
+				"runtime_id", uuidToString(state.ID), "error", ferr)
 			continue
 		}
-		recovered++
-		b.notifyRuntimeRecovered(ctx, state.WorkspaceID)
+		if flip == flipCommitted {
+			// The reconcile condition already established offline + stale, so
+			// a refusal is supersession: the profile is registered
+			// to a different active bridge and the row must stay offline —
+			// neither recovered nor gone, so nothing is notified.
+			recovered++
+			b.notifyRuntimeRecovered(ctx, state.WorkspaceID)
+		}
 	}
 
 	for _, id := range omitted {
