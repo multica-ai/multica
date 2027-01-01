@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -365,6 +366,10 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 		}
 	}
 
+	profileRoot := hermesHome + hermesProfileRootSuffix
+	if err := os.RemoveAll(profileRoot); err != nil {
+		return hermesSessionMount{}, fmt.Errorf("clear stale Hermes profile root: %w", err)
+	}
 	if sessionStore != "" {
 		sessions, err = prepareHermesSessionHome(hermesHome, sessionStore, logger)
 		if err != nil {
@@ -407,13 +412,53 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 	if err := writeDerivedHermesConfig(sharedHome, hermesHome, env, logger); err != nil {
 		return hermesSessionMount{}, fmt.Errorf("derive hermes config: %w", err)
 	}
-	if err := writeDerivedHermesEnv(sharedHome, hermesHome); err != nil {
+	// Outside the native home Hermes infers its fallback auth store from
+	// <root>/profiles/<name>. Give it that spelling without relocating SQLite
+	// or merging credentials. Only auth.json is inherited from the root.
+	if filepath.Base(filepath.Dir(sharedHome)) == "profiles" {
+		profiles := filepath.Join(profileRoot, "profiles")
+		if err := os.MkdirAll(profiles, 0o700); err != nil {
+			return hermesSessionMount{}, fmt.Errorf("create Hermes profile root: %w", err)
+		}
+		auth := filepath.Join(hermesRootFromHome(sharedHome), "auth.json")
+		if err := linkHermesRootAuth(auth, filepath.Join(profileRoot, "auth.json")); err != nil {
+			// Let Hermes try profile-local and environment credentials first.
+			sessions.RootAuthUnavailable = true
+			if logger != nil {
+				logger.Warn("Hermes root auth link unavailable; continuing without inheritance", "error", err)
+			}
+		}
+		sessions.Home = filepath.Join(profiles, filepath.Base(sharedHome))
+		if err := createDirLink(hermesHome, sessions.Home); err != nil {
+			return hermesSessionMount{}, fmt.Errorf("link Hermes profile home: %w", err)
+		}
+	}
+	if err := writeDerivedHermesEnv(sharedHome, sessions.Home); err != nil {
 		return hermesSessionMount{}, fmt.Errorf("derive hermes .env: %w", err)
 	}
 	if err := writeHermesBoundSkills(hermesHome, workspaceSkills, logger, installed); err != nil {
 		return hermesSessionMount{}, err
 	}
 	return sessions, nil
+}
+
+const hermesProfileRootSuffix = "-profile-root"
+
+var hermesRootAuthSymlink = os.Symlink
+
+// Hermes locks and atomically replaces the resolved store. Neither a copy nor
+// a hard link survives rotation, so never use createFileLink's copy fallback.
+func linkHermesRootAuth(src, dst string) error {
+	if _, err := os.Stat(src); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return hermesRootAuthSymlink(src, dst)
+}
+
+func removeHermesOverlay(home string) error {
+	return errors.Join(os.RemoveAll(home+hermesProfileRootSuffix), os.RemoveAll(home))
 }
 
 // Reuse the source environment when available, including links created by older
