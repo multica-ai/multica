@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
-	for _, provider := range []string{"codex", "antigravity", "grok"} {
+func TestSupportsRateLimitProbe(t *testing.T) {
+	for _, provider := range []string{"codex", "antigravity", "grok", "mcode"} {
 		if !SupportsRateLimitProbe(provider) {
 			t.Fatalf("expected SupportsRateLimitProbe(%q) = true", provider)
 		}
