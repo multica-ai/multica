@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Agent, AgentActivityBucket } from "../types";
 import {
   buildActivityMap,
@@ -58,6 +58,31 @@ const fullHistoryAgent: Agent = {
 };
 
 describe("deriveAgentActivity", () => {
+  it.each([
+    { name: "spring clock change", zone: "America/Los_Angeles", now: "2026-03-09T16:00:00Z", old: "2026-03-03T00:00:00Z", recent: "2026-03-09T00:00:00Z" },
+    { name: "autumn clock change", zone: "America/Los_Angeles", now: "2026-11-02T16:00:00Z", old: "2026-10-27T00:00:00Z", recent: "2026-11-02T00:00:00Z" },
+    { name: "UTC calendar days", zone: "UTC", now: "2026-03-09T16:00:00Z", old: "2026-03-02T00:00:00Z", recent: "2026-03-08T00:00:00Z" },
+  ])("keeps calendar buckets distinct across $name", ({ zone, now, old, recent }) => {
+    vi.stubEnv("TZ", zone);
+    try {
+      const activity = deriveAgentActivity(
+        [
+          { ...bucket("a1", 0, 6), bucket_at: old },
+          { ...bucket("a1", 0, 2), bucket_at: recent },
+        ],
+        fullHistoryAgent.created_at,
+        Date.parse(now),
+      );
+
+      // Yesterday remains separate from today; the day before the seven-day
+      // window must not be rounded into it by a short or long local day.
+      expect.soft(activity.buckets.slice(-2).map((day) => day.total)).toEqual([2, 0]);
+      expect(summarizeActivityWindow(activity, 7).totalRuns).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("places buckets in oldest→newest slots across 30 days", () => {
     const buckets = [
       bucket("a1", 29, 1), // slot 0
