@@ -67,7 +67,7 @@ func TestToolImagePreviewShapes(t *testing.T) {
 	t.Parallel()
 	data := testPNG(t, 40, 30, false)
 	for name, raw := range map[string]string{
-		"omp result":       `{"content":[{"type":"text","text":"Read image file"},{"type":"image","data":"` + data + `","mimeType":"image/png"}],"details":{"fileSize":1}}`,
+		"omp result":       `{"content":[{"type":"text","text":"Read image file"},{"type":"image","data":"` + data + `","mimeType":"image/png"}]}`,
 		"mcp block list":   `[{"type":"text","text":"Read image file"},{"type":"image","data":"` + data + `","mimeType":"image/png"}]`,
 		"anthropic":        `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + data + `"}},{"type":"text","text":"Read image file"}]`,
 		"wrong media type": `[{"type":"image","data":"` + data + `","mimeType":"image/svg+xml"},{"type":"text","text":"Read image file"}]`,
@@ -125,6 +125,80 @@ func TestToolImagePreviewDropsAreReported(t *testing.T) {
 	}
 }
 
+func TestToolImagePreviewKeepsEverythingElseAsText(t *testing.T) {
+	t.Parallel()
+	preview, truncated, ok := toolImagePreview(`{"content":[{"type":"text","text":"Read image file"},` +
+		`{"type":"image","data":"` + testPNG(t, 8, 8, false) + `"},{"type":"resource_link","uri":"file:///a"}],"details":{"fileSize":7}}`)
+	if !ok || truncated {
+		t.Fatalf("ok=%v truncated=%v, want nothing left out", ok, truncated)
+	}
+	blocks, _ := decodePreview(t, preview)
+	want := "Read image file\n" + `{"type":"resource_link","uri":"file:///a"}` + "\n" + `{"details":{"fileSize":7}}`
+	if len(blocks) != 2 || blocks[1].Text != want {
+		t.Fatalf("blocks after the image = %+v, want text %q", blocks[1:], want)
+	}
+}
+
+func TestToolImagePreviewTriesLaterImages(t *testing.T) {
+	t.Parallel()
+	bad, good := `{"type":"image","data":"aGVsbG8="},`, `{"type":"image","data":"`+testPNG(t, 8, 8, false)+`"}`
+	preview, truncated, ok := toolImagePreview(`[` + bad + good + `]`)
+	if !ok || !truncated {
+		t.Fatalf("ok=%v truncated=%v, want the second image and a dropped first", ok, truncated)
+	}
+	decodePreview(t, preview)
+
+	// Past the attempt limit even a good image is left out.
+	raw := `[` + strings.Repeat(bad, maxToolImageAttempts) + good + `,{"type":"text","text":"` + strings.Repeat("a", 9000) + `"}]`
+	if preview, truncated, ok := toolImagePreview(raw); !ok || !truncated || !strings.HasPrefix(preview, `[{"type":"image","omitted":true}`) {
+		t.Fatalf("ok=%v truncated=%v preview=%.80s", ok, truncated, preview)
+	}
+}
+
+// Base64 that cannot be previewed must not come back as 8 KB of cut text.
+func TestToolImagePreviewOmitsWhatItCannotShow(t *testing.T) {
+	t.Parallel()
+	frame := image.NewPaletted(image.Rect(0, 0, 400, 400), color.Palette{color.Black, color.White})
+	rng := rand.New(rand.NewPCG(1, 1))
+	for i := range frame.Pix {
+		frame.Pix[i] = byte(rng.IntN(2))
+	}
+	var animated bytes.Buffer
+	if err := gif.EncodeAll(&animated, &gif.GIF{Image: []*image.Paletted{frame, frame, frame, frame}, Delay: []int{1, 1, 1, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	largeGIF := base64.StdEncoding.EncodeToString(animated.Bytes())
+	if len(largeGIF) <= toolImagePreviewBudget {
+		t.Fatalf("GIF is only %d bytes", len(largeGIF))
+	}
+
+	// 42 megapixels of one colour: few bytes, far too many pixels to display.
+	var huge bytes.Buffer
+	if err := png.Encode(&huge, image.NewPaletted(image.Rect(0, 0, 7000, 6000), color.Palette{color.Black})); err != nil {
+		t.Fatal(err)
+	}
+	hugePNG := base64.StdEncoding.EncodeToString(huge.Bytes())
+	if len(hugePNG) > toolImagePreviewBudget {
+		t.Fatalf("PNG is %d bytes, over the image budget", len(hugePNG))
+	}
+
+	caption := "Read image file " + strings.Repeat("a", 4000)
+	for name, data := range map[string]string{
+		"GIF over budget":        largeGIF,
+		"too many pixels":        hugePNG,
+		"undecodable":            strings.Repeat("aGVs", toolImagePreviewBudget),
+		"undecodable, in budget": strings.Repeat("aGVs", 3000),
+	} {
+		preview, truncated, ok := toolImagePreview(`{"content":[{"type":"text","text":"` + caption + `"},{"type":"image","data":"` + data + `"}]}`)
+		if !ok || !truncated {
+			t.Errorf("%s: ok=%v truncated=%v", name, ok, truncated)
+		}
+		if want := `[{"type":"image","omitted":true},{"type":"text","text":"` + caption + `"}]`; preview != want {
+			t.Errorf("%s: preview = %.120s", name, preview)
+		}
+	}
+}
+
 func TestToolImagePreviewLeavesOtherOutputAlone(t *testing.T) {
 	t.Parallel()
 	for name, raw := range map[string]string{
@@ -137,7 +211,7 @@ func TestToolImagePreviewLeavesOtherOutputAlone(t *testing.T) {
 		"not base64":     `[{"type":"image","data":"%%%"}]`,
 		"not an image":   `[{"type":"image","data":"aGVsbG8="}]`,
 		"image url":      `[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]`,
-		"large non-imag": `[{"type":"image","data":"` + strings.Repeat("aGVs", toolImagePreviewBudget) + `"}]`,
+		"content string": `{"type":"note","content":"an \"image\""}`,
 	} {
 		if preview, _, ok := toolImagePreview(raw); ok {
 			t.Errorf("%s: treated as an image: %.80s", name, preview)
@@ -184,6 +258,52 @@ func TestExecuteAndDrain_ToolImageOutput(t *testing.T) {
 	decodePreview(t, reported[0].Output)
 	if reported[0].OutputTruncated == nil || !*reported[0].OutputTruncated {
 		t.Fatal("a reduced image must be reported as truncated")
+	}
+}
+
+// The drain loop reduces images while the backend keeps sending, and a backend
+// drops messages once its buffer is full. The reply after a run of large
+// screenshots still has to arrive.
+func TestExecuteAndDrain_LastMessageAfterLargeImages(t *testing.T) {
+	t.Parallel()
+	d, rec := newTranscriptRecorder(t)
+	const images = 4
+	output := `{"content":[{"type":"image","data":"` + testPNG(t, 1200, 800, true) + `"}]}`
+	messages := make(chan agent.Message, 256) // as the backends size it
+	results := make(chan agent.Result, 1)
+	go func() {
+		defer close(results)
+		defer close(messages)
+		send := func(msg agent.Message) {
+			select {
+			case messages <- msg:
+			default:
+			}
+		}
+		for range images {
+			send(agent.Message{Type: agent.MessageToolResult, Tool: "read", Output: output})
+			for range 50 {
+				send(agent.Message{Type: agent.MessageStatus, Status: "running"})
+			}
+		}
+		send(agent.Message{Type: agent.MessageText, Content: "Both pages match."})
+		results <- agent.Result{Status: "completed"}
+	}()
+	backend := sessionBackend{session: &agent.Session{Messages: messages, Result: results}}
+
+	if _, _, err := d.executeAndDrain(context.Background(), backend, "p", agent.ExecOptions{},
+		slog.Default(), "task-large-images", "", new(atomic.Int32)); err != nil {
+		t.Fatalf("executeAndDrain: %v", err)
+	}
+	reported := rec.snapshot()
+	if len(reported) != images+1 {
+		t.Fatalf("reported %d messages, want %d", len(reported), images+1)
+	}
+	for _, msg := range reported[:images] {
+		decodePreview(t, msg.Output)
+	}
+	if last := reported[images]; last.Type != "text" || last.Content != "Both pages match." {
+		t.Fatalf("last message = %s %q", last.Type, last.Content)
 	}
 }
 

@@ -144,6 +144,15 @@ describe("readImageResult", () => {
     expect(readImageResult(output)?.text).toBe("Read image file\n1568x666");
   });
 
+  it("reads an image that could not be kept, with its text", () => {
+    const output = JSON.stringify([
+      { type: "image", omitted: true },
+      { type: "text", text: "Read image file" },
+    ]);
+
+    expect(readImageResult(output)).toEqual({ mediaType: "", base64: null, text: "Read image file" });
+  });
+
   it("defaults the media type when the provider omits it", () => {
     const output = JSON.stringify({ type: "image", source: { type: "base64", data: "BBBB" } });
 

@@ -963,6 +963,7 @@ function CallDetailBlock({
   step: TraceCallStep;
   showHeader: boolean;
 }) {
+  const { t } = useT("agents");
   const rawOutput = step.result?.output ?? "";
   const imageResult = useMemo(
     () => (rawOutput ? readImageResult(rawOutput) : null),
@@ -1023,11 +1024,20 @@ function CallDetailBlock({
 
       {imageResult && (
         <div className="border-t border-border/40 p-2">
-          <img
-            src={`data:${imageResult.mediaType};base64,${imageResult.base64}`}
-            alt={step.tool}
-            className="max-h-56 rounded-md ring-1 ring-inset ring-foreground/10"
-          />
+          {imageResult.base64 !== null && (
+            <img
+              src={`data:${imageResult.mediaType};base64,${imageResult.base64}`}
+              alt={step.tool}
+              className="max-h-56 rounded-md ring-1 ring-inset ring-foreground/10"
+            />
+          )}
+          {imageResult.base64 === null ? (
+            <p className="text-micro text-faint-foreground">{t(($) => $.transcript.image_omitted)}</p>
+          ) : step.result?.output_truncated === true ? (
+            <p className="pt-1 text-micro text-faint-foreground">
+              {t(($) => $.transcript.image_incomplete_note)}
+            </p>
+          ) : null}
         </div>
       )}
 

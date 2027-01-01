@@ -587,7 +587,8 @@ export function traceEventDetail(event: TraceEvent): TraceEventDetail {
 /** An image a tool returned, ready to render. */
 export interface TraceImageResult {
   mediaType: string;
-  base64: string;
+  /** Null when the tool returned an image that could not be kept. */
+  base64: string | null;
   /** Text the tool returned beside the image; empty when there was none. */
   text: string;
 }
@@ -603,7 +604,7 @@ export interface TraceImageResult {
 export function readImageResult(output: string | undefined): TraceImageResult | null {
   if (!output) return null;
   const head = output.slice(0, 200);
-  if (!head.includes('"image"') || !head.includes('"base64"')) return null;
+  if (!head.includes('"image"') || !(head.includes('"base64"') || head.includes('"omitted"'))) return null;
 
   let parsed: unknown;
   try {
@@ -620,6 +621,10 @@ export function readImageResult(output: string | undefined): TraceImageResult | 
     const record = block as Record<string, unknown>;
     if (record.type === "text" && typeof record.text === "string") texts.push(record.text);
     if (record.type !== "image" || image) continue;
+    if (record.omitted === true) {
+      image = { mediaType: "", base64: null };
+      continue;
+    }
     const source = record.source;
     if (typeof source !== "object" || source === null) continue;
     const sourceRecord = source as Record<string, unknown>;

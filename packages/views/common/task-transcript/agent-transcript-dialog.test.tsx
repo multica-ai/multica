@@ -1512,18 +1512,48 @@ describe("tool output completeness", () => {
     expect(screen.queryByText(/only the start is displayed/i)).not.toBeInTheDocument();
   });
 
-  // A reduced image is whole, so the text remark would be wrong about it.
-  it("shows a reduced image with its text and says it is a preview", () => {
-    const output = JSON.stringify([
-      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } },
+  const imageOutput = (data: string) =>
+    JSON.stringify([
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data } },
       { type: "text", text: "Read image file" },
     ]);
-    openStep(run(output, true));
+
+  // The flag covers a reduced image, dropped images and clipped text, so the
+  // remark must not claim one of them.
+  it("shows an image with its text and says the result may be incomplete", () => {
+    openStep(run(imageOutput("AAAA"), true));
 
     expect(screen.getByRole("img", { name: "Image" })).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
     expect(screen.getByText("Read image file")).toBeInTheDocument();
-    expect(screen.getByText(/reduced preview/i)).toBeInTheDocument();
+    expect(screen.getByText(/may be incomplete/i)).toBeInTheDocument();
     expect(screen.queryByText(/only the beginning was kept/i)).not.toBeInTheDocument();
+  });
+
+  it("adds no remark to an image result kept whole", () => {
+    openStep(run(imageOutput("AAAA"), false));
+
+    expect(screen.getByRole("img", { name: "Image" })).toBeInTheDocument();
+    expect(screen.queryByText(/may be incomplete/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the text of an image it could not keep and says so", () => {
+    openStep(
+      run(JSON.stringify([{ type: "image", omitted: true }, { type: "text", text: "Read image file" }]), true),
+    );
+
+    expect(screen.queryByRole("img", { name: "Image" })).not.toBeInTheDocument();
+    expect(screen.getByText(/image could not be previewed/i)).toBeInTheDocument();
+    expect(screen.getByText("Read image file")).toBeInTheDocument();
+  });
+
+  it("finds the text stored after a large image", () => {
+    renderDialog(run(imageOutput("A".repeat(20_000)), false));
+    const search = screen.getByLabelText("Search this run...");
+
+    fireEvent.change(search, { target: { value: "read image file" } });
+    expect(screen.getByRole("button", { name: /cat big\.log/ })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "aaaaaaaa" } });
+    expect(screen.queryByRole("button", { name: /cat big\.log/ })).not.toBeInTheDocument();
   });
 
   // Tool input has no server-side budget and keeps its existing render ceiling.

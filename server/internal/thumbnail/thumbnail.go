@@ -73,21 +73,35 @@ func Generate(data []byte) (Thumbnail, error) {
 
 // GenerateWithin is Generate for a caller with a byte budget. It lowers the
 // JPEG quality before the dimensions, because text in a screenshot survives
-// compression better than it survives shrinking.
+// compression better than it survives shrinking. For the same reason an image
+// with transparency is flattened onto white once its PNG misses the budget.
 func GenerateWithin(data []byte, maxBytes int) (Thumbnail, error) {
 	src, orientation, err := decode(data)
 	if err != nil {
 		return Thumbnail{}, err
 	}
+	full := scale(src, orientation, 1)
+	if !full.Opaque() {
+		thumb, err := encode(full, jpegQuality)
+		if err != nil || len(thumb.Data) <= maxBytes {
+			return thumb, err
+		}
+		flat := image.NewRGBA(full.Bounds())
+		draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
+		draw.Draw(flat, flat.Bounds(), full, full.Bounds().Min, draw.Over)
+		full = flat
+	}
+	scaled := full
 	for shrink := 1.0; shrink > 0.1; shrink *= 0.7 {
-		scaled := scale(src, orientation, shrink)
+		if shrink < 1 {
+			// From the reduced copy, which is upright already: resampling the
+			// source again would cost its full size at every step.
+			scaled = scale(full, 1, shrink)
+		}
 		for _, quality := range []int{jpegQuality, 60, 45} {
 			thumb, err := encode(scaled, quality)
 			if err != nil || len(thumb.Data) <= maxBytes {
 				return thumb, err
-			}
-			if thumb.ContentType != "image/jpeg" {
-				break // PNG has no quality to lower.
 			}
 		}
 	}

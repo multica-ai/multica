@@ -88,6 +88,41 @@ func TestGenerateWithinLowersQualityBeforeSize(t *testing.T) {
 	}
 }
 
+// PNG can only shrink, which would leave a transparent screenshot unreadable.
+func TestGenerateWithinFlattensTransparency(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 1600, 1200))
+	for y := range 1200 {
+		for x := range 1600 {
+			if x >= 100 {
+				img.SetNRGBA(x, y, color.NRGBA{uint8(x * y / 90), uint8(x * 3), uint8(y * 2), 0xff})
+			}
+		}
+	}
+	src := encodePNG(t, img)
+	full, err := Generate(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := GenerateWithin(src, len(full.Data)); err != nil || kept.ContentType != "image/png" {
+		t.Fatalf("within budget: %q, %v, want the PNG kept", kept.ContentType, err)
+	}
+
+	got, err := GenerateWithin(src, len(full.Data)/2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(got.Data))
+	if err != nil {
+		t.Fatalf("over budget, want a JPEG: %v", err)
+	}
+	if size := decoded.Bounds().Size(); size != image.Pt(640, 480) {
+		t.Fatalf("size = %v, want 640x480", size)
+	}
+	if r, g, b, _ := decoded.At(5, 240).RGBA(); min(r, g, b) < 0xf000 {
+		t.Fatalf("transparent area became %x %x %x, want white", r, g, b)
+	}
+}
+
 func TestGenerateKeepsTransparencyAsPNG(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 1200, 900))
 	for i := range img.Pix {
