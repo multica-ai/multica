@@ -14,7 +14,11 @@ const spies = vi.hoisted(() => ({
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ settings: () => "/settings" }) }));
 vi.mock("../../../navigation", () => ({ useNavigation: () => ({ push: spies.push }) }));
-vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [{ id: "bug", name: "Bug", color: "#ff0000" }] }) }));
+vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [
+  { id: "bug", name: "Bug", color: "#ff0000" },
+  { id: "web", name: "area::web", color: "#123456" },
+  { id: "api", name: "Area::api", color: "#abcdef" },
+] }) }));
 vi.mock("@multica/core/labels", () => ({
   labelListOptions: (_wsId: string, resourceType: string) => {
     spies.listTypes.push(resourceType);
@@ -49,6 +53,16 @@ describe("LabelPicker trigger semantics", () => {
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeVisible();
     expect(error).not.toHaveBeenCalled();
+  });
+  it("groups alternatives and replaces a draft value in one selection", async () => {
+    const change = vi.fn();
+    renderWithI18n(<LabelPicker selectedIds={["bug", "web"]} onSelectedIdsChange={change} />);
+    await userEvent.click(screen.getByText("area::web"));
+    const menu = within(screen.getByRole("dialog"));
+    expect(menu.getByText("area::")).toBeVisible();
+    await userEvent.click(menu.getByText("Area::api"));
+    expect(change).toHaveBeenCalledWith(["bug", "api"]);
+    expect(spies.attachIssue).not.toHaveBeenCalled();
   });
   it("removes a label by unchecking it in the list", async () => {
     const change = vi.fn();

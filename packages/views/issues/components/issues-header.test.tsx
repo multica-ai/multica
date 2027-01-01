@@ -59,7 +59,8 @@ function renderAdvancedFilterMenu(setup?: (store: StoreApi<IssueViewState>) => v
     listLabels: async () => ({ labels: [
       { id: "label-bug", name: "Bug", color: "#f00" },
       { id: "label-feature", name: "Feature", color: "#00f" },
-    ], total: 2 }),
+      { id: "label-web", name: "area::web", color: "#123456" },
+    ], total: 3 }),
   } as unknown as ApiClient);
   registerAuthStore(
     createAuthStore({
@@ -118,6 +119,16 @@ describe("IssueFilterMenu search", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByPlaceholderText("Filter...")).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it("stores a live key from label search alongside exact label choices", async () => {
+    const store = renderAdvancedFilterMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    const search = await screen.findByRole("textbox", { name: "Filter by field or value..." });
+    await userEvent.type(search, "area::");
+    expect(await screen.findByText("area::web")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("area::"));
+    expect(store.getState().labelFilters).toEqual(["area::"]);
   });
 
   it("offers values as conditions and toggles them", async () => {

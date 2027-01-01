@@ -251,7 +251,11 @@ func (h *Handler) issueTableFacetStatement(w http.ResponseWriter, r *http.Reques
 	case "project":
 		query = fmt.Sprintf(`SELECT COALESCE(i.project_id::text, '__none__'), COUNT(*)::bigint FROM issue i WHERE %s GROUP BY 1`, compiled.where)
 	case "label":
-		query = fmt.Sprintf(`SELECT itl.label_id::text, COUNT(DISTINCT i.id)::bigint FROM issue i JOIN issue_to_label itl ON itl.issue_id = i.id WHERE %s GROUP BY itl.label_id`, compiled.where)
+		query = fmt.Sprintf(`SELECT bucket, COUNT(DISTINCT i.id)::bigint FROM issue i
+ JOIN issue_to_label itl ON itl.issue_id=i.id
+ JOIN issue_label l ON l.id=itl.label_id AND l.workspace_id=i.workspace_id AND l.resource_type='issue'
+ CROSS JOIN LATERAL (VALUES (l.id::text),(%s)) AS buckets(bucket)
+ WHERE bucket IS NOT NULL AND %s GROUP BY bucket`, labelKeySQL, compiled.where)
 	case "working_agents":
 		agentIDs, ok := h.issueTableWorkingAgentIDs(w, r, compiled.workspaceID)
 		if !ok {

@@ -1,5 +1,7 @@
 "use client";
 
+import { LabelGroups } from "../../../labels/label-groups";
+import { issueLabelKey } from "@multica/core/labels/key";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Minus, X } from "@multica/ui/icons";
@@ -59,7 +61,9 @@ function useBatchLabelRows(issues: readonly Issue[], query: string, onApply: Bat
     return counts.get(labelId) ?? 0;
   };
   const toggle = (labelId: string) => {
-    if (picks.get(labelId)?.pending) return;
+    const key = issueLabelKey(labels.find((l) => l.id === labelId)?.name ?? "");
+    const peers = key ? labels.filter((l) => l.id !== labelId && issueLabelKey(l.name) === key) : [];
+    if (picks.get(labelId)?.pending || peers.some((l) => picks.get(l.id)?.pending)) return;
     const removing = stateOf(labelId) === "all";
     const pick: Pick = { state: removing ? "none" : "all", pending: true };
     setHeld({ issues, picks: new Map(picks).set(labelId, pick) });
@@ -67,8 +71,12 @@ function useBatchLabelRows(issues: readonly Issue[], query: string, onApply: Bat
       setHeld((prev) => {
         if (prev.picks.get(labelId) !== pick) return prev;
         const next = new Map(prev.picks);
-        if (applied) next.set(labelId, { ...pick, pending: false });
-        else next.delete(labelId);
+        if (applied) {
+          next.set(labelId, { ...pick, pending: false });
+          if (!removing) {
+            for (const peer of peers) next.set(peer.id, { state: "none", pending: false });
+          }
+        } else next.delete(labelId);
         return { issues: prev.issues, picks: next };
       });
     onApply(removing ? { remove: [labelId] } : { add: [labelId] }).then(
@@ -89,7 +97,7 @@ function LabelRows({ rows }: { rows: ReturnType<typeof useBatchLabelRows> }) {
   if (rows.visible.length === 0) return <PickerEmpty />;
   return (
     <>
-      {rows.visible.map((label) => {
+      <LabelGroups labels={rows.visible}>{(label) => {
         const state = rows.stateOf(label.id);
         const count = rows.countOf(label.id);
         return (
@@ -117,7 +125,7 @@ function LabelRows({ rows }: { rows: ReturnType<typeof useBatchLabelRows> }) {
             )}
           </PickerItem>
         );
-      })}
+      }}</LabelGroups>
     </>
   );
 }

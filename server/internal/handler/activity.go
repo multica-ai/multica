@@ -490,6 +490,15 @@ func (h *Handler) GetAssigneeFrequency(w http.ResponseWriter, r *http.Request) {
 // activity:created on the event bus. Errors are logged and ignored so auxiliary
 // audit writes never fail the already-committed user mutation.
 func (h *Handler) recordIssueActivity(ctx context.Context, workspaceID, issueID pgtype.UUID, actorType, actorID, action string, details any) {
+	activity, err := createIssueActivity(ctx, h.Queries, workspaceID, issueID, actorType, actorID, action, details)
+	if err != nil {
+		slog.Warn("record issue activity failed", "issue_id", uuidToString(issueID), "action", action, "error", err)
+		return
+	}
+	h.publishIssueActivity(activity, actorType, actorID)
+}
+
+func createIssueActivity(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID, actorType, actorID, action string, details any) (db.ActivityLog, error) {
 	raw := []byte("{}")
 	if details != nil {
 		if encoded, err := json.Marshal(details); err == nil {
@@ -502,7 +511,7 @@ func (h *Handler) recordIssueActivity(ctx context.Context, workspaceID, issueID 
 			actorUUID = parsed
 		}
 	}
-	activity, err := h.Queries.CreateActivity(ctx, db.CreateActivityParams{
+	return q.CreateActivity(ctx, db.CreateActivityParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceID,
 		IssueID:     issueID,
@@ -511,11 +520,10 @@ func (h *Handler) recordIssueActivity(ctx context.Context, workspaceID, issueID 
 		Action:      action,
 		Details:     raw,
 	})
-	if err != nil {
-		slog.Warn("record issue activity failed",
-			"issue_id", uuidToString(issueID), "action", action, "error", err)
-		return
-	}
+}
+
+func (h *Handler) publishIssueActivity(activity db.ActivityLog, actorType, actorID string) {
+	workspaceID, issueID, raw := activity.WorkspaceID, activity.IssueID, activity.Details
 	h.publish(protocol.EventActivityCreated, uuidToString(workspaceID), actorType, actorID, map[string]any{
 		"issue_id": uuidToString(issueID),
 		"entry": map[string]any{

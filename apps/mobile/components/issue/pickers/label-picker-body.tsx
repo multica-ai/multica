@@ -13,6 +13,7 @@
  * Mirrors `packages/views/issues/components/pickers/label-picker.tsx` for
  * the createAndAttach + pickInlineColor logic.
  */
+import { groupIssueLabels } from "@multica/core/labels/key";
 import { useMemo } from "react";
 import { FlatList, Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
@@ -28,6 +29,7 @@ import { THEME } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
 
 type Row =
+  | { kind: "key"; name: string }
   | { kind: "create"; name: string }
   | { kind: "label"; label: Label };
 
@@ -74,23 +76,15 @@ export function LabelPickerBody({
       (l) => l.name.toLowerCase() === qLower,
     );
 
-    // No query → pin attached labels at top, others below.
-    if (!q) {
-      const attachedRows: Row[] = sorted
-        .filter((l) => attachedIds.has(l.id))
-        .map((l) => ({ kind: "label" as const, label: l }));
-      const otherRows: Row[] = sorted
-        .filter((l) => !attachedIds.has(l.id))
-        .map((l) => ({ kind: "label" as const, label: l }));
-      return [...attachedRows, ...otherRows];
+    // Pin selected plain labels without splitting a key across sections.
+    if (!q) filtered.sort((a, b) => Number(attachedIds.has(b.id)) - Number(attachedIds.has(a.id)));
+    const result: Row[] = [];
+    if (q && !exactMatch) result.push({ kind: "create", name: q });
+    for (const [key, group] of groupIssueLabels(filtered)) {
+      if (key) result.push({ kind: "key", name: key });
+      for (const label of group) result.push({ kind: "label", label });
     }
-
-    // Query active → show Create row first when no exact match, then matches.
-    const labelRows: Row[] = filtered.map((l) => ({
-      kind: "label" as const,
-      label: l,
-    }));
-    return exactMatch ? labelRows : [{ kind: "create", name: q }, ...labelRows];
+    return result;
   }, [labels, query, attachedIds]);
 
   const onToggle = (label: Label) => {
@@ -107,10 +101,12 @@ export function LabelPickerBody({
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
       keyExtractor={(row) =>
-        row.kind === "create" ? `create:${row.name}` : `l:${row.label.id}`
+        row.kind === "label" ? `l:${row.label.id}` : `${row.kind}:${row.name}`
       }
       renderItem={({ item }) =>
-        item.kind === "create" ? (
+        item.kind === "key" ? (
+          <Text className="px-4 pt-3 pb-1 text-sm font-medium text-muted-foreground">{item.name}</Text>
+        ) : item.kind === "create" ? (
           <Pressable
             onPress={() => onCreate(item.name, pickInlineColor(item.name))}
             className="flex-row items-center gap-3 px-4 py-3 active:bg-secondary"

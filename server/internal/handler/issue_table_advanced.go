@@ -376,15 +376,11 @@ func (c *issueTableFilterCompiler) fieldPredicate(field string, values []string)
 			c.addArg(values),
 		), nil
 	case "label_ids":
-		ids := make([]pgtype.UUID, 0, len(values))
-		for _, value := range values {
-			id, err := util.ParseUUID(value)
-			if err != nil {
-				return "", invalid
-			}
-			ids = append(ids, id)
+		predicate, ok := issueLabelPredicate(values, c.addArg)
+		if !ok || predicate == "" {
+			return "", invalid
 		}
-		return fmt.Sprintf("EXISTS (SELECT 1 FROM issue_to_label itl WHERE itl.issue_id = i.id AND itl.label_id = ANY(%s::uuid[]))", c.addArg(ids)), nil
+		return predicate, nil
 	case "relations":
 		for _, relation := range values {
 			if !issueTableContainsString(issueTableRelations, relation) {

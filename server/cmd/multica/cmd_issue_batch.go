@@ -34,7 +34,7 @@ var issueBatchUpdateCmd = &cobra.Command{
 		"with --ids-stdin. Every issue is written on its own: the command prints one row per\n" +
 		"issue saying whether it was updated, already matched (unchanged) or skipped and why.\n" +
 		"It exits non-zero when any issue was skipped, after printing the rows.\n\n" +
-		"Labels: --add-label and --remove-label leave other labels alone; --clear-labels\n" +
+		"Labels: --add-label replaces other values of the same key. --clear-labels\n" +
 		"removes every label first, so --clear-labels --add-label X replaces the set.\n" +
 		"Custom properties: --property Name=Value sets a value (same forms as\n" +
 		"`issue create --property`); --unset-property Name clears it.\n\n" +

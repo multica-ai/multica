@@ -418,6 +418,39 @@ func (q *Queries) GetLabel(ctx context.Context, arg GetLabelParams) (IssueLabel,
 	return i, err
 }
 
+const listCoassignedIssueLabelNames = `-- name: ListCoassignedIssueLabelNames :many
+SELECT DISTINCT l.name FROM issue_to_label a
+JOIN issue i ON i.id = a.issue_id AND i.workspace_id = $1::uuid
+JOIN issue_to_label b ON b.issue_id = i.id AND b.label_id <> a.label_id
+JOIN issue_label l ON l.id = b.label_id AND l.workspace_id = i.workspace_id AND l.resource_type = 'issue'
+WHERE a.label_id = $2::uuid
+`
+
+type ListCoassignedIssueLabelNamesParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	LabelID     pgtype.UUID `json:"label_id"`
+}
+
+func (q *Queries) ListCoassignedIssueLabelNames(ctx context.Context, arg ListCoassignedIssueLabelNamesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCoassignedIssueLabelNames, arg.WorkspaceID, arg.LabelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLabels = `-- name: ListLabels :many
 SELECT l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description,
     CASE l.resource_type
@@ -735,6 +768,76 @@ func (q *Queries) ListLabelsForSkills(ctx context.Context, arg ListLabelsForSkil
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockIssueLabels = `-- name: LockIssueLabels :many
+SELECT l.id, l.workspace_id, l.name, l.color, l.created_at, l.updated_at, l.resource_type, l.description FROM issue_label l
+WHERE l.workspace_id = $1::uuid AND l.resource_type = 'issue'
+  AND (l.id = ANY($2::uuid[]) OR l.id IN (
+    SELECT il.label_id FROM issue_to_label il WHERE il.issue_id = $3::uuid
+  ))
+ORDER BY l.id FOR SHARE
+`
+
+type LockIssueLabelsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	LabelIds    []pgtype.UUID `json:"label_ids"`
+	IssueID     pgtype.UUID   `json:"issue_id"`
+}
+
+// Run after LockIssueForWrite (or inserting the issue), in a new statement
+// snapshot. SHARE protects names as well as existence until commit. Lock both
+// the requested and existing labels so a rename cannot race a replacement.
+func (q *Queries) LockIssueLabels(ctx context.Context, arg LockIssueLabelsParams) ([]IssueLabel, error) {
+	rows, err := q.db.Query(ctx, lockIssueLabels, arg.WorkspaceID, arg.LabelIds, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueLabel{}
+	for rows.Next() {
+		var i IssueLabel
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Color,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ResourceType,
+			&i.Description,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockLabelRename = `-- name: LockLabelRename :exec
+SELECT pg_advisory_xact_lock(hashtextextended('label-rename:' || $1::uuid::text, 0))
+`
+
+// Serialize two different labels moving into the same key. Assignment
+// writers instead synchronize with the UPDATE via LockIssueLabels.
+func (q *Queries) LockLabelRename(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockLabelRename, workspaceID)
+	return err
+}
+
+const lockWorkspaceForLabelWrite = `-- name: LockWorkspaceForLabelWrite :one
+SELECT id FROM workspace WHERE id = $1 FOR KEY SHARE
+`
+
+// Activity rows take this fence too. Acquire it before locking the issue.
+func (q *Queries) LockWorkspaceForLabelWrite(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceForLabelWrite, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const updateLabel = `-- name: UpdateLabel :one

@@ -132,6 +132,8 @@ func newViewWriteServer(t *testing.T) *viewWriteServer {
 	}))
 	t.Cleanup(srv.Close)
 	setCLITestServerEnv(t, srv.URL)
+	// Use a synthetic task token so the fixture also works in an agent checkout.
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
 	return s
 }
 
@@ -174,7 +176,7 @@ func TestViewCreateResolvesNamesAndStarsTheView(t *testing.T) {
 		"project":         {"website"},
 		"status":          {"Todo", "in_review,qa"},
 		"negate":          {"status"},
-		"label":           {"bug"},
+		"label":           {"bug", "Area::"},
 		"assignee":        {"Bohan", "Lambda"},
 		"priority":        {"urgent"},
 		"property":        {"Severity=High"},
@@ -198,7 +200,7 @@ func TestViewCreateResolvesNamesAndStarsTheView(t *testing.T) {
 	wantQuery := map[string]any{
 		"statusFilters":      []any{"todo", "in_review", "qa"},
 		"negatedFilters":     []any{"status"},
-		"labelFilters":       []any{testViewWriteLabelUUID},
+		"labelFilters":       []any{testViewWriteLabelUUID, "area::"},
 		"priorityFilters":    []any{"urgent"},
 		"propertyFilters":    map[string]any{"p-sev": []any{"opt-high"}},
 		"agentRunningFilter": true,

@@ -1,5 +1,6 @@
 "use client";
 
+import { groupIssueLabels } from "@multica/core/labels/key";
 import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -132,6 +133,7 @@ export function matchesFilterQuery(text: string, query: string): boolean {
  */
 export function useFilterValueCatalog(
   enabled: boolean,
+  { includeLabelKeys = true } = {},
 ): (field: NegatableFilterDimension) => FilterValueOption[] {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
@@ -234,11 +236,14 @@ export function useFilterValueCatalog(
         label: projectStatusLabels[status],
         icon: <span className={`size-2 rounded-full ${PROJECT_STATUS_CONFIG[status].dotColor}`} />,
       })),
-      label: labels.map((l) => ({
-        value: l.id,
-        label: l.name,
-        icon: <span className="size-2 rounded-full" style={{ backgroundColor: paletteColor(l.color) }} />,
-      })),
+      label: groupIssueLabels(labels).flatMap(([key, group]) => [
+        ...(includeLabelKeys && key ? [{ value: key, label: key, icon: <Tag className="size-3.5" /> }] : []),
+        ...group.map((l) => ({
+          value: l.id,
+          label: l.name,
+          icon: <span className="size-2 rounded-full" style={{ backgroundColor: paletteColor(l.color) }} />,
+        })),
+      ]),
       relation: ISSUE_RELATION_FILTERS.map((relation) => {
         const Icon = RELATION_ICONS[relation];
         return {
@@ -255,7 +260,7 @@ export function useFilterValueCatalog(
     };
     return (field: NegatableFilterDimension) => byField[field];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- translated labels are keyed by content
-  }, [agents, labelKey, labels, members, projects, squads, statusOptions]);
+  }, [agents, includeLabelKeys, labelKey, labels, members, projects, squads, statusOptions]);
 }
 
 function parseActorValue(value: string): ActorFilterValue | null {
