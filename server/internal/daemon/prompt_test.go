@@ -153,6 +153,13 @@ func TestBuildPromptNoActionCarveOutIsForSquadLeaders(t *testing.T) {
 				t.Errorf("no_action carve-out present = %v, want %v:\n%s", got, tc.leader, out)
 			}
 			assertPrompt(t, out, []string{"multica issue comment add issue-1 --parent comment-1"}, nil)
+
+			// The exception must cover every reply of a run that spans threads.
+			tc.task.CoalescedComments = []CoalescedCommentData{{ID: "c1", ThreadID: "root-2", Content: "ask"}}
+			out = BuildPrompt(tc.task, "claude")
+			if got := strings.Contains(out, "`no_action`, skip this ENTIRE fan-out block"); got != tc.leader {
+				t.Errorf("fan-out carve-out present = %v, want %v:\n%s", got, tc.leader, out)
+			}
 		})
 	}
 }
@@ -462,12 +469,12 @@ func TestBuildCommentPromptEmbedsCoalescedComments(t *testing.T) {
 		IssueID: "issue-1", TriggerCommentID: "newest", TriggerThreadID: "root-A", TriggerCommentContent: "latest instruction", TriggerAuthorType: "member",
 		CoalescedCommentIDs: []string{"old-1", "old-2"},
 		CoalescedComments: []CoalescedCommentData{
-			{ID: "old-1", ThreadID: "root-A", AuthorType: "member", AuthorName: "Alice", Content: "first earlier comment"},
+			{ID: "old-1", ThreadID: "root-A", AuthorType: "member", AuthorName: "Alice", CreatedAt: "2026-05-28T11:00:00Z", Content: "first earlier comment"},
 			{ID: "old-2", ThreadID: "root-B", AuthorType: "member", AuthorName: "Bob", Content: "comment in a different thread"},
 		},
 	}, "claude"), []string{
-		"comment old-1", "[thread root-A]", "> first earlier comment",
-		"comment old-2", "[thread root-B]", "> comment in a different thread",
+		"comment old-1 (Alice, 2026-05-28T11:00:00Z)", "[thread root-A]", "> first earlier comment",
+		"comment old-2 (Bob)", "[thread root-B]", "> comment in a different thread",
 	}, nil)
 }
 

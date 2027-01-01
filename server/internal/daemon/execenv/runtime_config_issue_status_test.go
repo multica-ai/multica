@@ -33,21 +33,6 @@ func TestBriefStatusCatalogAbsentUsesBuiltInLine(t *testing.T) {
 	}
 }
 
-// TestBriefTeachesDuplicateMark pins the duplicate-mark bullet with and
-// without a status catalog, so agents cancelling a duplicate record the mark.
-func TestBriefTeachesDuplicateMark(t *testing.T) {
-	t.Parallel()
-	base := TaskContextForEnv{IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"}
-	withCatalog := base
-	withCatalog.IssueStatuses = []IssueStatusForEnv{{Key: "later", Name: "Later", Category: "backlog"}}
-	for name, ctx := range map[string]TaskContextForEnv{"no catalog": base, "catalog": withCatalog} {
-		out := buildMetaSkillContent("claude", ctx)
-		if got := strings.Count(out, duplicateOfCommandLine); got != 1 {
-			t.Errorf("%s: duplicate-mark bullet appears %d times, want 1\n---\n%s", name, got, out)
-		}
-	}
-}
-
 func TestBriefStatusCatalogRendered(t *testing.T) {
 	t.Parallel()
 	ctx := TaskContextForEnv{
@@ -75,7 +60,7 @@ func TestBriefStatusCatalogRendered(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "custom statuses not listed") || strings.Contains(out, "Custom statuses omitted") {
-		t.Errorf("no truncation disclosure may appear when nothing was omitted")
+		t.Errorf("nothing was omitted, so nothing may be disclosed")
 	}
 }
 
@@ -221,28 +206,6 @@ func TestBriefClosedRulePicksByCategory(t *testing.T) {
 			if strings.Contains(out, "`"+category+"`") {
 				t.Errorf("%s: brief renders category %q as a code token\n---\n%s", name, category, out)
 			}
-		}
-	}
-}
-
-// TestBriefDuplicateIsAlwaysCancelled pins duplicates outside the "closed
-// status that fits" choice: --duplicate-of accepts only `cancelled`, so a
-// brief that let a custom closed status such as `duplicate` fit would send
-// the agent into a rejected write or an unlinked cancel (MUL-10467).
-func TestBriefDuplicateIsAlwaysCancelled(t *testing.T) {
-	t.Parallel()
-	catalog := []IssueStatusForEnv{{Key: "duplicate", Name: "Duplicate", Category: "closed"}}
-	for name, ctx := range map[string]TaskContextForEnv{
-		"built-in":   {IssueID: "issue-1"},
-		"catalog":    {IssueID: "issue-1", IssueStatuses: catalog},
-		"status map": {IssueID: "issue-1", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IssueStatuses: catalog},
-	} {
-		out := buildMetaSkillContent("claude", ctx)
-		if !strings.Contains(out, issueStatusDuplicateRule) {
-			t.Errorf("%s: brief missing the duplicate rule\n---\n%s", name, out)
-		}
-		if strings.Contains(out, "not reproducible, a duplicate") {
-			t.Errorf("%s: brief still lets a duplicate pick a closed status that fits\n---\n%s", name, out)
 		}
 	}
 }

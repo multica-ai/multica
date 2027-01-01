@@ -208,7 +208,7 @@ type TaskContextForEnv struct {
 	// resumes across the change, and the brief is the prompt-cache prefix
 	// (MUL-5377). The agent-facing verdict is emitted by the per-turn chat
 	// prompt (daemon.buildChatPrompt) instead, and
-	// TestBriefByteIdenticalAcrossRunsForEveryKind is what keeps this field out
+	// TestBriefByteIdenticalAcrossRuns is what keeps this field out
 	// of the brief.
 	ChatChannelDeliversFiles bool
 	// DocsEnabled is whether the server serves Docs, from the claim. Current

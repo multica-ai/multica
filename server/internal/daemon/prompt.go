@@ -510,10 +510,6 @@ func isFreshOpeningGuidanceEligible(task Task, opts promptOpts) bool {
 	return task.IssueID != "" && task.DocID == "" && task.AutopilotRunID == "" && task.QuickCreatePrompt == ""
 }
 
-func buildPromptBody(task Task, provider string) string {
-	return buildPromptBodyWithOptions(task, provider, promptOpts{})
-}
-
 func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) string {
 	if task.WakeupID != "" {
 		var b strings.Builder
