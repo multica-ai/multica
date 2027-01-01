@@ -296,6 +296,7 @@ func (r *Router) Handle(ctx context.Context, msg channel.InboundMessage) error {
 	// blocks the connector ACK path.
 	if res.Outcome == OutcomeIngested && res.runScheduled && set.Typing != nil {
 		go func() {
+			defer channel.RecoverPanic(r.logger, "typing indicator", "event_id", msg.EventID)
 			tctx, cancel := context.WithTimeout(context.Background(), r.replyTimeout)
 			defer cancel()
 			set.Typing.OnIngested(tctx, inst, msg, res.ChatSessionID, res.ChatMessageID)
@@ -539,6 +540,7 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 				r.replyWg.Add(1)
 				go func(task db.AgentTaskQueue, sessionID, bindingID pgtype.UUID, routeRevision int64) {
 					defer r.replyWg.Done()
+					defer channel.RecoverPanic(r.logger, "waiting notice", "event_id", msg.EventID)
 					ctx, cancel := context.WithTimeout(context.Background(), r.replyTimeout)
 					defer cancel()
 					r.emitIfAgentWaiting(ctx, set, inst, msg, task, sessionID, bindingID, routeRevision)
@@ -810,6 +812,7 @@ func (r *Router) enqueueMediaFinalization(set ResolverSet, inst ResolvedInstalla
 
 	go func() {
 		defer r.mediaWg.Done()
+		defer channel.RecoverPanic(r.logger, "media finalization", "event_id", msg.EventID)
 		// A channel_command message cannot join or gate a chat task's input
 		// batch, so clearing its own pending marker need not wait behind the
 		// session's ordered remote-media queue.
@@ -842,6 +845,7 @@ func (r *Router) enqueueMediaJob(set ResolverSet, inst ResolvedInstallation, ide
 		defer r.mediaWg.Done()
 		defer close(done)
 		defer r.finishMediaQueue(key, done)
+		defer channel.RecoverPanic(r.logger, "media resolution", "event_id", msg.EventID)
 		// Both queue waits are bounded by the message's own deadline, not
 		// just global shutdown: in a media burst an already-expired job must
 		// not keep holding its goroutine and payload until it reaches the
@@ -998,6 +1002,7 @@ func (r *Router) notifyMediaAbandoned(n MediaAbandonNotifier, inst ResolvedInsta
 	r.mediaWg.Add(1)
 	go func() {
 		defer r.mediaWg.Done()
+		defer channel.RecoverPanic(r.logger, "media abandoned notice", "event_id", msg.EventID)
 		ctx, cancel := context.WithTimeout(context.Background(), mediaAbandonNoticeTimeout)
 		defer cancel()
 		n.NotifyMediaAbandoned(ctx, inst, msg, a)
@@ -1099,6 +1104,7 @@ func (r *Router) flushChatRun(
 	recovered bool,
 	throughMessageID pgtype.UUID,
 ) {
+	defer channel.RecoverPanic(r.logger, "chat run trigger", "event_id", msg.EventID, "chat_session_id", uuidString(sessionID))
 	ctx, cancel := context.WithTimeout(context.Background(), chatRunFlushTimeout)
 	defer cancel()
 
@@ -1202,6 +1208,7 @@ func (r *Router) scheduleReply(set ResolverSet, inst ResolvedInstallation, msg c
 	r.replyWg.Add(1)
 	go func() {
 		defer r.replyWg.Done()
+		defer channel.RecoverPanic(r.logger, "outbound reply", "event_id", msg.EventID)
 		ctx, cancel := context.WithTimeout(context.Background(), r.replyTimeout)
 		defer cancel()
 		set.Replier.Reply(ctx, inst, msg, res)

@@ -13,7 +13,12 @@ import (
 	"github.com/multica-ai/multica/server/internal/taskusagebackfill"
 )
 
-const taskUsageHourlyDirtyAgents = "1083_task_usage_hourly_recompute_dirty_agents"
+// The migrations that replaced 957's batch function without changing its
+// results, oldest first.
+var taskUsageHourlyRecomputes = []string{
+	"1083_task_usage_hourly_recompute_dirty_agents",
+	"1086_task_usage_hourly_agent_lookup",
+}
 
 // newTaskUsageRollupSchema copies the tables the hourly rollup reads and
 // writes, with every index the migrated schema has, and installs the rollup as
@@ -112,11 +117,12 @@ const rawHourlyRollup = `
 	 WHERE atq.runtime_id IS NOT NULL
 	 GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`
 
-// MUL-12666: 1083 recomputes a batch from the usage of its dirty agents
-// instead of from every usage row of its hours. On the same data it must write
-// the same task_usage_hourly rows as 957, leave the same rows queued and
-// report the same row counts, after every batch: the uncapped window, the tick
-// and the drain. Once drained, the rollup must equal the raw usage.
+// 1083 recomputes a batch from the usage of its dirty agents instead of from
+// every usage row of its hours (MUL-12666), and 1086 looks up only those agents
+// (MUL-12741). On the same data each must write the same task_usage_hourly rows
+// as 957, leave the same rows queued and report the same row counts, after
+// every batch: the uncapped window, the tick and the drain. Once drained, the
+// rollup must equal the raw usage.
 func TestTaskUsageHourlyDirtyAgentsMatchesPreviousRecompute(t *testing.T) {
 	ctx := t.Context()
 	pool, migrate := newTaskUsageRollupSchema(t, ctx)
@@ -241,30 +247,35 @@ func TestTaskUsageHourlyDirtyAgentsMatchesPreviousRecompute(t *testing.T) {
 		return source
 	}
 
-	previous := definition()
+	definitions := []string{definition()}
 	wantSteps, want := run()
 	if len(wantSteps) < 3 {
 		t.Fatalf("steps = %v, want the window, the tick and at least one drain batch", wantSteps)
 	}
 
-	migrate("up", taskUsageHourlyDirtyAgents)
-	if definition() == previous {
-		t.Fatal("the migration left the batch function unchanged")
-	}
-	gotSteps, got := run()
-	if !slices.Equal(gotSteps, wantSteps) {
-		t.Fatalf("steps = %v, want %v", gotSteps, wantSteps)
-	}
-	for i, name := range wantSteps {
-		if !slices.Equal(got[i], want[i]) {
-			t.Errorf("%s: %d result rows differ from the previous function's %d:\ngot  %s\nwant %s",
-				name, len(got[i]), len(want[i]), firstDifference(got[i], want[i]), firstDifference(want[i], got[i]))
+	for _, version := range taskUsageHourlyRecomputes {
+		migrate("up", version)
+		if definition() == definitions[len(definitions)-1] {
+			t.Fatalf("%s left the batch function unchanged", version)
+		}
+		definitions = append(definitions, definition())
+		gotSteps, got := run()
+		if !slices.Equal(gotSteps, wantSteps) {
+			t.Fatalf("%s: steps = %v, want %v", version, gotSteps, wantSteps)
+		}
+		for i, name := range wantSteps {
+			if !slices.Equal(got[i], want[i]) {
+				t.Errorf("%s: %s: %d result rows differ from 957's %d:\ngot  %s\nwant %s",
+					version, name, len(got[i]), len(want[i]), firstDifference(got[i], want[i]), firstDifference(want[i], got[i]))
+			}
 		}
 	}
 
-	migrate("down", taskUsageHourlyDirtyAgents)
-	if definition() != previous {
-		t.Fatal("rolling back did not restore the previous batch function")
+	for i, version := range slices.Backward(taskUsageHourlyRecomputes) {
+		migrate("down", version)
+		if definition() != definitions[i] {
+			t.Fatalf("rolling back %s did not restore the previous batch function", version)
+		}
 	}
 }
 
@@ -277,15 +288,16 @@ func firstDifference(rows, other []string) string {
 	return "(none)"
 }
 
-// The recompute's cost must follow the dirty agents, not the platform's usage
-// in the batch's hours (MUL-12666): agent is never scanned, agent_task_queue is
-// reached only through its indexes, once per dirty agent and once per usage row
-// of those agents. The counters are the transaction's own table statistics,
-// which cover the statement inside the function.
+// A batch's cost must follow the dirty agents, not the platform's usage in the
+// batch's hours (MUL-12666) or its number of agents (MUL-12741): agent and
+// agent_task_queue are reached only through index lookups, for the dirty agents
+// and their usage rows. plpgsql chooses between a custom and a generic plan per
+// connection, so both must hold. The counters are the transaction's own
+// statistics, which cover the statement inside the function.
 func TestTaskUsageHourlyDirtyAgentsReadsOnlyDirtyAgents(t *testing.T) {
 	ctx := t.Context()
 	pool, migrate := newTaskUsageRollupSchema(t, ctx)
-	migrate("up", taskUsageHourlyDirtyAgents)
+	migrate("up", taskUsageHourlyRecomputes...)
 
 	// 2,000 agents and 24,000 tasks with one usage row each, 2,000 an hour.
 	execAll(t, ctx, pool,
@@ -300,62 +312,101 @@ func TestTaskUsageHourlyDirtyAgentsReadsOnlyDirtyAgents(t *testing.T) {
 		 SELECT md5('task-' || n)::uuid, 'provider', 'model', n, at, at
 		   FROM generate_series(0, 23999) n,
 		        LATERAL (SELECT date_trunc('hour', now()) - interval '10 days' + n * interval '1.8 seconds' AS at) x`,
+		// Older usage outside the batches. A generic plan expects a window to match
+		// a fixed share of task_usage, so this is what makes it expect enough rows
+		// to favour reading every agent.
+		`INSERT INTO task_usage (task_id, provider, model, input_tokens, created_at, updated_at)
+		 SELECT md5('task-' || n)::uuid, 'provider', 'older-model-' || m, n, at, at
+		   FROM generate_series(0, 23999) n, generate_series(1, 5) m,
+		        LATERAL (SELECT date_trunc('hour', now()) - interval '30 days' + n * interval '1.8 seconds' AS at) x`,
 	)
 	if _, err := pool.Exec(ctx, `VACUUM ANALYZE agent, agent_task_queue, task_usage`); err != nil {
 		t.Fatal(err)
 	}
 
+	// Each path makes the given number of agents dirty, with one usage row each
+	// in every one of six hours.
+	queued := func(agents int) string {
+		return fmt.Sprintf(`
+			INSERT INTO task_usage_hourly_dirty (bucket_hour, workspace_id, runtime_id, agent_id, provider, model, enqueued_at)
+			SELECT date_trunc('hour', now()) - interval '10 days' + h * interval '1 hour', md5('workspace-' || n %% 200)::uuid,
+			       md5('runtime-' || n)::uuid, md5('agent-' || n)::uuid, 'provider', 'model', now() - interval '1 hour'
+			  FROM generate_series(0, 5) h, generate_series(0, %d) n`, agents-1)
+	}
+	inWindow := func(agents int) string {
+		return fmt.Sprintf(`
+			UPDATE task_usage SET updated_at = now() - interval '8 minutes'
+			 WHERE model = 'model'
+			   AND task_id IN (SELECT md5('task-' || h * 2000 + n)::uuid FROM generate_series(0, 5) h, generate_series(0, %d) n)`, agents-1)
+	}
 	for _, tc := range []struct {
-		name   string
-		agents int // dirty agents, each with one usage row in every batch hour
+		name    string
+		fixture string
+		call    string
+		agents  int
+		// Lookups the path is allowed: the window resolves its own usage rows
+		// and agents before the recompute does.
+		agentLookups, taskLookups int
 	}{
-		{"a few dirty agents", 3},
+		{"queue, a few dirty agents", queued(3), "rollup_task_usage_hourly_drain()", 3, 3, 3 + 6*3},
 		// The estimates are highest here, and would favour full scans.
-		{"every agent dirty", 2000},
+		{"queue, every agent dirty", queued(2000), "rollup_task_usage_hourly_drain()", 2000, 2000, 2000 + 6*2000},
+		{"window, a few dirty agents", inWindow(3), "rollup_task_usage_hourly()", 3, 2 * 3, 3 + 2*6*3},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tx := beginRollup(t, ctx, pool)
-			defer func() { _ = tx.Rollback(context.Background()) }()
-			execAll(t, ctx, tx, fmt.Sprintf(`
-				INSERT INTO task_usage_hourly_dirty (bucket_hour, workspace_id, runtime_id, agent_id, provider, model, enqueued_at)
-				SELECT date_trunc('hour', now()) - interval '10 days' + h * interval '1 hour', md5('workspace-' || n %% 200)::uuid,
-				       md5('runtime-' || n)::uuid, md5('agent-' || n)::uuid, 'provider', 'model', now() - interval '1 hour'
-				  FROM generate_series(0, 5) h, generate_series(0, %d) n`, tc.agents-1))
-
-			// Statistics gathered by the fixture insert are not the rollup's.
-			reads := func(table string) (seqScans, indexScans int64) {
-				t.Helper()
-				if err := tx.QueryRow(ctx, `
-					SELECT seq_scan, idx_scan FROM pg_stat_xact_user_tables
-					 WHERE schemaname = current_schema() AND relname = $1
-				`, table).Scan(&seqScans, &indexScans); err != nil {
+		for _, planMode := range []string{"force_custom_plan", "force_generic_plan"} {
+			t.Run(tc.name+", "+planMode, func(t *testing.T) {
+				tx := beginRollup(t, ctx, pool)
+				defer func() { _ = tx.Rollback(context.Background()) }()
+				execAll(t, ctx, tx, tc.fixture)
+				if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = "+planMode); err != nil {
 					t.Fatal(err)
 				}
-				return seqScans, indexScans
-			}
-			agentSeq, _ := reads("agent")
-			taskSeq, taskIndex := reads("agent_task_queue")
-			var touched int64
-			if err := tx.QueryRow(ctx, `SELECT rollup_task_usage_hourly_drain()`).Scan(&touched); err != nil {
-				t.Fatal(err)
-			}
-			if want := int64(6 * tc.agents); touched != want {
-				t.Fatalf("the batch wrote %d rollup rows, want %d", touched, want)
-			}
 
-			if after, _ := reads("agent"); after != agentSeq {
-				t.Errorf("the batch scanned all of agent %d times", after-agentSeq)
-			}
-			afterSeq, afterIndex := reads("agent_task_queue")
-			if afterSeq != taskSeq {
-				t.Errorf("the batch scanned all of agent_task_queue %d times", afterSeq-taskSeq)
-			}
-			// One listing per dirty agent and one lookup per usage row of
-			// theirs, plus the few index-end probes the planner makes for its
-			// estimates. Looking up every usage row of the six hours takes 12,000.
-			if got, want := afterIndex-taskIndex, int64(tc.agents+6*tc.agents+20); got > want {
-				t.Errorf("the batch probed agent_task_queue %d times for %d dirty agents, want at most %d", got, tc.agents, want)
-			}
-		})
+				// Sequential scans of the table, and the scans of all its indexes
+				// with the entries they returned. A full index scan is one scan
+				// that returns every entry, so scans alone would not show it.
+				// Statistics gathered by the fixture are not the rollup's.
+				reads := func(table string) (seqScans, indexScans, indexEntries int64) {
+					t.Helper()
+					if err := tx.QueryRow(ctx, `
+						SELECT pg_stat_get_xact_numscans($1::regclass),
+						       SUM(pg_stat_get_xact_numscans(indexrelid))::bigint,
+						       SUM(pg_stat_get_xact_tuples_returned(indexrelid))::bigint
+						  FROM pg_index WHERE indrelid = $1::regclass
+					`, table).Scan(&seqScans, &indexScans, &indexEntries); err != nil {
+						t.Fatal(err)
+					}
+					return seqScans, indexScans, indexEntries
+				}
+				agentSeq, _, agentEntries := reads("agent")
+				taskSeq, taskIndex, _ := reads("agent_task_queue")
+				var touched int64
+				if err := tx.QueryRow(ctx, "SELECT "+tc.call).Scan(&touched); err != nil {
+					t.Fatal(err)
+				}
+				if want := int64(6 * tc.agents); touched != want {
+					t.Fatalf("the batch wrote %d rollup rows, want %d", touched, want)
+				}
+
+				// The slack covers the index-end probes the planner makes for its
+				// estimates.
+				const slack = 20
+				afterSeq, _, afterEntries := reads("agent")
+				if afterSeq != agentSeq {
+					t.Errorf("the batch scanned all of agent %d times", afterSeq-agentSeq)
+				}
+				if got, want := afterEntries-agentEntries, int64(tc.agentLookups+slack); got > want {
+					t.Errorf("the batch read %d agent index entries for %d dirty agents, want at most %d", got, tc.agents, want)
+				}
+				afterSeq, afterIndex, _ := reads("agent_task_queue")
+				if afterSeq != taskSeq {
+					t.Errorf("the batch scanned all of agent_task_queue %d times", afterSeq-taskSeq)
+				}
+				// Looking up every usage row of the six hours takes 12,000.
+				if got, want := afterIndex-taskIndex, int64(tc.taskLookups+slack); got > want {
+					t.Errorf("the batch probed agent_task_queue %d times for %d dirty agents, want at most %d", got, tc.agents, want)
+				}
+			})
+		}
 	}
 }

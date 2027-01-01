@@ -675,7 +675,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`、`--callback-host`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载附件或给对话回复附加本地文件 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
-| `update` | — | 更新 CLI 到最新版本 | |
+| `update` | — | 更新 CLI 到最新版本 | `--download-timeout`（默认 `2m`，网络较慢时可以调大） |
 | `version` | — | 查看版本信息 | `--output`（`text` 或 `json`） |
 
 ## 在其他编码智能体里操作 Multica

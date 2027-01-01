@@ -683,7 +683,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Baixar um arquivo ou anexar um arquivo local à resposta no chat | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | Ver ou editar a configuração local do perfil atual | Precedência: flags de linha de comando > variáveis de ambiente > `config.json` > padrões internos; defina string vazia para limpar um valor |
-| `update` | — | Atualizar a CLI para a versão mais recente | |
+| `update` | — | Atualizar a CLI para a versão mais recente | `--download-timeout` (padrão `2m`; aumente em conexões lentas) |
 | `version` | — | Imprimir informações de versão | `--output` (`text` ou `json`) |
 
 ## Operando o Multica a partir de outro agente de código

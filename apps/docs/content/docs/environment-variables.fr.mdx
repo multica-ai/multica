@@ -8,6 +8,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Multica lit les variables d'environnement au démarrage du processus. Après en avoir modifié une, redémarrez le processus API, web ou daemon concerné. La commande `docker compose restart` de Docker Compose ne relit pas `.env` ; recréez les conteneurs avec `up -d` pour que les modifications prennent effet.
 
+Avec Docker Compose, une variable de `.env` n'atteint un conteneur que si `docker-compose.selfhost.yml` la liste dans la section `environment` du service concerné. Certaines variables de cette page, comme `RATE_LIMIT_AUTH`, n'y figurent pas ; ajoutez-les vous-même au service `backend`.
+
 Cette page regroupe par thème la configuration liée au déploiement ; les variables de test et les variables internes aux exécutions n'y figurent pas. Pour les étapes complètes de déploiement, consultez le [démarrage rapide de l'auto-hébergement](/self-host-quickstart).
 
 ## Configuration minimale pour la production
@@ -196,6 +198,8 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Invitations que l'ensemble des administrateurs peuvent créer par espace de travail et par fenêtre glissante de 24 heures ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations qu'une même adresse e-mail destinataire normalisée peut recevoir, tous espaces de travail confondus, par fenêtre glissante de 24 heures ; `0` désactive cette limite |
+| `RATE_LIMIT_PUBLIC_MCP` | `120` | Requêtes par minute que chaque jeton d'accès peut envoyer au point de terminaison [Multica MCP](/multica-mcp). Nécessite `REDIS_URL` |
+| `RATE_LIMIT_MCP_OAUTH_DCR` | `20` | Enregistrements de clients MCP par heure et par IP. Nécessite `REDIS_URL` |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite `REDIS_URL`. Voir [Limites de débit](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Octets de réponse non compressés par unité de quota pour les jetons d'accès personnels (`0` compte chaque réponse pour `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (quand une limite PAT s'applique, sinon `0`) | Réponses volumineuses (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` ou plus) à `GET /api/issues/{id}/comments` par heure pour les jetons d'accès personnels d'une personne sur une même tâche ; `0` désactive |
@@ -312,6 +316,9 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Borne supérieure des interrogations de sécurité de la prise en charge via WebSocket lorsque celle-ci est saine, configurée indépendamment de `MULTICA_DAEMON_POLL_INTERVAL` ; une gigue à la baisse ramène la valeur par défaut effective à `2m30s`–`2m45s`, tandis que les anciens serveurs et les prises en charge incertaines conservent l'intervalle d'interrogation ordinaire |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle de base des signaux de présence. En cas de repli sur les envois groupés par HTTP, le serveur peut allonger cet intervalle, mais pas le raccourcir |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Plafond d'exécutions simultanées par daemon |
+| `MULTICA_WARM_POOL` | activé | Garde les processus Claude Code et Codex intégrés actifs après une exécution, pour que la suivante démarre plus vite dans la même session ; `0` le désactive. Les exécutions dans un répertoire local en mode worktree [démarrent toujours un nouveau processus](/daemon-runtimes#environnement-du-runtime-pendant-une-exécution) |
+| `MULTICA_WARM_POOL_IDLE_TTL` | `15m` | Durée de conservation d'un processus inactif avant sa fermeture |
+| `MULTICA_WARM_POOL_MAX_IDLE` | `8` | Nombre maximal de processus inactifs conservés par daemon ; au-delà, celui qui est inactif depuis le plus longtemps est fermé |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Durée maximale absolue par exécution ; `0` signifie aucune limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Durée maximale de silence, sans sortie ni exécution d'outil ; `0` désactive entièrement le watchdog ; le silence pendant un `clock.sleep` de Codex (`12h` au maximum) n'est compté qu'une fois le sleep terminé ou sa fin annoncée dépassée |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | identique à `MULTICA_AGENT_IDLE_WATCHDOG` | Durée maximale de silence pour un seul appel d'outil ; ne la définissez que pour laisser aux outils plus de marge qu'au modèle, `0` n'arrête jamais de force un appel d'outil. Les shells d'arrière-plan de Cursor restent en cours tant que les processus qui leur appartiennent ne se sont pas terminés ; à cette limite, le daemon arrête ces processus et accorde à Cursor un nouveau budget de watchdog pour produire son résultat final. Si l'appartenance des processus ou leur nettoyage ne peut pas être vérifié, la politique ordinaire d'annulation des exécutions s'applique |

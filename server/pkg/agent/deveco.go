@@ -302,7 +302,7 @@ type devecoEventResult struct {
 // processEvents reads JSON lines from r, dispatches events to ch, and returns
 // the accumulated result. This is the core scanner loop, extracted for testability.
 func (b *devecoBackend) processEvents(r io.Reader, ch chan<- Message) devecoEventResult {
-	var output strings.Builder
+	var output acpDeliverableTracker
 	var sessionID string
 	var usage TokenUsage
 	finalStatus := "completed"
@@ -330,6 +330,7 @@ func (b *devecoBackend) processEvents(r io.Reader, ch chan<- Message) devecoEven
 			b.handleTextEvent(event, ch, &output)
 		case "tool_use":
 			b.handleToolUseEvent(event, ch)
+			output.observe(Message{Type: MessageToolUse})
 		case "error":
 			b.handleErrorEvent(event, ch, &finalStatus, &finalError)
 		case "step_start":
@@ -355,20 +356,22 @@ func (b *devecoBackend) processEvents(r io.Reader, ch chan<- Message) devecoEven
 		}
 	}
 
+	finalOutput, _ := output.result()
 	return devecoEventResult{
 		status:    finalStatus,
 		errMsg:    finalError,
-		output:    output.String(),
+		output:    finalOutput,
 		sessionID: sessionID,
 		usage:     usage,
 	}
 }
 
-func (b *devecoBackend) handleTextEvent(event devecoEvent, ch chan<- Message, output *strings.Builder) {
+func (b *devecoBackend) handleTextEvent(event devecoEvent, ch chan<- Message, output *acpDeliverableTracker) {
 	text := event.Part.Text
 	if text != "" {
-		output.WriteString(text)
-		trySend(ch, Message{Type: MessageText, Content: text})
+		msg := Message{Type: MessageText, Content: text}
+		output.observe(msg)
+		trySend(ch, msg)
 	}
 }
 

@@ -3,6 +3,7 @@ import "./env";
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 /**
  * MUL-12185: the agent settings runtime picker cuts off long machine names.
@@ -35,10 +36,7 @@ test("shows cut-off machine names on hover and keyboard focus only", async ({ pa
        SELECT $1, 'Picker agent', '', '', 'local', '{}'::jsonb, $2, 'private', 'private', 1, id FROM "user" WHERE email = $3 RETURNING id`,
       [workspace.id, standbyId, api.getEmail()],
     );
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/${workspace.slug}/agents/${agent.rows[0]!.id}?tab=settings`);
 

@@ -274,6 +274,13 @@ docker compose -f docker-compose.selfhost.yml up -d
 完整的反向代理示例見[自託管快速上手](/self-host-quickstart#remote-access)。
 
 </Accordion>
+<Accordion title="Multica 無法嵌入其他網站的頁面" id="multica-does-not-load-inside-another-sites-page" value="multica-does-not-load-inside-another-sites-page">
+
+如果入口網站用 `<iframe>` 嵌入 Multica，而瀏覽器顯示拒絕連線，這是預期行為：Multica 的頁面會傳送 `X-Frame-Options: SAMEORIGIN`，只有同源頁面才能嵌入。請改為在獨立的分頁中直接開啟 Multica。
+
+自託管例項請參閱 [Embedding Multica in Another Site](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#embedding-multica-in-another-site)。
+
+</Accordion>
 <Accordion title="驗證碼與邀請郵件未送達" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
 先檢視 backend 啟動日誌。日誌會說明當前使用 `SMTP relay`、`Resend API` 還是 `DEV mode`：
