@@ -293,6 +293,7 @@ function renderDialog(
     onOpenChange?: (open: boolean) => void;
     onTranscriptPurged?: () => void;
     steers?: readonly DeliveredSteer[];
+    contentState?: ReactNode;
   } = {},
 ) {
   return renderWithClient(
@@ -305,6 +306,7 @@ function renderDialog(
       agentName="Codex"
       isLive={options.isLive}
       onTranscriptPurged={options.onTranscriptPurged}
+      contentState={options.contentState}
     />,
     { locale: options.locale },
   );
@@ -379,6 +381,274 @@ describe("AgentTranscriptDialog", () => {
     const details = screen.getByRole("region", { name: label });
     expect(within(details).getByRole("heading", { name: label })).toBeInTheDocument();
     expect(details).toHaveTextContent("Inspecting the state machine");
+  });
+
+  it("renders a run's plan checklist expanded by default and lets the user toggle it", async () => {
+    const planItems: TimelineItem[] = [
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "update_steps",
+        callId: "plan-1",
+        input: {
+          steps: [
+            { title: "Read the code", status: "done" },
+            { title: "Write the fix", status: "in_progress" },
+            { title: "Run the tests", status: "pending" },
+          ],
+        },
+      },
+      { seq: 2, type: "tool_result", tool: "update_steps", callId: "plan-1", output: "ok" },
+    ];
+
+    renderDialog(planItems, { task: liveTask, isLive: true });
+
+    const row = screen.getByRole("button", { name: "Hide plan steps" });
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+    expect(screen.getByText("Run the tests")).toBeInTheDocument();
+
+    await userEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveAccessibleName("Show all plan steps");
+    await waitFor(() => {
+      expect(screen.queryByText("Run the tests")).not.toBeInTheDocument();
+    });
+
+    await userEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Run the tests")).toBeInTheDocument();
+  });
+
+  it("respects a manual collapse through streaming and completion, then resets on a different run", async () => {
+    const firstPlanItems: TimelineItem[] = [
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "update_plan",
+        callId: "plan-1",
+        input: {
+          plan: [
+            { step: "Read the code", status: "completed" },
+            { step: "Write the fix", status: "inProgress" },
+            { step: "Run the tests", status: "pending" },
+          ],
+        },
+      },
+      { seq: 2, type: "tool_result", tool: "update_plan", callId: "plan-1", output: "Plan updated" },
+    ];
+
+    const updatedPlanItems: TimelineItem[] = [
+      ...firstPlanItems,
+      {
+        seq: 3,
+        type: "tool_use",
+        tool: "update_plan",
+        callId: "plan-2",
+        input: {
+          plan: [
+            { step: "Read the code", status: "completed" },
+            { step: "Write the fix", status: "completed" },
+            { step: "Run the tests", status: "completed" },
+          ],
+        },
+      },
+      { seq: 4, type: "tool_result", tool: "update_plan", callId: "plan-2", output: "Plan updated" },
+    ];
+
+    const otherRunItems: TimelineItem[] = [
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "update_plan",
+        callId: "plan-other",
+        input: {
+          plan: [
+            { step: "Inspect second run", status: "inProgress" },
+            { step: "Verify second run", status: "pending" },
+          ],
+        },
+      },
+      { seq: 2, type: "tool_result", tool: "update_plan", callId: "plan-other", output: "Plan updated" },
+    ];
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const renderView = (task: AgentTask, dialogItems: TimelineItem[], isLive: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={vi.fn()}
+          task={task}
+          items={dialogItems}
+          steers={[]}
+          agentName="Codex"
+          isLive={isLive}
+        />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = renderWithI18n(renderView(liveTask, firstPlanItems, true));
+
+    const row = screen.getByRole("button", { name: "Hide plan steps" });
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Run the tests")).toBeInTheDocument();
+
+    await userEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => {
+      expect(screen.queryByText("Run the tests")).not.toBeInTheDocument();
+    });
+
+    rerender(renderView(liveTask, updatedPlanItems, true));
+    expect(screen.getByRole("button", { name: "Show all plan steps" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByText("Run the tests")).not.toBeInTheDocument();
+
+    rerender(renderView(baseTask, updatedPlanItems, false));
+    const collapsedRow = screen.getByRole("button", { name: "Show all plan steps" });
+    expect(collapsedRow).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Run the tests")).not.toBeInTheDocument();
+
+    rerender(renderView({ ...baseTask, id: "task-2" }, otherRunItems, false));
+    const resetRow = screen.getByRole("button", { name: "Hide plan steps" });
+    expect(resetRow).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Verify second run")).toBeInTheDocument();
+  });
+
+  it("has no progress row when the run published no plan and explains why", () => {
+    renderDialog(items);
+    expect(screen.queryByRole("button", { name: /plan steps/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/No execution plan was published for this run/),
+    ).toBeInTheDocument();
+  });
+
+  it("explains when the run's runtime does not support step progress yet", async () => {
+    vi.mocked(api.listRuntimes).mockResolvedValue([runtimeFor("hermes")]);
+
+    renderDialog(items, { task: liveTask, isLive: true });
+
+    expect(
+      await screen.findByText(/Hermes does not report step progress yet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("omits the no-plan hint when the transcript is purged, loading/error, empty, or has hidden tool details", () => {
+    const { container: purgedContainer } = renderDialog([], {
+      task: {
+        ...baseTask,
+        transcript_purged_at: "2026-06-08T08:05:00Z",
+        transcript_purged_by: "user-1",
+      },
+    });
+    expect(purgedContainer.querySelector("[data-run-plan-empty]")).toBeNull();
+    cleanup();
+
+    const { container: loadingContainer } = renderDialog(items, {
+      contentState: <div>Loading transcript…</div>,
+    });
+    expect(loadingContainer.querySelector("[data-run-plan-empty]")).toBeNull();
+    cleanup();
+
+    const { container: errorContainer } = renderDialog(items, {
+      contentState: <div>Failed to load transcript</div>,
+    });
+    expect(errorContainer.querySelector("[data-run-plan-empty]")).toBeNull();
+    cleanup();
+
+    const { container: emptyCompleted } = renderDialog([], { task: baseTask, isLive: false });
+    expect(emptyCompleted.querySelector("[data-run-plan-empty]")).toBeNull();
+    cleanup();
+
+    const { container: emptyLive } = renderDialog([], { task: liveTask, isLive: true });
+    expect(emptyLive.querySelector("[data-run-plan-empty]")).toBeNull();
+    cleanup();
+
+    const { container: hiddenPlan } = renderDialog([
+      { seq: 1, type: "tool_use", tool: "update_plan", callId: "plan-1", detailsHidden: true },
+      { seq: 2, type: "tool_result", tool: "update_plan", callId: "plan-1", detailsHidden: true },
+    ]);
+    expect(hiddenPlan.querySelector("[data-run-plan-empty]")).toBeNull();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("keeps the plan banner when a plan is parseable even if another tool's details are hidden", () => {
+    const { container } = renderDialog([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "update_plan",
+        callId: "plan-1",
+        input: {
+          plan: [
+            { step: "Inspect", status: "completed" },
+            { step: "Ship", status: "inProgress" },
+          ],
+        },
+      },
+      { seq: 2, type: "tool_result", tool: "update_plan", callId: "plan-1", output: "Plan updated" },
+      { seq: 3, type: "tool_use", tool: "Bash", callId: "bash-1", detailsHidden: true },
+      { seq: 4, type: "tool_result", tool: "Bash", callId: "bash-1", detailsHidden: true },
+    ]);
+
+    expect(container.querySelector("[data-run-plan-empty]")).toBeNull();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+    expect(screen.getByText("Inspect")).toBeInTheDocument();
+  });
+
+  it("replaces the live no-plan hint as soon as a plan arrives", () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const renderLive = (dialogItems: TimelineItem[]) => (
+      <QueryClientProvider client={queryClient}>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={vi.fn()}
+          task={liveTask}
+          items={dialogItems}
+          steers={[]}
+          agentName="Codex"
+          isLive
+        />
+      </QueryClientProvider>
+    );
+
+    const { container, rerender } = renderWithI18n(renderLive([]));
+    expect(container.querySelector("[data-run-plan-empty]")).toBeNull();
+
+    rerender(renderLive([{ seq: 1, type: "text", content: "Checking the repository" }]));
+    expect(container.querySelector("[data-run-plan-empty]")).toHaveAttribute(
+      "data-run-plan-empty",
+      "live",
+    );
+
+    rerender(
+      renderLive([
+        { seq: 1, type: "text", content: "Checking the repository" },
+        {
+          seq: 2,
+          type: "tool_use",
+          tool: "update_plan",
+          callId: "plan-1",
+          input: {
+            plan: [
+              { step: "Inspect", status: "inProgress" },
+              { step: "Verify", status: "pending" },
+            ],
+          },
+        },
+      ]),
+    );
+    expect(container.querySelector("[data-run-plan-empty]")).toBeNull();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuemax", "2");
+    expect(screen.getByText("Verify")).toBeInTheDocument();
   });
 
   it("has no trigger row for a run with no snapshot", () => {

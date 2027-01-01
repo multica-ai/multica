@@ -990,7 +990,22 @@
     "badge_slowest": "Más lento",
     "jump_slowest_aria": "Ir al paso más lento: {{name}}",
     "details_triggered_by": "Iniciado por",
-    "details_source": "Origen"
+    "details_source": "Origen",
+    "plan_label": "Progreso",
+    "plan_open_steps": "Mostrar todos los pasos del plan",
+    "plan_hide_steps": "Ocultar pasos del plan",
+    "plan_all_steps_one": "{{count}} paso en total",
+    "plan_all_steps_other": "Los {{count}} pasos",
+    "plan_all_done_one": "{{count}} paso completado",
+    "plan_all_done_other": "Los {{count}} pasos completados",
+    "plan_in_progress": "En curso",
+    "plan_skipped": "Omitido",
+    "plan_skipped_summary_one": "{{count}} paso omitido",
+    "plan_skipped_summary_other": "{{count}} pasos omitidos",
+    "plan_failed": "Fallido",
+    "plan_no_plan_unsupported": "{{provider}} aún no reporta progreso por pasos (actualmente compatible con: {{supported}})",
+    "plan_no_plan_live": "Aún no se publicó un plan de ejecución (aparece automáticamente cuando el agente divide el trabajo en pasos)",
+    "plan_no_plan_completed": "Esta ejecución no publicó un plan de pasos (respuesta directa o sin desglose)"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada por el sistema",

@@ -265,6 +265,28 @@ func TestAntigravityToolMessages(t *testing.T) {
 			steps: []string{`{"step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}`},
 			want:  []Message{{Type: MessageToolUse, CallID: "agy-step-4", Tool: "read_file"}},
 		},
+		{
+			name: "update_steps preserves steps array verbatim through tool lifecycle",
+			steps: []string{
+				`{"step_index":5,"state":"ACTIVE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"steps":[{"title":"Inspect code","status":"done"},{"title":"Run tests","status":"in_progress"},{"title":"Ship","status":"pending"}]}}}`,
+				`{"step_index":5,"state":"DONE","step_type":"tool","tool_name":"update_steps","tool_info":{"name":"update_steps","parameters":{"steps":[{"title":"Inspect code","status":"done"},{"title":"Run tests","status":"in_progress"},{"title":"Ship","status":"pending"}]},"output":"OK"}}`,
+			},
+			want: []Message{
+				{
+					Type:   MessageToolUse,
+					CallID: "agy-step-5",
+					Tool:   "update_steps",
+					Input: map[string]any{
+						"steps": []any{
+							map[string]any{"title": "Inspect code", "status": "done"},
+							map[string]any{"title": "Run tests", "status": "in_progress"},
+							map[string]any{"title": "Ship", "status": "pending"},
+						},
+					},
+				},
+				{Type: MessageToolResult, CallID: "agy-step-5", Tool: "update_steps", Output: "OK"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

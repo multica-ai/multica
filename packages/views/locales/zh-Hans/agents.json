@@ -984,7 +984,19 @@
     "badge_slowest": "最慢",
     "jump_slowest_aria": "定位到最慢步骤：{{name}}",
     "details_triggered_by": "发起人",
-    "details_source": "触发方式"
+    "details_source": "触发方式",
+    "plan_label": "进度",
+    "plan_open_steps": "查看全部步骤",
+    "plan_hide_steps": "收起步骤",
+    "plan_all_steps_other": "全部 {{count}} 步",
+    "plan_all_done_other": "已完成全部 {{count}} 步",
+    "plan_in_progress": "进行中",
+    "plan_skipped": "已跳过",
+    "plan_skipped_summary_other": "已跳过 {{count}} 步",
+    "plan_failed": "失败",
+    "plan_no_plan_unsupported": "当前运行时（{{provider}}）暂不支持步骤进度展示（目前支持 {{supported}}）",
+    "plan_no_plan_live": "智能体暂未发布执行计划（拆解多步任务后将自动显示）",
+    "plan_no_plan_completed": "本次运行未发布执行计划（单步回复或智能体未拆分子步骤）"
   },
   "task_failure": {
     "cancelled_by_system": "已由系统取消",

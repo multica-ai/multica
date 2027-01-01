@@ -840,7 +840,19 @@
     "badge_slowest": "최저속",
     "jump_slowest_aria": "가장 느린 단계로 이동: {{name}}",
     "details_triggered_by": "실행 요청자",
-    "details_source": "트리거 방식"
+    "details_source": "트리거 방식",
+    "plan_label": "진행",
+    "plan_open_steps": "계획 단계 모두 보기",
+    "plan_hide_steps": "단계 숨기기",
+    "plan_all_steps_other": "전체 {{count}}단계",
+    "plan_all_done_other": "전체 {{count}}단계 완료",
+    "plan_in_progress": "진행 중",
+    "plan_skipped": "건너뜀",
+    "plan_skipped_summary_other": "{{count}}단계 건너뜀",
+    "plan_failed": "실패",
+    "plan_no_plan_unsupported": "{{provider}} 런타임은 아직 단계 진행률을 지원하지 않습니다 (현재 지원: {{supported}})",
+    "plan_no_plan_live": "아직 실행 계획이 게시되지 않았습니다 (에이전트가 작업을 단계별로 나누면 자동으로 표시됩니다)",
+    "plan_no_plan_completed": "이 실행에서는 단계 계획이 게시되지 않았습니다 (단일 단계 응답 또는 단계 분해 없음)"
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",

@@ -1015,7 +1015,22 @@
     "badge_slowest": "Mais lenta",
     "jump_slowest_aria": "Ir para a etapa mais lenta: {{name}}",
     "details_triggered_by": "Iniciado por",
-    "details_source": "Origem"
+    "details_source": "Origem",
+    "plan_label": "Progresso",
+    "plan_open_steps": "Mostrar todas as etapas do plano",
+    "plan_hide_steps": "Ocultar etapas do plano",
+    "plan_all_steps_one": "{{count}} etapa no total",
+    "plan_all_steps_other": "Todas as {{count}} etapas",
+    "plan_all_done_one": "{{count}} etapa concluída",
+    "plan_all_done_other": "Todas as {{count}} etapas concluídas",
+    "plan_in_progress": "Em andamento",
+    "plan_skipped": "Ignorada",
+    "plan_skipped_summary_one": "{{count}} etapa ignorada",
+    "plan_skipped_summary_other": "{{count}} etapas ignoradas",
+    "plan_failed": "Falhou",
+    "plan_no_plan_unsupported": "{{provider}} ainda não reporta progresso por etapas (compatível no momento: {{supported}})",
+    "plan_no_plan_live": "Nenhum plano publicado ainda (aparece automaticamente quando o agente divide o trabalho em etapas)",
+    "plan_no_plan_completed": "Esta execução não publicou um plano de etapas (resposta direta ou tarefa de etapa única)"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelada pelo sistema",

@@ -481,14 +481,40 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
-	// the cached prefix (MUL-5377).
-	if blocks := perTurnContextBlocks(task, opts); blocks != "" {
+	// the cached prefix (MUL-5377). Keep the fixed per-turn task-plan reminder
+	// ahead of dynamic run blocks (such as [Project workflow]) so tests that
+	// assert dynamic blocks append without mutating the preceding prompt hold.
+	blocks := taskPlanReminder(task, provider) + perTurnContextBlocks(task, opts)
+	if blocks != "" {
 		if !strings.HasSuffix(body, "\n\n") {
 			body += "\n"
 		}
 		body += blocks
 	}
 	return body
+}
+
+// Claude and Antigravity rarely publish a step plan from the brief alone, so
+// repeat the short checklist reminder at the end of the turn prompt after all
+// cached blocks.
+const claudeTaskPlanReminderText = "## Task Plan for This Turn\n\n" +
+	"Before you start, list your steps with TaskCreate, or, if this session already has a list, check it with TaskList and keep it updated with TaskUpdate instead of creating a new one. Load these tools with ToolSearch if they are not available yet. Skip the list for a quick one-step reply.\n\n"
+
+const antigravityTaskPlanReminderText = "## Task Plan for This Turn\n\n" +
+	"Before you start multi-step work (3 or more steps), publish your ordered checklist with update_steps, and keep calling update_steps as steps move to in_progress, done, skipped, or failed. Skip update_steps for a quick 1-2 step reply.\n\n"
+
+func taskPlanReminder(task Task, provider string) string {
+	if task.QuickCreatePrompt != "" {
+		return ""
+	}
+	switch provider {
+	case "claude":
+		return claudeTaskPlanReminderText
+	case "antigravity":
+		return antigravityTaskPlanReminderText
+	default:
+		return ""
+	}
 }
 
 // isFreshOpeningGuidanceEligible reports whether a turn starts a brand-new

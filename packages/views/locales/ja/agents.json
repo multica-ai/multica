@@ -840,7 +840,19 @@
     "badge_slowest": "最遅",
     "jump_slowest_aria": "最も遅いステップへ移動: {{name}}",
     "details_triggered_by": "実行元",
-    "details_source": "トリガー種別"
+    "details_source": "トリガー種別",
+    "plan_label": "進捗",
+    "plan_open_steps": "計画のステップをすべて表示",
+    "plan_hide_steps": "ステップを隠す",
+    "plan_all_steps_other": "全 {{count}} ステップ",
+    "plan_all_done_other": "全 {{count}} ステップ完了",
+    "plan_in_progress": "進行中",
+    "plan_skipped": "スキップ",
+    "plan_skipped_summary_other": "{{count}} ステップをスキップ",
+    "plan_failed": "失敗",
+    "plan_no_plan_unsupported": "{{provider}} はステップ進捗にまだ対応していません（現在対応: {{supported}}）",
+    "plan_no_plan_live": "実行計画はまだ公開されていません（複数ステップに分解すると自動で表示されます）",
+    "plan_no_plan_completed": "この実行ではステップ計画が公開されませんでした（単一ステップの応答または分解なし）"
   },
   "task_failure": {
     "cancelled_by_system": "システムによってキャンセルされました",

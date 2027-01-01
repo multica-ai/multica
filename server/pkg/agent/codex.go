@@ -416,7 +416,7 @@ type codexBackend struct {
 }
 
 func buildCodexArgs(opts ExecOptions, logger *slog.Logger) []string {
-	args := []string{"app-server", "--listen", "stdio://"}
+	args := append([]string{"app-server", "--listen", "stdio://"}, codexPlanToolArgs...)
 	launchArgs := NormalizeCodexLaunchArgs(opts.ExtraArgs, opts.CustomArgs, opts.McpConfig, logger)
 	if opts.ServiceTier == codexFastServiceTier {
 		launchArgs = enforceCodexFastMode(launchArgs, logger)
@@ -2963,6 +2963,7 @@ type codexClient struct {
 	// subagent use keeps the process out of the warm pool.
 	openCommands      map[string]bool
 	turnUsedSubagents bool
+	planUpdates       int
 
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
@@ -3028,7 +3029,7 @@ func (g *codexTurnNotificationGate) accept(method string, params map[string]any)
 		}
 		turnID := extractNestedString(params, "turn", "id")
 		return g.turnID == "" || turnID == "" || turnID == g.turnID
-	case method == "thread/status/changed" || method == "error" || method == "hook/completed" || strings.HasPrefix(method, "item/"):
+	case method == "thread/status/changed" || method == "error" || method == "hook/completed" || method == "turn/plan/updated" || strings.HasPrefix(method, "item/"):
 		if !g.started {
 			return true
 		}
@@ -4246,6 +4247,7 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 			if c.onToolActivity != nil {
 				c.onToolActivity("", true)
 			}
+			c.handlePlanUpdated(params)
 		}
 
 	case "thread/tokenUsage/updated":

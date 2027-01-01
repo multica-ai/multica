@@ -1537,6 +1537,31 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	writeDeliveryInvariant(b)
 }
 
+// Ask multi-step runs to keep a live plan so the transcript can show progress.
+// Claude's checklist tools load on demand, so naming them ensures the runtime
+// fetches them (enabled in pkg/agent/claude_todo_tools.go). Codex publishes its
+// plan through update_plan, and Antigravity through update_steps.
+const taskPlanTextClaude = "For work with several steps, list the steps with TaskCreate before starting, then mark each one with TaskUpdate as you begin and finish it, adding, removing or renaming steps when the plan changes. Load these tools with ToolSearch if they are not available yet. When this session is a continuation, call TaskList first so the existing list carries over instead of being created again. Skip the list for a quick one-step reply."
+
+const taskPlanTextCodex = "For work with several steps, publish the steps with update_plan before starting, then update it as each step begins and finishes and whenever the plan changes. Skip the plan for a quick one-step reply."
+
+const taskPlanTextAntigravity = "For work with 3 or more steps, call update_steps before starting to publish your ordered checklist, then call update_steps as each step starts (in_progress) and finishes (done, skipped, or failed), keeping the full list updated when the plan changes. Skip update_steps for a quick 1-2 step reply."
+
+func writeTaskPlan(b *strings.Builder, provider string) {
+	var text string
+	switch provider {
+	case "claude":
+		text = taskPlanTextClaude
+	case "codex":
+		text = taskPlanTextCodex
+	case "antigravity":
+		text = taskPlanTextAntigravity
+	default:
+		return
+	}
+	b.WriteString("## Task Plan\n\n" + text + "\n\n")
+}
+
 // buildMetaSkillContentSlim is the post-MUL-3560 brief assembler.
 // Called from buildMetaSkillContent (runtime_config.go). The
 // `runtime_brief_slim` flag that once gated it was retired in MUL-4297.
@@ -1692,6 +1717,9 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	}
 
 	writeAlwaysUseCLI(&b)
+	if taskKind != kindQuickCreate {
+		writeTaskPlan(&b, provider)
+	}
 	writeOutput(&b, taskKind, ctx)
 	mark(briefSegmentRules)
 
