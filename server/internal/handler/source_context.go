@@ -916,9 +916,7 @@ func (h *Handler) prepareAgentCommentSubIssue(w http.ResponseWriter, r *http.Req
 		writeJSON(w, status, payload)
 		return nil, errSourceContextResponseWritten
 	}
-	runtime, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceSourceContext, agent.RuntimeID)
-	if err != nil || !runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilitySourceContextQuickCreateV1) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "source_context_quick_create_unsupported", "error": "selected agent runtime must be updated before using captured context"})
+	if !h.checkCommentQuickCreateRuntime(w, r, agent.RuntimeID, len(input.AttachmentIDs) > 0) {
 		return nil, errSourceContextResponseWritten
 	}
 	dueDate := strings.TrimSpace(input.DueDate)
@@ -964,12 +962,28 @@ func (h *Handler) prepareAgentCommentSubIssue(w http.ResponseWriter, r *http.Req
 	}, nil
 }
 
+func (h *Handler) checkCommentQuickCreateRuntime(w http.ResponseWriter, r *http.Request, runtimeID pgtype.UUID, hasNewAttachments bool) bool {
+	runtime, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceSourceContext, runtimeID)
+	if err != nil || !runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilitySourceContextQuickCreateV1) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "source_context_quick_create_unsupported", "error": "selected agent runtime must be updated before using captured context"})
+		return false
+	}
+	// The frozen snapshot carries historical attachment references. Only files
+	// added to the new instruction require bridge support for attachment input.
+	if runtime.Provider == agentsAPIProviderID && hasNewAttachments {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"code":   "agent_unavailable",
+			"reason": managedCloudDisplayName(runtime.Provider) + " cannot draft an issue from attachments; remove them or pick another agent",
+		})
+		return false
+	}
+	return true
+}
+
 func (h *Handler) createAgentCommentSubIssue(w http.ResponseWriter, r *http.Request, workspaceID, userID pgtype.UUID, prepared preparedAgentCommentSubIssue, capture service.SourceContextCapture, limits service.SourceContextLimitUsage) error {
 	// Recheck the capability after potentially long streaming copies. A runtime
 	// can re-register during the copy; the final enqueue must still fail closed.
-	runtime, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceSourceContext, prepared.runtimeID)
-	if err != nil || !runtimeHasCapability(runtime.Metadata, protocol.DaemonCapabilitySourceContextQuickCreateV1) {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"code": "source_context_quick_create_unsupported", "error": "selected agent runtime must be updated before using captured context"})
+	if !h.checkCommentQuickCreateRuntime(w, r, prepared.runtimeID, len(prepared.attachmentIDs) > 0) {
 		return errSourceContextResponseWritten
 	}
 	task, err := h.TaskService.EnqueueQuickCreateTaskWithSourceContext(r.Context(), workspaceID, userID, prepared.agentID, prepared.squadID, prepared.prompt, prepared.priority, prepared.dueDate, prepared.projectID, capture.SourceIssueID, prepared.attachmentIDs, capture)

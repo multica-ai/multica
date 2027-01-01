@@ -60,11 +60,16 @@
   "queue": {
     "title_one": "{{count}} queued message",
     "title_other": "{{count}} queued messages",
+    "attachment": "Attachment",
     "clear": "Clear all",
     "steer": "Send now (stops current reply)",
     "steer_unavailable": "Available after the current reply starts",
     "steer_no_permission": "You no longer have permission to run this agent",
     "steer_unavailable_toast": "Send now is unavailable. Refreshing the queue.",
+    "native_steer": "Steer",
+    "waiting_to_steer": "Waiting to steer...",
+    "steer_unconfirmed": "Couldn’t confirm the steer. Refresh this chat before sending again.",
+    "steer_still_queued": "The turn is unavailable. Your message is still queued.",
     "edit": "Edit queued message",
     "remove": "Remove queued message",
     "more": "More queue actions",
@@ -84,6 +89,14 @@
     "cancel_edit": "Cancel"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "Waiting for the original turn to start.",
+      "submitted": "Submitted. Waiting for confirmation from ContextDB Agents API.",
+      "accepted": "Accepted. Waiting for the agent to use this message.",
+      "applied": "Applied to the current run.",
+      "rejected": "Steer was rejected. Your original message is saved. Check the current reply before sending a follow-up.",
+      "unknown": "Delivery is unknown. Refresh this chat before sending again."
+    },
     "jump_to_latest": "Jump to latest",
     "new_reply": "New reply",
     "show_details": "Show details",
@@ -329,6 +342,7 @@
       "queued": "Queued",
       "waiting_local_directory": "Waiting for local directory",
       "waiting_local_directory_reason": "Waiting for {{reason}}",
+      "waiting_remote_turn": "Waiting for ContextDB Agents API to start",
       "starting_up": "Starting up",
       "thinking": "Thinking",
       "typing": "Typing"

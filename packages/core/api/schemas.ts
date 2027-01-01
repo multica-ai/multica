@@ -1286,6 +1286,10 @@ const ChatQuickActionSchema = z.object({
   primary: z.boolean().optional(),
 }).loose();
 
+// Only absence denotes the legacy prioritize contract. An unrecognized receipt
+// must never downgrade to the branch that stops the active task.
+const ChatSteerStatusSchema = z.enum(["waiting", "submitted", "accepted", "applied", "rejected", "unknown"]).catch("unknown").optional();
+
 // A malformed quote only drops the quote line, never the message carrying it.
 const ChatQuotedMessageSchema = z.object({
   id: z.string().min(1),
@@ -1296,6 +1300,7 @@ const ChatQuotedMessageSchema = z.object({
 }).loose().optional().catch(undefined);
 
 export const ChatMessageSchema = z.object({
+  steer_status: ChatSteerStatusSchema,
   id: z.string(),
   chat_session_id: z.string(),
   role: z.enum(["user", "assistant"]).catch("assistant"),
@@ -1839,6 +1844,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  task_id: z.uuid().optional().catch(undefined),
   source: z.string().optional().catch(undefined),
 }).loose();
 
@@ -2577,6 +2583,9 @@ export const ChildIssueProgressResponseSchema = z.object({
 // different thing and must stay distinguishable.
 const CostSplitShape = {
   cost_usd_ticks: z.number().optional(),
+  // Provider-reported credits (millionths). Missing/NULL means "not reported"
+  // and stays undefined so the UI can distinguish it from a reported zero.
+  credits_micros: z.number().int().nonnegative().nullish().transform((value) => value ?? undefined).catch(undefined),
   uncosted_input_tokens: z.number().optional(),
   uncosted_output_tokens: z.number().optional(),
   uncosted_cache_read_tokens: z.number().optional(),
@@ -2884,7 +2893,7 @@ const TaskUsageSchema = z.object({
   cache_read_tokens: z.number().default(0),
   cache_write_tokens: z.number().default(0),
   cost_usd_ticks: z.number().optional(),
-  credits_micros: z.number().optional().catch(undefined),
+  credits_micros: z.number().int().nonnegative().optional().catch(undefined),
 }).loose();
 
 // `GET /api/tasks/:id/usage`: one run's usage for the transcript dialog. A
@@ -2894,6 +2903,7 @@ export const TaskUsageResponseSchema = z.object({
 }).loose();
 
 export const AgentTaskSchema = z.object({
+  agents_api_stop: z.enum(["stopping", "unconfirmed", "confirmed"]).optional().catch(undefined),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),
@@ -3006,6 +3016,29 @@ export const AgentTaskPageSchema = z.object({
   nextCursor: z.string().min(1).nullable(),
 });
 
+function normalizeTaskMessageType(type: unknown) {
+  switch (type) {
+    case "agent.thinking":
+      return "thinking";
+    case "agent.message":
+      return "text";
+    default:
+      return type;
+  }
+}
+
+export const TaskMessageTypeSchema = z.preprocess(
+  normalizeTaskMessageType,
+  z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
+);
+
+/** Translate legacy WebSocket previews before subscribers see them. */
+export function normalizeTaskMessagePayload(payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("type" in payload)) return payload;
+  const type = normalizeTaskMessageType(payload.type);
+  return type === payload.type ? payload : { ...payload, type };
+}
+
 // One row of a run transcript. `output_truncated` gates a completeness claim
 // the UI makes about a tool's output, so it stays `.optional()` with no
 // default: a server that does not send it means "unknown", and defaulting it
@@ -3021,7 +3054,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
+  type: TaskMessageTypeSchema,
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),
@@ -3032,6 +3065,11 @@ export const TaskMessagePayloadSchema = z.object({
 }).loose();
 
 export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema).default([]);
+
+export const TaskToolApprovalsSchema = z.object({
+  pending: z.array(z.string().min(1)),
+  can_decide: z.boolean().catch(false),
+});
 
 // Context receipt (`GET /api/tasks/:id/context-receipt`, MUL-9013). Lenient:
 // unknown enum values pass through as strings, and a malformed row is dropped
@@ -3225,6 +3263,7 @@ const ChatQueuedTasksSchema = z.array(z.unknown()).transform((tasks) =>
 // fields optional so callers can distinguish an older server from an empty
 // queue. A malformed queue row is ignored without discarding a valid head.
 export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
+  steer_turn_id: z.string().optional().catch(""),
   task_id: z.string().optional(),
   status: z.string().optional(),
   created_at: z.string().optional(),
@@ -3320,6 +3359,7 @@ export const PrioritizeQueuedChatTaskResponseSchema:
   z.ZodType<PrioritizeQueuedChatTaskResponse> = z.object({
     task_id: z.string(),
     active_task_id: z.string().optional(),
+    steer_status: ChatSteerStatusSchema,
   }).loose();
 
 export const EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE:
@@ -3398,7 +3438,9 @@ export const StoredAgentDraftSchema = z.object({
     .catch("private"),
   member_ids: z.array(z.string()).catch([]),
   team_ids: z.array(z.string()).catch([]),
-  qoder_agent_id: z.string().catch(""),
+  environment_id: z.string().optional().catch(undefined),
+  remote_agent_id: z.string().optional().catch(undefined),
+  qoder_agent_id: z.string().optional().catch(undefined),
   applied_message_id: z.string().nullable().catch(null),
   dismissed_message_id: z.string().nullish().catch(null),
 }).loose();

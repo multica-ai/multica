@@ -222,7 +222,7 @@ export function AgentDetailInspector({
   });
 
   const {
-    qoderRuntime,
+    managedRuntime,
     canDiscoverRuntimeModels,
     runtimeOptions,
     changeModel,
@@ -232,10 +232,9 @@ export function AgentDetailInspector({
     (state) => state.agentConversationStartersSupported,
   );
   const showStarters = conversationStartersEnabled;
-  // Qoder agents keep their own runtime_config schema, which the server
-  // validates, so the choice is not offered there.
+  // Managed runtimes validate their own provider-specific runtime_config.
   const minimalBriefOffered =
-    useFeatureEnabled(MINIMAL_RUNTIME_BRIEF_FLAG, false) && !qoderRuntime;
+    useFeatureEnabled(MINIMAL_RUNTIME_BRIEF_FLAG, false) && !managedRuntime;
   const startersComplete = starters.every(
     (item) => item.label.trim() && item.prompt.trim(),
   );
@@ -394,7 +393,11 @@ export function AgentDetailInspector({
           <SettingsSection
             title={t(($) => $.inspector.section_execution)}
             description={
-              qoderRuntime ? t(($) => $.inspector.qoder_execution_note) : undefined
+              runtime?.provider === "agents_api"
+                ? t(($) => $.inspector.agents_api_execution_note)
+                : runtime?.provider === "qoder_cloud"
+                  ? t(($) => $.inspector.qoder_execution_note)
+                  : undefined
             }
           >
             <SettingsCard>
@@ -409,11 +412,11 @@ export function AgentDetailInspector({
                   runtimes={runtimeOptions}
                   members={members}
                   currentUserId={currentUserId}
-                  canEdit={canEdit && !qoderRuntime}
+                  canEdit={canEdit && !managedRuntime}
                   onChange={changeRuntime}
                 />
               </SettingsRow>
-              {qoderRuntime ? null : (
+              {managedRuntime ? null : (
                 <>
                   <SettingsRow
                     label={t(($) => $.inspector.prop_model)}

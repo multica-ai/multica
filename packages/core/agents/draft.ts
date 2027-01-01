@@ -1,3 +1,5 @@
+import { isManagedCloudProvider } from "../runtimes/managed-cloud";
+import { agentsApiAgentId, agentsApiEnvironmentId } from "../runtimes/agents-api-binding";
 import { qoderAgentId } from "./qoder-runtime-config";
 import { isRuntimeUsableForUser } from "../runtimes/access";
 import type {
@@ -19,7 +21,7 @@ import {
 // without types/ having to import from agents/.
 export type { AgentPermissionScope };
 
-const QODER_PROVIDER = "qoder_cloud";
+
 
 /**
  * The in-progress configuration of an agent being created. Shared by every
@@ -35,7 +37,9 @@ export interface AgentDraft {
   /** Stable across edits, even while an explicit avatar overrides it. */
   defaultAvatarUrl?: string;
   runtimeId: string;
-  qoderAgentId: string;
+  remoteAgentId: string;
+  environmentId?: string;
+  qoderAgentId?: string;
   model: string;
   /** Runtime-native reasoning/effort token, scoped to `model`. */
   thinkingLevel: string;
@@ -48,6 +52,12 @@ export interface AgentDraft {
   teamIds: Set<string>;
 }
 
+export function getDraftRemoteAgentId(draft: AgentDraft, provider?: string): string {
+  // Qoder drafts saved with the shared remote ID remain usable on their original runtime.
+  if (provider === "qoder_cloud") return draft.qoderAgentId ?? draft.remoteAgentId;
+  return provider === "agents_api" ? draft.remoteAgentId : "";
+}
+
 export const EMPTY_AGENT_DRAFT: AgentDraft = {
   name: "",
   description: "",
@@ -55,7 +65,7 @@ export const EMPTY_AGENT_DRAFT: AgentDraft = {
   conversationStarters: [],
   avatarUrl: null,
   runtimeId: "",
-  qoderAgentId: "",
+  remoteAgentId: "",
   model: "",
   thinkingLevel: "",
   serviceTier: "",
@@ -81,7 +91,9 @@ export function applyDraftRuntimeChange(
   return {
     ...draft,
     runtimeId,
-    qoderAgentId: "",
+    remoteAgentId: "",
+    environmentId: "",
+    qoderAgentId: undefined,
     model: "",
     thinkingLevel: "",
     serviceTier: "",
@@ -192,13 +204,8 @@ export function buildDuplicateDraft(
     canAddInvocationMembers?: boolean;
   },
 ): AgentDraft {
-  const keepsRuntime =
-    !!source.runtime_id &&
-    options.runtimes.some(
-      (runtime) =>
-        runtime.id === source.runtime_id &&
-        isRuntimeUsableForUser(runtime, options.currentUserId),
-    );
+  const sourceRuntime = options.runtimes.find((runtime) => runtime.id === source.runtime_id);
+  const keepsRuntime = sourceRuntime && isRuntimeUsableForUser(sourceRuntime, options.currentUserId);
   return {
     ...EMPTY_AGENT_DRAFT,
     name: `${source.name}${options.nameSuffix}`,
@@ -209,7 +216,11 @@ export function buildDuplicateDraft(
     runtimeId: keepsRuntime
       ? (source.runtime_id as string)
       : options.fallbackRuntimeId,
-    qoderAgentId: keepsRuntime ? qoderAgentId(source.runtime_config) : "",
+    environmentId: keepsRuntime && sourceRuntime.provider === "agents_api" ? agentsApiEnvironmentId(source.runtime_config) : "",
+    remoteAgentId: keepsRuntime && sourceRuntime.provider === "agents_api" ? agentsApiAgentId(source.runtime_config) : "",
+    ...(keepsRuntime && sourceRuntime.provider === "qoder_cloud"
+      ? { qoderAgentId: qoderAgentId(source.runtime_config) }
+      : {}),
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
@@ -236,20 +247,18 @@ export function buildCreateAgentRequest(options: {
   duplicateSource?: AgentDetail | null;
 }): CreateAgentRequest {
   const { runtimeId, runtimeProvider, template, duplicateSource } = options;
-  const qoder = runtimeProvider === QODER_PROVIDER;
-  // The Qoder bridge refuses skills and execution overrides, and the form
-  // hides them once Qoder is chosen.
-  const draft: AgentDraft = qoder
+  const managedCloud = isManagedCloudProvider(runtimeProvider);
+  // Remote execution options stay on the provider. Agents API also supports Multica workspace skills.
+  const draft: AgentDraft = managedCloud
     ? {
         ...options.draft,
         model: "",
         thinkingLevel: "",
         serviceTier: "",
-        skillIds: new Set(),
+        skillIds: runtimeProvider === "agents_api" ? options.draft.skillIds : new Set(),
       }
-    : runtimeProvider
-      ? { ...options.draft, qoderAgentId: "" }
-      : options.draft;
+    : options.draft;
+  const remoteAgentId = getDraftRemoteAgentId(draft, runtimeProvider);
   const request: CreateAgentRequest = {
     name: draft.name.trim(),
     description: draft.description.trim(),
@@ -264,7 +273,9 @@ export function buildCreateAgentRequest(options: {
       : {}),
     avatar_url: draft.avatarUrl ?? draft.defaultAvatarUrl,
     runtime_id: runtimeId,
-    ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
+    ...(remoteAgentId ? {
+      runtime_config: runtimeProvider === "agents_api" ? { agent_id: remoteAgentId, environment_id: draft.environmentId } : { qoder_agent_id: remoteAgentId },
+    } : {}),
     model: draft.model.trim() || undefined,
     thinking_level: draft.thinkingLevel.trim() || undefined,
     service_tier: draft.serviceTier.trim() || undefined,
@@ -275,7 +286,7 @@ export function buildCreateAgentRequest(options: {
     template,
   };
   if (duplicateSource) {
-    if (!qoder && duplicateSource.custom_args.length > 0) {
+    if (!managedCloud && duplicateSource.custom_args.length > 0) {
       request.custom_args = duplicateSource.custom_args;
     }
     const sourceConcurrency = duplicateSource.max_concurrent_tasks;

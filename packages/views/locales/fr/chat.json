@@ -60,11 +60,16 @@
   "queue": {
     "title_one": "{{count}} message en file d'attente",
     "title_other": "{{count}} messages en file d'attente",
+    "attachment": "Pièce jointe",
     "clear": "Tout effacer",
     "steer": "Envoyer maintenant (arrête la réponse)",
     "steer_unavailable": "Disponible après le début de la réponse",
     "steer_no_permission": "Vous n'avez plus l'autorisation d'exécuter cet agent",
     "steer_unavailable_toast": "Envoi immédiat indisponible. Actualisation de la file.",
+    "native_steer": "Réorienter",
+    "waiting_to_steer": "En attente de réorientation…",
+    "steer_unconfirmed": "Impossible de confirmer la réorientation. Actualisez la conversation avant tout nouvel envoi.",
+    "steer_still_queued": "Ce tour est indisponible. Votre message reste dans la file d’attente.",
     "edit": "Modifier le message en file d'attente",
     "remove": "Retirer le message de la file d'attente",
     "more": "Plus d'actions sur la file d'attente",
@@ -84,6 +89,14 @@
     "cancel_edit": "Annuler"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "En attente du démarrage de la tâche initiale.",
+      "submitted": "Message soumis. En attente de confirmation par ContextDB Agents API.",
+      "accepted": "Message accepté. En attente de sa prise en compte par l’agent.",
+      "applied": "Message pris en compte dans l’exécution en cours.",
+      "rejected": "Réorientation refusée. Votre message est conservé. Consultez la réponse en cours avant d’envoyer un autre message.",
+      "unknown": "Réception incertaine. Actualisez la conversation avant tout nouvel envoi."
+    },
     "jump_to_latest": "Aller au plus récent",
     "new_reply": "Nouvelle réponse",
     "show_details": "Afficher les détails",
@@ -329,6 +342,7 @@
       "queued": "En file d'attente",
       "waiting_local_directory": "En attente du répertoire local",
       "waiting_local_directory_reason": "En attente de {{reason}}",
+      "waiting_remote_turn": "En attente du démarrage d’ContextDB Agents API",
       "starting_up": "Démarrage",
       "thinking": "Réflexion",
       "typing": "Rédaction"

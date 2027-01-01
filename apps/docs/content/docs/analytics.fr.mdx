@@ -22,12 +22,13 @@ Passer sur l'onglet Erreurs ajoute `?tab=errors` à l'adresse : le lien que vous
 
 ## Onglet Consommation
 
-Quatre chiffres en haut :
+Les indicateurs de consommation figurent en haut de la page.
 
 | Carte | Contenu |
 | --- | --- |
 | **Coût** | Coût estimé en USD ; voir [Calcul du coût](#calcul-du-coût). Sous **Toute attribution**, indique la part déclenchée par les squads lorsqu'ils ont une consommation ; filtré sur un squad, précise que les membres délégués sont inclus |
 | **Tokens** | Total des tokens d'entrée, de sortie, de lecture et d'écriture de cache, avec l'entrée et la sortie détaillées en dessous |
+| **Credit** | Somme des crédits déclarés par les runtimes pour la période, le projet et l’attribution sélectionnés. Ouvrez un runtime pour voir son total. |
 | **Temps d'exécution** | Durée cumulée des exécutions terminées, du début à la fin de chacune |
 | **Exécutions** | Exécutions terminées sur la période, et combien ont échoué |
 
@@ -35,7 +36,7 @@ Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions
 
 La carte de tendance affiche Tokens, Coût, Temps ou Exécutions sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi, et la semaine en cours, pas encore terminée, est dessinée plus pâle ; au survol, la barre est marquée comme partielle avec le nombre de jours écoulés sur 7.
 
-Le **Classement** liste les tokens, le coût, le temps et les exécutions, triés selon l'une de ces quatre valeurs. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :
+Le **Classement** liste les tokens, le coût, le temps et les exécutions, triés selon la mesure choisie. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :
 
 - Par **Agents**, deux lignes agrégées maintiennent la concordance avec les totaux du haut :
   - **Agents supprimés** : la consommation des agents supprimés depuis, fusionnée en une ligne.
@@ -90,6 +91,7 @@ Si le daemon confirme que le fournisseur a refusé la première requête de Code
 
 Ouvrez **Runtimes** et entrez dans la page de détail d'un runtime pour voir sa consommation. Celle d'un runtime privé n'est visible que par son propriétaire ; celle d'un runtime public est visible par tous les membres.
 
+- Si la période ne contient que des crédits, les synthèses de l’espace de travail et du runtime affichent un tiret (—) pour les tokens et le coût. Ces deux mesures restent disponibles dans le graphique.
 - En haut : **Coût**, **Économies de cache** et **Tokens**. Le coût est comparé à la période précédente de même durée. Les économies de cache estiment combien les lectures de cache auraient coûté de plus au tarif d'entrée normal, avec le taux de succès du cache en dessous.
 - **Quand ce runtime a dépensé** : coût ou tokens par jour ou par semaine. La vue **Carte de chaleur** colore un carré par jour des 26 dernières semaines selon son coût, sans tenir compte de la période choisie au-dessus.
 - **Par agent** et **Par modèle** : à quels agents et à quels modèles est allé le coût de la période.

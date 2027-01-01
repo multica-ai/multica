@@ -2,6 +2,7 @@
 
 import type { AgentRuntime } from "@multica/core/types";
 import { ModelDropdown } from "../../agents/components/model-dropdown";
+import { AgentsApiAgentSelect } from "../../agents/components/agents-api-agent-select";
 import { RuntimePicker } from "../../agents/components/runtime-picker";
 import { CompactRuntimeRow } from "./compact-runtime-row";
 
@@ -9,6 +10,18 @@ export interface MikaRuntimeSelection {
   runtimeId: string;
   /** Empty means "whatever the runtime defaults to". */
   model: string;
+  /** The selected remote agent supplies the model and tools. */
+  agentId?: string;
+  environmentId?: string;
+}
+
+export function canStartMikaWithSelection(
+  selection: MikaRuntimeSelection,
+  runtimes: AgentRuntime[],
+): boolean {
+  const runtime = runtimes.find((item) => item.id === selection.runtimeId);
+  if (!runtime) return false;
+  return runtime.provider !== "agents_api" || (!!selection.agentId && !!selection.environmentId);
 }
 
 /**
@@ -53,6 +66,7 @@ export function MikaRuntimeChoice({
     onChange({
       runtimeId,
       model: runtimeId === value.runtimeId ? value.model : "",
+      agentId: "",
     });
   };
 
@@ -87,14 +101,25 @@ export function MikaRuntimeChoice({
           disabled={disabled}
         />
       )}
-      <ModelDropdown
-        workspaceSlug={workspaceSlug}
-        runtimeId={value.runtimeId || null}
-        runtimeOnline={selected?.status === "online"}
-        value={value.model}
-        onChange={(model) => onChange({ ...value, model })}
-        disabled={!value.runtimeId || disabled}
-      />
+      {selected?.provider === "agents_api" ? (
+        <AgentsApiAgentSelect
+          environmentId={value.environmentId ?? ""}
+          onEnvironmentChange={(environmentId) => onChange({ ...value, environmentId })}
+          workspaceId={selected?.workspace_id}
+          value={value.agentId ?? ""}
+          onChange={(agentId) => onChange({ ...value, agentId, model: "" })}
+          disabled={disabled}
+        />
+      ) : (
+        <ModelDropdown
+          workspaceSlug={workspaceSlug}
+          runtimeId={value.runtimeId || null}
+          runtimeOnline={selected?.status === "online"}
+          value={value.model}
+          onChange={(model) => onChange({ ...value, model })}
+          disabled={!value.runtimeId || disabled}
+        />
+      )}
     </div>
   );
 }

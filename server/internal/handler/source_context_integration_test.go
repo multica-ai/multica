@@ -54,6 +54,58 @@ func TestCommentSubIssueRejectsNULOnlyTitle(t *testing.T) {
 	}
 }
 
+func TestAgentsAPICommentQuickCreateAdmission(t *testing.T) {
+	source := dbfx.Issue(t, "source issue")
+	root := dbfx.Comment(t, source, "original thread")
+	anchor := dbfx.Comment(t, source, "selected reply", testutil.Cols{"parent_id": root})
+	runtime := dbfx.Runtime(t, "Agents API", testutil.Cols{"provider": agentsAPIProviderID})
+	agent := dbfx.Agent(t, "remote agent", runtime, testutil.Cols{"runtime_config": `{"agent_id":"agent_a"}`})
+	var preview sourceContextPreviewResponse
+	testutil.Call(t, testHandler.PreviewCommentSubIssue, withURLParam(newRequest(http.MethodGet,
+		"/api/comments/"+anchor+"/sub-issue-preview", nil), "commentId", anchor)).Want(http.StatusOK).JSON(&preview)
+	create := func(files []string) *testutil.Response {
+		return testutil.Call(t, testHandler.CreateCommentSubIssue, withURLParam(newRequest(http.MethodPost,
+			"/api/comments/"+anchor+"/sub-issues", map[string]any{
+				"mode": "agent", "capture_token": preview.CaptureToken,
+				"quick_create": map[string]any{"prompt": "write the follow-up", "agent_id": agent, "attachment_ids": files},
+			}), "commentId", anchor))
+	}
+	var rejection struct{ Code, Reason string }
+	create(nil).Want(422).JSON(&rejection)
+	if rejection.Code != "source_context_quick_create_unsupported" {
+		t.Fatalf("old bridge: %+v", rejection)
+	}
+	dbfx.Exec(t, `UPDATE agent_runtime SET metadata=jsonb_build_object('capabilities',jsonb_build_array($2::text)) WHERE id=$1`, runtime, protocol.DaemonCapabilitySourceContextQuickCreateV1)
+	create([]string{source}).Want(422).JSON(&rejection)
+	if rejection.Code != "agent_unavailable" || !strings.Contains(rejection.Reason, "attachments") {
+		t.Fatalf("new attachment: %+v", rejection)
+	}
+	var count int
+	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id=$1`, agent).Scan(&count)
+	if count != 0 {
+		t.Fatal("rejected draft was enqueued")
+	}
+	var captureCount int
+	dbfx.QueryRow(t, `SELECT count(*) FROM issue_source_context WHERE source_issue_id=$1`, source).Scan(&captureCount)
+	if captureCount != 0 {
+		t.Fatal("rejected draft left a capture")
+	}
+
+	var accepted QuickCreateIssueResponse
+	create(nil).Want(http.StatusAccepted).JSON(&accepted)
+	dbfx.Exec(t, `UPDATE comment SET content='edited later' WHERE id=$1`, anchor)
+	var raw []byte
+	dbfx.QueryRow(t, `SELECT snapshot FROM issue_source_context WHERE origin_task_id=$1`, accepted.TaskID).Scan(&raw)
+	var snapshot service.SourceContextSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.SourceIssue.ID != source || snapshot.AnchorCommentID != anchor || len(snapshot.CommentThread) != 2 ||
+		snapshot.CommentThread[0].Content != "original thread" || snapshot.CommentThread[1].Content != "selected reply" {
+		t.Fatal("queued task did not retain its approved branch point")
+	}
+}
+
 func TestCommentSourceContextLifecycle(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

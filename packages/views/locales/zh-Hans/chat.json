@@ -57,11 +57,16 @@
   },
   "queue": {
     "title_other": "{{count}} 条排队消息",
+    "attachment": "附件",
     "clear": "全部清空",
     "steer": "立即发送（停止当前回复）",
     "steer_unavailable": "当前回复开始后可立即发送",
     "steer_no_permission": "你已没有运行该智能体的权限",
     "steer_unavailable_toast": "暂时无法立即发送，正在刷新队列。",
+    "native_steer": "引导",
+    "waiting_to_steer": "等待引导...",
+    "steer_unconfirmed": "无法确认引导结果。请刷新对话后再决定是否重发。",
+    "steer_still_queued": "当前轮次暂时无法引导，消息已保留在队列中。",
     "edit": "编辑排队消息",
     "remove": "移除排队消息",
     "more": "更多队列操作",
@@ -81,6 +86,14 @@
     "cancel_edit": "取消"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "正在等待原任务开始运行。",
+      "submitted": "已提交，等待 ContextDB Agents API 确认。",
+      "accepted": "已接收，等待智能体使用这条消息。",
+      "applied": "这条消息已用于当前运行。",
+      "rejected": "引导未获接受，原消息已保留。请查看当前回复，再决定是否发送后续消息。",
+      "unknown": "送达情况未知。请刷新对话后再决定是否重发。"
+    },
     "jump_to_latest": "跳到最新",
     "new_reply": "新回复",
     "show_details": "查看详情",
@@ -321,6 +334,7 @@
       "queued": "排队中",
       "waiting_local_directory": "等待本地目录释放",
       "waiting_local_directory_reason": "等待 {{reason}}",
+      "waiting_remote_turn": "等待 ContextDB Agents API 开始运行",
       "starting_up": "启动中",
       "thinking": "思考中",
       "typing": "输入中"

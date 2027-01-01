@@ -1,4 +1,12 @@
 {
+  "tool_approval": {
+    "waiting": "等待核准",
+    "allow": "允許這次",
+    "deny": "拒絕這次",
+    "submitted": "已收到決定",
+    "load_failed": "無法讀取工具核准狀態。",
+    "decision_failed": "無法確認決定，請核對目前的請求後再試一次。"
+  },
   "daemon_setup": {
     "loading": "正在載入連線設定...",
     "error": "無法載入連線設定。請檢查網路，系統會自動重試。",

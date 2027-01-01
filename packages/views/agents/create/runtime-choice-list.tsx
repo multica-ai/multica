@@ -1,5 +1,6 @@
 "use client";
 
+import { CONTEXTDB_AGENTS_API_NAME, CONTEXTDB_AGENTS_API_VENDOR } from "@multica/core/runtimes";
 import { useState, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -14,7 +15,8 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from "@multica/ui/icons";
-import type { QoderConnection } from "@multica/core/runtimes/qoder";
+import type { ManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
+import type { ManagedConnectionStatus } from "@multica/core/runtimes/managed-cloud";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { Badge as UIBadge } from "@multica/ui/components/ui/badge";
 import { cn } from "@multica/ui/lib/utils";
@@ -31,17 +33,17 @@ import {
   type HarnessOption,
 } from "./runtime-choice";
 
-export type QoderChoiceState =
+export type ManagedChoiceState =
   | "not_configured"
   | "starting"
   | "ready"
   | "error"
   | "stopped";
 
-export function qoderChoiceState(
-  connection: QoderConnection,
+export function managedChoiceState(
+  connection: ManagedConnectionStatus,
   runtimeOnline: boolean,
-): QoderChoiceState {
+): ManagedChoiceState {
   if (!connection.available || !connection.configured) return "not_configured";
   if (!connection.enabled) return "stopped";
   if (connection.status === "error") return "error";
@@ -375,7 +377,8 @@ function MachineBlock({
   );
 }
 
-function QoderRow({
+function ManagedRuntimeRow({
+  provider = "qoder_cloud",
   connection,
   state,
   selected,
@@ -385,8 +388,9 @@ function QoderRow({
   onConnect,
   onManage,
 }: {
-  connection: QoderConnection;
-  state: QoderChoiceState;
+  provider?: ManagedCloudProvider;
+  connection: ManagedConnectionStatus;
+  state: ManagedChoiceState;
   selected: boolean;
   canManage: boolean;
   query: string;
@@ -419,7 +423,7 @@ function QoderRow({
       {state === "starting" ? (
         <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
       ) : null}
-      {t(($) => $.creation_studio.runtime_step.qoder_status[state])}
+      {t(($) => $.creation_studio.runtime_step.managed_status[state])}
     </Badge>
   );
 
@@ -451,11 +455,11 @@ function QoderRow({
     <>
       <Radio checked={selected} disabled={!ready} />
       <Tile dot={<span className={cn("size-2 rounded-full", TILE_DOT, dot)} />}>
-        <ProviderLogo provider="qoder_cloud" className="size-4" />
+        <ProviderLogo provider={provider} className="size-4" />
       </Tile>
       <span className="min-w-0 flex-1">
         <span className={cn("block truncate text-body", selected && "font-medium")}>
-          <Highlight text={QODER_NAME} query={query} />
+          <Highlight text={provider === "agents_api" ? CONTEXTDB_AGENTS_API_NAME : QODER_NAME} query={query} />
         </span>
         <span
           className={cn(
@@ -463,8 +467,9 @@ function QoderRow({
             errorText ? "text-destructive" : "text-muted-foreground",
           )}
         >
-          {errorText ||
-            t(($) => $.creation_studio.runtime_step.hosted_by, { vendor: "Qoder" })}
+          {errorText || t(($) => $.creation_studio.runtime_step.hosted_by, {
+            vendor: provider === "agents_api" ? CONTEXTDB_AGENTS_API_VENDOR : "Qoder",
+          })}
         </span>
       </span>
     </>
@@ -499,9 +504,10 @@ export interface RuntimeChoiceListProps {
   remotes: DeviceOption[];
   hiddenRemoteCount: number;
   cloud: HarnessOption[];
-  qoder: QoderConnection | null;
-  qoderState: QoderChoiceState | null;
+  qoder: ManagedConnectionStatus | null;
+  qoderState: ManagedChoiceState | null;
   qoderSelected: boolean;
+  agentsAPI?: Omit<Parameters<typeof ManagedRuntimeRow>[0], "provider" | "canManage" | "query">;
   selectedRuntimeId: string | null;
   query: string;
   currentUserId: string | null;
@@ -528,6 +534,7 @@ export function RuntimeChoiceList({
   qoder,
   qoderState,
   qoderSelected,
+  agentsAPI,
   selectedRuntimeId,
   query,
   currentUserId,
@@ -556,11 +563,12 @@ export function RuntimeChoiceList({
   const showWebRow = !localAvailable && !searching;
 
   const showQoder = !!qoder && !!qoderState && (!q || QODER_NAME.toLowerCase().includes(q));
+  const showAgentsAPI = !!agentsAPI && (!q || CONTEXTDB_AGENTS_API_NAME.toLowerCase().includes(q));
   const matchedCloud = cloud.filter((option) => harnessMatches(option, "", query));
   const soon = COMING_SOON.filter((item) => !q || item.name.toLowerCase().includes(q));
 
   const showMachines = matchedDevices.length > 0 || showWebRow || !searching;
-  const showCloud = showQoder || matchedCloud.length > 0 || soon.length > 0;
+  const showCloud = showQoder || showAgentsAPI || matchedCloud.length > 0 || soon.length > 0;
 
   if (!showMachines && !showCloud) {
     return (
@@ -675,10 +683,10 @@ export function RuntimeChoiceList({
           <GroupHeader
             icon={Cloud}
             title={t(($) => $.creation_studio.runtime_step.groups.cloud)}
-            count={(showQoder ? 1 : 0) + matchedCloud.length}
+            count={Number(showQoder) + Number(showAgentsAPI) + matchedCloud.length}
           />
           {showQoder && qoder && qoderState ? (
-            <QoderRow
+            <ManagedRuntimeRow
               connection={qoder}
               state={qoderState}
               selected={qoderSelected}
@@ -688,6 +696,9 @@ export function RuntimeChoiceList({
               onConnect={onConnectQoder}
               onManage={onManageQoder}
             />
+          ) : null}
+          {showAgentsAPI && agentsAPI ? (
+            <ManagedRuntimeRow {...agentsAPI} provider="agents_api" canManage={canManage} query={query} />
           ) : null}
           {matchedCloud.map((option) => (
             <HarnessRow

@@ -320,7 +320,7 @@ type Handler struct {
 	PATCache                     *auth.PATCache
 	DaemonTokenCache             *auth.DaemonTokenCache
 	MembershipCache              *auth.MembershipCache
-	QoderRateLimiter             WebhookRateLimiter
+	ManagedCloudRateLimiter      WebhookRateLimiter
 	WebhookDispatchScheduler     WebhookDispatchScheduler
 	WebhookIPRateLimiter         WebhookRateLimiter
 	WebhookAbsoluteIPRateLimiter WebhookRateLimiter
@@ -623,7 +623,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		Storage:                      store,
 		CFSigner:                     cfSigner,
 		Analytics:                    analyticsClient,
-		QoderRateLimiter:             NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 6, Window: time.Minute}),
+		ManagedCloudRateLimiter:      NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 6, Window: time.Minute}),
 		WebhookDispatchScheduler:     NewMemoryWebhookDispatchScheduler(DefaultWebhookDispatchSchedule()),
 		WebhookIPRateLimiter:         NewMemoryWebhookIPRateLimiter(DefaultWebhookIPRateLimit()),
 		WebhookAbsoluteIPRateLimiter: NewMemoryWebhookAbsoluteIPRateLimiter(DefaultWebhookAbsoluteIPRateLimit()),
@@ -1107,6 +1107,10 @@ func countOwners(members []db.Member) int {
 }
 
 func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID string) (db.Member, error) {
+	return getWorkspaceMemberWithQueries(ctx, h.Queries, userID, workspaceID)
+}
+
+func getWorkspaceMemberWithQueries(ctx context.Context, q *db.Queries, userID, workspaceID string) (db.Member, error) {
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
 		return db.Member{}, err
@@ -1115,7 +1119,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return db.Member{}, err
 	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
@@ -1124,7 +1128,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	}
 	// A machine credential authenticates as its owner; its role is capped at
 	// what the people behind it could do.
-	return middleware.CapMachineRole(ctx, h.Queries, member)
+	return middleware.CapMachineRole(ctx, q, member)
 }
 
 // patBoundToOtherWorkspace reports whether r was authenticated by a

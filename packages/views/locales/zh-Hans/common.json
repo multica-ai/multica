@@ -1,4 +1,12 @@
 {
+  "tool_approval": {
+    "waiting": "等待批准",
+    "allow": "允许本次",
+    "deny": "拒绝本次",
+    "submitted": "已收到决定",
+    "load_failed": "无法读取工具审批状态。",
+    "decision_failed": "未能确认决定，请核对当前请求后重试。"
+  },
   "daemon_setup": {
     "loading": "正在加载连接配置...",
     "error": "无法加载连接配置。请检查网络，系统会自动重试。",

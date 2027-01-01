@@ -246,6 +246,10 @@ func (h *Handler) loadSkillVersion(w http.ResponseWriter, r *http.Request, q *db
 }
 
 func (h *Handler) GetSkillVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Actor-Source") == "task_token" {
+		writeError(w, http.StatusForbidden, "task tokens may only read the currently bound skill version")
+		return
+	}
 	skill, ok := h.loadSkillForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return

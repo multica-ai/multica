@@ -183,6 +183,31 @@ describe("WSClient", () => {
     );
   });
 
+  it("dispatches legacy Agents API previews with their canonical transcript types", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onMessage = vi.fn();
+    ws.on("task:message", onMessage);
+    ws.connect();
+
+    const messages = [
+      { seq: 1, type: "agent.thinking", content: "Considering the error output" },
+      { seq: 2, type: "agent.message", content: "Complete" },
+      { seq: 3, type: "error", content: "Session unavailable" },
+    ];
+    const task = { task_id: "task-1", issue_id: "issue-1" };
+    for (const message of messages) {
+      FakeWebSocket.lastInstance!.onmessage?.({
+        data: JSON.stringify({ type: "task:message", payload: { ...task, ...message } }),
+      });
+    }
+    expect(onMessage.mock.calls.map(([payload]) => payload)).toEqual([
+      { ...task, ...messages[0], type: "thinking" },
+      { ...task, ...messages[1], type: "text" },
+      { ...task, ...messages[2] },
+    ]);
+    ws.disconnect();
+  });
+
   it("passes actor_id and actor_type to event handlers", () => {
     const ws = new WSClient("ws://example.test/ws");
     ws.setAuth("tok", "acme");

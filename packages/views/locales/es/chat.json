@@ -60,11 +60,16 @@
   "queue": {
     "title_one": "{{count}} mensaje en cola",
     "title_other": "{{count}} mensajes en cola",
+    "attachment": "Archivo adjunto",
     "clear": "Limpiar todo",
     "steer": "Enviar ahora (detiene la respuesta)",
     "steer_unavailable": "Disponible cuando comience la respuesta",
     "steer_no_permission": "Ya no tienes permiso para ejecutar este agente",
     "steer_unavailable_toast": "Envío inmediato no disponible. Actualizando la cola.",
+    "native_steer": "Añadir al turno actual",
+    "waiting_to_steer": "Esperando para añadir el mensaje…",
+    "steer_unconfirmed": "No se pudo confirmar la entrega. Actualiza este chat antes de volver a enviar el mensaje.",
+    "steer_still_queued": "El turno no está disponible. Tu mensaje sigue en la cola.",
     "edit": "Editar mensaje en cola",
     "remove": "Quitar mensaje en cola",
     "more": "Más acciones de la cola",
@@ -84,6 +89,14 @@
     "cancel_edit": "Cancelar"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "Esperando a que empiece el turno original.",
+      "submitted": "Mensaje enviado. Esperando la confirmación de ContextDB Agents API.",
+      "accepted": "Mensaje aceptado. Esperando a que el agente lo utilice.",
+      "applied": "Mensaje aplicado a la ejecución actual.",
+      "rejected": "El mensaje se ha rechazado. Se ha guardado el original. Revisa la respuesta actual antes de enviar otro mensaje.",
+      "unknown": "Se desconoce si el mensaje se ha entregado. Actualiza este chat antes de volver a enviarlo."
+    },
     "jump_to_latest": "Ir a lo más reciente",
     "new_reply": "Nueva respuesta",
     "show_details": "Mostrar detalles",
@@ -329,6 +342,7 @@
       "queued": "En cola",
       "waiting_local_directory": "Esperando el directorio local",
       "waiting_local_directory_reason": "Esperando {{reason}}",
+      "waiting_remote_turn": "Esperando a que ContextDB Agents API se inicie",
       "starting_up": "Iniciando",
       "thinking": "Pensando",
       "typing": "Escribiendo"

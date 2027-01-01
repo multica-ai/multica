@@ -2412,6 +2412,7 @@ describe("credits usage", () => {
   });
 
   it("formats credits by magnitude", () => {
+    expect(formatCredits(0.001)).toBe("0.001");
     expect(formatCredits(0.125)).toBe("0.13");
     expect(formatCredits(250.4)).toBe("250");
     expect(formatCredits(12_500)).toBe(formatTokens(12_500));
@@ -2421,5 +2422,22 @@ describe("credits usage", () => {
     expect(hasTokenFigure({ tokens: 0, credits: new Map([["qoder_cloud", 1]]) })).toBe(false);
     expect(hasTokenFigure({ tokens: 10, credits: new Map([["qoder_cloud", 1]]) })).toBe(true);
     expect(hasTokenFigure({ tokens: 0, credits: new Map() })).toBe(true);
+  });
+
+  it("shows confirmed Agents API platform credits without tokens or a USD estimate", () => {
+    const run = { provider: "agents_api", model: "", input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, credits_micros: 2_000_000 };
+    const s = summarizeTaskUsage([run])!;
+    expect(s.credits).toEqual(new Map([["agents_api", 2]]));
+    expect(s.cost).toBe(0);
+    expect(hasTokenFigure(s)).toBe(false);
+    expect(formatSpend(s, label)).toBe("2 agents_api credits");
+  });
+
+  it("keeps custom model tokens separate from platform credits even for a known model name", () => {
+    const custom = { ...zeroUsage, provider: "agents_api", model: "gpt-5", input_tokens: 12, output_tokens: 3 };
+    const s = summarizeTaskUsage([custom, { ...qoder, provider: "agents_api" }])!;
+    expect(s.tokens).toBe(15);
+    expect(s.cost).toBe(0);
+    expect(formatSpend(s, label)).toBe("1.25 agents_api credits");
   });
 });

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, ApiError } from "@multica/core/api";
+import { api, ApiError, errorCode } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { recordChatSteerReceipt } from "@multica/core/chat/message-cache";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { chatKeys } from "@multica/core/chat/queries";
 import {
   prioritizePendingChatTask,
@@ -40,11 +42,21 @@ type CancelOptions = {
 
 export function useChatTaskActions(
   activeSessionId: string | null,
+  visiblePending: ChatPendingTask | undefined,
+  sessionRuntimeId: string | undefined,
   enqueueLocalRestore: EnqueueLocalRestore,
 ) {
   const { t } = useT("chat");
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
+
+  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: !!wsId && !!sessionRuntimeId });
+  const nativeSteer = typeof visiblePending?.steer_turn_id === "string" ||
+    (visiblePending?.steer_turn_id === undefined &&
+      runtimes?.some((runtime) => runtime.id === sessionRuntimeId && runtime.provider === "agents_api"));
+  const waitingForTurn = nativeSteer && !visiblePending?.steer_turn_id &&
+    (visiblePending?.status === "queued" || visiblePending?.status === "dispatched" || visiblePending?.status === "running");
+  const displayPendingTask = waitingForTurn ? { ...visiblePending, status: "waiting_remote_turn" } : visiblePending;
 
   const cancelChatTask = useCallback(
     async (
@@ -198,19 +210,44 @@ export function useChatTaskActions(
 
   const handleSendQueuedTaskNow = useCallback(
     async (taskId: string) => {
-      if (!activeSessionId) return;
+      const visibleHeadId = visiblePending?.task_id;
+      if (!activeSessionId || !visibleHeadId) return;
       const pendingKey = chatKeys.pendingTask(activeSessionId);
-      await qc.cancelQueries({ queryKey: pendingKey });
-      const pendingSnapshot = qc.getQueryData<ChatPendingTask>(pendingKey);
-      qc.setQueryData<ChatPendingTask>(
-        pendingKey,
-        (old) => prioritizePendingChatTask(old, taskId),
-      );
-      let prioritizeSucceeded = false;
       try {
-        const result = await api.prioritizeQueuedChatTask(activeSessionId, taskId);
+        const turnId = visiblePending.steer_turn_id;
+        const result = turnId
+          ? await api.prioritizeQueuedChatTask(activeSessionId, taskId, visibleHeadId, turnId)
+          : await api.prioritizeQueuedChatTask(activeSessionId, taskId, visibleHeadId);
         if (result.task_id !== taskId) throw new Error("invalid prioritize response");
-        prioritizeSucceeded = true;
+        if (result.steer_status !== undefined) {
+          const status = result.steer_status;
+          const queued = visiblePending.queued_tasks?.find((task) => task.task_id === taskId);
+          recordChatSteerReceipt(qc, activeSessionId, taskId, queued?.message_id, status);
+          qc.setQueryData<ChatPendingTask>(pendingKey, (old) => old?.queued_tasks
+            ? { ...old, queued_tasks: old.queued_tasks.filter((task) => task.task_id !== taskId) }
+            : old);
+          // The original bubble may be outside the loaded page of history.
+          const label = t(($) => $.message_list.steer_receipt[status]);
+          if (status === "rejected") toast.error(label);
+          else if (status === "unknown") toast.warning(label);
+          else toast.message(label);
+          return;
+        }
+        // A legacy response can request cancellation even for a native runtime.
+        // After a reload, wait for the session's runtime before acting on that instruction.
+        if (typeof turnId === "string" || (result.active_task_id && result.active_task_id !== visibleHeadId)) {
+          toast.error(t(($) => $.queue.steer_unconfirmed));
+          return;
+        }
+        if (sessionRuntimeId) {
+          const runtimes = wsId ? await qc.ensureQueryData(runtimeListOptions(wsId)) : undefined;
+          const runtime = runtimes?.find((row) => row.id === sessionRuntimeId);
+          if (runtime?.provider === "agents_api" || (!runtime && result.active_task_id)) {
+            toast.error(t(($) => $.queue.steer_unconfirmed));
+            return;
+          }
+        }
+        qc.setQueryData<ChatPendingTask>(pendingKey, (old) => prioritizePendingChatTask(old, taskId));
         if (result.active_task_id) {
           const cancelled = await cancelChatTask(result.active_task_id, activeSessionId, {
             restoreDraftToInput: true,
@@ -227,22 +264,26 @@ export function useChatTaskActions(
           }
         }
       } catch (err) {
-        if (!prioritizeSucceeded) qc.setQueryData(pendingKey, pendingSnapshot);
         apiLogger.warn("sendQueuedTaskNow.error", {
           taskId,
           sessionId: activeSessionId,
           err,
         });
-        toast.error(
-          err instanceof ApiError && err.status === 409
-            ? t(($) => $.queue.steer_unavailable_toast)
-            : t(($) => $.queue.action_failed_toast),
-        );
+        const httpStatus = err instanceof ApiError ? err.status : undefined;
+        if (httpStatus === 403) toast.error(t(($) => $.queue.steer_no_permission));
+        else if (errorCode(err) === "steer_still_queued") toast.message(t(($) => $.queue.steer_still_queued));
+        else if (httpStatus === 409) toast.error(t(($) => $.queue.steer_unavailable_toast));
+        else toast.error(t(($) => $.queue.steer_unconfirmed));
       } finally {
-        qc.invalidateQueries({ queryKey: pendingKey });
+        // Also reconcile a lost response: the server may have promoted the message.
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: pendingKey }),
+          qc.invalidateQueries({ queryKey: chatKeys.messages(activeSessionId) }),
+          qc.invalidateQueries({ queryKey: chatKeys.messagesPage(activeSessionId) }),
+        ]);
       }
     },
-    [activeSessionId, cancelChatTask, qc, t],
+    [activeSessionId, cancelChatTask, qc, sessionRuntimeId, t, visiblePending, wsId],
   );
 
   const handleReorderQueuedTasks = useCallback(
@@ -322,6 +363,8 @@ export function useChatTaskActions(
   );
 
   return {
+    nativeSteer,
+    displayPendingTask,
     cancelChatTask,
     handleEditQueuedTask,
     handleUpdateQueuedTask,

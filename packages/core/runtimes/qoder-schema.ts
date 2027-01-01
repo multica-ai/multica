@@ -7,6 +7,11 @@ export const MAX_CONCURRENCY = 10;
 export const DEFAULT_RUN_TIMEOUT = 60;
 export const MIN_RUN_TIMEOUT = 5;
 export const MAX_RUN_TIMEOUT = 240;
+export const LIMIT_BOUNDS = {
+  maxConcurrency: MAX_CONCURRENCY,
+  minTimeout: MIN_RUN_TIMEOUT,
+  maxTimeout: MAX_RUN_TIMEOUT,
+};
 // A PAT only works against the region that issued it.
 export const QODER_REGIONS = {
   global: "https://api.qoder.com/api/v1/cloud",
@@ -94,4 +99,16 @@ export function parseQoderCatalog(data: unknown): QoderCatalogItem[] {
     { items: [] },
     { endpoint: "qoder/catalog" },
   ).items;
+}
+
+export function qoderConnectionBody(input: QoderInput) {
+  return {
+    name: input.name,
+    base_url: input.baseUrl,
+    environment_id: input.environmentId,
+    qoder_token: input.qoderToken,
+    github_tokens: input.githubTokens,
+    max_concurrency: input.maxConcurrency,
+    run_timeout_minutes: input.runTimeoutMinutes,
+  };
 }

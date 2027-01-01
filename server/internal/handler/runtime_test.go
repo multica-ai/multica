@@ -102,21 +102,9 @@ func TestGetRuntimeUsage_BucketsByUsageTime(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Pick a runtime bound to the fixture workspace.
-	var runtimeID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	var agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
+	runtimeID := dbfx.Runtime(t, "Usage buckets")
+	agentID := dbfx.Agent(t, "Usage buckets agent", runtimeID)
 
-	// Create an issue for the tasks to reference.
 	var issueID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO issue (workspace_id, title, creator_id, creator_type)
@@ -308,17 +296,8 @@ func TestGetRuntimeUsageByAgentUsesExactWindow(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	var runtimeID, agentID string
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_runtime WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&runtimeID); err != nil {
-		t.Fatalf("fetch runtime: %v", err)
-	}
-	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent WHERE workspace_id = $1 LIMIT 1
-	`, testWorkspaceID).Scan(&agentID); err != nil {
-		t.Fatalf("fetch agent: %v", err)
-	}
+	runtimeID := dbfx.Runtime(t, "Exact usage window")
+	agentID := dbfx.Agent(t, "Exact usage window agent", runtimeID)
 
 	var issueID string
 	if err := testPool.QueryRow(ctx, `
@@ -434,7 +413,7 @@ func TestListRuntimeUsageBucketsByViewerTimezone(t *testing.T) {
 		t.Fatalf("seed hourly rows: %v", err)
 	}
 
-	resp, err := testHandler.listRuntimeUsage(ctx, parseUUID(runtimeID), "Asia/Shanghai", pgtype.Timestamptz{
+	resp, err := testHandler.listRuntimeUsage(ctx, db.AgentRuntime{ID: parseUUID(runtimeID)}, "Asia/Shanghai", pgtype.Timestamptz{
 		Time:  cutoff,
 		Valid: true,
 	})

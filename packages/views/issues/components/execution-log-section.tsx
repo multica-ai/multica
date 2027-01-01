@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
-import { api } from "@multica/core/api";
+import { useCancelIssueRun } from "@multica/core/issues/mutations";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { isHeldRun } from "@multica/core/run-verification";
@@ -282,11 +282,14 @@ export function ActiveTaskRow({
   onJump?: () => void;
 }) {
   const { t } = useT("issues");
-  const [cancelling, setCancelling] = useState(false);
+  const cancel = useCancelIssueRun(issueId);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const stopState = task.agents_api_stop;
+  const stopPending = stopState === "stopping" || stopState === "unconfirmed";
+  const cancelling = stopPending || cancel.isPending || cancel.isSuccess;
   const tone = STATUS_TONE[task.status];
   const held = useHeldRun(task);
-  const statusLabel = useStatusLabel(task.status);
+  const statusLabel = useStatusLabel(task.status, stopState);
   const label = held?.label ?? statusLabel;
   const trigger = useTriggerText(task);
 
@@ -294,10 +297,10 @@ export function ActiveTaskRow({
   // "alive", the duration carries "how long"). Only running rows tick.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (task.status !== "running") return;
+    if (task.status !== "running" || stopPending) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [task.status]);
+  }, [task.status, stopPending]);
   const elapsed =
     task.status === "running"
       ? formatDuration(
@@ -313,12 +316,11 @@ export function ActiveTaskRow({
 
   const handleCancel = async () => {
     if (cancelling) return;
-    setCancelling(true);
+    setConfirmOpen(false);
     try {
-      await api.cancelTask(issueId, task.id);
+      await cancel.mutateAsync(task.id);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t(($) => $.execution_log.cancel_failed));
-      setCancelling(false);
     }
   };
 
@@ -357,14 +359,14 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
-        {task.status === "running" ? (
+      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held} persistent={stopPending}>
+        {task.status === "running" && !stopPending ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={`${tone} min-w-0 truncate`}>{label}</span>
+          <span className={cn(stopState === "unconfirmed" ? "text-warning" : tone, "min-w-0 truncate")} aria-live={stopPending ? "polite" : undefined}>{label}</span>
         )}
       </RowStatus>}
       <RowActions>
@@ -392,7 +394,7 @@ export function ActiveTaskRow({
             }
             className="flex items-center justify-center rounded-xs p-1 text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {cancelling ? (
+            {cancelling && stopState !== "unconfirmed" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             ) : (
               <Square className="h-3.5 w-3.5" />
@@ -459,7 +461,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
   const timeAgo = useTimeAgo();
-  const label = useStatusLabel(task.status);
+  const label = useStatusLabel(task.status, task.agents_api_stop);
   const trigger = useTriggerText(task);
   const time = task.completed_at ? timeAgo(task.completed_at) : "—";
   // A failed run always explains itself. A cancelled one only when the SERVER
@@ -521,7 +523,11 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
           <TaskCommentCoverage task={task} />
           <RowStatus title={statusTitle} wrap={!!usage?.credits.size}>
             <TaskStatusIcon status={task.status} />
-            <span className="sr-only">{[label, time].filter(Boolean).join(" · ")}</span>
+            {task.agents_api_stop === "confirmed" ? (
+              <span className="truncate text-muted-foreground">{label}</span>
+            ) : (
+              <span className="sr-only">{[label, time].filter(Boolean).join(" · ")}</span>
+            )}
             {usage ? (
               <span className="tabular-nums">{formatSpend(usage)}</span>
             ) : (
@@ -655,16 +661,19 @@ function RowStatus({
   children,
   title,
   wrap = false,
+  persistent = false,
 }: {
   children: React.ReactNode;
   title?: string;
   wrap?: boolean;
+  persistent?: boolean;
 }) {
   return (
     <div
       title={title}
       className={cn(
-        "flex shrink-0 items-center justify-end gap-1 text-caption [@media(hover:hover)]:group-hover/execution-log-row:hidden [@media(hover:hover)]:group-has-[[aria-expanded=true]]/execution-log-row:hidden [@media(hover:hover)]:group-has-[[data-popup-open]]/execution-log-row:hidden",
+        "flex shrink-0 items-center justify-end gap-1 text-caption",
+        !persistent && "[@media(hover:hover)]:group-hover/execution-log-row:hidden [@media(hover:hover)]:group-has-[[aria-expanded=true]]/execution-log-row:hidden [@media(hover:hover)]:group-has-[[data-popup-open]]/execution-log-row:hidden",
         wrap ? "min-h-6 max-w-[60%] break-words text-right" : "h-6 overflow-hidden whitespace-nowrap",
       )}
     >

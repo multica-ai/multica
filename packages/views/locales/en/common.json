@@ -1,4 +1,12 @@
 {
+  "tool_approval": {
+    "waiting": "Waiting for approval",
+    "allow": "Allow once",
+    "deny": "Deny once",
+    "submitted": "Decision received",
+    "load_failed": "Couldn’t load tool approvals.",
+    "decision_failed": "Couldn’t confirm the decision. Check the current request before trying again."
+  },
   "daemon_setup": {
     "loading": "Loading connection settings...",
     "error": "Couldn't load connection settings. Check your connection; retrying automatically.",

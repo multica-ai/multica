@@ -17,7 +17,7 @@ import {
 } from "./constants";
 
 const draft = (): AgentDraft => ({
-  qoderAgentId: "",
+  remoteAgentId: "",
   name: "Old name",
   description: "Old description",
   instructions: "Old instructions",
@@ -382,14 +382,17 @@ describe("agent draft execution overrides", () => {
 
 it("persists a per-agent QCA binding and clears it on runtime change", () => {
   const current = { ...draft(), qoderAgentId: "agent_qca" };
-  expect(buildCreateAgentRequest({ draft: current, runtimeId: current.runtimeId }).runtime_config).toEqual({ qoder_agent_id: "agent_qca" });
-  expect(applyDraftRuntimeChange(current, "another-runtime").qoderAgentId).toBe("");
+  expect(buildCreateAgentRequest({ draft: current, runtimeId: current.runtimeId, runtimeProvider: "qoder_cloud" }).runtime_config).toEqual({ qoder_agent_id: "agent_qca" });
+  for (const provider of ["agents_api", "codex", undefined]) {
+    expect(buildCreateAgentRequest({ draft: current, runtimeId: current.runtimeId, runtimeProvider: provider }).runtime_config).toBeUndefined();
+  }
+  expect(applyDraftRuntimeChange(current, "another-runtime").qoderAgentId).toBeUndefined();
 });
 
 it("drops settings a Qoder runtime cannot run from a draft started elsewhere", () => {
   const current: AgentDraft = {
     ...draft(),
-    qoderAgentId: "agent_qca",
+    remoteAgentId: "agent_qca",
     thinkingLevel: "high",
     serviceTier: "priority",
     conversationStarters: [{ label: "Plan", prompt: "Plan it" }],
@@ -410,4 +413,19 @@ it("drops settings a Qoder runtime cannot run from a draft started elsewhere", (
   const local = buildCreateAgentRequest({ draft: current, runtimeId: "runtime-1", runtimeProvider: "codex" });
   expect(local).not.toHaveProperty("runtime_config");
   expect(local.skill_ids).toEqual(["skill-1"]);
+});
+
+it.each([
+  ["agents_api", { qoder_agent_id: "legacy" }, "", undefined],
+  ["agents_api", { agent_id: "current", environment_id: "env_b", qoder_agent_id: "legacy" }, "current", { agent_id: "current", environment_id: "env_b" }],
+  ["qoder_cloud", { agent_id: "other", qoder_agent_id: "qca" }, "qca", { qoder_agent_id: "qca" }],
+] as const)("round-trips %s remote bindings on duplicate", (provider, config, expected, saved) => {
+  const copy = buildDuplicateDraft(sourceAgent({ runtime_config: config }), {
+    runtimes: [{ ...CODEX_RUNTIME, provider }],
+    currentUserId: "user-1", fallbackRuntimeId: "", nameSuffix: " copy",
+  });
+  expect(provider === "qoder_cloud" ? copy.qoderAgentId : copy.remoteAgentId).toBe(expected);
+  const request = buildCreateAgentRequest({ draft: copy, runtimeId: copy.runtimeId, runtimeProvider: provider });
+  expect(request.runtime_config).toEqual(saved);
+  expect(request.skill_ids).toEqual(provider === "agents_api" ? ["skill-1"] : []);
 });

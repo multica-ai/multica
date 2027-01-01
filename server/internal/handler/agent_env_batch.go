@@ -394,8 +394,8 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 }
 
 // finishBatchEnvPlan copies the plan into the result and decides the status.
-// A Qoder agent takes its credentials from the Qoder Agent and refuses custom
-// env at run time, so a change that would leave it with any is skipped. When
+// Managed cloud agents use their remote credentials and refuse custom
+// env at run time, so a change that would leave them with any is skipped. When
 // the runtime cannot be looked up there is no outcome to report, only the error.
 func finishBatchEnvPlan(ctx context.Context, q *db.Queries, agent db.Agent, plan batchEnvPlan, result BatchAgentEnvResult) (BatchAgentEnvResult, error) {
 	result.Added = plan.added
@@ -415,11 +415,11 @@ func finishBatchEnvPlan(ctx context.Context, q *db.Queries, agent db.Agent, plan
 		return result, nil
 	}
 	if len(plan.merged) > 0 {
-		onQoder, err := agentRunsOnQoder(ctx, q, agent)
+		provider, err := lookupAgentRuntimeProvider(ctx, q, agent)
 		if err != nil {
 			return BatchAgentEnvResult{}, err
 		}
-		if onQoder {
+		if isManagedCloudProvider(provider) {
 			result.Status = batchEnvStatusSkipped
 			result.Reason = batchEnvReasonUnsupportedRuntime
 			result.Added, result.Overwritten, result.Removed = []string{}, []string{}, []string{}

@@ -9,14 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // Retired connections keep their encrypted journal until remote cancellation
 // succeeds. Cleanup is independent of the former owner's access token.
-func (h *Handler) cleanupInactiveQoder(ctx context.Context) {
-	rows, err := h.DB.Query(ctx, `SELECT c.workspace_id::text FROM cloud_agent_connection c WHERE c.provider='qoder_cloud' AND c.journal_encrypted<>'' AND (NOT c.enabled OR NOT EXISTS(SELECT 1 FROM member m WHERE m.workspace_id=c.workspace_id AND m.user_id=c.owner_id AND m.role IN ('owner','admin')))`)
+func (h *Handler) cleanupInactiveManagedCloud(ctx context.Context, provider string) {
+	rows, err := h.DB.Query(ctx, `SELECT c.workspace_id::text FROM cloud_agent_connection c WHERE c.provider=$1 AND (c.journal_encrypted<>'' OR c.provider='agents_api') AND (NOT c.enabled OR NOT EXISTS(SELECT 1 FROM member m WHERE m.workspace_id=c.workspace_id AND m.user_id=c.owner_id AND m.role IN ('owner','admin')))`, provider)
 	if err != nil {
 		return
 	}
@@ -30,18 +29,23 @@ func (h *Handler) cleanupInactiveQoder(ctx context.Context) {
 	rows.Close()
 	for _, ws := range workspaces {
 		cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_ = h.cleanupQoderJournal(cleanupCtx, ws)
+		_ = h.cleanupManagedCloudJournal(cleanupCtx, provider, ws)
 		cancel()
 	}
 }
 
-func (h *Handler) cleanupQoderJournal(ctx context.Context, ws string) error {
-	cfg, _, _, _, err := h.readQoderSettings(ctx, ws)
+func (h *Handler) cleanupManagedCloudJournal(ctx context.Context, provider string, ws string) error {
+	if provider == agentsAPIProviderID {
+		if err := h.cleanupPendingAgentsAPIConnection(ctx, ws); err != nil {
+			return err
+		}
+	}
+	cfg, _, _, _, err := h.readManagedCloudSettings(ctx, provider, ws)
 	if err != nil {
 		return err
 	}
 	var encrypted string
-	if err = h.DB.QueryRow(ctx, `SELECT journal_encrypted FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, ws).Scan(&encrypted); err != nil {
+	if err = h.DB.QueryRow(ctx, `SELECT journal_encrypted FROM cloud_agent_connection WHERE provider=$2 AND workspace_id=$1`, ws, provider).Scan(&encrypted); err != nil {
 		return err
 	}
 	if encrypted == "" {
@@ -76,20 +80,24 @@ func (h *Handler) cleanupQoderJournal(ctx context.Context, ws string) error {
 			return err
 		}
 		// The task transition is idempotent and does not require the removed owner.
-		if _, err = h.TaskService.FailTask(ctx, id, "Qoder connection stopped", run.SessionID, "", "", "qoder_cloud_execution", false, "", ""); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if _, err = h.TaskService.FailTask(ctx, id, "cloud agent connection stopped", run.SessionID, "", "", provider+"_execution", false, "", ""); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 	}
+	definition, ok := managedCloudProviders[provider]
+	if !ok {
+		return fmt.Errorf("unsupported managed cloud provider %q", provider)
+	}
 	for _, id := range sessions {
-		if err = qoderruntime.CancelRemoteSession(ctx, cfg.BaseURL, cfg.QoderToken, id); err != nil {
+		if err = definition.cancelSession(ctx, cfg.BaseURL, cfg.Token, id); err != nil {
 			return fmt.Errorf("remote cleanup pending: %w", err)
 		}
 	}
-	_, err = h.DB.Exec(ctx, `UPDATE cloud_agent_connection SET journal_encrypted='' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)
+	_, err = h.DB.Exec(ctx, `UPDATE cloud_agent_connection SET journal_encrypted='' WHERE provider=$2 AND workspace_id=$1`, ws, provider)
 	return err
 }
 
-func (h *Handler) prepareQoderWorkspaceDeletion(ctx context.Context, ws string) error {
+func (h *Handler) prepareCloudWorkspaceDeletion(ctx context.Context, provider string, ws string) error {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -99,7 +107,7 @@ func (h *Handler) prepareQoderWorkspaceDeletion(ctx context.Context, ws string) 
 		return err
 	}
 	var busy bool
-	err = tx.QueryRow(ctx, `UPDATE cloud_agent_connection SET enabled=false,status='stopped' WHERE provider='qoder_cloud' AND workspace_id=$1 RETURNING COALESCE(busy_until>now(),false)`, ws).Scan(&busy)
+	err = tx.QueryRow(ctx, `UPDATE cloud_agent_connection SET enabled=false,status='stopped' WHERE provider=$2 AND workspace_id=$1 RETURNING COALESCE(busy_until>now(),false)`, ws, provider).Scan(&busy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -112,5 +120,5 @@ func (h *Handler) prepareQoderWorkspaceDeletion(ctx context.Context, ws string) 
 	if busy {
 		return fmt.Errorf("remote step still active")
 	}
-	return h.cleanupQoderJournal(ctx, ws)
+	return h.cleanupManagedCloudJournal(ctx, provider, ws)
 }

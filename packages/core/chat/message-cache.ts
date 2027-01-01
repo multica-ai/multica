@@ -1,6 +1,6 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { chatKeys } from "./queries";
-import type { ChatMessage, ChatMessagesPage } from "../types";
+import type { ChatMessage, ChatMessagesPage, ChatSteerStatus } from "../types";
 
 /**
  * The single door a settled chat message goes through on its way into the
@@ -131,5 +131,25 @@ export function upsertChatMessageToCaches(
       if (!old?.pages.length) return seedIfMissing ? seedPage(message) : old;
       return upsertIntoPages(old, message);
     },
+  );
+}
+
+// A history read may already have observed the later applied/rejected receipt
+// before the prioritize response arrives. The next history read owns updates.
+export function recordChatSteerReceipt(
+  qc: QueryClient,
+  sessionId: string,
+  taskId: string,
+  messageId: string | undefined,
+  status: ChatSteerStatus,
+) {
+  const patch = (message: ChatMessage) => {
+    const matches = messageId ? message.id === messageId : message.task_id === taskId;
+    if (!matches || message.role !== "user" || message.steer_status !== undefined) return message;
+    return { ...message, steer_status: status };
+  };
+  qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => old?.map(patch));
+  qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId), (old) =>
+    old && { ...old, pages: old.pages.map((page) => ({ ...page, messages: page.messages.map(patch) })) },
   );
 }

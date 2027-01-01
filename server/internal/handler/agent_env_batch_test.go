@@ -388,6 +388,7 @@ func TestBatchUpdateAgentEnv_OneConnection(t *testing.T) {
 	}{
 		{"local", nil, batchEnvStatusUpdated, "", []string{"COLOR"}},
 		{"qoder", testutil.Cols{"provider": "qoder_cloud"}, batchEnvStatusSkipped, batchEnvReasonUnsupportedRuntime, []string{}},
+		{"agents_api", testutil.Cols{"provider": agentsAPIProviderID}, batchEnvStatusSkipped, batchEnvReasonUnsupportedRuntime, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "one connection "+tc.name+" runtime", tc.runtime)

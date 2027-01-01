@@ -4,10 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
-import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
+import { api } from "@multica/core/api";
 import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
+import enCommon from "../../locales/en/common.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
 
@@ -51,7 +53,15 @@ vi.mock("./chat-virtual-list", () => ({
 import { ChatMessageList, extractUserBubbleMedia } from "./chat-message-list";
 import { markSteeredMessageId, resetChatViewMemory } from "./chat-view-memory";
 
-const TEST_RESOURCES = { en: { chat: enChat } };
+vi.mock("@multica/core/hooks", async (load) => ({
+  ...await load<typeof import("@multica/core/hooks")>(), useWorkspaceId: () => "workspace",
+}));
+vi.mock("@multica/core/api", async (load) => ({
+  ...await load<typeof import("@multica/core/api")>(),
+  api: { getTaskToolApprovals: vi.fn(), decideTaskToolApproval: vi.fn() },
+}));
+
+const TEST_RESOURCES = { en: { chat: enChat, common: enCommon } };
 const TASK_ID = "6af44cbe-80ab-4dfe-b07d-bd3cfd588f4d";
 
 function taskMsg(
@@ -130,6 +140,71 @@ function pushTaskMessage(qc: QueryClient, msg: TaskMessagePayload) {
     );
   });
 }
+
+it("allows the pending tool from the original live chat", async () => {
+  const qc = new QueryClient();
+  vi.mocked(api.getTaskToolApprovals).mockResolvedValue({ pending: ["call"], can_decide: true });
+  renderList(qc);
+  pushTaskMessage(qc, taskMsg(3, "tool_use", {
+    tool: "Bash", input: { command: "pwd" }, call_id: "call", content: "agents-api:approval-request",
+  }));
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once" }));
+  await screen.findByText("Decision received");
+  expect(api.decideTaskToolApproval).toHaveBeenCalledWith(TASK_ID, "call", "allow");
+});
+
+describe("ChatMessageList steer receipts", () => {
+  it.each(["", "Read both documents"])("keeps every attachment on the rejected user message with caption %j", (content) => {
+    const attachments = [
+      pdfAttachment("11111111-2222-3333-4444-555555555555"),
+      { ...pdfAttachment("11111111-2222-3333-4444-666666666666"), filename: "appendix.pdf" },
+    ];
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[{
+              id: "original", chat_session_id: "session-1", task_id: null, role: "user",
+              content, created_at: "", attachments, steer_status: "rejected",
+            }]}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const row = screen.getByText("appendix.pdf").closest<HTMLElement>("[data-row-key]")!;
+    if (content) expect(within(row).getByText(content)).toBeInTheDocument();
+    expect(within(row).getByRole("status")).toHaveTextContent(enChat.message_list.steer_receipt.rejected);
+    for (const file of attachments) expect(within(row).getByText(file.filename)).toBeInTheDocument();
+  });
+
+  it.each(["submitted", "accepted", "applied", "rejected", "unknown"] as const)(
+    "shows the %s receipt on the original user bubble only",
+    (steer_status) => {
+      const user: ChatMessage = {
+        id: "original", chat_session_id: "session", task_id: null, role: "user",
+        content: "Keep the first section", created_at: "", steer_status,
+      };
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={new QueryClient()}>
+            <ChatMessageList
+              messages={[user, { ...user, id: "reply", role: "assistant", content: "Agent reply" }]}
+              pendingTask={null}
+              availability="online"
+            />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      const row = screen.getByText(user.content).closest<HTMLElement>("[data-row-key]")!;
+      const label = enChat.message_list.steer_receipt[steer_status];
+      expect(within(row).getByRole("status")).toHaveTextContent(label);
+      expect(screen.getAllByText(label)).toHaveLength(1);
+    },
+  );
+});
 
 describe("ChatMessageList live follow (#6697)", () => {
   it("starts following on a fresh visit", () => {
@@ -681,7 +756,7 @@ describe("ChatMessageList command tool rows", () => {
 
     await act(async () => { trigger.focus(); });
     expect(trigger).toHaveFocus();
-    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Searching the web");
+    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent("Searching the web · web_search");
   });
 
   it("shows a command line by line on click, not as escaped JSON", async () => {

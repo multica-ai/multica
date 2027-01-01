@@ -22,6 +22,7 @@ import {
   StepHeading,
 } from "../components/step-shell";
 import {
+  canStartMikaWithSelection,
   MikaRuntimeChoice,
   type MikaRuntimeSelection,
 } from "../../runtimes/components/mika-runtime-choice";
@@ -69,7 +70,12 @@ export function StepPlatformFork({
    *  the workspace being set up rather than whichever one the app is currently
    *  showing. */
   wsSlug?: string;
-  onNext: (runtime: AgentRuntime | null, model?: string) => void | Promise<void>;
+  onNext: (
+    runtime: AgentRuntime | null,
+    model?: string,
+    agentId?: string,
+    environmentId?: string,
+  ) => void | Promise<void>;
   /** Platform-specific CLI install card, rendered inside the CLI dialog. */
   cliInstructions?: ReactNode;
 }) {
@@ -79,6 +85,8 @@ export function StepPlatformFork({
   const [connecting, setConnecting] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [model, setModel] = useState("");
+  const [environmentId, setEnvironmentId] = useState("");
+  const [agentId, setAgentId] = useState("");
 
   const picker = useRuntimePicker(wsId, wsSlug);
 
@@ -96,10 +104,23 @@ export function StepPlatformFork({
   };
 
   const handleCliConnect = async () => {
-    if (!picker.selected || connecting) return;
+    if (
+      !picker.selected ||
+      !canStartMikaWithSelection(
+        { runtimeId: picker.selected.id, model, agentId, environmentId },
+        picker.runtimes,
+      ) ||
+      connecting
+    ) {
+      return;
+    }
     setConnecting(true);
     try {
-      await onNext(picker.selected, model || undefined);
+      if (picker.selected.provider === "agents_api") {
+        await onNext(picker.selected, undefined, agentId, environmentId);
+      } else {
+        await onNext(picker.selected, model || undefined);
+      }
       setDialog(null);
     } finally {
       setConnecting(false);
@@ -170,15 +191,20 @@ export function StepPlatformFork({
       onClose={() => setDialog(null)}
       onConnect={handleCliConnect}
       runtimes={picker.runtimes}
-      choice={{ runtimeId: picker.selectedId ?? "", model }}
+      choice={{ runtimeId: picker.selectedId ?? "", model, agentId, environmentId }}
       onChoiceChange={(next) => {
         if (next.runtimeId !== picker.selectedId) {
           picker.setSelectedId(next.runtimeId);
         }
         setModel(next.model);
+        setAgentId(next.agentId ?? "");
+        setEnvironmentId(next.environmentId ?? "");
       }}
       hasRuntimes={picker.hasRuntimes}
-      canConnect={picker.selected !== null}
+      canConnect={canStartMikaWithSelection(
+        { runtimeId: picker.selectedId ?? "", model, agentId, environmentId },
+        picker.runtimes,
+      )}
       selectedName={
         picker.selected ? runtimeDisplayLabel(picker.selected) : null
       }

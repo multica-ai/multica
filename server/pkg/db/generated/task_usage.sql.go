@@ -874,6 +874,218 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 	return items, nil
 }
 
+const listDashboardUsageCreditsByAgent = `-- name: ListDashboardUsageCreditsByAgent :many
+SELECT
+    atq.agent_id,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= $2::timestamptz
+  AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND (
+      $4::text = ''
+      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY atq.agent_id, LOWER(tu.provider), tu.model
+ORDER BY atq.agent_id, LOWER(tu.provider), tu.model
+`
+
+type ListDashboardUsageCreditsByAgentParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Since       pgtype.Timestamptz `json:"since"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	SquadScope  string             `json:"squad_scope"`
+	SquadID     pgtype.UUID        `json:"squad_id"`
+}
+
+type ListDashboardUsageCreditsByAgentRow struct {
+	AgentID       pgtype.UUID `json:"agent_id"`
+	Provider      string      `json:"provider"`
+	Model         string      `json:"model"`
+	CreditsMicros int64       `json:"credits_micros"`
+}
+
+func (q *Queries) ListDashboardUsageCreditsByAgent(ctx context.Context, arg ListDashboardUsageCreditsByAgentParams) ([]ListDashboardUsageCreditsByAgentRow, error) {
+	rows, err := q.db.Query(ctx, listDashboardUsageCreditsByAgent,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ProjectID,
+		arg.SquadScope,
+		arg.SquadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDashboardUsageCreditsByAgentRow{}
+	for rows.Next() {
+		var i ListDashboardUsageCreditsByAgentRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Provider,
+			&i.Model,
+			&i.CreditsMicros,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDashboardUsageCreditsBySquad = `-- name: ListDashboardUsageCreditsBySquad :many
+SELECT
+    COALESCE(atq.usage_squad_id, atq.squad_id) AS squad_id,
+    atq.agent_id,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= $2::timestamptz
+  AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND (
+      $4::text = ''
+      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY COALESCE(atq.usage_squad_id, atq.squad_id), atq.agent_id, LOWER(tu.provider), tu.model
+ORDER BY 1 NULLS LAST, atq.agent_id, LOWER(tu.provider), tu.model
+`
+
+type ListDashboardUsageCreditsBySquadParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Since       pgtype.Timestamptz `json:"since"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	SquadScope  string             `json:"squad_scope"`
+	SquadID     pgtype.UUID        `json:"squad_id"`
+}
+
+type ListDashboardUsageCreditsBySquadRow struct {
+	SquadID       pgtype.UUID `json:"squad_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	Provider      string      `json:"provider"`
+	Model         string      `json:"model"`
+	CreditsMicros int64       `json:"credits_micros"`
+}
+
+func (q *Queries) ListDashboardUsageCreditsBySquad(ctx context.Context, arg ListDashboardUsageCreditsBySquadParams) ([]ListDashboardUsageCreditsBySquadRow, error) {
+	rows, err := q.db.Query(ctx, listDashboardUsageCreditsBySquad,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ProjectID,
+		arg.SquadScope,
+		arg.SquadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDashboardUsageCreditsBySquadRow{}
+	for rows.Next() {
+		var i ListDashboardUsageCreditsBySquadRow
+		if err := rows.Scan(
+			&i.SquadID,
+			&i.AgentID,
+			&i.Provider,
+			&i.Model,
+			&i.CreditsMicros,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDashboardUsageCreditsDaily = `-- name: ListDashboardUsageCreditsDaily :many
+SELECT
+    DATE(tu.created_at AT TIME ZONE $2::text) AS date,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND tu.created_at >= $3::timestamptz
+  AND ($4::uuid IS NULL OR i.project_id = $4)
+  AND (
+      $5::text = ''
+      OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
+  )
+  AND tu.credits_micros IS NOT NULL
+GROUP BY DATE(tu.created_at AT TIME ZONE $2::text), LOWER(tu.provider), tu.model
+ORDER BY DATE(tu.created_at AT TIME ZONE $2::text) DESC, LOWER(tu.provider), tu.model
+`
+
+type ListDashboardUsageCreditsDailyParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Tz          string             `json:"tz"`
+	Since       pgtype.Timestamptz `json:"since"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	SquadScope  string             `json:"squad_scope"`
+	SquadID     pgtype.UUID        `json:"squad_id"`
+}
+
+type ListDashboardUsageCreditsDailyRow struct {
+	Date          pgtype.Date `json:"date"`
+	Provider      string      `json:"provider"`
+	Model         string      `json:"model"`
+	CreditsMicros int64       `json:"credits_micros"`
+}
+
+func (q *Queries) ListDashboardUsageCreditsDaily(ctx context.Context, arg ListDashboardUsageCreditsDailyParams) ([]ListDashboardUsageCreditsDailyRow, error) {
+	rows, err := q.db.Query(ctx, listDashboardUsageCreditsDaily,
+		arg.WorkspaceID,
+		arg.Tz,
+		arg.Since,
+		arg.ProjectID,
+		arg.SquadScope,
+		arg.SquadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDashboardUsageCreditsDailyRow{}
+	for rows.Next() {
+		var i ListDashboardUsageCreditsDailyRow
+		if err := rows.Scan(
+			&i.Date,
+			&i.Provider,
+			&i.Model,
+			&i.CreditsMicros,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDashboardUsageDaily = `-- name: ListDashboardUsageDaily :many
 SELECT
     DATE(bucket_hour AT TIME ZONE $2::text) AS date,

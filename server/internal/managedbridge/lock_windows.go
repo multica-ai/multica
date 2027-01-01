@@ -1,12 +1,14 @@
-package qoderruntime
+package managedbridge
 
 import (
 	"fmt"
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
-func lockState(path string) (*os.File, error) {
+// LockState takes an exclusive nonblocking lock until the returned file is closed.
+func LockState(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -19,4 +21,4 @@ func lockState(path string) (*os.File, error) {
 }
 
 // Windows does not support fsync on directory handles opened by os.Open.
-func syncStateDir(string) error { return nil }
+func SyncStateDir(string) error { return nil }

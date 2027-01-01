@@ -29,6 +29,12 @@ describe("runtimeDisplayName", () => {
 });
 
 describe("runtimeDisplayLabel", () => {
+  it("keeps the ContextDB Agents API brand visible alongside a custom name", () => {
+    expect(
+      runtimeDisplayLabel({ name: "ContextDB Agents API", custom_name: "Team", provider: "agents_api" }),
+    ).toBe("Team (ContextDB Agents API)");
+  });
+
   it("re-attaches the provider when a custom alias hides it", () => {
     expect(
       runtimeDisplayLabel({

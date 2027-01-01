@@ -120,6 +120,80 @@ func TestCreateMikaAgent_RejectsUnsupportedLanguage(t *testing.T) {
 	}
 }
 
+func TestMikaRuntimeConfigRequiresAgentsAPIAgent(t *testing.T) {
+	if _, err := mikaRuntimeConfig("agents_api", "", "env_a"); err == nil {
+		t.Fatal("empty Agents API Agent ID must be rejected")
+	}
+	if _, err := mikaRuntimeConfig("agents_api", "remote", "env_a"); err == nil {
+		t.Fatal("invalid Agents API Agent ID must be rejected")
+	}
+	raw, err := mikaRuntimeConfig("agents_api", "agent_remote", "env_a")
+	if err != nil {
+		t.Fatalf("valid binding: %v", err)
+	}
+	if string(raw) != `{"agent_id":"agent_remote","environment_id":"env_a"}` {
+		t.Fatalf("runtime_config = %s", raw)
+	}
+	if raw, err := mikaRuntimeConfig("claude", "", "env_a"); err != nil || raw != nil {
+		t.Fatalf("non-managed runtime should not add config: raw=%s err=%v", raw, err)
+	}
+}
+
+func TestCreateMikaAgent_RepairsOnlyLiveAgentsAPIBinding(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "Mika Agents API", testutil.Cols{"provider": "agents_api"})
+	cleanupMika(t)
+	request := func(binding string) *httptest.ResponseRecorder {
+		return createMika(t, map[string]any{"runtime_id": runtimeID, "language": "en", "agent_id": binding, "environment_id": "env_a"})
+	}
+	created := request("agent_original")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	id := decodeAgent(t, created).ID
+	reused := request("agent_repaired")
+	if reused.Code != http.StatusOK || decodeAgent(t, reused).ID != id {
+		t.Fatalf("reuse: %d %s", reused.Code, reused.Body.String())
+	}
+	live, err := testHandler.Queries.GetAgent(context.Background(), parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(live.RuntimeConfig), "agent_repaired") {
+		t.Fatal("the original binding was not repaired")
+	}
+	// The provisioning recheck can find an existing agent after taking
+	// the workspace lock. All binding checks must use that transaction.
+	t.Run("repair under the creation lock", func(t *testing.T) {
+		h := oneConnectionHandler(t)
+		req := withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/api/agents/mika", nil))
+		tx, err := h.TxStarter.Begin(req.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(req.Context())
+		w := httptest.NewRecorder()
+		updated, _, ok := h.reuseMikaAgent(w, req, live, "agent_locked", "env_a", tx)
+		if !ok || updated.ID != live.ID || !strings.Contains(string(updated.RuntimeConfig), "agent_locked") {
+			t.Fatalf("binding repair in existing transaction failed: %d", w.Code)
+		}
+	})
+	dbfx.Exec(t, `UPDATE agent SET archived_at=now() WHERE id=$1`, id)
+	// An archive may commit after the handler has already found a live Mika.
+	w := httptest.NewRecorder()
+	req := withChatTestWorkspaceCtx(t, newRequest(http.MethodPost, "/api/agents/mika", nil))
+	if _, _, ok := testHandler.reuseMikaAgent(w, req, live, "agent_racing", "env_a", nil); ok || w.Code != http.StatusConflict {
+		t.Fatalf("binding repair racing archive: %d %s", w.Code, w.Body.String())
+	}
+	if w := request("agent_other"); w.Code != http.StatusConflict {
+		t.Fatalf("archived reuse: %d %s", w.Code, w.Body.String())
+	}
+	var binding string
+	dbfx.QueryRow(t, `SELECT runtime_config->>'agent_id' FROM agent WHERE id=$1`, id).Scan(&binding)
+	if binding != "agent_locked" {
+		t.Fatalf("archived Mika binding = %q, want agent_repaired", binding)
+	}
+}
+
 // TestComposeMikaInstructions covers the layering contract: the product half
 // always leads, workspace notes are labelled with their provenance, and an
 // empty second layer adds nothing — including the section heading that

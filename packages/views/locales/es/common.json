@@ -1,4 +1,12 @@
 {
+  "tool_approval": {
+    "waiting": "Esperando aprobación",
+    "allow": "Permitir esta vez",
+    "deny": "Denegar esta vez",
+    "submitted": "Decisión recibida",
+    "load_failed": "No se pudieron cargar las solicitudes de aprobación de herramientas.",
+    "decision_failed": "No se pudo confirmar la decisión. Revisa la solicitud actual antes de volver a intentarlo."
+  },
   "avatar_upload": {
     "change": "Cambiar avatar",
     "remove": "Quitar",

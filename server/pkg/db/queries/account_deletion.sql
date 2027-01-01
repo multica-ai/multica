@@ -162,8 +162,8 @@ UPDATE cloud_agent_connection SET
 WHERE owner_id = $1
 RETURNING workspace_id;
 
--- name: ListCloudAgentConnectionWorkspacesByOwner :many
-SELECT workspace_id FROM cloud_agent_connection
+-- name: ListCloudAgentConnectionsByOwner :many
+SELECT workspace_id, provider FROM cloud_agent_connection
 WHERE owner_id = $1;
 
 -- name: DeleteDrainedCloudAgentConnectionsByOwner :execrows

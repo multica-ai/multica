@@ -234,5 +234,8 @@ export function hideQueuedChatMessages(
     ),
   );
   if (queuedMessageTasks.size === 0) return messages;
-  return messages.filter((message) => queuedMessageTasks.get(message.id) !== message.task_id);
+  return messages.filter((message) =>
+    (message.role === "user" && message.steer_status !== undefined) ||
+    queuedMessageTasks.get(message.id) !== message.task_id
+  );
 }

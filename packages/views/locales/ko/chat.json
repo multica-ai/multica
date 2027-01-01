@@ -57,11 +57,16 @@
   },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
+    "attachment": "첨부 파일",
     "clear": "모두 지우기",
     "steer": "지금 보내기 (현재 응답 중지)",
     "steer_unavailable": "현재 응답이 시작되면 사용할 수 있습니다",
     "steer_no_permission": "이 에이전트를 실행할 권한이 없습니다",
     "steer_unavailable_toast": "지금 보낼 수 없습니다. 대기열을 새로 고칩니다.",
+    "native_steer": "지시",
+    "waiting_to_steer": "지시 전송 대기 중…",
+    "steer_unconfirmed": "지시 결과를 확인할 수 없습니다. 다시 보내기 전에 채팅을 새로 고치세요.",
+    "steer_still_queued": "현재 턴에 지시할 수 없습니다. 메시지는 대기열에 남아 있습니다.",
     "edit": "대기 중인 메시지 편집",
     "remove": "대기열에서 삭제",
     "more": "추가 대기열 작업",
@@ -81,6 +86,14 @@
     "cancel_edit": "취소"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "원래 작업이 시작되기를 기다리고 있습니다.",
+      "submitted": "제출되었습니다. ContextDB Agents API의 확인을 기다리고 있습니다.",
+      "accepted": "접수되었습니다. 에이전트가 이 메시지를 반영할 때까지 기다려 주세요.",
+      "applied": "현재 실행에 반영되었습니다.",
+      "rejected": "지시가 거부되었습니다. 원본 메시지는 보관되어 있습니다. 후속 메시지를 보내기 전에 현재 답변을 확인하세요.",
+      "unknown": "전달 여부를 확인할 수 없습니다. 다시 보내기 전에 채팅을 새로 고치세요."
+    },
     "jump_to_latest": "최신으로 이동",
     "new_reply": "새 답장",
     "show_details": "세부 정보 보기",
@@ -321,6 +334,7 @@
       "queued": "대기 중",
       "waiting_local_directory": "로컬 디렉터리 대기 중",
       "waiting_local_directory_reason": "{{reason}} 대기 중",
+      "waiting_remote_turn": "ContextDB Agents API 실행 대기 중",
       "starting_up": "시작 중",
       "thinking": "생각 중",
       "typing": "입력 중"

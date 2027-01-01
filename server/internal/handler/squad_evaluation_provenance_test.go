@@ -112,9 +112,14 @@ func TestRecordSquadLeaderEvaluation_AcceptedOnNonSquadAssignedIssue(t *testing.
 	})
 	taskID := leaderTask(t, fx.LeaderID, issueID, true, fx.SquadID)
 
-	testutil.Call(t, testHandler.RecordSquadLeaderEvaluation,
-		evaluationRequest(issueID, fx.LeaderID, taskID, "no_action")).Want(http.StatusCreated)
-
+	for _, status := range []int{http.StatusCreated, http.StatusOK} {
+		r := evaluationRequest(issueID, fx.LeaderID, taskID, "no_action")
+		r.Header.Set("Idempotency-Key", "leader-evaluation-"+taskID)
+		testutil.Call(t, testHandler.RecordSquadLeaderEvaluation, r).Want(status)
+	}
+	changed := evaluationRequest(issueID, fx.LeaderID, taskID, "action")
+	changed.Header.Set("Idempotency-Key", "leader-evaluation-"+taskID)
+	testutil.Call(t, testHandler.RecordSquadLeaderEvaluation, changed).Want(http.StatusConflict)
 	got := loadEvaluations(t, issueID)
 	if len(got) != 1 {
 		t.Fatalf("expected exactly one recorded evaluation, got %d", len(got))

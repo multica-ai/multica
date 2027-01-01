@@ -7,22 +7,28 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@multica/ui/components/ui/dialog";
+import type { ManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
 import { useT } from "../../i18n";
+import { AgentsApiConfiguration } from "./agents-api-configuration";
 import { QoderConfiguration } from "./qoder-configuration";
 
 /**
- * Connects the workspace's Qoder Cloud Agents. An existing connection is
+ * Connects the selected provider to the workspace. An existing connection is
  * managed on its runtime page instead.
  */
 export function RemoteRuntimeDialog({
   onClose,
   onConnected,
+  provider = "qoder_cloud",
 }: {
   onClose: () => void;
+  provider?: ManagedCloudProvider;
   /** Called after a first-time connection succeeds, before the dialog closes. */
   onConnected?: () => void;
 }) {
   const { t } = useT("runtimes");
+  const agentsApi = provider === "agents_api";
+  const Configuration = agentsApi ? AgentsApiConfiguration : QoderConfiguration;
   return (
     <Dialog
       open
@@ -32,12 +38,12 @@ export function RemoteRuntimeDialog({
     >
       <DialogContent className="max-h-[85%] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{t(($) => $.qoder.connect_title)}</DialogTitle>
+          <DialogTitle>{agentsApi ? t(($) => $.agents_api.connect_title) : t(($) => $.qoder.connect_title)}</DialogTitle>
           <DialogDescription>
-            {t(($) => $.qoder.connect_description)}
+            {agentsApi ? t(($) => $.agents_api.connect_description) : t(($) => $.qoder.connect_description)}
           </DialogDescription>
         </DialogHeader>
-        <QoderConfiguration
+        <Configuration
           onConnected={() => {
             onConnected?.();
             onClose();

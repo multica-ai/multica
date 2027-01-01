@@ -57,11 +57,16 @@
   },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
+    "attachment": "添付ファイル",
     "clear": "すべて削除",
     "steer": "今すぐ送信（現在の返信を停止）",
     "steer_unavailable": "現在の返信が開始すると利用できます",
     "steer_no_permission": "このエージェントを実行する権限がありません",
     "steer_unavailable_toast": "今すぐ送信できません。キューを更新しています。",
+    "native_steer": "指示",
+    "waiting_to_steer": "指示の送信待ち…",
+    "steer_unconfirmed": "指示の結果を確認できません。再送する前にチャットを更新してください。",
+    "steer_still_queued": "現在のターンに指示できません。メッセージはキューに残っています。",
     "edit": "キュー内のメッセージを編集",
     "remove": "キューから削除",
     "more": "その他のキュー操作",
@@ -81,6 +86,14 @@
     "cancel_edit": "キャンセル"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "元のタスクの開始を待っています。",
+      "submitted": "送信しました。ContextDB Agents API の確認を待っています。",
+      "accepted": "受け付けました。エージェントがこのメッセージを使うまでお待ちください。",
+      "applied": "現在の実行に反映されました。",
+      "rejected": "指示が拒否されました。元のメッセージは保存されています。続けて送信する前に現在の返信を確認してください。",
+      "unknown": "届いたかどうか不明です。再送する前にチャットを更新してください。"
+    },
     "jump_to_latest": "最新に移動",
     "new_reply": "新しい返信",
     "show_details": "詳細を表示",
@@ -321,6 +334,7 @@
       "queued": "待機中",
       "waiting_local_directory": "ローカルディレクトリを待機中",
       "waiting_local_directory_reason": "{{reason}} を待機中",
+      "waiting_remote_turn": "ContextDB Agents API の実行開始を待機中",
       "starting_up": "起動中",
       "thinking": "考え中",
       "typing": "入力中"

@@ -26,6 +26,10 @@ SELECT * FROM (
 ) AS recent
 ORDER BY created_at ASC, id ASC;
 
+-- name: GetActivity :one
+SELECT * FROM activity_log
+WHERE id = $1 AND workspace_id = $2;
+
 -- name: CreateActivity :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete), then the
 -- FOR KEY SHARE lock on the issue row that the activity_log.issue_id foreign

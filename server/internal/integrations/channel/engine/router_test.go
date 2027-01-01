@@ -1271,13 +1271,16 @@ func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	timers.fireArmed()
-	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
-		t.Fatal("the sender was not told")
+	// Handle reports ingestion asynchronously. Finish that callback before
+	// firing the timer so the verification notice is checked separately.
+	h.router.replyWg.Wait()
+	if got := h.replier.calls(); len(got) != 1 || got[0].Outcome != OutcomeIngested {
+		t.Fatalf("initial replies = %+v, want one ingested", got)
 	}
-	replies := h.replier.calls()
+	timers.fireArmed()
+	replies := h.replier.calls()[1:]
 	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
-		t.Fatalf("replies = %+v, want one needs_verification", replies)
+		t.Fatalf("flush replies = %+v, want one needs_verification", replies)
 	}
 	if !strings.Contains(replies[0].VerifyURL, "https://app.example/") || !strings.Contains(replies[0].VerifyURL, "/chat?session=") {
 		t.Fatalf("verify URL = %q", replies[0].VerifyURL)

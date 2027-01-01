@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { StoredAgentDraftSchema } from "../api/schemas";
-import type { AgentDraft } from "./draft";
+import { applyDraftRuntimeChange, getDraftRemoteAgentId, type AgentDraft } from "./draft";
 import {
   fromStoredAgentDraft,
   storedAgentDraftsEqual,
@@ -10,7 +10,7 @@ import {
 } from "./stored-draft";
 
 const draft = (): AgentDraft => ({
-  qoderAgentId: "agent_qca",
+  remoteAgentId: "agent_qca",
   name: "Release manager",
   description: "Ships carefully",
   instructions: "# Role\nShip.",
@@ -47,6 +47,22 @@ describe("stored agent draft", () => {
       original.runtimeId,
     );
     expect(restored).toEqual(original);
+  });
+
+  it("restores an upstream Qoder draft selection only on its own runtime", () => {
+    const stored = toStoredAgentDraft(draft(), null);
+    const { remote_agent_id, ...rest } = stored;
+    expect(stored).not.toHaveProperty("qoder_agent_id");
+    const legacy = StoredAgentDraftSchema.parse({ ...rest, qoder_agent_id: remote_agent_id });
+    const restored = fromStoredAgentDraft(legacy, "runtime-1");
+    expect(getDraftRemoteAgentId(restored, "agents_api")).toBe("");
+    expect(getDraftRemoteAgentId(restored, "qoder_cloud")).toBe("agent_qca");
+    expect(storedAgentDraftsEqual(legacy, toStoredAgentDraft(restored, null))).toBe(true);
+    const switched = applyDraftRuntimeChange(restored, "runtime-2");
+    expect(getDraftRemoteAgentId(switched, "qoder_cloud")).toBe("");
+    const both = fromStoredAgentDraft({ ...legacy, remote_agent_id: "agent_api" }, "runtime-1");
+    expect(getDraftRemoteAgentId(both, "agents_api")).toBe("agent_api");
+    expect(getDraftRemoteAgentId(both, "qoder_cloud")).toBe("agent_qca");
   });
 
   // The runtime a conversation executes on is owned by its carrier agent. A

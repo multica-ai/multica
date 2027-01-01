@@ -307,7 +307,7 @@ export function OnboardingFlow({
   );
 
   const handleRuntimeNext = useCallback(
-    async (rt: AgentRuntime | null, model?: string) => {
+    async (rt: AgentRuntime | null, model?: string, agentId?: string, environmentId?: string) => {
       if (!workspace) return;
       // A connected runtime provisions only Mika and immediately opens the
       // real interactive onboarding conversation. Specialists are created
@@ -323,6 +323,7 @@ export function OnboardingFlow({
             workspaceSlug: workspace.slug,
             runtimeId: rt.id,
             model,
+            agentId, environmentId,
             ...getMikaOnboarding(contentLang),
           });
           await completeOnboarding("full", workspace.id);
