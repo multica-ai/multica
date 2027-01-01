@@ -328,10 +328,10 @@ func TestIssueBlockerDeletionAndWorkspaceIsolation(t *testing.T) {
 // the now-unblocked issue normally.
 func TestUnparkingStatusDoesNotRetroactivelyTriggerBlockersOrStages(t *testing.T) {
 	cases := []struct {
-		name               string
-		staged             bool
+		name                string
+		staged              bool
 		unblockBeforeToggle bool
-		wantRuns           int
+		wantRuns            int
 	}{
 		{name: "manual/unblock_before_toggle", staged: false, unblockBeforeToggle: true, wantRuns: 0},
 		{name: "manual/toggle_before_unblock", staged: false, unblockBeforeToggle: false, wantRuns: 1},

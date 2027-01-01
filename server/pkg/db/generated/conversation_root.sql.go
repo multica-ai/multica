@@ -34,7 +34,9 @@ WITH RECURSIVE candidates AS (
     FROM ancestry a
     WHERE a.trigger_comment_id = $2 AND a.trigger_evidence_kind = 'issue_wakeup'
 )
-SELECT DISTINCT ON (agent_id) agent_id, squad_id
+SELECT DISTINCT ON (agent_id) agent_id,
+       CASE WHEN is_leader_task THEN squad_id END::uuid AS squad_id,
+       CASE WHEN is_leader_task THEN NULL ELSE squad_id END::uuid AS member_squad_id
 FROM agent_task_queue t
 WHERE t.issue_id = $1 AND t.agent_id IS NOT NULL
   AND ((t.id IN (SELECT id FROM candidates) AND t.id NOT IN (SELECT id FROM wakeup_anchored))
@@ -52,8 +54,9 @@ type ListConversationRootOwnersParams struct {
 }
 
 type ListConversationRootOwnersRow struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	SquadID pgtype.UUID `json:"squad_id"`
+	AgentID       pgtype.UUID `json:"agent_id"`
+	SquadID       pgtype.UUID `json:"squad_id"`
+	MemberSquadID pgtype.UUID `json:"member_squad_id"`
 }
 
 // Preserve the newest non-null squad per agent, including terminal tasks.
@@ -72,6 +75,9 @@ type ListConversationRootOwnersRow struct {
 // The lineage walk starts only from this root's candidates and climbs by
 // primary key, so the cost does not grow with the issue's other wakeups.
 // Routing does not need execution context, results, or other issue threads.
+// A task's squad_id names its squad in either role, so the role travels with
+// it: a leader task continues as leader (squad_id), a same-squad worker task
+// as a member (member_squad_id). Only one column is set per row.
 func (q *Queries) ListConversationRootOwners(ctx context.Context, arg ListConversationRootOwnersParams) ([]ListConversationRootOwnersRow, error) {
 	rows, err := q.db.Query(ctx, listConversationRootOwners, arg.IssueID, arg.TriggerCommentID)
 	if err != nil {
@@ -81,7 +87,7 @@ func (q *Queries) ListConversationRootOwners(ctx context.Context, arg ListConver
 	items := []ListConversationRootOwnersRow{}
 	for rows.Next() {
 		var i ListConversationRootOwnersRow
-		if err := rows.Scan(&i.AgentID, &i.SquadID); err != nil {
+		if err := rows.Scan(&i.AgentID, &i.SquadID, &i.MemberSquadID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

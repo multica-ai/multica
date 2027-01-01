@@ -662,13 +662,16 @@ func buildSquadMemberRoster(ctx context.Context, q *db.Queries, squad db.Squad, 
 }
 
 // squadMemberBriefingForClaim returns the member brief for a non-leader claim
-// on an issue assigned to a squad the agent belongs to, or "" when the run is
-// not a squad member turn. An error means the squad could not be read.
-func squadMemberBriefingForClaim(ctx context.Context, q *db.Queries, issue db.Issue, agent db.Agent) (string, error) {
-	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
+// that runs as a member of squadID, or "" when the run is not a squad member
+// turn. squadID is the squad the claim already resolved for the member env
+// overlay — the task's own squad when it carries one — so one run can never
+// receive one squad's variables together with another squad's role, rules and
+// handoff targets. An error means the squad could not be read.
+func squadMemberBriefingForClaim(ctx context.Context, q *db.Queries, squadID, workspaceID pgtype.UUID, agent db.Agent) (string, error) {
+	if !squadID.Valid || !workspaceID.Valid {
 		return "", nil
 	}
-	squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
+	squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: squadID, WorkspaceID: workspaceID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

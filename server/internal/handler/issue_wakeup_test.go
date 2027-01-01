@@ -345,8 +345,8 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 		"id": fourthCondID, "workspace_id": testWorkspaceID, "issue_id": fourthIssue,
 		"agent_id": agent, "created_by": testUserID, "source_task_id": fourthTask,
 		"instruction": "wait checks", "kind": "event", "mode": "once",
-		"condition": `{"type":"pull_request","event":"checks_finished"}`,
-		"created_at": time.Now().Add(-25 * time.Hour),
+		"condition":    `{"type":"pull_request","event":"checks_finished"}`,
+		"created_at":   time.Now().Add(-25 * time.Hour),
 		"next_fire_at": time.Now().Add(20 * time.Second), "enabled": true,
 		"filter_agent_id": agent, "filter_task_id": fourthTask,
 	})
@@ -367,7 +367,7 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 		"id": uuidToString(dbid.NewV7()), "workspace_id": testWorkspaceID, "issue_id": childIssue,
 		"agent_id": agent, "created_by": testUserID, "source_task_id": childTask,
 		"instruction": "wait child CI", "kind": "event", "mode": "once",
-		"condition": `{"type":"pull_request","event":"checks_finished"}`,
+		"condition":  `{"type":"pull_request","event":"checks_finished"}`,
 		"created_at": time.Now().Add(-25 * time.Hour), "enabled": true,
 	})
 

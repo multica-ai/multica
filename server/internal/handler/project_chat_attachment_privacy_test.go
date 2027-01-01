@@ -31,15 +31,15 @@ import (
 //     (text, binary zip, large PNG with thumbnail).
 //   - Before send (selected unsent draft), after composer removal (unsent),
 //     after send failure/cancellation & retry, and after normal send:
-//       * Uploader B (while holding project access) can read/download/preview.
-//       * Same-project member A gets 404 across every attachment endpoint and
-//         cannot delete B's draft even as workspace admin/owner.
-//       * Non-project workspace member C gets 404 across every endpoint.
-//       * Neither A, B, nor C can link the draft to a shared issue, comment,
-//         another chat session, or publish it as an avatar.
+//   - Uploader B (while holding project access) can read/download/preview.
+//   - Same-project member A gets 404 across every attachment endpoint and
+//     cannot delete B's draft even as workspace admin/owner.
+//   - Non-project workspace member C gets 404 across every endpoint.
+//   - Neither A, B, nor C can link the draft to a shared issue, comment,
+//     another chat session, or publish it as an avatar.
 //   - After B loses access to the private project:
-//       * B immediately gets 404 on every endpoint for unsent, removed, and
-//         sent attachments, and cannot upload new drafts to that chat.
+//   - B immediately gets 404 on every endpoint for unsent, removed, and
+//     sent attachments, and cannot upload new drafts to that chat.
 //   - Ordinary chat uploads and shared issue/comment attachments remain intact.
 func TestProjectChatAttachmentPrivacy_DraftRemovedSentFailedAndRevoked(t *testing.T) {
 	if testHandler == nil {
@@ -434,7 +434,9 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, multicaV1 bool) {
 	if err := json.Unmarshal(agentUpRec.Body.Bytes(), &agentAtt); err != nil {
 		t.Fatalf("decode agent upload: %v", err)
 	}
-	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, agentAtt.ID) })
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, agentAtt.ID)
+	})
 	if code := callAsTask(sameSessionTaskID, agentAtt.ID); code != http.StatusOK {
 		t.Fatalf("producing task reading its own in-progress artifact got %d, want 200", code)
 	}
@@ -509,7 +511,7 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, multicaV1 bool) {
 	orphanAtt := dbfx.Insert(t, "attachment", testutil.Cols{
 		"workspace_id": testWorkspaceID, "uploader_type": "member", "uploader_id": testUserID,
 		"chat_session_id": "01900000-0000-7000-8000-000000000099",
-		"filename": "orphan.txt", "url": "/uploads/orphan.txt", "content_type": "text/plain", "size_bytes": 1,
+		"filename":        "orphan.txt", "url": "/uploads/orphan.txt", "content_type": "text/plain", "size_bytes": 1,
 	})
 	assertAccess("missing-chat-session-fails-closed", orphanAtt, testUserID, http.StatusNotFound, "", false, false, false)
 

@@ -450,6 +450,8 @@ export type {
   AddSquadMemberRequest,
   RemoveSquadMemberRequest,
   UpdateSquadMemberRoleRequest,
+  UpdateSquadMemberEnvRequest,
+  SquadMemberEnvResponse,
   CreateSquadActivityLogRequest,
   SquadMemberStatusValue,
   SquadActiveIssueBrief,

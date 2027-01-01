@@ -14,6 +14,18 @@ export interface ParseOptions {
   /** Endpoint identifier used in the warning log so we can grep for which
    *  contract drifted in production telemetry. */
   endpoint: string;
+  /** Keep the payload out of the log. Set this for responses that carry
+   *  secrets or personal data: the warning then records the top-level field
+   *  names and each issue's code / expected type, never a value and never a
+   *  nested key that could name one. */
+  redactPayload?: boolean;
+}
+
+// Top-level field names only: enough to see which part of the contract
+// drifted, and nothing that could itself be a value.
+function receivedFieldNames(data: unknown): string[] | null {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  return Object.keys(data as Record<string, unknown>);
 }
 
 /**
@@ -41,6 +53,25 @@ export function parseWithFallback<T>(
 ): T {
   const result = schema.safeParse(data);
   if (result.success) return result.data as T;
+  if (opts.redactPayload) {
+    schemaLogger.warn(
+      `API response failed schema validation: ${opts.endpoint}`,
+      {
+        endpoint: opts.endpoint,
+        issues: result.error.issues.map((issue) => {
+          const loose = issue as unknown as { code?: unknown; path?: unknown; expected?: unknown };
+          return {
+            code: loose.code,
+            // Only the top-level field: a nested path can name a secret's key.
+            field: Array.isArray(loose.path) ? loose.path.slice(0, 1) : [],
+            expected: typeof loose.expected === "string" ? loose.expected : undefined,
+          };
+        }),
+        receivedFields: receivedFieldNames(data),
+      },
+    );
+    return fallback;
+  }
   schemaLogger.warn(
     `API response failed schema validation: ${opts.endpoint}`,
     {
