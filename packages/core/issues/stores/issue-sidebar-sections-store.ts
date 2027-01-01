@@ -10,6 +10,7 @@ export const ISSUE_SIDEBAR_SECTIONS = [
   "quick_actions",
   "wakeups",
   "plugins",
+  "parent",
   "relations",
   "pull_requests",
   "environments",
