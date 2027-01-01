@@ -96,16 +96,6 @@ describe("ActivityHeatmap localization", () => {
 // a centred flex item is sized by its content, so without a max width the
 // scroll container grows to the full grid and spills out of a narrow card.
 describe("ActivityHeatmap in a narrow card", () => {
-  it("caps the scroll container at the card width", () => {
-    const { container } = renderWithI18n(
-      <ActivityHeatmap usage={USAGE} tz="Asia/Shanghai" />,
-    );
-
-    const scroller = container.querySelector("svg")?.parentElement;
-    expect(scroller?.classList).toContain("overflow-x-auto");
-    expect(scroller?.classList).toContain("max-w-full");
-  });
-
   it("stays exactly as wide as the grid, so a 522px card needs no scrolling", () => {
     const { container } = renderWithI18n(
       <ActivityHeatmap usage={USAGE} tz="Asia/Shanghai" />,

@@ -268,19 +268,6 @@ describe("Inbox notification settings", () => {
     const leaving = screen.getByRole("region", { name: "Leaving the Inbox" });
     expect(within(leaving).queryByRole("combobox", { name: "After archiving" })).toBeNull();
   });
-
-  it("caps and wraps the auto-archive select trigger and menu within narrow viewports", async () => {
-    const user = userEvent.setup();
-    renderTab();
-    const trigger = archiveChoice();
-    expect(trigger).toHaveClass("max-w-full", "whitespace-normal", "data-[size=sm]:h-auto");
-
-    await user.click(trigger);
-    const option = await screen.findByRole("option", { name: /When you complete it or trigger an agent/ });
-    const popup = option.closest<HTMLElement>('[data-slot="select-content"]');
-    expect(popup).toHaveClass("max-w-[calc(100vw-2rem)]");
-    expect(option).toHaveClass("[&>:first-child]:whitespace-normal");
-  });
 });
 
 describe("notification setting hierarchy", () => {

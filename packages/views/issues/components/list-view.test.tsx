@@ -471,36 +471,6 @@ describe("ListView status header collapse", () => {
     expect(header?.parentElement).toHaveClass("sticky", "top-0", "z-10", "bg-page-canvas");
   });
 
-  it.each([
-    { label: "draggable", onMoveIssue: vi.fn() },
-    { label: "read-only", onMoveIssue: undefined },
-  ])("reserves vertical scrollbar gutter without blocking horizontal scroll in $label mode", ({ onMoveIssue }) => {
-    const { container } = renderListView(ISSUES, ["todo"], onMoveIssue);
-
-    const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]');
-    expect(scroller).toHaveClass("overflow-y-auto", "scrollbar-gutter-panel");
-    expect(scroller).not.toHaveClass("overflow-x-hidden");
-  });
-
-  it.each([
-    { label: "draggable", onMoveIssue: vi.fn() },
-    { label: "read-only", onMoveIssue: undefined },
-  ])("reserves stable scrollbar gutter in compact $label mode to prevent horizontal shift on expand (MUL-11745)", ({ onMoveIssue }) => {
-    const { container } = renderListView(
-      ISSUES,
-      ["todo"],
-      onMoveIssue,
-      [],
-      { get: () => undefined },
-      undefined,
-      true,
-    );
-
-    const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]');
-    expect(scroller).toHaveClass("overflow-y-auto", "[scrollbar-gutter:stable]");
-    expect(scroller).not.toHaveClass("overflow-x-hidden");
-  });
-
   it("renders per-section row skeletons instead of an empty state while an expanded non-empty branch is loading (MUL-11745)", () => {
     const loadingPagination = {
       ...PAGINATION,

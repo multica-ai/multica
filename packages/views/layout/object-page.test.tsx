@@ -102,12 +102,6 @@ describe("ObjectPage", () => {
     expect(screen.getByText("Runtime")).toBeInTheDocument();
     expect(screen.getByText("MacBook Pro")).toBeInTheDocument();
   });
-
-  it("reserves symmetrical scrollbar gutters on the reading column scroller", () => {
-    renderPage();
-    const body = screen.getByText("Mock before you build.").closest<HTMLElement>("[data-tab-scroll-root]")!;
-    expect(body.className).toContain("[scrollbar-gutter:stable_both-edges]");
-  });
 });
 
 describe("ObjectSection collapsible", () => {

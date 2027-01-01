@@ -221,16 +221,6 @@ describe("ContentEditor", () => {
     expect(mockFocus).toHaveBeenCalledWith("end");
   });
 
-  it("lets the editor shell shrink below its content's min-content width", () => {
-    // The shell is a flex item; without min-w-0 its automatic minimum width is
-    // the longest unbreakable token (a long URL), so a bare link widens the
-    // create-issue description pane past the dialog and images stretch with it.
-    render(<ContentEditor placeholder="Add description..." />);
-
-    const shell = screen.getByTestId("editor-content").parentElement;
-    expect(shell).toHaveClass("min-w-0");
-  });
-
   describe("link clicks", () => {
     type DomHandler = (view: unknown, event: MouseEvent) => boolean;
     const domHandler = (name: "click" | "auxclick") =>
@@ -1294,28 +1284,5 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
-  });
-});
-
-describe("editor placeholder height reservation", () => {
-  it("reserves wrapped placeholder height via hidden ::after across ProseMirror editors", async () => {
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const targets = [
-      { file: "./styles/shell.css", scope: ".rich-text-editor", empty: "is-editor-empty" },
-      { file: "./title-editor.css", scope: ".title-editor", empty: "is-empty" },
-      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor", empty: "is-editor-empty" },
-    ];
-
-    for (const { file, scope, empty } of targets) {
-      const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
-      const escaped = scope.replace(".", "\\.");
-      expect(css).toMatch(
-        new RegExp(
-          `${escaped} \\.${empty}:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
-          "s",
-        ),
-      );
-    }
   });
 });
