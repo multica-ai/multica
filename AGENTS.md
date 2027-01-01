@@ -60,6 +60,9 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - UI descriptions are optional and omitted by default; add help text only for non-obvious choices, constraints, or consequences.
 
 ### Testing
+- **Every test must be able to catch a behavior bug.** Don't add tests that only assert static class names, CSS, or source text (jsdom has no layout; use the `check:ui-*` scripts or E2E), that removed copy, flags, or prompt sections stay gone, or the wording of a prompt. For prompts, test which section appears when, IDs and commands, and permission and safety rules.
+- **Extend before adding**: cover a bug fix by adding a case to the test that already owns the behavior, preferably a table. Test a behavior once, at the lowest layer that can catch the bug.
+- **Migration tests are temporary**: test a migration's data changes and rollback until it ships, then delete the test. Never edit a released migration; add a new one. Keep tests of the runner and its Go hooks, and tests that plan current queries.
 - Colocate tests by layer (`core`, `views`, `apps`, `e2e/`, `server`). DOM-free `.test.ts` files start with `// @vitest-environment node` (unless it switches the code under test to an SSR path).
 - DB-backed Go tests share one database across parallel packages: when code scans across workspaces (sweeps, outbox, GC), assert on your fixture's own rows/IDs, never on global totals or result length. Keep `cmd/migrate` tests in the bounded batch.
 - Other packages write the same tables while your test runs: scope fault-injection triggers to your fixture's rows, never rename or drop shared tables, and don't put short wall-clock deadlines on DB-backed correctness flows (use `t.Context()`; `go test -timeout` bounds a hang) — a loaded CI runner can stall for a minute.
