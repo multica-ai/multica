@@ -2267,10 +2267,23 @@ func (o *ExecOptions) codexTurnInput(prompt string, resumed bool) []map[string]a
 // persisted with the thread, so every thread/start and thread/resume sends it.
 const codexProjectDocMaxBytes = 4 << 20
 
+// codexOmitSkillDescriptionsKey turns off Codex's omit_skill_descriptions
+// feature (default-on since codex-cli 0.176), which renders the native skill
+// list with names and paths only. Without descriptions the agent can only
+// pick a skill by its name, so daemon threads always restore them.
+//
+// The dotted key addresses only this flag, leaving the rest of the user's
+// [features] table untouched. Older Codex builds that predate the flag accept
+// the unknown feature key on thread/start and thread/resume and ignore it.
+const codexOmitSkillDescriptionsKey = "features.omit_skill_descriptions"
+
 // codexThreadConfig is the per-thread config override the daemon sends with
 // thread/start and thread/resume.
 func codexThreadConfig() map[string]any {
-	return map[string]any{"project_doc_max_bytes": codexProjectDocMaxBytes}
+	return map[string]any{
+		"project_doc_max_bytes":       codexProjectDocMaxBytes,
+		codexOmitSkillDescriptionsKey: false,
+	}
 }
 
 // startOrResumeThread picks between Codex's thread/resume and thread/start
