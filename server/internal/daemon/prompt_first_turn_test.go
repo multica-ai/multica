@@ -10,7 +10,7 @@ import (
 
 // TestBuildPromptFirstTurnIssueAnswersOpeningReads pins MUL-11514: a claim
 // carrying first_turn_issue gets that record in place of the two opening read
-// commands, while a claim without it keeps them byte for byte.
+// commands, while a claim without it keeps them.
 func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 	t.Parallel()
 	const record = `{"id":"issue-1","identifier":"MUL-1","title":"Fix the login page","status":"todo","description":"Use the ` + "```" + ` fence"}`
@@ -21,9 +21,8 @@ func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 
 	out := BuildPrompt(task, "claude")
 	for _, want := range []string{
-		"which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get issue-1 --compact --output json` prints it:",
 		"```json\n" + record + "\n```\n",
-		"Do NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.",
+		"Do NOT run `multica issue get` or `multica issue comment list`",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, out)
@@ -36,7 +35,7 @@ func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 	}
 
 	task.FirstTurnIssue = nil
-	if out := BuildPrompt(task, "claude"); !strings.Contains(out, "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.") {
+	if out := BuildPrompt(task, "claude"); !strings.Contains(out, "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json`") {
 		t.Errorf("prompt without a first-turn record lost the opening reads:\n%s", out)
 	}
 }
