@@ -1959,3 +1959,88 @@ func TestDashboardMismatchedRequestTimezoneHidesTheRun(t *testing.T) {
 			mismatched, dashboardFixtureTZ)
 	}
 }
+
+// The same UTC hour contains 23:59 and 00:00 in Kathmandu. Check both
+// the first partial hour and an interior midnight without double counting
+// the full hour in between.
+func TestUsageAcrossFractionalMidnight(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	const zone = "Asia/Kathmandu"
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 1, 5, 0, 0, 0, 0, loc)
+	since := pgtype.Timestamptz{Time: start, Valid: true}
+	rt := dbfx.Runtime(t, "fractional-midnight")
+	agent := dbfx.Agent(t, "fractional-midnight", rt)
+	model := "midnight-" + rt
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), "DELETE FROM task_usage_hourly WHERE runtime_id=$1", rt)
+		testPool.Exec(context.Background(), "DELETE FROM task_usage_hourly_dirty WHERE runtime_id=$1", rt)
+	})
+	for _, row := range []struct {
+		minute, tokens int
+		cost           any
+	}{
+		{-1, 1000, nil}, {0, 1, 5}, {45, 2, nil}, {1439, 4, nil}, {1440, 8, 7},
+	} {
+		task := dbfx.Task(t, agent, testutil.Cols{"runtime_id": rt})
+		dbfx.Exec(t, `INSERT INTO task_usage(task_id,provider,model,input_tokens,cost_usd_ticks,created_at,updated_at)
+			VALUES ($1,'MixedCase',$2,$3,$4,$5,$5)`, task, model, row.tokens, row.cost, start.Add(time.Duration(row.minute)*time.Minute))
+	}
+	dbfx.Exec(t, "SELECT rollup_task_usage_hourly_window($1,$2)", start.Add(-time.Hour), start.Add(25*time.Hour))
+	q := db.New(testPool)
+	ws := parseUUID(testWorkspaceID)
+	days, err := q.ListDashboardUsageDaily(ctx, db.ListDashboardUsageDailyParams{WorkspaceID: ws, Tz: zone, Since: since, SquadScope: "standalone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found int
+	for _, day := range days {
+		if day.Model != model {
+			continue
+		}
+		found++
+		date := day.Date.Time.Format("2006-01-02")
+		if !(date == "2026-01-05" && day.InputTokens == 7 && day.UncostedInputTokens == 6 && day.CostUsdTicks == 5 && day.TaskCount == 3 ||
+			date == "2026-01-06" && day.InputTokens == 8 && day.UncostedInputTokens == 0 && day.CostUsdTicks == 7 && day.TaskCount == 1) {
+			t.Errorf("unexpected dashboard bucket: %+v", day)
+		}
+	}
+	if found != 2 {
+		t.Errorf("got %d dashboard dates, want two", found)
+	}
+	runtimeDays, err := q.ListRuntimeUsage(ctx, db.ListRuntimeUsageParams{RuntimeID: parseUUID(rt), Tz: zone, Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runtimeDays) != 2 || runtimeDays[0].InputTokens != 8 || runtimeDays[1].InputTokens != 7 {
+		t.Errorf("runtime days = %+v", runtimeDays)
+	}
+	agents, err := q.ListDashboardUsageByAgent(ctx, db.ListDashboardUsageByAgentParams{WorkspaceID: ws, Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+	squads, err := q.ListDashboardUsageBySquad(ctx, db.ListDashboardUsageBySquadParams{WorkspaceID: ws, Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var byAgent, bySquad int64
+	for _, r := range agents {
+		if r.Model == model {
+			byAgent += r.InputTokens
+		}
+	}
+	for _, r := range squads {
+		if r.Model == model {
+			bySquad += r.InputTokens
+		}
+	}
+	if byAgent != 15 || bySquad != 15 {
+		t.Errorf("agent=%d squad=%d, want 15 each", byAgent, bySquad)
+	}
+}
