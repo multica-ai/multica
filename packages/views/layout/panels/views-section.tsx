@@ -88,7 +88,12 @@ interface ViewsSectionProps {
   /** The one list that lights the open issue. */
   litSource: string | null;
   actions: IssueViewActions;
+  /** The navigation preview lists the issue entries above this section. */
+  preview?: boolean;
 }
+
+/** Built-ins the preview's own rows already cover. */
+const PREVIEW_COVERED_VIEWS: ReadonlySet<BuiltinViewKey> = new Set(["all_issues", "my_work"]);
 
 /** The sidebar source of a starred view's issue list. */
 export function sidebarViewItemSource(item: SidebarViewItem): string {
@@ -107,10 +112,14 @@ export function ViewsSection({
   activeIssueId,
   litSource,
   actions,
+  preview = false,
 }: ViewsSectionProps) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
-  const { items, reorder } = actions.sidebar;
+  const { reorder } = actions.sidebar;
+  const items = preview
+    ? actions.sidebar.items.filter((item) => item.kind === "view" || !PREVIEW_COVERED_VIEWS.has(item.key))
+    : actions.sidebar.items;
   const { data: allViews = EMPTY_VIEWS } = useQuery(issueViewEverywhereOptions(wsId));
   const [deleteTarget, setDeleteTarget] = useState<IssueView | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -134,7 +143,7 @@ export function ViewsSection({
 
   return (
     <PanelSection
-      label={t(($) => $.panels.work.views)}
+      label={preview ? t(($) => $.nav_preview.my_views) : t(($) => $.panels.work.views)}
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
       action={

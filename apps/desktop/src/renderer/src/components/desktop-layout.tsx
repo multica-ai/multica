@@ -6,7 +6,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
-import { useV1LayoutOverride } from "@multica/core/navigation";
+import { useNavPreviewStyle, useV1LayoutOverride } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -31,8 +31,10 @@ import {
   CompactNavSheet,
   GlobalShortcuts,
   KeptRowsRelease,
+  NavPreviewSwitcher,
   NavigationProgress,
   PreferenceSaveFailureToast,
+  PreviewRail,
   ShellRouteDataPrefetch,
   SpacePanel,
   V1CompactNavSheet,
@@ -86,6 +88,9 @@ import { useWindowChrome } from "@/hooks/use-window-chrome";
 
 const TOP_BAR_HEIGHT_CLASS = "h-10";
 const RAIL_WIDTH = 48;
+const PREVIEW_RAIL_WIDTH = 64;
+/** Offers the navigation styles under comparison (MUL-12800); opted-in builds only. */
+const NAV_PREVIEW = import.meta.env.VITE_NAV_PREVIEW === "1";
 
 function RailTopSpacer() {
   return <div className={cn("shrink-0", TOP_BAR_HEIGHT_CLASS)} />;
@@ -113,9 +118,10 @@ function useNativeNavigationGestures() {
 function MainTopBar() {
   const { isCompact } = useSidebar();
   const { toolbarWidth, hasTitleBarOverlay } = useWindowChrome();
+  const railWidth = useAppShell()?.navStyle ? PREVIEW_RAIL_WIDTH : RAIL_WIDTH;
   const toolbarClearance = isCompact
     ? toolbarWidth
-    : Math.max(0, toolbarWidth - RAIL_WIDTH);
+    : Math.max(0, toolbarWidth - railWidth);
 
   return (
     <header
@@ -192,12 +198,15 @@ function MainCanvas({
   railMounted,
   showWorkspaceLoading,
   v1 = false,
+  bottomInset = v1,
   leadingSlot,
 }: {
   children: React.ReactNode;
   railMounted: boolean;
   showWorkspaceLoading: boolean;
   v1?: boolean;
+  /** Keep the bottom margin where no bottom bar sits under the card. */
+  bottomInset?: boolean;
   leadingSlot?: React.ReactNode;
 }) {
   const { isCompact } = useSidebar();
@@ -218,7 +227,7 @@ function MainCanvas({
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
         isCompact ? "ml-2" : "ml-0",
-        v1 ? "mb-2" : "mb-2 md:mb-0",
+        bottomInset ? "mb-2" : "mb-2 md:mb-0",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
@@ -657,7 +666,10 @@ export function DesktopShell() {
     ? (workspaces.find((w) => w.slug === currentSlug) ?? null)
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
-  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
+  const { workspaceV1, v1LayoutEnabled } = useV1LayoutOverride(activeWorkspace);
+  const navStyle = useNavPreviewStyle(NAV_PREVIEW);
+  // Both previewed styles are built on the classic shell's rail and panel.
+  const v1Enabled = v1LayoutEnabled && !navStyle;
   const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
   const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
@@ -676,7 +688,7 @@ export function DesktopShell() {
       <WorkspaceSlugProvider slug={slug}>
         <ProjectActivityProvider>
         <DesktopInboxBridge />
-        <div className="flex h-screen">
+        <div className={cn("flex h-screen", navStyle && "flex-col")}>
           {/* The wrapper alone paints the frame: a second fill under it would
               double the frame's glass over a theme's backdrop.
               bg-app-shell is the wrapper's non-inset fill, so it also owns the
@@ -691,15 +703,20 @@ export function DesktopShell() {
               fallback renders, so every page showed a second identical icon
               50px under this one (MUL-6218). */}
           <SidebarProvider
+            listColumnDefaultWidth={navStyle ? 300 : undefined}
             hasExternalTrigger
             compactBreakpoint={v1Enabled ? 901 : undefined}
-            className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
+            className={cn(
+              "flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]",
+              navStyle && "min-h-0 [--sidebar-panel-width:236px]",
+            )}
           >
             <UpdatePromptProvider>
               <AppShellProvider
                 renderedPathname={renderedPathname}
                 v1Enabled={v1Enabled}
                 workspaceV1={workspaceV1}
+                navStyle={navStyle}
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
@@ -733,9 +750,18 @@ export function DesktopShell() {
                               Otherwise the tab strip moves first and its animated
                               toolbar inset catches up one frame later. */}
                           {!slug && (
-                            <div aria-hidden className="hidden shrink-0 md:block" style={{ width: RAIL_WIDTH }} />
+                            <div aria-hidden className="hidden shrink-0 md:block" style={{ width: navStyle ? PREVIEW_RAIL_WIDTH : RAIL_WIDTH }} />
                           )}
-                          {slug && (
+                          {slug && navStyle && (
+                            <PreviewRail
+                              navStyle={navStyle}
+                              // Below the window controls, level with the card.
+                              topSlot={<RailTopSpacer />}
+                              footerSlot={<UpdateRailEntry />}
+                              className="hidden pt-0 md:flex"
+                            />
+                          )}
+                          {slug && !navStyle && (
                             <AppRail
                               topSlot={<RailTopSpacer />}
                               footerSlot={<UpdateRailEntry />}
@@ -754,6 +780,7 @@ export function DesktopShell() {
                           railMounted={Boolean(slug)}
                           showWorkspaceLoading={!slug}
                           v1={isV1Shell}
+                          bottomInset={isV1Shell || navStyle !== null}
                           leadingSlot={
                             isV1Shell ? (
                               <>
@@ -783,7 +810,7 @@ export function DesktopShell() {
                             />
                           )}
                         </MainCanvas>
-                        {slug && !isV1Shell && <AppBottomBar />}
+                        {slug && !isV1Shell && !navStyle && <AppBottomBar />}
                       </div>
                     </div>
                   </div>
@@ -791,6 +818,7 @@ export function DesktopShell() {
               </AppShellProvider>
             </UpdatePromptProvider>
           </SidebarProvider>
+          {navStyle && <NavPreviewSwitcher />}
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}

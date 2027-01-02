@@ -20,11 +20,14 @@ import { inboxTabFromParam } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
+import { useAppShell } from "../app-shell-context";
+import { NewIssueButton, SearchButton } from "../global-actions";
 import { PanelBody, PanelHeader, isPathWithin } from "../panel-nav";
 import { INBOX_LIST, InboxSection, useInboxSectionRows } from "./inbox-section";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 import { useKeptActiveItem } from "./sidebar-tree";
-import { ProjectsSection, useIssueInTree } from "./work-tree";
+import { PreviewWorkLinks, recentPreviewProjects } from "./preview-work-links";
+import { ProjectsSection, RecentProjectsSection, useIssueInTree } from "./work-tree";
 import { ViewsSection, sidebarViewItemSource } from "./views-section";
 
 const EMPTY_PROJECTS: Project[] = [];
@@ -100,6 +103,9 @@ export function KeptRowsRelease() {
   return null;
 }
 
+const HEADER_ACTION_CLASS =
+  "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring [&_svg]:size-4";
+
 export function WorkPanel() {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
@@ -107,6 +113,8 @@ export function WorkPanel() {
   const wsId = useCurrentWorkspace()?.id;
   const userId = useAuthStore((s) => s.user?.id);
   const viewActions = useIssueViewActions();
+  // The navigation preview gives the Inbox its own space (MUL-12800).
+  const preview = !!useAppShell()?.navStyle;
 
   const { data: projects = EMPTY_PROJECTS } = useQuery({
     ...projectListOptions(wsId ?? ""),
@@ -176,8 +184,9 @@ export function WorkPanel() {
 
   const { projectSettings, projectOrder } = useSidebarProjectPrefs(wsId ?? "");
   const filteredProjects = useMemo(
-    () => sidebarProjects(projects, projectSettings, projectOrder, userId),
-    [projects, projectSettings, projectOrder, userId],
+    () =>
+      preview ? recentPreviewProjects(projects) : sidebarProjects(projects, projectSettings, projectOrder, userId),
+    [preview, projects, projectSettings, projectOrder, userId],
   );
   const activeProjectCount = useMemo(() => projects.filter((project) => !project.archived_at).length, [projects]);
   const openProject = projects.find((project) => isPathWithin(pathname, p.projectDetail(project.id)));
@@ -189,7 +198,7 @@ export function WorkPanel() {
   const projectsCollapsed = useSidebarTreeStore((s) => s.projectsCollapsed);
   useShowsProjectActivity(wsId, projectSettings.ordering === "updated" && !projectsCollapsed);
   const issueProjectId = currentIssue?.project_id ?? null;
-  const showNoProject = !projectsCollapsed && projectSettings.showNoProject;
+  const showNoProject = !preview && !projectsCollapsed && projectSettings.showNoProject;
   // The Projects row the open issue belongs under: its project's, or "No project".
   const issueHomeSource = projectsCollapsed
     ? null
@@ -237,26 +246,36 @@ export function WorkPanel() {
   }, [locate, currentIssueId, setExpanded, setProjectsCollapsed]);
 
   const inboxReady = !pins.isLoading;
-  const viewsReady = inboxReady && (inboxRows.collapsed || inboxRows.list.load !== "loading");
+  const viewsReady = inboxReady && (preview || inboxRows.collapsed || inboxRows.list.load !== "loading");
   const projectsReady = viewsReady && !viewActions.sidebar.orderLoading;
 
   return (
     <>
-      <PanelHeader title={t(($) => $.spaces.work)} />
+      <PanelHeader title={t(($) => $.spaces.work)}>
+        {preview && (
+          <>
+            <SearchButton className={HEADER_ACTION_CLASS} tooltipSide="bottom" />
+            <NewIssueButton className={HEADER_ACTION_CLASS} tooltipSide="bottom" />
+          </>
+        )}
+      </PanelHeader>
       {/* Outside PanelBody: clicks inside the menu's portal still bubble
           through the React tree, and must not reach rememberClickedIssue. */}
       <IssueContextMenuProvider variant="sidebar">
         <PanelBody onClickCapture={rememberClickedIssue} onAuxClickCapture={rememberClickedIssue}>
+          {preview && (
+            <PreviewWorkLinks pathname={pathname} plainRowsLit={plainRowsLit} issueInAllIssues={issueInAllIssues} />
+          )}
           {wsId && <PinnedSection pins={pins} wsId={wsId} />}
 
-          {wsId && inboxReady && (
+          {wsId && inboxReady && !preview && (
             <InboxSection
               wsId={wsId}
               rows={inboxRows}
               pathname={pathname}
             />
           )}
-          {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
+          {wsId && !preview && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
 
           {wsId && viewsReady && (
             <ViewsSection
@@ -267,10 +286,23 @@ export function WorkPanel() {
               activeIssueId={currentIssueId}
               litSource={litSource}
               actions={viewActions}
+              preview={preview}
             />
           )}
 
-          {wsId && projectsReady && (
+          {wsId && projectsReady && preview && (
+            <RecentProjectsSection
+              wsId={wsId}
+              userId={userId}
+              pathname={pathname}
+              projects={shownProjects}
+              plainRowsLit={plainRowsLit}
+              activeIssueId={currentIssueId}
+              litSource={litSource}
+              locatedSource={locatedSource}
+            />
+          )}
+          {wsId && projectsReady && !preview && (
             <ProjectsSection
               wsId={wsId}
               userId={userId}

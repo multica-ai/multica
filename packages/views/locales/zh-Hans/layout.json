@@ -163,6 +163,13 @@
     "work": "工作",
     "team": "团队"
   },
+  "nav_preview": {
+    "label": "导航预览",
+    "g": "G · 浅灰图标",
+    "b": "B · 深色文字",
+    "my_views": "我的视图",
+    "recent_projects": "最近项目"
+  },
   "rail": {
     "label": "应用导航",
     "sheet_description": "切换视图和工作区。",

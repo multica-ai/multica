@@ -103,8 +103,9 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
-import { useAppShell } from "../../layout/app-shell-context";
+import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
+import { AutoArchivePromptDialog } from "./auto-archive-prompt-dialog";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../../platform/window-title-bar";
@@ -193,7 +194,12 @@ export function InboxPage() {
   const wsPaths = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const isGuest = useIsGuest(wsId);
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const shell = useAppShell();
+  const v1Enabled = shell?.v1Enabled ?? false;
+  // In the navigation preview the Inbox is its own space, so its list is this
+  // page's column rather than a section of the Work panel (MUL-12800).
+  const ownsListColumn = !!shell?.navStyle;
+  const listCollapsed = useListColumnCollapsed();
   // Guests cannot read what agents wait for, so they have no Waiting tab.
   const hasWaitingTab = v1Enabled && !isGuest;
   const urlTab = inboxTabFromParam(searchParams.get("view"), hasWaitingTab);
@@ -226,7 +232,7 @@ export function InboxPage() {
   const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
   const v1SidebarActions = useV1SidebarEdits(v1PrefsWsId);
   const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
-  const usesPageList = isCompact || v1Enabled;
+  const usesPageList = isCompact || v1Enabled || ownsListColumn;
   const outerTitleBar = useWindowTitleBar();
   const detailTitleBar = useMemo(
     () => (outerTitleBar ? { leadingInset: null } : null),
@@ -2195,10 +2201,10 @@ export function InboxPage() {
     </div>
   );
 
-  if (v1Enabled) {
+  if (v1Enabled || ownsListColumn) {
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-1" data-slot="v1-inbox-split">
-        <ListColumn width="list" onToggle={null}>
+        <ListColumn width="list" collapsed={ownsListColumn && listCollapsed} onToggle={v1Enabled ? null : undefined}>
           {viewLoading ? listLoadingSkeleton : listPanel}
         </ListColumn>
         <WindowTitleBarProvider value={detailTitleBar}>
@@ -2212,6 +2218,7 @@ export function InboxPage() {
           onClose={() => setArchiveAllConfirmOpen(false)}
           onConfirm={handleArchiveAll}
         />
+        {ownsListColumn && <AutoArchivePromptDialog wsId={wsId} active={tab === "inbox" && !!selectedKey} />}
       </div>
     );
   }

@@ -28,6 +28,7 @@ vi.mock("./panels/autopilots-panel", () => ({
 }));
 vi.mock("./panels/list-space-peeks", () => ({
   ChatPeek: () => <div data-testid="chat-peek" />,
+  InboxPeek: () => <div data-testid="inbox-peek" />,
 }));
 
 let shell: ReturnType<typeof useAppShell> = null;

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { NavPreviewStyle } from "@multica/core/navigation";
 import {
   spaceForPath,
   useCurrentWorkspace,
@@ -36,6 +37,8 @@ interface AppShellContextValue {
   space: AppSpaceId | null;
   /** True when the active workspace runs the Multica 1.0 single-sidebar shell. */
   v1Enabled: boolean;
+  /** The navigation style under preview (MUL-12800), or null in every other build. */
+  navStyle: NavPreviewStyle | null;
   /** True when the active workspace has `multica_v1` enabled (even if the user opted into classic layout). */
   workspaceV1: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
@@ -87,10 +90,16 @@ function V1DocsTreeGuestProbe({
   return null;
 }
 
+/** The preview lifts the Inbox out of Work into a space of its own. */
+function previewSpaceForPath(path: string): AppSpaceId | null {
+  return path.split(/[?#]/)[0]?.split("/").filter(Boolean)[1] === "inbox" ? "inbox" : spaceForPath(path);
+}
+
 export function AppShellProvider({
   renderedPathname,
   v1Enabled = false,
   workspaceV1 = v1Enabled,
+  navStyle = null,
   children,
 }: {
   /**
@@ -102,12 +111,14 @@ export function AppShellProvider({
   renderedPathname?: string | null;
   v1Enabled?: boolean;
   workspaceV1?: boolean;
+  navStyle?: NavPreviewStyle | null;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
   const sidebar = useSidebarSafe();
-  const navSpace = spaceForPath(pathname ?? "");
-  const space = renderedPathname ? spaceForPath(renderedPathname) : navSpace;
+  const resolveSpace = navStyle ? previewSpaceForPath : spaceForPath;
+  const navSpace = resolveSpace(pathname ?? "");
+  const space = renderedPathname ? resolveSpace(renderedPathname) : navSpace;
   const workspaceSlug = (pathname ?? "").split("/").filter(Boolean)[0] ?? "";
   const search = searchParams?.toString() ?? "";
   // Keyed by `${workspaceSlug}/${space}`. The fragment is left out so a
@@ -197,6 +208,7 @@ export function AppShellProvider({
     () => ({
       space,
       v1Enabled,
+      navStyle,
       workspaceV1,
       hasPanel,
       listCollapsed,
@@ -213,6 +225,7 @@ export function AppShellProvider({
     [
       space,
       v1Enabled,
+      navStyle,
       workspaceV1,
       hasPanel,
       listCollapsed,

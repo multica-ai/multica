@@ -165,6 +165,13 @@
     "work": "Trabajo",
     "team": "Equipo"
   },
+  "nav_preview": {
+    "label": "Vista previa de la navegación",
+    "g": "G · Iconos claros",
+    "b": "B · Etiquetas oscuras",
+    "my_views": "Mis vistas",
+    "recent_projects": "Proyectos recientes"
+  },
   "rail": {
     "label": "Navegación de la app",
     "sheet_description": "Cambia de vista y de espacio de trabajo.",

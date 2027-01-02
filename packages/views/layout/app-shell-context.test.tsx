@@ -89,6 +89,15 @@ describe("AppShellProvider", () => {
     }
   });
 
+  it("makes the Inbox a space of its own only in the navigation preview", () => {
+    navigation.pathname = "/acme/inbox";
+    const { rerender } = render(<AppShellProvider navStyle="b"><Reader /></AppShellProvider>);
+    expect(shell).toMatchObject({ space: "inbox", hasPanel: false });
+    navigation.pathname = "/acme/issues/ACM-1";
+    rerender(<AppShellProvider navStyle="b"><Reader /></AppShellProvider>);
+    expect(shell).toMatchObject({ space: "work", hasPanel: true });
+  });
+
   it("opens a peek after the pointer settles and switches instantly once open", () => {
     renderShell();
     act(() => shell!.requestPeek("team"));

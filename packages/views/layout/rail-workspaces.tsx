@@ -140,10 +140,13 @@ function OtherWindowMarker() {
 export function RailWorkspaces({
   variant = "tile",
   className,
+  avatarClassName,
   onCustomizeSidebar,
 }: {
   variant?: "tile" | "row";
   className?: string;
+  /** Repaints the tile's avatar, e.g. inverted on a dark rail. */
+  avatarClassName?: string;
   onCustomizeSidebar?: () => void;
 } = {}) {
   const { t } = useT("layout");
@@ -233,7 +236,7 @@ export function RailWorkspaces({
                 avatarUrl={current.avatar_url}
                 size="md"
                 radius="md"
-                className="border-surface-border bg-surface-raised text-foreground"
+                className={cn("border-surface-border bg-surface-raised text-foreground", avatarClassName)}
               />
               {(otherUnread || invitations.length > 0) && (
                 <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />

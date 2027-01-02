@@ -13,7 +13,7 @@ import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { AutopilotsPanel } from "./panels/autopilots-panel";
 import { GuestWorkPanel } from "./panels/guest-work-panel";
-import { ChatPeek } from "./panels/list-space-peeks";
+import { ChatPeek, InboxPeek } from "./panels/list-space-peeks";
 import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
 import { TeamPanel } from "./panels/team-panel";
 import { KeptRowsRelease, WorkPanel } from "./panels/work-panel";
@@ -35,6 +35,8 @@ const PANELS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
 // a standalone copy of the list, at the list width.
 const LIST_PEEKS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
   chat: ChatPeek,
+  // Only the navigation preview has an Inbox space.
+  inbox: InboxPeek,
 };
 const PEEKS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
   ...PANELS,

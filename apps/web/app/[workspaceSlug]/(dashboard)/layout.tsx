@@ -22,6 +22,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <WorkspaceDocumentTitle />
       </Suspense>
       <DashboardLayout
+        navPreview={process.env.NEXT_PUBLIC_NAV_PREVIEW === "1"}
         extra={
           <>
             <SearchCommand />

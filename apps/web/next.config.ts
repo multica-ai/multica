@@ -59,6 +59,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // The dev badge would sit on the previewed rail's account button (MUL-12800).
+  ...(process.env.NEXT_PUBLIC_NAV_PREVIEW === "1" && { devIndicators: false }),
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   // Opt-in for CI jobs where `turbo typecheck` (TypeScript 7) already checks
   // @multica/web after `next typegen`, avoiding a duplicate TypeScript 6 pass

@@ -67,7 +67,7 @@ import { RailWorkspaces } from "./rail-workspaces";
 import { routeIconForPath } from "./route-icon-components";
 import { useDragClickGuard } from "./use-drag-click-guard";
 
-type RailBadge =
+export type RailBadge =
   | { kind: "count"; value: number; tone: "brand" | "neutral" }
   | { kind: "dot" };
 
@@ -78,7 +78,7 @@ type RailBadge =
  * what. A dot must be something the user can clear, so a failed autopilot run
  * is shown in the Autopilots panel only.
  */
-function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> {
+export function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> {
   const wsId = useCurrentWorkspace()?.id;
   const memberWsId = guest ? undefined : wsId;
   const p = useWorkspacePaths();
@@ -102,7 +102,7 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
   return badges;
 }
 
-function RailBadgeMark({ badge, compact }: { badge?: RailBadge; compact?: boolean }) {
+export function RailBadgeMark({ badge, compact }: { badge?: RailBadge; compact?: boolean }) {
   const reduceMotion = useReducedMotion();
   // The ring cuts the badge out of whatever the item is painted with.
   const ring = compact
@@ -178,7 +178,7 @@ function RailBadgeMark({ badge, compact }: { badge?: RailBadge; compact?: boolea
  * Drop a selection the cached list no longer holds; with no cached list the
  * page still decides.
  */
-function useInboxReturnHref(href: string, wsId: string | undefined): string {
+export function useInboxReturnHref(href: string, wsId: string | undefined): string {
   const p = useWorkspacePaths();
   const { data: items } = useQuery({ ...inboxListOptions(wsId ?? ""), enabled: false });
   return useMemo(() => {
@@ -196,7 +196,7 @@ function useInboxReturnHref(href: string, wsId: string | undefined): string {
 }
 
 /** Hover previews of a collapsed nav. Mouse only: a touch tap navigates. */
-function usePeekHandlers(space: AppSpaceId, peekable: boolean) {
+export function usePeekHandlers(space: AppSpaceId, peekable: boolean) {
   const shell = useAppShell();
   return {
     onPointerEnter: (e: React.PointerEvent) => {
@@ -294,16 +294,19 @@ function RailSpaceLink({
 }
 
 /** A rail space's right-click menu. */
-function RailSpaceMenu({
+export function RailSpaceMenu({
   space,
   href,
   title,
   state,
+  reorderable = true,
 }: {
-  space: RailSpaceId;
+  space: RailSpaceId | "inbox";
   href: string;
   title: string;
   state: ReturnType<typeof useRowMenu>;
+  /** False in the navigation preview, whose entries have a fixed order. */
+  reorderable?: boolean;
 }) {
   const { t } = useT("layout");
   const { t: tCommon } = useT("common");
@@ -334,7 +337,7 @@ function RailSpaceMenu({
           <Link2 />
           {t(($) => $.rail.copy_link)}
         </DropdownMenuItem>
-        {space === "work" && inboxUnread > 0 && (
+        {space === (reorderable ? "work" : "inbox") && inboxUnread > 0 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -364,11 +367,15 @@ function RailSpaceMenu({
             </DropdownMenuItem>
           </>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!customOrder} onClick={() => setOrder(RAIL_SPACES)}>
-          <RotateCcw />
-          {t(($) => $.rail.reset_order)}
-        </DropdownMenuItem>
+        {reorderable && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={!customOrder} onClick={() => setOrder(RAIL_SPACES)}>
+              <RotateCcw />
+              {t(($) => $.rail.reset_order)}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

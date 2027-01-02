@@ -176,6 +176,7 @@ function SidebarProvider({
   onOpenChange: setOpenProp,
   hasExternalTrigger = false,
   compactBreakpoint,
+  listColumnDefaultWidth = LIST_COLUMN_WIDTH_DEFAULT,
   className,
   style,
   children,
@@ -198,6 +199,8 @@ function SidebarProvider({
    * compact overlay drawer. Defaults to the standard `md` (768px) breakpoint.
    */
   compactBreakpoint?: number
+  /** List column width until the user drags it. */
+  listColumnDefaultWidth?: number
 }) {
   const isCompact = useIsCompact(compactBreakpoint)
   const [openMobile, setOpenMobile] = React.useState(false)
@@ -209,7 +212,7 @@ function SidebarProvider({
   )
   const [listWidth, commitListWidth] = useStoredWidth(
     LIST_COLUMN_WIDTH_STORAGE_KEY,
-    LIST_COLUMN_WIDTH_DEFAULT,
+    listColumnDefaultWidth,
     clampListColumnWidth
   )
   const [docsTreeWidth, commitDocsTreeWidth] = useStoredWidth(

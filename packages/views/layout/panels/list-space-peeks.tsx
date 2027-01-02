@@ -11,7 +11,8 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { ChatThreadList } from "../../chat/components/chat-thread-list";
 import { useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
-import { PanelHeader } from "../panel-nav";
+import { PanelBody, PanelHeader } from "../panel-nav";
+import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
 const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_AGENTS: Agent[] = [];
@@ -46,5 +47,17 @@ export function ChatPeek() {
         />
       </div>
     </>
+  );
+}
+
+/** The Inbox previewed from another space of the navigation preview. */
+export function InboxPeek() {
+  const wsId = useWorkspaceId();
+  const { pathname } = useNavigation();
+  const rows = useInboxSectionRows(wsId, null);
+  return (
+    <PanelBody>
+      <InboxSection wsId={wsId} rows={rows} pathname={pathname} />
+    </PanelBody>
   );
 }
