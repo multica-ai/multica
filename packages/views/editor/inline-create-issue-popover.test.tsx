@@ -1,10 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Issue } from "@multica/core/types";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
+import { createQueryClient } from "@multica/core/query-client";
 
-const mutateAsyncMock = vi.fn();
+const createIssueMock = vi.mocked(api.createIssue);
 const recordAssigneePickMock = vi.fn();
 const toastSuccessMock = vi.fn();
+const toastErrorMock = vi.fn();
 
 vi.mock("@floating-ui/dom", () => ({
   autoUpdate: vi.fn((_ref: unknown, _el: unknown, update: () => void) => {
@@ -20,6 +25,7 @@ vi.mock("@floating-ui/dom", () => ({
 vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => toastSuccessMock(...args),
+    error: (...args: unknown[]) => toastErrorMock(...args),
     dismiss: vi.fn(),
   },
 }));
@@ -32,11 +38,7 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/issues/mutations", () => ({
-  useCreateIssue: () => ({
-    mutateAsync: mutateAsyncMock,
-  }),
-}));
+vi.mock("@multica/core/api", () => ({ api: { createIssue: vi.fn() } }));
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => ({
@@ -46,12 +48,10 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   }),
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({
-    issueDetail: (ref: string) => `/acme/issues/${ref}`,
-  }),
-  issueRouteRef: (issue: { identifier: string }) => issue.identifier,
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+});
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -147,19 +147,23 @@ const MOCK_ISSUE = {
   status: "todo",
 } as unknown as Issue;
 
+function renderPopover(popover: React.ReactElement) {
+  return render(<QueryClientProvider client={createQueryClient()}>{popover}</QueryClientProvider>);
+}
+
 describe("InlineCreateIssuePopover", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("prefills title, submits with doc backlink, calls onCreated and onClose", async () => {
-    mutateAsyncMock.mockResolvedValueOnce(MOCK_ISSUE);
+    createIssueMock.mockResolvedValueOnce(MOCK_ISSUE);
     const onCreated = vi.fn();
     const onClose = vi.fn();
     const onOpenFullForm = vi.fn();
     const anchor = document.createElement("div");
 
-    render(
+    renderPopover(
       <InlineCreateIssuePopover
         anchor={anchor}
         initialTitle="Draft onboarding checklist"
@@ -180,13 +184,13 @@ describe("InlineCreateIssuePopover", () => {
 
     // IME Enter must NOT submit
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
-    expect(mutateAsyncMock).not.toHaveBeenCalled();
+    expect(createIssueMock).not.toHaveBeenCalled();
 
     // Real Enter submits
     fireEvent.keyDown(input, { key: "Enter" });
 
     await waitFor(() => {
-      expect(mutateAsyncMock).toHaveBeenCalledWith({
+      expect(createIssueMock).toHaveBeenCalledWith({
         title: "Draft onboarding checklist",
         description: "Created from doc [Sprint 14 Plan](mention://doc/doc-9).",
         status: "backlog",
@@ -210,11 +214,11 @@ describe("InlineCreateIssuePopover", () => {
   });
 
   it("disables submit on blank title and preserves input on create failure", async () => {
-    mutateAsyncMock.mockRejectedValueOnce(new Error("network timeout"));
+    createIssueMock.mockRejectedValueOnce(new Error("network timeout"));
     const onCreated = vi.fn();
     const onClose = vi.fn();
 
-    render(
+    renderPopover(
       <InlineCreateIssuePopover
         anchor={document.createElement("div")}
         initialTitle="Initial title"
@@ -248,7 +252,7 @@ describe("InlineCreateIssuePopover", () => {
 
   it("shows long selection hint and forwards edited draft when opening Full form", async () => {
     const onOpenFullForm = vi.fn();
-    render(
+    renderPopover(
       <InlineCreateIssuePopover
         anchor={document.createElement("div")}
         initialTitle="Long selection title"
@@ -275,7 +279,7 @@ describe("InlineCreateIssuePopover", () => {
 
   it("closes on Escape when no nested picker is open", () => {
     const onClose = vi.fn();
-    render(
+    renderPopover(
       <InlineCreateIssuePopover
         anchor={document.createElement("div")}
         initialTitle="Task"
@@ -290,5 +294,106 @@ describe("InlineCreateIssuePopover", () => {
       fireEvent.keyDown(document, { key: "Escape" });
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+const createdIssue = {
+  id: "issue-1", workspace_id: "ws-1", identifier: "ACM-1",
+  title: "Draft onboarding checklist", status: "todo",
+} as Issue;
+
+const pendingViews: { view: ReturnType<typeof render>; client: ReturnType<typeof createQueryClient> }[] = [];
+
+function renderPendingCreate() {
+  const client = createQueryClient();
+  let resolve!: (issue: Issue) => void;
+  let reject!: (error: unknown) => void;
+  createIssueMock.mockReturnValueOnce(new Promise<Issue>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  }));
+  const onCreated = vi.fn();
+  const onClose = vi.fn();
+  const view = render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <InlineCreateIssuePopover
+          anchor={null}
+          initialTitle="Draft onboarding checklist"
+          sourceDoc={{ id: "doc-1", title: "Team handbook" }}
+          onCreated={onCreated}
+          onOpenFullForm={vi.fn()}
+          onClose={onClose}
+        />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+  pendingViews.push({ view, client });
+  return {
+    client, view, onCreated, onClose, resolve, reject,
+    submit: async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Create issue$/i }));
+      await waitFor(() => expect(api.createIssue).toHaveBeenCalledOnce());
+    },
+  };
+}
+
+describe("inline issue creation feedback after document navigation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createIssueMock.mockReset();
+  });
+  afterEach(() => {
+    pendingViews.splice(0).forEach(({ view, client }) => {
+      view.unmount();
+      client.clear();
+    });
+  });
+
+  it.each([false, true])("keeps error feedback when unmounted=%s", async (leave) => {
+    const h = renderPendingCreate();
+    await h.submit();
+    if (leave) h.view.unmount();
+    await act(async () => h.reject(new Error("network unavailable")));
+    await waitFor(() => expect(h.client.getMutationCache().getAll()[0]?.state.status).toBe("error"));
+    if (leave) {
+      expect(toastErrorMock).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("network unavailable"));
+      expect(h.onClose).not.toHaveBeenCalled();
+    } else {
+      expect(screen.getByRole("alert")).toHaveTextContent("network unavailable");
+      expect(toastErrorMock).not.toHaveBeenCalled();
+      createIssueMock.mockResolvedValueOnce(createdIssue);
+      fireEvent.click(screen.getByRole("button", { name: /^Retry$/i }));
+      await waitFor(() => expect(h.onCreated).toHaveBeenCalledExactlyOnceWith(createdIssue));
+      expect(api.createIssue).toHaveBeenCalledTimes(2);
+      expect(h.onClose).toHaveBeenCalledOnce();
+      expect(toastErrorMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("uses the localized generic error after leaving when rejection has no message", async () => {
+    const h = renderPendingCreate();
+    await h.submit();
+    h.view.unmount();
+    await act(async () => h.reject(null));
+    await waitFor(() => expect(h.client.getMutationCache().getAll()[0]?.state.status).toBe("error"));
+    expect(toastErrorMock).toHaveBeenCalledExactlyOnceWith("Failed to create issue. Please try again.");
+  });
+
+  it.each([false, true])("keeps success feedback and only calls the owning editor when unmounted=%s", async (leave) => {
+    const h = renderPendingCreate();
+    await h.submit();
+    if (leave) h.view.unmount();
+    await act(async () => h.resolve(createdIssue));
+    await waitFor(() => expect(h.client.getMutationCache().getAll()[0]?.state.status).toBe("success"));
+    expect(toastSuccessMock).toHaveBeenCalledOnce();
+    expect(toastErrorMock).not.toHaveBeenCalled();
+    if (leave) {
+      expect(h.onCreated).not.toHaveBeenCalled();
+      expect(h.onClose).not.toHaveBeenCalled();
+    } else {
+      expect(h.onCreated).toHaveBeenCalledExactlyOnceWith(createdIssue);
+      expect(h.onClose).toHaveBeenCalledOnce();
+    }
   });
 });
