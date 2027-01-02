@@ -647,4 +647,19 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     const action = await screen.findByTestId("project-chat-compact-action");
     expect(action).toHaveAttribute("aria-disabled", "true");
   });
+
+  it("shows the archived-project banner and placeholder when the project is archived", () => {
+    const qc = makeQueryClient();
+    renderWorkbenchChat(qc, {
+      ...PROJECT_BASE,
+      archived_at: "2026-12-23T00:00:00Z",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "This project is archived, so this chat is read-only.",
+    );
+    expect(screen.getByRole("status")).not.toHaveTextContent(
+      "This conversation is archived and read-only.",
+    );
+  });
 });

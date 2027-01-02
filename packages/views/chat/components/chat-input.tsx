@@ -203,6 +203,9 @@ interface ChatInputProps {
    *  as opposed to the session itself being archived — swaps the placeholder
    *  copy so the read-only reason reads accurately. */
   agentArchived?: boolean;
+  /** True when `disabled` is because the owning project is archived (read-only),
+   *  so placeholder and disabled Send reason name the project instead of the chat. */
+  projectArchived?: boolean;
   /** True when `disabled` is because the caller may no longer INVOKE the bound
    *  agent (flipped to personal, ownership moved, dropped from the allow-list).
    *  Distinct from `noAgent`: an agent IS bound and its transcript is readable,
@@ -211,6 +214,12 @@ interface ChatInputProps {
    *  one, both are true and "create an agent" would be the wrong instruction. */
   agentAccessRevoked?: boolean;
   agentRuntimeRequired?: boolean;
+  /** Whether the caller can edit the active agent (bind a runtime).
+   *  `null` while the caller's workspace role is unknown (loading or failed). Defaults to true. */
+  canEditAgent?: boolean | null;
+  /** True while the caller's workspace role is still unknown (loading or failed):
+   *  keeps sending blocked without showing an archived or permission-denied message. */
+  permissionPending?: boolean;
   /** Name of the currently selected agent, used in the placeholder. */
   agentName?: string;
   /** Optional custom placeholder used while the composer is active/enabled. */
@@ -304,8 +313,11 @@ export function ChatInput({
   noAgent,
   noAgentPlaceholder,
   agentArchived,
+  projectArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
+  canEditAgent = true,
+  permissionPending = false,
   agentName,
   placeholderOverride,
   slashSkills,
@@ -1189,6 +1201,12 @@ export function ChatInput({
     editor.focus("end");
   }, [commitDraft, disabled, draftInsertRequest, draftKey, noAgent, onDraftInsertApplied]);
 
+  const defaultPlaceholder = placeholderOverride
+    ? placeholderOverride
+    : agentName
+      ? t(($) => $.input.placeholder_named, { name: agentName })
+      : t(($) => $.input.placeholder_default);
+
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
@@ -1196,14 +1214,28 @@ export function ChatInput({
     : disabled
       ? agentArchived
         ? t(($) => $.input.placeholder_archived_agent)
+        : projectArchived
+          ? t(($) => $.input.placeholder_archived_project)
         : agentRuntimeRequired
-          ? t(($) => $.input.placeholder_runtime_required)
+          ? canEditAgent === true
+            ? t(($) => $.input.placeholder_runtime_required)
+            : canEditAgent === false
+              ? t(($) => $.input.placeholder_runtime_required_no_permission)
+              : defaultPlaceholder
+        : permissionPending
+          ? defaultPlaceholder
         : t(($) => $.input.placeholder_archived)
-        : placeholderOverride
-          ? placeholderOverride
-          : agentName
-            ? t(($) => $.input.placeholder_named, { name: agentName })
-            : t(($) => $.input.placeholder_default);
+        : defaultPlaceholder;
+
+  const hasBlockedReason =
+    Boolean(agentAccessRevoked) ||
+    Boolean(noAgent) ||
+    (Boolean(disabled) &&
+      (Boolean(agentArchived) ||
+        Boolean(projectArchived) ||
+        (agentRuntimeRequired
+          ? canEditAgent !== null
+          : !permissionPending)));
 
   const uploadEnabled = !!uploadAllowed && !disabled && !noAgent;
   // Lock only while the send request itself is creating/resolving the target
@@ -1317,6 +1349,10 @@ export function ChatInput({
           // the editor entirely, and dim the surface so it reads as
           // "disabled" rather than "broken".
           noAgent && "pointer-events-none opacity-60",
+          // Distinct muted surface when sending is disabled (archived chat/agent,
+          // revoked access, unbound runtime) without blocking text selection so
+          // users can still copy an unsent draft out of the composer.
+          disabled && !noAgent && "bg-muted/40",
         )}
         aria-disabled={noAgent || undefined}
         ref={voice.rootRef}
@@ -1636,10 +1672,10 @@ export function ChatInput({
                     Boolean(canStopSubmitting && onStop)
                   }
                   onStop={onStop ? handleStopWithGuard : undefined}
-                  // While blocked, the placeholder copy is exactly the reason.
+                  // While blocked with a resolved reason, the placeholder copy is the reason.
                   disabledReason={gate.uploading
                     ? tEditor(($) => $.upload.in_progress)
-                    : disabled || noAgent
+                    : hasBlockedReason
                       ? placeholder
                       : undefined}
                   tooltip={(() => {

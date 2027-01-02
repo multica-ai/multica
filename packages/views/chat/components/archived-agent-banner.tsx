@@ -17,8 +17,14 @@ export function ArchivedAgentBanner({ agentName }: { agentName?: string }) {
   const name = agentName?.trim() || t(($) => $.offline_banner.fallback_name);
   return (
     <div className={cn(CHAT_GUTTER, "mb-2")}>
-      <div className={cn(CHAT_COLUMN, "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border")}>
-        <Archive className="size-3.5 shrink-0" />
+      <div
+        role="status"
+        className={cn(
+          CHAT_COLUMN,
+          "flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-caption text-foreground ring-1 ring-inset ring-border",
+        )}
+      >
+        <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 leading-snug">
           {t(($) => $.archived_agent_banner, { name })}
         </span>

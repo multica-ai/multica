@@ -11,6 +11,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
 import { memberListOptions } from "@multica/core/workspace/queries";
+import { canEditAgent as canEditAgentPermission } from "@multica/core/permissions";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { api, dispatchReasonCode } from "@multica/core/api";
 import {
@@ -55,6 +56,7 @@ import type {
   ChatQuotedMessage,
   ChatSendOptions,
   ChatWakeup,
+  MemberRole,
 } from "@multica/core/types";
 import { storageLimitReachedFromError } from "@multica/core/billing";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
@@ -208,6 +210,8 @@ export type ChatStatusBannerKind =
   | "access_revoked"
   | "no_agent"
   | "agent_archived"
+  | "session_archived"
+  | "project_archived"
   | "runtime_required"
   | "offline"
   | "unstable"
@@ -215,12 +219,14 @@ export type ChatStatusBannerKind =
 
 /**
  * Single priority rule for conversation status banners across all chat surfaces:
- * access_revoked > no_agent > agent_archived > runtime_required > offline/unstable.
+ * access_revoked > no_agent > agent_archived > session_archived/project_archived > runtime_required > offline/unstable.
  */
 export function resolveChatStatusBannerKind(input: {
   isAgentAccessRevoked: boolean;
   noAgent: boolean;
   isAgentArchived: boolean;
+  isReadOnly?: boolean;
+  readOnlyReason?: "session" | "project";
   hasAgent: boolean;
   isAgentRuntimeBound: boolean;
   availability: AgentAvailability | undefined;
@@ -228,6 +234,9 @@ export function resolveChatStatusBannerKind(input: {
   if (input.isAgentAccessRevoked) return "access_revoked";
   if (input.noAgent) return "no_agent";
   if (input.isAgentArchived) return "agent_archived";
+  if (input.isReadOnly) {
+    return input.readOnlyReason === "project" ? "project_archived" : "session_archived";
+  }
   if (input.hasAgent && !input.isAgentRuntimeBound) return "runtime_required";
   if (input.availability === "offline" || input.availability === "unstable") {
     return input.availability;
@@ -325,6 +334,8 @@ export interface UseChatConversationCoreOptions {
   isActive?: boolean;
   /** Whether the conversation container itself is read-only (e.g. archived chat session or archived Space/Project). */
   isReadOnly?: boolean;
+  /** Distinguishes why `isReadOnly` is set so banners and placeholders name the archived container accurately. */
+  readOnlyReason?: "session" | "project";
   /** Whether the workspace has zero available agents (normal Chat surfaces NoAgentBanner). */
   noAgent?: boolean;
   /** Optional override for ChatInput's noAgent placeholder/lock (defaults to `noAgent`). */
@@ -451,6 +462,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     memberRole: memberRoleOverride,
     isActive = true,
     isReadOnly = false,
+    readOnlyReason = "session",
     noAgent = false,
     inputNoAgent: inputNoAgentOverride,
     draftKeyOverride,
@@ -470,25 +482,35 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const internalInputRef = useRef<ChatInputHandle>(null);
   const inputRef = externalInputRef ?? internalInputRef;
 
-  const { data: members = [] } = useQuery({
+  const { data: members } = useQuery({
     ...memberListOptions(wsId),
     enabled: memberRoleOverride === undefined,
   });
+  const isMemberRoleKnown = memberRoleOverride !== undefined || members !== undefined;
   const memberRole =
     memberRoleOverride !== undefined
       ? memberRoleOverride
-      : members.find((m) => m.user_id === user?.id)?.role;
+      : members?.find((m) => m.user_id === user?.id)?.role;
 
   const isAgentArchived = Boolean(agent?.archived_at);
   const isAgentRuntimeBound = Boolean(agent && hasAgentRuntime(agent));
+  const isPermissionPending = Boolean(agent && !isMemberRoleKnown);
   const isAgentAccessRevoked = Boolean(
-    agent && !canAssignAgent(agent, user?.id, memberRole),
+    agent && isMemberRoleKnown && !canAssignAgent(agent, user?.id, memberRole),
   );
+  const canEditAgent: boolean | null = !agent
+    ? false
+    : !isMemberRoleKnown
+      ? null
+      : canEditAgentPermission(agent, {
+          userId: user?.id ?? null,
+          role: (memberRole as MemberRole | undefined) ?? null,
+        }).allowed;
 
   const resolvedSlashSkillAgent =
     slashSkillAgentProp !== undefined
       ? slashSkillAgentProp
-      : agent && !agent.archived_at && !isAgentAccessRevoked
+      : agent && !agent.archived_at && isMemberRoleKnown && !isAgentAccessRevoked
         ? agent
         : null;
   const slashSkills = useMemo(
@@ -500,10 +522,14 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const availability: AgentAvailability | undefined =
     presenceDetail === "loading" ? undefined : presenceDetail.availability;
 
+  const isProjectArchived = isReadOnly && readOnlyReason === "project";
+
   const statusBannerKind = resolveChatStatusBannerKind({
     isAgentAccessRevoked,
     noAgent,
     isAgentArchived,
+    isReadOnly,
+    readOnlyReason,
     hasAgent: Boolean(agent),
     isAgentRuntimeBound,
     availability,
@@ -513,6 +539,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     !isReadOnly &&
     !isAgentArchived &&
     !isAgentAccessRevoked &&
+    !isPermissionPending &&
     isAgentRuntimeBound &&
     !noAgent &&
     Boolean(agent);
@@ -520,9 +547,10 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isReadOnly ||
     isAgentArchived ||
     isAgentAccessRevoked ||
+    isPermissionPending ||
     !isAgentRuntimeBound;
   const inputNoAgent = inputNoAgentOverride ?? noAgent;
-  const isAgentRuntimeRequired = Boolean(agent && !isAgentRuntimeBound);
+  const isAgentRuntimeRequired = statusBannerKind === "runtime_required";
   const uploadEnabled = Boolean(agent) && !inputDisabled && !inputNoAgent;
 
   const { data: rawPendingTask, isLoading: pendingTaskLoading } = useQuery(
@@ -1061,6 +1089,13 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         });
         return false;
       }
+      if (!isMemberRoleKnown) {
+        apiLogger.warn("sendChatMessage skipped: workspace member role not loaded", {
+          sessionId,
+          agentId: agent.id,
+        });
+        return false;
+      }
       // Snapshot current live pending state (preferring rawPendingTaskRef and
       // checking cache only when a chained FIFO send already updated it) so
       // rapid back-to-back sends never act on stale render state.
@@ -1437,6 +1472,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       isAgentAccessRevoked,
       isAgentArchived,
       isAgentRuntimeBound,
+      isMemberRoleKnown,
       isReadOnly,
       onSendAccepted,
       qc,
@@ -1497,11 +1533,14 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     agent,
     isActive,
     isReadOnly,
+    isProjectArchived,
     noAgent,
     isAgentArchived,
     isAgentAccessRevoked,
+    isPermissionPending,
     isAgentRuntimeBound,
     isAgentRuntimeRequired,
+    canEditAgent,
     availability,
     statusBannerKind,
     slashSkills,
