@@ -138,6 +138,7 @@ func sessionReportContracts() map[string]sessionReportContract {
 		"qoder":      acpModel,
 		"qoderclicn": acpModel,
 		"reasonix":   acpModel,
+		"san":        acp,
 		"traecli":    acpModel,
 		"zeroclaw":   acp,
 		"mcode":      {script: contractRPCScript, model: "m:minimax:bogus:v:none"},

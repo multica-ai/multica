@@ -93,7 +93,7 @@ exit 0
 	}
 	acpScript := strings.Replace(fakeACPStopReasonScript(), "while IFS= read -r line; do",
 		runScopeLeftoverScript+"while IFS= read -r line; do", 1)
-	for _, name := range []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "mcode", "reasonix", "opencode"} {
+	for _, name := range []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "mcode", "reasonix", "opencode", "san"} {
 		cases[name] = acpScript
 	}
 
