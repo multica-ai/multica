@@ -711,6 +711,8 @@
     "changed_assignee": "更改了負責人",
     "status_changed": "狀態從 {{from}} 改為 {{to}}",
     "priority_changed": "優先順序從 {{from}} 改為 {{to}}",
+    "start_date_auto": "自動將開始日期設為 {{date}}",
+    "due_date_auto": "自動將截止日期設為 {{date}}",
     "start_date_set": "開始日期設為 {{date}}",
     "start_date_removed": "移除了開始日期",
     "due_date_set": "截止日期設為 {{date}}",

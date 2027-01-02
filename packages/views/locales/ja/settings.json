@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "タスクステータス",
+    "transition_dates": "ステータス変更時に未入力の日付を補う",
+    "transition_dates_hint": "{{timezone}} の日付で、最初の着手時に開始日、初回の完了時に期限を設定します。入力済みの日付は変更しません。",
     "loading": "ステータスを読み込み中…",
     "add": "ステータスを追加",
     "show_archived": "アーカイブ済みを表示（{{count}}）",

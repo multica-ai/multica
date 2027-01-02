@@ -26,6 +26,27 @@ afterEach(() => {
 // app in past incidents. The contract is: a malformed response degrades to
 // an empty/safe shape, never throws into React.
 describe("ApiClient schema fallback", () => {
+  it("only accepts a confirmed date policy for the requested workspace", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const ws = { id: "ws-1", name: "One", slug: "one", created_at: "2026-01-01", settings: {} };
+    stubFetchJson({ invalid: true });
+    expect(await client.setIssueTransitionDateTimezone("ws-1", "")).toBeNull();
+    for (const invalid of [{ ...ws, id: "ws-2" }, { ...ws, settings: [] }, { ...ws, settings: "oops" }]) {
+      stubFetchJson(invalid);
+      expect(await client.setIssueTransitionDateTimezone("ws-1", "")).toBeNull();
+    }
+    stubFetchJson(ws);
+    expect(await client.setIssueTransitionDateTimezone("ws-1", "Asia/Tokyo")).toBeNull();
+    stubFetchJson({ ...ws, settings: { issue_transition_date_timezone: "Asia/Tokyo" } });
+    expect(await client.setIssueTransitionDateTimezone("ws-1", "Asia/Tokyo")).toMatchObject({ id: "ws-1" });
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+      method: "PATCH",
+      body: JSON.stringify({ issue_transition_date_timezone: "Asia/Tokyo" }),
+    });
+    stubFetchJson(ws);
+    expect(await client.setIssueTransitionDateTimezone("ws-1", "")).toMatchObject({ id: "ws-1" });
+  });
+
   describe("workspace pin responses", () => {
     it("defaults missing or malformed pinned_at to null and falls back on malformed lists", async () => {
       const ws = { id: "ws-1", name: "One", slug: "one", description: null, context: null, settings: {}, repos: [], issue_prefix: "ONE", avatar_url: null, created_at: "2026-01-01", updated_at: "2026-01-01" };

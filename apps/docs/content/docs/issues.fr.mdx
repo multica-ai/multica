@@ -109,6 +109,12 @@ Deux changements sont effectués par le système :
 - Lorsque toutes les PR liées à la tâche sont fusionnées, la tâche passe au statut choisi par l'espace de travail (`done` par défaut) — sauf si l'espace de travail laisse le statut inchangé ou si l'option est désactivée sur la tâche. Voir [Intégration GitHub](/github-integration#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé).
 </Callout>
 
+### Dates automatiques
+
+Le propriétaire ou un administrateur peut activer **Compléter les dates manquantes lors des changements de statut** dans **Paramètres → Workflows → Bibliothèque d’états**. Cette option est désactivée par défaut. Le fuseau horaire de la personne qui l’active (ou celui de son navigateur) est enregistré pour tout l’espace, y compris les automatisations.
+
+Le premier passage en cours ou à la première étape de travail renseigne la date de début si elle est vide. Le premier passage dans la catégorie Terminé renseigne l’**échéance** si elle est vide. Passer directement à Terminé laisse la date de début vide. La revue, le blocage et l’annulation ne remplissent aucune date. Les valeurs existantes et les saisies ou suppressions simultanées sont prioritaires. Rouvrir la tâche ne réinitialise pas la règle. La chronologie signale les changements automatiques.
+
 ### Statuts personnalisés
 
 Un `owner` ou un `admin` peut ajouter et gérer des statuts comme **Revue de code**, **QA** ou **À corriger** dans la bibliothèque de statuts sous **Paramètres → Workflows**.

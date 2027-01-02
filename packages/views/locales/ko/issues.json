@@ -711,6 +711,8 @@
     "changed_assignee": "담당자를 변경했습니다",
     "status_changed": "상태를 {{from}}에서 {{to}}로 변경했습니다",
     "priority_changed": "우선순위를 {{from}}에서 {{to}}로 변경했습니다",
+    "start_date_auto": "시작일을 {{date}}로 자동 설정했습니다",
+    "due_date_auto": "마감일을 {{date}}로 자동 설정했습니다",
     "start_date_set": "시작일을 {{date}}로 설정했습니다",
     "start_date_removed": "시작일을 제거했습니다",
     "due_date_set": "마감일을 {{date}}로 설정했습니다",

@@ -109,6 +109,12 @@ Duas mudanças são feitas pelo próprio sistema:
 - Quando todos os PRs vinculados à tarefa são mesclados, a tarefa passa para o status escolhido pelo espaço de trabalho (`done` por padrão) — a menos que o espaço de trabalho não altere o status ou que a opção esteja desativada na tarefa. Consulte [Integração com GitHub](/github-integration#when-merged-prs-move-an-issue).
 </Callout>
 
+### Datas automáticas
+
+O proprietário ou administrador pode ativar **Preencher datas em branco ao mudar de status** em **Configurações → Fluxos de trabalho → Biblioteca de status**. A opção vem desativada. O fuso horário de quem a ativa (ou o do navegador) fica salvo para todo o espaço de trabalho, inclusive para ações automáticas.
+
+A primeira mudança para Em andamento ou para a primeira etapa de trabalho preenche a data de início em branco. A primeira mudança para a categoria Concluído preenche o **prazo** em branco. Ir direto para Concluído mantém a data de início em branco. Revisão, bloqueio e cancelamento não preenchem datas. Valores existentes e datas preenchidas ou apagadas na mesma edição têm prioridade. Reabrir a tarefa não reinicia a regra. A linha do tempo identifica as alterações automáticas.
+
 ### Status personalizados [#custom-statuses]
 
 Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho pode adicionar status como **Revisão de código**, **QA** ou **Retrabalho** na biblioteca de status em **Configurações → Fluxos de trabalho**.

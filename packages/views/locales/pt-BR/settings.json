@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "Status de tarefas",
+    "transition_dates": "Preencher datas em branco ao mudar de status",
+    "transition_dates_hint": "Usa o dia em {{timezone}} como data de início ao começar e como prazo ao concluir pela primeira vez. Mantém as datas existentes.",
     "loading": "Carregando status...",
     "add": "Adicionar status",
     "show_archived": "Mostrar arquivados ({{count}})",

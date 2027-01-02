@@ -179,7 +179,7 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 			}
 		}
 
-		if startDateChanged, _ := payload["start_date_changed"].(bool); startDateChanged {
+		if startDateChanged, _ := payload["start_date_changed"].(bool); startDateChanged && payload["auto_date"] != "start_date" {
 			prevStartDate := ""
 			if v, ok := payload["prev_start_date"].(*string); ok && v != nil {
 				prevStartDate = *v
@@ -209,7 +209,7 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 			}
 		}
 
-		if dueDateChanged, _ := payload["due_date_changed"].(bool); dueDateChanged {
+		if dueDateChanged, _ := payload["due_date_changed"].(bool); dueDateChanged && payload["auto_date"] != "due_date" {
 			prevDueDate := ""
 			if v, ok := payload["prev_due_date"].(*string); ok && v != nil {
 				prevDueDate = *v

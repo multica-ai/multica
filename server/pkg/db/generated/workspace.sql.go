@@ -584,24 +584,32 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = COALESCE($5, settings),
-    repos = COALESCE($6, repos),
-    issue_prefix = COALESCE($7, issue_prefix),
-    avatar_url = COALESCE($8, avatar_url),
+    -- Only the explicit switch can change the date policy. A client saving
+    -- another preference may send a stale copy of the whole settings object.
+    settings = CASE
+        WHEN $5::jsonb IS NULL AND $6::text IS NULL THEN settings
+        ELSE (COALESCE($5::jsonb, settings) - 'issue_transition_date_timezone')
+            || jsonb_strip_nulls(jsonb_build_object('issue_transition_date_timezone',
+                NULLIF(COALESCE($6::text, settings->>'issue_transition_date_timezone'), '')))
+    END,
+    repos = COALESCE($7, repos),
+    issue_prefix = COALESCE($8, issue_prefix),
+    avatar_url = COALESCE($9, avatar_url),
     updated_at = now()
 WHERE id = $1
 RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
 `
 
 type UpdateWorkspaceParams struct {
-	ID          pgtype.UUID `json:"id"`
-	Name        pgtype.Text `json:"name"`
-	Description pgtype.Text `json:"description"`
-	Context     pgtype.Text `json:"context"`
-	Settings    []byte      `json:"settings"`
-	Repos       []byte      `json:"repos"`
-	IssuePrefix pgtype.Text `json:"issue_prefix"`
-	AvatarUrl   pgtype.Text `json:"avatar_url"`
+	ID                          pgtype.UUID `json:"id"`
+	Name                        pgtype.Text `json:"name"`
+	Description                 pgtype.Text `json:"description"`
+	Context                     pgtype.Text `json:"context"`
+	Settings                    []byte      `json:"settings"`
+	IssueTransitionDateTimezone pgtype.Text `json:"issue_transition_date_timezone"`
+	Repos                       []byte      `json:"repos"`
+	IssuePrefix                 pgtype.Text `json:"issue_prefix"`
+	AvatarUrl                   pgtype.Text `json:"avatar_url"`
 }
 
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (Workspace, error) {
@@ -611,6 +619,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.Description,
 		arg.Context,
 		arg.Settings,
+		arg.IssueTransitionDateTimezone,
 		arg.Repos,
 		arg.IssuePrefix,
 		arg.AvatarUrl,

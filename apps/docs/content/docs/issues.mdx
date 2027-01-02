@@ -109,6 +109,12 @@ Two changes are made by the system:
 - When every PR linked to the issue is merged, the issue moves to the status the workspace chose (`done` by default) — unless the workspace leaves status alone or the issue is switched off. See [GitHub integration](/github-integration#when-merged-prs-move-an-issue).
 </Callout>
 
+### Automatic dates
+
+A workspace owner or admin can enable **Fill missing dates on status changes** in **Settings → Workflows → Status library**. It starts off. Turning it on saves the manager’s preferred time zone (or browser time zone) for the whole workspace, including automated moves.
+
+While enabled, the first move to In Progress or the workflow’s first working step fills a blank start date. The first move to a Done status fills a blank **due date**, which still serves as the deadline. Going straight to Done skips the start date. Review, Blocked and cancelled statuses do not set dates. Existing dates and dates set or cleared in the same edit take priority. Reopening never resets the rule. The timeline marks automatic changes.
+
 ### Custom statuses
 
 A workspace `owner` or `admin` can add statuses such as **Code Review**, **QA**, or **Rework** in the status library under **Settings → Workflows**.

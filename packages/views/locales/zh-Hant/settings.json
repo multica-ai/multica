@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "任務狀態",
+    "transition_dates": "狀態變更時補齊空白日期",
+    "transition_dates_hint": "依 {{timezone}} 的日期，任務首次開始時填寫開始日期，首次完成時填寫截止日期。保留已有日期。",
     "loading": "正在載入狀態…",
     "add": "新增狀態",
     "show_archived": "顯示已歸檔（{{count}}）",
