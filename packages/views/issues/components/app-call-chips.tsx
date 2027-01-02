@@ -115,12 +115,12 @@ export function AppCallChips({ issueId, taskId, className }: { issueId: string; 
                 </span>
               }
             />
-            <TooltipContent side="top" className="max-w-72 text-caption">
-              <p className="font-medium">{app} · {group.tool}</p>
-              <p>
+            <TooltipContent side="top" className="max-w-72 flex-col items-start gap-0 text-caption">
+              <p className="max-w-full font-medium">{app} · {group.tool}</p>
+              <p className="max-w-full">
                 {outcomeLabel(latest.outcome, t)} · {t(($) => $.app_calls.scope[latest.account_scope])}
               </p>
-              {latest.error && <p className="mt-1 line-clamp-3 opacity-80">{latest.error}</p>}
+              {latest.error && <p className="mt-1 max-w-full line-clamp-3 opacity-80">{latest.error}</p>}
             </TooltipContent>
           </Tooltip>
         );

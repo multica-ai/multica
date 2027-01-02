@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
 
@@ -104,5 +105,39 @@ describe("CommentMcpBadge", () => {
     );
     expect(screen.getByText("via MCP")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("stacks source title, client label, and log hint vertically in the tooltip", async () => {
+    renderWithI18n(
+      <TooltipProvider delay={0}>
+        <CommentMcpBadge
+          entry={{
+            id: "c-mcp-1",
+            actor_type: "member",
+            actor_id: "u-1",
+            actor_source: "mcp",
+            actor_source_label: "Claude Code",
+          }}
+          currentUserId="u-1"
+        />
+      </TooltipProvider>,
+    );
+
+    const link = screen.getByRole("link", { name: "via MCP · Claude Code" });
+    await act(async () => {
+      fireEvent.pointerEnter(link, { pointerType: "mouse" });
+      fireEvent.mouseEnter(link);
+      fireEvent.pointerMove(link, { pointerType: "mouse" });
+      fireEvent.mouseMove(link);
+    });
+
+    const popup = document.querySelector("[data-slot='tooltip-content']") as HTMLElement | null;
+    expect(popup).not.toBeNull();
+    expect(popup).toHaveClass("flex-col", "items-start", "gap-0", "wrap-anywhere");
+    const rows = Array.from(popup!.children).filter((el) => el.tagName === "DIV");
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toHaveClass("max-w-full");
+    }
   });
 });
