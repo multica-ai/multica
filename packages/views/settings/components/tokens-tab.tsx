@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { QRCode } from "react-qr-code";
 import { ChevronRight, Trash2, Info } from "@multica/ui/icons";
+import { useAuthStore } from "@multica/core/auth";
 import { useReducedMotion } from "@multica/core/appearance";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import {
@@ -84,9 +86,14 @@ function TokenRevealPanel({
   onUnmount: () => void;
 }) {
   const { t } = useT("settings");
+  const user = useAuthStore((st) => st.user);
   // Snapshot the plaintext on mount so the 150ms collapse exit never flashes
   // an empty string, and release the parent ref once PanelDisclosure unmounts.
   const [plaintext] = useState(value);
+  // The QR encodes the account the token belongs to plus the secret itself,
+  // so a scanner can confirm the account without a follow-up lookup.
+  const qrPayload =
+    user?.email != null ? JSON.stringify({ username: user.email, token: plaintext }) : null;
   const onUnmountRef = useRef(onUnmount);
   onUnmountRef.current = onUnmount;
   useEffect(() => () => onUnmountRef.current(), []);
@@ -106,6 +113,18 @@ function TokenRevealPanel({
           {t(($) => $.tokens.created_dialog.warning_suffix)}
         </AlertDescription>
       </Alert>
+
+      {qrPayload !== null ? (
+        <div
+          data-slot="token-qr-code"
+          className="inline-flex w-fit flex-col items-center gap-2 rounded-md border bg-white p-3"
+        >
+          <QRCode value={qrPayload} size={168} level="M" />
+          <p className="max-w-[168px] text-center text-caption text-muted-foreground">
+            {t(($) => $.tokens.created_dialog.qr_hint, { account: user?.email ?? "" })}
+          </p>
+        </div>
+      ) : null}
 
       <div className="flex min-w-0 items-center gap-2">
         <code
