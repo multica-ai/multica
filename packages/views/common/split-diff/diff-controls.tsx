@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronsDownUp, ChevronsUpDown, Columns2, Copy, Rows2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -14,6 +14,19 @@ import type { GitHubSplitMode } from "./github-split-diff";
 export function CopyPathButton({ path }: { path: string }) {
   const { t } = useT("agents");
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (resetTimerRef.current !== null) {
+        clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
+      }
+    };
+  }, []);
 
   return (
     <Tooltip>
@@ -30,9 +43,17 @@ export function CopyPathButton({ path }: { path: string }) {
             }
             onClick={() => {
               void copyText(path).then((ok) => {
-                if (!ok) return;
+                if (!ok || !mountedRef.current) return;
+                if (resetTimerRef.current !== null) {
+                  clearTimeout(resetTimerRef.current);
+                }
                 setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
+                resetTimerRef.current = setTimeout(() => {
+                  resetTimerRef.current = null;
+                  if (mountedRef.current) {
+                    setCopied(false);
+                  }
+                }, 1500);
               });
             }}
           >
