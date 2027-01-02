@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -910,5 +911,121 @@ func TestClaudeOrphanSessionsAliasWalkRejectsTaskSelfLink(t *testing.T) {
 	}
 	if _, err := os.Stat(selfLinkDir); err != nil {
 		t.Fatalf("self-linked task transcript dir should still be retained: %v", err)
+	}
+}
+
+// Retention covers every entry of a project directory, not only its direct
+// children: a session keeps subagent transcripts and tool results in nested
+// directories and can write them long after the top-level files went idle.
+func TestClaudeOrphanSessionsRetentionCoversNestedEntries(t *testing.T) {
+	mainRecord := "session.jsonl"
+	nestedRecord := filepath.Join("session", "subagents", "agent.jsonl")
+	toolResult := filepath.Join("session", "tool-results", "output.txt")
+	largePayload := strings.Repeat("x", 1536<<10) // >1 MiB
+	for _, tc := range []struct {
+		name string
+		// nestedSubdirCwd records a checked-out repo subdirectory of the task
+		// as the nested transcript's cwd instead of the task workdir itself.
+		nestedSubdirCwd bool
+		// largeMainLine makes the main transcript a single line over 1 MiB.
+		largeMainLine bool
+		// recent is the one entry modified 2 days ago; every other file and
+		// directory is 21 days old.
+		recent      string
+		liveTask    bool
+		wantRemoved int
+	}{
+		{name: "recent_nested_record_with_subdir_cwd", nestedSubdirCwd: true, recent: nestedRecord},
+		{name: "recent_nested_record_beside_large_main_line", largeMainLine: true, recent: nestedRecord},
+		{name: "recent_nested_record", recent: nestedRecord},
+		{name: "recent_nested_tool_result", recent: toolResult},
+		{name: "recent_main_record", recent: mainRecord},
+		{name: "expired_with_live_task", liveTask: true},
+		{name: "expired_with_subdir_cwd", nestedSubdirCwd: true, wantRemoved: 1},
+		{name: "expired_with_large_main_line", largeMainLine: true, wantRemoved: 1},
+		{name: "expired", wantRemoved: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			taskDir := filepath.Join(root, "ws", "gone")
+			if tc.liveTask {
+				if err := os.MkdirAll(taskDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			workdir := filepath.Join(taskDir, "workdir")
+			dir := filepath.Join(config, "projects", encodeTranscriptCwd(workdir))
+
+			mainContent := transcriptOwnershipLine(t, workdir)
+			if tc.largeMainLine {
+				line, err := json.Marshal(map[string]string{
+					"type":    "tool_result",
+					"cwd":     workdir,
+					"content": largePayload,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				mainContent = append(line, '\n')
+			}
+			nestedCwd := workdir
+			if tc.nestedSubdirCwd {
+				nestedCwd = filepath.Join(workdir, "repo", "src")
+			}
+			files := map[string][]byte{
+				mainRecord:   mainContent,
+				nestedRecord: transcriptOwnershipLine(t, nestedCwd),
+				toolResult:   []byte("tool output\n"),
+			}
+			for rel, data := range files {
+				path := filepath.Join(dir, rel)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now()
+			aged := now.Add(-21 * 24 * time.Hour)
+			if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				return os.Chtimes(path, aged, aged)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recent != "" {
+				recent := now.Add(-2 * 24 * time.Hour)
+				if err := os.Chtimes(filepath.Join(dir, tc.recent), recent, recent); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+			if count != tc.wantRemoved {
+				t.Errorf("preview count = %d, want %d", count, tc.wantRemoved)
+			}
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != tc.wantRemoved {
+				t.Errorf("removed = %d, want %d", removed, tc.wantRemoved)
+			}
+			if tc.wantRemoved == 1 {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Errorf("expired orphan retained: %v", err)
+				}
+				return
+			}
+			for rel := range files {
+				if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+					t.Errorf("%s lost from a history that must be retained: %v", rel, err)
+				}
+			}
+		})
 	}
 }

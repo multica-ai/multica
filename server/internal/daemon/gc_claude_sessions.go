@@ -288,6 +288,9 @@ func claudeOrphanCandidates(
 		if statErr != nil || info.Mode()&linkedDirModes != 0 || !info.IsDir() {
 			continue
 		}
+		// Cheap pre-filter on the directory and its direct children, so a
+		// history in recent use costs no inspection budget. The ownership walk
+		// below applies the same cutoff to every entry at any depth.
 		latestMtime := newestTranscriptMtime(fullPath, info.ModTime())
 		if latestMtime.After(cutoff) {
 			continue
@@ -295,7 +298,7 @@ func claudeOrphanCandidates(
 		if budget.exhausted() {
 			break
 		}
-		snapshot, owned, err := claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot, budget)
+		snapshot, owned, err := claudeTranscriptDirectoryIsOwnedOrphan(ctx, fullPath, workspacesRoot, cutoff, budget)
 		// A spent budget can cut a read short and leave a truncated line that
 		// looks malformed. Retry such a directory first next sweep with a fresh
 		// budget; only the first directory of a sweep is passed over, since the
@@ -320,10 +323,11 @@ func claudeOrphanCandidates(
 
 // Shared Claude storage also contains projects whose encoded paths collide with
 // Multica's prefix. Require recorded cwd evidence from every transcript before
-// deleting a whole directory; missing or ambiguous evidence retains it. Bytes
-// read are charged to the sweep budget; running out returns
-// errClaudeOwnershipBudgetExhausted so the caller stops the sweep.
-func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspacesRoot string, budget *claudeOwnershipBudget) ([]claudeDirEntrySnapshot, bool, error) {
+// deleting a whole directory; missing or ambiguous evidence retains it, and so
+// does any entry, at any depth, modified after cutoff. Bytes read are charged
+// to the sweep budget; running out returns errClaudeOwnershipBudgetExhausted so
+// the caller stops the sweep.
+func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspacesRoot string, cutoff time.Time, budget *claudeOwnershipBudget) ([]claudeDirEntrySnapshot, bool, error) {
 	rawRoot, err := filepath.Abs(workspacesRoot)
 	if err != nil {
 		return nil, false, err
@@ -353,6 +357,13 @@ func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspaces
 		}
 		if linfo.Mode()&linkedDirModes != 0 {
 			return errors.New("linked transcript entry")
+		}
+		// A session keeps subagent transcripts and tool results in nested
+		// directories and can write them long after the top-level files went
+		// idle. Checking the stat that also goes into the snapshot means the
+		// pre-delete comparison re-verifies this same mtime.
+		if linfo.ModTime().After(cutoff) {
+			return errors.New("transcript entry modified within retention")
 		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
