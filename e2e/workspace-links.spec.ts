@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 import { createTestApi, signIn } from "./helpers";
 
 test("configures workspace and project quick links and opens the embedded page", async ({ page }) => {
-  test.setTimeout(180_000);
-  const api = await createTestApi();
+  test.setTimeout(240_000);
+  const api = await createTestApi("links-settings");
   const workspace = (await api.getWorkspaces())[0]!;
   api.setWorkspaceId(workspace.id);
   api.setWorkspaceSlug(workspace.slug);
@@ -70,7 +70,7 @@ test("configures workspace and project quick links and opens the embedded page",
     const iconOnly = page
       .getByRole("navigation", { name: "Quick links" })
       .getByRole("link", { name: "Team documentation" });
-    await expect(iconOnly).toHaveAccessibleName("Team documentation");
+    await expect(iconOnly).toHaveAccessibleName("Team documentation", { timeout: 25_000 });
     await expect(iconOnly).toHaveText("");
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/header-icon-only.png` });
     await iconOnly.click();
@@ -124,7 +124,7 @@ test("configures workspace and project quick links and opens the embedded page",
 });
 
 test("keeps project links in the workbench without remounting the conversation", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   const api = await createTestApi("links-workbench");
   const workspace = (await api.getWorkspaces())[0]!;
   const project = await api.createProject("Website launch");

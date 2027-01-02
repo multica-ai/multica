@@ -113,6 +113,9 @@ vi.mock("./project-activity", () => ({
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: null, isLoading: false }),
+}));
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => null,
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
