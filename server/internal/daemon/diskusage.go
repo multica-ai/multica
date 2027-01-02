@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 const (
@@ -601,6 +602,15 @@ func countLinkedWorktreesInBareRepo(barePath string) int {
 		if raw, readErr := os.ReadFile(gitdirFile); readErr == nil {
 			target := strings.TrimSpace(string(raw))
 			if target != "" {
+				if !filepath.IsAbs(target) {
+					// Git computes relative links from the real registration directory.
+					// Resolve it before Join cleans ".." across a symlinked workspaces root.
+					dir := filepath.Dir(gitdirFile)
+					if resolved, err := util.ResolveSymlinks(dir); err == nil {
+						dir = resolved
+					}
+					target = filepath.Join(dir, target)
+				}
 				if _, statErr := os.Lstat(target); statErr == nil {
 					count++
 				}

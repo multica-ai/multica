@@ -797,6 +797,109 @@ func TestScanDiskUsage_ReportsRepoCacheSeparately(t *testing.T) {
 	}
 }
 
+func TestScanDiskUsage_RepoCacheWorktreeLinks(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "workspaces")
+	adminDir := filepath.Join(root, ".repos", "ws", "widgets.git", "worktrees", "checkout")
+	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitFile := filepath.Join(tmp, "checkout", ".git")
+	writeFile(t, gitFile, 1)
+	rel, err := filepath.Rel(adminDir, gitFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, target string
+		wantCount    int
+	}{
+		{"relative", filepath.ToSlash(rel), 1},
+		{"absolute", filepath.ToSlash(gitFile), 1},
+		{"missing", filepath.ToSlash(rel) + ".missing", 0},
+		{"empty", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(tc.target+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			report, err := ScanDiskUsage(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RepoCaches) != 1 {
+				t.Fatalf("got %d repo caches, want 1", len(report.RepoCaches))
+			}
+			cache := report.RepoCaches[0]
+			if cache.WorktreeCount != tc.wantCount || cache.SafeToRemove != (tc.wantCount == 0) {
+				t.Errorf("worktree_count=%d safe_to_remove=%t, want %d and %t",
+					cache.WorktreeCount, cache.SafeToRemove, tc.wantCount, tc.wantCount == 0)
+			}
+		})
+	}
+}
+
+func TestRepoCache_RelativeWorktreeUnderSymlinkedRoot(t *testing.T) {
+	t.Parallel()
+
+	volume := t.TempDir()
+	realRoot := filepath.Join(volume, "workspaces")
+	bare := filepath.Join(realRoot, ".repos", "ws", "widgets.git")
+	writeFile(t, filepath.Join(bare, "HEAD"), 1)
+	writeFile(t, filepath.Join(bare, "objects", "pack", "x"), 1)
+	root := filepath.Join(t.TempDir(), "workspaces")
+	if err := os.Symlink(realRoot, root); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	// Git writes the link relative to the registration on disk. The checkout
+	// is a sibling of the real workspaces directory, outside the symlink.
+	adminDir := filepath.Join(bare, "worktrees", "checkout")
+	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitFile := filepath.Join(volume, "checkout", ".git")
+	writeFile(t, gitFile, 1)
+	rel, err := filepath.Rel(adminDir, gitFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(filepath.ToSlash(rel)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := ScanDiskUsage(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.RepoCaches) != 1 {
+		t.Fatalf("got %d repo caches, want 1", len(report.RepoCaches))
+	}
+	cache := report.RepoCaches[0]
+	if cache.WorktreeCount != 1 || cache.SafeToRemove {
+		t.Errorf("worktree_count=%d safe_to_remove=%t, want 1 and false", cache.WorktreeCount, cache.SafeToRemove)
+	}
+
+	d := New(Config{WorkspacesRoot: root}, slog.Default())
+	for _, dryRun := range []bool{true, false} {
+		resp, err := d.CleanStorage(t.Context(), StorageCleanRequest{
+			Mode: "repo_cache", TargetPaths: []string{cache.Path}, DryRun: dryRun,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Items) != 1 || resp.Items[0].Reason != "active_worktrees" {
+			t.Errorf("dryRun=%t: got %+v, want active_worktrees", dryRun, resp.Items)
+		}
+		if _, err := os.Stat(bare); err != nil {
+			t.Fatalf("dryRun=%t: cache was not preserved: %v", dryRun, err)
+		}
+	}
+}
+
 // TestScanDiskUsage_SkipsDaemonInternalDotDirs keeps caches like .skill-cache
 // out of the per-workspace table, where they used to surface as bogus
 // workspace rows alongside the real ones.
