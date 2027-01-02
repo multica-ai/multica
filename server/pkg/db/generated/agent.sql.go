@@ -6581,15 +6581,9 @@ JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at > now() - INTERVAL '30 days'
-  AND ($2::uuid IS NULL OR atq.originator_user_id = $2)
 GROUP BY atq.agent_id, bucket
 ORDER BY atq.agent_id, bucket
 `
-
-type GetWorkspaceAgentActivity30dParams struct {
-	WorkspaceID      pgtype.UUID `json:"workspace_id"`
-	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
-}
 
 type GetWorkspaceAgentActivity30dRow struct {
 	AgentID        pgtype.UUID        `json:"agent_id"`
@@ -6620,8 +6614,8 @@ type GetWorkspaceAgentActivity30dRow struct {
 // history, but success rate is completed / (completed + failed).
 // idx_agent_task_queue_agent_completed_activity covers every column read
 // here; keep its INCLUDE list in step when this query reads another column.
-func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, arg GetWorkspaceAgentActivity30dParams) ([]GetWorkspaceAgentActivity30dRow, error) {
-	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, arg.WorkspaceID, arg.OriginatorUserID)
+func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentActivity30dRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -7695,7 +7689,10 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        cancelled_by_name, NULL::jsonb AS issue_snapshot, NULL::text AS workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
        transcript_purged_at, transcript_purged_by,
-       NULL::timestamptz AS first_dispatched_at
+       NULL::timestamptz AS first_dispatched_at,
+       effective_model, effective_thinking_level, effective_runtime_config,
+       effective_max_concurrent_tasks, runtime_config_source,
+       runtime_config_hint, effective_service_tier
 FROM agent_task_queue
 WHERE agent_id = $1
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -7715,73 +7712,80 @@ type ListAgentTasksParams struct {
 }
 
 type ListAgentTasksRow struct {
-	ID                        pgtype.UUID        `json:"id"`
-	AgentID                   pgtype.UUID        `json:"agent_id"`
-	IssueID                   pgtype.UUID        `json:"issue_id"`
-	Status                    string             `json:"status"`
-	Priority                  int32              `json:"priority"`
-	DispatchedAt              pgtype.Timestamptz `json:"dispatched_at"`
-	StartedAt                 pgtype.Timestamptz `json:"started_at"`
-	CompletedAt               pgtype.Timestamptz `json:"completed_at"`
-	Result                    []byte             `json:"result"`
-	Error                     pgtype.Text        `json:"error"`
-	CreatedAt                 pgtype.Timestamptz `json:"created_at"`
-	Context                   []byte             `json:"context"`
-	RuntimeID                 pgtype.UUID        `json:"runtime_id"`
-	SessionID                 pgtype.Text        `json:"session_id"`
-	WorkDir                   pgtype.Text        `json:"work_dir"`
-	TriggerCommentID          pgtype.UUID        `json:"trigger_comment_id"`
-	ChatSessionID             pgtype.UUID        `json:"chat_session_id"`
-	AutopilotRunID            pgtype.UUID        `json:"autopilot_run_id"`
-	Attempt                   int32              `json:"attempt"`
-	MaxAttempts               int32              `json:"max_attempts"`
-	ParentTaskID              pgtype.UUID        `json:"parent_task_id"`
-	FailureReason             pgtype.Text        `json:"failure_reason"`
-	TriggerSummary            pgtype.Text        `json:"trigger_summary"`
-	ForceFreshSession         bool               `json:"force_fresh_session"`
-	IsLeaderTask              bool               `json:"is_leader_task"`
-	WaitReason                pgtype.Text        `json:"wait_reason"`
-	InitiatorUserID           pgtype.UUID        `json:"initiator_user_id"`
-	HandoffNote               pgtype.Text        `json:"handoff_note"`
-	PrepareLeaseExpiresAt     pgtype.Timestamptz `json:"prepare_lease_expires_at"`
-	SquadID                   pgtype.UUID        `json:"squad_id"`
-	RuntimeMcpOverlay         []byte             `json:"runtime_mcp_overlay"`
-	EscalationForTaskID       pgtype.UUID        `json:"escalation_for_task_id"`
-	FireAt                    pgtype.Timestamptz `json:"fire_at"`
-	OriginatorUserID          pgtype.UUID        `json:"originator_user_id"`
-	RuntimeConnectedApps      []byte             `json:"runtime_connected_apps"`
-	CoalescedCommentIds       []pgtype.UUID      `json:"coalesced_comment_ids"`
-	DeliveredCommentIds       []pgtype.UUID      `json:"delivered_comment_ids"`
-	ChatInputTaskID           pgtype.UUID        `json:"chat_input_task_id"`
-	ChatFinalizeDeferredAt    pgtype.Timestamptz `json:"chat_finalize_deferred_at"`
-	OriginatorSource          pgtype.Text        `json:"originator_source"`
-	DelegatedFromTaskID       pgtype.UUID        `json:"delegated_from_task_id"`
-	RetryOfTaskID             pgtype.UUID        `json:"retry_of_task_id"`
-	RerunOfTaskID             pgtype.UUID        `json:"rerun_of_task_id"`
-	RuleVersionID             pgtype.UUID        `json:"rule_version_id"`
-	TriggerEvidenceKind       pgtype.Text        `json:"trigger_evidence_kind"`
-	TriggerEvidenceRefID      pgtype.UUID        `json:"trigger_evidence_ref_id"`
-	AccountableUserID         pgtype.UUID        `json:"accountable_user_id"`
-	SessionRolloutMissing     bool               `json:"session_rollout_missing"`
-	RetiredSessionID          pgtype.Text        `json:"retired_session_id"`
-	QuickActionsDisabled      bool               `json:"quick_actions_disabled"`
-	RegenerateQuickActionsFor pgtype.UUID        `json:"regenerate_quick_actions_for"`
-	BranchName                pgtype.Text        `json:"branch_name"`
-	DurableWorkDir            pgtype.Text        `json:"durable_work_dir"`
-	ChannelContextRevision    pgtype.Int8        `json:"channel_context_revision"`
-	CommentThreadID           pgtype.UUID        `json:"comment_thread_id"`
-	CancelledByType           pgtype.Text        `json:"cancelled_by_type"`
-	CancelledByID             pgtype.UUID        `json:"cancelled_by_id"`
-	CancelledByName           pgtype.Text        `json:"cancelled_by_name"`
-	IssueSnapshot             []byte             `json:"issue_snapshot"`
-	WorkflowStep              pgtype.Text        `json:"workflow_step"`
-	UsageSquadID              pgtype.UUID        `json:"usage_squad_id"`
-	DocID                     pgtype.UUID        `json:"doc_id"`
-	DocThreadID               pgtype.UUID        `json:"doc_thread_id"`
-	DocCommentID              pgtype.UUID        `json:"doc_comment_id"`
-	TranscriptPurgedAt        pgtype.Timestamptz `json:"transcript_purged_at"`
-	TranscriptPurgedBy        pgtype.UUID        `json:"transcript_purged_by"`
-	FirstDispatchedAt         pgtype.Timestamptz `json:"first_dispatched_at"`
+	ID                          pgtype.UUID        `json:"id"`
+	AgentID                     pgtype.UUID        `json:"agent_id"`
+	IssueID                     pgtype.UUID        `json:"issue_id"`
+	Status                      string             `json:"status"`
+	Priority                    int32              `json:"priority"`
+	DispatchedAt                pgtype.Timestamptz `json:"dispatched_at"`
+	StartedAt                   pgtype.Timestamptz `json:"started_at"`
+	CompletedAt                 pgtype.Timestamptz `json:"completed_at"`
+	Result                      []byte             `json:"result"`
+	Error                       pgtype.Text        `json:"error"`
+	CreatedAt                   pgtype.Timestamptz `json:"created_at"`
+	Context                     []byte             `json:"context"`
+	RuntimeID                   pgtype.UUID        `json:"runtime_id"`
+	SessionID                   pgtype.Text        `json:"session_id"`
+	WorkDir                     pgtype.Text        `json:"work_dir"`
+	TriggerCommentID            pgtype.UUID        `json:"trigger_comment_id"`
+	ChatSessionID               pgtype.UUID        `json:"chat_session_id"`
+	AutopilotRunID              pgtype.UUID        `json:"autopilot_run_id"`
+	Attempt                     int32              `json:"attempt"`
+	MaxAttempts                 int32              `json:"max_attempts"`
+	ParentTaskID                pgtype.UUID        `json:"parent_task_id"`
+	FailureReason               pgtype.Text        `json:"failure_reason"`
+	TriggerSummary              pgtype.Text        `json:"trigger_summary"`
+	ForceFreshSession           bool               `json:"force_fresh_session"`
+	IsLeaderTask                bool               `json:"is_leader_task"`
+	WaitReason                  pgtype.Text        `json:"wait_reason"`
+	InitiatorUserID             pgtype.UUID        `json:"initiator_user_id"`
+	HandoffNote                 pgtype.Text        `json:"handoff_note"`
+	PrepareLeaseExpiresAt       pgtype.Timestamptz `json:"prepare_lease_expires_at"`
+	SquadID                     pgtype.UUID        `json:"squad_id"`
+	RuntimeMcpOverlay           []byte             `json:"runtime_mcp_overlay"`
+	EscalationForTaskID         pgtype.UUID        `json:"escalation_for_task_id"`
+	FireAt                      pgtype.Timestamptz `json:"fire_at"`
+	OriginatorUserID            pgtype.UUID        `json:"originator_user_id"`
+	RuntimeConnectedApps        []byte             `json:"runtime_connected_apps"`
+	CoalescedCommentIds         []pgtype.UUID      `json:"coalesced_comment_ids"`
+	DeliveredCommentIds         []pgtype.UUID      `json:"delivered_comment_ids"`
+	ChatInputTaskID             pgtype.UUID        `json:"chat_input_task_id"`
+	ChatFinalizeDeferredAt      pgtype.Timestamptz `json:"chat_finalize_deferred_at"`
+	OriginatorSource            pgtype.Text        `json:"originator_source"`
+	DelegatedFromTaskID         pgtype.UUID        `json:"delegated_from_task_id"`
+	RetryOfTaskID               pgtype.UUID        `json:"retry_of_task_id"`
+	RerunOfTaskID               pgtype.UUID        `json:"rerun_of_task_id"`
+	RuleVersionID               pgtype.UUID        `json:"rule_version_id"`
+	TriggerEvidenceKind         pgtype.Text        `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID        pgtype.UUID        `json:"trigger_evidence_ref_id"`
+	AccountableUserID           pgtype.UUID        `json:"accountable_user_id"`
+	SessionRolloutMissing       bool               `json:"session_rollout_missing"`
+	RetiredSessionID            pgtype.Text        `json:"retired_session_id"`
+	QuickActionsDisabled        bool               `json:"quick_actions_disabled"`
+	RegenerateQuickActionsFor   pgtype.UUID        `json:"regenerate_quick_actions_for"`
+	BranchName                  pgtype.Text        `json:"branch_name"`
+	DurableWorkDir              pgtype.Text        `json:"durable_work_dir"`
+	ChannelContextRevision      pgtype.Int8        `json:"channel_context_revision"`
+	CommentThreadID             pgtype.UUID        `json:"comment_thread_id"`
+	CancelledByType             pgtype.Text        `json:"cancelled_by_type"`
+	CancelledByID               pgtype.UUID        `json:"cancelled_by_id"`
+	CancelledByName             pgtype.Text        `json:"cancelled_by_name"`
+	IssueSnapshot               []byte             `json:"issue_snapshot"`
+	WorkflowStep                pgtype.Text        `json:"workflow_step"`
+	UsageSquadID                pgtype.UUID        `json:"usage_squad_id"`
+	DocID                       pgtype.UUID        `json:"doc_id"`
+	DocThreadID                 pgtype.UUID        `json:"doc_thread_id"`
+	DocCommentID                pgtype.UUID        `json:"doc_comment_id"`
+	TranscriptPurgedAt          pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy          pgtype.UUID        `json:"transcript_purged_by"`
+	FirstDispatchedAt           pgtype.Timestamptz `json:"first_dispatched_at"`
+	EffectiveModel              pgtype.Text        `json:"effective_model"`
+	EffectiveThinkingLevel      pgtype.Text        `json:"effective_thinking_level"`
+	EffectiveRuntimeConfig      []byte             `json:"effective_runtime_config"`
+	EffectiveMaxConcurrentTasks pgtype.Int4        `json:"effective_max_concurrent_tasks"`
+	RuntimeConfigSource         pgtype.Text        `json:"runtime_config_source"`
+	RuntimeConfigHint           []byte             `json:"runtime_config_hint"`
+	EffectiveServiceTier        pgtype.Text        `json:"effective_service_tier"`
 }
 
 // Run history never returns a run's final output or the other columns that
@@ -7871,6 +7875,13 @@ func (q *Queries) ListAgentTasks(ctx context.Context, arg ListAgentTasksParams) 
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}
@@ -11132,6 +11143,14 @@ WHERE EXISTS (
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $22
       AND t.agent_id = $23
       AND ($1::uuid IS NULL OR lock_task_owner_rows(t.agent_id, t.issue_id, $1::uuid))
+      AND (
+          $24::uuid IS NULL
+          OR (
+              t.runtime_id = $24::uuid
+              AND t.runtime_config_source IS NOT NULL
+              AND t.runtime_config_source <> 'shared'
+          )
+      )
       -- An unclaimed generic turn can become a leader turn. Never overwrite
       -- a worker obligation or a different squad's leader context.
       AND (
@@ -11143,16 +11162,16 @@ WHERE EXISTS (
       AND (
           t.status = 'queued'
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
-          OR (t.status = 'deferred' AND $24::text = 'held')
+          OR (t.status = 'deferred' AND $25::text = 'held')
       )
       -- On a machine that asks for two-step verification, a comment joins only
       -- a run of the same person in the same state: a comment its author
       -- verified ('released') never releases a run that is waiting, and one
       -- that was not ('held') never rides along with a released run.
       AND (
-          $24::text IS NULL
+          $25::text IS NULL
           OR (t.originator_user_id = $13::uuid
-              AND CASE $24::text
+              AND CASE $25::text
                   WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
                   ELSE t.context->>'two_factor_hold' IS NOT NULL
               END)
@@ -11163,8 +11182,8 @@ WHERE EXISTS (
       -- into it would give a new-HEAD comment old-HEAD review coverage. Empty/
       -- absent head_sha (no linked PR) matches any task, preserving coalescing.
       AND (
-          COALESCE($25::text, '') = ''
-          OR t.context->>'head_sha' = $25::text
+          COALESCE($26::text, '') = ''
+          OR t.context->>'head_sha' = $26::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -11197,6 +11216,7 @@ type MergeCommentIntoPendingTaskParams struct {
 	NewRuntimeConnectedApps     []byte      `json:"new_runtime_connected_apps"`
 	IssueID                     pgtype.UUID `json:"issue_id"`
 	AgentID                     pgtype.UUID `json:"agent_id"`
+	RequiredRuntimeID           pgtype.UUID `json:"required_runtime_id"`
 	Verification                pgtype.Text `json:"verification"`
 	HeadSha                     pgtype.Text `json:"head_sha"`
 }
@@ -11270,6 +11290,7 @@ func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeComm
 		arg.NewRuntimeConnectedApps,
 		arg.IssueID,
 		arg.AgentID,
+		arg.RequiredRuntimeID,
 		arg.Verification,
 		arg.HeadSha,
 	)
