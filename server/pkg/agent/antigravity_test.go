@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -2305,6 +2306,292 @@ JSONL
 			}
 			if !strings.Contains(result.Error, tc.wantText) {
 				t.Fatalf("error = %q, want substring %q", result.Error, tc.wantText)
+			}
+		})
+	}
+}
+
+// TestAntigravityExecuteColdStartFailedHelpAllowsSavedModelAndWarmRejectsUnknown
+// verifies that on a cold start with a failing `agy --help`, an unverified
+// ungrouped catalog passes a saved grouped model ID (like `gemini-4-neon`)
+// through to `agy` even when no Thinking level is set, while once a verified
+// catalog exists, unknown models are still rejected when refreshing fails.
+func TestAntigravityExecuteColdStartFailedHelpAllowsSavedModelAndWarmRejectsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+
+	dir := t.TempDir()
+	failHelpFlag := filepath.Join(dir, "fail-help")
+	argsFile := filepath.Join(dir, "args.txt")
+	fakePath := filepath.Join(dir, "agy")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  if [ -f %q ]; then
+    echo "transient help failure" >&2
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
+printf '%%s\n' "$@" > %q
+cat > /dev/null
+echo "ok"
+exit 0
+`, failHelpFlag, argsFile)
+	writeTestExecutable(t, fakePath, []byte(script))
+
+	cmd := NewCommand(fakePath, nil)
+	key := discoveryCacheKey("antigravity", cmd)
+	resetModelCacheKey(t, key)
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	restoreNow := SetModelCacheNowForTest(func() time.Time { return now })
+	t.Cleanup(restoreNow)
+
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+
+	// 1. Cold start + failing --help: saved base model `gemini-4-neon` (with no
+	// Thinking level set) must pass through to `agy`.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "hello", ExecOptions{Model: "gemini-4-neon"})
+	if err != nil {
+		t.Fatalf("cold-start Execute with failed --help rejected saved model: %v", err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "completed" || strings.TrimSpace(result.Output) != "ok" {
+		t.Fatalf("cold-start Execute result = %+v, want completed ok", result)
+	}
+	rawArgs, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read recorded args: %v", err)
+	}
+	if !strings.Contains(string(rawArgs), "--model\ngemini-4-neon\n") {
+		t.Fatalf("expected --model gemini-4-neon passed through, got:\n%s", string(rawArgs))
+	}
+
+	// 2. Populate a verified catalog, expire it past staleTTL, and fail --help
+	// again: an unknown model must still be rejected.
+	if err := os.Remove(failHelpFlag); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListModels(context.Background(), "antigravity", cmd); err != nil {
+		t.Fatalf("warm ListModels: %v", err)
+	}
+	now = now.Add(45 * time.Minute)
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Execute(context.Background(), "hello", ExecOptions{Model: "unknown-model"}); err == nil {
+		t.Fatalf("warm Execute with failed --help should reject unknown model")
+	}
+}
+
+// TestAntigravityEmptyRunFailedHelpRefreshDoesNotRenewOrBlockValidDiscovery
+// verifies that the post-empty-run refresh in antigravity.go calls
+// discoverAntigravityCatalog directly so a failed `agy --help` neither extends
+// the old cache entry's lifetime nor bumps its sequence number to block an
+// earlier-started valid discovery.
+func TestAntigravityEmptyRunFailedHelpRefreshDoesNotRenewOrBlockValidDiscovery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+
+	dir := t.TempDir()
+	failHelpFlag := filepath.Join(dir, "fail-help")
+	helpCountFile := filepath.Join(dir, "help-count")
+	fakePath := filepath.Join(dir, "agy")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo x >> %q
+  if [ -f %q ]; then
+    echo "transient help failure" >&2
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
+cat > /dev/null
+exit 0
+`, helpCountFile, failHelpFlag)
+	writeTestExecutable(t, fakePath, []byte(script))
+
+	cmd := NewCommand(fakePath, nil)
+	key := discoveryCacheKey("antigravity", cmd)
+	resetModelCacheKey(t, key)
+
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	restoreNow := SetModelCacheNowForTest(func() time.Time { return now })
+	t.Cleanup(restoreNow)
+
+	// 1. Seed a verified catalog and record its original cache metadata.
+	if _, err := ListModels(context.Background(), "antigravity", cmd); err != nil {
+		t.Fatalf("seed ListModels: %v", err)
+	}
+	modelCacheMu.Lock()
+	origEntry, ok := modelCache[key]
+	// Reserve a discovery sequence as if a valid discovery started right before
+	// the empty run's background refresh.
+	earlierValidSeq := nextModelDiscoveryLocked()
+	modelCacheMu.Unlock()
+	if !ok {
+		t.Fatalf("expected seeded cache entry")
+	}
+
+	// 2. Advance past freshUntil, make --help fail, and run an empty-output
+	// turn so Execute triggers refreshExpiredModelCache.
+	now = now.Add(20 * time.Minute)
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "hello", ExecOptions{Model: "gemini-4-neon"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "completed" || result.Output != "" {
+		t.Fatalf("expected empty completed run to trigger refresh, got %+v", result)
+	}
+
+	// Wait for the background refresh to finish its `--help` probe.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rawCount, _ := os.ReadFile(helpCountFile)
+		modelCacheMu.Lock()
+		inflight := modelCacheInflight[key]
+		modelCacheMu.Unlock()
+		if !inflight && strings.Count(string(rawCount), "\n") >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for empty-run refresh (inflight=%v, helpCalls=%d)", inflight, strings.Count(string(rawCount), "\n"))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// 3. The failed refresh must NOT extend freshUntil/staleUntil or bump started.
+	modelCacheMu.Lock()
+	afterFailed := modelCache[key]
+	modelCacheMu.Unlock()
+	if !afterFailed.freshUntil.Equal(origEntry.freshUntil) || !afterFailed.staleUntil.Equal(origEntry.staleUntil) {
+		t.Fatalf("failed refresh extended cache TTL: got fresh=%v stale=%v, want fresh=%v stale=%v",
+			afterFailed.freshUntil, afterFailed.staleUntil, origEntry.freshUntil, origEntry.staleUntil)
+	}
+	if afterFailed.started != origEntry.started {
+		t.Fatalf("failed refresh bumped cache started seq from %d to %d", origEntry.started, afterFailed.started)
+	}
+	if len(afterFailed.cliThinkingLevels) != 2 {
+		t.Fatalf("failed refresh lost CLIThinkingLevels: %v", afterFailed.cliThinkingLevels)
+	}
+
+	// 4. An earlier-started valid discovery completing afterward must still be
+	// accepted and stored (not blocked by the failed refresh).
+	validUpdate := Catalog{
+		Models:            []Model{{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen"}},
+		CLIThinkingLevels: []string{"low", "high"},
+	}
+	storeModelCacheEntry(key, earlierValidSeq, validUpdate)
+	got, ok := lastDiscoveredCatalog(key)
+	if !ok || len(got.Models) != 1 || got.Models[0].ID != "gemini-4-hydrogen" {
+		t.Fatalf("earlier-started valid discovery was blocked by failed refresh: got %+v", got)
+	}
+}
+
+// TestAntigravityValidateColdOverlapWithConcurrentDiscovery verifies that if a
+// validation started on a cold cache and its own `--help` probe fails after a
+// concurrent live discovery populated the cache, validation re-reads the latest
+// cached catalog to reject unknown models and allow newly discovered ones.
+func TestAntigravityValidateColdOverlapWithConcurrentDiscovery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+
+	for _, tc := range []struct {
+		name    string
+		model   string
+		wantErr bool
+	}{
+		{name: "unknown model rejected against concurrent catalog", model: "unknown-model", wantErr: true},
+		{name: "known model allowed against concurrent catalog", model: "gemini-4-neon", wantErr: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fake := filepath.Join(dir, "agy")
+			hit := filepath.Join(dir, "hit")
+			resume := filepath.Join(dir, "resume")
+			writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-neon-high\tGemini 4 Neon (High)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  if mkdir %q 2>/dev/null; then
+    while [ ! -e %q ]; do sleep 0.01; done
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
+exit 1
+`, hit, resume)))
+			cmd := NewCommand(fake, nil)
+			key := discoveryCacheKey("antigravity", cmd)
+			resetModelCacheKey(t, key)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			result := make(chan error, 1)
+			go func() {
+				result <- validateAntigravityModel(ctx, cmd, tc.model)
+			}()
+			for {
+				if _, err := os.Stat(hit); err == nil {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal(ctx.Err())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+
+			cat, err := ListModels(WithLiveModelDiscovery(ctx), "antigravity", cmd)
+			if err != nil || !cat.Verified() {
+				t.Fatalf("concurrent live discovery failed: cat=%+v err=%v", cat, err)
+			}
+			if err := os.WriteFile(resume, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			err = <-result
+			if tc.wantErr && err == nil {
+				t.Fatalf("validateAntigravityModel(%q) = nil, want error", tc.model)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("validateAntigravityModel(%q) = %v, want nil", tc.model, err)
 			}
 		})
 	}

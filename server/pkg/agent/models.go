@@ -2905,17 +2905,19 @@ func discoverAntigravityCatalog(ctx context.Context, runtimeCmd Command) (Catalo
 	effortHelp := readAntigravityEffortHelp(ctx, runtimeCmd)
 	if effortHelp.failed {
 		// Preserve the last complete catalog when `agy --help` fails or times
-		// out so a transient probe error neither downgrades grouped entries
-		// into ungrouped rows nor overwrites the cache.
-		if prev, ok := lastDiscoveredCatalog(cacheKey); ok {
-			prev.Fallback = true
-			prev.EffortDiscoveryIncomplete = true
-			return prev, nil
+		// out: returning an error keeps the prior cached entry in place without
+		// reporting it as a successful live refresh if the server has no cached
+		// catalog of its own.
+		if _, ok := lastDiscoveredCatalog(cacheKey); ok {
+			return Catalog{}, errors.New("antigravity `--help` probe failed; keeping previous model catalog")
 		}
+		// On a cold start with no prior daemon catalog, return the ungrouped
+		// rows as a regular Fallback (leaving EffortDiscoveryIncomplete unset)
+		// so the server substitutes its own cached catalog (labelled cached)
+		// when present, or serves the ungrouped list without caching it.
 		return Catalog{
-			Models:                    models,
-			Fallback:                  true,
-			EffortDiscoveryIncomplete: true,
+			Models:   models,
+			Fallback: true,
 		}, nil
 	}
 	if effortHelp.supported {

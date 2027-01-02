@@ -1385,7 +1385,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			// next run. Runs that produced output skip this, so back-to-back
 			// tasks do not overlap an extra agy process.
 			refreshExpiredModelCache(ctx, discoveryCacheKey("antigravity", agyCmd), func(callCtx context.Context) (Catalog, error) {
-				return discovered(discoverAntigravityModels(callCtx, agyCmd))
+				return discoverAntigravityCatalog(callCtx, agyCmd)
 			})
 		}
 
@@ -1905,16 +1905,23 @@ func buildAntigravityArgsWithCatalog(logPath string, timeout time.Duration, opts
 // rejected; with no catalog at all validation fails OPEN and agy resolves the
 // value itself.
 func validateAntigravityModel(ctx context.Context, cmd Command, model string) error {
-	last := lastDiscoveredModels(discoveryCacheKey("antigravity", cmd))
+	cacheKey := discoveryCacheKey("antigravity", cmd)
+	last := lastDiscoveredModels(cacheKey)
 	if len(last) > 0 && antigravityModelError(model, last) == nil {
 		return nil
 	}
 	catalog, _ := ListModels(ctx, "antigravity", cmd)
-	if len(last) > 0 && len(catalog.Models) == 0 {
-		return fmt.Errorf(
-			"antigravity model %q is not in the last model list from `agy models`, and refreshing that list failed; if the model is new, try again later",
-			model,
-		)
+	if !catalog.Verified() {
+		if latest := lastDiscoveredModels(cacheKey); len(latest) > 0 {
+			if antigravityModelError(model, latest) == nil {
+				return nil
+			}
+			return fmt.Errorf(
+				"antigravity model %q is not in the last model list from `agy models`, and refreshing that list failed; if the model is new, try again later",
+				model,
+			)
+		}
+		return nil
 	}
 	return antigravityModelError(model, catalog.Models)
 }

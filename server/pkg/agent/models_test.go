@@ -1948,7 +1948,8 @@ exit 1
 	})
 
 	// 1. Cold start with failing --help: returns ungrouped models marked
-	// Fallback + EffortDiscoveryIncomplete and must NOT populate modelCache.
+	// Fallback (leaving EffortDiscoveryIncomplete unset so server-side fallback
+	// substitution still applies) and must NOT populate modelCache.
 	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1956,8 +1957,8 @@ exit 1
 	if err != nil {
 		t.Fatalf("cold ListModels error: %v", err)
 	}
-	if !cold.Fallback || !cold.EffortDiscoveryIncomplete {
-		t.Fatalf("cold failed --help should be marked Fallback & EffortDiscoveryIncomplete, got %+v", cold)
+	if !cold.Fallback || cold.EffortDiscoveryIncomplete {
+		t.Fatalf("cold failed --help should be marked Fallback only (EffortDiscoveryIncomplete=false), got %+v", cold)
 	}
 	if len(cold.Models) != 2 || cold.Models[0].ID != "gemini-4-neon-high" {
 		t.Fatalf("cold failed --help should return ungrouped models, got %+v", cold.Models)
@@ -1978,25 +1979,26 @@ exit 1
 		t.Fatalf("expected grouped verified catalog, got %+v", healthy)
 	}
 
-	// 3. When --help later fails again, discoverAntigravityCatalog preserves
-	// the last complete grouped catalog (marked Fallback + EffortDiscoveryIncomplete)
-	// and never overwrites the cached entry with ungrouped rows.
+	// 3. When --help later fails again while a previous catalog exists,
+	// discoverAntigravityCatalog returns an error so the old list is never
+	// reported as a successful live refresh, while leaving the cached grouped
+	// catalog intact.
 	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	degraded, err := discoverAntigravityCatalog(context.Background(), cmd)
-	if err != nil {
-		t.Fatalf("warm failed --help error: %v", err)
+	if _, err := discoverAntigravityCatalog(context.Background(), cmd); err == nil {
+		t.Fatalf("warm failed --help should return an error when a previous catalog exists")
 	}
-	if !degraded.Fallback || !degraded.EffortDiscoveryIncomplete {
-		t.Fatalf("warm failed --help should be marked Fallback & EffortDiscoveryIncomplete, got %+v", degraded)
+	cached, ok := lastDiscoveredCatalog(key)
+	if !ok {
+		t.Fatalf("warm failed --help must keep prior cached catalog intact")
 	}
-	if len(degraded.Models) != 1 || degraded.Models[0].ID != "gemini-4-neon" || degraded.Models[0].Thinking == nil {
-		t.Fatalf("warm failed --help should preserve prior grouped catalog, got %+v", degraded.Models)
+	if len(cached.Models) != 1 || cached.Models[0].ID != "gemini-4-neon" || cached.Models[0].Thinking == nil {
+		t.Fatalf("warm failed --help corrupted prior grouped catalog: %+v", cached)
 	}
 	wantCLI := []string{"low", "high"}
-	if !reflect.DeepEqual(degraded.CLIThinkingLevels, wantCLI) {
-		t.Fatalf("warm failed --help CLIThinkingLevels = %v, want %v", degraded.CLIThinkingLevels, wantCLI)
+	if !reflect.DeepEqual(cached.CLIThinkingLevels, wantCLI) {
+		t.Fatalf("warm failed --help CLIThinkingLevels = %v, want %v", cached.CLIThinkingLevels, wantCLI)
 	}
 }
 
