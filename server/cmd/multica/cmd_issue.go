@@ -37,7 +37,7 @@ import (
 // / `--content-stdin` pattern. It returns the resolved string and an error
 // when more than one source is set, or when stdin/file is requested but
 // produces no body. Inline values are preserved exactly as received from the
-// shell. Stdin and file bodies retain their content except for one trailing LF.
+// shell. Stdin and file bodies retain their content except for one trailing LF or CRLF.
 //
 // The `-file` source exists for Windows agents: piping HEREDOC content to
 // `--<name>-stdin` from Windows PowerShell silently drops non-ASCII bytes
@@ -71,7 +71,7 @@ func resolveTextFlag(cmd *cobra.Command, flagName string) (string, bool, error) 
 		if err != nil {
 			return "", false, fmt.Errorf("read stdin for --%s: %w", stdinFlag, err)
 		}
-		body := strings.TrimSuffix(string(data), "\n")
+		body := trimTextInputNewline(string(data))
 		if body == "" {
 			return "", false, fmt.Errorf("stdin content for --%s is empty", stdinFlag)
 		}
@@ -85,7 +85,7 @@ func resolveTextFlag(cmd *cobra.Command, flagName string) (string, bool, error) 
 		if err != nil {
 			return "", false, fmt.Errorf("read file for --%s: %w", fileFlag, err)
 		}
-		body := strings.TrimSuffix(string(data), "\n")
+		body := trimTextInputNewline(string(data))
 		if body == "" {
 			return "", false, fmt.Errorf("file content for --%s is empty", fileFlag)
 		}
@@ -95,6 +95,14 @@ func resolveTextFlag(cmd *cobra.Command, flagName string) (string, bool, error) 
 		return "", false, nil
 	}
 	return inline, true, nil
+}
+
+// trimTextInputNewline removes one final line ending without changing body content.
+func trimTextInputNewline(body string) string {
+	if trimmed, ok := strings.CutSuffix(body, "\n"); ok {
+		return strings.TrimSuffix(trimmed, "\r")
+	}
+	return body
 }
 
 // ensureFileFlagWithinWorkdir fails closed when a --<name>-file path resolves

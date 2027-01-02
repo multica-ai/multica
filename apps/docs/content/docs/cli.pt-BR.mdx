@@ -142,6 +142,8 @@ multica issue comment add MUL-123 --content-stdin < review.md
 multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
 ```
 
+Para descrições e comentários lidos de um arquivo ou do stdin, a CLI remove uma quebra de linha final (LF ou CRLF do Windows). Os demais espaços são preservados. Uma entrada contendo apenas essa quebra de linha é rejeitada como vazia.
+
 Um comentário tem no máximo 65.536 caracteres, contados da mesma forma em qualquer idioma. `issue comment add` recusa um conteúdo mais longo antes de enviá-lo; salve um log ou uma exportação longa em um arquivo e anexe com `--attachment <path>`.
 
 Inspecione, interrompa ou tente novamente uma única execução:
