@@ -326,6 +326,9 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			// Attach the already-unbound slot before publishing proc to
 			// WarmPool so an immediate follow-up turn sees the slot ready.
 			if mcpBinding != nil && mcpBinding.Finish != nil {
@@ -625,10 +628,9 @@ func (p *cursorWarmProcess) stop(force bool) {
 			}
 		}
 		p.procCancel() // group kill; a no-op for a group that already exited
-		_ = p.cmd.Wait()
+		_ = waitOwnedProcessTree(p.cmd)
 		<-p.readerDone
 		<-p.stderrDone
-		releaseProcessGroup(p.cmd)
 	})
 }
 
