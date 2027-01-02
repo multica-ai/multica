@@ -72,6 +72,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
 // Mock the API so we control search responses + observe calls.
 const searchIssuesMock = vi.fn();
 const searchProjectsMock = vi.fn();
+const listTasksByIssueMock = vi.fn();
 const localSearchReadyMock = vi.fn(() => false);
 vi.mock("@multica/core/api", () => ({
   api: {
@@ -81,6 +82,13 @@ vi.mock("@multica/core/api", () => ({
     get searchProjects() {
       return searchProjectsMock;
     },
+    get listTasksByIssue() {
+      return listTasksByIssueMock;
+    },
+    listRuntimes: vi.fn().mockResolvedValue([]),
+    listAgents: vi.fn().mockResolvedValue([]),
+    listMembers: vi.fn().mockResolvedValue([]),
+    listSquads: vi.fn().mockResolvedValue([]),
   },
 }));
 vi.mock("@multica/core/search-index", async (importOriginal) => {
@@ -98,6 +106,16 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: { getState: () => authState },
 }));
 
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "ws-1", name: "Workspace" }),
+}));
+
+vi.mock("@multica/core/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents")>()),
+  useAgentPresenceDetail: () => "loading" as const,
+}));
+
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
     <span data-testid={`actor-${actorId}`} />
@@ -106,6 +124,7 @@ vi.mock("../../common/actor-avatar", () => ({
 
 import {
   createMentionSuggestion,
+  IssueMentionList,
   matchDocMentions,
   MentionList,
   type MentionListRef,
@@ -356,7 +375,7 @@ describe("createMentionSuggestion", () => {
       </I18nWrapper>,
     );
 
-    const row = screen.getByRole("button", {
+    const row = screen.getByRole("option", {
       name: "Aegis: This target has no runtime — bind one to run it",
     });
     expect(row).toHaveAttribute("aria-disabled", "true");
@@ -388,7 +407,7 @@ describe("createMentionSuggestion", () => {
     await waitFor(() => {
       expect(screen.getByText("MUL-1007")).toBeInTheDocument();
     });
-    const row = screen.getByRole("button", { name: /MUL-1007/ });
+    const row = screen.getByRole("option", { name: /MUL-1007/ });
     expect(row.textContent).toContain("多 Agent 协作探索");
     expect(row.querySelector("mark")?.textContent).toBe("协作");
     expect(searchIssuesMock).toHaveBeenCalledWith(
@@ -422,7 +441,7 @@ describe("createMentionSuggestion", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Roadmap/ })).toBeInTheDocument();
     });
     expect(searchIssuesMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
     expect(searchProjectsMock).toHaveBeenCalledWith(expect.objectContaining({ q: "road", limit: 8 }));
@@ -441,7 +460,7 @@ describe("createMentionSuggestion", () => {
     render(<I18nWrapper><MentionList items={[]} query="road" command={vi.fn()} /></I18nWrapper>);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Roadmap/ })).toBeInTheDocument();
     });
     // Option A removes top category tabs and section headers in standard mode.
     expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
@@ -473,7 +492,7 @@ describe("createMentionSuggestion", () => {
     render(<I18nWrapper><MentionList items={items} query="road" command={vi.fn()} /></I18nWrapper>);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Roadmap/ })).toBeInTheDocument();
     });
     expect(document.querySelectorAll("button")).toHaveLength(20);
   });
@@ -508,7 +527,7 @@ describe("createMentionSuggestion", () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Roadmap/ })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /Roadmap/ })).toBeInTheDocument();
     });
     act(() => {
       ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
@@ -615,12 +634,12 @@ describe("createMentionSuggestion", () => {
       </I18nWrapper>,
     );
     expect(document.querySelectorAll('[data-slot="mention-group-heading"]')).toHaveLength(0);
-    const row = screen.getByRole("button", { name: /Release runbook/ });
+    const row = screen.getByRole("option", { name: /Release runbook/ });
     expect(row.textContent).toContain("Doc");
     expect(row.querySelector("mark")?.textContent).toBe("run");
   });
 
-  it("renders projects as clean single-line rows without multi-line descriptions (Option A)", () => {
+  it("renders projects with stripped mention markdown in the description subtitle", () => {
     render(
       <I18nWrapper>
         <MentionList
@@ -637,9 +656,8 @@ describe("createMentionSuggestion", () => {
         />
       </I18nWrapper>,
     );
-    const row = screen.getByRole("button", { name: /AI Search/ });
-    expect(row.textContent).toContain("Project");
-    expect(row.textContent).not.toContain("Baseline report");
+    const row = screen.getByRole("option", { name: /AI Search/ });
+    expect(row.textContent).toContain("Baseline report");
     expect(screen.queryByText(/mention:\/\//)).not.toBeInTheDocument();
   });
 
@@ -1053,7 +1071,7 @@ describe("createMentionSuggestion", () => {
       </ZhI18nWrapper>,
     );
 
-    expect(screen.getByText("智能体")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Aegis, 智能体" })).toBeInTheDocument();
     expect(screen.getByText("小队")).toBeInTheDocument();
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
     expect(screen.queryByText("Squad")).not.toBeInTheDocument();
@@ -1270,7 +1288,9 @@ describe("MentionList cancelled demotion", () => {
   // identifier straight into the title, so match the identifier off the front.
   const issueLabels = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
-      .map((b) => (b.textContent ?? "").match(/^MUL-\d+/)?.[0])
+      .map((b) =>
+        (b.querySelector('[data-slot="mention-label"]')?.textContent ?? "").match(/^MUL-\d+/)?.[0],
+      )
       .filter((label): label is string => !!label);
 
   it("sorts cancelled issues below live ones regardless of input order", () => {
@@ -1760,7 +1780,7 @@ describe("MentionList cancelled demotion", () => {
       const command = vi.fn();
       render(<I18nWrapper><MentionList items={[item!]} query="salary" command={command} /></I18nWrapper>);
       expect(screen.getByRole("img", { name: "Private doc" })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: /Salary review/ }));
+      fireEvent.click(screen.getByRole("option", { name: /Salary review/ }));
       expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "d-1", type: "doc", label: "Private doc" }));
     });
 
@@ -2003,22 +2023,24 @@ describe("MentionList cancelled demotion", () => {
       expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "a-xeon", type: "agent" }));
     });
 
-    it("uses quiet borderless trailing type labels for agents and squads without outline badges", () => {
+    it("renders squad tags without per-row agent type badges or outline Badge components", () => {
       const items: MentionItem[] = [
-        { id: "a-xeon", label: "Xeon", type: "agent" },
-        { id: "s-jsquad", label: "JSquad", type: "squad" },
+        { id: "a-xeon", label: "Xeon", type: "agent", cli: "codex-cli", cliProvider: "codex" },
+        { id: "s-jsquad", label: "JSquad", type: "squad", squadSize: 3 },
         { id: "m-1", label: "林森", type: "member" },
       ];
 
       render(<ZhI18nWrapper><MentionList items={items} query="" command={vi.fn()} /></ZhI18nWrapper>);
 
       expect(headings()).toEqual([]);
-      const xeonBtn = screen.getByRole("button", { name: /Xeon/ });
-      const squadBtn = screen.getByRole("button", { name: /JSquad/ });
-      const memberBtn = screen.getByRole("button", { name: /林森/ });
+      const xeonBtn = screen.getByRole("option", { name: /Xeon/ });
+      const squadBtn = screen.getByRole("option", { name: /JSquad/ });
+      const memberBtn = screen.getByRole("option", { name: /林森/ });
 
-      expect(xeonBtn.textContent).toContain("智能体");
+      expect(xeonBtn.textContent).not.toContain("智能体");
+      expect(xeonBtn.textContent).toContain("Codex");
       expect(squadBtn.textContent).toContain("小队");
+      expect(squadBtn.textContent).toContain("3 名成员");
       expect(memberBtn.textContent).toBe("林森");
       // No heavy Badge components rendered.
       expect(document.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
@@ -2971,6 +2993,303 @@ describe("MentionList cancelled demotion", () => {
       fireEvent.mouseMove(row202, { clientX: 200, clientY: 300 });
 
       expect(rowButtons().find((b) => b.dataset.selected === "true")?.textContent).toContain("MUL-202");
+    });
+  });
+});
+
+describe("unified dynamic-height mention picker and issue runtime groups", () => {
+  it("uses dynamic-height shell with 420px width, no segment tab bar, and no shortcut footer", () => {
+    const items: MentionItem[] = [
+      { id: "a-1", label: "Code Reviewer", type: "agent", cli: "codex-cli", cliProvider: "codex" },
+      { id: "m-1", label: "Alice Chen", type: "member" },
+      { id: "all", label: "All members", type: "all" },
+    ];
+    render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+
+    const menu = document.querySelector('[data-mc="editor-menu"]')!;
+    expect(menu).toHaveAttribute("role", "listbox");
+    expect(menu.className).toContain("max-h-[min(420px,var(--suggestion-available-height,420px))]");
+    expect(menu.className).toContain("w-[420px]");
+    expect(menu.className).toContain("max-w-[calc(100vw-16px)]");
+    expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(screen.queryByText(/Tab Type/i)).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="mention-search-hint"]')?.textContent).toBe(
+      "Type to search issues, projects, or docs",
+    );
+  });
+
+  it("keeps distinct runtimes across Current task and My runtimes, hides objects on empty @, and preserves sourceTaskId", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [
+      { user_id: "u1", name: "Alice Chen", role: "owner" },
+      { user_id: "u2", name: "Bob Rivera", role: "member" },
+    ]);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [
+      {
+        id: "agent-smart",
+        name: "Code Reviewer",
+        share_runtime: false,
+        runtime_id: "",
+        cli: "codex",
+        permission_mode: "public_to",
+        invocation_targets: [{ target_type: "workspace" }],
+        runtime_config_summary: { current: { runtime_id: "rt-alice", model: "gpt-5.4" } },
+      },
+      {
+        id: "agent-fixed",
+        name: "Deploy Helper",
+        share_runtime: true,
+        runtime_id: "rt-alice",
+        cli: "codex",
+        permission_mode: "public_to",
+        invocation_targets: [{ target_type: "workspace" }],
+      },
+      {
+        id: "agent-archived",
+        name: "Legacy Bot",
+        archived_at: "2026-01-01T00:00:00Z",
+        share_runtime: false,
+        runtime_id: "",
+        cli: "claude",
+        permission_mode: "public_to",
+        invocation_targets: [{ target_type: "workspace" }],
+      },
+    ]);
+    qc.setQueryData(workspaceKeys.squads("ws-1"), [
+      { id: "sq-1", name: "Core Team", leader_id: "agent-fixed", archived_at: null, member_count: 2 },
+    ]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), [
+      { id: "rt-alice", name: "Codex (Alice-Laptop)", provider: "codex", owner_id: "u1", status: "online" },
+    ]);
+    qc.setQueryData(issueKeys.tasks("issue-1"), [
+      {
+        id: "task-foreign",
+        agent_id: "agent-smart",
+        runtime_id: "rt-bob",
+        runtime_owner_id: "u2",
+        runtime_provider: "claude",
+        effective_model: "claude-sonnet-4-6",
+        originator_user_id: "u2",
+        created_at: "2026-02-01T00:00:00Z",
+      },
+      {
+        id: "task-archived",
+        agent_id: "agent-archived",
+        runtime_id: "rt-bob",
+        runtime_owner_id: "u2",
+        runtime_provider: "claude",
+        created_at: "2026-01-15T00:00:00Z",
+      },
+    ]);
+    qc.setQueryData(docKeys.tree("ws-1"), {
+      folders: [],
+      docs: [{ id: "d-1", title: "Release runbook", folderId: null, updatedAt: "2026-02-01T00:00:00Z" }],
+    });
+
+    const config = createMentionSuggestion(qc, { runtimeMentionIssueId: "issue-1" });
+    const built = config.items!(itemArgs("")) as MentionItem[];
+    const smartRows = built.filter((item) => item.id === "agent-smart");
+    expect(smartRows).toHaveLength(2);
+    expect(smartRows[0]).toMatchObject({
+      agentRuntimeGroup: "issue",
+      runtimeId: "rt-bob",
+      sourceTaskId: "task-foreign",
+      ownerLabel: "Bob Rivera",
+      runtimeModelLabel: "claude-sonnet-4-6",
+      disabledReason: undefined,
+    });
+    expect(smartRows[1]).toMatchObject({
+      agentRuntimeGroup: "requester",
+      runtimeId: "rt-alice",
+      sourceTaskId: undefined,
+      ownerLabel: "Alice Chen",
+      runtimeModelLabel: "gpt-5.4",
+      disabledReason: undefined,
+    });
+
+    render(<I18nWrapper><MentionList items={built} query="" command={vi.fn()} /></I18nWrapper>);
+    expect(screen.getByText("Current task")).toBeInTheDocument();
+    expect(screen.getByText("My runtimes")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Legacy Bot/ })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("option", { name: /Deploy Helper/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Core Team/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Alice Chen/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Bob Rivera/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /All members/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Release runbook/ })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="mention-search-hint"]')).toBeInTheDocument();
+  });
+
+  it("deduplicates same (agent_id, runtime_id) across Current task and My runtimes", () => {
+    const sharedRuntime = {
+      id: "rt-shared",
+      name: "Codex (Laptop)",
+      provider: "codex",
+      owner_id: "u1",
+      status: "online",
+    } as const;
+    const items: MentionItem[] = [
+      {
+        id: "agent-1",
+        label: "Code Reviewer",
+        type: "agent",
+        group: "issue_runtime",
+        agentRuntimeGroup: "issue",
+        runtimeId: "rt-shared",
+        runtime: sharedRuntime as never,
+      },
+      {
+        id: "agent-1",
+        label: "Code Reviewer",
+        type: "agent",
+        group: "requester_runtime",
+        agentRuntimeGroup: "requester",
+        runtimeId: "rt-shared",
+        runtime: sharedRuntime as never,
+      },
+    ];
+    render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+    expect(screen.getAllByRole("option", { name: /Code Reviewer/ })).toHaveLength(1);
+    expect(screen.getByText("Current task")).toBeInTheDocument();
+    expect(screen.queryByText("My runtimes")).not.toBeInTheDocument();
+  });
+
+  it("accepts highlighted option on Enter and plain Tab, but ignores Shift+Tab", () => {
+    const command = vi.fn();
+    const ref = createRef<MentionListRef>();
+    const items: MentionItem[] = [
+      { id: "a-1", label: "Alpha", type: "agent" },
+      { id: "a-2", label: "Beta", type: "agent" },
+    ];
+    render(<I18nWrapper><MentionList ref={ref} items={items} query="" command={command} /></I18nWrapper>);
+
+    expect(ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Tab", shiftKey: true }) })).toBe(false);
+    expect(command).not.toHaveBeenCalled();
+
+    expect(ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Tab" }) })).toBe(true);
+    expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a-1" }));
+
+    act(() => {
+      expect(ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "ArrowDown" }) })).toBe(true);
+    });
+    act(() => {
+      expect(ref.current!.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) })).toBe(true);
+    });
+    expect(command).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a-2" }));
+  });
+
+  it("supports CLI brand filtering and disables squads whose leader lacks a runtime", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [{ user_id: "u1", name: "Alice", role: "owner" }]);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [
+      {
+        id: "agent-codex",
+        name: "Patch Bot",
+        share_runtime: true,
+        runtime_id: "rt-1",
+        cli: "codex",
+        permission_mode: "public_to",
+        invocation_targets: [{ target_type: "workspace" }],
+      },
+      {
+        id: "agent-unbound",
+        name: "Idle Bot",
+        share_runtime: true,
+        runtime_id: "",
+        runtime_bound: false,
+        permission_mode: "public_to",
+        invocation_targets: [{ target_type: "workspace" }],
+      },
+    ]);
+    qc.setQueryData(workspaceKeys.squads("ws-1"), [
+      { id: "sq-unbound", name: "Unbound Team", leader_id: "agent-unbound", archived_at: null, member_count: 1 },
+    ]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), [
+      { id: "rt-1", name: "Codex (Desk)", provider: "codex", owner_id: "u1", status: "online" },
+    ]);
+
+    const config = createMentionSuggestion(qc);
+    const codexItems = config.items!(itemArgs("codex")) as MentionItem[];
+    expect(codexItems.map((item) => item.id)).toContain("agent-codex");
+
+    const allItems = config.items!(itemArgs("")) as MentionItem[];
+    const unboundSquad = allItems.find((item) => item.id === "sq-unbound");
+    expect(unboundSquad?.disabledReason).toBe("agent_runtime_required");
+  });
+
+  it("keeps chat context empty @ strictly to current/recent items without leaking cached docs", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [{ user_id: "u1", name: "Alice", role: "member" }]);
+    qc.setQueryData(docKeys.tree("ws-1"), {
+      folders: [],
+      docs: [{ id: "d-1", title: "Release runbook", folderId: null, updatedAt: "2026-02-01T00:00:00Z" }],
+    });
+    const config = createMentionSuggestion(qc, {
+      mode: "context",
+      getContextItems: () => [{ id: "i-current", label: "DEM-1", description: "Current page", type: "issue", group: "current" }],
+    });
+    const emptyItems = config.items!(itemArgs("")) as MentionItem[];
+    expect(emptyItems.map((item) => item.id)).toEqual(["i-current"]);
+
+    const searchItems = config.items!(itemArgs("run")) as MentionItem[];
+    expect(searchItems.map((item) => item.id)).toContain("d-1");
+  });
+
+  it("shows loading skeleton and retry action when issue tasks fail to load", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    listTasksByIssueMock.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce([]);
+    render(
+      <I18nWrapper>
+        <IssueMentionList
+          client={qc}
+          issueId="issue-retry"
+          buildItems={() => []}
+          items={[]}
+          query=""
+          command={vi.fn()}
+        />
+      </I18nWrapper>,
+    );
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  it("attaches AgentRuntimeHoverCard tooltip on runtime-grouped agent rows with runtimeId", async () => {
+    render(
+      <I18nWrapper>
+        <MentionList
+          items={[
+            {
+              id: "agent-1",
+              label: "Code Reviewer",
+              type: "agent",
+              group: "issue_runtime",
+              agentRuntimeGroup: "issue",
+              runtimeId: "rt-bob",
+              ownerLabel: "Bob Rivera",
+              runtimeModelLabel: "claude-sonnet-4-6",
+              cli: "claude-code",
+              cliProvider: "claude",
+              runtimeHost: "Bob-Desktop",
+            },
+          ]}
+          query=""
+          command={vi.fn()}
+        />
+      </I18nWrapper>,
+    );
+
+    const row = screen.getByRole("option", { name: /Code Reviewer/ });
+    expect(row).toHaveAttribute("data-slot", "tooltip-trigger");
+    fireEvent.pointerEnter(row);
+    fireEvent.focus(row);
+    await waitFor(() => {
+      expect(screen.getByText("Bob-Desktop")).toBeInTheDocument();
+      expect(screen.getByText("claude-sonnet-4-6")).toBeInTheDocument();
     });
   });
 });

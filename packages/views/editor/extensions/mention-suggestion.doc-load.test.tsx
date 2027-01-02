@@ -92,6 +92,6 @@ it("first @ loads the doc tree and shows matching docs after the request resolve
   await act(async () => { resolve(tree); });
   await waitFor(() => expect(qc.getQueryData(docKeys.tree("review-ws"))).toEqual(tree));
   expect(
-    await screen.findByRole("button", { name: /Release runbook/ }),
+    await screen.findByRole("option", { name: /Release runbook/ }),
   ).toBeInTheDocument();
 });
