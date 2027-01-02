@@ -15,6 +15,7 @@ import {
 } from "react";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { TaskCommitChanges } from "../commit-changes/commit-changes";
 import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
@@ -202,7 +203,7 @@ interface AgentTranscriptDialogProps {
 
 const NO_STEERS: readonly DeliveredSteer[] = [];
 const NO_ITEMS: TimelineItem[] = [];
-const PURGEABLE_STATUSES = new Set(["completed", "failed", "cancelled"]);
+const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -431,7 +432,7 @@ export function AgentTranscriptDialog({
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [purging, setPurging] = useState(false);
   const canPurge =
-    !purge && !isLive && PURGEABLE_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
+    !purge && !isLive && TERMINAL_STATUSES.has(task.status) && canPurgeRunLog({ userId, role }).allowed;
   const items = purge ? NO_ITEMS : itemsProp;
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -1462,6 +1463,11 @@ export function AgentTranscriptDialog({
             </dd>
           </div>
         </dl>
+        {!toolDetailsHidden && !purge && !isLive && TERMINAL_STATUSES.has(task.status) && (
+          <div className="shrink-0 px-4">
+            <TaskCommitChanges task={task} />
+          </div>
+        )}
 
         {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}
         {headerSlot && (

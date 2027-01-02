@@ -92,6 +92,7 @@ import {
   useStickToBottom,
 } from "./stick-to-bottom";
 import { JumpToLiveEndButton, useJumpToLiveEnd } from "./jump-to-live-end";
+import { CommitChanges } from "../../common/commit-changes/commit-changes";
 import { formatElapsedMs, formatMessageTime } from "../lib/format";
 import {
   canonicalAnswerText,
@@ -1524,21 +1525,24 @@ function AssistantMessage({
   // severity-tiered copy, contextual recovery CTA, and copyable raw details.
   if (message?.failure_reason) {
     return (
-      <FailureBubble
-        sessionId={sessionId}
-        foldKey={foldKey}
-        reason={message.failure_reason}
-        rawError={message.content}
-        timeline={timeline}
-        elapsedMs={message.elapsed_ms}
-        createdAt={message.created_at}
-        createdWakeups={createdWakeups}
-        hideActiveWakeupTiming={hideActiveWakeupTiming}
-        agentId={agentId}
-        onNewChat={onNewChat}
-        freshContextMode={freshContextMode}
-        retryAction={retryAction}
-      />
+      <div className="w-full space-y-1.5">
+        <FailureBubble
+          sessionId={sessionId}
+          foldKey={foldKey}
+          reason={message.failure_reason}
+          rawError={message.content}
+          timeline={timeline}
+          elapsedMs={message.elapsed_ms}
+          createdAt={message.created_at}
+          createdWakeups={createdWakeups}
+          hideActiveWakeupTiming={hideActiveWakeupTiming}
+          agentId={agentId}
+          onNewChat={onNewChat}
+          freshContextMode={freshContextMode}
+          retryAction={retryAction}
+        />
+        {!isPending && <CommitChanges messages={taskMessages ?? []} />}
+      </div>
     );
   }
 
@@ -1619,6 +1623,7 @@ function AssistantMessage({
           />
         </div>
       ) : null}
+      {!isPending && <CommitChanges messages={taskMessages ?? []} />}
       {message ? (
         <>
           <AttachmentList

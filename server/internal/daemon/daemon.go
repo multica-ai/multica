@@ -10319,6 +10319,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			envReused = env != nil
 		}
 	}
+	commitDiff := newCommitDiffRecorder()
+	defer commitDiff.close()
+	commitDiff.recordLocal(prepareCtx, localAssignment)
 	if env == nil {
 		var err error
 		prepParams := execenv.PrepareParams{
@@ -10549,6 +10552,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	phaseRecorder.Mark(taskPhaseEnvironmentReady)
+	var msgSeq atomic.Int32
+	includeWorktreeDiff := true
+	defer func() {
+		d.reportCommitDiff(task.ID, commitDiff, &msgSeq, taskLog, includeWorktreeDiff, taskResult.FailureReason)
+	}()
+	if !env.LocalDirectory && env.LocalWorktree == nil {
+		commitDiff.restoreCheckouts(env.RootDir, env.WorkDir)
+	}
 	// Belt-and-suspenders: also mark whatever root we ended up with, in case
 	// future changes diverge from ResolveRootDir.
 	if env.RootDir != resolvedRoot && env.RootDir != "" {
@@ -10575,6 +10586,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskResult.EnvRoot = env.RootDir
 			}
 			outcome, finalizeErr := env.LocalWorktree.Finalize(taskLog)
+			commitDiff.recordWorktree(env.LocalWorktree, env.WorkDir, outcome, finalizeErr)
 			if outcome.Branch != "" {
 				taskResult.BranchName = outcome.Branch
 			}
@@ -10648,6 +10660,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				return
 			}
 			if taskResult.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+				includeWorktreeDiff = false
 				return // Preserve files that an unconfirmed process may still use.
 			}
 			var cleanupErr error
@@ -10678,9 +10691,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// inspection. (In place there is no commit and no branch, so a
 			// cleanup failure stays a warning: the leftover files are visible
 			// in the user's own tree and removable by hand.)
-			if cleanupErr != nil && env.LocalWorktree != nil {
-				env.LocalWorktree.AbortWithReason(fmt.Errorf(
-					"could not remove the runtime's own files from the worktree before committing: %w", cleanupErr))
+			if cleanupErr != nil {
+				includeWorktreeDiff = false
+				if env.LocalWorktree != nil {
+					env.LocalWorktree.AbortWithReason(fmt.Errorf(
+						"could not remove the runtime's own files from the worktree before committing: %w", cleanupErr))
+				}
 			}
 		}()
 	}
@@ -11514,6 +11530,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ConnectedApps:        task.ConnectedApps,
 		AppsGatewayToken:     task.AppsGatewayToken,
 		TaskCtx:              ctx,
+		CommitDiff:           commitDiff,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
@@ -11586,7 +11603,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
-	var msgSeq atomic.Int32
 	d.reportThinkingLevelWarning(ctx, task.ID, selection.ThinkingLevelWarning, &msgSeq, taskLog)
 	if env.CodexHooksFallback != "" {
 		// Successful isolated preparation does not forward helper stderr.

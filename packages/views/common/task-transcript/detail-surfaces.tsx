@@ -171,10 +171,10 @@ export function PatchDetailSurface({
  * fade/"show all" shell as the text surface so both bodies behave alike inside
  * the virtualized list.
  */
-export function DiffDetailSurface({ lines, path }: { lines: TraceDiffLine[]; path: string }) {
+export function DiffDetailSurface({ lines, path, collapsible = true }: { lines: TraceDiffLine[]; path: string; collapsible?: boolean }) {
   const { t } = useT("agents");
   const [showAll, setShowAll] = useState(false);
-  const isLong = lines.length > 14;
+  const isLong = collapsible && lines.length > 14;
   const added = lines.filter((l) => l.kind === "add").length;
   const removed = lines.filter((l) => l.kind === "remove").length;
 
