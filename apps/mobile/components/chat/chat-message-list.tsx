@@ -140,7 +140,7 @@ export function ChatMessageList({
   );
 
   const listRef = useRef<FlashListRef<ChatMessage>>(null);
-  const listKey = messages[0]?.id ?? "empty";
+  const listKey = messages[0]?.chat_session_id ?? "empty";
   const jump = useJumpToLatest(
     listKey,
     useMemo(() => latestReplyId(messages), [messages]),
@@ -225,7 +225,7 @@ export function ChatMessageList({
       disabled={!selectingId}
       style={{ flex: 1 }}
     >
-    {/* `key` on first message id forces remount on session switch so
+    {/* `key` on the session id forces remount on session switch so
         `startRenderingFromBottom` re-fires and we land at the new
         session's bottom (instead of inheriting the previous session's
         scroll position). Cheap because sessions are switched, not

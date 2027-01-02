@@ -47,8 +47,7 @@ export interface MessageComposerReplyTarget {
 interface Props {
   /** Submit callback. Composer awaits this; on rejection it restores text,
    *  attachments, and mentions so the user can retry without losing
-   *  context. Resolved promise → text + chips cleared, composer collapses
-   *  back to pill. */
+   *  context. */
   onSubmit: (args: {
     content: string;
     attachmentIds: string[];
@@ -241,6 +240,12 @@ export function MessageComposer({
     disabled,
   });
 
+  const sendingRef = useRef(false);
+  const draftRef = useRef({ text, setText, sessionId: uploadContext?.chatSessionId });
+  useEffect(() => {
+    draftRef.current = { text, setText, sessionId: uploadContext?.chatSessionId };
+  }, [text, setText, uploadContext?.chatSessionId]);
+
   const expand = useCallback(() => {
     if (disabled) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -248,7 +253,7 @@ export function MessageComposer({
     // Tapping the pill = "I want to write a new message". Drop any
     // lingering reply target so a stale chip from a prior long-press →
     // dismiss-without-send cycle doesn't bleed into the fresh draft.
-    onClearReplyTarget?.();
+    if (!sendingRef.current) onClearReplyTarget?.();
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [disabled, onClearReplyTarget]);
 
@@ -271,6 +276,8 @@ export function MessageComposer({
       .map((a) => a.id)
       .filter((id): id is string => !!id);
 
+    const sessionSnap = uploadContext?.chatSessionId;
+
     // Optimistic clear: text + chips empty out immediately so the next
     // typing tick doesn't double-include them. Restored on rejection.
     setText("");
@@ -278,6 +285,10 @@ export function MessageComposer({
     clearMentions();
     setSubmitting(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    sendingRef.current = true;
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+    setExpanded(false);
 
     try {
       await onSubmit({
@@ -286,20 +297,19 @@ export function MessageComposer({
         mentions: mentionsSnap,
         queue,
       });
-      // Success → fully exit composing mode. Explicit triple-step
-      // because a missing blur leaves the keyboard up; missing
-      // Keyboard.dismiss races on iOS when focus is in-flight; missing
-      // setExpanded(false) leaves the expanded card on screen.
-      inputRef.current?.blur();
-      Keyboard.dismiss();
-      setExpanded(false);
+      if (!inputRef.current?.isFocused()) onClearReplyTarget?.();
     } catch {
-      setText(textSnap);
-      setAttachments(attachmentsSnap);
-      mentionsSnap.forEach((m) =>
-        useMentionDraftStore.getState().toggle(m),
-      );
+      const draft = draftRef.current;
+      const newer = draft.sessionId === sessionSnap ? draft.text : "";
+      setText(newer.trim() ? `${textSnap}\n${newer}` : textSnap);
+      setAttachments((prev) => [...attachmentsSnap, ...prev]);
+      mentionsSnap.forEach((m) => {
+        const store = useMentionDraftStore.getState();
+        if (!store.mentions.some((x) => x.id === m.id)) store.toggle(m);
+      });
+      setExpanded(true);
     } finally {
+      sendingRef.current = false;
       setSubmitting(false);
     }
   }, [
@@ -310,6 +320,8 @@ export function MessageComposer({
     setText,
     clearMentions,
     onSubmit,
+    onClearReplyTarget,
+    uploadContext?.chatSessionId,
   ]);
 
   // Send's long-press: this one message in the other mode. A native action
@@ -485,7 +497,7 @@ export function MessageComposer({
         mentions.length === 0;
       if (empty && !inputRef.current?.isFocused()) {
         setExpanded(false);
-        onClearReplyTarget?.();
+        if (!sendingRef.current) onClearReplyTarget?.();
       }
     }, 80);
   }, [text, attachments.length, mentions.length, onClearReplyTarget]);
