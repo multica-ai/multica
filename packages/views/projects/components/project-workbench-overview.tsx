@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useStore } from "zustand";
+import { useWorkspaceId } from "@multica/core/hooks";
 import type { createOverviewDraft } from "@multica/core/projects";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import {
@@ -84,6 +85,7 @@ export function ProjectWorkbenchOverview({
 }: ProjectWorkbenchOverviewProps) {
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
+  const workspaceId = useWorkspaceId();
   const draft = useStore(overview.draft);
   const { getActorName } = useActorName();
   const statusLabels = useProjectStatusLabels();
@@ -390,7 +392,9 @@ export function ProjectWorkbenchOverview({
             defaultOpen={false}
           />
         </div>
-        <LinksSection projectId={project.id} className="p-0" readOnly={isArchived} onOpenLink={onOpenLink} />
+        {workspaceId === project.workspace_id && (
+          <LinksSection projectId={project.id} className="p-0" readOnly={isArchived} onOpenLink={onOpenLink} />
+        )}
       </div>
     </div>
   );

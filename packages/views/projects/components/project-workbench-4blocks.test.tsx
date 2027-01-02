@@ -320,6 +320,34 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByText("Workflow")).toBeTruthy();
   });
 
+  it("shows Overview links only for a project in the active workspace", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const project = {
+      id: "proj-1",
+      workspace_id: "ws-other",
+      title: "Project Workbench",
+      status: "planned",
+      priority: "none",
+    } as Project;
+    const overview = createOverviewDraft(qc, project.workspace_id, project.id);
+    const view = (currentProject: Project) => wrap(
+      <ProjectWorkbenchOverview
+        project={currentProject}
+        overview={overview}
+        onUpdate={vi.fn()}
+        onStatusChange={vi.fn()}
+        onOpenWorkflow={vi.fn()}
+      />,
+      qc,
+    );
+
+    const { rerender } = render(view(project));
+    expect(screen.getByTestId("project-workbench-overview")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-quick-links")).toBeNull();
+    rerender(view({ ...project, workspace_id: "ws-1" }));
+    expect(screen.getByTestId("project-quick-links")).toHaveTextContent(project.id);
+  });
+
   it("Block 4: workbench storage defaults new projects to Issues while preserving prior tab and expanded choices per project", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     expect(readSavedWorkbenchExpanded("proj-a")).toBe(false);
