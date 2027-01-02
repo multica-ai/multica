@@ -32,6 +32,7 @@ import type {
 } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { AppShellProvider } from "../app-shell-context";
 import { KeptRowsRelease, WorkPanel } from "./work-panel";
 
 const apiMock = vi.hoisted(() => ({
@@ -165,6 +166,7 @@ function renderPanel(
   deferPush = false,
   /** As on desktop: links can open tabs. */
   desktop = false,
+  groupedInbox = false,
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   qc.setQueryData(inboxListOptions("ws-1").queryKey, inbox);
@@ -218,7 +220,11 @@ function renderPanel(
       <NavigationProvider value={adapter}>
         <KeptRowsRelease />
         <div data-testid="current-url">{url}</div>
-        {sheetOpen && spaceForPath(pathname!) === "work" && <WorkPanel />}
+        {sheetOpen && spaceForPath(pathname!) === "work" && (
+          <AppShellProvider v1InboxEnabled={groupedInbox}>
+            <WorkPanel />
+          </AppShellProvider>
+        )}
         <button type="button" onClick={() => newTab && openTab(newTab)}>
           Switch to new tab
         </button>
@@ -316,6 +322,13 @@ describe("WorkPanel sections", () => {
   it("orders Pinned, Inbox, Views, Projects", () => {
     renderPanel("/acme/my-issues", [PIN], [PROJECT]);
     expect(labels()).toEqual(["Pinned", "Inbox", "Views", "Projects"]);
+  });
+
+  it("omits the standalone Inbox and its rows from Work", () => {
+    renderPanel("/acme/my-issues", [], [], [], [inboxItem(ISSUE)], false, false, true);
+    expect(labels()).not.toContain("Inbox");
+    expect(screen.queryByRole("link", { name: /^Inbox/ })).toBeNull();
+    expect(document.querySelector("[data-inbox-row], [data-inbox-tab]")).toBeNull();
   });
 
   // The panel body drops the top margin of a section that is its first child.

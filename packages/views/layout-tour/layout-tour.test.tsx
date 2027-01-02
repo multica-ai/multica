@@ -12,6 +12,7 @@ const env = vi.hoisted(() => ({
   pathname: "/acme/issues",
   push: vi.fn(),
   v1: true,
+  trial: true,
   role: "member" as string | null,
   open: true,
   compact: false,
@@ -52,7 +53,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   }),
 }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({ useSidebar: () => ({ open: env.open, isCompact: env.compact }) }));
-vi.mock("../layout/app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: env.v1 }) }));
+vi.mock("../layout/app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: env.v1, workspaceV1: env.trial }) }));
 vi.mock("../navigation", () => ({ useNavigation: () => ({ pathname: env.pathname, push: env.push }) }));
 
 const project = (id: string, extra: Partial<Project> = {}) =>
@@ -84,7 +85,7 @@ const LEAD = "Pick a Lead Agent first";
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal("DOMRect", { fromRect: (r: object) => r });
-  Object.assign(env, { pathname: "/acme/issues", v1: true, role: "member", open: true, compact: false, projects: [project("p1")], agents: [] });
+  Object.assign(env, { pathname: "/acme/issues", v1: true, trial: true, role: "member", open: true, compact: false, projects: [project("p1")], agents: [] });
   auth.setState({ user: { id: "u1", layout_tour_seen_at: null } });
   env.getMe.mockResolvedValue({ id: "u1", layout_tour_seen_at: null });
   env.markLayoutTourSeen.mockResolvedValue({ id: "u1" });
@@ -160,6 +161,7 @@ describe("LayoutTour", () => {
     ["the classic layout", () => (env.v1 = false)],
     ["guests", () => (env.role = "guest")],
     ["an unknown role", () => (env.role = null)],
+    ["layout alone", () => { env.trial = false; }],
     ["someone who has seen it", () => auth.setState({ user: { id: "u1", layout_tour_seen_at: "2026-01-01T00:00:00Z" } })],
     ["a server that cannot track it", () => auth.setState({ user: { id: "u1" } })],
     ["someone who saw it on another device", () => env.getMe.mockResolvedValue({ id: "u1", layout_tour_seen_at: "2026-01-01T00:00:00Z" })],

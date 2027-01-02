@@ -130,7 +130,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const { t } = useT("autopilots");
   const { open, onOpenChange } = props;
   const shell = useAppShell();
-  const v1Enabled = Boolean(shell?.v1Enabled);
+  const v1Enabled = Boolean(shell?.v1AutomationEnabled);
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name;
   const wsDefaultQuiet = useMemo(

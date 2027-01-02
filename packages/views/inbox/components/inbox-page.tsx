@@ -18,7 +18,7 @@ import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { paths, useRequiredWorkspaceSlug } from "@multica/core/paths";
 import { cachedIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
@@ -188,15 +188,25 @@ export function InboxPage() {
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
   const { t: tIssues } = useT("issues");
-  const { searchParams, replace, push } = useNavigation();
-  const urlIssue = searchParams.get("issue") ?? "";
-  const wsPaths = useWorkspacePaths();
+  const { pathname, searchParams, replace, push } = useNavigation();
+  const slug = useRequiredWorkspaceSlug();
+  // Remembering a rail destination re-renders the shell. Stable paths keep
+  // that render from redirecting the same missing notification twice.
+  const wsPaths = useMemo(() => paths.workspace(slug), [slug]);
+  // During a desktop workspace switch the outgoing page can already see
+  // the next URL. It must not resolve or redirect another Inbox's selection.
+  const onInbox = pathname === wsPaths.inbox();
+  const urlIssue = onInbox ? searchParams.get("issue") ?? "" : "";
   const wsId = useWorkspaceId();
   const isGuest = useIsGuest(wsId);
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const shell = useAppShell();
+  const v1InboxEnabled = shell?.v1InboxEnabled ?? false;
+  // The classic Work panel owns only the classic list. Every other pairing
+  // renders its list here, including a flat Inbox beside the new sidebar.
+  const splitList = Boolean(shell?.v1Enabled || v1InboxEnabled);
   // Guests cannot read what agents wait for, so they have no Waiting tab.
-  const hasWaitingTab = v1Enabled && !isGuest;
-  const urlTab = inboxTabFromParam(searchParams.get("view"), hasWaitingTab);
+  const hasWaitingTab = v1InboxEnabled && !isGuest;
+  const urlTab = inboxTabFromParam(onInbox ? searchParams.get("view") : null, hasWaitingTab);
 
   const [selectedKey, setSelectedKeyState] = useState(() => urlIssue);
   const [tab, setTabState] = useState<InboxTab>(() => urlTab);
@@ -222,11 +232,13 @@ export function InboxPage() {
   }
 
   const isCompact = useIsCompact();
-  const v1PrefsWsId = v1Enabled ? wsId : "";
+  const listCollapsed = !shell?.v1Enabled && !!shell?.listCollapsed && !isCompact;
+  const listVisible = splitList && !listCollapsed;
+  const v1PrefsWsId = v1InboxEnabled ? wsId : "";
   const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
   const v1SidebarActions = useV1SidebarEdits(v1PrefsWsId);
   const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
-  const usesPageList = isCompact || v1Enabled;
+  const usesPageList = isCompact || splitList;
   const outerTitleBar = useWindowTitleBar();
   const detailTitleBar = useMemo(
     () => (outerTitleBar ? { leadingInset: null } : null),
@@ -272,7 +284,7 @@ export function InboxPage() {
   );
   const subscribedQuery = useQuery({
     ...subscribedIssueIdsOptions(wsId),
-    enabled: v1Enabled && !isGuest && !!wsId,
+    enabled: v1InboxEnabled && !isGuest && !!wsId,
   });
   const subscribedIssueIds = useMemo(
     () => new Set(subscribedQuery.data ?? []),
@@ -280,7 +292,7 @@ export function InboxPage() {
   );
   const agentTaskSnapshotQuery = useQuery({
     ...agentTaskSnapshotOptions(wsId),
-    enabled: v1Enabled && !isGuest && !!wsId,
+    enabled: v1InboxEnabled && !isGuest && !!wsId,
   });
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
@@ -306,8 +318,8 @@ export function InboxPage() {
       retrying: v1WaitingRetrying,
     },
     appRequestsLoading: v1AppRequestsLoading,
-  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1Enabled);
-  const presentsV1Item = v1Enabled && !isArchivedView;
+  } = useV1InboxPlacement(wsId, activeRows, activityByIssueId, v1InboxEnabled);
+  const presentsV1Item = v1InboxEnabled && !isArchivedView;
   // Only an agent selection reads the snapshot, so task churn leaves the
   // list alone while it is off.
   const agentFilterIssueIds = effectiveFilters.agent ? activeIssueIds : undefined;
@@ -437,8 +449,8 @@ export function InboxPage() {
   const visibleItems =
     isArchivedView && pinnedKey ? selectionItems : isArchivedView || opensAnyLiveRow ? filteredItems : pageList.rows;
   const v1LiveSplit = useMemo(
-    () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
-    [v1Enabled, tab, visibleItems, v1Placement],
+    () => (v1InboxEnabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
+    [v1InboxEnabled, tab, visibleItems, v1Placement],
   );
   const v1OpenQuestions = useMemo(
     () => (v1LiveSplit ? v1OpenQuestionMarks(v1LiveSplit.updates, v1Placement) : undefined),
@@ -522,7 +534,7 @@ export function InboxPage() {
     ? [...lookupItems, ...presenceItems].find((i) => (i.issue_id ?? i.id) === selectedKey)
     : null);
   const v1ActivityLoading =
-    v1Enabled &&
+    v1InboxEnabled &&
     !isGuest &&
     (v1Prefs.loading ||
       subscribedQuery.isLoading ||
@@ -561,7 +573,7 @@ export function InboxPage() {
   useReportNavigating(detailSwapping);
 
   const keptV1WorkingIssueKey = useInboxSelectionStore((s) =>
-    v1Enabled && tab === "inbox" ? s.keptWorkingIssueKeyByWorkspace[wsId] : undefined,
+    v1InboxEnabled && tab === "inbox" ? s.keptWorkingIssueKeyByWorkspace[wsId] : undefined,
   );
   const hasSelected = selected != null;
   const selectedIsLiveV1WorkingIssue = Boolean(selectedKey) && v1WorkingIssueKeySet.has(selectedKey);
@@ -577,7 +589,7 @@ export function InboxPage() {
   // `forgetRows` (realtime issue deletion) never re-holds the deleted issue
   // while `agentTaskSnapshot` is still refreshing.
   const workingHoldEligible =
-    v1Enabled && tab === "inbox" && Boolean(wsId) && !hasSelected && selectedIsLiveV1WorkingIssue;
+    v1InboxEnabled && tab === "inbox" && Boolean(wsId) && !hasSelected && selectedIsLiveV1WorkingIssue;
   const prevWorkingHoldRef = useRef<{ wsId: string; key: string; hadSelected: boolean } | null>(
     null,
   );
@@ -600,7 +612,7 @@ export function InboxPage() {
   useLayoutEffect(() => {
     if (!wsId || !keptV1WorkingIssueKey) return;
     const store = useInboxSelectionStore.getState();
-    if (!v1Enabled || tab !== "inbox") {
+    if (!v1InboxEnabled || tab !== "inbox") {
       store.clearWorkingIssue(wsId);
       return;
     }
@@ -613,7 +625,7 @@ export function InboxPage() {
     if (keptV1WorkingIssueKey !== selectedKey && keptV1WorkingIssueKey !== detailKey) {
       store.clearWorkingIssue(wsId, keptV1WorkingIssueKey);
     }
-  }, [v1Enabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
+  }, [v1InboxEnabled, tab, wsId, hasSelected, selectedKey, detailKey, keptV1WorkingIssueKey]);
 
   // The open row stays in the section it was opened in: opening a result reads
   // it, which alone would move it to the work still going on under the reader.
@@ -934,14 +946,14 @@ export function InboxPage() {
   // once everything that places it has loaded.
   const [landing, setLanding] = useState<({ key: string; token: number } & InboxItemTarget) | null>(null);
   const landingReady =
-    !v1Enabled || tab !== "inbox" || (!loading && !selectionTabPending && !v1AppRequestsLoading);
+    !v1InboxEnabled || tab !== "inbox" || (!loading && !selectionTabPending && !v1AppRequestsLoading);
   if (
     (selected || selectedIsV1WorkingIssue) &&
     landingReady &&
     (landing?.key !== selectedKey || landing.token !== highlightRequestToken)
   ) {
     const opensIssue = !selected || selectedV1Section === "working" || selectedV1Section === "waiting";
-    const target: InboxItemTarget = !v1Enabled
+    const target: InboxItemTarget = !v1InboxEnabled
       ? { commentId: selected?.details?.comment_id }
       : opensIssue
         ? {}
@@ -952,7 +964,7 @@ export function InboxPage() {
     setLanding(null);
   }
   const detailItemKey = detailItem ? (detailItem.issue_id ?? detailItem.id) : null;
-  const detailLanding: InboxItemTarget = v1Enabled
+  const detailLanding: InboxItemTarget = v1InboxEnabled
     ? landing && landing.key === detailItemKey
       ? landing
       : {}
@@ -1354,7 +1366,7 @@ export function InboxPage() {
   // -- Shared sub-components --------------------------------------------------
 
   const tabLabel = {
-    inbox: v1Enabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
+    inbox: v1InboxEnabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
     waiting: t(($) => $.list.waiting_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
@@ -1369,7 +1381,7 @@ export function InboxPage() {
           tab={tab}
           onSelect={setTab}
           onPrefetch={prefetchTab}
-          unread={v1Enabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
+          unread={v1InboxEnabled && inboxQuery.data !== undefined ? v1Unread.needsMe : unreadCount}
           needsMeCaughtUp={
             v1LiveSplit && !hasActiveFilters && !viewError && v1LiveSplit.updates.length > 0
               ? !v1ActivityLoading && v1LiveSplit.needsMe.length === 0
@@ -1378,7 +1390,7 @@ export function InboxPage() {
           waiting={hasWaitingTab ? v1WaitingEntries.length : undefined}
           snoozed={snoozed.rows.length}
           size={isCompact ? "page" : "section"}
-          inboxLabel={v1Enabled ? t(($) => $.list.needs_me_title) : undefined}
+          inboxLabel={v1InboxEnabled ? t(($) => $.list.needs_me_title) : undefined}
           className="text-body font-medium"
         />
       }
@@ -1428,7 +1440,7 @@ export function InboxPage() {
             <ListChecks className="h-4 w-4" />
             {t(($) => $.menu.archive_completed)}
           </DropdownMenuItem>
-          {v1Enabled && (
+          {v1InboxEnabled && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -1825,7 +1837,7 @@ export function InboxPage() {
           readsInbox={isWaitingView}
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
-          leadingAction={isCompact ? <CollapsedNavTrigger /> : v1Enabled ? false : undefined}
+          leadingAction={isCompact ? <CollapsedNavTrigger /> : listVisible ? false : undefined}
           inbox={inboxHost(detailIssueId)}
           onDelete={() => {
             // Issue deletion CASCADE-deletes the inbox item server-side, and the
@@ -1840,7 +1852,7 @@ export function InboxPage() {
   ) : detailItem ? (
     <>
     {!isCompact && (
-      <PageHeader leading={v1Enabled ? false : undefined} className="@container/issue-header">
+      <PageHeader leading={listVisible ? false : undefined} className="@container/issue-header">
         <h1 className="min-w-0 flex-1 truncate text-body font-semibold">
           {typeLabels[detailItem.type]}
         </h1>
@@ -2120,8 +2132,7 @@ export function InboxPage() {
   }
 
   // -- Desktop layout ----------------------------------------------------------
-  // Every list is the Inbox section of the Work panel beside this page, so the
-  // page shows only the detail.
+  // When the Work panel owns the list, the page shows only the detail.
 
   const handleClearFiltersAndContinue = () => {
     clearFilters(wsId);
@@ -2131,7 +2142,7 @@ export function InboxPage() {
 
   const emptyDetail = (
     <>
-      <PageHeader leading={v1Enabled ? false : undefined}>
+      <PageHeader leading={listVisible ? false : undefined}>
         <h1 className="text-body font-semibold">{tabLabel}</h1>
       </PageHeader>
       {(isWaitingView ? v1WaitingFailed : liveFailed) ? (
@@ -2185,7 +2196,7 @@ export function InboxPage() {
       data-slot="inbox-detail-skeleton"
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
     >
-      <PageHeader leading={v1Enabled ? false : undefined}>
+      <PageHeader leading={listVisible ? false : undefined}>
         <Skeleton className="h-4 w-24" />
       </PageHeader>
       <div className="min-w-0 flex-1 p-6">
@@ -2195,10 +2206,10 @@ export function InboxPage() {
     </div>
   );
 
-  if (v1Enabled) {
+  if (splitList) {
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-1" data-slot="v1-inbox-split">
-        <ListColumn width="list" onToggle={null}>
+        <ListColumn width="list" collapsed={listCollapsed} onToggle={shell?.v1Enabled ? null : undefined}>
           {viewLoading ? listLoadingSkeleton : listPanel}
         </ListColumn>
         <WindowTitleBarProvider value={detailTitleBar}>

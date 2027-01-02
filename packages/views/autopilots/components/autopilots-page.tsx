@@ -25,6 +25,7 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot } from "@multica/core/types";
 import { Badge } from "@multica/ui/components/ui/badge";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@multica/ui/components/ui/dropdown-menu";
 import { Button } from "@multica/ui/components/ui/button";
 import { WorkspaceWakeups } from "./workspace-wakeups";
 import {
@@ -62,7 +63,7 @@ import {
   AutopilotBatchToolbar,
   AutopilotRowActions,
 } from "./autopilot-list-actions";
-import { isWakeupsTab } from "./wakeups-tab";
+import { isWakeupsTab, wakeupsHref } from "./wakeups-tab";
 import { AutopilotsIntro } from "./autopilots-intro";
 import { useAutopilotCreate } from "./use-autopilot-create";
 import { V1AutomationPage } from "./v1-automation-page";
@@ -257,7 +258,7 @@ export function AutopilotsPage() {
   const navigation = useNavigation();
   const wsId = useWorkspaceId();
   const shell = useAppShell();
-  if (shell?.v1Enabled) return <V1AutomationPage key={wsId} />;
+  if (shell?.v1AutomationEnabled) return <V1AutomationPage key={wsId} />;
   if (isWakeupsTab(navigation.searchParams)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -274,6 +275,8 @@ function AutopilotList() {
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
+  const { push } = useNavigation();
+  const singleSidebar = useAppShell()?.v1Enabled;
   const {
     data: autopilots = [],
     isLoading,
@@ -465,15 +468,26 @@ function AutopilotList() {
         icon={Zap}
         title={scopeLabels[scope]}
         menu={
-          <CollectionScopeItems
-            value={scope}
-            onChange={setScope}
-            options={AUTOPILOT_SCOPES.map((value) => ({
-              value,
-              label: scopeLabels[value],
-              count: scopeCounts[value],
-            }))}
-          />
+          <>
+            <CollectionScopeItems
+              value={scope}
+              onChange={setScope}
+              options={AUTOPILOT_SCOPES.map((value) => ({
+                value,
+                label: scopeLabels[value],
+                count: scopeCounts[value],
+              }))}
+            />
+            {/* The single sidebar has no Autopilots panel to link to Wakeups. */}
+            {singleSidebar && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => push(wakeupsHref(wsPaths.autopilots()))}>
+                  {t(($) => $.wakeups.title)}
+                </DropdownMenuItem>
+              </>
+            )}
+          </>
         }
         tools={
           <>

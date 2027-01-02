@@ -18,7 +18,7 @@ import { NavigationProvider } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { AutopilotsPage } from "./autopilots-page";
 
-const mockV1Enabled = vi.hoisted(() => ({ current: false }));
+const mockV1Enabled = vi.hoisted(() => ({ current: false, layout: false }));
 
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
@@ -50,7 +50,7 @@ vi.mock("@multica/core/paths", () => ({
   }),
 }));
 vi.mock("../../layout/app-shell-context", () => ({
-  useAppShell: () => ({ v1Enabled: mockV1Enabled.current }),
+  useAppShell: () => ({ v1Enabled: mockV1Enabled.layout, v1AutomationEnabled: mockV1Enabled.current }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Lambda" }),
@@ -136,6 +136,7 @@ function mount(initialPath = "/ws/autopilots") {
 }
 
 beforeEach(() => {
+  mockV1Enabled.layout = false;
   configStore.getState().setFeatureFlags({});
   vi.mocked(api.getAutopilotQuotaUsage).mockReset().mockRejectedValue(new Error("offline"));
   useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS });
@@ -242,6 +243,15 @@ describe("AutopilotsPage", () => {
     expect(await screen.findByText("Wakeup inventory")).toBeVisible();
     expect(screen.queryByRole("button", { name: "New autopilot" })).toBeNull();
     expect(api.listAutopilots).not.toHaveBeenCalled();
+  });
+
+  it("keeps issue wakeups reachable in the single sidebar without enabling the automation workbench", async () => {
+    mockV1Enabled.layout = true;
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole("button", { name: "All autopilots" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Issue wakeups" }));
+    expect(await screen.findByText("Wakeup inventory")).toBeVisible();
   });
 
   it("titles the list with its scope and switches scope from the title menu", async () => {

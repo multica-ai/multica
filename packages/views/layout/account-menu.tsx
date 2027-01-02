@@ -116,7 +116,7 @@ export function AccountMenu({
   const sidebar = useSidebarSafe();
   const togglePreferClassic = useV1LayoutOverrideStore((s) => s.togglePreferClassic);
   const userId = user?.id ?? null;
-  const canToggleLayout = Boolean(shell?.workspaceV1 && userId);
+  const canToggleLayout = Boolean(shell?.layoutAvailable && userId);
   const v1Enabled = shell?.v1Enabled ?? false;
   const tourAvailable = useLayoutTourStore((s) => s.available);
   const triggerRef = useRef<HTMLButtonElement>(null);

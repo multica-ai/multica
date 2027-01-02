@@ -125,16 +125,11 @@ vi.mock("../../common/use-viewing-timezone", () => ({
   useViewingTimezone: () => "UTC",
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  spaceForPath: () => "work",
-  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
   useCurrentWorkspace: () => ({ id: "workspace-1", slug: "acme" }),
   useWorkspaceSlug: () => "acme",
-  paths: {
-    workspace: (slug: string) => ({
-      issueDetail: (ref: string) => `/${slug}/issues/${ref}`,
-    }),
-  },
+  useRequiredWorkspaceSlug: () => "acme",
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
     issues: () => "/acme/issues",
@@ -240,9 +235,10 @@ vi.mock("../../issues/components/issue-detail", () => ({
 const replace = vi.fn();
 const push = vi.fn();
 let searchParams = new URLSearchParams();
+let pathname = "/acme/inbox";
 
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ searchParams, replace, push }),
+  useNavigation: () => ({ pathname, searchParams, replace, push }),
   useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
   resolveClickIntent: () => "push",
   // Real hook: reports the detail-pane swap to the shell's progress bar.
@@ -396,6 +392,7 @@ function reset() {
   activeFailure.refetch.mockClear();
   queryCalls.length = 0;
   searchParams = new URLSearchParams();
+  pathname = "/acme/inbox";
   replace.mockClear();
   push.mockClear();
   markReadMutate.mockReset();
@@ -420,6 +417,15 @@ function inboxCommands() {
 }
 
 describe("InboxPage", () => {
+  it("leaves the next workspace's notification to its own Inbox", () => {
+    reset();
+    pathname = "/other/inbox";
+    searchParams = new URLSearchParams("issue=other-issue");
+    render(<InboxPage />);
+    expect(replace).not.toHaveBeenCalled();
+    expect(markReadMutate).not.toHaveBeenCalled();
+  });
+
   it("chooses a fresh anchor after returning to the list and reopening the same issue", () => {
     reset();
     layout.width = PHONE;
@@ -1635,7 +1641,11 @@ describe("InboxPage", () => {
     expect(archiveAllDialogProps.count).toBe(3);
   });
 
-  it("renders the wide-screen notification list beside detail under Multica 1.0 so all notifications stay selectable", () => {
+  it.each([
+    { layout: true, grouped: true },
+    { layout: true, grouped: false },
+    { layout: false, grouped: true },
+  ])("keeps one page list and a selectable deep link (layout=$layout, grouped=$grouped)", ({ layout: newLayout, grouped }) => {
     reset();
     layout.width = DESKTOP;
     searchParams = new URLSearchParams("issue=issue-a");
@@ -1646,13 +1656,15 @@ describe("InboxPage", () => {
 
     const { container } = render(
       <SidebarProvider>
-        <AppShellProvider v1Enabled>
+        <AppShellProvider v1Enabled={newLayout} v1InboxEnabled={grouped}>
           <InboxPage />
         </AppShellProvider>
       </SidebarProvider>,
     );
 
     expect(container.querySelector('[data-slot="v1-inbox-split"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-inbox-tab="inbox"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-inbox-tab="waiting"]')).toHaveLength(grouped ? 1 : 0);
     const rows = screen.getAllByTestId("row");
     expect(rows).toHaveLength(2);
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-a");

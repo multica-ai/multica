@@ -110,8 +110,8 @@ export const INBOX_LIST = "inbox";
  * moves on (`keepOpenInboxRow`). Lifted out of the section so the panel knows
  * which issues it shows. `openKey`: see `useFilteredInboxRows`.
  */
-export function useInboxSectionRows(wsId: string | undefined, openKey: string | null) {
-  const list = useFilteredInboxRows(wsId ?? "", openKey);
+export function useInboxSectionRows(wsId: string | undefined, openKey: string | null, enabled = true) {
+  const list = useFilteredInboxRows(wsId ?? "", openKey, enabled);
   const { rows } = list;
   const limit = useSidebarTreeStore((s) => s.inboxSettings.limit);
   const collapsed = useSidebarTreeStore((s) => s.inboxCollapsed);

@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   inboxItems: undefined as InboxItem[] | undefined,
   appForeground: true,
   inboxUnread: 0,
+  groupedInbox: false,
   chatSessions: [] as { id: string; unread_count?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
   offlineRuns: null as { count: number } | null,
@@ -33,6 +34,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => state.guest,
   useCurrentMember: () => ({ role: state.guest ? "guest" : "member", isLoading: false }),
 }));
 vi.mock("../navigation", () => ({
@@ -40,8 +42,9 @@ vi.mock("../navigation", () => ({
     children,
     href,
     newTabTitle: _newTabTitle,
+    onNavigateInPlace: _onNavigateInPlace,
     ...props
-  }: { children: ReactNode; href: string; newTabTitle?: string } & React.ComponentProps<"a">) => (
+  }: { children: ReactNode; href: string; newTabTitle?: string; onNavigateInPlace?: () => void } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
       {children}
     </a>
@@ -72,8 +75,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 vi.mock("@multica/core/inbox/queries", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/inbox/queries")>();
   return {
-    deduplicateInboxItems: actual.deduplicateInboxItems,
-    inboxListOptions: actual.inboxListOptions,
+    ...actual,
     useInboxUnreadCount: () => state.inboxUnread,
   };
 });
@@ -127,7 +129,7 @@ function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />) {
     <QueryClientProvider client={client}>
       <TooltipProvider delay={TOOLTIP_OPEN_DELAY}>
         <SidebarProvider>
-          <AppShellProvider>
+          <AppShellProvider v1InboxEnabled={state.groupedInbox}>
             {rail}
             <CollapseButton />
             {children}
@@ -155,6 +157,7 @@ beforeEach(() => {
   state.inboxItems = undefined;
   state.appForeground = true;
   state.inboxUnread = 0;
+  state.groupedInbox = false;
   state.chatSessions = [];
   state.chat = { activeSessionId: null, isOpen: false };
   state.offlineRuns = null;
@@ -221,11 +224,32 @@ describe("AppRail spaces", () => {
     expect(link("/acme/agents")).not.toHaveAttribute("aria-current");
   });
 
-  it("has no Inbox space: the full Inbox lights Work", () => {
+  it("keeps the original Inbox within Work", () => {
     state.pathname = "/acme/inbox";
     renderRail();
     expect(document.querySelector('a[data-space="inbox"]')).toBeNull();
     expect(document.querySelector('a[data-space="work"]')).toHaveAttribute("aria-current", "page");
+  });
+
+  it("keeps grouped Inbox and Work separate, with their own current page and return link", () => {
+    state.groupedInbox = true;
+    state.pathname = "/acme/projects/p-1";
+    const { visit } = renderRail();
+    expect(railOrder()).toEqual(["inbox", "work", "docs", "team", "chat", "autopilots"]);
+    visit("/acme/inbox", "view=waiting&issue=issue-x");
+    expect(link("/acme/inbox")).toHaveAttribute("aria-current", "page");
+    expect(workHref()).toBe("/acme/projects/p-1");
+    expect(link("/acme/projects/p-1")).not.toHaveAttribute("aria-current");
+    visit("/acme/projects/p-1");
+    expect(document.querySelector('a[data-space="inbox"]')).toHaveAttribute(
+      "href", "/acme/inbox?view=waiting&issue=issue-x",
+    );
+    state.groupedInbox = false;
+    visit("/acme/inbox");
+    expect(document.querySelector('[data-space="inbox"]')).toBeNull();
+    state.groupedInbox = true;
+    visit("/acme/inbox");
+    expect(workHref()).toBe("/acme/issues");
   });
 
   it("marks Settings in the footer while on a settings route and clears it when leaving", () => {
@@ -567,6 +591,17 @@ describe("AppRail space menu", () => {
     fireEvent.click(markAllRead(await openMenu("/acme/issues"))!);
     expect(state.markAllInboxRead).toHaveBeenCalledTimes(1);
     expect(state.markAllChatsRead).not.toHaveBeenCalled();
+  });
+
+  it("moves the unread count and mark-all command to the standalone Inbox", async () => {
+    state.groupedInbox = true;
+    state.inboxUnread = 4;
+    renderRail();
+    expect(countBadge("/acme/issues")).toBeNull();
+    expect(countBadge("/acme/inbox")).toHaveAttribute("aria-label", "4");
+    fireEvent.click(markAllRead(await openMenu("/acme/inbox"))!);
+    expect(state.markAllInboxRead).toHaveBeenCalledTimes(1);
+    expect(markAllRead(await openMenu("/acme/issues"))).toBeNull();
   });
 });
 

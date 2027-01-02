@@ -82,7 +82,7 @@ vi.mock("./inbox-detail-label", () => ({
   }),
 }));
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "label" }) }));
-const shell = vi.hoisted(() => ({ v1Enabled: false }));
+const shell = vi.hoisted(() => ({ v1InboxEnabled: false }));
 vi.mock("../../layout/app-shell-context", () => ({ useAppShell: () => shell }));
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
@@ -538,11 +538,11 @@ describe("InboxListItem new tab", () => {
   ];
 
   afterEach(() => {
-    shell.v1Enabled = false;
+    shell.v1InboxEnabled = false;
   });
 
   it.each(ways)("opens at the notification from %s in Multica 1.0", (_name, open) => {
-    shell.v1Enabled = true;
+    shell.v1InboxEnabled = true;
     expect(openedBy(open)).toBe("/acme/issues/issue-1#comment-c-1");
   });
 

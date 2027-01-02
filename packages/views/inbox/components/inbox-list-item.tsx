@@ -67,10 +67,10 @@ export function InboxListItem({
   // modifier-click affordance simply stays off.
   const slug = useWorkspaceSlug();
   // Multica 1.0: a new tab opens at the notification the row shows, as a click does.
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const v1InboxEnabled = useAppShell()?.v1InboxEnabled ?? false;
   const issueHref =
     slug && item.issue_id
-      ? v1Enabled
+      ? v1InboxEnabled
         ? inboxItemIssueHref(paths.workspace(slug), item, item.issue_id)
         : paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
       : null;

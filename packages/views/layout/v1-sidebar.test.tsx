@@ -25,6 +25,7 @@ const navState = vi.hoisted(() => ({
   role: "admin" as "owner" | "admin" | "member" | "guest",
   stuckCount: 0,
   inboxUnread: 0,
+  grouped: true,
   inboxItems: [] as Array<{
     id: string;
     issue_id: string | null;
@@ -507,7 +508,7 @@ vi.mock("./panels/pinned-section", () => ({
     ) : null,
 }));
 
-vi.mock("./app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: true }) }));
+vi.mock("./app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: true, v1InboxEnabled: navState.grouped, v1AutomationEnabled: true }) }));
 vi.mock("@multica/core/pins/queries", () => ({
   pinListOptions: () => ({ queryKey: ["pins"], queryFn: async () => navState.globalPins, initialData: navState.globalPins }),
 }));
@@ -662,6 +663,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.projectGate = null;
     navState.v1PrefsGate = null;
     navState.stuckCount = 0;
+    navState.grouped = true;
     navState.inboxUnread = 0;
     navState.inboxItems = [];
     navState.pendingAppRequests = [];
@@ -1491,6 +1493,18 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.isGuest = true;
     renderV1Sidebar();
     expect(document.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+  });
+
+  it("uses the total unread count for a flat Inbox even with cached grouped data", async () => {
+    navState.grouped = false;
+    navState.inboxItems = [{ id: "n-1", issue_id: "iss-1", type: "new_comment", read: false, archived: false }];
+    navState.inboxUnread = 1;
+    const { container } = renderV1Sidebar();
+    await screen.findByText("Multica 1.0");
+    expect(container.querySelector('[data-slot="v1-inbox-unread-badge"]')).toHaveTextContent("1");
+    expect(container.querySelector('[data-slot="v1-inbox-updates-dot"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-inbox-working-badge"]')).toBeNull();
+    expect(container.querySelector('[data-slot="v1-sidebar-rail"] a[href="/acme/inbox"]')).toHaveAttribute("aria-label", "Inbox · 1");
   });
 
   it("shows a dot instead of a number when only updates are unread", async () => {

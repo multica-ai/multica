@@ -190,6 +190,24 @@ describe("AppShellProvider", () => {
     expect(shell!.spaceHref("work", "/beta/issues")).toBe("/beta/issues");
   });
 
+  it("does not overwrite Work with an incoming standalone Inbox before a workspace switch commits", () => {
+    const shellAt = (path: string, grouped: boolean) => (
+      <AppShellProvider renderedPathname={path} v1InboxEnabled={grouped}>
+        <Reader />
+      </AppShellProvider>
+    );
+    navigation.pathname = "/acme/projects/p-1";
+    const { rerender } = render(shellAt(navigation.pathname, true));
+    navigation.pathname = "/other/inbox";
+    rerender(shellAt(navigation.pathname, false));
+    navigation.pathname = "/acme/inbox";
+    rerender(shellAt("/other/inbox", false));
+    rerender(shellAt(navigation.pathname, true));
+    expect(shell!.space).toBe("inbox");
+    expect(shell!.hasPanel).toBe(false);
+    expect(shell!.spaceHref("work", "/acme/issues")).toBe("/acme/projects/p-1");
+  });
+
   it("lays out the page on screen while navigation runs ahead of it", () => {
     const shellAt = (renderedPathname: string) => (
       <AppShellProvider renderedPathname={renderedPathname}>

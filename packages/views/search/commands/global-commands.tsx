@@ -84,7 +84,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   } = useV1LayoutOverride(workspace);
   const v1Enabled = shell ? shell.v1Enabled : v1LayoutEnabled;
   const canToggleLayout = shell
-    ? shell.workspaceV1 && Boolean(userId)
+    ? shell.layoutAvailable && Boolean(userId)
     : workspaceCanToggleLayout;
   const floatingChatEnabled = useOptionalFloatingChatEnabled();
   const canUseFloatingChat = useCanUseFloatingChatSurface(

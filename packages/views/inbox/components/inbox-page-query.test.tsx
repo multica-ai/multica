@@ -19,9 +19,14 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: v
 let workspaceId = "workspace-1";
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => workspaceId }));
 vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
-vi.mock("@multica/core/paths", () => ({
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+  useCurrentWorkspace: () => ({ id: "workspace-1", slug: "acme" }),
+  useWorkspaceSlug: () => "acme",
+  useRequiredWorkspaceSlug: () => "acme",
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
+    issues: () => "/acme/issues",
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
 }));
@@ -40,6 +45,7 @@ let searchParams = new URLSearchParams();
 let onNavigate: ((path: string) => void) | null = null;
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({
+    pathname: "/acme/inbox",
     searchParams,
     replace: (path: string) => {
       replace(path);
