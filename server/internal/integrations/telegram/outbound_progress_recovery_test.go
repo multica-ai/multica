@@ -56,11 +56,11 @@ func TestOutboundRemoteClosePreservesPersistedProse(t *testing.T) {
 	for _, reason := range []string{"cancelled", "empty_reply"} {
 		t.Run(reason, func(t *testing.T) {
 			h := newProgressHarness(t, channel.ChatTypeP2P)
-			seedReplyFragments(t, h)
 			h.text("我会检查这些文件。")
 			h.tool("Read", map[string]any{"file_path": "private.txt"})
 			h.text("检查完成。")
 			h.tool("Bash", map[string]any{"command": "true"})
+			seedReplyFragments(t, h)
 			other := review8545Second(h.o)
 			e := telegramTestEvent()
 			reply := &terminalReply{event: e, kind: terminalKindClose, settleReason: reason}
@@ -92,9 +92,9 @@ func TestOutboundRemoteEmptyReplyDeletesStepsOnlyMessage(t *testing.T) {
 
 func TestOutboundCloseUsesProseReportedToOtherReplicas(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
-	seedReplyFragments(t, h)
 	h.text("我")
 	h.tool("Read", map[string]any{"file_path": "private.txt"})
+	seedReplyFragments(t, h)
 	e := telegramTestEvent()
 	reply := &terminalReply{event: e, kind: terminalKindClose, settleReason: "cancelled", remnant: h.o.takeStream(e)}
 	result := h.o.initializeTerminalReply(context.Background(), reply)
@@ -157,8 +157,8 @@ func (q *retryReplyFragments) ListTaskReplyFragments(ctx context.Context, taskID
 
 func TestOutboundRemoteCleanupCanRetryAfterTurnIsClosed(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
-	seedReplyFragments(t, h)
 	h.launch()
+	seedReplyFragments(t, h)
 	other := review8545Second(h.o)
 	other.q = &retryReplyFragments{outboundQueries: other.q}
 	reply := &terminalReply{event: telegramTestEvent(), kind: terminalKindClose, settleReason: "cancelled"}
