@@ -110,6 +110,17 @@ func TestClaimTasksByRuntime_ClaimPollHintSchedulesNextDeferredTask(t *testing.T
 	if legacy.ClaimPollHintSupported || legacy.NextDeferredTaskAfterMillis != 0 {
 		t.Fatalf("legacy response unexpectedly exposed poll hints: %+v", legacy)
 	}
+
+	// The per-runtime endpoint, used by the Qoder Cloud bridge, answers alike.
+	for _, capability := range []string{protocol.DaemonCapabilityClaimPollHintsV1, ""} {
+		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil), "runtimeId", runtimeID)
+		req.Header.Set("X-Client-Capabilities", capability)
+		single := testutil.Decode[batchClaimResponse](t, testHandler.ClaimTaskByRuntime, req, http.StatusOK)
+		hinted := capability != ""
+		if single.ClaimPollHintSupported != hinted || (single.NextDeferredTaskAfterMillis > 0) != hinted || single.NextDeferredTaskAfterMillis > 5000 {
+			t.Fatalf("per-runtime claim with capability %q: %+v", capability, single)
+		}
+	}
 }
 
 func TestNextDeferredTaskFireAtForRuntimes_OmitsIneligibleOverdueTasks(t *testing.T) {
