@@ -116,7 +116,7 @@ vi.mock("./project-activity", () => ({
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-const linkTestScope = vi.hoisted(() => ({ enabled: false, list: vi.fn() }));
+const linkTestScope = vi.hoisted(() => ({ enabled: false, workspaceReady: true, list: vi.fn() }));
 vi.mock("@multica/core/api", async (original) => {
   const actual = await original<typeof import("@multica/core/api")>();
   return {
@@ -130,7 +130,7 @@ vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: linkTestScope.enabled ? "member" : null, isLoading: false }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => linkTestScope.enabled ? { id: "ws-1", slug: "dev" } : null,
+  useCurrentWorkspace: () => linkTestScope.enabled && linkTestScope.workspaceReady ? { id: "ws-1", slug: "dev" } : null,
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/dev/issues/${id}`,
@@ -364,6 +364,28 @@ function renderWorkbench(options?: {
 }
 
 describe("ProjectWorkbench link preference", () => {
+  it("keeps the saved selection while workspace navigation initializes", async () => {
+    window.localStorage.clear();
+    linkTestScope.enabled = true;
+    linkTestScope.workspaceReady = false;
+    linkTestScope.list.mockImplementation(async (projectId?: string) => projectId
+      ? [{ id: "saved", projectId, name: "Launch dashboard", openMode: "embed", urlTemplate: "https://example.com/launch" }]
+      : []);
+    try {
+      saveWorkbenchTab(PROJECT.id, "link:saved");
+      const { rerenderWorkbench } = renderWorkbench();
+      expect(screen.getByTestId("project-workbench-tab-issues").getAttribute("aria-selected")).toBe("true");
+      expect(readSavedWorkbenchTab(PROJECT.id)).toBe("link:saved");
+      linkTestScope.workspaceReady = true;
+      rerenderWorkbench();
+      expect((await screen.findByRole("tab", { name: "Launch dashboard" })).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      linkTestScope.list.mockReset();
+      linkTestScope.workspaceReady = true;
+      linkTestScope.enabled = false;
+    }
+  });
+
   it("rechecks an empty cached catalog before discarding a saved link", async () => {
     window.localStorage.clear();
     linkTestScope.enabled = true;

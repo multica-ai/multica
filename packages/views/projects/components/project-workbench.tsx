@@ -380,7 +380,8 @@ export function ProjectWorkbench({
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
   const { role, isLoading: roleLoading, isError: roleError } = useCurrentMember(wsId);
-  const canReadLinks = Boolean(workspace && role && role !== "guest");
+  const linkScopeReady = workspace?.id === wsId && Boolean(role) && !roleLoading && !roleError;
+  const canReadLinks = linkScopeReady && role !== "guest";
   const projectLinkQuery = useQuery({
     ...linkListOptions(wsId, project.id), enabled: canReadLinks, refetchOnMount: "always",
   });
@@ -432,11 +433,11 @@ export function ProjectWorkbench({
   const linksSettled = catalogSettled(projectLinkQuery)
     && (!projectLinks.length || catalogSettled(workspaceLinkQuery));
   useEffect(() => {
-    if (!isWorkbenchLinkTab(savedTab) || activeLink || roleLoading || roleError) return;
+    if (!isWorkbenchLinkTab(savedTab) || activeLink || !linkScopeReady) return;
     if (canReadLinks && !linksSettled) return;
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
-  }, [activeLink, canReadLinks, linksSettled, project.id, roleError, roleLoading, savedTab]);
+  }, [activeLink, canReadLinks, linkScopeReady, linksSettled, project.id, savedTab]);
   const [expanded, setExpanded] = useState<boolean>(initialExpanded);
   const [chatActivityOpen, setChatActivityOpen] = useState<boolean>(
     () => !initialExpanded && requestedPanel === "activity",
