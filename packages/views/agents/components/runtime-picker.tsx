@@ -280,7 +280,7 @@ export function RuntimePicker({
                         }
                         setOpen(false);
                       }}
-                      className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-body transition-colors ${
+                      className={`flex w-full items-center gap-3 rounded-md px-3 py-3 text-left text-body transition-colors ${
                         !catalog
                           ? "cursor-not-allowed opacity-50"
                           : cli === selectedCli

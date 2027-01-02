@@ -47,7 +47,7 @@ export function RuntimeStrategySection({
               role="radio"
               aria-checked={selected}
               onClick={() => onShareRuntimeChange(option.value)}
-              className={`flex min-h-[72px] w-full items-start gap-2 rounded-lg border px-3 py-2.5 text-body transition-colors ${
+              className={`flex min-h-[72px] w-full items-start gap-2 rounded-lg border px-3 py-3 text-body transition-colors ${
                 selected
                   ? "border-primary bg-primary/5"
                   : "border-border hover:bg-muted"
