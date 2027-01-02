@@ -314,6 +314,23 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
+        version: "0.19.3",
+        date: "2027-01-01",
+        title: "Live agent steps in mobile chat, scrollable code blocks on iOS, and a clear top bar on iOS 26",
+        changes: [],
+        improvements: [
+          "When the daemon finds no MCP servers under $HOME, its log points to any config in your system account's home.",
+        ],
+        fixes: [
+          "In mobile chat, an agent's steps show while it works and can be expanded after it replies.",
+          "On iOS 26, the top bar is no longer blurred in the Multica web app added to your home screen.",
+          "In iOS chat, long lines in code blocks scroll sideways instead of being cut off.",
+          "Removing the assignee from several Issues at once also cancels their assignment runs that haven't started.",
+          "Exporting a squad keeps settings such as allowed tools for skills whose SKILL.md has no name.",
+          "The daemon removes leftover Claude Code sessions it used to miss, freeing more disk space.",
+        ],
+      },
+      {
         version: "0.19.2",
         date: "2026-12-31",
         title: "The new project page on self-hosted servers, unread counts for every workspace, and CLI updates without GitHub rate limits",
