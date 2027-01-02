@@ -1746,6 +1746,19 @@
     "actions_aria": "{{url}} 的操作"
   },
   "desktop": {
+    "general": {
+      "title": "常规",
+      "launch_at_login_title": "开机自动启动",
+      "launch_at_login_description": "登录系统后自动打开桌面应用。进入应用后，仍按\"守护进程\"中的设置决定是否自动启动本地守护进程。",
+      "launch_silently_title": "开机时静默启动",
+      "launch_silently_description": "开机启动时隐藏到系统托盘或菜单栏，保持后台运行并可随时打开窗口。",
+      "launch_silently_minimize_description": "当前桌面环境可能未提供系统托盘，开机启动时将自动最小化到任务栏。",
+      "status_requires_approval": "请在系统设置的登录项中允许此应用在登录时打开。",
+      "status_disabled_by_system": "开机自启动已在系统设置中关闭，请在此重新开启或在系统设置中恢复。",
+      "status_unmanaged_conflict": "检测到同名的手动启动配置，应用不会覆盖它。如需由应用管理，请先移除原有配置。",
+      "status_unavailable": "当前运行环境不支持设置开机自启动，请使用正式安装的桌面应用。",
+      "save_failed": "保存开机自启动设置失败"
+    },
     "tabs": {
       "updates": "更新"
     },

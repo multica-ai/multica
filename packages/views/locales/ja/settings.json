@@ -1746,6 +1746,19 @@
     "actions_aria": "{{url}} の操作"
   },
   "desktop": {
+    "general": {
+      "title": "一般",
+      "launch_at_login_title": "ログイン時に起動",
+      "launch_at_login_description": "PC にサインインするとデスクトップアプリを自動で開きます。内蔵デーモンの起動は「デーモン」の設定に従います。",
+      "launch_silently_title": "ログイン時に非表示で起動",
+      "launch_silently_description": "ログイン時の起動ではウィンドウをシステムトレイまたはメニューバーに隠し、バックグラウンドで実行します。",
+      "launch_silently_minimize_description": "このデスクトップ環境ではシステムトレイが利用できない可能性があるため、タスクバーに最小化して起動します。",
+      "status_requires_approval": "システム設定のログイン項目でこのアプリの自動起動を許可してください。",
+      "status_disabled_by_system": "システム設定で自動起動が無効になっています。ここでオンに戻すか、システム設定で有効にしてください。",
+      "status_unmanaged_conflict": "同名の既存スタートアップ設定が見つかったため上書きしません。アプリで管理するには先に元の設定を削除してください。",
+      "status_unavailable": "この環境ではログイン時の起動を利用できません。インストール済みのデスクトップアプリで設定してください。",
+      "save_failed": "起動設定の保存に失敗しました"
+    },
     "tabs": {
       "updates": "アップデート"
     },

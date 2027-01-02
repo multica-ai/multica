@@ -45,6 +45,7 @@ import type {
 import type { AppMenuCommand } from "../shared/app-menu";
 import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
 import type { ThemeMode } from "../shared/window-chrome";
+import type { LoginItemState, LoginItemUpdate } from "../shared/login-item";
 import type {
   VoiceHistoryAudio,
   VoiceHistoryEntry,
@@ -129,6 +130,10 @@ interface DesktopAPI {
   onFullScreenChanged?: (callback: (fullScreen: boolean) => void) => () => void;
   /** Sync the active theme mode ("light" | "dark" | "system") to main. */
   setThemeMode?: (mode: ThemeMode) => void;
+  /** Read OS login-item and silent-launch settings for this app. */
+  getLoginItemSettings?: () => Promise<LoginItemState>;
+  /** Update OS login-item and/or silent-launch settings for this app. */
+  setLoginItemSettings?: (update: LoginItemUpdate) => Promise<LoginItemState>;
   /** Update the OS dock / taskbar unread badge. Pass 0 to clear. */
   setUnreadBadge: (count: number) => void;
   /** Listen for inbox/chat navigation from notification clicks. Returns an unsubscribe function. */

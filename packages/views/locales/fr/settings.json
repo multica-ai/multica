@@ -1759,6 +1759,19 @@
     "actions_aria": "Actions pour {{url}}"
   },
   "desktop": {
+    "general": {
+      "title": "Général",
+      "launch_at_login_title": "Lancer à l'ouverture de session",
+      "launch_at_login_description": "Ouvre automatiquement l'application de bureau à la connexion. Le daemon intégré suit son propre réglage dans Daemon.",
+      "launch_silently_title": "Démarrer masqué",
+      "launch_silently_description": "Lance l'application en arrière-plan dans la zone de notification ou la barre de menus à la connexion.",
+      "launch_silently_minimize_description": "Cet environnement de bureau ne fournit peut-être pas de zone de notification ; la fenêtre démarrera réduite dans la barre des tâches.",
+      "status_requires_approval": "Autorisez cette application dans Ouverture dans Réglages Système pour activer le lancement automatique.",
+      "status_disabled_by_system": "Le lancement automatique est désactivé dans les réglages du système. Réactivez-le ici ou dans le système.",
+      "status_unmanaged_conflict": "Une entrée de démarrage manuelle du même nom existe déjà et ne sera pas écrasée. Supprimez-la d'abord pour laisser l'application la gérer.",
+      "status_unavailable": "Le lancement automatique n'est pas disponible dans cet environnement. Utilisez l'application de bureau installée.",
+      "save_failed": "Échec de l'enregistrement des paramètres de démarrage"
+    },
     "tabs": {
       "updates": "Mises à jour"
     },

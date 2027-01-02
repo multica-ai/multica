@@ -5,11 +5,13 @@ import {
   type DesktopSettingsTabValue,
   type ExtraSettingsTab,
 } from "@multica/views/settings";
+import { GeneralSettingsTab } from "../components/general-settings-tab";
 import { DaemonSettingsTab } from "../components/daemon-settings-tab";
 import { StorageSettingsTab } from "../components/storage-settings-tab";
 import { UpdatesSettingsTab } from "../components/updates-settings-tab";
 
 const DESKTOP_TAB_CONTENT: Record<DesktopSettingsTabValue, ReactNode> = {
+  general: <GeneralSettingsTab />,
   daemon: <DaemonSettingsTab />,
   storage: <StorageSettingsTab />,
   updates: <UpdatesSettingsTab />,

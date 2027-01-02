@@ -105,6 +105,14 @@ Desktop affiche également une icône de daemon local dans la barre de menus mac
 
 Desktop demande confirmation avant de quitter, y compris à la fermeture de la dernière fenêtre sous Windows et Linux. Par défaut, le démon reste actif. Son arrêt automatique interrompt les exécutions et suspend la gestion des environnements. Les services peuvent rester actifs. Lorsque l’appareil est inactif, vous pouvez choisir de ne plus afficher cette confirmation en cas d’inactivité. Si des exécutions ou environnements sont actifs ou si leur état est inconnu, Desktop demande toujours confirmation et reporte l’installation automatique sous Windows.
 
+### Lancement à l'ouverture de session
+
+Ouvrez **Paramètres → Général** (dans **Cet appareil**) pour activer **Lancer à l'ouverture de session** (désactivé par défaut) :
+
+- **Lancer à l'ouverture de session** : ouvre automatiquement l'application de bureau à la connexion. Le daemon intégré conserve son réglage dans **Paramètres → Daemon**.
+- **Démarrer masqué** : disponible lorsque le lancement automatique est activé. L'application démarre en arrière-plan dans la zone de notification ou la barre de menus ; sous Linux sans zone de notification, la fenêtre démarre réduite dans la barre des tâches.
+- **Notices système** : si macOS exige une autorisation dans les réglages d'ouverture ou si l'option est désactivée dans les réglages Windows/Linux, un court message vous guide.
+
 ### Stockage local
 
 Ouvrez **Paramètres → Stockage** pour consulter l'espace disque utilisé par les répertoires de travail locaux sur cet appareil ainsi que le quota de nettoyage automatique. Cliquez sur **Free up space** pour prévisualiser les suppressions prévues par les [règles de nettoyage du daemon](/daemon-runtimes#cleanup). Les exécutions en cours sont épargnées, mais les répertoires expirés peuvent encore contenir des modifications non validées ou des commits non poussés. Sauvegardez-les avant de confirmer.
