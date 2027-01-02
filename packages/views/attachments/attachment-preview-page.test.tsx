@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { ApiError } from "@multica/core/api";
 import type { Attachment } from "@multica/core/types";
@@ -112,6 +112,7 @@ function renderPage(ui: ReactElement, adapter: NavigationAdapter = makeAdapter()
 }
 
 beforeEach(() => {
+  onlineManager.setOnline(true);
   standaloneMock.mockReturnValue(false);
   getAttachmentMock.mockReset();
   getAttachmentTextContentMock.mockReset();
@@ -120,6 +121,10 @@ beforeEach(() => {
     text: htmlText,
     originalContentType: "text/html",
   });
+});
+
+afterEach(() => {
+  onlineManager.setOnline(true);
 });
 
 describe("AttachmentPreviewPage", () => {
@@ -305,6 +310,99 @@ describe("AttachmentPreviewPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(adapter.replace).toHaveBeenCalledWith("/acme/issues");
+  });
+
+  it("keeps Back available when retrying offline without a cached record and recovers once online", async () => {
+    getAttachmentMock
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockRejectedValueOnce(new Error("still offline"))
+      .mockResolvedValueOnce(makeAttachment({ filename: "report.html" }));
+    const adapter = makeAdapter({ canGoBack: () => true });
+    renderPage(<AttachmentPreviewPage attachmentId="att-1" filename="report.html" />, adapter);
+
+    await screen.findByTestId("attachment-preview-page-error");
+
+    act(() => {
+      onlineManager.setOnline(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("attachment-preview-page-error")).toBeTruthy();
+    expect(screen.queryByText("Loading preview...")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(adapter.back).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTitle("report.html")).toBeTruthy();
+    expect(getAttachmentMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a cached image hidden and Back available when retrying offline, then refreshes once online", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const image = makeAttachment({
+      filename: "shot.png",
+      content_type: "image/png",
+    });
+    getAttachmentMock.mockResolvedValueOnce(image);
+    const first = renderWithI18n(
+      <NavigationProvider value={makeAdapter()}>
+        <QueryClientProvider client={client}>
+          <AttachmentPreviewPage attachmentId="att-1" />
+        </QueryClientProvider>
+      </NavigationProvider>,
+    );
+    await screen.findByAltText("shot.png");
+    first.unmount();
+
+    getAttachmentMock.mockReset();
+    getAttachmentMock
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockRejectedValueOnce(new Error("still offline"))
+      .mockResolvedValueOnce({
+        ...image,
+        download_url: "https://cdn.example.test/refreshed.png?Signature=current",
+      });
+
+    const adapter = makeAdapter({ canGoBack: () => true });
+    renderWithI18n(
+      <NavigationProvider value={adapter}>
+        <QueryClientProvider client={client}>
+          <AttachmentPreviewPage attachmentId="att-1" />
+        </QueryClientProvider>
+      </NavigationProvider>,
+    );
+
+    await screen.findByTestId("attachment-preview-page-error");
+    expect(screen.queryByAltText("shot.png")).toBeNull();
+
+    act(() => {
+      onlineManager.setOnline(false);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("attachment-preview-page-error")).toBeTruthy();
+    expect(screen.queryByText("Loading preview...")).toBeNull();
+    expect(screen.queryByAltText("shot.png")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(adapter.back).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getByAltText("shot.png").getAttribute("src")).toContain("refreshed.png"),
+    );
+    expect(getAttachmentMock).toHaveBeenCalledTimes(3);
   });
 });
 

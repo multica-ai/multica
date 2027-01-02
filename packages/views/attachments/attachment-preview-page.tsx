@@ -75,6 +75,8 @@ export function AttachmentPreviewPage({
     queryFn: () => api.getAttachment(attachmentId),
     // Images authenticate once per page open; loaded streams stay stable.
     staleTime: Infinity,
+    // Fail immediately when offline instead of pausing on the spinner without Back.
+    networkMode: "always",
     refetchOnMount: (query) =>
       query.state.data && getPreviewKind(
         query.state.data.content_type, query.state.data.filename,
