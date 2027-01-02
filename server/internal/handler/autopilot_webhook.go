@@ -25,6 +25,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -149,8 +150,14 @@ func normalizeWebhookPayload(body []byte, headers http.Header) (WebhookEnvelope,
 	// 1. Caller-provided envelope.
 	if obj, ok := asAny.(map[string]any); ok {
 		if eventStr, ok := obj["event"].(string); ok && eventStr != "" {
-			if rawPayload, ok := obj["eventPayload"]; ok {
-				inner, err := json.Marshal(rawPayload)
+			if _, ok := obj["eventPayload"]; ok {
+				// obj holds numbers as float64. Take the payload from a second
+				// decode that keeps them as the sender wrote them.
+				var exact map[string]any
+				if err := util.UnmarshalJSONKeepNumbers(body, &exact); err != nil {
+					return WebhookEnvelope{}, fmt.Errorf("invalid json: %w", err)
+				}
+				inner, err := json.Marshal(exact["eventPayload"])
 				if err == nil {
 					env.Event = eventStr
 					env.EventPayload = inner

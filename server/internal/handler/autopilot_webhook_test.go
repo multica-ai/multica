@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // ── Token generation ────────────────────────────────────────────────────────
@@ -159,6 +161,35 @@ func TestNormalizeWebhookPayload_PreservesArray(t *testing.T) {
 	}
 	if len(arr) != 2 {
 		t.Fatalf("array length: %d", len(arr))
+	}
+}
+
+func TestNormalizeWebhookPayload_KeepsLargeIntegers(t *testing.T) {
+	const payload = `{"order_id":1234567890123456789}`
+	for name, body := range map[string]string{
+		"caller envelope": `{"event":"order.paid","eventPayload":` + payload + `}`,
+		"whole body":      payload,
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, err := normalizeWebhookPayload([]byte(body), http.Header{})
+			if err != nil {
+				t.Fatalf("normalize: %v", err)
+			}
+			if string(env.EventPayload) != payload {
+				t.Fatalf("eventPayload = %s, want %s", env.EventPayload, payload)
+			}
+		})
+	}
+}
+
+func TestRunToResponse_KeepsLargeIntegersInPayload(t *testing.T) {
+	const payload = `{"eventPayload":{"order_id":1234567890123456789}}`
+	got, err := json.Marshal(runToResponse(db.AutopilotRun{TriggerPayload: []byte(payload)}).TriggerPayload)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(got) != payload {
+		t.Fatalf("trigger_payload = %s, want %s", got, payload)
 	}
 }
 

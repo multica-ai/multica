@@ -387,7 +387,7 @@ func webhookPathForToken(token string) string {
 func runToResponse(r db.AutopilotRun) AutopilotRunResponse {
 	var payload any
 	if r.TriggerPayload != nil {
-		json.Unmarshal(r.TriggerPayload, &payload)
+		util.UnmarshalJSONKeepNumbers(r.TriggerPayload, &payload)
 	}
 	var result any
 	if r.Result != nil {

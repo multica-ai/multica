@@ -1,6 +1,18 @@
 package util
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// UnmarshalJSONKeepNumbers is json.Unmarshal for a single JSON value, with
+// numbers decoded into an `any` kept as they were written (json.Number). As a
+// float64, an integer above 2^53 such as a 64-bit ID changes its last digits.
+func UnmarshalJSONKeepNumbers(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode(v)
+}
 
 // JSONObjectOrEmpty decodes a JSONB column whose API contract promises an
 // object is always present (issue metadata, issue custom properties) into a
