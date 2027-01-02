@@ -157,12 +157,14 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
             },
           )
           .then(
-            () => {
+            (updatedIssue) => {
               if (qc && undoSnapshot && undoMessage) {
                 pushSingleIssueUndo({
                   qc,
                   wsId,
                   snapshot: undoSnapshot,
+                  updatedIssue,
+                  undoConflictMessage: t(($) => $.revision.conflict),
                   message: undoMessage,
                   undoLabel,
                   undoFailedMessage: undoFailed,

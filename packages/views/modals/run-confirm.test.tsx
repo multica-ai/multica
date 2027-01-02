@@ -89,6 +89,7 @@ vi.mock("../i18n", () => ({
         // useStatusLabel resolves BUILT-IN keys through i18n and custom ones
         // through the catalog, so the promote headline needs both sources.
         status: { todo: "Todo", backlog: "Backlog" },
+        revision: { conflict: "Issue changed" },
         batch: { update_partial: "updated {{updated}} of {{count}}" },
         undo: {
           status_updated: "Status updated",

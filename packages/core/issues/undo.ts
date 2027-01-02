@@ -205,6 +205,10 @@ export async function revertSingleIssue(
   }
 }
 
+export type BatchUndoWrite =
+  | { ids: string[]; updates: UpdateIssueRequest }
+  | { id: string; updates: UpdateIssueRequest };
+
 /**
  * Revert a batch issue update by applying each grouped previous-value patch
  * with `suppress_run: true`. Plain async function for caller-unmount safety.
@@ -212,24 +216,33 @@ export async function revertSingleIssue(
 export async function revertBatchIssues(
   qc: QueryClient,
   wsId: string,
-  groups: ReadonlyArray<{ ids: string[]; updates: UpdateIssueRequest }>,
+  groups: readonly BatchUndoWrite[],
 ): Promise<void> {
   if (groups.length === 0) return;
-  const allIds = groups.flatMap((group) => group.ids);
+  const allIds = groups.flatMap((group) => "id" in group ? [group.id] : group.ids);
   const statusOrProjectChanged = groups.some(
     (group) =>
       group.updates.status !== undefined ||
       Object.prototype.hasOwnProperty.call(group.updates, "project_id"),
   );
   try {
-    await Promise.all(
-      groups.map((group) =>
-        api.batchUpdateIssues(group.ids, {
-          ...group.updates,
-          suppress_run: true,
+    // The batch endpoint has no per-row revision check. Only workflow
+    // restores need individual writes. Bound fan-out and finish every write
+    // before refreshing caches, including when one row conflicts.
+    const concurrency = 6;
+    let failure: PromiseRejectedResult | undefined;
+    for (let i = 0; i < groups.length; i += concurrency) {
+      const results = await Promise.allSettled(
+        groups.slice(i, i + concurrency).map((group) => {
+          const patch = { ...group.updates, suppress_run: true };
+          return "id" in group
+            ? api.updateIssue(group.id, patch)
+            : api.batchUpdateIssues(group.ids, patch);
         }),
-      ),
-    );
+      );
+      failure ??= results.find((r) => r.status === "rejected");
+    }
+    if (failure) throw failure.reason;
   } finally {
     void qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });

@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import { setApiInstance } from "@multica/core/api";
+import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { issueWorkflowKeys } from "@multica/core/issue-workflows/queries";
+import { projectKeys } from "@multica/core/projects/queries";
 import { issueKeys } from "@multica/core/issues/queries";
 import { workspaceUndoStack } from "@multica/core/undo";
 import type { Issue } from "@multica/core/types";
@@ -74,6 +76,22 @@ describe("issue-undo", () => {
     });
   });
 
+  function setWorkflow(handoff?: string) {
+    qc.setQueryData(projectKeys.list(WS), { projects: [{ id: "proj-1" }] });
+    qc.setQueryData(issueWorkflowKeys.list(WS), {
+      workflows: [
+        {
+          id: "wf1",
+          is_default: true,
+          steps: ["todo", "in_progress", "done"].map((status_key) => ({
+            status_key,
+            handler: { type: status_key === handoff ? "agent" : "none" },
+          })),
+        },
+      ],
+    });
+  }
+
   it("captures only reversible fields and skips no-op or non-reversible text edits", () => {
     const issue = makeIssue();
     qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
@@ -83,6 +101,7 @@ describe("issue-undo", () => {
 
     const statusSnap = captureSingleIssueUndoSnapshot(qc, WS, issue.id, { status: "done" });
     expect(statusSnap).toEqual({
+      before: issue,
       issueId: issue.id,
       identifier: "MUL-1",
       kind: "status",
@@ -97,6 +116,7 @@ describe("issue-undo", () => {
       { isMove: true },
     );
     expect(moveSnap).toEqual({
+      before: issue,
       issueId: issue.id,
       identifier: "MUL-1",
       kind: "move",
@@ -121,6 +141,7 @@ describe("issue-undo", () => {
   });
 
   it("survives caller unmount and reverts single issue update with suppress_run: true", async () => {
+    setWorkflow();
     const issue = makeIssue({ status: "todo", priority: "low" });
     qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
 
@@ -178,7 +199,152 @@ describe("issue-undo", () => {
     expect(qc.getQueryData<Issue>(issueKeys.detail(WS, issue.id))?.status).toBe("todo");
   });
 
-  it("groups heterogeneous previous batch values and restores each issue on undo", async () => {
+  it.each([
+    {
+      name: "a project move remaps the column and hands off to an agent",
+      before: { project_id: null, status: "in_progress", assignee_type: "member", assignee_id: "m1" },
+      updates: { project_id: "proj-1", enter_workflow_step: true },
+      after: { status: "in_review", assignee_type: "agent", assignee_id: "a1" },
+      restore: { project_id: null, status: "in_progress", position: 100, assignee_type: "member", assignee_id: "m1" },
+    },
+    {
+      name: "an unassigned issue enters a handoff step",
+      before: {},
+      updates: { status: "in_progress" },
+      after: { assignee_type: "agent", assignee_id: "a1" },
+      restore: { status: "todo", position: 100, assignee_type: null, assignee_id: null },
+    },
+    {
+      name: "returning to a handoff step would replace a manual assignee",
+      before: { status: "in_progress", assignee_type: "member", assignee_id: "m1" },
+      updates: { status: "done" },
+      after: {},
+      restore: { status: "in_progress", position: 100, assignee_type: "member", assignee_id: "m1" },
+    },
+  ] as const)("undo restores workflow fields when $name", async ({ before, updates, after, restore }) => {
+    setWorkflow("in_progress");
+    const issue = makeIssue(before);
+    qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
+    const updateIssue = vi
+      .fn()
+      .mockResolvedValueOnce({ ...issue, ...updates, ...after, revision: 2 })
+      .mockResolvedValueOnce({ ...issue, revision: 3 });
+    setApiInstance({ updateIssue } as unknown as ApiClient);
+    const { result } = renderHook(() => useIssueSurfaceActions({ createDefaults: {} }), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    act(() => result.current.actions.updateIssue(issue.id, updates));
+    await waitFor(() => expect(workspaceUndoStack.hasUndo(WS)).toBe(true));
+    await act(async () => {
+      await workspaceUndoStack.undoLatest(WS);
+    });
+    expect(updateIssue).toHaveBeenNthCalledWith(2, issue.id, {
+      ...restore,
+      expected_revision: 2,
+      suppress_run: true,
+    });
+  });
+
+  it("does not mistake a concurrent reassignment for a workflow handoff", async () => {
+    const issue = makeIssue();
+    qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
+    const snapshot = captureSingleIssueUndoSnapshot(qc, WS, issue.id, { status: "in_progress" });
+    pushSingleIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      updatedIssue: { ...issue, status: "in_progress", assignee_type: "member", assignee_id: "m2", revision: 3 },
+      message: "Updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed",
+    });
+    expect(workspaceUndoStack.hasUndo(WS)).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "handoff",
+      updates: { status: "in_progress" },
+      restore: { status: "todo", position: 100, assignee_type: "member", assignee_id: "m1" },
+    },
+    {
+      name: "column remap",
+      updates: { project_id: "proj-2" },
+      restore: { project_id: "proj-1", status: "todo", position: 100 },
+    },
+  ] as const)("guards each batch $name and leaves unchanged rows alone", async ({ updates, restore }) => {
+    const first = makeIssue({ id: "i1", assignee_type: "member", assignee_id: "m1", revision: 4 });
+    const second = makeIssue({ id: "i2" });
+    const updateIssue = vi.fn().mockResolvedValue(first);
+    const batchUpdateIssues = vi.fn();
+    setApiInstance({ updateIssue, batchUpdateIssues } as unknown as ApiClient);
+    const snapshot = captureBatchIssueUndoSnapshot(qc, WS, ["i1", "i2"], updates, [first, second]);
+    pushBatchIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      response: {
+        updated: 2,
+        results: [
+          { issue_id: "i1", outcome: "updated" },
+          { issue_id: "i2", outcome: "unchanged" },
+        ],
+      },
+      message: "Updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed",
+    });
+    await workspaceUndoStack.undoLatest(WS);
+    expect(updateIssue).toHaveBeenCalledExactlyOnceWith("i1", {
+      ...restore,
+      expected_revision: 5,
+      suppress_run: true,
+    });
+    expect(batchUpdateIssues).not.toHaveBeenCalled();
+  });
+
+  it("finishes other restores and reports a conflict when a batch row has since changed", async () => {
+    setWorkflow("in_progress");
+    const issues = [
+      makeIssue({ id: "edited" }),
+      makeIssue({ id: "manual", assignee_type: "member", assignee_id: "m1", revision: 6 }),
+      makeIssue({ id: "plain", project_id: null }),
+    ];
+    const ids = issues.map((issue) => issue.id);
+    const updateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("changed", 409, "Conflict", { code: "revision_conflict" }))
+      .mockResolvedValueOnce(issues[1]);
+    const batchUpdateIssues = vi.fn().mockResolvedValue({ updated: 1 });
+    setApiInstance({ updateIssue, batchUpdateIssues } as unknown as ApiClient);
+    const snapshot = captureBatchIssueUndoSnapshot(qc, WS, ids, { status: "in_progress" }, issues);
+    pushBatchIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      response: { updated: 3, results: ids.map((issue_id) => ({ issue_id, outcome: "updated" })) },
+      message: "Updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed",
+      undoConflictMessage: "Changed",
+    });
+
+    await workspaceUndoStack.undoLatest(WS);
+    expect(updateIssue).toHaveBeenCalledTimes(2);
+    expect(updateIssue).toHaveBeenCalledWith("manual", {
+      status: "todo",
+      position: 100,
+      assignee_type: "member",
+      assignee_id: "m1",
+      expected_revision: 7,
+      suppress_run: true,
+    });
+    expect(batchUpdateIssues).toHaveBeenCalledExactlyOnceWith(["plain"], { status: "todo", suppress_run: true });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Changed");
+  });
+
+  it.each([true, false])("groups ordinary batch restores with a count-only response: %s", async (legacy) => {
+    setWorkflow();
     const i1 = makeIssue({ id: "i1", status: "todo", priority: "low" });
     const i2 = makeIssue({ id: "i2", status: "in_progress", priority: "high" });
     const i3 = makeIssue({ id: "i3", status: "todo", priority: "urgent" });
@@ -199,6 +365,10 @@ describe("issue-undo", () => {
       qc,
       wsId: WS,
       snapshot: snapshot!,
+      response: {
+        updated: 3,
+        results: legacy ? undefined : [i1, i2, i3].map(({ id }) => ({ issue_id: id, outcome: "updated" })),
+      },
       message: "Updated 3 issues",
       undoLabel: "Undo",
       undoFailedMessage: "Failed to undo change",
@@ -218,6 +388,7 @@ describe("issue-undo", () => {
   });
 
   it("records undo for board/list drag-and-drop moveIssue and restores previous status and position", async () => {
+    setWorkflow();
     const issue = makeIssue({ id: "i-drag", status: "todo", position: 42 });
     qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
 
@@ -262,6 +433,7 @@ describe("issue-undo", () => {
   });
 
   it("optimistically patches, invalidates, and rolls back parent children cache when undoing a sub-issue edit", async () => {
+    setWorkflow();
     const parentId = "parent-1";
     const child = makeIssue({
       id: "child-1",
@@ -291,6 +463,7 @@ describe("issue-undo", () => {
       qc,
       wsId: WS,
       snapshot: snapshot!,
+      updatedIssue: { ...child, status: "done", revision: 2 },
       message: "Status updated",
       undoLabel: "Undo",
       undoFailedMessage: "Failed to undo",
@@ -322,6 +495,7 @@ describe("issue-undo", () => {
       qc,
       wsId: WS,
       snapshot: snapshot!,
+      updatedIssue: { ...child, status: "done", revision: 2 },
       message: "Status updated",
       undoLabel: "Undo",
       undoFailedMessage: "Failed to undo",
