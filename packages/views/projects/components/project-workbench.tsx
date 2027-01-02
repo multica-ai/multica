@@ -419,7 +419,8 @@ export function ProjectWorkbench({
   const rightTab = isWorkbenchLinkTab(savedTab) && !activeLink ? "issues" : savedTab;
   const catalogSettled = (query: { isSuccess: boolean; error: Error | null }) =>
     query.isSuccess || (query.error !== null && query.error instanceof ApiError && [403, 404].includes(query.error.status));
-  const linksSettled = catalogSettled(projectLinkQuery) && catalogSettled(workspaceLinkQuery);
+  const linksSettled = catalogSettled(projectLinkQuery)
+    && (!projectLinks.length || catalogSettled(workspaceLinkQuery));
   useEffect(() => {
     if (!isWorkbenchLinkTab(savedTab) || activeLink || roleLoading || roleError) return;
     if (canReadLinks && !linksSettled) return;

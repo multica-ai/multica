@@ -360,20 +360,27 @@ function renderWorkbench(options?: {
 }
 
 describe("ProjectWorkbench link preference", () => {
-  it.each([[503, "link:saved"], [403, "issues"]] as const)(
-    "falls back to Issues on HTTP %s and only clears a definitively unavailable link",
-    async (status, savedTab) => {
+  it.each([
+    [503, 200, "link:saved"],
+    [403, 200, "issues"],
+    [404, 503, "issues"],
+    [200, 503, "issues"],
+  ] as const)(
+    "falls back on project catalog %s and workspace catalog %s, clearing only a definitive miss",
+    async (projectStatus, workspaceStatus, savedTab) => {
       window.localStorage.clear();
       linkTestScope.enabled = true;
       linkTestScope.list.mockImplementation(async (projectId?: string) => {
-        if (projectId) throw new ApiError("Catalog unavailable", status, "Catalog unavailable");
+        const status = projectId ? projectStatus : workspaceStatus;
+        if (status !== 200) throw new ApiError("Catalog unavailable", status, "Catalog unavailable");
         return [];
       });
       try {
         saveWorkbenchTab(PROJECT.id, "link:saved");
         const { qc } = renderWorkbench();
         await waitFor(() => {
-          expect(qc.getQueryState(["links", "ws-1", "list", PROJECT.id])?.status).toBe("error");
+          expect(qc.getQueryState(["links", "ws-1", "list", PROJECT.id])?.status).toBe(projectStatus === 200 ? "success" : "error");
+          expect(qc.getQueryState(["links", "ws-1", "list", null])?.status).toBe(workspaceStatus === 200 ? "success" : "error");
           expect(screen.getByTestId("project-workbench-tab-issues").getAttribute("aria-selected")).toBe("true");
         });
         expect(readSavedWorkbenchTab(PROJECT.id)).toBe(savedTab);
