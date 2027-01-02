@@ -31,7 +31,7 @@ export const PANEL_SURFACE_CLASS = "bg-sidebar";
  * the rail's hover and selected fills, which stay visible on that grey.
  */
 export const FUSED_COLUMN_CLASS =
-  "[--sidebar:var(--app-shell)] [--surface-selected:var(--sidebar-accent)] [--surface-hover:color-mix(in_oklab,var(--sidebar-accent)_60%,transparent)]";
+  "[--sidebar:var(--app-shell)] [--accent:var(--sidebar-accent)] [--surface-selected:var(--sidebar-accent)] [--surface-hover:color-mix(in_oklab,var(--sidebar-accent)_60%,transparent)]";
 
 /** The page card in the fused preview: the classic card's look, drawn to the right of the column. */
 export const FUSED_CARD_CLASS =

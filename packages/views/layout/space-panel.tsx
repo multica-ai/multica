@@ -142,7 +142,9 @@ export function SpacePanel() {
           <div
             className={cn(
               "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden bg-inherit",
-              !shell.fusedCard && "border-r",
+              "border-r",
+              // Kept for its width: the page card draws its own edge.
+              shell.fusedCard && "border-transparent",
               !reduceMotion && NAV_COLUMN_MOTION_CLASS,
               !open && "-translate-x-full",
             )}

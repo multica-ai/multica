@@ -126,7 +126,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("bg-inherit", !shell?.fusedCard && "border-r", innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("border-r bg-inherit", innerClassName, shell?.fusedCard && "md:border-transparent"),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}
