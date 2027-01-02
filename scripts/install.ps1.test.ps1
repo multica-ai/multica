@@ -584,11 +584,18 @@ Invoke-Expression $source.Substring(0, $index)
 
 function Get-WindowsCliArch { return "amd64" }
 function Get-LatestVersion { if ($LatestUnknown) { return $null }; return "v0.15.0" }
+# Simulate an existing user PATH entry without changing the host's settings.
 function Add-ToUserPath { }
-function multica { return "multica $Installed (commit: 0000000)" }
-function Test-CommandExists {
-    param([string]$Name)
-    return Test-Path -LiteralPath (Join-Path $CaseDir ".multica\bin\multica.exe")
+if ($env:OS -eq "Windows_NT" -and -not $Installed) {
+    # A stale terminal sees only a similarly named directory. Let the real
+    # Test-CommandExists resolve the installed executable from this session.
+    $env:Path = Join-Path $CaseDir ".multica\bin-old"
+} else {
+    function multica { return "multica $Installed (commit: 0000000)" }
+    function Test-CommandExists {
+        param([string]$Name)
+        return Test-Path -LiteralPath (Join-Path $CaseDir ".multica\bin\multica.exe")
+    }
 }
 
 # Serve the release assets from the fixture directory and record each request.
