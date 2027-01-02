@@ -4,6 +4,10 @@ import { redactSecrets } from "./redact";
 /** A unified timeline entry: tool calls, thinking, text, errors, and notices in chronological order. */
 export interface TimelineItem {
   seq: number;
+  /** Stored row UUID when the source message carried one (paginated rows). */
+  id?: string;
+  /** Task that owns the message, for on-demand full-message fetches. */
+  taskId?: string;
   type: "tool_use" | "tool_result" | "thinking" | "text" | "error" | "notice";
   tool?: string;
   /** Opaque identity for pairing tool events within a backend execution. */
@@ -18,6 +22,8 @@ export interface TimelineItem {
    */
   output_truncated?: boolean;
   created_at?: string;
+  /** The paginated transcript endpoint clipped this row to its item budget. */
+  payloadTruncated?: boolean;
   /** The server withheld this tool call's input and output from the viewer. */
   detailsHidden?: boolean;
 }
@@ -106,6 +112,7 @@ function sameMembers(a: readonly TaskMessagePayload[], b: readonly TaskMessagePa
 /** Merge one coalescing run into its item, exactly as `coalesceTimelineItems` would. */
 function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
   const first = run[0]!;
+  const truncated = run.find((message) => message.payload_truncated);
   let content = first.content;
   let createdAt = first.created_at;
   for (const message of run.slice(1)) {
@@ -114,6 +121,8 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
   }
   return {
     seq: first.seq,
+    id: truncated?.id ?? first.id,
+    taskId: first.task_id,
     type: first.type,
     tool: first.tool,
     callId: first.call_id,
@@ -122,6 +131,7 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
     output: first.output,
     output_truncated: first.output_truncated,
     created_at: createdAt,
+    ...(truncated ? { payloadTruncated: true } : {}),
     ...(first.details_hidden ? { detailsHidden: true } : {}),
   };
 }
@@ -144,7 +154,13 @@ export function buildTimeline(msgs: TaskMessagePayload[]): TimelineItem[] {
     const previous = run[run.length - 1];
     // Same rule as `canMergeStreamingText`, read off the messages: a run's type
     // is its first message's, and every member shares it.
-    if (previous && (previous.type === "text" || previous.type === "thinking") && previous.type === msg.type) {
+    if (
+      previous &&
+      (previous.type === "text" || previous.type === "thinking") &&
+      previous.type === msg.type &&
+      !previous.payload_truncated &&
+      !msg.payload_truncated
+    ) {
       run.push(msg);
       continue;
     }

@@ -157,6 +157,8 @@ import type {
   RuntimeLocalSkillImportRequest,
   TimelineEntry,
   TaskMessagePayload,
+  TaskMessagesPage,
+  TaskMessageCursor,
   TaskContextReceiptResponse,
   TaskUsage,
   TaskTranscriptPurge,
@@ -529,6 +531,8 @@ import {
   EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
+  TaskMessagePayloadSchema,
+  TaskMessagesPageSchema,
   TaskContextReceiptResponseSchema,
   TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
@@ -4486,6 +4490,48 @@ export class ApiClient {
     return parseWithFallback<TaskMessagePayload[]>(raw, TaskMessageListSchema, [], {
       endpoint: "GET /api/tasks/:id/messages",
     });
+  }
+
+  async listTaskMessagesPage(
+    taskId: string,
+    params: {
+      before?: TaskMessageCursor | null;
+      after?: TaskMessageCursor | null;
+      limit?: number;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<TaskMessagesPage> {
+    const limit = params.limit ?? 50;
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (params.before) {
+      query.set("before_seq", String(params.before.seq));
+      query.set("before_id", params.before.id);
+    }
+    if (params.after) {
+      query.set("after_seq", String(params.after.seq));
+      query.set("after_id", params.after.id);
+    }
+    const raw = await this.fetch<unknown>(
+      `/api/tasks/${taskId}/messages/page?${query.toString()}`,
+      { signal: params.signal },
+    );
+    return parseWithFallback<TaskMessagesPage>(
+      raw,
+      TaskMessagesPageSchema,
+      { messages: [], limit, has_more_before: false, has_more_after: false, next_cursor: null, prev_cursor: null },
+      { endpoint: "GET /api/tasks/:id/messages/page" },
+    );
+  }
+
+  /** Fetches one complete task message, used to expand a clipped page row. */
+  async getTaskMessage(taskId: string, messageId: string): Promise<TaskMessagePayload> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages/${messageId}`);
+    return parseWithFallback<TaskMessagePayload>(
+      raw,
+      TaskMessagePayloadSchema,
+      { task_id: taskId, issue_id: "", seq: 0, type: "text" },
+      { endpoint: "GET /api/tasks/:id/messages/:messageId" },
+    );
   }
 
   /** Clears a finished run's log. Workspace owners and admins only. */

@@ -912,6 +912,12 @@
     "failed_indicator": "Ошибка"
   },
   "transcript": {
+    "load_earlier_messages": "Загрузить более ранние сообщения",
+    "loading_earlier_messages": "Загрузка более ранних сообщений...",
+    "load_full_message": "Показать сообщение полностью",
+    "loading_full_message": "Загрузка сообщения полностью...",
+    "load_full_message_failed": "Не удалось загрузить сообщение полностью.",
+    "payload_truncated_note": "Часть содержимого опущена, потому что сообщение слишком большое.",
     "dialog_title": "Протокол выполнения агента",
     "status_running": "Выполняется",
     "status_completed": "Завершено",
@@ -1017,6 +1023,10 @@
     "group_calls_many": "Вызовов: {{count}}",
     "steps_count_few": "Шагов: {{count}}",
     "steps_count_many": "Шагов: {{count}}",
+    "steps_so_far_one": "Загружен {{count}} шаг",
+    "steps_so_far_few": "Загружено шага: {{count}}",
+    "steps_so_far_many": "Загружено шагов: {{count}}",
+    "steps_so_far_other": "Загружено шагов: {{count}}",
     "context_receipt_title": "Сведения о передаче контекста",
     "context_receipt_scope": "Сведения записаны до запуска. По ним нельзя определить, какие файлы прочитал агент.",
     "context_receipt_summary_one": "{{count}} источник",

@@ -834,6 +834,12 @@
     "failed_indicator": "失败"
   },
   "transcript": {
+    "load_earlier_messages": "加载更早的消息",
+    "loading_earlier_messages": "正在加载更早的消息...",
+    "load_full_message": "显示完整消息",
+    "loading_full_message": "正在加载完整消息...",
+    "load_full_message_failed": "无法加载完整消息。",
+    "payload_truncated_note": "消息过大，部分内容已省略。",
     "dialog_title": "智能体执行记录",
     "status_running": "进行中",
     "status_completed": "已完成",
@@ -921,6 +927,7 @@
     "close_step": "关闭详情",
     "image_result": "图片",
     "steps_count_other": "{{count}} 个步骤",
+    "steps_so_far_other": "已加载 {{count}} 步",
     "steps_filtered": "{{shown}} / {{total}} 个步骤",
     "tool_kind_command": "命令",
     "tool_kind_write": "编辑",

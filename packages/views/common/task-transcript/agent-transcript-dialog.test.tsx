@@ -32,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
     purgeTaskTranscript: vi.fn(),
     listTimeline: vi.fn().mockResolvedValue([]),
     getTaskUsage: vi.fn().mockResolvedValue([]),
+    getTaskMessage: vi.fn(),
   },
 }));
 
@@ -170,8 +171,9 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
     children,
     onClick,
     className: _className,
+    ...props
   }: ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" onClick={onClick}>
+    <button type="button" onClick={onClick} {...props}>
       {children}
     </button>
   ),
@@ -292,6 +294,10 @@ function renderDialog(
     locale?: SupportedLocale;
     onOpenChange?: (open: boolean) => void;
     onTranscriptPurged?: () => void;
+    hasOlderMessages?: boolean;
+    isFetchingOlderMessages?: boolean;
+    onLoadOlderMessages?: () => void;
+    transcriptComplete?: boolean;
     steers?: readonly DeliveredSteer[];
   } = {},
 ) {
@@ -305,6 +311,10 @@ function renderDialog(
       agentName="Codex"
       isLive={options.isLive}
       onTranscriptPurged={options.onTranscriptPurged}
+      hasOlderMessages={options.hasOlderMessages}
+      isFetchingOlderMessages={options.isFetchingOlderMessages}
+      onLoadOlderMessages={options.onLoadOlderMessages}
+      transcriptComplete={options.transcriptComplete}
     />,
     { locale: options.locale },
   );
@@ -317,6 +327,7 @@ beforeEach(() => {
   vi.mocked(api.listRuntimes).mockResolvedValue([]);
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
+  vi.mocked(api.getTaskMessage).mockReset();
   vi.mocked(api.purgeTaskTranscript).mockReset();
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
@@ -334,6 +345,140 @@ afterEach(() => {
 function codeBlock(text: string) {
   return Array.from(document.querySelectorAll("pre")).find((pre) => pre.textContent === text);
 }
+
+  it("offers a load-earlier control for paginated transcripts", () => {
+    const onLoadOlder = vi.fn();
+    renderDialog(items, { hasOlderMessages: true, onLoadOlderMessages: onLoadOlder });
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a loading status instead of the retry button while older pages fetch", () => {
+    renderDialog(items, {
+      hasOlderMessages: true,
+      isFetchingOlderMessages: true,
+      onLoadOlderMessages: vi.fn(),
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages...");
+    expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
+  });
+
+  it("marks run-wide values incomplete until every transcript page has loaded", () => {
+    const partial: TimelineItem[] = [
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "Bash",
+        input: { command: "pnpm test" },
+        created_at: baseTask.started_at!,
+      },
+      {
+        seq: 2,
+        type: "tool_result",
+        tool: "Bash",
+        output: "ok",
+        created_at: new Date(Date.parse(baseTask.started_at!) + 2000).toISOString(),
+      },
+      {
+        seq: 3,
+        type: "tool_use",
+        tool: "Write",
+        input: { file_path: "/repo/a.ts", content: "one" },
+        created_at: new Date(Date.parse(baseTask.started_at!) + 3000).toISOString(),
+      },
+    ];
+    const { rerender } = renderDialog(partial, { transcriptComplete: false });
+    const dialog = () => document.body;
+
+    expect(dialog().querySelector('dl[aria-busy="true"]')).toBeInTheDocument();
+    expect(screen.getByText("2 steps so far")).toBeInTheDocument();
+    expect(screen.queryByText(/Model .* · Tools /)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Jump to slowest step/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("1 file")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 command")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy all" })).toBeDisabled();
+    // The filter dropdown says its option list is still loading.
+    expect(screen.getAllByText("Loading earlier messages...").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Copy all" }));
+    expect(copyTextMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search this run..." }), {
+      target: { value: "missing" },
+    });
+    expect(screen.queryByText("No steps match this search.")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Loading earlier messages...").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Copy filtered" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search this run..." }), {
+      target: { value: "" },
+    });
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={vi.fn()}
+          task={baseTask}
+          items={partial}
+          steers={[]}
+          agentName="Codex"
+          transcriptComplete
+        />
+      </QueryClientProvider>,
+    );
+    expect(dialog().querySelector('dl[aria-busy="false"]')).toBeInTheDocument();
+    expect(screen.getByText("2 steps")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy all" })).toBeEnabled();
+  });
+
+  it("loads the full content of a clipped page message on demand", async () => {
+    vi.mocked(api.getTaskMessage).mockResolvedValue({
+      id: "msg-1",
+      task_id: "task-1",
+      issue_id: "issue-1",
+      seq: 1,
+      type: "tool_result",
+      tool: "Bash",
+      output: "the complete output that was clipped in the page",
+    });
+    renderDialog([
+      {
+        seq: 1,
+        id: "msg-1",
+        taskId: "task-1",
+        type: "tool_result",
+        tool: "Bash",
+        output: "starting output…",
+        payloadTruncated: true,
+      },
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    expect(screen.getByText("Some content was omitted because this message is very large.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show full message" }));
+    await waitFor(() =>
+      expect(api.getTaskMessage).toHaveBeenCalledWith("task-1", "msg-1"),
+    );
+    expect(await screen.findByText(/the complete output that was clipped/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show full message" })).not.toBeInTheDocument();
+  });
+
+  it("reports when a clipped message cannot be loaded in full", async () => {
+    vi.mocked(api.getTaskMessage).mockRejectedValueOnce(new Error("network"));
+    renderDialog([
+      {
+        seq: 1,
+        id: "msg-1",
+        taskId: "task-1",
+        type: "tool_result",
+        tool: "Bash",
+        output: "starting output…",
+        payloadTruncated: true,
+      },
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Show full message" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the full message.");
+  });
 
 describe("AgentTranscriptDialog", () => {
   it.each([

@@ -88,6 +88,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"v1/{robotPNG}":                  {why: "an index into a fixed set of public pixel robots"},
 	"plugin-surfaces/{token}":        {why: "a signed plugin surface URL"},
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
+	"messages/{messageId}":           {why: "a transcript message addressed through its task; the task check gates workspace and project access", value: func(f *privateRouteFixture) string { return f.taskMessage() }},
 	"update/{updateId}":              {why: "a runtime update request"},
 	"restart/{restartId}":            {why: "a daemon restart request scoped to a workspace, runtime owner and machine"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
@@ -231,6 +232,14 @@ func (f *privateRouteFixture) issueRun() string {
 		return f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
 			"issue_id": f.issue(), "runtime_id": f.shared.runtimeID, "status": "failed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
+		})
+	})
+}
+
+func (f *privateRouteFixture) taskMessage() string {
+	return f.once("taskMessage", func() string {
+		return f.fx.Insert(f.t, "task_message", dbfx.Cols{
+			"task_id": f.issueRun(), "seq": 1, "type": "text", "content": "Private route probe message",
 		})
 	})
 }

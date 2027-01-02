@@ -835,6 +835,12 @@
     "failed_indicator": "Fallida"
   },
   "transcript": {
+    "load_earlier_messages": "Cargar mensajes anteriores",
+    "loading_earlier_messages": "Cargando mensajes anteriores...",
+    "load_full_message": "Mostrar mensaje completo",
+    "loading_full_message": "Cargando mensaje completo...",
+    "load_full_message_failed": "No se pudo cargar el mensaje completo.",
+    "payload_truncated_note": "Se omitió parte del contenido porque este mensaje es demasiado grande.",
     "dialog_title": "Transcripción de ejecución del agente",
     "status_running": "En ejecución",
     "status_completed": "Completada",
@@ -925,6 +931,8 @@
     "image_result": "Imagen",
     "steps_count_one": "{{count}} paso",
     "steps_count_other": "{{count}} pasos",
+    "steps_so_far_one": "{{count}} paso cargado",
+    "steps_so_far_other": "{{count}} pasos cargados",
     "steps_filtered": "{{shown}} de {{total}} pasos",
     "tool_kind_command": "Comandos",
     "tool_kind_write": "Ediciones",

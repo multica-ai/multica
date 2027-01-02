@@ -26,6 +26,7 @@ import type { TimelineItem } from "./build-timeline";
 vi.mock("@multica/core/api", () => ({
   api: {
     listTaskMessages: vi.fn(),
+    listTaskMessagesPage: vi.fn(),
   },
 }));
 
@@ -66,16 +67,35 @@ vi.mock("./agent-transcript-dialog", () => ({
     open,
     onOpenChange,
     items,
+    hasOlderMessages,
+    isFetchingOlderMessages,
+    onLoadOlderMessages,
+    transcriptComplete,
   }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     items: TimelineItem[];
+    hasOlderMessages?: boolean;
+    isFetchingOlderMessages?: boolean;
+    onLoadOlderMessages?: () => void;
+    transcriptComplete?: boolean;
   }) =>
     open ? (
-      <div role="dialog" data-testid="transcript-dialog">
+      <div
+        role="dialog"
+        data-testid="transcript-dialog"
+        data-complete={String(transcriptComplete ?? true)}
+      >
         <button type="button" onClick={() => onOpenChange(false)}>
           Close
         </button>
+        {isFetchingOlderMessages ? (
+          <span role="status">Loading earlier messages...</span>
+        ) : hasOlderMessages && onLoadOlderMessages ? (
+          <button type="button" onClick={onLoadOlderMessages}>
+            Load earlier
+          </button>
+        ) : null}
         {items.map((item) => (
           <div key={item.seq} data-testid="event" data-seq={item.seq} />
         ))}
@@ -120,10 +140,27 @@ function renderWith(qc: QueryClient, ui: React.ReactNode): RenderResult {
 }
 
 const listTaskMessages = vi.mocked(api.listTaskMessages);
+const listTaskMessagesPage = vi.mocked(api.listTaskMessagesPage);
+
+function mockPageWithOneMessage() {
+  listTaskMessagesPage.mockReset();
+  listTaskMessagesPage.mockResolvedValue({ ...emptyPage, messages: [msg(1, "Bash")] });
+}
+
+const emptyPage = {
+  messages: [] as TaskMessagePayload[],
+  limit: 50,
+  has_more_before: false,
+  has_more_after: false,
+  next_cursor: null,
+  prev_cursor: null,
+};
 
 beforeEach(() => {
   listTaskMessages.mockReset();
   listTaskMessages.mockResolvedValue([]);
+  listTaskMessagesPage.mockReset();
+  listTaskMessagesPage.mockResolvedValue(emptyPage);
 });
 
 afterEach(() => {
@@ -228,9 +265,9 @@ describe("TranscriptButton", () => {
     expect(subscription.taskId).toBeNull();
   });
 
-  it("terminal mode: fetches once on open and does not subscribe to the cache", async () => {
+  it("terminal mode: fetches the newest page once on open and does not subscribe to the cache", async () => {
     const qc = newClient();
-    listTaskMessages.mockResolvedValue([msg(1, "Bash")]);
+    listTaskMessagesPage.mockResolvedValue({ ...emptyPage, messages: [msg(1, "Bash")] });
 
     renderWith(
       qc,
@@ -245,8 +282,8 @@ describe("TranscriptButton", () => {
       expect(screen.getAllByTestId("event")).toHaveLength(1),
     );
 
-    // A later cache write must NOT reach the terminal dialog: it renders a
-    // one-shot local snapshot, never an observer of the shared cache.
+    // A later cache write must NOT reach the terminal dialog: it renders the
+    // paginated transcript snapshot, never an observer of the shared cache.
     act(() => {
       qc.setQueryData(chatKeys.taskMessages(LIVE_TASK_ID), [
         msg(1, "Bash"),
@@ -255,7 +292,123 @@ describe("TranscriptButton", () => {
     });
 
     expect(screen.getAllByTestId("event")).toHaveLength(1);
-    expect(listTaskMessages).toHaveBeenCalledTimes(1);
+    expect(listTaskMessagesPage).toHaveBeenCalledTimes(1);
+    expect(listTaskMessagesPage).toHaveBeenCalledWith(
+      LIVE_TASK_ID,
+      expect.objectContaining({ before: null, limit: 50 }),
+    );
+    expect(listTaskMessages).not.toHaveBeenCalled();
+  });
+
+  it("terminal mode: marks a multi-page run incomplete, then loads older pages in the background", async () => {
+    const qc = newClient();
+    let resolveOlder!: (page: typeof emptyPage) => void;
+    const older = new Promise<typeof emptyPage>((resolve) => {
+      resolveOlder = resolve;
+    });
+    listTaskMessagesPage
+      .mockResolvedValueOnce({
+        ...emptyPage,
+        messages: [msg(3, "Read")],
+        has_more_before: true,
+        next_cursor: { seq: 3, id: "00000000-0000-0000-0000-000000000003" },
+      })
+      .mockImplementationOnce(() => older);
+
+    renderWith(
+      qc,
+      <TranscriptButton
+        task={{ ...baseTask, status: "completed", completed_at: "2026-05-15T10:00:10.000Z" }}
+        agentName="Codex"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
+    expect(screen.getByTestId("transcript-dialog")).toHaveAttribute("data-complete", "false");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages...");
+    // The next page starts automatically without a click.
+    await waitFor(() => expect(listTaskMessagesPage).toHaveBeenCalledTimes(2));
+    expect(listTaskMessagesPage).toHaveBeenNthCalledWith(
+      2,
+      LIVE_TASK_ID,
+      expect.objectContaining({
+        before: { seq: 3, id: "00000000-0000-0000-0000-000000000003" },
+        limit: 50,
+      }),
+    );
+
+    resolveOlder({ ...emptyPage, messages: [msg(2, "Read"), msg(1, "Bash")] });
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(3));
+    expect(screen.getAllByTestId("event").map((el) => el.getAttribute("data-seq"))).toEqual(["1", "2", "3"]);
+    expect(screen.getByTestId("transcript-dialog")).toHaveAttribute("data-complete", "true");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("terminal mode: keeps the run incomplete after an older-page failure and lets the reader retry", async () => {
+    const qc = newClient();
+    listTaskMessagesPage
+      .mockResolvedValueOnce({
+        ...emptyPage,
+        messages: [msg(2, "Read")],
+        has_more_before: true,
+        next_cursor: { seq: 2, id: "00000000-0000-0000-0000-000000000002" },
+      })
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ ...emptyPage, messages: [msg(1, "Bash")] });
+
+    renderWith(
+      qc,
+      <TranscriptButton
+        task={{ ...baseTask, status: "completed", completed_at: "2026-05-15T10:00:10.000Z" }}
+        agentName="Codex"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    const retry = await screen.findByRole("button", { name: "Load earlier" });
+    expect(screen.getByTestId("transcript-dialog")).toHaveAttribute("data-complete", "false");
+
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(2));
+    expect(screen.getByTestId("transcript-dialog")).toHaveAttribute("data-complete", "true");
+    expect(listTaskMessagesPage).toHaveBeenCalledTimes(3);
+  });
+
+  it("terminal mode: refetches a just-ended run on reopen, but not a settled one", async () => {
+    const qc = newClient();
+    mockPageWithOneMessage();
+    const recent = renderWith(
+      qc,
+      <TranscriptButton
+        task={{ ...baseTask, status: "completed", completed_at: new Date().toISOString() }}
+        agentName="Codex"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(listTaskMessagesPage).toHaveBeenCalledTimes(2));
+    recent.unmount();
+
+    const settledClient = newClient();
+    listTaskMessagesPage.mockClear();
+    mockPageWithOneMessage();
+    renderWith(
+      settledClient,
+      <TranscriptButton
+        task={{ ...baseTask, status: "completed", completed_at: "2026-05-15T10:00:10.000Z" }}
+        agentName="Codex"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(listTaskMessagesPage).toHaveBeenCalledTimes(1);
   });
 
   it("running→terminal: keeps the dialog populated and takes a final backfill", async () => {
