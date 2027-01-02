@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
-// maxExactIntegerLen is the length of the longest signed 128-bit integer.
-const maxExactIntegerLen = 40
+// maxExactIntegerLen is the length of the longest 64-bit integers, signed or
+// not. json.Marshal also writes floats of this size in full, so keeping an
+// integer never makes the JSON longer.
+const maxExactIntegerLen = 20
 
 // DecodeJSONKeepIntegers decodes a single JSON value and keeps its integers as
 // they were written (json.Number). As a float64, an integer above 2^53 such as
