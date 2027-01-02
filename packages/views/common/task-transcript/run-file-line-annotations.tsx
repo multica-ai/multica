@@ -287,6 +287,7 @@ export function useFileLineAnnotations({
   };
 
   return {
+    textSelection: !composer,
     range,
     onRangeChange: setRange,
     onCommit: commit,
