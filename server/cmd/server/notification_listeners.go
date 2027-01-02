@@ -693,7 +693,18 @@ func notifyIssueSubscribers(
 		statusIsHandoff = true
 	}
 
-	subs, err := queries.ListIssueSubscribers(ctx, parseUUID(subscriberIssueID))
+	var subs []db.IssueSubscriber
+	if subscriberIssueID != targetIssueID {
+		// Bubbling a sub-issue event to parent subscribers: exclude anyone who
+		// explicitly opted out of the child so unsubscribing from the child
+		// keeps it quiet even while still watching the parent.
+		subs, err = queries.ListParentSubscribersForChild(ctx, db.ListParentSubscribersForChildParams{
+			ParentIssueID: parseUUID(subscriberIssueID),
+			ChildIssueID:  parseUUID(targetIssueID),
+		})
+	} else {
+		subs, err = queries.ListIssueSubscribers(ctx, parseUUID(subscriberIssueID))
+	}
 	if err != nil {
 		slog.Error("failed to list subscribers for notification",
 			"issue_id", subscriberIssueID, "error", err)
