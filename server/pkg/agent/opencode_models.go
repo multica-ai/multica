@@ -19,6 +19,11 @@ import (
 // succeed before a provider has registered its models or reasoning variants.
 var openCodeColdCatalogVersion = semver{Major: 2, Minor: 4}
 
+// openCodeCatalogReadReserve keeps time at the end of the outer discovery
+// deadline so /api/model can still read the best available snapshot if plugins
+// never finish activating.
+const openCodeCatalogReadReserve = 2 * time.Second
+
 // discoverOpenCodeV2Models returns the catalog and whether its readiness or
 // metadata could not be verified.
 //
@@ -95,11 +100,17 @@ func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command) ([]Model,
 // reported at once instead of waiting out the budget. Leave time in the outer
 // probe to read the best available snapshot.
 func waitForOpenCodeCatalogPlugins(ctx context.Context, get func(context.Context, string) ([]byte, error)) bool {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-openCodeCatalogReadReserve))
+		defer cancel()
+	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if ctx.Err() != nil {
+			return false
+		}
 		raw, err := get(ctx, "/api/plugin")
 		var response struct {
 			Data []openCodePluginInfo `json:"data"`

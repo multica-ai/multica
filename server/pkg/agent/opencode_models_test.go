@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -488,4 +489,166 @@ echo 'p/m'
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("canceled discovery started a subprocess or marker check failed: %v", err)
 	}
+}
+
+func TestWaitForOpenCodeCatalogPlugins(t *testing.T) {
+	const activePlugins = `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}}]}`
+	const failedServerPlugin = `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}},{"id":"custom","features":{"server":true},"state":{"status":"failed"}}]}`
+
+	t.Run("plugins become ready at 10s", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			outerCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, path string) ([]byte, error) {
+				if path != "/api/plugin" {
+					t.Fatalf("unexpected path %q", path)
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if time.Since(start) < 10*time.Second {
+					return []byte(`{"data":[]}`), nil
+				}
+				return []byte(activePlugins), nil
+			})
+			if !ok {
+				t.Fatal("waitForOpenCodeCatalogPlugins = false, want true once plugins activate at 10s")
+			}
+			if elapsed := time.Since(start); elapsed != 10*time.Second {
+				t.Fatalf("elapsed = %v, want 10s", elapsed)
+			}
+			if err := outerCtx.Err(); err != nil {
+				t.Fatalf("outer context expired early: %v", err)
+			}
+		})
+	})
+
+	t.Run("plugins never become ready", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			outerCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			outerDeadline, _ := outerCtx.Deadline()
+
+			var polls int
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				polls++
+				return []byte(`{"data":[]}`), nil
+			})
+			if ok {
+				t.Fatal("waitForOpenCodeCatalogPlugins = true, want false when plugins never activate")
+			}
+			if polls == 0 {
+				t.Fatal("expected /api/plugin to be polled before the reserve deadline")
+			}
+			if err := outerCtx.Err(); err != nil {
+				t.Fatalf("outer context was exhausted: %v", err)
+			}
+			if remaining := time.Until(outerDeadline); remaining != openCodeCatalogReadReserve {
+				t.Fatalf("remaining outer budget = %v, want %v reserve for /api/model", remaining, openCodeCatalogReadReserve)
+			}
+		})
+	})
+
+	t.Run("ready on first poll", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			outerCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			var polls int
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				polls++
+				return []byte(activePlugins), nil
+			})
+			if !ok || polls != 1 {
+				t.Fatalf("ok = %v, polls = %d, want (true, 1)", ok, polls)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("elapsed = %v, want 0", elapsed)
+			}
+		})
+	})
+
+	t.Run("failed server plugin", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			outerCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			var polls int
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				polls++
+				return []byte(failedServerPlugin), nil
+			})
+			if ok || polls != 1 {
+				t.Fatalf("ok = %v, polls = %d, want (false, 1)", ok, polls)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("elapsed = %v, want 0", elapsed)
+			}
+		})
+	})
+
+	t.Run("remaining budget within reserve", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			outerCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			var polls int
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+				polls++
+				return []byte(`{"data":[]}`), nil
+			})
+			if ok || polls != 0 {
+				t.Fatalf("ok = %v, polls = %d, want (false, 0)", ok, polls)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("elapsed = %v, want 0", elapsed)
+			}
+			if err := outerCtx.Err(); err != nil {
+				t.Fatalf("outer context was exhausted: %v", err)
+			}
+		})
+	})
+
+	t.Run("outer context canceled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			outerCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(90 * time.Millisecond)
+				cancel()
+			}()
+
+			ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return []byte(`{"data":[]}`), nil
+			})
+			<-done
+			if ok {
+				t.Fatal("waitForOpenCodeCatalogPlugins = true after cancellation, want false")
+			}
+			if elapsed := time.Since(start); elapsed != 90*time.Millisecond {
+				t.Fatalf("elapsed = %v, want 90ms", elapsed)
+			}
+		})
+	})
 }
