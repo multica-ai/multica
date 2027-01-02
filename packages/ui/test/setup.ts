@@ -1,6 +1,7 @@
 import { afterEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import "@multica/vitest-setup/web-storage";
+import "@multica/vitest-setup/react-console-guard";
 
 // jsdom ships neither class. use-scroll-fade observes both.
 const roInstances: ResizeObserverStub[] = [];
