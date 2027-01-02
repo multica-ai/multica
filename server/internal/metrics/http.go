@@ -57,6 +57,8 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/agents":              {},
 	"/api/runtimes":            {},
 	"/api/agent-task-snapshot": {},
+	// Run transcripts, read when a client opens a run.
+	"/api/tasks/{taskId}/messages": {},
 	// Local search copies catching up on events and on a timer.
 	"/api/search-index/changes": {},
 }

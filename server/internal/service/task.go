@@ -30,6 +30,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -4030,7 +4031,7 @@ func (s *TaskService) finalizeCancelledChatMessage(ctx context.Context, task db.
 		} else if exists {
 			return nil
 		}
-		hasMessages, err := qtx.HasTaskMessages(ctx, task.ID)
+		hasMessages, err := transcript.HasMessages(ctx, qtx, task.ID)
 		if err != nil {
 			return fmt.Errorf("list cancelled chat task messages: %w", err)
 		}
@@ -4275,7 +4276,7 @@ func (s *TaskService) FinalizeDeferredCancelledChat(ctx context.Context, taskID 
 		payload.TaskID = util.UUIDToString(claimed.ID)
 		payload.InitiatorUserID = util.UUIDToString(claimed.InitiatorUserID)
 
-		hasMessages, err := qtx.HasTaskMessages(ctx, claimed.ID)
+		hasMessages, err := transcript.HasMessages(ctx, qtx, claimed.ID)
 		if err != nil {
 			return fmt.Errorf("list cancelled chat task messages: %w", err)
 		}

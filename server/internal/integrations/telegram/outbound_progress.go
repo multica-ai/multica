@@ -15,6 +15,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -424,7 +425,7 @@ func (o *Outbound) recoverStreamRemnant(ctx context.Context, target *replyTarget
 		turn.depth < row.AttemptDepth || row.ChunksSent != 0 || messageID == 0 {
 		return nil, nil
 	}
-	fragments, err := o.q.ListTaskReplyFragments(ctx, row.TaskID)
+	fragments, err := transcript.ReplyFragments(ctx, o.q, row.TaskID)
 	if err != nil {
 		return nil, fmt.Errorf("load telegram reply text for cleanup: %w", err)
 	}

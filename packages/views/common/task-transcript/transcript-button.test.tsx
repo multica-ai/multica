@@ -19,9 +19,12 @@ import {
 } from "@multica/core/chat/queries";
 import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TranscriptButton } from "./transcript-button";
 import type { TimelineItem } from "./build-timeline";
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 vi.mock("@multica/core/api", () => ({
   api: {
@@ -256,6 +259,26 @@ describe("TranscriptButton", () => {
 
     expect(screen.getAllByTestId("event")).toHaveLength(1);
     expect(listTaskMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it("terminal mode: reports a failed load and loads again on the next click", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    listTaskMessages.mockRejectedValueOnce(new Error("offline"));
+    listTaskMessages.mockResolvedValueOnce([msg(1, "Bash")]);
+    renderWith(
+      newClient(),
+      <TranscriptButton task={{ ...baseTask, status: "completed" }} agentName="Codex" />,
+    );
+
+    const button = screen.getByRole("button", { name: "View transcript" });
+    fireEvent.click(button);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
+    expect(listTaskMessages).toHaveBeenCalledTimes(2);
   });
 
   it("running→terminal: keeps the dialog populated and takes a final backfill", async () => {

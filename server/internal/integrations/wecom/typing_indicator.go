@@ -24,6 +24,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -75,7 +76,7 @@ type taskLookup interface {
 type taskOrigin interface {
 	taskLookup
 	engine.ChannelProvenanceQueries
-	transcriptLookup
+	transcript.ProgressQueries
 }
 
 // identityLookup resolves the WeCom sender on an inbound message to the

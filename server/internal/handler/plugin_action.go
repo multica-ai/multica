@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -552,22 +553,19 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	var messages []db.TaskMessage
+	// Always from primary: a plugin may fetch the transcript once, on
+	// task.completed, and archive whatever it gets.
+	var opts transcript.ListOptions
 	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
 		sinceSeq, parseErr := strconv.Atoi(sinceStr)
 		if parseErr != nil || sinceSeq < 0 {
 			publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid since parameter")
 			return
 		}
-		messages, err = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
-			TaskID: parsed,
-			Seq:    int32(sinceSeq),
-		})
-	} else {
-		// Stays on primary: a plugin may fetch the transcript once, on
-		// task.completed, and archive whatever it gets.
-		messages, err = h.Queries.ListTaskMessages(r.Context(), parsed)
+		after := int32(sinceSeq)
+		opts.AfterSeq = &after
 	}
+	messages, err := h.transcripts().List(r.Context(), task.ID, opts)
 	if err != nil {
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to list task messages")
 		return
