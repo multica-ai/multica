@@ -131,10 +131,9 @@ function listItemKeymap(editor: Editor, name: string) {
 /**
  * Drops indentation that leaked into the start of a list item's paragraphs.
  * Children are written 3 spaces deep, but Tiptap's list tokenizers strip only
- * the marker's width (2 for `- `, and 2 for `8. ` as they skip the period), so
- * a paragraph after a nested list kept a space, and every save added another
- * until the paragraph turned into a code block. Leading spaces of a Markdown
- * paragraph are never content.
+ * the marker's width (2 for `- `), so a paragraph after a nested list kept a
+ * space, and every save added another until the paragraph turned into a code
+ * block. Leading spaces of a Markdown paragraph are never content.
  */
 function trimItemParagraphs<T>(item: T): T {
   if (!item || typeof item !== "object" || Array.isArray(item)) return item;

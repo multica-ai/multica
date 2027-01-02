@@ -43,6 +43,14 @@ function load(markdown: string): Editor {
   return editor;
 }
 
+function codeTexts(markdown: string): string[] {
+  const blocks: string[] = [];
+  load(markdown).state.doc.descendants((node) => {
+    if (node.type.name === "codeBlock") blocks.push(node.textContent);
+  });
+  return blocks;
+}
+
 function roundTrip(source: string, content: string, language: string | null) {
   const editor = load(source);
   expect(editor.state.doc.child(1).type.name).toBe("codeBlock");
@@ -94,6 +102,87 @@ describe("code block Markdown save and reload", () => {
     const editor = load(source);
     const saved = editor.getMarkdown();
     expect(load(saved).getJSON()).toEqual(editor.getJSON());
+  });
+});
+
+describe("indented fences", () => {
+  // CommonMark allows up to three spaces before a fence (#14437).
+  it.each([
+    ["one space", " "],
+    ["two spaces", "  "],
+    ["three spaces", "   "],
+  ])("keeps a block indented by %s", (_name, indent) => {
+    const source = `Intro\n\n${indent}\`\`\`js\n${indent}a\n${indent}  b\n${indent}\`\`\`\n\nOutro`;
+    const saved = roundTrip(source, "a\n  b", "js");
+    expect(saved).toBe("Edited Intro\n\n```js\na\n  b\n```\n\nOutro");
+  });
+
+  it("keeps a tilde-fenced block with an indented fence", () => {
+    roundTrip("Intro\n\n  ~~~js\na\n  b\n  ~~~\n\nOutro", "a\n  b", "js");
+  });
+
+  it.each([
+    ["a list item", "- item\n\n    ```\n    code\n    ```"],
+    ["a blockquote", ">   ```\n>   code\n>   ```"],
+  ])("keeps a block indented further inside %s", (_name, source) => {
+    expect(codeTexts(source)).toEqual(["code"]);
+  });
+});
+
+// Covers patches/@tiptap__extension-list@3.31.3.patch: keep these passing when
+// upgrading Tiptap. Upstream strips the full marker width since 3.35, but still
+// trims the indentation of an item's first block.
+describe("code in ordered list items", () => {
+  const content = "if x:\n    print(1)\n\nprint(2)";
+  const block = (indent: number, fence = "```") =>
+    [`${fence}py`, ...content.split("\n"), fence]
+      .map((line) => (line ? " ".repeat(indent) + line : line))
+      .join("\n");
+
+  it.each([
+    ["1.", `1. item\n\n${block(3)}`],
+    ["1. with a wider indent", `1. item\n\n${block(4)}`],
+    ["1. without a blank line", `1. item\n${block(3)}`],
+    ["1. with tildes", `1. item\n\n${block(3, "~~~")}`],
+    ["1. after another paragraph", `1. item\n\n   more\n\n${block(3)}`],
+    ["10.", `10. item\n\n${block(4)}`],
+    ["10. with a narrower indent", `10. item\n\n${block(3)}`],
+    ["a.", `a. item\n\n${block(3)}`],
+    ["viii.", `viii. item\n\n${block(6)}`],
+    ["1. in a bullet", `- item\n  1. nested\n\n${block(5)}`],
+    ["1. around a bullet", `1. item\n   - nested\n\n${block(5)}`],
+  ])("keeps the code's own indentation across saves under %s", (_name, source) => {
+    let markdown = source;
+    for (let save = 0; save < 3; save += 1) {
+      expect(codeTexts(markdown)).toEqual([content]);
+      markdown = load(markdown).getMarkdown();
+    }
+  });
+
+  it.each(["```", "~~~"])("keeps a literal %s line that is indented inside the code", (fence) => {
+    const literal = `before\n    ${fence}\nafter`;
+    let markdown = `1. demo\n\n   text\n\n   ${fence}md\n   before\n       ${fence}\n   after\n   ${fence}`;
+    for (let save = 0; save < 3; save += 1) {
+      expect(codeTexts(markdown)).toEqual([literal]);
+      markdown = load(markdown).getMarkdown();
+    }
+  });
+
+  it.each([
+    ["a task list", "1. item\n   - [ ] nested\n   more", ["item", "nested", "more"]],
+    ["a shallower list", "1. item\n\n   1. nested\n\n      more\n\n   - [ ] task\n\n     last", ["item", "nested", "more", "task", "last"]],
+  ])("keeps the text after %s", (_name, source, texts) => {
+    const found: string[] = [];
+    load(source).state.doc.descendants((node) => {
+      if (node.isTextblock && node.textContent) found.push(node.textContent.trim());
+    });
+    expect(found).toEqual(texts);
+  });
+
+  it("leaves the text after the list alone", () => {
+    const editor = load("1. item\n\n   ```\n   code\n   ```\n\nafter\n\n  ```\n  last\n  ```");
+    expect(editor.state.doc.child(1).textContent).toBe("after");
+    expect(editor.state.doc.child(2).textContent).toBe("last");
   });
 });
 
@@ -150,6 +239,32 @@ describe("production preprocessing and large-document loading", () => {
       roundTrip(source, content, "markdown");
     },
   );
+});
+
+describe("large documents with code inside list items", () => {
+  const filler = Array.from({ length: 60 }, (_, i) => `${i} ${"x".repeat(95)}`).join("\n\n");
+
+  it.each([
+    ["bullet", "- ", "bulletList"],
+    ["ordered", "1. ", "orderedList"],
+    ["two-digit ordered", "10. ", "orderedList"],
+  ])("keeps every block of a long %s item in the list", (_name, marker, type) => {
+    const indent = " ".repeat(marker.length);
+    const code = (text: string) => `${indent}\`\`\`\n${indent}${text}\n${indent}\`\`\``;
+    // The item's first line alone fills a chunk, so the blank line right
+    // before its first code block is where the next cut would fall.
+    const list = [`${marker}${"y".repeat(4_100)}`, code("one"), `${indent}between`, code("two")].join("\n\n");
+    const source = `${list}\n\n${filler}`;
+    expect(source.length).toBeGreaterThan(MARKDOWN_CHUNK_THRESHOLD);
+
+    const { doc } = load(source).state;
+    expect(doc.child(0).type.name).toBe(type);
+    expect(doc.child(0).toJSON()).toEqual(load(list).state.doc.child(0).toJSON());
+    expect(codeTexts(source)).toEqual(["one", "two"]);
+    expect(codeTexts(load(load(source).getMarkdown()).getMarkdown())).toEqual(["one", "two"]);
+    expect(doc.child(1).type.name).toBe("paragraph");
+    expect(doc.child(1).textContent).toMatch(/^0 x/);
+  });
 });
 
 describe("syntax highlighting", () => {

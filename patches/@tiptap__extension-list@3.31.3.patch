@@ -1,0 +1,116 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 283575c..b49820c 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -806,6 +806,23 @@ function splitItemContent(contentLines) {
+ 	};
+ }
+ /**
++* Joins an item's block lines without the blank lines around them. The first
++* block keeps its indentation relative to its other lines: trimming only its
++* first line would move a fence away from its code. A first block indented by
++* four or more columns is moved left as a whole, so it is not read as indented code.
++*/
++function joinBlockLines(blockLines) {
++	const first = blockLines.findIndex((line) => line.trim() !== "");
++	if (first === -1) return "";
++	const lines = blockLines.slice(first);
++	const indent = lines[0].length - lines[0].trimStart().length;
++	if (indent > 3) for (let i = 0; i < lines.length; i += 1) {
++		if (lines[i].trim() !== "" && lines[i].length - lines[i].trimStart().length < indent) break;
++		lines[i] = lines[i].slice(indent);
++	}
++	return lines.join("\n").trimEnd();
++}
++/**
+ * Collects all ordered list items from lines, parsing them into a flat array
+ * with indentation information. Stops collecting continuation content when
+ * encountering nested list items, allowing them to be processed separately.
+@@ -829,6 +846,7 @@ function collectOrderedListItems(lines) {
+ 		const itemContentLines = [content];
+ 		let nextLineIndex = currentLineIndex + 1;
+ 		const itemLines = [line];
++		let contentIndent = null;
+ 		let sawBlankLine = false;
+ 		while (nextLineIndex < lines.length) {
+ 			const nextLine = lines[nextLineIndex];
+@@ -840,7 +858,11 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				// The full marker width, including the separator (upstream: 3.35). Content
++				// that starts left of it narrows the width for the lines below, so every
++				// line of a block loses the same indentation.
++				if (contentIndent === null) contentIndent = Math.min(leadingWhitespace, line.length - content.length);
++				else if (isBlockContentLine(nextLine)) contentIndent = Math.min(leadingWhitespace, contentIndent);
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -920,7 +942,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+ 				raw: mainText,
+ 				tokens: lexer.inlineTokens(mainText)
+ 			});
+-			const additionalContent = blockLines.join("\n").trim();
++			const additionalContent = joinBlockLines(blockLines);
+ 			if (additionalContent) {
+ 				const blockTokens = lexer.blockTokens(additionalContent);
+ 				tokens.push(...blockTokens);
+diff --git a/dist/index.js b/dist/index.js
+index 1fa29e7..bdfcd81 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -794,6 +794,23 @@ function splitItemContent(contentLines) {
+ 	};
+ }
+ /**
++* Joins an item's block lines without the blank lines around them. The first
++* block keeps its indentation relative to its other lines: trimming only its
++* first line would move a fence away from its code. A first block indented by
++* four or more columns is moved left as a whole, so it is not read as indented code.
++*/
++function joinBlockLines(blockLines) {
++	const first = blockLines.findIndex((line) => line.trim() !== "");
++	if (first === -1) return "";
++	const lines = blockLines.slice(first);
++	const indent = lines[0].length - lines[0].trimStart().length;
++	if (indent > 3) for (let i = 0; i < lines.length; i += 1) {
++		if (lines[i].trim() !== "" && lines[i].length - lines[i].trimStart().length < indent) break;
++		lines[i] = lines[i].slice(indent);
++	}
++	return lines.join("\n").trimEnd();
++}
++/**
+ * Collects all ordered list items from lines, parsing them into a flat array
+ * with indentation information. Stops collecting continuation content when
+ * encountering nested list items, allowing them to be processed separately.
+@@ -817,6 +834,7 @@ function collectOrderedListItems(lines) {
+ 		const itemContentLines = [content];
+ 		let nextLineIndex = currentLineIndex + 1;
+ 		const itemLines = [line];
++		let contentIndent = null;
+ 		let sawBlankLine = false;
+ 		while (nextLineIndex < lines.length) {
+ 			const nextLine = lines[nextLineIndex];
+@@ -828,7 +846,11 @@ function collectOrderedListItems(lines) {
+ 				nextLineIndex += 1;
+ 			} else if (nextLine.match(INDENTED_LINE_REGEX)) {
+ 				const leadingWhitespace = nextLine.length - nextLine.trimStart().length;
+-				const contentIndent = indentLevel + marker.length + 1;
++				// The full marker width, including the separator (upstream: 3.35). Content
++				// that starts left of it narrows the width for the lines below, so every
++				// line of a block loses the same indentation.
++				if (contentIndent === null) contentIndent = Math.min(leadingWhitespace, line.length - content.length);
++				else if (isBlockContentLine(nextLine)) contentIndent = Math.min(leadingWhitespace, contentIndent);
+ 				itemLines.push(nextLine);
+ 				itemContentLines.push(nextLine.slice(Math.min(leadingWhitespace, contentIndent)));
+ 				nextLineIndex += 1;
+@@ -908,7 +930,7 @@ function buildNestedStructure(items, baseIndent, lexer) {
+ 				raw: mainText,
+ 				tokens: lexer.inlineTokens(mainText)
+ 			});
+-			const additionalContent = blockLines.join("\n").trim();
++			const additionalContent = joinBlockLines(blockLines);
+ 			if (additionalContent) {
+ 				const blockTokens = lexer.blockTokens(additionalContent);
+ 				tokens.push(...blockTokens);

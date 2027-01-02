@@ -254,11 +254,9 @@ export const CodeBlockExtension = CodeBlockLowlight.extend({
     };
   },
   parseMarkdown(token, helpers) {
-    // Same acceptance rule as @tiptap/extension-code-block: fenced or indented.
-    const raw = token.raw ?? "";
-    if (!raw.startsWith("```") && !raw.startsWith("~~~") && token.codeBlockStyle !== "indented") {
-      return [];
-    }
+    // Unlike @tiptap/extension-code-block, accept every `code` token: marked
+    // only emits them for block code, and checking that `raw` starts with the
+    // fence drops valid blocks whose fence is indented (#14437).
     return helpers.createNode(
       "codeBlock",
       splitFenceInfo(token.lang),
