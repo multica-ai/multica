@@ -146,7 +146,7 @@ Token usage, cost, and failures across runs are summarized per workspace on the 
 
 For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time.
 
-On Web and Desktop, click **Runtime quota** near the bottom of the left navigation bar. When both tabs appear, **My online** shows your online runtimes and **Others** shows your offline and shared runtimes. You can also check the runtime list or open a runtime’s details, including on mobile web.
+On Web and Desktop, click **Runtime quota** near the bottom of the left navigation bar. When both tabs appear, **My online** shows your online runtimes and **Others** shows your offline and shared runtimes. You can also check the runtime list or open a runtime’s details, including on mobile web. To keep duplicate or unwanted entries out of the popover, hide individual runtimes from each card or via **Hide from quota panel** on the runtime’s details page, and restore them from the hidden section at the bottom; this is a personal, cross-device display preference and does not affect quota checks, task scheduling, or other members.
 
 Claude Code updates from rate-limit events emitted while running tasks; Codex, Antigravity (`agy` 1.5.22+), and Grok CLI are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier `agy` builds skip background quota checks. API-key accounts have no plan limits to show.
 
