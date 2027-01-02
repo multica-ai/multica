@@ -152,6 +152,8 @@ function emitApp(event: string, ...args: unknown[]) {
 function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   const send = vi.fn();
   const closedListeners: Array<() => void> = [];
+  const listeners = new Map<string, Handler[]>();
+  const hooks = new Map<number, Array<(wParam: Buffer, lParam: Buffer) => void>>();
   let destroyed = false;
   let minimized = Boolean(options?.minimized);
   const webContents = {
@@ -162,8 +164,19 @@ function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
     isDestroyed: () => destroyed,
     isFocused: () => Boolean(options?.focused),
     isMinimized: () => minimized,
+    on: (event: string, listener: Handler) => {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+    },
     once: (event: string, listener: () => void) => {
       if (event === "closed") closedListeners.push(listener);
+    },
+    isWindowMessageHooked: (message: number) => hooks.has(message),
+    hookWindowMessage: (message: number, cb: (wParam: Buffer, lParam: Buffer) => void) => {
+      const list = hooks.get(message) ?? [];
+      list.push(cb);
+      hooks.set(message, list);
     },
     webContents,
   } as unknown as BrowserWindow;
@@ -171,6 +184,14 @@ function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   return {
     win,
     send,
+    emit: (event: string) => {
+      for (const listener of listeners.get(event) ?? []) {
+        listener({ preventDefault: vi.fn() });
+      }
+    },
+    sendWindowMessage: (message: number, wParam: Buffer, lParam: Buffer = Buffer.alloc(8)) => {
+      for (const cb of hooks.get(message) ?? []) cb(wParam, lParam);
+    },
     setMinimized: (next: boolean) => {
       minimized = next;
     },
@@ -814,6 +835,67 @@ describe("Windows update installation", () => {
       await invokeIpc("updater:install");
       expect(ctx.quitAndInstall).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it("skips quit-time and manual installs during Windows OS session end", async () => {
+    const gate = makeGate();
+    const main = makeWindow();
+    const updater = setupAutoUpdater(() => [main.win], { daemonGate: gate, platform: "win32" });
+    emitUpdater("update-downloaded", { version: "0.7.1" });
+    expect(updater.quitUpdate()).toBe("automatic");
+    expect(updater.isSessionEnding()).toBe(false);
+
+    main.emit("query-session-end");
+    expect(updater.isSessionEnding()).toBe(true);
+    expect(updater.quitUpdate()).toBeUndefined();
+
+    updater.quitAfterConfirmation(true);
+    expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+    expect(ctx.appQuit).toHaveBeenCalledTimes(1);
+
+    await invokeIpc("updater:install");
+    expect(gate.prepare).not.toHaveBeenCalled();
+    expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("restores quit-time install if Windows shutdown is cancelled via WM_ENDSESSION(FALSE)", () => {
+    const gate = makeGate();
+    const main = makeWindow();
+    const updater = setupAutoUpdater(() => [main.win], { daemonGate: gate, platform: "win32" });
+    emitUpdater("update-downloaded", { version: "0.7.1" });
+
+    main.emit("query-session-end");
+    expect(updater.isSessionEnding()).toBe(true);
+    expect(updater.quitUpdate()).toBeUndefined();
+
+    main.sendWindowMessage(0x0016, Buffer.alloc(8));
+    expect(updater.isSessionEnding()).toBe(false);
+    expect(updater.quitUpdate()).toBe("automatic");
+
+    updater.quitAfterConfirmation(true);
+    expect(ctx.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("aborts an in-flight install cleanly without spawning NSIS if Windows shutdown begins mid-preparation", async () => {
+    const gate = makeGate();
+    let resolvePrep!: (value: { kind: "ready" }) => void;
+    gate.prepare.mockImplementation(() => new Promise((resolve) => { resolvePrep = resolve; }));
+    const main = makeWindow();
+    setupAutoUpdater(() => [main.win], { daemonGate: gate, platform: "win32" });
+    emitUpdater("update-downloaded", { version: "0.7.1" });
+
+    const manual = invokeIpc("updater:install");
+    await vi.advanceTimersByTimeAsync(0);
+
+    main.emit("query-session-end");
+    main.emit("session-end");
+    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
+
+    resolvePrep({ kind: "ready" });
+    await manual;
+    expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+    expect(gate.resumeAfterAbortedInstall).not.toHaveBeenCalled();
+    expect(ctx.appQuit).toHaveBeenCalledTimes(1);
   });
 });
 

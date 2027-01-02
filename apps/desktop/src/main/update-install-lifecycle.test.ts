@@ -21,6 +21,7 @@ const ctx = vi.hoisted(() => ({
   stopFails: false,
   processAlive: true,
   autoStop: false,
+  confirmQuitWhenIdle: true,
   quits: 0,
   stops: 0,
   starts: 0,
@@ -83,7 +84,11 @@ vi.mock("fs", () => ({
 vi.mock("fs/promises", () => ({
   readFile: vi.fn(async (path: string) => {
     if (path.endsWith("desktop_prefs.json")) {
-      return JSON.stringify({ autoStart: true, autoStop: ctx.autoStop });
+      return JSON.stringify({
+        autoStart: true,
+        autoStop: ctx.autoStop,
+        confirmQuitWhenIdle: ctx.confirmQuitWhenIdle,
+      });
     }
     if (path.endsWith("daemon.pid")) return "4242";
     return JSON.stringify({ server_url: "https://review.invalid" });
@@ -145,10 +150,43 @@ function setPlatform(value: NodeJS.Platform) {
   Object.defineProperty(process, "platform", { value });
 }
 
-async function setupRealGate() {
+function makeSessionWindow() {
+  const listeners = new Map<string, Handler[]>();
+  const hooks = new Map<number, Array<(wParam: Buffer, lParam: Buffer) => void>>();
+  const win = {
+    isDestroyed: () => false,
+    isVisible: () => true,
+    setProgressBar: vi.fn(),
+    on: (event: string, listener: Handler) => {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+    },
+    once: vi.fn(),
+    isWindowMessageHooked: (message: number) => hooks.has(message),
+    hookWindowMessage: (message: number, cb: (wParam: Buffer, lParam: Buffer) => void) => {
+      hooks.set(message, [...(hooks.get(message) ?? []), cb]);
+    },
+    webContents: {
+      isDestroyed: () => false,
+      send: vi.fn(),
+    },
+  } as unknown as import("electron").BrowserWindow;
+  return {
+    win,
+    emit: (event: string) => {
+      for (const listener of listeners.get(event) ?? []) listener({ preventDefault: vi.fn() });
+    },
+    sendWmEndSession: (ending: boolean) => {
+      const wParam = Buffer.alloc(8);
+      if (ending) wParam[0] = 1;
+      for (const cb of hooks.get(0x0016) ?? []) cb(wParam, Buffer.alloc(8));
+    },
+  };
+}
+
+async function setupRealGate(windows: import("electron").BrowserWindow[] = []) {
   const manager = await import("./daemon-manager");
   const { setupAutoUpdater } = await import("./updater");
-  const updater = setupAutoUpdater(() => [], {
+  const updater = setupAutoUpdater(() => windows, {
     platform: "win32",
     daemonGate: {
       prepare: manager.prepareDaemonForUpdateInstall,
@@ -156,7 +194,7 @@ async function setupRealGate() {
       confirmInstallWhileBusy: async () => false,
     },
   });
-  manager.setupDaemonManager(() => null, undefined, { updater });
+  manager.setupDaemonManager(() => windows[0] ?? null, () => windows, { updater });
   await ctx.ipc.get("daemon:set-target-api-url")!({}, "https://review.invalid");
   await ipc("daemon:auto-start");
   await vi.advanceTimersByTimeAsync(0);
@@ -171,6 +209,7 @@ beforeEach(() => {
   ctx.updaterListeners.clear();
   ctx.ipc.clear();
   ctx.autoStop = false;
+  ctx.confirmQuitWhenIdle = true;
   ctx.busyFromRead = Infinity;
   ctx.stopFails = false;
   ctx.quits = 0;
@@ -336,5 +375,64 @@ describe("Windows update and daemon lifecycle coordination", () => {
     await restart;
     await vi.advanceTimersByTimeAsync(0);
     expect(ctx.stops).toBe(stopsBeforeInstall);
+  });
+
+  it.each([false, true])(
+    "quits without dialog or installer during Windows OS shutdown (confirmQuitWhenIdle=%s)",
+    async (confirmQuitWhenIdle) => {
+      ctx.confirmQuitWhenIdle = confirmQuitWhenIdle;
+      const sessionWindow = makeSessionWindow();
+      await setupRealGate([sessionWindow.win]);
+      downloaded();
+
+      sessionWindow.emit("query-session-end");
+      sessionWindow.emit("session-end");
+      const event = emitQuit();
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(ctx.show).not.toHaveBeenCalled();
+      expect(ctx.install).not.toHaveBeenCalled();
+      expect(ctx.stops).toBe(0);
+      expect(ctx.quits).toBe(1);
+    },
+  );
+
+  it("resumes quit-time update installation if Windows shutdown is cancelled", async () => {
+    ctx.confirmQuitWhenIdle = false;
+    ctx.processAlive = false;
+    const sessionWindow = makeSessionWindow();
+    await setupRealGate([sessionWindow.win]);
+    downloaded();
+
+    sessionWindow.emit("query-session-end");
+    sessionWindow.sendWmEndSession(false);
+
+    expect(emitQuit().defaultPrevented).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ctx.stops).toBe(1);
+    expect(ctx.install).toHaveBeenCalledExactlyOnceWith(false);
+    expect(ctx.quits).toBe(1);
+  });
+
+  it("aborts an in-flight manual install without launching NSIS if Windows shutdown begins mid-stop", async () => {
+    const sessionWindow = makeSessionWindow();
+    await setupRealGate([sessionWindow.win]);
+    downloaded();
+
+    const install = ipc("updater:install");
+    await vi.advanceTimersByTimeAsync(500);
+
+    sessionWindow.emit("query-session-end");
+    sessionWindow.emit("session-end");
+    expect(emitQuit().defaultPrevented).toBe(false);
+
+    ctx.processAlive = false;
+    await vi.advanceTimersByTimeAsync(500);
+    await install;
+
+    expect(ctx.install).not.toHaveBeenCalled();
+    expect(ctx.starts).toBe(0);
+    expect(ctx.quits).toBeGreaterThanOrEqual(1);
   });
 });
