@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
-import { Filter, RotateCcw, Search } from "@multica/ui/icons";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
 import { DUE_DATE_FILTERS, FILTER_NONE_VALUE } from "@multica/core/issues/stores/filter-tree";
 import {
@@ -26,28 +25,19 @@ import { archivedInboxFacetsOptions } from "@multica/core/inbox/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { InboxItem } from "@multica/core/types";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
-import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
-import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
+  FilterMenu,
+  FilterMenuValueItem,
+  useFilterMenuState,
+  type FilterMenuDimension,
+  type FilterMenuGroup,
+  type FilterMenuOpener,
+  type FilterMenuValueHit,
+} from "../../common/filter-menu";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import { StatusIcon } from "../../issues/components/status-icon";
-import { FilterOperator } from "../../issues/components/filter-chips-bar";
-import { matchesFilterQuery, useFilterValueCatalog } from "../../issues/components/filter-field-options";
-import { stopMenuSearchKeys } from "../../issues/components/advanced-filter-panel";
+import { useFilterValueCatalog } from "../../issues/components/filter-field-options";
 import {
   ActorSubContent,
   FilterOperatorToggle,
@@ -77,6 +67,7 @@ const ISSUE_KEYS: readonly InboxFilterKey[] = [
   "label",
   "dueDate",
 ];
+const ALL_KEYS: readonly InboxFilterKey[] = [...NOTIFICATION_KEYS, ...ISSUE_KEYS];
 
 function toMap(record: Record<string, number> | undefined): Map<string, number> {
   return new Map(Object.entries(record ?? {}));
@@ -98,27 +89,24 @@ function ValueItem({
 }) {
   const { t } = useT("inbox");
   return (
-    <DropdownMenuCheckboxItem checked={checked} onCheckedChange={onToggle} className={FILTER_ITEM_CLASS}>
-      <HoverCheck checked={checked} />
-      {icon}
-      <span className="truncate">{label}</span>
-      {count != null && count > 0 && (
-        <span className="ml-auto pl-3 text-caption text-muted-foreground">
-          {t(($) => $.filters.notification_count, { count })}
-        </span>
-      )}
-    </DropdownMenuCheckboxItem>
+    <FilterMenuValueItem
+      checked={checked}
+      onToggle={onToggle}
+      icon={icon}
+      label={label}
+      trailing={
+        count != null && count > 0 ? (
+          <span className="ml-auto pl-3 text-caption text-muted-foreground">
+            {t(($) => $.filters.notification_count, { count })}
+          </span>
+        ) : undefined
+      }
+    />
   );
 }
 
 /** Opens the filter from another control, such as an item of a section's ⋯ menu. */
-export interface InboxFilterMenuOpener {
-  /** Open from this control; opening from the menu's own trigger leaves it false. */
-  open: boolean;
-  onClose: () => void;
-  /** The control the menu hangs from and hands focus back to while opened from it. */
-  anchor: RefObject<HTMLElement | null>;
-}
+export type InboxFilterMenuOpener = FilterMenuOpener;
 
 /**
  * The inbox filter, shaped like the issue filter: search, the dimensions in
@@ -164,61 +152,18 @@ export function InboxFilterMenu({
   const store = useInboxFilterStore.getState();
   const clearPriorityFilters = useInboxFilterStore((state) => state.clearPriorityFilters);
   const clearIssueFieldFilters = useInboxFilterStore((state) => state.clearIssueFieldFilters);
-  const [ownOpen, setOwnOpen] = useState(false);
-  const open = ownOpen || (opener?.open ?? false);
-  // Kept from the moment the menu opens: the opener closes first, the menu's
-  // close and focus return after.
-  const [fromOpener, setFromOpener] = useState(false);
-  // The body is built only while the menu is open or closing: the trigger
-  // also sits in the always-mounted Work panel, which re-renders often.
-  const [bodyMounted, setBodyMounted] = useState(false);
-  const [search, setSearch] = useState("");
-  const [activeAtOpen, setActiveAtOpen] = useState<ReadonlySet<InboxFilterKey> | null>(null);
-  const query = search.trim().toLowerCase();
-  const [wasOpen, setWasOpen] = useState(false);
   const { getActorName, getActorInitials, getActorAvatarUrl } = useActorName();
 
   const effectiveFilters = useMemo(
     () => effectiveInboxFilters(filters, { priority: priorityFilterSupport, issueFields: issueFieldsSupport, archived }),
     [filters, priorityFilterSupport, issueFieldsSupport, archived],
   );
-  const facetsQuery = useQuery({ ...archivedInboxFacetsOptions(wsId, effectiveFilters), enabled: archived && open });
+  const menuState = useFilterMenuState<InboxFilterKey>(activeInboxFilterKeys(effectiveFilters), opener);
+  const facetsQuery = useQuery({ ...archivedInboxFacetsOptions(wsId, effectiveFilters), enabled: archived && menuState.open });
   const facets = archived ? facetsQuery.data : undefined;
   const activeCount = inboxFilterCount(effectiveFilters);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) setBodyMounted(true);
-    if (open) setFromOpener(!ownOpen);
-    setActiveAtOpen(open ? new Set(activeInboxFilterKeys(effectiveFilters)) : null);
-    if (!open) setSearch("");
-  }
   const chips = useInboxFilterChips(wsId, effectiveFilters);
-  const chipByKey = new Map(chips.map((chip) => [chip.key, chip]));
-
-  const issueFieldsSupported = issueFieldsSupport === "supported";
-  // An older archive server ignores type, received and "is not"; offering
-  // them there would answer a different question than the one asked.
-  const serverOnlySupported = !archived || issueFieldsSupported;
-  const available = (key: InboxFilterKey) => {
-    switch (key) {
-      case "priority":
-        return priorityFilterSupport === "supported";
-      case "agent":
-        return !archived;
-      case "actor":
-        return actorOptions.length > 0;
-      case "project":
-      case "assignee":
-      case "label":
-      case "dueDate":
-        return issueFieldsSupported;
-      case "type":
-      case "received":
-        return serverOnlySupported;
-      default:
-        return true;
-    }
-  };
+  const chipByKey = new Map(chips.map((chip) => [chip.key as InboxFilterKey, chip]));
 
   // A workspace keeps its filters while its backend changes (Desktop server
   // switch, self-hosted downgrade, rolling deployment). Drop a selection only
@@ -235,8 +180,8 @@ export function InboxFilterMenu({
   // Counts are faceted: each respects every other active dimension while
   // ignoring its own, so it says how many rows selecting that value shows.
   const localCounts = useMemo(
-    () => (archived || !open ? null : inboxFacetCounts(items, effectiveFilters, { activeIssueIds })),
-    [archived, open, items, effectiveFilters, activeIssueIds],
+    () => (archived || !menuState.open ? null : inboxFacetCounts(items, effectiveFilters, { activeIssueIds })),
+    [archived, menuState.open, items, effectiveFilters, activeIssueIds],
   );
   const counts = {
     types: archived ? toMap(facets?.types) : localCounts?.types ?? NO_COUNTS,
@@ -276,7 +221,32 @@ export function InboxFilterMenu({
       })
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [items, getActorName, archived, facets, filters.actors]);
-  const valueCatalog = useFilterValueCatalog(query.length > 0);
+  const valueCatalog = useFilterValueCatalog(menuState.query.length > 0);
+
+  const issueFieldsSupported = issueFieldsSupport === "supported";
+  // An older archive server ignores type, received and "is not"; offering
+  // them there would answer a different question than the one asked.
+  const serverOnlySupported = !archived || issueFieldsSupported;
+  const available = (key: InboxFilterKey) => {
+    switch (key) {
+      case "priority":
+        return priorityFilterSupport === "supported";
+      case "agent":
+        return !archived;
+      case "actor":
+        return actorOptions.length > 0;
+      case "project":
+      case "assignee":
+      case "label":
+      case "dueDate":
+        return issueFieldsSupported;
+      case "type":
+      case "received":
+        return serverOnlySupported;
+      default:
+        return true;
+    }
+  };
 
   const isSelected = (dimension: InboxListDimension, value: string) =>
     inboxFilterValues(effectiveFilters, dimension).includes(value);
@@ -474,51 +444,35 @@ export function InboxFilterMenu({
 
   // Directory-backed submenus bring their own search and padding.
   const flushContent = (key: InboxFilterKey) => key === "project" || key === "assignee" || key === "label";
-  const section = (key: InboxFilterKey) => {
-    const Icon = INBOX_FILTER_ICONS[key];
+  const dimensions: FilterMenuDimension<InboxFilterKey>[] = ALL_KEYS.filter(available).map((key) => {
     const chip = chipByKey.get(key);
-    return (
-      <DropdownMenuSub key={key}>
-        <DropdownMenuSubTrigger>
-          <Icon className="size-3.5" />
-          <span className="flex-1">{labels.dimension[key]}</span>
-          {chip && (
-            <span className="ml-3 flex min-w-0 items-center gap-1 text-caption">
-              <FilterOperator negated={chip.negated} />
-              <span className="max-w-40 truncate font-medium text-primary">{chip.value}</span>
-            </span>
-          )}
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className={cn("w-auto min-w-52", flushContent(key) && "p-0")}>
-          {submenuBody(key)}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-    );
-  };
+    return {
+      key,
+      icon: INBOX_FILTER_ICONS[key],
+      label: labels.dimension[key],
+      activeSummary: chip ? { value: chip.value, negated: chip.negated } : undefined,
+      flushContent: flushContent(key),
+      renderSubmenu: () => submenuBody(key),
+    };
+  });
 
-  // The dimensions in use when the menu opened go first; membership is
-  // taken at open, so a row never jumps out from under the pointer.
-  const activeKeys = activeAtOpen ?? new Set(activeInboxFilterKeys(effectiveFilters));
-  const group = (title: string, keys: readonly InboxFilterKey[]) => {
-    const shown = keys.filter((key) => available(key) && !activeKeys.has(key));
-    if (shown.length === 0) return null;
-    return (
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>{title}</DropdownMenuLabel>
-        {shown.map(section)}
-      </DropdownMenuGroup>
-    );
-  };
+  const groups: FilterMenuGroup<InboxFilterKey>[] = [
+    { title: t(($) => $.filters.section_notification), keys: NOTIFICATION_KEYS },
+    { title: t(($) => $.filters.section_issue), keys: ISSUE_KEYS },
+  ];
 
   // Search: matching fields keep their submenus; matching values become
   // one-click rows that read as the condition they add.
-  const allKeys = [...NOTIFICATION_KEYS, ...ISSUE_KEYS].filter(available);
-  const fieldHits = query ? allKeys.filter((key) => matchesFilterQuery(labels.dimension[key], query)) : [];
-  type ValueHit = { key: InboxFilterKey; value: string; label: string; icon: ReactNode; checked: boolean; onToggle: () => void };
-  const valueHits: ValueHit[] = [];
-  if (query) {
-    const listHit = (key: InboxListDimension, value: string, label: string, icon: ReactNode) => ({
-      key, value, label, icon, checked: isSelected(key, value), onToggle: () => toggle(key, value),
+  const valueHits: FilterMenuValueHit<InboxFilterKey>[] = [];
+  if (menuState.query) {
+    const listHit = (key: InboxListDimension, value: string, label: string, icon: ReactNode): FilterMenuValueHit<InboxFilterKey> => ({
+      key,
+      value,
+      label,
+      icon,
+      checked: isSelected(key, value),
+      negated: effectiveFilters.negated.includes(key),
+      onToggle: () => toggle(key, value),
     });
     if (available("unread")) {
       valueHits.push({
@@ -558,168 +512,45 @@ export function InboxFilterMenu({
       for (const option of valueCatalog(dimension)) valueHits.push(listHit(dimension, option.value, option.label, option.icon));
     }
   }
-  const matchedValues = valueHits.filter((hit) => matchesFilterQuery(hit.label, query)).slice(0, 50);
-
-  const menuBody = !bodyMounted ? null : query ? (
-    <>
-      {fieldHits.length > 0 && (
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{tIssues(($) => $.filters.search_fields)}</DropdownMenuLabel>
-          {fieldHits.map(section)}
-        </DropdownMenuGroup>
-      )}
-      {fieldHits.length > 0 && matchedValues.length > 0 && <DropdownMenuSeparator />}
-      {matchedValues.length > 0 && (
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{tIssues(($) => $.filters.search_values)}</DropdownMenuLabel>
-          {matchedValues.map((hit) => {
-            const FieldIcon = INBOX_FILTER_ICONS[hit.key];
-            return (
-              <DropdownMenuCheckboxItem
-                key={`${hit.key}:${hit.value}`}
-                checked={hit.checked}
-                onCheckedChange={hit.onToggle}
-                className={FILTER_ITEM_CLASS}
-              >
-                <HoverCheck checked={hit.checked} />
-                <FieldIcon className="size-3.5 text-muted-foreground" />
-                <span className="shrink-0 text-muted-foreground">{labels.dimension[hit.key]}</span>
-                <FilterOperator negated={effectiveFilters.negated.includes(hit.key as InboxListDimension)} />
-                {hit.icon}
-                <span className="truncate">{hit.label}</span>
-              </DropdownMenuCheckboxItem>
-            );
-          })}
-        </DropdownMenuGroup>
-      )}
-      {fieldHits.length === 0 && matchedValues.length === 0 && (
-        <div className="px-2 py-3 text-center text-body text-muted-foreground">
-          {tIssues(($) => $.filters.no_results)}
-        </div>
-      )}
-    </>
-  ) : (
-    <>
-      {activeKeys.size > 0 && (
-        <>
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{tIssues(($) => $.filters.active_section)}</DropdownMenuLabel>
-            {[...NOTIFICATION_KEYS, ...ISSUE_KEYS].filter((key) => available(key) && activeKeys.has(key)).map(section)}
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-        </>
-      )}
-      {group(t(($) => $.filters.section_notification), NOTIFICATION_KEYS)}
-      {group(t(($) => $.filters.section_issue), ISSUE_KEYS)}
-      {activeCount > 0 && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => store.clearFilters(wsId)}>
-            <RotateCcw className="size-3.5" />
-            {tIssues(($) => $.filters.reset)}
-          </DropdownMenuItem>
-        </>
-      )}
-    </>
-  );
 
   const triggerLabel =
     activeCount > 0
       ? t(($) => $.filters.active_count, { count: activeCount })
       : t(($) => $.filters.tooltip);
 
+  const headerNotice =
+    archived && (facetsQuery.isLoading || facetsQuery.isError) ? (
+      <>
+        {facetsQuery.isLoading && (
+          <p role="status" className="px-2 py-1 text-caption text-muted-foreground">
+            {t(($) => $.list.loading_more)}
+          </p>
+        )}
+        {facetsQuery.isError && (
+          <div className="px-2 py-1">
+            <p role="alert" className="text-caption text-destructive">
+              {t(($) => $.errors.filters_load_failed)}
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => { void facetsQuery.refetch(); }}>
+              {t(($) => $.list.retry)}
+            </Button>
+          </div>
+        )}
+      </>
+    ) : undefined;
+
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChangeComplete={(next) => {
-        if (!next) setBodyMounted(false);
-      }}
-      onOpenChange={(next) => {
-        setOwnOpen(next);
-        if (!next) opener?.onClose();
-      }}
-    >
-      {sectionTrigger ? (
-        // Hidden rather than unmounted: without a mounted trigger, opening a
-        // submenu closes the whole menu.
-        <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              aria-label={triggerLabel}
-              className={cn(
-                sectionTrigger.className,
-                "data-popup-open:bg-surface-selected data-popup-open:opacity-100",
-                activeCount > 0 ? sectionTrigger.activeClassName : "data-popup-open:text-foreground",
-              )}
-              // Kept while the menu is open, so clearing the last filter
-              // inside it does not pull the trigger out from under it.
-              hidden={!!opener && activeCount === 0 && !(open && activeAtOpen !== null && activeAtOpen.size > 0)}
-            />
-          }
-        >
-          <Filter className="size-3.5" />
-          {activeCount > 0 && (
-            <span className="text-caption tabular-nums">{activeCount}</span>
-          )}
-        </DropdownMenuTrigger>
-      ) : (
-        <DropdownMenuTrigger
-          render={
-            <IconButton
-              variant={activeCount > 0 ? "default" : "ghost"}
-              size="icon-sm"
-              label={triggerLabel}
-              tooltipSide="bottom"
-              className={cn(
-                "text-muted-foreground",
-                activeCount > 0 &&
-                  "w-auto gap-1 bg-brand px-2 text-white hover:bg-brand/90",
-              )}
-            />
-          }
-        >
-          <Filter className="size-4" />
-          {activeCount > 0 && (
-            <span className="text-caption tabular-nums">{activeCount}</span>
-          )}
-        </DropdownMenuTrigger>
-      )}
-      <DropdownMenuContent
-        side={sectionTrigger ? "right" : undefined}
-        align={sectionTrigger ? "start" : "end"}
-        sideOffset={sectionTrigger ? 8 : undefined}
-        anchor={fromOpener ? opener?.anchor : undefined}
-        // Back to the opener, also when the trigger hides as the last filter clears.
-        finalFocus={fromOpener || activeCount === 0 ? opener?.anchor : undefined}
-        className="w-auto min-w-64 p-0"
-      >
-        <div data-filter-search className="flex items-center gap-1.5 border-b border-foreground/5 px-2.5 py-2">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={stopMenuSearchKeys}
-            placeholder={tIssues(($) => $.filters.search_placeholder)}
-            aria-label={tIssues(($) => $.filters.search_placeholder)}
-            className="w-full bg-transparent text-body outline-none placeholder:text-muted-foreground"
-            autoFocus
-          />
-        </div>
-        <div className="max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1">
-          {archived && facetsQuery.isLoading && (
-            <p role="status" className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.list.loading_more)}</p>
-          )}
-          {archived && facetsQuery.isError && (
-            <div className="px-2 py-1">
-              <p role="alert" className="text-caption text-destructive">{t(($) => $.errors.filters_load_failed)}</p>
-              <Button variant="ghost" size="sm" onClick={() => { void facetsQuery.refetch(); }}>{t(($) => $.list.retry)}</Button>
-            </div>
-          )}
-          {menuBody}
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <FilterMenu
+      state={menuState}
+      activeCount={activeCount}
+      triggerLabel={triggerLabel}
+      dimensions={dimensions}
+      groups={groups}
+      valueHits={valueHits}
+      onReset={() => store.clearFilters(wsId)}
+      headerNotice={headerNotice}
+      sectionTrigger={sectionTrigger}
+      opener={opener}
+    />
   );
 }
