@@ -15,6 +15,8 @@ import (
 func TestLoginAccessAllowlist(t *testing.T) {
 	t.Setenv("RESEND_API_KEY", "")
 	t.Setenv("SMTP_HOST", "")
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("MAILGUN_DOMAIN", "")
 	a, err := auth.ParseAccessAllowlist("*@allowed.example,solo@other.example", nil)
 	if err != nil {
 		t.Fatal(err)

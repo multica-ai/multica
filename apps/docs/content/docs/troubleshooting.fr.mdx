@@ -283,7 +283,7 @@ Pour les instances auto-hébergées, consultez [Embedding Multica in Another Sit
 </Accordion>
 <Accordion title="Les e-mails de code de vérification et d'invitation ne sont pas reçus" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
-Consultez d'abord le journal de démarrage du backend. Il indique si le serveur utilise `SMTP relay`, `Resend API` ou `DEV mode` :
+Consultez d'abord le journal de démarrage du backend. Il indique si le serveur utilise `SMTP relay`, `Resend API`, `Mailgun API` ou `DEV mode`.
 
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
@@ -292,9 +292,10 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 - **DEV mode** : aucun e-mail n'est envoyé ; les codes de vérification et les liens d'invitation sont écrits dans le journal du backend. Les propriétaires et administrateurs peuvent aussi copier le [lien d’invitation](/members-roles) dans Paramètres → Membres.
 - **Resend** : vérifiez que la clé d'API est valide et que le domaine de l'adresse de l'expéditeur est vérifié.
+- Avec **Mailgun**, vérifiez que la clé d’API autorise l’envoi depuis `MAILGUN_DOMAIN`, que le domaine est vérifié, que `MAILGUN_REGION` correspond à sa région et que l’adresse d’expéditeur est valide pour ce domaine. Vérifiez aussi que le backend peut joindre l’API Mailgun via HTTPS.
 - **SMTP** : vérifiez l'hôte, le port, les identifiants et l'adresse de l'expéditeur, et utilisez le journal d'erreurs pour déterminer si l'échec est survenu à l'étape de la connexion, de TLS, de l'authentification ou de la remise.
 
-Lorsque `SMTP_HOST` et Resend sont tous deux configurés, Multica privilégie SMTP. Pour la configuration, consultez [Connexion et inscription](/auth-setup#codes-de-vérification-par-e-mail).
+Les e-mails peuvent être envoyés via SMTP, Resend ou l’API HTTP de Mailgun. Multica choisit le premier service configuré dans l’ordre `SMTP_HOST`, `RESEND_API_KEY`, puis `MAILGUN_API_KEY`. Un échec d’envoi ne déclenche aucun changement de service. Pour la configuration, consultez [Connexion et inscription](/auth-setup#codes-de-vérification-par-e-mail).
 
 <Callout type="warning">
 En production, ne vous fiez pas aux codes écrits dans le journal et n'activez pas le code de test local fixe.

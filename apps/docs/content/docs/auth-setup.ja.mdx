@@ -14,7 +14,7 @@ Multica はデフォルトでメール認証コードによるログインを使
 
 ユーザーがメールアドレスを入力すると、Multica は 6 桁の認証コードを送信します（メールアドレスごとに 60 秒につき最大 1 回、24 時間以内に 10 回送信した後は 1 時間につき最大 1 回。コードでのログインに成功すると回数はリセットされ、同じアドレスの `+tag` 付き表記はまとめて数えます。新しいコードを発行すると未使用の古いコードは無効になります）。コードは 10 分間有効で最大 5 回まで検証でき、複数のコードをまたいで 10 回連続して失敗するとそのメールアドレスの検証が 15 分間ロックされます。コードはメールアドレスに紐付いた HMAC-SHA256 ダイジェストとして保存されます（`MULTICA_VERIFICATION_CODE_SECRET`、未設定時は `JWT_SECRET` から導出）。検証に成功するとブラウザにログイン cookie が発行されます。
 
-メールは Resend または SMTP で送信できます。両方を設定した場合は `SMTP_HOST` が優先されます。
+メールは SMTP、Resend、Mailgun HTTP API で送信できます。Multica は `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` の順で、最初に設定されているサービスを選択します。送信に失敗しても別のサービスには切り替わりません。
 
 ### Resend を使う
 
@@ -42,6 +42,21 @@ API サービスを再起動します。
 </Steps>
 
 `RESEND_FROM_EMAIL` は、Resend で検証済みのドメインに属している必要があります。
+
+### Mailgun を使う
+
+[Mailgun](https://www.mailgun.com/) で送信ドメインを検証し、そのドメインからの送信権限を持つ API key を作成します。次の変数を設定して API サービスを再起動します。
+
+```dotenv
+MAILGUN_API_KEY=<mailgun-api-key>
+MAILGUN_DOMAIN=mail.example.com
+MAILGUN_FROM_EMAIL=noreply@mail.example.com
+MAILGUN_REGION=us
+```
+
+`MAILGUN_API_KEY` と `MAILGUN_DOMAIN` は両方必須です。片方だけが設定され、SMTP と Resend が未設定の場合、送信は設定エラーとなり、認証コードはログに書き込まれません。
+
+EU リージョンのドメインには `MAILGUN_REGION=eu` を指定します。デフォルトは `us` です。`MAILGUN_FROM_EMAIL` が空の場合、送信元は `noreply@<MAILGUN_DOMAIN>` になります。Mailgun を選択するには `SMTP_HOST` と `RESEND_API_KEY` を空にします。HTTPS で送信するため、SMTP 接続は不要です。
 
 ### SMTP を使う
 
@@ -77,7 +92,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 サーバーは起動しますが、認証コードと招待リンクはログに書き込まれ、メールは送信されません。このモードはローカル開発専用です。オーナーと管理者は設定 → メンバーで承認待ちの[招待リンク](/members-roles)もコピーできます。
 
-起動ログには、現在使っているのが `Resend API`、`SMTP relay`、`DEV mode` のどれかが表示されます。
+起動ログには、現在使っているのが `Resend API`、`Mailgun API`、`SMTP relay`、`DEV mode` のどれかが表示されます。
 
 ## ローカル固定認証コード
 

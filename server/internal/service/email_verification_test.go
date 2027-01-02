@@ -28,12 +28,14 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 // TestSendVerificationCodePreservesSelfHostLogFallback ensures that when
-// neither SMTP nor Resend is configured (documented Docker/Helm self-host
+// no email provider is configured (documented Docker/Helm self-host
 // first-login path, where APP_ENV defaults to production), generated codes are
 // still printed to stdout so operators can sign in.
 func TestSendVerificationCodePreservesSelfHostLogFallback(t *testing.T) {
 	t.Setenv("RESEND_API_KEY", "")
 	t.Setenv("SMTP_HOST", "")
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("MAILGUN_DOMAIN", "")
 
 	const code = "739204"
 	for _, appEnv := range []string{"", "production", "development"} {

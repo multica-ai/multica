@@ -97,6 +97,8 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 
 ## メールとログイン
 
+メールは SMTP、Resend、Mailgun HTTP API で送信できます。Multica は `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` の順で、最初に設定されているサービスを選択します。送信に失敗しても別のサービスには切り替わりません。
+
 ### Resend
 
 | 変数 | デフォルト | 説明 |
@@ -104,9 +106,20 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `RESEND_API_KEY` | 空 | 設定すると Resend が有効になります |
 | `RESEND_FROM_EMAIL` | `noreply@multica.ai` | 送信元アドレス。検証済みドメインに属している必要があります |
 
+### Mailgun
+
+`MAILGUN_API_KEY` と `MAILGUN_DOMAIN` は両方必須です。片方だけが設定され、SMTP と Resend が未設定の場合、送信は設定エラーとなり、認証コードはログに書き込まれません。
+
+| 変数 | デフォルト | 説明 |
+|---|---|---|
+| `MAILGUN_API_KEY` | 空 | SMTP と Resend が未設定の場合に Mailgun を有効化 |
+| `MAILGUN_DOMAIN` | 空 | 検証済みの Mailgun 送信ドメイン。Mailgun 使用時は必須 |
+| `MAILGUN_FROM_EMAIL` | `noreply@<MAILGUN_DOMAIN>` | 送信元アドレス |
+| `MAILGUN_REGION` | `us` | Mailgun ドメインのリージョン。`us` または `eu` |
+
 ### SMTP
 
-`SMTP_HOST` が空でない限り、SMTP が Resend より優先されます。
+`SMTP_HOST` が空でない限り、SMTP が Resend と Mailgun より優先されます。
 
 | 変数 | デフォルト | 説明 |
 |---|---|---|

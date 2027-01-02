@@ -283,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="認証コードや招待メールが届かない" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
-まず backend の起動ログを確認します。ログには、現在使っているのが `SMTP relay`、`Resend API`、`DEV mode` のどれかが表示されます。
+まず backend の起動ログを確認します。ログには、現在使っているのが `SMTP relay`、`Resend API`、`Mailgun API`、`DEV mode` のどれかが表示されます。
 
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
@@ -292,9 +292,10 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 - **DEV mode**: メールは送信されず、認証コードと招待リンクは backend ログに書き込まれます。オーナーと管理者は設定 → メンバーで承認待ちの[招待リンク](/members-roles)もコピーできます。
 - **Resend**: API key が有効で、送信元アドレスのドメインが検証済みであることを確認します。
+- **Mailgun** を使う場合は、API key に `MAILGUN_DOMAIN` からの送信権限があり、ドメインが検証済みで、`MAILGUN_REGION` がドメインのリージョンと一致し、送信元アドレスがそのドメインで有効であることを確認します。backend から HTTPS で Mailgun API にアクセスできることも確認してください。
 - **SMTP**: ホスト、ポート、資格情報、送信元アドレスを確認し、エラーログから失敗が接続、TLS、認証、配送のどの段階で起きたかを判断します。
 
-`SMTP_HOST` と Resend が両方設定されている場合、Multica は SMTP を優先します。設定方法は[ログインとサインアップ](/auth-setup#メール認証コード)を参照してください。
+メールは SMTP、Resend、Mailgun HTTP API で送信できます。Multica は `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` の順で、最初に設定されているサービスを選択します。送信に失敗しても別のサービスには切り替わりません。設定方法は[ログインとサインアップ](/auth-setup#メール認証コード)を参照してください。
 
 <Callout type="warning">
 プロダクションではログ内の認証コードに依存せず、固定のローカルテスト認証コードも有効にしないでください。

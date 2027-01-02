@@ -56,7 +56,7 @@ multica setup self-host
 
 The installer checks out the self-host assets, pulls the official Multica images from GHCR, and installs the `multica` CLI. On a fresh profile with no URL overrides, `multica setup self-host` connects to localhost. If you already use another server, check the addresses shown before confirming or use a separate [CLI profile](CLI_AND_DAEMON.md#profiles).
 
-Open http://localhost:3000. With SMTP or Resend configured, check your email for the verification code. If neither is configured, copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
+Open http://localhost:3000. With SMTP, Resend, or Mailgun configured, check your email for the verification code. If no provider is configured, copy the generated code from the backend logs. See [Step 2 — Log In](#step-2--log-in) for details.
 
 > **Prerequisites** — Install Git, Docker, and Docker Compose v2 or later. The macOS/Linux installer also uses OpenSSL to generate secrets for a new `.env` file.
 >
@@ -127,7 +127,7 @@ Use the following addresses with the default ports.
 
 Open http://localhost:3000 in your browser. The Docker self-host stack defaults to `APP_ENV=production` (set in `docker-compose.selfhost.yml`), and there is no fixed verification code by default. Pick one of the following to log in:
 
-- **Email (recommended for production)** — Configure SMTP or `RESEND_API_KEY` in `.env`, then run `docker compose -f docker-compose.selfhost.yml up -d backend` to apply the settings. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
+- **Email (recommended for production)** — Configure SMTP, Resend, or Mailgun in `.env`, then run `docker compose -f docker-compose.selfhost.yml up -d backend` to apply the settings. See [Advanced Configuration → Email](SELF_HOSTING_ADVANCED.md#email-required-for-authentication).
 - **Without email configured:** the verification code is generated server-side and printed to the backend container logs (look for `[DEV] Verification code for ...:`). Useful for one-off testing on a single machine.
 - **Deterministic local/private testing:** set `APP_ENV=development` (or `dev`, `local`, `test`) and `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env`, then restart the backend. The fixed code is ignored for any other `APP_ENV` value (including empty or `production`).
 

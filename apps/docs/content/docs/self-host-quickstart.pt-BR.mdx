@@ -262,7 +262,7 @@ Os logs contêm uma linha semelhante a:
 [DEV] Verification code for you@example.com: 123456
 ```
 
-Digite o código e crie seu primeiro espaço de trabalho. Depois que o Resend ou SMTP estiver configurado, os códigos passam a ser enviados por e-mail e os membros não precisam mais ler os logs do contêiner — consulte [Configuração de autenticação](/auth-setup).
+Digite o código e crie seu primeiro espaço de trabalho. Depois que o SMTP, Resend ou Mailgun estiver configurado, os códigos passam a ser enviados por e-mail e os membros não precisam mais ler os logs do contêiner — consulte [Configuração de autenticação](/auth-setup).
 
 <Callout type="warning">
 Implantações auto-hospedadas usam `APP_ENV=production` por padrão, o que desativa códigos de verificação fixos. Não defina `MULTICA_DEV_VERIFICATION_CODE` em uma instância pública.
@@ -487,7 +487,7 @@ O Helm tem seu próprio fluxo de atualização: defina `images.backend.tag` / `i
 | Sintoma | O que verificar primeiro |
 |---|---|
 | `/readyz` não retorna `ok` | Execute `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
-| Nenhum código de verificação chega | Se SMTP ou Resend estiver configurado, verifique a entrega do e-mail. Procure `Verification code` nos logs do backend apenas se nenhum dos dois estiver configurado. |
+| Nenhum código de verificação chega | Se SMTP, Resend ou Mailgun estiver configurado, verifique a entrega do e-mail. Procure `Verification code` nos logs do backend apenas se nenhum serviço de e-mail estiver configurado. |
 | `setup self-host` informa que o servidor está inacessível | No computador que executa a CLI, verifique se `<server-url>/health` retorna HTTP 200 e um JSON com `"status":"ok"`. Veja [Solução de problemas](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
 | O daemon não lista nenhum item em `Agents` | Confirme que as ferramentas de código com IA estão no `PATH` e conectadas, depois execute `multica daemon restart`. |
 | Tarefas permanecem na fila | Execute `multica daemon status` para confirmar se o daemon está em execução e conectado ao espaço de trabalho. |

@@ -262,7 +262,7 @@ The logs contain a line like:
 [DEV] Verification code for you@example.com: 123456
 ```
 
-Enter the code and create your first workspace. Once Resend or SMTP is configured, codes are sent by email and members no longer need to read container logs — see [Auth setup](/auth-setup).
+Enter the code and create your first workspace. Once SMTP, Resend, or Mailgun is configured, codes are sent by email and members no longer need to read container logs — see [Auth setup](/auth-setup).
 
 <Callout type="warning">
 Self-hosted deployments default to `APP_ENV=production`, which disables fixed verification codes. Do not set `MULTICA_DEV_VERIFICATION_CODE` on a public instance.
@@ -487,7 +487,7 @@ Helm has its own upgrade path: set `images.backend.tag` / `images.frontend.tag` 
 | Symptom | Check first |
 |---|---|
 | `/readyz` does not return `ok` | Run `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
-| No verification code arrives | If SMTP or Resend is configured, check email delivery. Only look for `Verification code` in the backend logs when neither is configured. |
+| No verification code arrives | If SMTP, Resend, or Mailgun is configured, check email delivery. Only look for `Verification code` in the backend logs when no email provider is configured. |
 | `setup self-host` reports the server is unreachable | From the CLI machine, check that `<server-url>/health` returns HTTP 200 and JSON containing `"status":"ok"`. See [Troubleshooting](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
 | The daemon lists no `Agents` | Confirm the AI coding tools are on `PATH` and logged in, then run `multica daemon restart`. |
 | Issues stay queued | Run `multica daemon status` to confirm the daemon is running and connected to the workspace. |

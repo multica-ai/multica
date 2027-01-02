@@ -5,8 +5,6 @@ import (
 	"html"
 	"strings"
 	"time"
-
-	"github.com/resend/resend-go/v2"
 )
 
 // Account deletion emails (MUL-10578). Deleting an account cannot be undone,
@@ -75,20 +73,7 @@ func (s *EmailService) deliverAccountEmail(msg OutboundEmail, devLine string) er
 	if sender != nil {
 		return sender(msg)
 	}
-	if s.smtpHost != "" {
-		return s.sendSMTP(msg.To, msg.Subject, msg.HTML)
-	}
-	if s.client == nil {
-		fmt.Println(devLine)
-		return nil
-	}
-	_, err := s.client.Emails.Send(&resend.SendEmailRequest{
-		From:    s.fromEmail,
-		To:      []string{msg.To},
-		Subject: msg.Subject,
-		Html:    msg.HTML,
-	})
-	return err
+	return s.deliver(msg, devLine)
 }
 
 // accountEmailLocale picks the copy for a user's language preference. Locales

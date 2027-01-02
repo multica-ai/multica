@@ -261,7 +261,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 [DEV] Verification code for you@example.com: 123456
 ```
 
-인증 코드를 입력하고 첫 워크스페이스를 만듭니다. Resend 또는 SMTP를 설정하면 이메일로 인증 코드가 전달되므로 멤버가 컨테이너 로그를 읽을 필요가 없습니다. 자세한 내용은 [로그인 및 가입 설정](/auth-setup)을 참고하세요.
+인증 코드를 입력하고 첫 워크스페이스를 만듭니다. SMTP, Resend 또는 Mailgun를 설정하면 이메일로 인증 코드가 전달되므로 멤버가 컨테이너 로그를 읽을 필요가 없습니다. 자세한 내용은 [로그인 및 가입 설정](/auth-setup)을 참고하세요.
 
 <Callout type="warning">
 자체 호스팅 환경은 기본적으로 `APP_ENV=production`을 사용하므로 고정 인증 코드가 활성화되지 않습니다. 공개 인터넷 인스턴스에 `MULTICA_DEV_VERIFICATION_CODE`를 설정하지 마세요.
@@ -486,7 +486,7 @@ Helm은 자체 업그레이드 경로가 있습니다. values 파일에서 `imag
 | 증상 | 먼저 확인할 사항 |
 |---|---|
 | `/readyz`가 `ok`를 반환하지 않음 | `docker compose -f docker-compose.selfhost.yml logs backend postgres`를 실행합니다. |
-| 인증 코드를 받지 못함 | SMTP 또는 Resend를 설정했다면 이메일 전송 상태를 확인합니다. 둘 다 설정하지 않은 경우에만 백엔드 로그에서 `Verification code`를 검색합니다. |
+| 인증 코드를 받지 못함 | SMTP, Resend 또는 Mailgun를 설정했다면 이메일 전송 상태를 확인합니다. 이메일 서비스를 설정하지 않은 경우에만 백엔드 로그에서 `Verification code`를 검색합니다. |
 | `setup self-host`에 server 접근 불가가 표시됨 | CLI를 실행하는 컴퓨터에서 `<server-url>/health`가 HTTP 200과 `"status":"ok"`를 포함한 JSON을 반환하는지 확인합니다. [문제 해결](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)을 참고하세요. |
 | 데몬의 `Agents`가 비어 있음 | AI 코딩 도구가 `PATH`에 있고 로그인되어 있는지 확인한 뒤 `multica daemon restart`를 실행합니다. |
 | 태스크가 계속 큐에서 기다림 | `multica daemon status`를 실행해 데몬이 실행 중이며 워크스페이스에 연결되었는지 확인합니다. |

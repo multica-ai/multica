@@ -283,7 +283,7 @@ Para instâncias self-hosted, consulte [Embedding Multica in Another Site](https
 </Accordion>
 <Accordion title="E-mails de código de verificação e convite não são entregues" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
-Confira primeiro o log de inicialização do backend. Ele informa se o servidor está usando `SMTP relay`, `Resend API` ou `DEV mode`:
+Confira primeiro o log de inicialização do backend. Ele informa se o servidor está usando `SMTP relay`, `Resend API`, `Mailgun API` ou `DEV mode`.
 
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
@@ -292,9 +292,10 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 - **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados no log do backend. Proprietários e administradores também podem copiar o [link de convite](/members-roles) em Configurações → Membros.
 - **Resend**: confirme se a chave de API é válida e se o domínio do endereço remetente está verificado.
+- Com **Mailgun**, confirme que a chave de API pode enviar por `MAILGUN_DOMAIN`, que o domínio está verificado, que `MAILGUN_REGION` corresponde à região dele e que o endereço remetente é válido para esse domínio. Confirme também que o backend consegue acessar a API do Mailgun por HTTPS.
 - **SMTP**: confirme host, porta, credenciais e endereço remetente, e use o log de erro para identificar se a falha ocorreu na etapa de conexão, TLS, autenticação ou entrega.
 
-Quando `SMTP_HOST` e Resend estão ambos configurados, o Multica prefere SMTP. Para configuração, veja [Login e cadastro](/auth-setup#email-verification-codes).
+O e-mail pode ser enviado por SMTP, Resend ou pela API HTTP do Mailgun. O Multica seleciona o primeiro serviço configurado na ordem `SMTP_HOST`, `RESEND_API_KEY` e `MAILGUN_API_KEY`. Uma falha no envio não aciona a troca de serviço. Para configuração, veja [Login e cadastro](/auth-setup#email-verification-codes).
 
 <Callout type="warning">
 Não dependa de códigos no log em produção e não habilite o código de teste local fixo.

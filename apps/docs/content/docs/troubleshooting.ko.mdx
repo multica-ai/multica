@@ -283,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="인증 코드 및 초대 이메일이 도착하지 않음" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
-먼저 backend 시작 로그를 확인합니다. 로그에는 현재 `SMTP relay`, `Resend API`, `DEV mode` 중 무엇을 사용하는지 표시됩니다.
+먼저 backend 시작 로그를 확인합니다. 로그에는 현재 `SMTP relay`, `Resend API`, `Mailgun API`, `DEV mode` 중 무엇을 사용하는지 표시됩니다.
 
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
@@ -292,9 +292,10 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 - **DEV mode**: 이메일을 보내지 않고 인증 코드와 초대 링크를 backend 로그에 기록합니다. 소유자와 관리자는 설정 → 멤버에서도 대기 중인 [초대 링크](/members-roles)를 복사할 수 있습니다.
 - **Resend**: API key가 유효하고 발신 주소의 도메인이 인증되었는지 확인합니다.
+- **Mailgun**을 사용한다면 API key에 `MAILGUN_DOMAIN` 발신 권한이 있고, 도메인이 인증되었으며, `MAILGUN_REGION`이 도메인의 리전과 일치하고, 발신 주소가 해당 도메인에서 유효한지 확인합니다. backend가 HTTPS로 Mailgun API에 접근할 수 있는지도 확인하세요.
 - **SMTP**: host, port, 자격 증명, 발신 주소를 확인하고 오류 로그에서 연결, TLS, 인증, 전달 중 어느 단계에서 실패했는지 판단합니다.
 
-`SMTP_HOST`와 Resend를 함께 설정하면 Multica가 SMTP를 우선 사용합니다. 설정 방법은 [로그인과 가입](/auth-setup#이메일-인증-코드)을 참고하세요.
+이메일은 SMTP, Resend 또는 Mailgun HTTP API로 보낼 수 있습니다. Multica는 `SMTP_HOST`, `RESEND_API_KEY`, `MAILGUN_API_KEY` 순서로 처음 설정된 서비스를 선택합니다. 전송 오류가 발생해도 다른 서비스로 자동 전환하지 않습니다. 설정 방법은 [로그인과 가입](/auth-setup#이메일-인증-코드)을 참고하세요.
 
 <Callout type="warning">
 프로덕션 환경에서는 로그의 인증 코드에 의존하거나 고정된 로컬 테스트 인증 코드를 활성화하지 마세요.

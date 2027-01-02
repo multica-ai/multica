@@ -262,7 +262,7 @@ Les journaux contiennent une ligne comme celle-ci :
 [DEV] Verification code for you@example.com: 123456
 ```
 
-Saisissez le code et créez votre premier espace de travail. Une fois Resend ou SMTP configuré, les codes sont envoyés par e-mail et les membres n'ont plus besoin de lire les journaux des conteneurs ; consultez [Configuration de l'authentification](/auth-setup).
+Saisissez le code et créez votre premier espace de travail. Une fois SMTP, Resend ou Mailgun configuré, les codes sont envoyés par e-mail et les membres n'ont plus besoin de lire les journaux des conteneurs. Consultez [Configuration de l'authentification](/auth-setup).
 
 <Callout type="warning">
 Les déploiements auto-hébergés utilisent par défaut `APP_ENV=production`, qui désactive les codes de vérification fixes. Ne définissez pas `MULTICA_DEV_VERIFICATION_CODE` sur une instance publique.
@@ -487,7 +487,7 @@ Helm a son propre chemin de mise à niveau : définissez `images.backend.tag` / 
 | Symptôme | À vérifier en premier |
 |---|---|
 | `/readyz` ne renvoie pas `ok` | Exécutez `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
-| Aucun code de vérification n'arrive | Si SMTP ou Resend est configuré, vérifiez l'acheminement du courriel. Recherchez `Verification code` dans les journaux du backend uniquement si aucun des deux n'est configuré. |
+| Aucun code de vérification n'arrive | Si SMTP, Resend ou Mailgun est configuré, vérifiez l'acheminement du courriel. Recherchez `Verification code` dans les journaux du backend uniquement si aucun service de messagerie n’est configuré. |
 | `setup self-host` signale que le serveur est injoignable | Depuis l'ordinateur qui exécute le CLI, vérifiez que `<server-url>/health` renvoie HTTP 200 et du JSON contenant `"status":"ok"`. Voir [Dépannage](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
 | Le daemon n'affiche rien sous `Agents` | Vérifiez que les outils de codage IA sont dans le `PATH` et connectés, puis exécutez `multica daemon restart`. |
 | Les tâches restent en file d'attente | Exécutez `multica daemon status` pour confirmer que le daemon tourne et qu'il est connecté à l'espace de travail. |

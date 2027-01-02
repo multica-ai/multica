@@ -283,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="驗證碼與邀請郵件未送達" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
-先檢視 backend 啟動日誌。日誌會說明當前使用 `SMTP relay`、`Resend API` 還是 `DEV mode`：
+先檢視 backend 啟動日誌。日誌會說明當前使用 `SMTP relay`、`Resend API`、`Mailgun API` 還是 `DEV mode`。
 
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
@@ -292,9 +292,10 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 - **DEV mode**：郵件不會發出，驗證碼和邀請連結寫入 backend 日誌。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 - **Resend**：確認 API key 有效，且發件地址的網域已經驗證；
+- 使用 **Mailgun** 時，確認 API key 有權透過 `MAILGUN_DOMAIN` 發信、網域已驗證、`MAILGUN_REGION` 與網域所在區域一致，且寄件地址可用於該網域。確認 backend 能透過 HTTPS 存取 Mailgun API。
 - **SMTP**：確認主機、埠、憑據和發件地址，並從錯誤日誌判斷失敗發生在連線、TLS、認證還是投遞階段。
 
-`SMTP_HOST` 和 Resend 同時配置時，Multica 會優先使用 SMTP。配置方式見[登入與註冊](/auth-setup#信箱驗證碼)。
+郵件可以透過 SMTP、Resend 或 Mailgun HTTP API 傳送。Multica 依 `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` 的順序選擇第一個已設定的服務。傳送失敗時不會自動切換到其他服務。設定方式見[登入與註冊](/auth-setup#信箱驗證碼)。
 
 <Callout type="warning">
 生產環境不要依賴日誌中的驗證碼，也不要啟用固定本地測試驗證碼。

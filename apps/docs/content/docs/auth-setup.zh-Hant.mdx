@@ -14,7 +14,7 @@ Multica 預設使用信箱驗證碼登入，也可以增加 Google OAuth。註�
 
 使用者輸入信箱後，Multica 會傳送一個 6 位驗證碼（每個信箱每 60 秒最多傳送一次，24 小時內傳滿 10 次後每小時最多一次；用驗證碼登入成功後重新計數，同一信箱的 `+tag` 寫法合併計數；重新申請會使先前未使用的驗證碼失效）。驗證碼 10 分鐘內有效，單次驗證碼最多允許 5 次校驗嘗試；同一信箱跨驗證碼連續失敗 10 次後會鎖定驗證 15 分鐘。驗證碼以繫結信箱的 HMAC-SHA256 摘要儲存（透過 `MULTICA_VERIFICATION_CODE_SECRET` 計算，未設定時從 `JWT_SECRET` 派生）。驗證成功後瀏覽器獲得登入 cookie。
 
-郵件可以透過 Resend 或 SMTP 傳送。兩者同時配置時，`SMTP_HOST` 優先。
+郵件可以透過 SMTP、Resend 或 Mailgun HTTP API 傳送。Multica 依 `SMTP_HOST`、`RESEND_API_KEY`、`MAILGUN_API_KEY` 的順序選擇第一個已設定的服務。傳送失敗時不會自動切換到其他服務。
 
 ### 使用 Resend
 
@@ -42,6 +42,21 @@ RESEND_FROM_EMAIL=noreply@example.com
 </Steps>
 
 `RESEND_FROM_EMAIL` 必須屬於已經在 Resend 驗證的網域。
+
+### 使用 Mailgun
+
+在 [Mailgun](https://www.mailgun.com/) 驗證發信網域，並建立有權透過該網域發信的 API key。設定以下變數後，重新啟動 API 服務。
+
+```dotenv
+MAILGUN_API_KEY=<mailgun-api-key>
+MAILGUN_DOMAIN=mail.example.com
+MAILGUN_FROM_EMAIL=noreply@mail.example.com
+MAILGUN_REGION=us
+```
+
+`MAILGUN_API_KEY` 和 `MAILGUN_DOMAIN` 必須同時設定。如果只設定其中一項，且未設定 SMTP 和 Resend，傳送時會傳回設定錯誤，不會將驗證碼寫入日誌。
+
+歐盟區域的網域使用 `MAILGUN_REGION=eu`，預設值為 `us`。`MAILGUN_FROM_EMAIL` 留空時，預設寄件者為 `noreply@<MAILGUN_DOMAIN>`。使用 Mailgun 時，需將 `SMTP_HOST` 和 `RESEND_API_KEY` 留空。郵件透過 HTTPS 傳送，無需 SMTP 連線。
 
 ### 使用 SMTP
 
@@ -77,7 +92,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 伺服器仍可啟動，但驗證碼和邀請連結會寫入日誌，不會傳送郵件。這種模式只適合本地開發。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 
-啟動日誌會說明當前使用的是 `Resend API`、`SMTP relay` 還是 `DEV mode`。
+啟動日誌會說明當前使用的是 `Resend API`、`Mailgun API`、`SMTP relay` 還是 `DEV mode`。
 
 ## 本地固定驗證碼
 

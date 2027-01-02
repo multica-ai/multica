@@ -30,7 +30,7 @@ Budget the sum of primary and replica pool limits across every API pod against t
 
 ### Email (Required for Authentication)
 
-Multica supports two email backends. `SMTP_HOST` takes priority when set; otherwise `RESEND_API_KEY` is used. With neither configured, verification codes are printed to the server log — copy them from there to log in.
+Multica uses SMTP when `SMTP_HOST` is set, then Resend when `RESEND_API_KEY` is set, then Mailgun. A delivery failure does not switch providers.
 
 #### Option A: Resend (recommended for cloud deployments)
 
@@ -56,7 +56,18 @@ Use this option when your deployment cannot reach the public internet or you alr
 
 For authenticated relays outside localhost, use TLS. If the relay advertises `LOGIN` but not `PLAIN`, Multica uses `LOGIN` directly. Otherwise it tries `PLAIN` first and reconnects with `LOGIN` only if the relay advertises it and rejects `PLAIN` as unsupported, not for an incorrect password.
 
-> **Note:** If neither Resend nor SMTP is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
+#### Option C: Mailgun HTTP API
+
+Verify your sending domain in Mailgun and create a key with permission to send for that domain. Leave `SMTP_HOST` and `RESEND_API_KEY` empty. Setting only one of the two required Mailgun variables causes a configuration error and keeps verification codes out of the logs.
+
+| Variable | Description |
+|---|---|
+| `MAILGUN_API_KEY` | Required Mailgun API key |
+| `MAILGUN_DOMAIN` | Required verified sending domain, such as `mg.example.com` |
+| `MAILGUN_FROM_EMAIL` | Sender address, defaults to `noreply@<MAILGUN_DOMAIN>` |
+| `MAILGUN_REGION` | Domain region, `us` (default) or `eu` |
+
+> **Note:** If no email provider is configured, generated verification codes are printed to backend logs — copy them from there to log in. A fixed local testing code (e.g. `888888`) is **opt-in only**: set `MULTICA_DEV_VERIFICATION_CODE=888888` in `.env` and explicitly set `APP_ENV` to one of `development`, `dev`, `local`, or `test`. Any other `APP_ENV` value (including empty, `production`, `prod`, or `staging`) is treated as production and ignores the shortcut. **Never enable a fixed code on a publicly reachable instance.**
 
 ### Google OAuth (Optional)
 
