@@ -359,6 +359,7 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 | `MULTICA_SERVER_URL` | 守護程序選定的 Multica 服務地址 | **整合契約** |
 | `MULTICA_TASK_CONFIG_ROOT` | 私有的 task 本地 Multica CLI 配置根目錄 | 僅供參考 |
 | `MULTICA_TASK_WORKSPACES_ROOT` | 守護程序管理的 task 工作區根目錄 | 僅供參考 |
+| `MULTICA_WORKDIR` | 本次執行起始目錄的絕對路徑；與 `PWD` 不同，agent `cd` 後不會改變，`--content-file` / `--attachment` 也接受其下的檔案 | 僅供參考 |
 | `MULTICA_AGENT_NAME` | 被指派 AI 代理的顯示名稱 | 僅供參考 |
 | `MULTICA_DAEMON_PORT` | 本地守護程序的健康檢查/API 埠，供 `multica repo checkout` 等僅限 task 的命令使用 | 僅供參考 |
 | `MULTICA_TASK_SLOT` | 守護程序全域性併發池中的槽位，可用於 GPU 等按槽位編號的資源 | 僅供參考 |

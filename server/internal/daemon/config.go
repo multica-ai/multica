@@ -886,6 +886,11 @@ func NormalizeServerBaseURL(raw string) (string, error) {
 // would otherwise scan the default root and silently report the wrong tree.
 const TaskWorkspacesRootEnv = "MULTICA_TASK_WORKSPACES_ROOT"
 
+// TaskWorkdirEnv carries the absolute working directory a managed run starts
+// in. Unlike PWD it does not follow the agent's cd, so skills, scripts and
+// reply files can be addressed from inside a checkout or a subdirectory.
+const TaskWorkdirEnv = "MULTICA_WORKDIR"
+
 // ResolveWorkspacesRoot returns the absolute path that the daemon and CLI
 // should treat as the workspaces root. Resolution order: explicit override >
 // MULTICA_WORKSPACES_ROOT env > default ($HOME/multica_workspaces, or

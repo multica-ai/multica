@@ -219,11 +219,15 @@ func clampTaskMessageFlushInterval(next, current time.Duration) time.Duration {
 	return min(max(next, minTaskMessageFlushInterval), maxTaskMessageFlushInterval)
 }
 
-func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
+// workDir is the directory the provider process starts in. It is exported as
+// TaskWorkdirEnv; it is already part of the warm pool fingerprint (the cwd), so
+// it adds no new session-immutable input.
+func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, workDir, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
 		"MULTICA_TOKEN":        token,
 		cli.TaskConfigRootEnv:  configRoot,
 		TaskWorkspacesRootEnv:  workspacesRoot,
+		TaskWorkdirEnv:         workDir,
 		"MULTICA_SERVER_URL":   serverURL,
 		"MULTICA_DAEMON_PORT":  strconv.Itoa(healthPort),
 		"MULTICA_WORKSPACE_ID": task.WorkspaceID,
@@ -10904,7 +10908,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Error("task auth token invalid; refusing to start agent", "error", err)
 		return TaskResult{}, err
 	}
-	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, env.WorkDir, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
 	if d.goCacheDir != "" {
 		// custom_env is layered on later, so an agent that sets its own
 		// GOCACHE keeps it.
