@@ -592,7 +592,7 @@ export function ChatThreadList({
                 // The two clicks that precede dblclick still select the row;
                 // stopPropagation here only keeps the dblclick itself local.
                 onDoubleClick={
-                  view === "archived" || isConfirmingAction
+                  tab === "archived" || isConfirmingAction
                     ? undefined
                     : (e) => {
                         e.preventDefault();
