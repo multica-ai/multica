@@ -6534,6 +6534,7 @@ export const EMPTY_TEAM_APP_IMPACT: TeamAppImpact = {
 // Only `pinned_at` is new here; every other field keeps its pre-schema
 // leniency so one odd workspace can never empty the whole switcher.
 export const WorkspaceListItemSchema = z.object({
+  feature_flags: FeatureFlagsSchema.optional(),
   id: z.string(),
   name: z.string(),
   slug: z.string(),

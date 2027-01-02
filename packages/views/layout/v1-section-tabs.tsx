@@ -59,7 +59,7 @@ function SectionTabBar({
 /**
  * Compact header switcher linking All (merged Squads + Agents), Agents, and
  * Squads inside Multica 1.0's unified Agents directory. Renders nothing while
- * `multica_v1` is off or outside the app shell.
+ * the single sidebar is off or outside the app shell.
  */
 export function V1AgentsDirectoryTabs() {
   const shell = useAppShell();
@@ -88,12 +88,6 @@ function V1AgentsDirectoryTabsInner() {
  * entry that lived in the retired Autopilots panel).
  */
 export function V1AutomationTabs() {
-  const shell = useAppShell();
-  if (!shell?.v1Enabled) return null;
-  return <V1AutomationTabsInner />;
-}
-
-function V1AutomationTabsInner() {
   const { t } = useT("layout");
   const { t: tAutopilots } = useT("autopilots");
   const p = useWorkspacePaths();

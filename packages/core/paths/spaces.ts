@@ -7,6 +7,7 @@
  */
 
 export type AppSpaceId =
+  | "inbox"
   | "work"
   | "docs"
   | "team"
@@ -17,8 +18,9 @@ export type AppSpaceId =
 /** Settings lives in the rail footer rather than the space list. */
 export type RailSpaceId = Exclude<AppSpaceId, "settings">;
 
-/** Spaces in rail order. */
+/** All reorderable spaces. Keep the Inbox position even where it lives in Work. */
 export const RAIL_SPACES: readonly RailSpaceId[] = [
+  "inbox",
   "work",
   "docs",
   "team",
@@ -51,8 +53,9 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
  * The space a workspace-scoped path or full URL belongs to, or null for
  * routes outside every space (attachment previews, unknown segments).
  */
-export function spaceForPath(path: string): AppSpaceId | null {
+export function spaceForPath(path: string, standaloneInbox = false): AppSpaceId | null {
   const pathname = path.split(/[?#]/)[0] ?? "";
   const segment = pathname.split("/").filter(Boolean)[1] ?? "";
+  if (standaloneInbox && segment === "inbox") return "inbox";
   return SPACE_BY_SEGMENT[segment] ?? null;
 }

@@ -657,7 +657,8 @@ export function DesktopShell() {
     ? (workspaces.find((w) => w.slug === currentSlug) ?? null)
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
-  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(activeWorkspace);
+  const rollout = useV1LayoutOverride(activeWorkspace);
+  const { v1LayoutEnabled: v1Enabled } = rollout;
   const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
   const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
@@ -699,7 +700,7 @@ export function DesktopShell() {
               <AppShellProvider
                 renderedPathname={renderedPathname}
                 v1Enabled={v1Enabled}
-                workspaceV1={workspaceV1}
+                {...rollout}
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}

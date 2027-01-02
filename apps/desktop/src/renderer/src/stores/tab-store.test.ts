@@ -198,6 +198,20 @@ describe("useTabStore actions", () => {
     expect(activeTab?.url).toBe("/acme/issues");
   });
 
+  it.each(["", "view=archived&"])("reuses the Inbox tab for %s and keeps the previous row in history", (view) => {
+    const store = useTabStore.getState();
+    const oldRow = `/acme/inbox?${view}issue=old`;
+    const target = `/acme/inbox?${view}issue=target`;
+    store.switchWorkspace("acme", oldRow);
+    store.switchWorkspace("butter");
+    store.switchWorkspace("acme", target);
+
+    expect(useTabStore.getState().byWorkspace.acme.tabs).toHaveLength(1);
+    expect(getActiveTab(useTabStore.getState())?.url).toBe(target);
+    store.goBack();
+    expect(getActiveTab(useTabStore.getState())?.url).toBe(oldRow);
+  });
+
   it("records the URL of the tab actually restored by a cross-workspace open", () => {
     const store = useTabStore.getState();
     store.switchWorkspace("butter");

@@ -13,9 +13,11 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -156,6 +158,21 @@ func TestBrowserPushDeliveryAccess(t *testing.T) {
 	check("member chat", chat, 1)
 	check("member standalone inbox", standalone, 1)
 	check("nonparticipant private issue", private, 0)
+	provider := featureflag.NewStaticProvider()
+	h.FeatureFlags = featureflag.NewService(provider)
+	dbfx.Exec(t, `UPDATE inbox_item SET details = '{"request_waiting":"true"}' WHERE id IN ($1, $2)`, standalone.id, private.id)
+	provider.Set(featureflags.NewLayout, featureflag.Rule{Default: true})
+	check("layout alone still announces waiting", standalone, 1)
+	provider.Set(featureflags.MulticaV1, featureflag.Rule{Default: true})
+	check("legacy waiting tab", standalone, 0)
+	dbfx.Exec(t, "UPDATE browser_push SET classic = true WHERE endpoint = $1", endpoint)
+	check("legacy classic device", standalone, 1)
+	provider.Set(featureflags.NewInbox, featureflag.Rule{Default: true})
+	check("explicit inbox on a classic device", standalone, 0)
+	dbfx.Exec(t, "UPDATE browser_push SET classic = false WHERE endpoint = $1", endpoint)
+	provider.Set(featureflags.NewInbox, featureflag.Rule{Default: false})
+	check("inbox rollback in the trial", standalone, 1)
+	provider.Set(featureflags.NewInbox, featureflag.Rule{Default: true})
 	// Reuse the same queued alerts and subscription after a role change.
 	dbfx.Exec(t, "UPDATE member SET role = 'guest' WHERE id = $1", member)
 	check("guest chat", chat, 0)

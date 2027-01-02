@@ -21,7 +21,7 @@ const mockProjects = vi.hoisted(() => ({
 const mockV1Enabled = vi.hoisted(() => ({ current: false }));
 
 vi.mock("../../layout/app-shell-context", () => ({
-  useAppShell: () => ({ v1Enabled: mockV1Enabled.current }),
+  useAppShell: () => ({ v1Enabled: true, v1AutomationEnabled: mockV1Enabled.current }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));

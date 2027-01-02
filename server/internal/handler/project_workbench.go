@@ -16,12 +16,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/collab"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -29,32 +27,6 @@ var (
 	errLeadAgentProjectAccessDenied = errors.New("lead agent owner cannot access private project")
 	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
 )
-
-func (h *Handler) workspaceFlagEvalContext(r *http.Request) context.Context {
-	ctx := r.Context()
-	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
-		//txconn:ignore RequireWorkspaceMember puts the workspace in the context
-		if wsID := h.resolveWorkspaceID(r); wsID != "" {
-			ctx = featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-				WorkspaceID: wsID,
-				UserID:      r.Header.Get("X-User-ID"),
-			})
-		}
-	}
-	return ctx
-}
-
-func (h *Handler) multicaV1EnabledForRequest(r *http.Request) bool {
-	return featureflags.MulticaV1Enabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
-}
-
-func (h *Handler) requireMulticaV1Enabled(w http.ResponseWriter, r *http.Request) bool {
-	if !h.multicaV1EnabledForRequest(r) {
-		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "multica_v1 is not enabled for this workspace")
-		return false
-	}
-	return true
-}
 
 // projectChatViewer is the person whose own lead, chat and check-in a project
 // response carries: the caller, or for a run in somebody's project chat the

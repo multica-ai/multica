@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -26,7 +27,11 @@ func (h *Handler) resolvePreferenceScope(
 ) (pgtype.UUID, bool) {
 	switch scopeType {
 	case sidebarProjects:
-		if !h.requireMulticaV1Enabled(w, r) {
+		// Installed clients still render the sidebar on multica_v1 alone,
+		// even after a new_layout rollback. Keep their own list writable.
+		flags := h.evaluateWorkspaceFeatureFlags(r.Context(), uuidToString(wsUUID), userID)
+		if !flags[featureflags.NewLayout] && !flags[featureflags.MulticaV1] {
+			writeErrorCode(w, http.StatusForbidden, "feature_disabled", "the project sidebar is not enabled for this workspace")
 			return pgtype.UUID{}, false
 		}
 		member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))

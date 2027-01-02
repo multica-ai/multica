@@ -55,7 +55,7 @@ function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
   const { t } = useT("inbox");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const v1InboxEnabled = useAppShell()?.v1InboxEnabled ?? false;
   const { rows, kept, notifications, activityByIssueId, agentFilter } =
     useFilteredInboxRows(
       wsId,
@@ -66,7 +66,7 @@ function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
     wsId,
     notifications,
     activityByIssueId,
-    v1Enabled && !issueOnly,
+    v1InboxEnabled && !issueOnly,
   );
   const index = rows.findIndex((row) => row.issue_id === issueId);
   const row = index >= 0 ? rows[index]! : null;
@@ -74,7 +74,7 @@ function useIssueInboxNotification(issueId: string, issueOnly: boolean) {
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
   const next = row
-    ? v1Enabled
+    ? v1InboxEnabled
       ? agentFilter === "running"
         ? nextV1WorkingInboxRow(rows, issueId, activityByIssueId, placement)
         : nextV1InboxRow(rows, issueId, placement)

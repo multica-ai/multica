@@ -20,6 +20,7 @@ import { inboxTabFromParam } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
+import { useAppShell } from "../app-shell-context";
 import { PanelBody, PanelHeader, isPathWithin } from "../panel-nav";
 import { INBOX_LIST, InboxSection, useInboxSectionRows } from "./inbox-section";
 import { PinnedSection, usePanelPins } from "./pinned-section";
@@ -72,7 +73,8 @@ export function KeptRowsRelease() {
   // not hold or ghost rows in the live Inbox list.
   const onInbox = pathname === p.inbox();
   const pageKey = onInbox ? searchParams.get("issue") : null;
-  const inboxTab = onInbox ? inboxTabFromParam(searchParams.get("view")) : null;
+  const grouped = useAppShell()?.v1InboxEnabled;
+  const inboxTab = onInbox ? inboxTabFromParam(searchParams.get("view"), grouped) : null;
   const inboxKey = inboxTab === "inbox" ? pageKey : null;
   const archivedKey = inboxTab === "archived" ? pageKey : null;
   useLayoutEffect(() => {
@@ -147,7 +149,8 @@ export function WorkPanel() {
     pathname === p.inbox() && inboxTabFromParam(searchParams.get("view")) === "inbox"
       ? searchParams.get("issue")
       : null;
-  const inboxRows = useInboxSectionRows(wsId, inboxOpenKey);
+  const showInbox = !useAppShell()?.v1InboxEnabled;
+  const inboxRows = useInboxSectionRows(wsId, inboxOpenKey, showInbox);
   const treeClaimsIssue = clickedList !== undefined && clickedList !== PINS_LIST;
   const pins = usePanelPins(wsId, userId, pathname, treeClaimsIssue ? null : currentIssueId);
   const requestLocate = useSidebarTreeStore((s) => s.requestLocate);
@@ -237,7 +240,7 @@ export function WorkPanel() {
   }, [locate, currentIssueId, setExpanded, setProjectsCollapsed]);
 
   const inboxReady = !pins.isLoading;
-  const viewsReady = inboxReady && (inboxRows.collapsed || inboxRows.list.load !== "loading");
+  const viewsReady = inboxReady && (!showInbox || inboxRows.collapsed || inboxRows.list.load !== "loading");
   const projectsReady = viewsReady && !viewActions.sidebar.orderLoading;
 
   return (
@@ -249,14 +252,14 @@ export function WorkPanel() {
         <PanelBody onClickCapture={rememberClickedIssue} onAuxClickCapture={rememberClickedIssue}>
           {wsId && <PinnedSection pins={pins} wsId={wsId} />}
 
-          {wsId && inboxReady && (
+          {wsId && showInbox && inboxReady && (
             <InboxSection
               wsId={wsId}
               rows={inboxRows}
               pathname={pathname}
             />
           )}
-          {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
+          {wsId && showInbox && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
 
           {wsId && viewsReady && (
             <ViewsSection

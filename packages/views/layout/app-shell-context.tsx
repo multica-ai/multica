@@ -20,7 +20,7 @@ import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { useNavigation } from "../navigation";
 
 /**
- * Spaces whose navigation lives in the shell panel. Chat and Settings are
+ * Spaces whose navigation lives in the shell panel. Inbox, Chat and Settings are
  * list-and-detail pages that already render their own list column in the
  * same card, so the shell adds no panel for them.
  */
@@ -38,10 +38,14 @@ interface AppShellContextValue {
   v1Enabled: boolean;
   /** True when the active workspace has `multica_v1` enabled (even if the user opted into classic layout). */
   workspaceV1: boolean;
+  /** The layout can be selected even while the classic override is active. */
+  layoutAvailable: boolean;
+  v1InboxEnabled: boolean;
+  v1AutomationEnabled: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
   hasPanel: boolean;
   /**
-   * Chat and Settings keep their own list column, which collapses with
+   * Inbox, Chat and Settings keep their own list column, which collapses with
    * the space panel. Tracked apart from the panel's open state so the md–lg
    * auto-collapse never hides a list the page needs.
    */
@@ -91,6 +95,9 @@ export function AppShellProvider({
   renderedPathname,
   v1Enabled = false,
   workspaceV1 = v1Enabled,
+  layoutAvailable = workspaceV1,
+  v1InboxEnabled = v1Enabled,
+  v1AutomationEnabled = v1Enabled,
   children,
 }: {
   /**
@@ -102,12 +109,15 @@ export function AppShellProvider({
   renderedPathname?: string | null;
   v1Enabled?: boolean;
   workspaceV1?: boolean;
+  layoutAvailable?: boolean;
+  v1InboxEnabled?: boolean;
+  v1AutomationEnabled?: boolean;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
   const sidebar = useSidebarSafe();
-  const navSpace = spaceForPath(pathname ?? "");
-  const space = renderedPathname ? spaceForPath(renderedPathname) : navSpace;
+  const navSpace = spaceForPath(pathname ?? "", v1InboxEnabled);
+  const space = renderedPathname ? spaceForPath(renderedPathname, v1InboxEnabled) : navSpace;
   const workspaceSlug = (pathname ?? "").split("/").filter(Boolean)[0] ?? "";
   const search = searchParams?.toString() ?? "";
   // Keyed by `${workspaceSlug}/${space}`. The fragment is left out so a
@@ -164,15 +174,22 @@ export function AppShellProvider({
 
   useEffect(() => {
     if (!navSpace || !workspaceSlug) return;
+    // The outgoing workspace may still put Inbox in Work. Wait for the
+    // destination's own rollout before remembering which space was opened.
+    if (renderedPathname && !renderedPathname.startsWith(`/${workspaceSlug}/`)) return;
     const key = `${workspaceSlug}/${navSpace}`;
     const url = search ? `${pathname}?${search}` : pathname;
     setSpaceUrls((urls) => (urls[key] === url ? urls : { ...urls, [key]: url }));
-  }, [pathname, search, navSpace, workspaceSlug]);
+  }, [pathname, search, navSpace, workspaceSlug, renderedPathname]);
 
   const spaceHref = useCallback(
-    (target: AppSpaceId, home: string) =>
-      target === navSpace ? home : (spaceUrls[`${workspaceSlug}/${target}`] ?? home),
-    [navSpace, spaceUrls, workspaceSlug],
+    (target: AppSpaceId, home: string) => {
+      const saved = spaceUrls[`${workspaceSlug}/${target}`];
+      // A live rollout can move a remembered Inbox route out of Work.
+      if (!saved || target === navSpace || spaceForPath(saved, v1InboxEnabled) !== target) return home;
+      return saved;
+    },
+    [navSpace, spaceUrls, workspaceSlug, v1InboxEnabled],
   );
 
   const toggleSidebar = sidebar?.toggleSidebar;
@@ -198,6 +215,9 @@ export function AppShellProvider({
       space,
       v1Enabled,
       workspaceV1,
+      layoutAvailable,
+      v1InboxEnabled,
+      v1AutomationEnabled,
       hasPanel,
       listCollapsed,
       setListCollapsed,
@@ -214,6 +234,9 @@ export function AppShellProvider({
       space,
       v1Enabled,
       workspaceV1,
+      layoutAvailable,
+      v1InboxEnabled,
+      v1AutomationEnabled,
       hasPanel,
       listCollapsed,
       toggleNav,

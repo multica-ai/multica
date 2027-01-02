@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   MULTICA_V1_FLAG,
+  NEW_INBOX_FLAG,
+  NEW_LAYOUT_FLAG,
   NEW_PROJECT_FLAG,
   isProjectWorkbenchEnabled,
 } from "./keys";
@@ -14,6 +16,11 @@ describe("isProjectWorkbenchEnabled", () => {
     { name: "undefined workspace", workspace: undefined, expected: false },
     { name: "null workspace", workspace: null, expected: false },
     { name: "missing feature_flags", workspace: {}, expected: false },
+    {
+      name: "layout and inbox alone do not enable projects",
+      workspace: { feature_flags: { [NEW_LAYOUT_FLAG]: true, [NEW_INBOX_FLAG]: true } },
+      expected: false,
+    },
     {
       name: "server up to v0.19.1 with both flags off",
       workspace: { feature_flags: { [NEW_PROJECT_FLAG]: false, [MULTICA_V1_FLAG]: false } },

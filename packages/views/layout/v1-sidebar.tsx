@@ -62,17 +62,9 @@ import {
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useReducedMotion } from "@multica/core/appearance";
-import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
-import {
-  deduplicateInboxItems,
-  inboxListOptions,
-  snoozedInboxOptions,
-  useInboxUnreadCount,
-} from "@multica/core/inbox/queries";
-import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import {
   issueViewContainerKey,
   useActiveIssueViewStore,
@@ -86,7 +78,6 @@ import { isProjectWorkbenchEnabled } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
-import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { useModalStore } from "@multica/core/modals";
 import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember, useIsGuest } from "@multica/core/permissions";
@@ -117,13 +108,6 @@ import { useRowMenu } from "../common/point-menu";
 import { SidebarProjectMenu } from "./sidebar-project-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
-import {
-  buildV1WaitingEntries,
-  countV1InboxUnread,
-  countV1InboxWorking,
-} from "../inbox/components/v1-inbox-sections";
-import { useV1InboxPlacement } from "../inbox/components/use-v1-inbox-placement";
-import { deriveIssueSurfaceActivity } from "../issues/surface/activity";
 import { useT } from "../i18n";
 import { useBuiltinViewLabel, useBuiltinViewNavigation } from "../issue-views/builtin-views";
 import { AppLink, useNavigation } from "../navigation";
@@ -131,6 +115,7 @@ import { ProjectIcon } from "../projects/components/project-icon";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { AccountMenu } from "./account-menu";
 import type { TourAnchor } from "@multica/core/layout-tour";
+import { InboxSidebarBadges, useInboxSidebarCounts } from "./inbox-sidebar-badges";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { TrialStatus } from "../billing/trial-status";
@@ -625,6 +610,11 @@ function SortableCustomizeSectionRow({
   );
 }
 
+function useAutomationLabel() {
+  const { t } = useT("layout");
+  return useAppShell()?.v1AutomationEnabled ? t(($) => $.v1.automation) : t(($) => $.nav.autopilots);
+}
+
 function V1CustomizeSidebarPopover({
   open,
   onOpenChange,
@@ -645,6 +635,7 @@ function V1CustomizeSidebarPopover({
   onResetLayout: () => void;
 }) {
   const { t } = useT("layout");
+  const automationLabel = useAutomationLabel();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const hiddenSet = useMemo(() => new Set(prefs.hiddenSections), [prefs.hiddenSections]);
   const isDefault = isV1SidebarLayoutDefault(prefs);
@@ -757,13 +748,13 @@ function V1CustomizeSidebarPopover({
           <div className="flex h-8 items-center justify-between rounded-md px-1.5 text-label">
             <div className="flex items-center gap-2 text-foreground">
               <Zap aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              <span>{t(($) => $.v1.automation)}</span>
+              <span>{automationLabel}</span>
             </div>
             <Switch
               size="sm"
               checked={prefs.showAutomation}
               aria-label={t(($) => $.v1.toggle_item_visibility, {
-                name: t(($) => $.v1.automation),
+                name: automationLabel,
               })}
               onCheckedChange={(checked) => onSetTopItemVisible("automation", checked)}
             />
@@ -815,101 +806,6 @@ type SidebarContextTarget =
   | { kind: "blank" }
   | { kind: "top"; item: "inbox" | V1TopGlobalItemKey }
   | { kind: "section"; section: V1SidebarSectionKey };
-
-function useV1InboxSidebarCounts({
-  wsId,
-  guest,
-  inboxWorkingScope,
-  enableSnoozeWake = false,
-}: {
-  wsId: string;
-  guest: boolean;
-  inboxWorkingScope: V1WorkspaceSidebarPrefs["inboxWorkingScope"];
-  enableSnoozeWake?: boolean;
-}) {
-  const { t } = useT("layout");
-  const memberWsId = !guest && wsId ? wsId : undefined;
-  const inboxUnreadRaw = useInboxUnreadCount(wsId || undefined);
-  useInboxSnoozeWake(enableSnoozeWake ? wsId || undefined : undefined);
-  const { data: taskSnapshot } = useQuery({
-    ...agentTaskSnapshotOptions(memberWsId ?? ""),
-    enabled: !!memberWsId,
-  });
-  const { data: rawInboxItems } = useQuery({
-    ...inboxListOptions(wsId),
-    enabled: !!wsId,
-  });
-  const { data: subscribedIssueList = [] } = useQuery({
-    ...subscribedIssueIdsOptions(memberWsId ?? ""),
-    enabled: !!memberWsId,
-  });
-  const { data: snoozedRows = [] } = useQuery({
-    ...snoozedInboxOptions(memberWsId ?? ""),
-    enabled: !!memberWsId,
-  });
-  const { activityByIssueId } = useMemo(
-    () => deriveIssueSurfaceActivity(memberWsId && taskSnapshot ? taskSnapshot : []),
-    [memberWsId, taskSnapshot],
-  );
-  const subscribedIssueIds = useMemo(
-    () => new Set(subscribedIssueList),
-    [subscribedIssueList],
-  );
-  const snoozedIssueIds = useMemo(
-    () => new Set(snoozedRows.map((row) => row.issue_id)),
-    [snoozedRows],
-  );
-  const deduplicatedInboxItems = useMemo(
-    () => (rawInboxItems ? deduplicateInboxItems(rawInboxItems) : []),
-    [rawInboxItems],
-  );
-  const {
-    placement,
-    waiting: { waitingByIssueId: waitingInboxByIssueId },
-  } = useV1InboxPlacement(wsId || undefined, rawInboxItems, activityByIssueId, !!wsId);
-  // Only what is running or queued counts here: a task waiting to resume moves
-  // to the Inbox's Waiting tab, and the tooltip says how many there are.
-  const inboxWorkingCount = useMemo(
-    () =>
-      countV1InboxWorking({
-        inboxItems: deduplicatedInboxItems,
-        placement,
-        subscribedIssueIds,
-        snoozedIssueIds,
-        scope: guest ? "mine" : inboxWorkingScope,
-      }),
-    [deduplicatedInboxItems, placement, subscribedIssueIds, snoozedIssueIds, guest, inboxWorkingScope],
-  );
-  const inboxWaitingCount = useMemo(
-    () =>
-      buildV1WaitingEntries({
-        waitingByIssueId: waitingInboxByIssueId,
-        inboxItems: deduplicatedInboxItems,
-        placement,
-        subscribedIssueIds,
-        snoozedIssueIds,
-      }).length,
-    [waitingInboxByIssueId, deduplicatedInboxItems, placement, subscribedIssueIds, snoozedIssueIds],
-  );
-  const inboxWorkingTooltip =
-    inboxWaitingCount > 0
-      ? t(($) => $.panels.team.running_and_waiting_tasks, {
-          running: inboxWorkingCount,
-          waiting: inboxWaitingCount,
-        })
-      : t(($) => $.panels.team.running_tasks, { count: inboxWorkingCount });
-  const unread = useMemo(
-    () => countV1InboxUnread(deduplicatedInboxItems, placement),
-    [deduplicatedInboxItems, placement],
-  );
-
-  return {
-    inboxUnread: rawInboxItems ? unread.needsMe : inboxUnreadRaw,
-    inboxUpdates: rawInboxItems ? unread.updates : 0,
-    inboxWorkingCount,
-    inboxWorkingTooltip,
-  };
-}
 
 // Which entries show, and in what order, comes from the viewer's role and saved
 // preferences. Inbox is always first and never waits. A guest's layout is
@@ -976,10 +872,10 @@ function V1WorkspaceSidebarContent({
   footerSlot?: ReactNode;
 }) {
   const { t } = useT("layout");
-  const { t: tInbox } = useT("inbox");
   const p = useWorkspacePaths();
   const { pathname, searchParams, push, getShareableUrl } = useNavigation();
   const shell = useAppShell();
+  const automationLabel = useAutomationLabel();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const workbenchEnabled = isProjectWorkbenchEnabled(workspace);
@@ -992,13 +888,6 @@ function V1WorkspaceSidebarContent({
   const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const v1Actions = useV1SidebarEdits(wsId, { projects: !guest && !roleLoading });
-  const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
-    wsId,
-    guest,
-    inboxWorkingScope: prefs.inboxWorkingScope,
-    enableSnoozeWake: true,
-  });
-
   const headerAnchorRef = useRef<HTMLDivElement>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const sidebarMenu = useRowMenu();
@@ -1766,7 +1655,7 @@ function V1WorkspaceSidebarContent({
                     name:
                       sidebarMenuTarget.item === "docs"
                         ? t(($) => $.nav.docs)
-                        : t(($) => $.v1.automation),
+                        : automationLabel,
                   })}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -1826,40 +1715,7 @@ function V1WorkspaceSidebarContent({
                 />
               </span>
               <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.inbox)}</span>
-              {!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0 ? (
-                <TooltipHint
-                  label={inboxWorkingTooltip}
-                  side="right"
-                >
-                  <span
-                    data-slot="v1-inbox-working-badge"
-                    className="inline-flex shrink-0 items-center gap-1 text-micro font-normal tabular-nums text-muted-foreground"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-faint-foreground"
-                    />
-                    {inboxWorkingCount}
-                  </span>
-                </TooltipHint>
-              ) : null}
-              {inboxUnread > 0 ? (
-                <span
-                  data-slot="v1-inbox-unread-badge"
-                  className={V1_UNREAD_BADGE_CLASS}
-                >
-                  {inboxUnread > 99 ? "99+" : inboxUnread}
-                </span>
-              ) : inboxUpdates > 0 ? (
-                <span
-                  data-slot="v1-inbox-updates-dot"
-                  role="img"
-                  aria-label={`${tInbox(($) => $.list.updates_title)} ${inboxUpdates}`}
-                  className={V1_UNREAD_DOT_SLOT_CLASS}
-                >
-                  <span className="size-1.5 rounded-full bg-brand" />
-                </span>
-              ) : null}
+              <InboxSidebarBadges wsId={wsId} guest={guest} prefs={prefs} enableSnoozeWake />
             </AppLink>
           </li>
           {wsId && !roleLoading && !guest ? (
@@ -1891,7 +1747,7 @@ function V1WorkspaceSidebarContent({
             <TopNavRow
               href={p.autopilots()}
               icon={Zap}
-              label={t(($) => $.v1.automation)}
+              label={automationLabel}
               active={onAutomation}
               onContextMenu={(event) => openSidebarMenu(event, { kind: "top", item: "automation" })}
             />
@@ -2088,6 +1944,7 @@ function V1CollapsedRailContent({
   const p = useWorkspacePaths();
   const { pathname, searchParams } = useNavigation();
   const shell = useAppShell();
+  const automationLabel = useAutomationLabel();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id ?? null);
@@ -2103,17 +1960,17 @@ function V1CollapsedRailContent({
   const workspaceViewKey = issueViewContainerKey(wsId, WORKSPACE_SCOPE);
   const activeWorkspaceView = useActiveIssueViewStore((s) => s.active[workspaceViewKey] ?? null);
 
-  const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
+  const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useInboxSidebarCounts({
     wsId,
     guest,
     inboxWorkingScope: prefs.inboxWorkingScope,
   });
+  const grouped = shell?.v1InboxEnabled;
   const inboxRailLabel = useMemo(() => {
     const parts: string[] = [t(($) => $.nav.inbox)];
     if (inboxUnread > 0) {
-      parts.push(
-        `${tInbox(($) => $.list.needs_me_title)} ${inboxUnread > 99 ? "99+" : inboxUnread}`,
-      );
+      const count = inboxUnread > 99 ? "99+" : String(inboxUnread);
+      parts.push(grouped ? `${tInbox(($) => $.list.needs_me_title)} ${count}` : count);
     }
     if (inboxUpdates > 0) parts.push(`${tInbox(($) => $.list.updates_title)} ${inboxUpdates}`);
     if (!guest && prefs.inboxWorkingShowInSidebar && inboxWorkingCount > 0) {
@@ -2123,6 +1980,7 @@ function V1CollapsedRailContent({
   }, [
     t,
     tInbox,
+    grouped,
     inboxUnread,
     inboxUpdates,
     guest,
@@ -2546,10 +2404,10 @@ function V1CollapsedRailContent({
           </TooltipHint>
         ) : null}
         {wsId && !layoutLoading && !guest && prefs.showAutomation ? (
-          <TooltipHint label={t(($) => $.v1.automation)} side="right">
+          <TooltipHint label={automationLabel} side="right">
             <AppLink
               href={p.autopilots()}
-              aria-label={t(($) => $.v1.automation)}
+              aria-label={automationLabel}
               aria-current={onAutomation ? "page" : undefined}
               className={railItemClass(onAutomation)}
             >

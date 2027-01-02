@@ -26,6 +26,15 @@ afterEach(() => {
 // app in past incidents. The contract is: a malformed response degrades to
 // an empty/safe shape, never throws into React.
 describe("ApiClient schema fallback", () => {
+  it("preserves missing rollout decisions and rejects non-boolean opt-ins", async () => {
+    const ws = { id: "ws", name: "One", slug: "one", created_at: "2026-01-01" };
+    stubFetchJson([ws, { ...ws, feature_flags: { multica_v1: true, new_layout: false, new_inbox: "false" } }]);
+    const workspaces = await new ApiClient("https://api.example.test").listWorkspaces();
+    expect(workspaces.map((item) => item.feature_flags)).toEqual([
+      undefined, { multica_v1: true, new_layout: false, new_inbox: false },
+    ]);
+  });
+
   describe("workspace pin responses", () => {
     it("defaults missing or malformed pinned_at to null and falls back on malformed lists", async () => {
       const ws = { id: "ws-1", name: "One", slug: "one", description: null, context: null, settings: {}, repos: [], issue_prefix: "ONE", avatar_url: null, created_at: "2026-01-01", updated_at: "2026-01-01" };

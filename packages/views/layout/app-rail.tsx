@@ -56,6 +56,7 @@ import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useT } from "../i18n";
 import { AppLink, useIntentNavigate, useNavigation } from "../navigation";
 import { AccountMenu } from "./account-menu";
+import { useInboxSidebarCounts } from "./inbox-sidebar-badges";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
@@ -69,7 +70,7 @@ import { useDragClickGuard } from "./use-drag-click-guard";
 
 type RailBadge =
   | { kind: "count"; value: number; tone: "brand" | "neutral" }
-  | { kind: "dot" };
+  | { kind: "dot"; tone?: "brand" };
 
 /**
  * Rail badges. Work counts unread notifications (its panel heads with the
@@ -85,6 +86,7 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
   const { pathname } = useNavigation();
   const inboxUnread = useInboxUnreadCount(wsId);
   useInboxSnoozeWake(wsId);
+  const grouped = useAppShell()?.v1InboxEnabled;
   const inboxBadge = useSidebarTreeStore((s) => s.inboxSettings.railBadge);
 
   const floatingChatOpen = useChatStore((s) => s.isOpen);
@@ -96,7 +98,7 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
   const offlineRuns = useOwnOfflineRunsAlert(memberWsId);
 
   const badges: Partial<Record<RailSpaceId, RailBadge>> = {};
-  if (inboxBadge && inboxUnread > 0) badges.work = { kind: "count", value: inboxUnread, tone: "brand" };
+  if (!grouped && inboxBadge && inboxUnread > 0) badges.work = { kind: "count", value: inboxUnread, tone: "brand" };
   if (chatUnread > 0) badges.chat = { kind: "count", value: chatUnread, tone: "neutral" };
   if (offlineRuns) badges.team = { kind: "dot" };
   return badges;
@@ -127,8 +129,9 @@ function RailBadgeMark({ badge, compact }: { badge?: RailBadge; compact?: boolea
           }}
           className={cn(
             compact
-              ? "absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning"
-              : "absolute top-1 right-3 size-2 rounded-full bg-warning",
+              ? "absolute top-0.5 right-0.5 size-1.5 rounded-full"
+              : "absolute top-1 right-3 size-2 rounded-full",
+            badge.tone === "brand" ? "bg-brand" : "bg-warning",
             ring,
           )}
         />
@@ -210,6 +213,17 @@ function usePeekHandlers(space: AppSpaceId, peekable: boolean) {
   };
 }
 
+function GroupedInboxRailBadge({ compact }: { compact: boolean }) {
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const visible = useSidebarTreeStore((s) => s.inboxSettings.railBadge);
+  const { inboxUnread, inboxUpdates } = useInboxSidebarCounts({ wsId, guest: false, inboxWorkingScope: "mine" });
+  if (!visible) return null;
+  const badge: RailBadge | undefined = inboxUnread > 0
+    ? { kind: "count", value: inboxUnread, tone: "brand" }
+    : inboxUpdates > 0 ? { kind: "dot", tone: "brand" } : undefined;
+  return <RailBadgeMark badge={badge} compact={compact} />;
+}
+
 function RailSpaceLink({
   space,
   href,
@@ -232,6 +246,7 @@ function RailSpaceLink({
   showLabel: boolean;
 }) {
   const peekHandlers = usePeekHandlers(space, true);
+  const shell = useAppShell();
   // Desktop only: in a browser the link keeps the browser's own link menu.
   const { openInNewTab } = useNavigation();
   const rowMenu = useRowMenu();
@@ -239,6 +254,7 @@ function RailSpaceLink({
     <AppLink
       href={href}
       data-space={space}
+      onNavigateInPlace={space === "inbox" ? () => shell?.setListCollapsed(false) : undefined}
       newTabTitle={fullLabel}
       draggable={false}
       aria-current={active ? "page" : undefined}
@@ -255,7 +271,9 @@ function RailSpaceLink({
       ) : (
         <span className="sr-only">{fullLabel}</span>
       )}
-      <RailBadgeMark badge={badge} compact={!showLabel} />
+      {space === "inbox"
+        ? <GroupedInboxRailBadge compact={!showLabel} />
+        : <RailBadgeMark badge={badge} compact={!showLabel} />}
     </AppLink>
   );
   // The menu portals out of the sortable item, but its React events still
@@ -313,6 +331,7 @@ function RailSpaceMenu({
     if (await copyText(getShareableUrl(href))) toast.success(t(($) => $.rail.link_copied));
   };
   const wsId = useCurrentWorkspace()?.id;
+  const inboxSpace = useAppShell()?.v1InboxEnabled ? "inbox" : "work";
   const markAllRead = useMarkAllInboxRead();
   const inboxUnread = useInboxUnreadCount(wsId);
   const markAllChatsRead = useMarkAllChatSessionsRead();
@@ -334,7 +353,7 @@ function RailSpaceMenu({
           <Link2 />
           {t(($) => $.rail.copy_link)}
         </DropdownMenuItem>
-        {space === "work" && inboxUnread > 0 && (
+        {space === inboxSpace && inboxUnread > 0 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -418,11 +437,17 @@ export function AppRail({
   const guest = role === "guest";
   const badges = useRailBadges(guest);
   const space = shell?.space ?? null;
-  const workHref = useInboxReturnHref(shell?.spaceHref("work", p.issues()) ?? p.issues(), wsId);
+  const standalone = !!shell?.v1InboxEnabled;
+  const inboxSpace = standalone ? "inbox" : "work";
+  const inboxHome = standalone ? p.inbox() : p.issues();
+  const inboxHref = useInboxReturnHref(shell?.spaceHref(inboxSpace, inboxHome) ?? inboxHome, wsId);
   const settingsPeek = usePeekHandlers("settings", space === "settings");
   const savedOrder = useRailOrderStore((s) => s.order);
   const setOrder = useRailOrderStore((s) => s.setOrder);
   const order = useMemo(() => resolveRailOrder(savedOrder), [savedOrder]);
+  // Drag the complete saved order so moving other tabs while Inbox is
+  // hidden never discards its position in a workspace that shows it.
+  const visibleOrder = standalone ? order : order.filter((id) => id !== "inbox");
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const { arm: armClickGuard, release: releaseClickGuard } = useDragClickGuard();
 
@@ -442,6 +467,13 @@ export function AppRail({
     RailSpaceId,
     { href: string; icon: IconComponent; label: string; fullLabel: string; shortcutAction?: ShortcutActionId }
   > = {
+    inbox: {
+      href: p.inbox(),
+      icon: routeIconForPath(p.inbox()),
+      label: t(($) => $.nav.inbox),
+      fullLabel: t(($) => $.nav.inbox),
+      shortcutAction: "goInbox",
+    },
     work: {
       href: p.issues(),
       icon: routeIconForPath(p.issues()),
@@ -516,14 +548,14 @@ export function AppRail({
           onDragEnd={onDragEnd}
           onDragCancel={releaseClickGuard}
         >
-          <SortableContext items={order} strategy={verticalListSortingStrategy}>
+          <SortableContext items={visibleOrder} strategy={verticalListSortingStrategy}>
             <ul className={cn("flex flex-col items-center", showLabels ? "gap-0.5" : "gap-1.5")}>
-              {order.map((id) => (
+              {visibleOrder.map((id) => (
                 <SortableRailItem key={id} id={id}>
                   <RailSpaceLink
                     space={id}
                     {...items[id]}
-                    href={id === "work" ? workHref : (shell?.spaceHref(id, items[id].href) ?? items[id].href)}
+                    href={id === inboxSpace ? inboxHref : (shell?.spaceHref(id, items[id].href) ?? items[id].href)}
                     active={space === id}
                     badge={badges[id]}
                     showLabel={showLabels}

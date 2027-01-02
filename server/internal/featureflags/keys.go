@@ -48,6 +48,10 @@ const (
 	// slices) so internal dogfood workspaces can enable them on main without affecting
 	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
 	MulticaV1 = "multica_v1"
+	// NewLayout and NewInbox are optional workspace overrides. A missing
+	// decision inherits the original trial, including local classic opt-outs.
+	NewLayout = "new_layout"
+	NewInbox  = "new_inbox"
 	// TwoFactorRuns lets a machine's owner ask for two-step verification before
 	// agents run on it (MUL-12583). Off by default; FF_TWO_FACTOR_RUNS=true
 	// turns it on. Turning it off stops holding new runs; runs already held
@@ -144,10 +148,19 @@ func MinimalRuntimeBriefEnabled(ctx context.Context, flags *featureflag.Service)
 // Keep `multica_v1` and `new_project` independent on the wire: `new_project` is
 // always on, and folding it into `multica_v1` would open the 1.0 layout.
 func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
-	return map[string]bool{
+	out := map[string]bool{
 		MulticaV1:        MulticaV1Enabled(ctx, flags),
 		newProjectCompat: true,
 	}
+	// Workspace responses (including realtime updates) are shared. Use
+	// the same workspace bucket for the overrides on every request path.
+	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: featureflag.EvalContextFrom(ctx).WorkspaceID})
+	for _, key := range []string{NewLayout, NewInbox} {
+		if d := flags.Decision(wsCtx, key, false); d.Reason != featureflag.ReasonDefault {
+			out[key] = d.Enabled
+		}
+	}
+	return out
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

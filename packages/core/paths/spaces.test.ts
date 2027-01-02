@@ -34,6 +34,11 @@ describe("spaceForPath", () => {
     expect(spaceForPath(path)).toBe(space);
   });
 
+  it("assigns the grouped Inbox its own space, including deep links", () => {
+    expect(spaceForPath(`${ws.inbox()}?issue=abc`, true)).toBe("inbox");
+    expect(spaceForPath(ws.issues(), true)).toBe("work");
+  });
+
   it("returns null outside every space", () => {
     expect(spaceForPath(ws.attachmentPreview("f-1"))).toBeNull();
     expect(spaceForPath("/acme")).toBeNull();

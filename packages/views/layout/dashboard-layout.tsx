@@ -90,16 +90,15 @@ export function AppShellCard({
 function DashboardShellBody({
   children,
   extra,
-  v1Enabled,
-  workspaceV1,
+  rollout,
 }: {
   children: ReactNode;
   extra?: ReactNode;
-  v1Enabled: boolean;
-  workspaceV1: boolean;
+  rollout: ReturnType<typeof useV1LayoutOverride>;
 }) {
+  const { v1LayoutEnabled: v1Enabled } = rollout;
   return (
-    <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+    <AppShellProvider v1Enabled={v1Enabled} {...rollout}>
       <ShellRouteDataPrefetch>
         <GlobalShortcuts />
         <PreferenceSaveFailureToast />
@@ -138,7 +137,8 @@ function DashboardShellFrame({
   children: ReactNode;
   extra?: ReactNode;
 }) {
-  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(useCurrentWorkspace());
+  const rollout = useV1LayoutOverride(useCurrentWorkspace());
+  const { v1LayoutEnabled: v1Enabled } = rollout;
   return (
     <SidebarProvider
       data-app-shell=""
@@ -152,7 +152,7 @@ function DashboardShellFrame({
       )}
     >
       <ProjectActivityProvider>
-        <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+        <DashboardShellBody extra={extra} rollout={rollout}>
           {children}
         </DashboardShellBody>
       </ProjectActivityProvider>

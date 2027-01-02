@@ -20,6 +20,9 @@ export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
 // capabilities (layout, inbox, automation, and tour), evaluated on the server
 // and returned on Workspace.feature_flags.
 export const MULTICA_V1_FLAG = "multica_v1";
+// Omission preserves the legacy trial. An explicit false rolls back one surface.
+export const NEW_LAYOUT_FLAG = "new_layout";
+export const NEW_INBOX_FLAG = "new_inbox";
 // Not a release flag any more (MUL-12655): every current server returns it as
 // true on Workspace.feature_flags. Servers up to v0.19.1 return false unless
 // their operator turned it on, and older ones leave it out.

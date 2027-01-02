@@ -145,11 +145,11 @@ const VIEWPORT_CORNER = {
  * replays it. It never blocks the page, picks an agent, or switches a view.
  */
 export function LayoutTour() {
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const shell = useAppShell();
   const wsId = useCurrentWorkspace()?.id;
   const { role } = useCurrentMember(wsId ?? "");
   // Guests have no chat. An unknown role waits for the member list.
-  if (!v1Enabled || !wsId || !role || role === "guest") return null;
+  if (!shell?.workspaceV1 || !shell.v1Enabled || !wsId || !role || role === "guest") return null;
   return <Tour key={wsId} wsId={wsId} />;
 }
 

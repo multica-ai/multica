@@ -8,16 +8,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
-	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
-// newLayoutEnabled reports whether the workspace opens in the new layout for
-// this user. workspaceID may be empty (legacy onboarding calls send none).
-func (h *Handler) newLayoutEnabled(ctx context.Context, workspaceID, userID string) bool {
-	return featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{
-		WorkspaceID: workspaceID,
-		UserID:      userID,
-	}), h.FeatureFlags)
+// Only the original trial offers the tour, and only while its anchors
+// are present. A layout-only rollout must not consume the user's tour.
+func (h *Handler) layoutTourEnabled(ctx context.Context, workspaceID, userID string) bool {
+	flags := h.evaluateWorkspaceFeatureFlags(ctx, workspaceID, userID)
+	layout, configured := flags[featureflags.NewLayout]
+	return flags[featureflags.MulticaV1] && (!configured || layout)
 }
 
 // MarkLayoutTourSeen records that the user has seen the tour of the new

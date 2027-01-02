@@ -301,7 +301,9 @@ export function useTabPresentation(
 ): TabPresentationResult {
   const subject = useMemo(() => parseTabSubject(url), [url]);
   const ws = useCurrentWorkspace();
-  const wsId = ws?.id ?? "";
+  // A cross-workspace notification swaps the tab group before the shell
+  // switches workspaces. Resolve tab titles only against their own cache.
+  const wsId = ws && url.startsWith(`/${ws.slug}/`) ? ws.id : "";
   const data = useTabEntityData(subject, wsId, fetch);
   const statuses = useQuery({
     ...issueStatusListOptions(wsId),

@@ -18,6 +18,7 @@ import type { AppMenuCommand } from "../../../shared/app-menu";
 const state = vi.hoisted(() => ({
   v1Enabled: true,
   newProjectEnabled: false,
+  overrides: {} as Record<string, boolean>,
   os: "macos" as "macos" | "windows" | "linux",
   fullScreen: false,
   navPush: vi.fn(),
@@ -76,7 +77,7 @@ vi.mock("@multica/core/workspace", () => ({
   workspaceListOptions: () => ({
     queryKey: ["workspace-list"],
     queryFn: async () => [
-      { id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled } },
+      { id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled, ...state.overrides } },
     ],
   }),
 }));
@@ -108,7 +109,9 @@ vi.mock("@multica/views/layout", () => ({
   AppRail: () => <div data-testid="app-rail" />,
   AppShellCanvasSkeleton: () => null,
   RAIL_ICON_BUTTON_CLASS: "",
-  AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AppShellProvider: ({ children, v1InboxEnabled }: { children: ReactNode; v1InboxEnabled: boolean }) => (
+    <div data-testid="shell" data-grouped={v1InboxEnabled}>{children}</div>
+  ),
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
   KeptRowsRelease: () => null,
@@ -195,7 +198,7 @@ function renderDesktopShell() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(
     ["workspace-list"],
-    [{ id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled } }],
+    [{ id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled, ...state.overrides } }],
   );
   return render(
     <QueryClientProvider client={qc}>
@@ -210,6 +213,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
   beforeEach(() => {
     state.v1Enabled = true;
     state.newProjectEnabled = false;
+    state.overrides = {};
     state.os = "macos";
     state.fullScreen = false;
     state.navPush.mockReset();
@@ -404,6 +408,14 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(getByTestId("v1-sidebar")).toBeInTheDocument();
     expect(state.tabContentMounts).toBe(1);
     expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
+  });
+
+  it.each([true, false])("routes the Inbox decision independently of the desktop layout (%s)", (layout) => {
+    state.v1Enabled = !layout;
+    state.overrides = { new_layout: layout, new_inbox: !layout };
+    const { getByTestId } = renderDesktopShell();
+    expect(getByTestId(layout ? "v1-sidebar" : "app-rail")).toBeInTheDocument();
+    expect(getByTestId("shell")).toHaveAttribute("data-grouped", String(!layout));
   });
 
   it("keeps the classic desktop shell for the new Projects without multica_v1", () => {

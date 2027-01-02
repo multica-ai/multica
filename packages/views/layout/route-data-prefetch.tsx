@@ -219,7 +219,7 @@ export function ShellRouteDataPrefetch({ children }: { children: ReactNode }) {
       wsId={wsId}
       userId={userId}
       guest={guest}
-      warmSidebar={shell?.workspaceV1 && !shell.v1Enabled}
+      warmSidebar={shell?.layoutAvailable && !shell.v1Enabled}
     >
       {children}
     </RouteDataPrefetch>

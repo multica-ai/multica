@@ -101,7 +101,7 @@ func (h *Handler) CompleteOnboarding(w http.ResponseWriter, r *http.Request) {
 
 	// Skipping with an existing workspace teaches an already onboarded user
 	// nothing about the layout, so their tour stays due.
-	learnedNewLayout := h.newLayoutEnabled(r.Context(), req.WorkspaceID, userID) &&
+	learnedNewLayout := h.layoutTourEnabled(r.Context(), req.WorkspaceID, userID) &&
 		(firstCompletion || req.CompletionPath != analytics.OnboardingPathSkipExisting)
 	user, err := h.Queries.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
 		ID:               parseUUID(userID),
