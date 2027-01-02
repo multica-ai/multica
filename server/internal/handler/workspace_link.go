@@ -338,8 +338,15 @@ func (h *Handler) authorizeWorkspaceLinkWrite(w http.ResponseWriter, r *http.Req
 }
 
 func lockWorkspaceLinkForWrite(w http.ResponseWriter, r *http.Request, q *db.Queries, ws pgtype.UUID, link db.WorkspaceLink) (db.WorkspaceLink, bool) {
-	// Acquire the parent lock first, as project deletion does, then reload
-	// the link under its own lock to merge any concurrent partial updates.
+	// Workspace teardown takes FOR UPDATE before deleting links and projects.
+	// Take its shared fence before touching either child so the two orders
+	// cannot deadlock. Concurrent link writes can still take the shared fence.
+	if _, err := q.LockWorkspaceForChatSessionCreate(r.Context(), ws); err != nil {
+		writeLinkDBError(w, err)
+		return link, false
+	}
+	// Project deletion locks the project before its links. Reload the link
+	// under its own lock to merge any concurrent partial updates.
 	if !lockWritableLinkProject(w, r, q, ws, link.ProjectID) {
 		return link, false
 	}

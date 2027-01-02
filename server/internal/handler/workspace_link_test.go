@@ -240,6 +240,48 @@ func TestWorkspaceLinkProjectWritesFitOneConnection(t *testing.T) {
 	}
 }
 
+func TestWorkspaceLinkWriteWaitsForWorkspaceTeardownFence(t *testing.T) {
+	ws := dbfx.Workspace(t, "Link teardown fence", "link-fence-"+uuid.NewString())
+	project := dbfx.Insert(t, "project", testutil.Cols{"workspace_id": ws, "title": "Launch"})
+	id := dbfx.Insert(t, "workspace_link", testutil.Cols{
+		"workspace_id": ws,
+		"project_id":   project,
+		"name":         "Dashboard",
+		"url_template": "https://example.com/dashboard",
+	})
+	wsID := parseUUID(ws)
+	ctx := t.Context()
+	scope, err := testHandler.Queries.GetWorkspaceLink(ctx, db.GetWorkspaceLinkParams{ID: parseUUID(id), WorkspaceID: wsID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	teardown, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer teardown.Rollback(ctx)
+	// Hold only the workspace lock, before teardown deletes any link or project.
+	if _, err := testHandler.Queries.WithTx(teardown).LockWorkspaceForDelete(ctx, wsID); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback(ctx)
+	if _, err := writer.Exec(ctx, "SET LOCAL lock_timeout = 200"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	req := newRequest(http.MethodPatch, "/api/links/"+id, nil).WithContext(ctx)
+	if _, ok := lockWorkspaceLinkForWrite(w, req, testHandler.Queries.WithTx(writer), wsID, scope); ok {
+		t.Fatal("link writer locked a project and link while workspace teardown held its fence")
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected lock failure, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestWorkspaceLinkConcurrentDisjointPatches(t *testing.T) {
 	ws := dbfx.Workspace(t, "Concurrent links", "link-concurrent-"+uuid.NewString())
 	dbfx.Member(t, ws, testUserID, "owner")
