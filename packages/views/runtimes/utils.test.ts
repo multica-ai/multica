@@ -460,10 +460,10 @@ describe("estimateCost", () => {
       { model: "gemini-4-hydrogen", input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
       { model: "gemini-4-argon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
       { model: "gemini-4-carbon", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
-      { model: "gemini-3.8-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-      { model: "gemini-3.7-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-      { model: "gemini-3.6-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-      { model: "gemini-3.5-flash", input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+      { model: "gemini-3.8-flash", input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+      { model: "gemini-3.7-flash", input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+      { model: "gemini-3.6-flash", input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
+      { model: "gemini-3.5-flash", input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 1.5 },
       { model: "gemini-3.5-flash-lite", input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
       { model: "gemini-3.1-flash-lite", input: 0.25, output: 1.5, cacheRead: 0.025, cacheWrite: 0.25 },
       { model: "gemini-3.1-pro", input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2 },
@@ -474,10 +474,10 @@ describe("estimateCost", () => {
       { model: "gemini-2.5-pro", input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
       { model: "gemini-2.5-flash", input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
       { model: "gemini-2.5-flash-lite", input: 0.1, output: 0.4, cacheRead: 0.01, cacheWrite: 0.1 },
-      { model: "gemini-robotics-er-2-preview", input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1 },
-      { model: "gemini-robotics-er-2-streaming-preview", input: 1, output: 5, cacheRead: 0, cacheWrite: 0 },
-      { model: "gemini-3.8-flash-tts", input: 0.5, output: 9, cacheRead: 0, cacheWrite: 0 },
-      { model: "gemini-3.8-flash-lite-tts", input: 0.5, output: 6, cacheRead: 0, cacheWrite: 0 },
+      { model: "gemini-robotics-er-2-preview", input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+      { model: "gemini-robotics-er-2-streaming-preview", input: 2, output: 10, cacheRead: 0, cacheWrite: 0 },
+      { model: "gemini-3.8-flash-tts", input: 1, output: 18, cacheRead: 0, cacheWrite: 0 },
+      { model: "gemini-3.8-flash-lite-tts", input: 1, output: 12, cacheRead: 0, cacheWrite: 0 },
       { model: "gemini-3.1-flash-tts-preview", input: 1, output: 20, cacheRead: 0, cacheWrite: 0 },
       { model: "gemini-2.5-flash-preview-tts", input: 0.5, output: 10, cacheRead: 0, cacheWrite: 0 },
       { model: "gemini-2.5-pro-preview-tts", input: 1, output: 20, cacheRead: 0, cacheWrite: 0 },
@@ -504,8 +504,8 @@ describe("estimateCost", () => {
 
   it("resolves Antigravity display names and reasoning suffixes without changing rates", () => {
     for (const [label, id, price] of [
-      ["Gemini 3.8 Flash", "gemini-3.8-flash", 0.75],
-      ["Gemini 3.5 Flash", "gemini-3.5-flash", 0.75],
+      ["Gemini 3.8 Flash", "gemini-3.8-flash", 1.5],
+      ["Gemini 3.5 Flash", "gemini-3.5-flash", 1.5],
       ["Gemini 3.5 Flash-Lite", "gemini-3.5-flash-lite", 0.3],
       ["Gemini 3.1 Pro", "gemini-3.1-pro", 2],
       ["Gemini 4 Argon", "gemini-4-argon", 4],
@@ -657,7 +657,7 @@ describe("estimateCost", () => {
     }
   });
 
-  it("prices Cursor's 3.5 and 3.6 Flash at Cursor's sheet, not Google's routed rate", () => {
+  it("prices Cursor's 3.5 to 3.8 Flash at Cursor's sheet, not Google's routed rate", () => {
     const cost = (model: string) =>
       estimateCost({ ...zeroUsage, provider: "cursor", model,
         input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_tokens: 1_000_000,
@@ -665,6 +665,7 @@ describe("estimateCost", () => {
     expect(cost("gemini-3.5-flash")).toBeCloseTo(1.5 + 9 + 0.15, 5);
     expect(cost("gemini-3.6-flash-high")).toBeCloseTo(1.5 + 7.5 + 0.15, 5);
     expect(cost("gemini-3.7-flash-high")).toBeCloseTo(0.75 + 3.75 + 0.075, 5);
+    expect(cost("gemini-3.8-flash-high")).toBeCloseTo(1.5 + 7.5 + 0.15, 5);
   });
 
   it("resolves current Codex routing prefixes and context tags", () => {

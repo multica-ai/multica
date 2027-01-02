@@ -60,6 +60,8 @@ func TestPriceForRuntimeModelCursorRates(t *testing.T) {
 		{"claude-opus-5-high-fast", 10, 50, 1, 12.5},
 		{"claude-fable-5-2-xhigh", 8, 40, 0.2, 10},
 		{"gpt-5.5-high-fast", 12.5, 75, 1.25, 0},
+		{"gemini-3.8-flash-high", 1.5, 7.5, 0.15, 0},
+		{"gemini-3.7-flash-high", 0.75, 3.75, 0.075, 0},
 		{"gemini-3.6-flash-high", 1.5, 7.5, 0.15, 0},
 		{"gemini-3.5-flash", 1.5, 9, 0.15, 0},
 		{"gemini-4-hydrogen-high", 1.5, 7.5, 0.075, 0},
