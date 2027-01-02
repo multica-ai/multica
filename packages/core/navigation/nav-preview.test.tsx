@@ -13,7 +13,7 @@ describe("navigation preview style", () => {
   });
 
   it("opens the linked style, then keeps it for the session", () => {
-    expect(readNavPreviewStyle()).toBe("g");
+    expect(readNavPreviewStyle()).toBeNull();
     open("?nav=b");
     expect(readNavPreviewStyle()).toBe("b");
     open("");
@@ -23,8 +23,12 @@ describe("navigation preview style", () => {
   });
 
   it("switches without leaving a lasting preference, and stays off where a build does not opt in", () => {
-    const on = renderHook(() => useNavPreviewStyle(true));
-    const off = renderHook(() => useNavPreviewStyle(false));
+    const on = renderHook(() => useNavPreviewStyle("1"));
+    const off = renderHook(() => useNavPreviewStyle(undefined));
+    const startsOnB = renderHook(() => useNavPreviewStyle("b"));
+    expect([on.result.current, startsOnB.result.current]).toEqual(["g", "b"]);
+    act(() => useNavPreviewStore.getState().setStyle("g"));
+    expect(startsOnB.result.current).toBe("g");
     act(() => useNavPreviewStore.getState().setStyle("b"));
     expect(on.result.current).toBe("b");
     expect(off.result.current).toBeNull();

@@ -90,7 +90,7 @@ const TOP_BAR_HEIGHT_CLASS = "h-10";
 const RAIL_WIDTH = 48;
 const PREVIEW_RAIL_WIDTH = 64;
 /** Offers the navigation styles under comparison (MUL-12800); opted-in builds only. */
-const NAV_PREVIEW = import.meta.env.VITE_NAV_PREVIEW === "1";
+const NAV_PREVIEW: string | undefined = import.meta.env.VITE_NAV_PREVIEW;
 
 function RailTopSpacer() {
   return <div className={cn("shrink-0", TOP_BAR_HEIGHT_CLASS)} />;
@@ -818,7 +818,7 @@ export function DesktopShell() {
               </AppShellProvider>
             </UpdatePromptProvider>
           </SidebarProvider>
-          {navStyle && <NavPreviewSwitcher />}
+          {navStyle && <NavPreviewSwitcher style={navStyle} />}
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}

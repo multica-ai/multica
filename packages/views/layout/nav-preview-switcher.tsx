@@ -13,10 +13,9 @@ const STYLES: readonly NavPreviewStyle[] = ["g", "b"];
  * strip of its own under the app rather than an overlay, so it never covers
  * the interface being judged. Rendered only in builds that opt in.
  */
-export function NavPreviewSwitcher() {
+export function NavPreviewSwitcher({ style }: { style: NavPreviewStyle }) {
   const { t } = useT("layout");
   const { pathname, searchParams, replace } = useNavigation();
-  const style = useNavPreviewStore((s) => s.style);
   const setStyle = useNavPreviewStore((s) => s.setStyle);
 
   // The link's style is already applied; left in the URL it would override a

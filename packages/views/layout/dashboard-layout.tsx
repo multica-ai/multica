@@ -36,7 +36,7 @@ interface DashboardLayoutProps {
   /** Loading indicator */
   loadingIndicator?: ReactNode;
   /** Offer the navigation styles under comparison (MUL-12800). Set by opted-in builds only. */
-  navPreview?: boolean;
+  navPreview?: string;
 }
 
 /**
@@ -155,7 +155,7 @@ function DashboardShellFrame({
 }: {
   children: ReactNode;
   extra?: ReactNode;
-  navPreview: boolean;
+  navPreview?: string;
 }) {
   const { workspaceV1, v1LayoutEnabled } = useV1LayoutOverride(useCurrentWorkspace());
   const navStyle = useNavPreviewStyle(navPreview);
@@ -182,10 +182,10 @@ function DashboardShellFrame({
       </ProjectActivityProvider>
     </SidebarProvider>
   );
-  return navPreview ? (
+  return navStyle ? (
     <div className="flex h-svh flex-col">
       {frame}
-      <NavPreviewSwitcher />
+      <NavPreviewSwitcher style={navStyle} />
     </div>
   ) : (
     frame
@@ -196,7 +196,7 @@ export function DashboardLayout({
   children,
   extra,
   loadingIndicator,
-  navPreview = false,
+  navPreview,
 }: DashboardLayoutProps) {
   return (
     <>
