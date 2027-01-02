@@ -732,6 +732,104 @@ func TestHandleWebSocket_CookieHandshakeOutsideAccessAllowlist(t *testing.T) {
 	}
 }
 
+func dialWithCookie(t *testing.T, server *httptest.Server, platform, cookie string) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?workspace_id=" + testWorkspaceID + "&client_platform=" + platform
+	header := http.Header{"Cookie": {auth.AuthCookieName + "=" + cookie}}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, header)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	return conn
+}
+
+func sendAuthFrame(t *testing.T, conn *websocket.Conn, token string) {
+	t.Helper()
+	if err := conn.WriteJSON(map[string]any{"type": "auth", "payload": map[string]string{"token": token}}); err != nil {
+		t.Fatalf("write auth frame: %v", err)
+	}
+}
+
+// React Native attaches the login cookie to the upgrade request on its own.
+// The app still authenticates with its token and waits for auth_ack.
+func TestHandleWebSocket_MobileAuthenticatesWithTokenNotCookie(t *testing.T) {
+	for name, cookie := range map[string]string{
+		"same user":    makeTestToken(t),
+		"another user": makeTestTokenForUser(t, "another-user", ""),
+		"invalid":      "stale",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, server := newTestHub(t)
+			defer server.Close()
+			conn := dialWithCookie(t, server, "mobile", cookie)
+			sendAuthFrame(t, conn, makeTestToken(t))
+
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("read auth_ack: %v", err)
+			}
+			if string(raw) != `{"type":"auth_ack"}` {
+				t.Fatalf("got %s, want auth_ack", raw)
+			}
+
+			// Only the connection's own user may subscribe to a user scope.
+			if err := conn.WriteJSON(map[string]any{
+				"type":    "subscribe",
+				"payload": map[string]string{"scope": ScopeUser, "id": testUserID},
+			}); err != nil {
+				t.Fatalf("write subscribe: %v", err)
+			}
+			if _, raw, err = conn.ReadMessage(); err != nil {
+				t.Fatalf("read subscribe_ack: %v", err)
+			}
+			if !strings.Contains(string(raw), "subscribe_ack") {
+				t.Fatalf("got %s, want subscribe_ack for the token's user", raw)
+			}
+		})
+	}
+}
+
+func TestHandleWebSocket_MobileCookieDoesNotReplaceInvalidToken(t *testing.T) {
+	hub, server := newTestHub(t)
+	defer server.Close()
+	conn := dialWithCookie(t, server, "mobile", makeTestToken(t))
+	sendAuthFrame(t, conn, "stale")
+
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read auth error: %v", err)
+	}
+	if !strings.Contains(string(raw), "invalid token") {
+		t.Fatalf("got %s, want an invalid token error", raw)
+	}
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("connection stayed open after a rejected token")
+	}
+	if n := totalClients(hub); n != 0 {
+		t.Fatalf("registered clients = %d, want 0", n)
+	}
+}
+
+// Browsers in cookie mode send no auth frame and treat the open socket as
+// authenticated; an auth_ack would count as a second connect and refetch.
+func TestHandleWebSocket_BrowserCookieGetsNoAuthAck(t *testing.T) {
+	_, server := newTestHub(t)
+	defer server.Close()
+	conn := dialWithCookie(t, server, "web", makeTestToken(t))
+	if err := conn.WriteJSON(map[string]string{"type": "ping"}); err != nil {
+		t.Fatalf("write ping: %v", err)
+	}
+	_, raw, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read pong: %v", err)
+	}
+	if string(raw) != `{"type":"pong"}` {
+		t.Fatalf("got %s, want pong as the first frame", raw)
+	}
+}
+
 func TestHandshakeAuthStatus(t *testing.T) {
 	for msg, want := range map[string]int{
 		auth.AccessNotAllowedBody:   http.StatusForbidden,

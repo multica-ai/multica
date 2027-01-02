@@ -15,7 +15,8 @@
  *   - Detaches socket handlers BEFORE close() to avoid the spurious
  *     onclose-triggered reconnect that bites RN (close is async over the
  *     bridge — see facebook/react-native#9465).
- *   - Token-mode auth only (no cookies on native).
+ *   - Token-mode auth only. React Native still attaches the login cookie to
+ *     the upgrade request; the server ignores it for client_platform=mobile.
  *
  * Server compatibility: same protocol as web/desktop. Sends
  *   {type:"auth", payload:{token}} as first frame; expects {type:"auth_ack"}
