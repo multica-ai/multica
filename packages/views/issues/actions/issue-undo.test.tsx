@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { issueStatusKeys } from "@multica/core/issue-statuses/queries";
 import { issueWorkflowKeys } from "@multica/core/issue-workflows/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { issueKeys } from "@multica/core/issues/queries";
@@ -242,6 +243,33 @@ describe("issue-undo", () => {
       ...restore,
       expected_revision: 2,
       suppress_run: true,
+    });
+  });
+
+  it.each([true, false])("honors backlog parking (%s) before the workflow loads", async (parked) => {
+    qc.setQueryData(issueStatusKeys.list(WS), {
+      statuses: [{ key: "backlog", category: "unstarted", parks_agent: parked }],
+    });
+    const issue = makeIssue({ status: "backlog", assignee_type: "member", assignee_id: "m1" });
+    const updateIssue = vi.fn().mockResolvedValue({ ...issue, revision: 3 });
+    setApiInstance({ updateIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
+    const snapshot = captureSingleIssueUndoSnapshot(qc, WS, issue.id, { status: "todo" });
+    pushSingleIssueUndo({
+      qc,
+      wsId: WS,
+      snapshot: snapshot!,
+      updatedIssue: { ...issue, status: "todo", revision: 2 },
+      message: "Updated",
+      undoLabel: "Undo",
+      undoFailedMessage: "Failed",
+    });
+
+    await workspaceUndoStack.undoLatest(WS);
+    expect(updateIssue).toHaveBeenCalledExactlyOnceWith(issue.id, {
+      status: "backlog",
+      suppress_run: true,
+      ...(parked ? {} : { assignee_type: "member", assignee_id: "m1", position: 100, expected_revision: 2 }),
     });
   });
 

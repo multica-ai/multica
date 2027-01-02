@@ -2,9 +2,11 @@ import { useContext } from "react";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
+import { buildIssueStatusCatalog, issueStatusListOptions } from "@multica/core/issue-statuses/queries";
 import {
   issueWorkflowKeys,
   resolveProjectWorkflow,
+  statusAcceptsHandoff,
   stepHandsOff,
   workflowStep,
 } from "@multica/core/issue-workflows/queries";
@@ -76,6 +78,16 @@ function cachedWorkflow(qc: QueryClient, wsId: string, projectId: string) {
   return resolveProjectWorkflow(workflows, project);
 }
 
+function mayHandOff(qc: QueryClient, wsId: string, projectId: string, ...statuses: string[]) {
+  const workflow = cachedWorkflow(qc, wsId, projectId);
+  if (workflow) return statuses.some((key) => stepHandsOff(workflowStep(workflow, key)));
+
+  // While the workflow loads, the catalog still rules out parked and terminal steps.
+  const entries = qc.getQueryData(issueStatusListOptions(wsId).queryKey)?.statuses;
+  const catalog = buildIssueStatusCatalog(entries);
+  return statuses.some((key) => statusAcceptsHandoff(key, catalog));
+}
+
 /** A project move can remap the column. A status change can hand off in
  * either direction, even if the forward change kept a manual assignee. */
 function singleUndoPatch(
@@ -97,13 +109,11 @@ function singleUndoPatch(
   const moved = before.project_id !== updated.project_id;
   const reassigned =
     before.assignee_type !== updated.assignee_type || before.assignee_id !== updated.assignee_id;
-  const workflow = !moved && before.project_id ? cachedWorkflow(qc, wsId, before.project_id) : null;
-  // Without a loaded workflow, explicitly keep the assignee on re-entry.
   const reenter =
     !moved &&
     before.project_id &&
     before.status !== updated.status &&
-    (!workflow || stepHandsOff(workflowStep(workflow, before.status)));
+    mayHandOff(qc, wsId, before.project_id, before.status);
   if (!moved && !reassigned && !reenter) return previousPatch;
 
   const patch = { ...previousPatch };
@@ -237,14 +247,7 @@ function batchWorkflowPatch(
   }
 
   if (!issue.project_id || !updates.status || updates.status === issue.status) return null;
-  const workflow = cachedWorkflow(qc, wsId, issue.project_id);
-  if (
-    workflow &&
-    !stepHandsOff(workflowStep(workflow, issue.status)) &&
-    !stepHandsOff(workflowStep(workflow, updates.status))
-  ) {
-    return null;
-  }
+  if (!mayHandOff(qc, wsId, issue.project_id, issue.status, updates.status)) return null;
   return { ...restore, assignee_type: issue.assignee_type, assignee_id: issue.assignee_id };
 }
 
