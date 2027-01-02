@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -86,27 +87,86 @@ func TestUpdateAgentRuntimeCurrentConfigModelUnavailableNamesModel(t *testing.T)
 	}
 	ctx := context.Background()
 	withModelListStores(t)
-	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+
+	// Isolate owner, runtime, and agent from the shared testUserID/testRuntimeID
+	// fixture so earlier tests in the shard cannot add competing online runtimes
+	// that make ResolveEffectiveRuntimeConfig pick another runtime and reset the
+	// incoming model selection.
+	var ownerID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO "user" (name, email)
+		VALUES ('Model Gate Owner', $1)
+		RETURNING id
+	`, "model-gate-"+uuid.NewString()+"@example.test").Scan(&ownerID); err != nil {
+		t.Fatalf("create model gate owner: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO member (workspace_id, user_id, role)
+		VALUES ($1, $2, 'owner')
+	`, testWorkspaceID, ownerID); err != nil {
+		t.Fatalf("add model gate owner member: %v", err)
+	}
+	var runtimeID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (
+			workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, owner_id, last_seen_at
+		)
+		VALUES ($1, NULL, 'Model Gate Runtime', 'cloud', 'handler_test_runtime', 'online', 'model-gate', '{}'::jsonb, $2, now())
+		RETURNING id
+	`, testWorkspaceID, ownerID).Scan(&runtimeID); err != nil {
+		t.Fatalf("create model gate runtime: %v", err)
+	}
+	var agentID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (
+			workspace_id, name, description, runtime_mode, runtime_config,
+			runtime_id, recommended_cli, visibility, permission_mode, max_concurrent_tasks, owner_id,
+			instructions, custom_env, custom_args, share_runtime, model
+		)
+		VALUES ($1, 'Runtime Strategy Test Agent', '', 'cloud', '{}'::jsonb, $2, 'handler_test_runtime', 'workspace', 'public_to', 2, $3,
+		        '', '{}'::jsonb, '[]'::jsonb, false, 'gpt-6.2-sol')
+		RETURNING id
+	`, testWorkspaceID, runtimeID, ownerID).Scan(&agentID); err != nil {
+		t.Fatalf("create model gate agent: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
+		VALUES ($1, 'workspace', $2)
+		ON CONFLICT (agent_id, target_type, target_id) DO NOTHING
+	`, agentID, testWorkspaceID); err != nil {
+		t.Fatalf("seed invocation target: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = testPool.Exec(bg, `DELETE FROM agent_user_runtime_config WHERE agent_id = $1`, agentID)
+		_, _ = testPool.Exec(bg, `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(bg, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(bg, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, ownerID)
+		_, _ = testPool.Exec(bg, `DELETE FROM "user" WHERE id = $1`, ownerID)
+	})
+
+	request, err := testHandler.ModelListStore.Create(ctx, runtimeID)
 	if err != nil {
 		t.Fatalf("create model list request: %v", err)
 	}
-	if w := reportModelList(t, request.ID, map[string]any{
+	reportReq := newRequestAs(ownerID, http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/models/"+request.ID+"/result", map[string]any{
 		"status":    "completed",
 		"supported": true,
 		"models": []map[string]any{
 			{"id": "gpt-6.1-sol", "label": "GPT 6.1", "default": true},
 		},
-	}); w.Code != http.StatusOK {
-		t.Fatalf("report catalog: expected 200, got %d: %s", w.Code, w.Body.String())
+	})
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("runtimeId", runtimeID)
+	rctx.URLParams.Add("requestId", request.ID)
+	reportReq = reportReq.WithContext(context.WithValue(reportReq.Context(), chi.RouteCtxKey, rctx))
+	reportW := httptest.NewRecorder()
+	testHandler.ReportModelListResult(reportW, reportReq)
+	if reportW.Code != http.StatusOK {
+		t.Fatalf("report catalog: expected 200, got %d: %s", reportW.Code, reportW.Body.String())
 	}
 
-	runtimeID := handlerTestRuntimeID(t)
-	if runtimeID != testRuntimeID {
-		t.Fatalf("handler test runtime = %q, want the seeded %q", runtimeID, testRuntimeID)
-	}
-	agentID := createRuntimeStrategyTestAgent(t, "gpt-6.2-sol", 2)
-
-	refused := newRequestAs(testUserID, http.MethodPut, "/api/agents/"+agentID+"/runtime-config/current", map[string]any{
+	refused := newRequestAs(ownerID, http.MethodPut, "/api/agents/"+agentID+"/runtime-config/current", map[string]any{
 		"strategy":             "custom",
 		"runtime_id":           runtimeID,
 		"model":                "gpt-6.2-sol",
@@ -127,7 +187,7 @@ func TestUpdateAgentRuntimeCurrentConfigModelUnavailableNamesModel(t *testing.T)
 		t.Fatalf("error = %v, want the same named message as resolution_message", payload["error"])
 	}
 
-	saved := putRuntimeConfigCurrent(t, agentID, map[string]any{
+	saved := putRuntimeConfigCurrentAs(t, ownerID, agentID, map[string]any{
 		"strategy":             "custom",
 		"runtime_id":           runtimeID,
 		"model":                "",
@@ -139,7 +199,7 @@ func TestUpdateAgentRuntimeCurrentConfigModelUnavailableNamesModel(t *testing.T)
 		t.Fatalf("runtime-default save = strategy %q model %q, want custom/empty", saved.Current.Strategy, saved.Current.Model)
 	}
 
-	saved = putRuntimeConfigCurrent(t, agentID, map[string]any{
+	saved = putRuntimeConfigCurrentAs(t, ownerID, agentID, map[string]any{
 		"strategy":             "custom",
 		"runtime_id":           runtimeID,
 		"model":                "gpt-6.1-sol",

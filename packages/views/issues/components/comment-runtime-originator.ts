@@ -12,7 +12,7 @@ const AGENT_MENTION = /\[@?(?:\\.|[^\]\\])+\]\(mention:\/\/agent\/([^)]+)\)/g;
  * member's explicit choice instead of silently re-resolving sticky routing
  * to the newest run at send time.
  */
-export type CommentRoutingArgs = [] | [ids: string[]] | [ids: string[], sources: Record<string, string>];
+export type CommentRoutingArgs = [ids?: string[], sources?: Record<string, string>];
 
 function routingOf(
   requester: ReadonlySet<string>,
