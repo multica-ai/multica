@@ -1323,7 +1323,7 @@ export function AgentTranscriptDialog({
                         <div className="my-2 h-px bg-border" />
                         <RunDetailRow
                           label={t(($) => $.transcript.details_diagnostics)}
-                          value={task.error}
+                          value={redactSecrets(task.error)}
                           mono
                         />
                       </>
