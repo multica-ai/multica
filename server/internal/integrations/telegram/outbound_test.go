@@ -67,6 +67,12 @@ func (f *fakeTelegramOutboundQueries) GetChannelTaskDelivery(_ context.Context, 
 	}, nil
 }
 
+// GetChannelStreamDelivery: most cases here have no task row, and are about a
+// run at work that someone in the chat asked for.
+func (f *fakeTelegramOutboundQueries) GetChannelStreamDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return f.GetChannelTaskDelivery(ctx, taskID)
+}
+
 func (f *fakeTelegramOutboundQueries) GetChannelInstallation(context.Context, db.GetChannelInstallationParams) (db.ChannelInstallation, error) {
 	return f.installation, nil
 }
@@ -1335,6 +1341,10 @@ type countingDeliveryQueries struct {
 func (q *countingDeliveryQueries) GetChannelTaskDelivery(context.Context, pgtype.UUID) (db.ChannelTaskDelivery, error) {
 	q.lookups++
 	return db.ChannelTaskDelivery{}, pgx.ErrNoRows
+}
+
+func (q *countingDeliveryQueries) GetChannelStreamDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.GetChannelTaskDelivery(ctx, taskID)
 }
 
 // Every run on the server publishes these events, and most of them work on
