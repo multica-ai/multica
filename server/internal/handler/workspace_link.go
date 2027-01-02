@@ -323,10 +323,10 @@ func lockWritableLinkProject(w http.ResponseWriter, r *http.Request, q *db.Queri
 	return true
 }
 
-func (h *Handler) loadWorkspaceLinkForWrite(w http.ResponseWriter, r *http.Request, q *db.Queries, ws, id pgtype.UUID) (db.WorkspaceLink, bool) {
-	// Determine the immutable scope first, then lock project before link so
-	// project deletion can acquire the same locks in the same order.
-	link, err := q.GetWorkspaceLink(r.Context(), db.GetWorkspaceLinkParams{ID: id, WorkspaceID: ws})
+func (h *Handler) authorizeWorkspaceLinkWrite(w http.ResponseWriter, r *http.Request, ws, id pgtype.UUID) (db.WorkspaceLink, bool) {
+	// The link's scope is immutable. Resolve visibility before holding a
+	// transaction because the shared access checker uses the connection pool.
+	link, err := h.Queries.GetWorkspaceLink(r.Context(), db.GetWorkspaceLinkParams{ID: id, WorkspaceID: ws})
 	if err != nil {
 		writeLinkDBError(w, err)
 		return link, false
@@ -334,10 +334,16 @@ func (h *Handler) loadWorkspaceLinkForWrite(w http.ResponseWriter, r *http.Reque
 	if link.ProjectID.Valid && !h.requireProjectVisible(w, r, uuidToString(ws), link.ProjectID, http.StatusNotFound, "link or project not found") {
 		return link, false
 	}
+	return link, true
+}
+
+func lockWorkspaceLinkForWrite(w http.ResponseWriter, r *http.Request, q *db.Queries, ws pgtype.UUID, link db.WorkspaceLink) (db.WorkspaceLink, bool) {
+	// Acquire the parent lock first, as project deletion does, then reload
+	// the link under its own lock to merge any concurrent partial updates.
 	if !lockWritableLinkProject(w, r, q, ws, link.ProjectID) {
 		return link, false
 	}
-	link, err = q.GetWorkspaceLinkForUpdate(r.Context(), db.GetWorkspaceLinkForUpdateParams{ID: id, WorkspaceID: ws})
+	link, err := q.GetWorkspaceLinkForUpdate(r.Context(), db.GetWorkspaceLinkForUpdateParams{ID: link.ID, WorkspaceID: ws})
 	if err != nil {
 		writeLinkDBError(w, err)
 		return link, false
@@ -355,6 +361,10 @@ func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	scope, ok := h.authorizeWorkspaceLinkWrite(w, r, ws, id)
+	if !ok {
+		return
+	}
 	// Serialize the full read-merge-validate-write flow, as for project resources
 	// (#9238), so a partial PATCH cannot overwrite another writer's changes.
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -364,7 +374,7 @@ func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	l, ok := h.loadWorkspaceLinkForWrite(w, r, qtx, ws, id)
+	l, ok := lockWorkspaceLinkForWrite(w, r, qtx, ws, scope)
 	if !ok {
 		return
 	}
@@ -438,6 +448,10 @@ func (h *Handler) DeleteWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	scope, ok := h.authorizeWorkspaceLinkWrite(w, r, ws, id)
+	if !ok {
+		return
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeLinkDBError(w, err)
@@ -445,7 +459,7 @@ func (h *Handler) DeleteWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	if _, ok := h.loadWorkspaceLinkForWrite(w, r, qtx, ws, id); !ok {
+	if _, ok := lockWorkspaceLinkForWrite(w, r, qtx, ws, scope); !ok {
 		return
 	}
 	if _, err := qtx.DeleteWorkspaceLink(r.Context(), db.DeleteWorkspaceLinkParams{ID: id, WorkspaceID: ws}); err != nil {

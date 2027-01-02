@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -187,6 +188,53 @@ func TestWorkspaceLinkArchivedProjectIsReadOnly(t *testing.T) {
 			}
 			if tc.method == http.MethodGet && !strings.Contains(w.Body.String(), link) {
 				t.Fatalf("archived link was not listed: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestWorkspaceLinkProjectWritesFitOneConnection(t *testing.T) {
+	ws := dbfx.Workspace(t, "Project link pool", "link-pool-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	project := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": ws,
+		"title":        "Launch",
+	})
+	for _, method := range []string{http.MethodPatch, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			id := dbfx.Insert(t, "workspace_link", testutil.Cols{
+				"workspace_id": ws,
+				"project_id":   project,
+				"name":         "Dashboard",
+				"url_template": "https://example.com/dashboard",
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := testPool.Config()
+			cfg.MaxConns = 1
+			cfg.ConnConfig.Tracer = triggerPoolTracer{cancel: cancel}
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			h := &Handler{Queries: db.New(pool), TxStarter: pool}
+			req := newRequest(method, "/api/links/"+id, map[string]any{"name": "Release dashboard"})
+			req.Header.Set("X-Workspace-ID", ws)
+			req = withURLParam(req.WithContext(ctx), "id", id)
+			w := httptest.NewRecorder()
+			want := http.StatusOK
+			if method == http.MethodPatch {
+				h.UpdateWorkspaceLink(w, req)
+			} else {
+				want = http.StatusNoContent
+				h.DeleteWorkspaceLink(w, req)
+			}
+			if ctx.Err() != nil {
+				t.Fatal("project link write requested a second connection while holding the transaction")
+			}
+			if w.Code != want {
+				t.Fatalf("want %d, got %d: %s", want, w.Code, w.Body.String())
 			}
 		})
 	}
