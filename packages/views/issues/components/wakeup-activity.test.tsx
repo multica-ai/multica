@@ -17,6 +17,8 @@ const getActorName = (_type: string, id: string) => names[id] ?? id;
 const entry = (action: string, details: Record<string, unknown>, patch: Partial<TimelineEntry> = {}): TimelineEntry =>
   ({ type: "activity", id: action, actor_type: "system", actor_id: "", action, details, created_at: "2026-09-24T00:00:00Z", ...patch }) as TimelineEntry;
 const reply = { id: "w", kind: "event", mode: "once", event_types: ["comment.created"], agent_id: "a", filter_actor_type: "member", filter_actor_id: "u", created_by: "u" };
+const at = { id: "w-at", kind: "at", mode: "once", next_fire_at: "2026-09-24T00:00:00Z", agent_id: "a", created_by: "u" };
+const hourly = { id: "w-hourly", kind: "every", mode: "continuous", interval_seconds: 3600, agent_id: "a", created_by: "u" };
 
 function helpers() {
   const { result } = renderHook(() => ({ t: useT("issues").t, text: useWakeupText() }), {
@@ -35,6 +37,12 @@ describe("wakeup timeline entries", () => {
     const read = (e: TimelineEntry) => formatWakeupActivity(e, t, text, getActorName);
     expect(read(entry("wakeup_created", { wakeup: reply }, { actor_type: "agent", actor_id: "a" }))).toBe(
       "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_created", { wakeup: at }))).toBe(
+      "为 Emacs 添加了唤醒：9月24日 00:00",
+    );
+    expect(read(entry("wakeup_created", { wakeup: hourly }))).toBe(
+      "为 Emacs 添加了唤醒：每小时",
     );
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_finished" } } }))).toBe(
       "当关联 PR 的 CI 结束时，唤醒了 Emacs",
@@ -101,13 +109,31 @@ describe("wakeup timeline entries", () => {
     );
   });
 
+  it("distinguishes calendar markers in rule labels and creation activity", () => {
+    const { t, text } = helpers();
+    const cases: ["none" | "workday" | "holiday" | undefined, string, string][] = [
+      [undefined, "37 6 * * 1-5", "周一至周五"],
+      ["none", "37 6 * * 1-5", "周一至周五"],
+      ["workday", "37 6 * * 1-5", "工作日（含调休）"],
+      ["holiday", "37 6 * * *", "节假日（含调休）"],
+    ];
+    for (const [calendar, cron_expression, label] of cases) {
+      const wakeup = { ...hourly, kind: "cron" as const, mode: "continuous" as const, calendar, cron_expression, timezone: "UTC" };
+      const expected = `06:37 · ${label}`;
+      expect(text.trigger({ ...wakeup, issue_id: "", agent_name: "Emacs", event_types: [], filter_task_id: null, next_fire_at: null })).toBe(expected);
+      expect(formatWakeupActivity(entry("wakeup_created", { wakeup }), t, text, getActorName)).toBe(
+        `为 Emacs 添加了唤醒：${expected}`,
+      );
+    }
+  });
+
   it("does not repeat \"wake\" when a time rule is added", () => {
     const { t, text } = helpers();
     const read = (e: TimelineEntry) => formatWakeupActivity(e, t, text, getActorName);
     const at = { ...reply, kind: "at", event_types: [], next_fire_at: "2026-10-21T09:00:00Z" };
     const hourly = { ...reply, kind: "every", mode: "continuous", event_types: [], interval_seconds: 3600 };
-    expect(read(entry("wakeup_created", { wakeup: at }))).toMatch(/^为 Emacs 添加了唤醒：.*09:00 唤醒$/);
-    expect(read(entry("wakeup_created", { wakeup: hourly }))).toBe("为 Emacs 添加了唤醒：每小时唤醒");
+    expect(read(entry("wakeup_created", { wakeup: at }))).toBe("为 Emacs 添加了唤醒：10月21日 09:00");
+    expect(read(entry("wakeup_created", { wakeup: hourly }))).toBe("为 Emacs 添加了唤醒：每小时");
   });
 
   it("tags an entry with the rule it came from", () => {

@@ -63,7 +63,7 @@ import { WebhookUrlField } from "./webhook-url-field";
 import { WebhookEventFilterSummary } from "./webhook-event-filter-section";
 import { getDefaultScheduleConfig, type ScheduleConfig } from "./schedule-editor/model";
 import { browserTimezone } from "../../common/timezone-select";
-import { cronFields, parseCron, toCron } from "./schedule-editor/cron-mapping";
+import { cronFields, parseCron, parseCalendarSchedule, scheduleCalendar, scheduleExclusions, toCron } from "./schedule-editor/cron-mapping";
 import { useDescribeSchedule } from "./schedule-editor/describe";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
 import { SegmentedToggle } from "../../common/segmented-toggle";
@@ -435,7 +435,7 @@ export function TriggerRow({
   // null when the expression is beyond the structured model — those rows keep
   // showing the raw cron on its own.
   const scheduleConfig = trigger.cron_expression
-    ? parseCron(trigger.cron_expression, trigger.timezone ?? "UTC")
+    ? parseCalendarSchedule(trigger.cron_expression, trigger.timezone ?? "UTC", trigger.calendar, scheduleExclusions(trigger))
     : null;
   const scheduleDescription = scheduleConfig ? describeSchedule(scheduleConfig) : null;
   const scheduleText = trigger.cron_expression
@@ -533,6 +533,9 @@ export function TriggerRow({
         // person can use it — same rule as the editor's readback.
         <div className="pl-6 font-mono text-micro text-muted-foreground">
           {cronFields(scheduleConfig)}
+          {(scheduleConfig.exclude_holidays || scheduleConfig.exclude_swap_workdays) && (
+            <span className="ml-2 rounded-xs border px-1 font-sans">{t(($) => $.schedule_editor.exclusions.badge)}</span>
+          )}
         </div>
       )}
       {showWebhookUrlRow && (
@@ -667,6 +670,8 @@ function AddTriggerDialog({
           autopilotId,
           kind: "schedule",
           cron_expression: cronExpr,
+          calendar: scheduleCalendar(config),
+          ...scheduleExclusions(config),
           timezone: config.timezone || undefined,
           label: label.trim() || undefined,
         });

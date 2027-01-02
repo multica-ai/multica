@@ -17,10 +17,18 @@ export type TimePattern =
 
 export type DayPattern =
   | { kind: "every" }
-  | { kind: "weekly"; daysOfWeek: number[] } // 0=Sun … 6=Sat, non-empty, deduped, ascending
-  | { kind: "monthly"; dayOfMonth: number }; // 1-31
+  | { kind: "weekly"; daysOfWeek: number[] } // 0=Sun … 6=Sat, deduped, ascending; empty drafts cannot be saved
+  | { kind: "monthly"; dayOfMonth: number } // 1-31
+  // Chinese statutory holiday calendar patterns: the run day follows the
+  // holiday arrangement, not a plain weekday set. The five cron fields hold
+  // only the skeleton (Mon-Fri for workday, every day for holiday) while the
+  // scheduler filters candidate days using the structured calendar field.
+  | { kind: "workday" }
+  | { kind: "holiday" };
 
 export interface ScheduleConfig {
+  exclude_holidays?: boolean;
+  exclude_swap_workdays?: boolean;
   time: TimePattern;
   days: DayPattern;
   timezone: string; // IANA

@@ -42,6 +42,14 @@ vi.mock("@multica/core/autopilots/queries", () => ({
     },
     retry: false,
   }),
+  holidayCalendarStatusOptions: (wsId: string, options?: { enabled?: boolean }) => ({
+    queryKey: ["autopilots", wsId, "holiday-calendar"],
+    queryFn: async () => {
+      throw new Error("the holiday calendar query must stay disabled in this suite");
+    },
+    enabled: options?.enabled ?? true,
+    retry: false,
+  }),
 }));
 
 function run() {

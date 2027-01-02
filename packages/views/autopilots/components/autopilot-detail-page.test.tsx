@@ -38,6 +38,11 @@ vi.mock("@multica/core/autopilots/queries", () => ({
   autopilotRunsOptions: () => ({ queryKey: ["runs"], queryFn: async () => runs }),
   autopilotQuotaUsageOptions: () => ({ queryKey: ["usage"], queryFn: async () => null }),
   autopilotRunOptions: () => ({ queryKey: ["run"], queryFn: async () => null }),
+  holidayCalendarStatusOptions: () => ({
+    queryKey: ["holiday-calendar"],
+    queryFn: async () => ({ status: "ok", coverage_end: "2027-12-31" }),
+    enabled: false,
+  }),
 }));
 vi.mock("@multica/core/autopilots/mutations", () => ({
   useUpdateAutopilot: () => ({ mutate: update }),

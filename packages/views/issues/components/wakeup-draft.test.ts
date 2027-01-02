@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { buildWakeupInput, emptyWakeupDraft, wakesAssigneeOnComments, type WakeupDraft } from "./wakeup-draft";
+import {
+  buildWakeupInput,
+  emptyWakeupDraft,
+  parseRecurrenceTime,
+  wakesAssigneeOnComments,
+  type WakeupDraft,
+} from "./wakeup-draft";
 
 const now = new Date(2026, 8, 24, 15, 0, 0);
 const draft = (patch: Partial<WakeupDraft>): WakeupDraft => ({
@@ -86,6 +92,38 @@ describe("buildWakeupInput", () => {
     expect(
       buildWakeupInput(draft({ condition: "recurring", until: "2026-12-23", timezone: "Not/AZone" }), at),
     ).toMatchObject({ input: { expires_at: new Date(2026, 11, 23, 23, 59, 59).toISOString() } });
+  });
+
+  it("maps each recurrence and the chosen time onto cron and calendar", () => {
+    const at = (recurrence: WakeupDraft["recurrence"], time: string, until = "2026-09-30") => {
+      const result = buildWakeupInput(draft({ condition: "recurring", recurrence, recurrenceTime: time, until }), now);
+      if (!("input" in result)) throw new Error("expected an input");
+      return result.input;
+    };
+    expect(at("hourly", "14:30")).toMatchObject({ kind: "every", interval_seconds: 3600 });
+    expect(at("hourly", "14:30").calendar).toBeFalsy();
+    expect(at("daily", "14:30")).toMatchObject({ kind: "cron", cron_expression: "30 14 * * *" });
+    expect(at("daily", "14:30").calendar).toBeFalsy();
+    expect(at("weekdays", "08:05")).toMatchObject({ cron_expression: "5 8 * * 1-5" });
+    expect(at("weekdays", "08:05").calendar).toBeFalsy();
+    expect(at("workday", "09:15")).toMatchObject({
+      kind: "cron", cron_expression: "15 9 * * 1-5", calendar: "workday",
+    });
+    expect(at("holiday", "09:15")).toMatchObject({
+      kind: "cron", cron_expression: "15 9 * * *", calendar: "holiday",
+    });
+    expect("calendar" in at("daily", "09:00")).toBe(false);
+  });
+
+  it("defaults the recurrence time to 09:00 and rejects a malformed one back to it", () => {
+    expect(emptyWakeupDraft("agent", "Asia/Shanghai").recurrenceTime).toBe("09:00");
+    const daily = buildWakeupInput(draft({ condition: "recurring", recurrence: "daily", until: "2026-09-30" }), now);
+    expect(daily).toMatchObject({ input: { cron_expression: "0 9 * * *" } });
+    expect(parseRecurrenceTime("09:07")).toEqual({ hour: 9, minute: 7 });
+    expect(parseRecurrenceTime("9:7")).toEqual({ hour: 9, minute: 7 });
+    expect(parseRecurrenceTime("24:00")).toBeNull();
+    expect(parseRecurrenceTime("09:60")).toBeNull();
+    expect(parseRecurrenceTime("")).toBeNull();
   });
 
   it("waits for a reply with a deadline and a timeout action", () => {

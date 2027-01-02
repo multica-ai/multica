@@ -8,7 +8,7 @@ import type {
 } from "@multica/core/types";
 import { useLocale, useT } from "../../i18n";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
-import { parseCron } from "../../autopilots/components/schedule-editor/cron-mapping";
+import { parseCalendarSchedule } from "../../autopilots/components/schedule-editor/cron-mapping";
 import { useDescribeSchedule } from "../../autopilots/components/schedule-editor/describe";
 import { useConditionNames } from "./wakeup-condition-names";
 
@@ -164,6 +164,11 @@ export function useWakeupText(workspaceId?: string) {
     w.mode === "once"
       ? t(($) => $.wakeups.once)
       : t(($) => $.wakeups.continuous);
+  // Calendar rules can share a cron skeleton with plain rules. Read the
+  // independent marker in both row labels and activity sentences.
+  const cronDescription = (w: WakeupPreview) =>
+    describe(parseCalendarSchedule(w.cron_expression ?? "", w.timezone, w.calendar)) ??
+    `${w.cron_expression} · ${w.timezone}`;
   // `short` drops the "wake" verb where the surrounding list already says it.
   const schedule = (w: WakeupPreview, short = false) => {
     if (w.kind === "every") {
@@ -184,11 +189,23 @@ export function useWakeupText(workspaceId?: string) {
             ? t(($) => $.wakeups.every, { minutes: seconds / 60 })
             : t(($) => $.wakeups.every_seconds, { seconds });
     }
-    if (w.kind === "cron")
-      return (
-        describe(parseCron(w.cron_expression ?? "", w.timezone)) ??
-        `${w.cron_expression} · ${w.timezone}`
-      );
+    if (w.kind === "cron") return cronDescription(w);
+    return frequency(w);
+  };
+  // Interval phrasing for triggerCondition: identical to schedule() but
+  // without the verb baked into the hourly / every-N phrasing.
+  const scheduleInterval = (w: WakeupPreview) => {
+    if (w.kind === "every") {
+      const seconds = w.interval_seconds ?? 0;
+      return seconds === 3600
+        ? t(($) => $.wakeups.hourly_plain)
+        : seconds % 3600 === 0
+          ? t(($) => $.wakeups.every_hours_plain, { hours: seconds / 3600 })
+          : seconds % 60 === 0
+            ? t(($) => $.wakeups.every, { minutes: seconds / 60 })
+            : t(($) => $.wakeups.every_seconds_plain, { seconds });
+    }
+    if (w.kind === "cron") return cronDescription(w);
     return frequency(w);
   };
   const time = (value: string) => {
@@ -280,6 +297,23 @@ export function useWakeupText(workspaceId?: string) {
           })
         : t(($) => $.wakeups.scheduled_time);
     }
+    const event = w.event_types[0] ?? "";
+    let label = eventCondition(event, w);
+    if (w.filter_task_id)
+      label += ` · ${t(($) => $.wakeups.specific_run, { id: w.filter_task_id.slice(0, 8) })}`;
+    return `${label}${w.event_types.length > 1 ? ` +${w.event_types.length - 1}` : ""}`;
+  };
+  // Timeline sentences splice the trigger in front of the wake verb, so the
+  // schedule/time shapes drop their own verb to avoid duplicate phrasing.
+  const triggerCondition = (w: WakeupPreview) => {
+    if (w.condition) return condition(w.condition);
+    if (w.kind === "every" || w.kind === "cron") return scheduleInterval(w);
+    if (w.kind === "at")
+      return w.next_fire_at
+        ? t(($) => $.wakeups.at_time_plain, {
+            time: time(w.next_fire_at),
+          })
+        : t(($) => $.wakeups.scheduled_time_plain);
     const event = w.event_types[0] ?? "";
     let label = eventCondition(event, w);
     if (w.filter_task_id)
@@ -419,5 +453,5 @@ export function useWakeupText(workspaceId?: string) {
       ? t(($) => $.wakeups.detail.fires_max, { count, max: w.max_fires })
       : t(($) => $.wakeups.detail.fires, { count });
   };
-  return { eventName, eventCondition, actorName, trigger, schedule, frequency, runState, state, error, remaining, ending, summary, source, expiry, condition, conditionWait, waiting, headline, paused, pausedReason, fires };
+  return { eventName, eventCondition, actorName, trigger, triggerCondition, schedule, frequency, runState, state, error, remaining, ending, summary, source, expiry, condition, conditionWait, waiting, headline, paused, pausedReason, fires };
 }

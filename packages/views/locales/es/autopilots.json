@@ -452,7 +452,9 @@
       "time_every_hours_window": "Cada {{interval}} horas",
       "time_every_minute": "Cada minuto",
       "time_every_minutes": "Cada {{interval}} minutos",
-      "window": "{{from}}-{{to}}"
+      "window": "{{from}}-{{to}}",
+      "days_workday": "Workdays (incl. adjusted)",
+      "days_holiday": "Holidays (incl. adjusted)"
     },
     "countdown": {
       "days_hours": "{{days}}d {{hours}}h {{minutes}}m",
@@ -480,8 +482,51 @@
         "thu": "Jueves",
         "fri": "Viernes",
         "sat": "Sábado"
-      }
-    }
+      },
+      "day_pattern_workday": "Workdays (incl. adjusted) — follows the statutory holiday calendar",
+      "day_pattern_holiday": "Holidays (incl. adjusted) — runs only on days off in the holiday arrangement",
+      "holiday_data_status": "Holiday data coverage"
+    },
+    "days_workday": "Workdays (incl. adjusted)",
+    "days_holiday": "Holidays (incl. adjusted)",
+    "workday_hint": "Skips statutory holidays; runs on adjusted working weekends.",
+    "holiday_hint": "Runs only on statutory holidays and holiday breaks; skips adjusted working weekends.",
+    "cron_holiday_badge": "⊕ Holiday calendar",
+    "preview": {
+      "adjusted_badge": "Adjusted",
+      "holiday_badge": "Holiday",
+      "pending_badge": "Pending",
+      "holiday_skip_note": "Preview skips {{count}} statutory holiday days.",
+      "workday_skip_note": "Preview skips {{count}} adjusted working days.",
+      "pending_note": "From {{date}} runs are estimated as Monday to Friday; the preview corrects itself once published.",
+      "holiday_stale_note": "From {{date}} runs are paused; the preview resumes once published.",
+      "holiday_unavailable": "Holiday data is unavailable, so there is no preview; it corrects itself on recovery."
+    },
+    "exclusions": {
+      "label": "Exclude dates (optional)",
+      "holidays": "Exclude holidays",
+      "holidays_hint": "Days off in the holiday calendar, including adjusted breaks; ordinary weekends are not included.",
+      "swaps": "Exclude adjusted workdays",
+      "swaps_hint": "Dates changed to working days by the holiday calendar.",
+      "hint": "Only removes selected weekdays; never adds other dates.",
+      "badge": "Date exclusions",
+      "cron_hint": "Cron does not include date exclusions. Clear both exclusions before editing Cron.",
+      "empty_week": "Select at least one weekday.",
+      "loading": "Loading calendar and next runs…",
+      "unavailable": "Unknown dates will not run. Covered dates continue normally; future runs resume when calendar data is restored.",
+      "retry": "Retry",
+      "unsupported": "Las expresiones cron personalizadas no se pueden editar junto con exclusiones de fechas.",
+      "skipped": "From the window start through the last shown run: skipped {{holidays}} holiday dates and {{swaps}} adjusted workdays (deduped by date).",
+      "timezone_hint": "Weekdays and calendar dates use this time zone. Calendar region: China.",
+      "no_confirmed_runs": "No confirmed upcoming runs. Unknown calendar dates will not run."
+    },
+    "holiday_data_ok": "China holiday data is updated through {{date}}.",
+    "holiday_data_expiring": "Holiday data expires on {{date}}; watch for next year's arrangement.",
+    "holiday_data_stale_title": "The {{year}} holiday arrangement hasn't been published.",
+    "holiday_data_stale_detail_workday": "From {{date}} runs follow Monday to Friday (no adjustments, no holidays). It updates automatically once published.",
+    "holiday_data_stale_detail_holiday": "From {{date}} runs are paused. They resume automatically once published.",
+    "holiday_data_unavailable_workday": "Holiday data is unavailable right now, so the preview may be inaccurate.",
+    "holiday_data_unavailable_holiday": "Holiday data is unavailable right now; runs are paused until it recovers."
   },
   "agent_picker": {
     "filter_placeholder": "Filtrar agentes o squads...",

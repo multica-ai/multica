@@ -43,7 +43,20 @@ export type WakeupCondition =
   | "custom";
 export type WakeupField = "status" | "assignee" | "label" | "property";
 export type WakeupAtPreset = "10m" | "1h" | "tomorrow" | "custom";
-export type WakeupRecurrence = "hourly" | "daily" | "weekdays";
+export type WakeupRecurrence = "hourly" | "daily" | "weekdays" | "workday" | "holiday";
+/** The firing time every fixed-time recurrence shares. Switching forms keeps
+ *  the chosen time. */
+export const WAKEUP_DEFAULT_RECURRENCE_TIME = "09:00";
+
+/** "HH:MM" as two numbers, or null when the draft does not hold one. */
+export function parseRecurrenceTime(value: string): { hour: number; minute: number } | null {
+  const match = /^(\d{1,2}):(\d{1,2})$/.exec(value.trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return { hour, minute };
+}
 export const WAKEUP_WAIT_DAYS = [1, 3, 7, 30] as const;
 export const WAKEUP_MAX_FIRES = [5, 10, 20, 50] as const;
 
@@ -63,6 +76,9 @@ export interface WakeupDraft {
   /** A `datetime-local` value, read in the browser's timezone. */
   atCustom: string;
   recurrence: WakeupRecurrence;
+  /** Firing time "HH:MM" for the fixed-time recurrences (daily / weekdays /
+   *  workday / holiday); hourly is an interval and ignores it. */
+  recurrenceTime: string;
   /** A `date` value; the rule ends at the end of that day in `timezone`. */
   until: string;
   /** Null waits for anyone's reply. */
@@ -158,6 +174,7 @@ export function emptyWakeupDraft(agentId: string, timezone: string, now = new Da
     atPreset: "1h",
     atCustom: "",
     recurrence: "daily",
+    recurrenceTime: WAKEUP_DEFAULT_RECURRENCE_TIME,
     until: localDate(until),
     replyActor: null,
     runAgentId: "",
@@ -261,11 +278,21 @@ export function buildWakeupInput(
     case "recurring": {
       const end = endOfDayIn(d.until, d.timezone);
       if (!Number.isFinite(end.getTime()) || end.getTime() <= now.getTime()) return { error: "until_future" };
-      const schedule: Pick<IssueWakeupInput, "kind" | "interval_seconds" | "cron_expression" | "timezone"> =
-        d.recurrence === "hourly"
-          ? { kind: "every", interval_seconds: 3600 }
-          : { kind: "cron", cron_expression: d.recurrence === "daily" ? "0 9 * * *" : "0 9 * * 1-5", timezone: d.timezone };
-      return { input: { ...base, ...schedule, mode: "continuous", expires_at: end.toISOString() } };
+      if (d.recurrence === "hourly") {
+        return { input: { ...base, kind: "every", interval_seconds: 3600, mode: "continuous", expires_at: end.toISOString() } };
+      }
+      const time = parseRecurrenceTime(d.recurrenceTime) ?? { hour: 9, minute: 0 };
+      const dow = d.recurrence === "weekdays" || d.recurrence === "workday" ? "1-5" : "*";
+      const input: IssueWakeupInput = {
+        ...base,
+        kind: "cron",
+        cron_expression: `${time.minute} ${time.hour} * * ${dow}`,
+        timezone: d.timezone,
+        mode: "continuous",
+        expires_at: end.toISOString(),
+      };
+      if (d.recurrence === "workday" || d.recurrence === "holiday") input.calendar = d.recurrence;
+      return { input };
     }
     default: {
       const input: IssueWakeupInput = {
