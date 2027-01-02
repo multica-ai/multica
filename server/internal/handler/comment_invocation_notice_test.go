@@ -77,7 +77,7 @@ func TestCommentInvocationDeniedNoticePersistsWithoutDisclosure(t *testing.T) {
 		t.Fatalf("notice contains actionable mentions: %s", notice.Content)
 	}
 	dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issueID).Scan(&count)
-	if count != 1 || countQueuedCommentTriggerTasks(t, issueID, allowedID) != 1 {
+	if count != 1 || queuedTaskCountForAgentIssue(t, issueID, allowedID) != 1 {
 		t.Fatal("denied mentions or the system notice created an extra task")
 	}
 	var comments []CommentResponse
