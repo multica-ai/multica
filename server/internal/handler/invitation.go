@@ -677,7 +677,7 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	firstOnboardingCompletion := !user.OnboardedAt.Valid
 	onboardedUser, err := qtx.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
 		ID:               user.ID,
-		LearnedNewLayout: firstOnboardingCompletion && h.newLayoutEnabled(r.Context(), uuidToString(accepted.WorkspaceID), userID),
+		LearnedNewLayout: firstOnboardingCompletion && h.layoutTourEnabled(r.Context(), uuidToString(accepted.WorkspaceID), userID),
 	})
 	if err != nil {
 		slog.Warn("accept invitation: mark user onboarded failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", uuidToString(accepted.WorkspaceID))...)

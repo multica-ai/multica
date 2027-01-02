@@ -103,3 +103,43 @@ func TestMinimalRuntimeBriefEnvOverride(t *testing.T) {
 		t.Fatal("expected minimal_runtime_brief published to clients once enabled")
 	}
 }
+
+func TestLayoutAndInboxOverrides(t *testing.T) {
+	provider := featureflag.NewStaticProvider()
+	svc := featureflag.NewService(provider)
+	ctx := featureflag.WithEvalContext(t.Context(), featureflag.EvalContext{WorkspaceID: "alpha", UserID: "member"})
+	provider.Set(MulticaV1, featureflag.Rule{AllowBy: "workspace_id", Allow: []string{"alpha"}})
+	for _, key := range []string{NewLayout, NewInbox} {
+		if _, ok := EvaluateWorkspaceFlags(ctx, svc)[key]; ok {
+			t.Fatalf("unset %s must be omitted", key)
+		}
+	}
+	provider.Set(NewLayout, featureflag.Rule{AllowBy: "workspace_id", Allow: []string{"beta"}})
+	provider.Set(NewInbox, featureflag.Rule{Default: true, DenyBy: "workspace_id", Deny: []string{"beta"}})
+	for _, tc := range []struct {
+		ws                   string
+		trial, layout, inbox bool
+	}{
+		{"alpha", true, false, true},
+		{"beta", false, true, false},
+	} {
+		flags := EvaluateWorkspaceFlags(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: tc.ws}), svc)
+		for key, want := range map[string]bool{MulticaV1: tc.trial, NewLayout: tc.layout, NewInbox: tc.inbox, newProjectCompat: true} {
+			if got, ok := flags[key]; !ok || got != want {
+				t.Fatalf("%s: %v, want %s=%t", tc.ws, flags, key, want)
+			}
+		}
+	}
+	t.Setenv("FF_NEW_INBOX", "off")
+	t.Setenv("FF_NEW_LAYOUT", "on")
+	env := featureflag.NewService(featureflag.NewEnvProvider(featureflag.EnvOverridePrefix))
+	flags := EvaluateWorkspaceFlags(ctx, env)
+	if inbox, ok := flags[NewInbox]; !ok || inbox || !flags[NewLayout] {
+		t.Fatalf("env overrides: %v", flags)
+	}
+	for _, key := range []string{NewLayout, NewInbox} {
+		if _, ok := EvaluateFrontendPublicFlags(ctx, env)[key]; ok {
+			t.Fatalf("public config leaked %s", key)
+		}
+	}
+}

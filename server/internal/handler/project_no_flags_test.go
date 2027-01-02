@@ -45,7 +45,7 @@ func TestProjects_AlwaysOnKeepsLayoutBehindMulticaV1(t *testing.T) {
 			if !flags["new_project"] || flags[featureflags.MulticaV1] {
 				t.Fatalf("workspace flags = %+v, want new_project on and multica_v1 off", flags)
 			}
-			if h.newLayoutEnabled(t.Context(), testWorkspaceID, testUserID) {
+			if h.layoutTourEnabled(t.Context(), testWorkspaceID, testUserID) {
 				t.Fatal("expected the 1.0 layout off without multica_v1")
 			}
 			sidebar := httptest.NewRecorder()
@@ -99,7 +99,7 @@ func TestProjects_AlwaysOnKeepsLayoutBehindMulticaV1(t *testing.T) {
 			if !flags["new_project"] || !flags[featureflags.MulticaV1] {
 				t.Fatalf("workspace flags = %+v, want both on", flags)
 			}
-			if !h.newLayoutEnabled(t.Context(), testWorkspaceID, testUserID) {
+			if !h.layoutTourEnabled(t.Context(), testWorkspaceID, testUserID) {
 				t.Fatal("expected the 1.0 layout on with multica_v1")
 			}
 			var again ProjectResponse

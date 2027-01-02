@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -138,7 +139,7 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 	}
 	msg := pushMessage{Tag: a.id}
 	root := "/" + url.PathEscape(devices[0].Slug)
-	waiting := false
+	var trialWaiting bool
 	if a.chat == "" {
 		item, err := h.Queries.GetInboxItemInWorkspace(ctx, db.GetInboxItemInWorkspaceParams{WorkspaceID: ws, ID: id})
 		if err != nil || item.RecipientID != uid || item.RecipientType != "member" || item.Read || item.Archived || inbox.IsSnoozed(item, time.Now()) {
@@ -152,10 +153,20 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 		if item.Type == "status_changed" && details.To == "in_progress" {
 			return
 		}
-		if !h.browserInboxVisible(ctx, ws, uid, item.IssueID) {
+		visible, guest := h.browserInboxVisible(ctx, ws, uid, item.IssueID)
+		if !visible {
 			return
 		}
-		waiting = details.Waiting == "true" && h.newLayoutEnabled(ctx, a.workspace, a.user)
+		// Guests never have Waiting. An explicit Inbox decision applies to
+		// every device. Only the legacy trial follows the local layout.
+		if details.Waiting == "true" && !guest {
+			flags := h.evaluateWorkspaceFeatureFlags(ctx, a.workspace, a.user)
+			enabled, configured := flags[featureflags.NewInbox]
+			if enabled {
+				return
+			}
+			trialWaiting = !configured && flags[featureflags.MulticaV1]
+		}
 		key := a.id
 		if item.IssueID.Valid {
 			key = uuidToString(item.IssueID)
@@ -167,7 +178,7 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 			return
 		}
 		if a.project {
-			if !h.newLayoutEnabled(ctx, a.workspace, a.user) {
+			if !h.evaluateWorkspaceFeatureFlags(ctx, a.workspace, a.user)[featureflags.MulticaV1] {
 				return
 			}
 			targets, err := h.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: ws, CreatorID: uid, TargetSession: chat})
@@ -190,27 +201,28 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 		return
 	}
 	for _, d := range devices {
-		if waiting && !d.Classic {
+		if trialWaiting && !d.Classic {
 			continue
 		}
 		h.sendBrowserPush(ctx, d, data)
 	}
 }
 
-func (h *Handler) browserInboxVisible(ctx context.Context, ws, uid, issueID pgtype.UUID) bool {
+func (h *Handler) browserInboxVisible(ctx context.Context, ws, uid, issueID pgtype.UUID) (visible, guest bool) {
 	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: uid})
 	if err != nil {
-		return false
+		return false, false
 	}
+	guest = projectaccess.IsGuestRole(member.Role)
 	hidden, err := projectaccess.ForMember(ctx, h.Queries, member)
 	if err != nil {
-		return false
+		return false, false
 	}
 	if !issueID.Valid {
-		return hidden.CanSeeProject(pgtype.UUID{})
+		return hidden.CanSeeProject(pgtype.UUID{}), guest
 	}
 	issue, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: issueID})
-	return err == nil && hidden.CanSeeProject(issue.ProjectID)
+	return err == nil && hidden.CanSeeProject(issue.ProjectID), guest
 }
 
 func (h *Handler) sendBrowserPush(ctx context.Context, d db.ListBrowserPushRow, data []byte) {

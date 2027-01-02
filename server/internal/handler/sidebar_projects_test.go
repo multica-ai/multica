@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 func TestSidebarProjects(t *testing.T) {
@@ -39,6 +41,17 @@ func TestSidebarProjects(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatal(w.Body.String())
 		}
+	}
+	provider := featureflag.NewStaticProvider()
+	h.FeatureFlags = featureflag.NewService(provider)
+	provider.Set(featureflags.NewInbox, featureflag.Rule{Default: true})
+	owner := user("member")
+	if w := get(owner); w.Code != 403 {
+		t.Fatalf("inbox-only sidebar access: %d", w.Code)
+	}
+	provider.Set(featureflags.NewLayout, featureflag.Rule{AllowBy: "workspace_id", Allow: []string{testWorkspaceID}})
+	if h.layoutTourEnabled(t.Context(), testWorkspaceID, owner) {
+		t.Fatal("standalone flags enabled the tour")
 	}
 	if w := get(user("guest")); w.Code != 403 {
 		t.Fatalf("guest: %d %s", w.Code, w.Body.String())
@@ -82,4 +95,13 @@ func TestSidebarProjects(t *testing.T) {
 	existing := dbfx.Project(t, "Preexisting", testutil.Cols{"creator_type": "member", "creator_id": other})
 	put(other, "v1_sidebar", sidebarList{Order: []string{chatted, task}, Added: []string{chatted, task}, Removed: []string{existing}})
 	check(get(other), chatted, task)
+	// A rollback leaves installed clients with their original read/write access.
+	provider.Set(featureflags.MulticaV1, featureflag.Rule{Default: true})
+	provider.Set(featureflags.NewLayout, featureflag.Rule{Default: false})
+	if h.layoutTourEnabled(t.Context(), testWorkspaceID, owner) {
+		t.Fatal("layout rollback consumed the tour")
+	}
+	check(get(other), chatted, task)
+	put(other, sidebarProjects, sidebarList{Removed: []string{chatted}})
+	check(get(other), task)
 }
