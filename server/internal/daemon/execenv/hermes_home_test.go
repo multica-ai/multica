@@ -835,7 +835,7 @@ func TestHermesTerminalEnvPassthrough(t *testing.T) {
 	t.Parallel()
 	required := []string{
 		"MULTICA_TOKEN", "MULTICA_TASK_CONFIG_ROOT", "MULTICA_TASK_WORKSPACES_ROOT",
-		"MULTICA_SERVER_URL", "MULTICA_DAEMON_PORT", "MULTICA_WORKSPACE_ID",
+		"MULTICA_SERVER_URL", "MULTICA_DAEMON_PORT", "MULTICA_WORKSPACE_ID", "MULTICA_PROJECT_ID",
 		"MULTICA_AGENT_NAME", "MULTICA_AGENT_ID", "MULTICA_TASK_ID", "MULTICA_TASK_SLOT",
 		"MULTICA_AUTOPILOT_RUN_ID", "MULTICA_AUTOPILOT_ID",
 		"MULTICA_QUICK_CREATE_TASK_ID", "MULTICA_QUICK_CREATE_ATTACHMENT_IDS",
@@ -873,6 +873,7 @@ func TestHermesTerminalEnvPassthrough(t *testing.T) {
 				HermesSourceHome: shared,
 				HermesEnv: map[string]string{
 					"MULTICA_TOKEN":                              "mat_fixture_not_for_config",
+					"MULTICA_PROJECT_ID":                         "project_fixture",
 					"MULTICA_AUTOPILOT_RUN_ID":                   "autopilot_run_fixture",
 					"MULTICA_AUTOPILOT_ID":                       "autopilot_fixture",
 					"MULTICA_QUICK_CREATE_TASK_ID":               "quick_create_fixture",
