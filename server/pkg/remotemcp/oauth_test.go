@@ -8,13 +8,31 @@ import (
 )
 
 func TestProtectedResourceMetadataURLPreservesResourcePath(t *testing.T) {
-	resource, _ := url.Parse("https://api.example.com/mcp")
-	if got, want := protectedResourceMetadataURL(resource), "https://api.example.com/.well-known/oauth-protected-resource/mcp"; got != want {
-		t.Fatalf("protectedResourceMetadataURL = %q, want %q", got, want)
+	const origin = "https://example.com"
+	const metadata = origin + "/.well-known/oauth-protected-resource"
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"single segment", "/mcp", metadata + "/mcp"},
+		{"space", "/my%20tenant/mcp", metadata + "/my%20tenant/mcp"},
+		{"encoded slash", "/tenants/org%2Fprod/mcp", metadata + "/tenants/org%2Fprod/mcp"},
+		{"space with trailing slash", "/my%20tenant/mcp/", metadata + "/my%20tenant/mcp"},
+		{"encoded slash with trailing slash", "/tenants/org%2Fprod/", metadata + "/tenants/org%2Fprod"},
+		{"final encoded slash", "/tenants/org%2F", metadata + "/tenants/org%2F"},
+		{"percent", "/100%25/mcp", metadata + "/100%25/mcp"},
+		{"root", "/", metadata},
+		{"empty path", "", metadata},
 	}
-	root, _ := url.Parse("https://api.example.com/")
-	if got, want := protectedResourceMetadataURL(root), "https://api.example.com/.well-known/oauth-protected-resource"; got != want {
-		t.Fatalf("root protectedResourceMetadataURL = %q, want %q", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resource, err := url.Parse(origin + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkMetadataURL(t, protectedResourceMetadataURL(resource), tc.want)
+		})
 	}
 }
 
@@ -31,6 +49,42 @@ func TestAuthorizationMetadataURLsPreserveIssuerPath(t *testing.T) {
 				"https://login.example.com/.well-known/oauth-authorization-server/tenant",
 				"https://login.example.com/.well-known/openid-configuration/tenant",
 				"https://login.example.com/tenant/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "space",
+			issuer: "https://auth.example.com/realms/my%20realm",
+			want: []string{
+				"https://auth.example.com/.well-known/oauth-authorization-server/realms/my%20realm",
+				"https://auth.example.com/.well-known/openid-configuration/realms/my%20realm",
+				"https://auth.example.com/realms/my%20realm/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "encoded slash",
+			issuer: "https://auth.example.com/tenants/org%2Fprod",
+			want: []string{
+				"https://auth.example.com/.well-known/oauth-authorization-server/tenants/org%2Fprod",
+				"https://auth.example.com/.well-known/openid-configuration/tenants/org%2Fprod",
+				"https://auth.example.com/tenants/org%2Fprod/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "encoded slash with trailing slash",
+			issuer: "https://auth.example.com/tenants/org%2Fprod/",
+			want: []string{
+				"https://auth.example.com/.well-known/oauth-authorization-server/tenants/org%2Fprod",
+				"https://auth.example.com/.well-known/openid-configuration/tenants/org%2Fprod",
+				"https://auth.example.com/tenants/org%2Fprod/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "final encoded slash",
+			issuer: "https://auth.example.com/tenants/org%2F",
+			want: []string{
+				"https://auth.example.com/.well-known/oauth-authorization-server/tenants/org%2F",
+				"https://auth.example.com/.well-known/openid-configuration/tenants/org%2F",
+				"https://auth.example.com/tenants/org%2F/.well-known/openid-configuration",
 			},
 		},
 		{
@@ -71,11 +125,23 @@ func TestAuthorizationMetadataURLsPreserveIssuerPath(t *testing.T) {
 				t.Fatalf("authorizationMetadataURLs(%q) = %#v, want %#v", tc.issuer, got, tc.want)
 			}
 			for i := range tc.want {
-				if got[i] != tc.want[i] {
-					t.Fatalf("authorizationMetadataURLs(%q)[%d] = %q, want %q", tc.issuer, i, got[i], tc.want[i])
-				}
+				checkMetadataURL(t, got[i], tc.want[i])
 			}
 		})
+	}
+}
+
+func checkMetadataURL(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("metadata URL = %q, want %q", got, want)
+	}
+	parsed, err := url.Parse(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roundTrip := parsed.String(); roundTrip != got {
+		t.Errorf("metadata URL %q round-tripped as %q", got, roundTrip)
 	}
 }
 
