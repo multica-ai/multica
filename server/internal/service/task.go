@@ -804,9 +804,9 @@ func (s *TaskService) EnqueueCommentTaskWithStickySource(ctx context.Context, is
 	// follows the MENTIONED agent — the issue's assignee is irrelevant, and an
 	// unassigned issue must not block the member's explicit pick.
 	if squadID.Valid {
-		return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, true, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
+		return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, true, squadID, false, "", RunActor{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, false, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, false, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
 }
 
 // ErrStickySourceUnavailable: the explicitly picked run can no longer vouch
