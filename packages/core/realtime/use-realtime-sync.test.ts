@@ -28,6 +28,8 @@ import {
   applyChatMessageToCache,
   applyChatQuickActionsToCache,
   applyChatSessionUpdatedToCache,
+  applyChatSessionsBatchReadToCache,
+  applyChatSessionsBatchUpdatedToCache,
   applyWorkspaceUpdatedToCache,
   handleInboxNew,
   invalidateChatMessageQueries,
@@ -317,6 +319,89 @@ describe("applyChatSessionUpdatedToCache", () => {
     expect(row.status).toBe("active");
     expect(row.unread_count).toBe(2);
     expect(row.has_unread).toBe(true);
+  });
+});
+
+describe("applyChatSessionsBatchReadToCache & applyChatSessionsBatchUpdatedToCache", () => {
+  const WS_ID = "ws-1";
+
+  function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
+    return {
+      id: "s1",
+      workspace_id: WS_ID,
+      agent_id: "a1",
+      creator_id: "u1",
+      title: "Session",
+      status: "active",
+      has_unread: true,
+      unread_count: 2,
+      created_at: "2026-07-10T00:00:00Z",
+      updated_at: "2026-07-10T00:00:00Z",
+      ...overrides,
+    };
+  }
+
+  it("zeroes unread only for matching batch-read session IDs", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", unread_count: 3 }),
+      makeSession({ id: "s2", unread_count: 4 }),
+      makeSession({ id: "s3", unread_count: 1 }),
+    ]);
+
+    applyChatSessionsBatchReadToCache(qc, WS_ID, {
+      chat_session_ids: ["s1", "s3"],
+    });
+
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(rows.map((s) => [s.id, s.unread_count, s.has_unread])).toEqual([
+      ["s1", 0, false],
+      ["s2", 4, true],
+      ["s3", 0, false],
+    ]);
+  });
+
+  it("archives batch sessions with unread zeroed and restores active status on batch unarchive", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", status: "active", unread_count: 2 }),
+      makeSession({ id: "s2", status: "active", unread_count: 1 }),
+    ]);
+
+    applyChatSessionsBatchUpdatedToCache(qc, WS_ID, {
+      chat_session_ids: ["s1"],
+      status: "archived",
+      updated_at: "2026-07-10T01:00:00Z",
+    });
+
+    let byId = new Map(
+      qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!.map((s) => [s.id, s]),
+    );
+    expect(byId.get("s1")).toMatchObject({
+      status: "archived",
+      unread_count: 0,
+      has_unread: false,
+      archived_unread_count: 2,
+      updated_at: "2026-07-10T01:00:00Z",
+    });
+    expect(byId.get("s2")?.status).toBe("active");
+
+    applyChatSessionsBatchUpdatedToCache(qc, WS_ID, {
+      chat_session_ids: ["s1"],
+      status: "active",
+      updated_at: "2026-07-10T02:00:00Z",
+    });
+
+    byId = new Map(
+      qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!.map((s) => [s.id, s]),
+    );
+    expect(byId.get("s1")).toMatchObject({
+      status: "active",
+      unread_count: 0,
+      has_unread: false,
+      archived_unread_count: 0,
+      updated_at: "2026-07-10T02:00:00Z",
+    });
   });
 });
 

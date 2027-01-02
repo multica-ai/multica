@@ -78,8 +78,10 @@ export type WSEventType =
   | "chat:wakeup_changed"
   | "chat:session_created"
   | "chat:session_read"
+  | "chat:sessions_batch_read"
   | "chat:session_deleted"
   | "chat:session_updated"
+  | "chat:sessions_batch_updated"
   | "project:created"
   | "project:updated"
   | "project:deleted"
@@ -667,6 +669,16 @@ export interface ChatSessionReadPayload {
   chat_session_id: string;
 }
 
+export interface ChatSessionsBatchReadPayload {
+  chat_session_ids: string[];
+}
+
+export interface ChatSessionsBatchUpdatedPayload {
+  chat_session_ids: string[];
+  status: "active" | "archived";
+  updated_at?: string;
+}
+
 export interface ChatSessionDeletedPayload {
   chat_session_id: string;
 }
@@ -819,8 +831,10 @@ export interface WSEventPayloadMap {
   "chat:wakeup_changed": ChatWakeupChangedPayload;
   "chat:session_created": ChatSessionCreatedPayload;
   "chat:session_read": ChatSessionReadPayload;
+  "chat:sessions_batch_read": ChatSessionsBatchReadPayload;
   "chat:session_deleted": ChatSessionDeletedPayload;
   "chat:session_updated": unknown;
+  "chat:sessions_batch_updated": ChatSessionsBatchUpdatedPayload;
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;

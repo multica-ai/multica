@@ -428,7 +428,7 @@ export function ActorSubContent({
 
   return (
     <>
-      <div className="px-2 py-1.5 border-b border-foreground/5">
+      <div className="shrink-0 border-b border-foreground/5 px-2.5 py-2">
         <input
           type="text"
           value={search}
@@ -440,7 +440,7 @@ export function ActorSubContent({
         />
       </div>
 
-      <div className="max-h-64 overflow-y-auto p-1">
+      <div className="min-h-0 max-h-64 overflow-x-hidden overflow-y-auto p-1.5">
         {showNoAssignee &&
           (!query || "no assignee".includes(query) || "unassigned".includes(query)) && (
             <DropdownMenuCheckboxItem
@@ -452,9 +452,9 @@ export function ActorSubContent({
             >
               <HoverCheck checked={includeNoAssignee ?? false} />
               <UserMinus className="size-3.5 text-muted-foreground" />
-              {t(($) => $.filters.no_assignee)}
+              <span className="min-w-0 truncate">{t(($) => $.filters.no_assignee)}</span>
               {(noAssigneeCount ?? 0) > 0 && (
-                <span className="ml-auto text-caption text-muted-foreground">
+                <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                   {noAssigneeCount}
                 </span>
               )}
@@ -480,9 +480,9 @@ export function ActorSubContent({
                 >
                   <HoverCheck checked={checked} />
                   <ActorAvatar actorType="member" actorId={m.user_id} size="sm" />
-                  <span className="truncate">{m.name}</span>
+                  <span className="min-w-0 truncate">{m.name}</span>
                   {count > 0 && (
-                    <span className="ml-auto text-caption text-muted-foreground">
+                    <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                       {count}
                     </span>
                   )}
@@ -511,9 +511,9 @@ export function ActorSubContent({
                 >
                   <HoverCheck checked={checked} />
                   <ActorAvatar actorType="agent" actorId={a.id} size="sm" showStatusDot />
-                  <span className="truncate">{a.name}</span>
+                  <span className="min-w-0 truncate">{a.name}</span>
                   {count > 0 && (
-                    <span className="ml-auto text-caption text-muted-foreground">
+                    <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                       {count}
                     </span>
                   )}
@@ -542,9 +542,9 @@ export function ActorSubContent({
                 >
                   <HoverCheck checked={checked} />
                   <ActorAvatar actorType="squad" actorId={s.id} size="sm" />
-                  <span className="truncate">{s.name}</span>
+                  <span className="min-w-0 truncate">{s.name}</span>
                   {count > 0 && (
-                    <span className="ml-auto text-caption text-muted-foreground">
+                    <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                       {count}
                     </span>
                   )}
@@ -598,7 +598,7 @@ export function ProjectSubContent({
 
   return (
     <>
-      <div className="px-2 py-1.5 border-b border-foreground/5">
+      <div className="shrink-0 border-b border-foreground/5 px-2.5 py-2">
         <input
           type="text"
           value={search}
@@ -610,7 +610,7 @@ export function ProjectSubContent({
         />
       </div>
 
-      <div className="max-h-64 overflow-y-auto p-1">
+      <div className="min-h-0 max-h-64 overflow-x-hidden overflow-y-auto p-1.5">
         {(!query || "no project".includes(query) || "unassigned".includes(query)) && (
           <DropdownMenuCheckboxItem
             checked={includeNoProject}
@@ -621,9 +621,9 @@ export function ProjectSubContent({
           >
             <HoverCheck checked={includeNoProject} />
             <FolderMinus className="size-3.5 text-muted-foreground" />
-            {t(($) => $.filters.no_project)}
+            <span className="min-w-0 truncate">{t(($) => $.filters.no_project)}</span>
             {noProjectCount > 0 && (
-              <span className="ml-auto text-caption text-muted-foreground">
+              <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                 {noProjectCount}
               </span>
             )}
@@ -644,9 +644,9 @@ export function ProjectSubContent({
             >
               <HoverCheck checked={checked} />
               <ProjectIcon project={p} size="sm" />
-              <span className="truncate">{p.title}</span>
+              <span className="min-w-0 truncate">{p.title}</span>
               {count > 0 && (
-                <span className="ml-auto text-caption text-muted-foreground">
+                <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                   {count}
                 </span>
               )}
@@ -679,7 +679,7 @@ function ProjectStatusSubContent({
 }) {
   const statusLabels = useProjectStatusLabels();
   return (
-    <div className="p-1">
+    <div className="min-h-0 overflow-x-hidden overflow-y-auto p-1.5">
       {PROJECT_STATUS_ORDER.map((status) => {
         const checked = selected.includes(status);
         const fixed = fixedStatuses?.has(status) === true;
@@ -728,7 +728,7 @@ export function LabelSubContent({
 
   return (
     <>
-      <div className="px-2 py-1.5 border-b border-foreground/5">
+      <div className="shrink-0 border-b border-foreground/5 px-2.5 py-2">
         <input
           type="text"
           value={search}
@@ -740,7 +740,7 @@ export function LabelSubContent({
         />
       </div>
 
-      <div className="max-h-64 overflow-y-auto p-1">
+      <div className="min-h-0 max-h-64 overflow-x-hidden overflow-y-auto p-1.5">
         {filtered.map((l) => {
           const checked = selected.includes(l.id);
           const count = counts.get(l.id) ?? 0;
@@ -756,7 +756,7 @@ export function LabelSubContent({
               <HoverCheck checked={checked} />
               <LabelChip label={l} />
               {count > 0 && (
-                <span className="ml-auto text-caption text-muted-foreground">
+                <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                   {count}
                 </span>
               )}
@@ -952,9 +952,11 @@ const OPERATOR_SEGMENT_CLASS =
 export function FilterOperatorToggle({
   negated,
   onNegatedChange,
+  flush = false,
 }: {
   negated: boolean;
   onNegatedChange: (negated: boolean) => void;
+  flush?: boolean;
 }) {
   const { t } = useT("issues");
   return (
@@ -963,7 +965,7 @@ export function FilterOperatorToggle({
         aria-label={t(($) => $.filters.operator_label)}
         value={negated ? "is_not" : "is"}
         onValueChange={(value) => onNegatedChange(value === "is_not")}
-        className="m-1 flex gap-0.5 rounded-lg bg-muted p-0.5"
+        className={cn("flex shrink-0 gap-0.5 rounded-lg bg-muted p-0.5", flush ? "m-1.5" : "m-1")}
       >
         <DropdownMenuRadioItem value="is" closeOnClick={false} className={OPERATOR_SEGMENT_CLASS}>
           {t(($) => $.filters.operator_is)}
@@ -972,18 +974,25 @@ export function FilterOperatorToggle({
           {t(($) => $.filters.operator_is_not)}
         </DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator />
+      <DropdownMenuSeparator className={cn("shrink-0", flush && "mx-0 my-0")} />
     </>
   );
 }
 
-function FilterOperatorSwitch({ dimension }: { dimension: NegatableFilterDimension }) {
+function FilterOperatorSwitch({
+  dimension,
+  flush = false,
+}: {
+  dimension: NegatableFilterDimension;
+  flush?: boolean;
+}) {
   const negated = useViewStore((s) => s.negatedFilters.includes(dimension));
   const setFilterNegated = useViewStore((s) => s.setFilterNegated);
   return (
     <FilterOperatorToggle
       negated={negated}
       onNegatedChange={(next) => setFilterNegated(dimension, next)}
+      flush={flush}
     />
   );
 }
@@ -1309,9 +1318,9 @@ export function IssueFilterMenu({
                         icon={option.icon}
                         className="h-3.5 w-3.5"
                       />
-                      {option.label}
+                      <span className="min-w-0 truncate">{option.label}</span>
                       {count > 0 && (
-                        <span className="ml-auto text-caption text-muted-foreground">
+                        <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                           {t(($) => $.filters.issue_count, { count })}
                         </span>
                       )}
@@ -1412,9 +1421,9 @@ export function IssueFilterMenu({
                     >
                       <HoverCheck checked={checked} />
                       <PriorityIcon priority={p} />
-                      {t(($) => $.priority[p])}
+                      <span className="min-w-0 truncate">{t(($) => $.priority[p])}</span>
                       {count > 0 && (
-                        <span className="ml-auto text-caption text-muted-foreground">
+                        <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-caption tabular-nums text-muted-foreground">
                           {t(($) => $.filters.issue_count, { count })}
                         </span>
                       )}
@@ -1458,8 +1467,8 @@ export function IssueFilterMenu({
                 <span className="flex-1">{t(($) => $.filters.section_assignee)}</span>
                 {triggerValue("assignee")}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-                <FilterOperatorSwitch dimension="assignee" />
+              <DropdownMenuSubContent className="flex w-auto min-w-52 max-w-72 flex-col overflow-hidden p-0">
+                <FilterOperatorSwitch dimension="assignee" flush />
                 <ActorSubContent
                   counts={counts.assignee}
                   selected={assigneeFilters}
@@ -1488,8 +1497,8 @@ export function IssueFilterMenu({
                 <span className="flex-1">{t(($) => $.filters.section_creator)}</span>
                 {triggerValue("creator")}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-                <FilterOperatorSwitch dimension="creator" />
+              <DropdownMenuSubContent className="flex w-auto min-w-52 max-w-72 flex-col overflow-hidden p-0">
+                <FilterOperatorSwitch dimension="creator" flush />
                 <ActorSubContent
                   counts={counts.creator}
                   selected={creatorFilters}
@@ -1550,8 +1559,8 @@ export function IssueFilterMenu({
                 <span className="flex-1">{t(($) => $.filters.section_project)}</span>
                 {triggerValue("project")}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-                <FilterOperatorSwitch dimension="project" />
+              <DropdownMenuSubContent className="flex w-auto min-w-52 max-w-72 flex-col overflow-hidden p-0">
+                <FilterOperatorSwitch dimension="project" flush />
                 <ProjectSubContent
                   counts={counts.project}
                   selected={projectFilters}
@@ -1577,8 +1586,8 @@ export function IssueFilterMenu({
                 <span className="flex-1">{t(($) => $.filters.section_project_status)}</span>
                 {triggerValue("projectStatus")}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-                <FilterOperatorSwitch dimension="projectStatus" />
+              <DropdownMenuSubContent className="flex w-auto min-w-52 flex-col overflow-hidden p-0">
+                <FilterOperatorSwitch dimension="projectStatus" flush />
                 <ProjectStatusSubContent
                   selected={projectStatusFilters}
                   onToggle={act.toggleProjectStatusFilter}
@@ -1601,8 +1610,8 @@ export function IssueFilterMenu({
                 <span className="flex-1">{t(($) => $.filters.section_label)}</span>
                 {triggerValue("label")}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-                <FilterOperatorSwitch dimension="label" />
+              <DropdownMenuSubContent className="flex w-auto min-w-52 max-w-72 flex-col overflow-hidden p-0">
+                <FilterOperatorSwitch dimension="label" flush />
                 <LabelSubContent
                   counts={counts.label}
                   selected={labelFilters}
@@ -1891,8 +1900,8 @@ export function IssueFilterMenu({
       ) : (
         <DropdownMenuTrigger render={anchoredTrigger} />
       )}
-          <DropdownMenuContent align={align} className="w-auto min-w-64 p-0" anchor={frozenAnchor ?? undefined}>
-            <div data-filter-search className="flex items-center gap-1.5 border-b border-foreground/5 px-2.5 py-2">
+          <DropdownMenuContent align={align} className="flex w-auto min-w-64 flex-col overflow-hidden p-0" anchor={frozenAnchor ?? undefined}>
+            <div data-filter-search className="flex shrink-0 items-center gap-1.5 border-b border-foreground/5 px-2.5 py-2">
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <input
                 type="text"
@@ -1905,7 +1914,7 @@ export function IssueFilterMenu({
                 autoFocus
               />
             </div>
-            <div className="max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1">{menuBody}</div>
+            <div className="min-h-0 max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1.5">{menuBody}</div>
           </DropdownMenuContent>
     </DropdownMenu>
   );

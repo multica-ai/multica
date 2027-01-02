@@ -46,13 +46,15 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  backdropProps,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
   size?: "default" | "sm"
+  backdropProps?: AlertDialogPrimitive.Backdrop.Props
 }) {
   return (
     <AlertDialogPortal>
-      <AlertDialogOverlay />
+      <AlertDialogOverlay {...backdropProps} />
       <SafeAreaLayer>
         <AlertDialogPrimitive.Popup
           data-slot="alert-dialog-content"

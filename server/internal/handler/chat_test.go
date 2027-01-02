@@ -956,7 +956,7 @@ func TestListChatSessions_ArchivedSessionReportsZeroUnread(t *testing.T) {
 		t.Fatalf("reset last_read_at: %v", err)
 	}
 
-	unreadOf := func() (int, bool) {
+	unreadOf := func() (int, bool, int) {
 		t.Helper()
 		req := newRequest("GET", "/api/chat/sessions?status=all", nil)
 		req = withChatTestWorkspaceCtx(t, req)
@@ -971,11 +971,11 @@ func TestListChatSessions_ArchivedSessionReportsZeroUnread(t *testing.T) {
 		}
 		for _, s := range resp {
 			if s.ID == sessionID {
-				return s.UnreadCount, s.HasUnread
+				return s.UnreadCount, s.HasUnread, s.ArchivedUnreadCount
 			}
 		}
 		t.Fatalf("session %s not found in list of %d", sessionID, len(resp))
-		return 0, false
+		return 0, false, 0
 	}
 
 	archive := func(archived bool) {
@@ -992,19 +992,19 @@ func TestListChatSessions_ArchivedSessionReportsZeroUnread(t *testing.T) {
 
 	// Active baseline: the unread reply counts (guards against a regression that
 	// would zero unread for live sessions too).
-	if n, has := unreadOf(); n != 1 || !has {
-		t.Fatalf("active session unread: want count=1 has=true, got count=%d has=%v", n, has)
+	if n, has, archN := unreadOf(); n != 1 || !has || archN != 0 {
+		t.Fatalf("active session unread: want count=1 has=true archived_unread=0, got count=%d has=%v archived_unread=%d", n, has, archN)
 	}
 
-	// Archived: unread forced to 0 even though the message still sits past the cursor.
+	// Archived: live unread forced to 0 so badges ignore it, while archived_unread_count preserves 1 for Archived filters.
 	archive(true)
-	if n, has := unreadOf(); n != 0 || has {
-		t.Fatalf("archived session unread: want count=0 has=false, got count=%d has=%v", n, has)
+	if n, has, archN := unreadOf(); n != 0 || has || archN != 1 {
+		t.Fatalf("archived session unread: want count=0 has=false archived_unread=1, got count=%d has=%v archived_unread=%d", n, has, archN)
 	}
 
 	// Unarchive restores the true unread state (last_read_at was never touched).
 	archive(false)
-	if n, has := unreadOf(); n != 1 || !has {
-		t.Fatalf("unarchived session unread: want count=1 has=true, got count=%d has=%v", n, has)
+	if n, has, archN := unreadOf(); n != 1 || !has || archN != 0 {
+		t.Fatalf("unarchived session unread: want count=1 has=true archived_unread=0, got count=%d has=%v archived_unread=%d", n, has, archN)
 	}
 }

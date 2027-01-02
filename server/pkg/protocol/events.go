@@ -107,12 +107,14 @@ const (
 	// grace period expired): either a late "Stopped." assistant message or a
 	// draft restore (#5219). Channel outbounds (Slack/Lark) deliberately do
 	// not subscribe to it — cancellation stays silent on external channels.
-	EventChatCancelFinalized = "chat:cancel_finalized"
-	EventChatSessionCreated  = "chat:session_created"
-	EventChatSessionRead     = "chat:session_read"
-	EventChatSessionDeleted  = "chat:session_deleted"
-	EventChatSessionUpdated  = "chat:session_updated"
-	EventChatWakeupChanged   = "chat:wakeup_changed"
+	EventChatCancelFinalized      = "chat:cancel_finalized"
+	EventChatSessionCreated       = "chat:session_created"
+	EventChatSessionRead          = "chat:session_read"
+	EventChatSessionsBatchRead    = "chat:sessions_batch_read"
+	EventChatSessionDeleted       = "chat:session_deleted"
+	EventChatSessionUpdated       = "chat:session_updated"
+	EventChatSessionsBatchUpdated = "chat:sessions_batch_updated"
+	EventChatWakeupChanged        = "chat:wakeup_changed"
 
 	// Project events
 	EventProjectCreated         = "project:created"
