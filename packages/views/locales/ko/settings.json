@@ -887,6 +887,8 @@
       "checkbox": "체크박스",
       "url": "URL",
       "actor": "멤버",
+      "issue": "태스크 한 개",
+      "multi_issue": "여러 태스크",
       "multi_actor": "멤버(다중 선택)",
       "multi_text": "텍스트 목록",
       "multi_url": "URL 목록"

@@ -281,7 +281,7 @@ export const BoardCardContent = memo(function BoardCardContent({
               className="inline-flex max-w-[160px] items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
             >
               <PropertyIcon property={property} className="size-3 text-micro" />
-              <CustomPropertyValueDisplay property={property} value={issue.properties?.[property.id]} />
+              <CustomPropertyValueDisplay linked property={property} value={issue.properties?.[property.id]} />
             </span>
           ))}
         </div>

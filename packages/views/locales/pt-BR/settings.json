@@ -896,6 +896,8 @@
       "checkbox": "Caixa de seleção",
       "url": "URL",
       "actor": "Membro",
+      "issue": "Tarefa",
+      "multi_issue": "Várias tarefas",
       "multi_actor": "Membros",
       "multi_text": "Lista de textos",
       "multi_url": "Lista de URLs"

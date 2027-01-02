@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -87,6 +88,7 @@ type IssueCreateParams struct {
 	// and canonicalizes every value while holding the same per-definition locks
 	// used by the standalone PUT path, then inserts the complete bag atomically.
 	Properties     map[pgtype.UUID]json.RawMessage
+	PropertyViewer *projectaccess.Hidden
 	AllowDuplicate bool
 	// PRAutoCompleteDisabled is persisted before the issue becomes visible.
 	PRAutoCompleteDisabled bool
@@ -303,7 +305,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	properties, err := validateIssueCreateProperties(ctx, tx, qtx, p.WorkspaceID, p.Properties)
+	properties, err := validateIssueCreateProperties(ctx, tx, qtx, p.WorkspaceID, p.Properties, p.PropertyViewer)
 	if err != nil {
 		return IssueCreateResult{}, err
 	}
@@ -680,7 +682,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 // issue row. Locks are acquired for every definition in UUID order before any
 // definition is read, matching definition updates and preventing two
 // multi-property creates from choosing opposite lock orders.
-func validateIssueCreateProperties(ctx context.Context, tx pgx.Tx, qtx *db.Queries, workspaceID pgtype.UUID, values map[pgtype.UUID]json.RawMessage) ([]byte, error) {
+func validateIssueCreateProperties(ctx context.Context, tx pgx.Tx, qtx *db.Queries, workspaceID pgtype.UUID, values map[pgtype.UUID]json.RawMessage, viewer *projectaccess.Hidden) ([]byte, error) {
 	if len(values) == 0 {
 		return []byte(`{}`), nil
 	}
@@ -699,6 +701,7 @@ func validateIssueCreateProperties(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 		}
 	}
 
+	references := make(issueproperty.References)
 	canonical := make(map[string]json.RawMessage, len(ids))
 	for _, id := range ids {
 		propertyID := util.UUIDToString(id)
@@ -738,7 +741,15 @@ func validateIssueCreateProperties(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 				}
 			}
 		}
+		if err := references.Add(definition, value, nil); err != nil {
+			return nil, err
+		}
 		canonical[propertyID] = value
+	}
+	if field, err := references.Check(ctx, qtx, workspaceID, viewer); err != nil {
+		return nil, err
+	} else if field != "" {
+		return nil, &IssuePropertyValidationError{PropertyID: field, Message: issueproperty.Unavailable}
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {

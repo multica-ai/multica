@@ -22,6 +22,7 @@ import { useIsIosStandalonePwa } from "../../../platform/standalone";
 import { useLocale, useT } from "../../../i18n";
 import { matchesPinyin } from "../../../editor/extensions/pinyin-match";
 import { PropertyPicker, PickerItem, PickerEmpty } from "./property-picker";
+import { IssuePropertyDisplay, IssuePropertyPicker } from "./issue-property-picker";
 import { ActorPropertyPicker, ActorPropertyDisplay } from "./actor-property-picker";
 import { paletteColor } from "@multica/core/appearance";
 
@@ -35,6 +36,8 @@ const EDITABLE_PROPERTY_TYPES = [
   "url",
   "actor",
   "multi_actor",
+  "issue",
+  "multi_issue",
   "multi_text",
   "multi_url",
 ];
@@ -69,6 +72,7 @@ export function isCustomPropertyReadOnly(
  *   multi_select  → PropertyPicker with toggling items (stays open)
  *   date          → Calendar popover (mirrors DueDatePicker)
  *   checkbox      → Yes / No picker
+ *   issue / multi_issue → searchable issue references
  *   actor         → member picker (commits and closes)
  *   multi_actor   → member picker with toggling items (stays open)
  *   text/number/url → popover with an input, Enter commits
@@ -81,12 +85,14 @@ export function isCustomPropertyReadOnly(
 export function CustomPropertyValueEditor({
   issue,
   property,
+  compact,
   defaultOpen = false,
   open,
   onOpenChange,
 }: {
   issue: Issue;
   property: IssueProperty;
+  compact?: boolean;
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -102,6 +108,7 @@ export function CustomPropertyValueEditor({
       key={`${issue.id}:${property.id}`}
       property={property}
       value={value}
+      compact={compact}
       defaultOpen={defaultOpen}
       open={open}
       onOpenChange={onOpenChange}
@@ -138,6 +145,7 @@ export function CustomPropertyValueInput({
   property,
   value,
   onChange,
+  compact,
   defaultOpen = false,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
@@ -147,6 +155,7 @@ export function CustomPropertyValueInput({
   property: IssueProperty;
   value: IssuePropertyValue | undefined;
   onChange: (value: IssuePropertyValue | undefined) => void | Promise<void>;
+  compact?: boolean;
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -280,6 +289,21 @@ export function CustomPropertyValueInput({
         </PropertyPicker>
       );
     }
+    case "issue":
+    case "multi_issue":
+      return (
+        <IssuePropertyPicker
+          multiple={property.type === "multi_issue"}
+          compact={compact}
+          value={value}
+          onChange={onChange}
+          open={open}
+          onOpenChange={setOpen}
+          trigger={trigger}
+          triggerRender={triggerRender}
+          emptyRow={emptyRow}
+        />
+      );
     case "actor":
     case "multi_actor":
       return (
@@ -650,11 +674,13 @@ function ListPropertyEditor({
  * silently dropped rather than rendering raw UUIDs.
  */
 export function CustomPropertyValueDisplay({
+  linked = false,
   property,
   value,
 }: {
   property: IssueProperty;
   value: IssuePropertyValue | undefined;
+  linked?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -707,6 +733,9 @@ export function CustomPropertyValueDisplay({
         </span>
       );
     }
+    case "issue":
+    case "multi_issue":
+      return <IssuePropertyDisplay value={value} linked={linked} />;
     case "actor":
     case "multi_actor":
       return (

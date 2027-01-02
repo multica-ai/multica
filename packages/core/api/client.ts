@@ -502,6 +502,7 @@ import {
   RuntimeRestartSchema,
   type RuntimeRestart,
   SearchIssuesResponseSchema,
+  IssueReferencesSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
   ProjectCheckinStatusSchema,
@@ -2462,6 +2463,16 @@ export class ApiClient {
       EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
       { endpoint: "POST /api/issues/table/facets" },
     );
+  }
+
+  async listIssueReferences(workspaceId: string, ids: string[]): Promise<Pick<Issue, "id" | "identifier" | "title">[]> {
+    const search = new URLSearchParams({ ids: ids.join(",") });
+    const raw = await this.fetch<unknown>(`/api/issues/references?${search}`, {
+      headers: workspaceHeader({ workspaceId }),
+    });
+    return parseWithFallback(raw, IssueReferencesSchema, { issues: [] }, {
+      endpoint: "GET /api/issues/references",
+    }).issues;
   }
 
   /**

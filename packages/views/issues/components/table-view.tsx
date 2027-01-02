@@ -1,6 +1,6 @@
 "use client";
 
-import { subIssueCreateDefaults } from "@multica/core/issues";
+import { issueReferenceLabels, subIssueCreateDefaults } from "@multica/core/issues";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useStatusLabel } from "../utils/status-label";
 import {
@@ -116,8 +116,9 @@ import type {
 } from "@multica/core/types";
 import {
   actorRefsFromValue,
-  formatActorRef,
   isActorPropertyType,
+  isIssueReferenceType,
+  issueReferenceIds,
 } from "@multica/core/types";
 import {
   useInfiniteQuery,
@@ -948,7 +949,8 @@ function propertyDisplayValue(
   value: IssuePropertyValue | undefined,
   // Actor values are "<kind>:<uuid>" references; without a resolver they would
   // export as raw ids, so callers that can export an actor column must pass one.
-  getActorName?: (type: string, id: string) => string,
+  getActorName: (type: string, id: string) => string,
+  referenceLabel: (id: string) => string,
 ) {
   if (value === undefined) return "";
   const options = property.config.options ?? [];
@@ -965,9 +967,12 @@ function propertyDisplayValue(
   if (property.type === "multi_text" || property.type === "multi_url") {
     return Array.isArray(value) ? value.join(", ") : String(value);
   }
+  if (isIssueReferenceType(property.type)) {
+    return issueReferenceIds(value).map(referenceLabel).join(", ");
+  }
   if (isActorPropertyType(property.type)) {
     return actorRefsFromValue(value)
-      .map((ref) => (getActorName ? getActorName(ref.kind, ref.id) : formatActorRef(ref.kind, ref.id)))
+      .map((ref) => getActorName(ref.kind, ref.id))
       .join(", ");
   }
   return String(value);
@@ -1125,7 +1130,7 @@ function IssueTableHeaderCell({
   const property = propertyId ? meta.propertyById.get(propertyId) : undefined;
   const staticSort = propertyId
     ? property &&
-      !["multi_select", "checkbox", "actor", "multi_actor", "multi_text", "multi_url"].includes(property.type)
+      !["multi_select", "checkbox", "actor", "multi_actor", "issue", "multi_issue", "multi_text", "multi_url"].includes(property.type)
       ? (`property:${propertyId}` as SortField)
       : undefined
     : SORTABLE_COLUMNS[key as TableSystemColumnKey];
@@ -1188,6 +1193,7 @@ function IssueTableBodyCell({
     return (
       <div onClick={stopRowNavigation} onAuxClick={stopRowNavigation}>
         <CustomPropertyValueEditor
+          compact
           issue={issue}
           property={property}
           open={editorOpen}
@@ -2432,6 +2438,15 @@ export function TableView({
           ? queryClient.fetchQuery(issuePullRequestSummariesOptions(wsId))
           : Promise.resolve(null),
       ]);
+      const referenceIds = new Set<string>();
+      for (const column of csvColumns) {
+        const id = propertyIdFromViewKey(column.key);
+        if (!id || !isIssueReferenceType(exportPropertyById.get(id)?.type ?? "")) continue;
+        for (const row of rows) {
+          for (const target of issueReferenceIds(row.properties[id])) referenceIds.add(target);
+        }
+      }
+      const references = await issueReferenceLabels(wsId, referenceIds);
       const headers = csvColumns.map((column) => {
         const propertyId = propertyIdFromViewKey(column.key);
         if (propertyId) return exportPropertyById.get(propertyId)?.name ?? "";
@@ -2447,6 +2462,7 @@ export function TableView({
                   property,
                   issue.properties[propertyId],
                   exportActorName,
+                  (id) => references.get(id) ?? t(($) => $.pickers.custom_property.unknown_value),
                 )
               : "";
           }

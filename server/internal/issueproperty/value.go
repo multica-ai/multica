@@ -198,7 +198,15 @@ func urlItem(s string) (string, error) {
 	return s, nil
 }
 
-// validateStringList validates a multi_text / multi_url value: a non-empty
+func issueID(s string) (string, error) {
+	id, err := uuid.Parse(s)
+	if err != nil || id == uuid.Nil {
+		return "", errors.New("value must be an issue UUID")
+	}
+	return id.String(), nil
+}
+
+// validateStringList validates a list value: a non-empty
 // array whose every element passes the item validator. Duplicates are dropped
 // and the caller's order preserved, mirroring multi_actor.
 func validateStringList(value any, itemValidator func(string) (string, error)) ([]byte, error) {
@@ -324,6 +332,15 @@ func ValidateValue(def db.IssueProperty, raw json.RawMessage) ([]byte, error) {
 		}
 		sort.SliceStable(ids, func(left, right int) bool { return order[ids[left]] < order[ids[right]] })
 		return json.Marshal(ids)
+	case "issue":
+		text, _ := value.(string)
+		id, err := issueID(text)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(id)
+	case "multi_issue":
+		return validateStringList(value, issueID)
 	case "actor":
 		text, ok := value.(string)
 		if !ok {

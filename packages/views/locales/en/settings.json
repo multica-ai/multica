@@ -896,6 +896,8 @@
       "checkbox": "Checkbox",
       "url": "URL",
       "actor": "Member",
+      "issue": "Issue",
+      "multi_issue": "Multiple issues",
       "multi_actor": "Members",
       "multi_text": "Text list",
       "multi_url": "URL list"

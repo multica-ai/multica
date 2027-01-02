@@ -49,6 +49,7 @@ export function PropertyPicker({
   align = "end",
   side = "bottom",
   searchable = false,
+  searchPending = false,
   searchPlaceholder,
   searchInputMode,
   listMaxHeight,
@@ -68,6 +69,7 @@ export function PropertyPicker({
   align?: "start" | "center" | "end";
   side?: React.ComponentProps<typeof PopoverContent>["side"];
   searchable?: boolean;
+  searchPending?: boolean;
   searchPlaceholder?: string | undefined;
   searchInputMode?: React.ComponentProps<"input">["inputMode"];
   listMaxHeight?: string;
@@ -120,6 +122,7 @@ export function PropertyPicker({
         <PickerPanel
           open={open}
           searchable={searchable}
+          searchPending={searchPending}
           searchPlaceholder={searchPlaceholder}
           searchInputMode={searchInputMode}
           listMaxHeight={listMaxHeight}
@@ -140,6 +143,7 @@ export function PropertyPicker({
 export function PickerPanel({
   open = true,
   searchable = false,
+  searchPending = false,
   searchPlaceholder,
   searchInputMode,
   listMaxHeight,
@@ -152,6 +156,7 @@ export function PickerPanel({
   /** The surrounding surface's open state; closing it resets the search. */
   open?: boolean;
   searchable?: boolean;
+  searchPending?: boolean;
   searchPlaceholder?: string | undefined;
   searchInputMode?: React.ComponentProps<"input">["inputMode"];
   listMaxHeight?: string;
@@ -189,13 +194,15 @@ export function PickerPanel({
   // the empty row: only a keystroke moves the highlight off it.
   const pendingSearchHighlight = useRef(false);
   useEffect(() => {
-    if (!pendingSearchHighlight.current) return;
+    // Asynchronous results arrive after the input render. Keep the
+    // keystroke pending so Enter selects the first result when it arrives.
+    if (!pendingSearchHighlight.current || searchPending) return;
     pendingSearchHighlight.current = false;
     highlightSourceRef.current = "keyboard";
     // None when the query matches nothing (only the empty row is left), which
     // leaves Enter inert instead of clearing the field.
     setHighlighted(getItems().find((item) => !isEmptyItem(item)) ?? null);
-  }, [children, getItems]);
+  }, [children, getItems, searchPending]);
 
   // Apply/remove highlight class and `[data-highlighted]` via DOM so
   // `MenuHighlight` glides cleanly across both pointer hover and keyboard

@@ -196,6 +196,7 @@ export function cleanupDeletedIssueCaches(
   pruneDeletedIssueFromParentChildrenCaches(qc, wsId, issueId, metadata);
   invalidateDeletedIssueParentCaches(qc, wsId, metadata);
 
+  void qc.resetQueries({ queryKey: issueKeys.reference(wsId, issueId) });
   qc.removeQueries({ queryKey: issueKeys.detail(wsId, issueId) });
   qc.removeQueries({ queryKey: issueKeys.timeline(issueId) });
   qc.removeQueries({ queryKey: issueKeys.subscribers(issueId) });

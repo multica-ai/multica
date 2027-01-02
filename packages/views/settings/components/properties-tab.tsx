@@ -436,6 +436,10 @@ export function PropertyTypeLabel({ type }: { type: string }) {
       return <>{t(($) => $.properties.types.url)}</>;
     case "actor":
       return <>{t(($) => $.properties.types.actor)}</>;
+    case "issue":
+      return <>{t(($) => $.properties.types.issue)}</>;
+    case "multi_issue":
+      return <>{t(($) => $.properties.types.multi_issue)}</>;
     case "multi_actor":
       return <>{t(($) => $.properties.types.multi_actor)}</>;
     case "multi_text":

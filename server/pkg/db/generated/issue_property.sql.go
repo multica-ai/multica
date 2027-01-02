@@ -254,6 +254,26 @@ func (q *Queries) ListIssueProperties(ctx context.Context, arg ListIssueProperti
 	return items, nil
 }
 
+const lockIssuePropertyValues = `-- name: LockIssuePropertyValues :one
+SELECT properties FROM issue
+WHERE id = $1 AND workspace_id = $2
+FOR NO KEY UPDATE
+`
+
+type LockIssuePropertyValuesParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Unsetting a value does not take the definition lock. Serialize with it
+// before checking which unavailable references can be retained.
+func (q *Queries) LockIssuePropertyValues(ctx context.Context, arg LockIssuePropertyValuesParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockIssuePropertyValues, arg.ID, arg.WorkspaceID)
+	var properties []byte
+	err := row.Scan(&properties)
+	return properties, err
+}
+
 const setIssuePropertyValue = `-- name: SetIssuePropertyValue :one
 UPDATE issue
 SET properties = jsonb_set(properties, ARRAY[$1::text], $2::jsonb, true),
