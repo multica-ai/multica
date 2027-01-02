@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "@multica/core/api/client";
 import { createAuthStore, registerAuthStore, useAuthStore } from "@multica/core/auth";
 import {
+  NAV_PREVIEW_STYLES,
   V1_LAYOUT_OVERRIDE_STORAGE_KEY,
+  useNavPreviewStore,
   useV1LayoutOverrideStore,
 } from "@multica/core/navigation";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
@@ -63,6 +65,8 @@ vi.mock("./workspace-presence-prefetch", () => ({ WorkspacePresencePrefetch: () 
 vi.mock("./workspace-loader", () => ({ AppShellSkeleton: () => null }));
 vi.mock("./app-rail", () => ({ AppRail: () => <nav data-testid="app-rail" /> }));
 vi.mock("./bottom-bar", () => ({ AppBottomBar: () => <div data-testid="app-bottom-bar" /> }));
+vi.mock("./preview-rail", () => ({ PreviewRail: () => null }));
+vi.mock("./nav-preview-switcher", () => ({ NavPreviewSwitcher: () => null }));
 vi.mock("./compact-nav-sheet", () => ({ CompactNavSheet: () => null }));
 vi.mock("./space-panel", () => ({ SpacePanel: () => <aside data-testid="space-panel" /> }));
 vi.mock("./v1-sidebar", () => ({
@@ -216,5 +220,27 @@ describe("DashboardLayout v1 <-> classic toggle preserves page mount and unsaved
     expect(screen.queryByTestId("v1-docs-tree")).toBeNull();
     expect(onMount).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Doc reply draft")).toHaveValue("unsaved doc comment reply");
+  });
+
+  it("drops the bottom bar in every navigation preview except classic, keeping the page mounted", () => {
+    useNavPreviewStore.setState({ style: null });
+    const onMount = vi.fn();
+    render(
+      <DashboardLayout navPreview="classic">
+        <DraftProbe onMount={onMount} />
+      </DashboardLayout>,
+    );
+    fireEvent.change(screen.getByLabelText("Doc reply draft"), { target: { value: "half-written" } });
+
+    const shown = NAV_PREVIEW_STYLES.filter((style) => {
+      act(() => useNavPreviewStore.setState({ style }));
+      return screen.queryByTestId("app-bottom-bar") !== null;
+    });
+    expect(shown).toEqual(["classic"]);
+
+    act(() => useNavPreviewStore.setState({ style: null }));
+    expect(screen.getByTestId("app-bottom-bar")).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Doc reply draft")).toHaveValue("half-written");
   });
 });

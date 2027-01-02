@@ -27,6 +27,17 @@ export const NAV_PEEK_CLASS =
 export const PANEL_SURFACE_CLASS = "bg-sidebar";
 
 /**
+ * A left column in the fused preview (MUL-12800): on the rail's surface, with
+ * the rail's hover and selected fills, which stay visible on that grey.
+ */
+export const FUSED_COLUMN_CLASS =
+  "[--sidebar:var(--app-shell)] [--accent:var(--sidebar-accent)] [--surface-selected:var(--sidebar-accent)] [--surface-hover:color-mix(in_oklab,var(--sidebar-accent)_60%,transparent)]";
+
+/** The page card in the fused preview: the classic card's look, drawn to the right of the column. */
+export const FUSED_CARD_CLASS =
+  "md:overflow-hidden md:rounded-page md:border md:border-page-border md:bg-page-canvas md:shadow-page md:[@media(min-resolution:2dppx)]:border-[0.5px]";
+
+/**
  * The rail sits on the app shell, where the page surface tokens are nearly
  * invisible (`--surface-hover` is within a hair of `--app-shell` in light
  * mode), so rail controls use the sidebar accent instead.

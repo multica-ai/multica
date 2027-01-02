@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, type ReactNode } from "react";
-import { useV1LayoutOverride } from "@multica/core/navigation";
+import { navRailStyle, useNavPreviewStyle, useV1LayoutOverride, type NavRailStyle } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { ProjectActivityProvider } from "../projects/components/project-chat-activity";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
@@ -13,11 +13,14 @@ import { SourceBackfillModal } from "../onboarding";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { AppRail } from "./app-rail";
 import { AppBottomBar } from "./bottom-bar";
-import { AppShellProvider } from "./app-shell-context";
+import { AppShellProvider, useAppShell } from "./app-shell-context";
 import { CompactNavSheet } from "./compact-nav-sheet";
 import { DashboardGuard } from "./dashboard-guard";
+import { NavPreviewSwitcher } from "./nav-preview-switcher";
 import { NavigationProgress } from "./navigation-progress";
 import { KeptRowsRelease } from "./panels/work-panel";
+import { PreviewRail } from "./preview-rail";
+import { FUSED_CARD_CLASS } from "./rail-styles";
 import { ShellRouteDataPrefetch } from "./route-data-prefetch";
 import { SpacePanel } from "./space-panel";
 import { V1DocsTreeColumn, useV1DocsTreeVisible } from "./v1-docs-tree-column";
@@ -33,6 +36,8 @@ interface DashboardLayoutProps {
   extra?: ReactNode;
   /** Loading indicator */
   loadingIndicator?: ReactNode;
+  /** Offer the navigation styles under comparison (MUL-12800). Set by opted-in builds only. */
+  navPreview?: string;
 }
 
 /**
@@ -47,11 +52,15 @@ interface DashboardLayoutProps {
 export function AppShellCard({
   children,
   v1 = false,
+  bottomInset = false,
 }: {
   children: ReactNode;
   v1?: boolean;
+  /** Keep the bottom margin where no bottom bar sits under the card. */
+  bottomInset?: boolean;
 }) {
   const docsTreeVisible = useV1DocsTreeVisible();
+  const fusedCard = useAppShell()?.fusedCard ?? null;
   const outerTitleBar = useWindowTitleBar();
   const contentTitleBar = useMemo(
     () => (outerTitleBar ? { leadingInset: null } : null),
@@ -69,7 +78,9 @@ export function AppShellCard({
         "relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-page-canvas",
         v1
           ? "min-[901px]:mt-2 min-[901px]:mr-2 min-[901px]:mb-2 min-[901px]:rounded-page min-[901px]:shadow-page min-[901px]:ring-hairline min-[901px]:ring-page-border"
-          : "md:mt-2 md:mr-2 md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border md:pointer-coarse:mb-2",
+          : "md:mt-2 md:mr-2 md:pointer-coarse:mb-2",
+        !v1 && (fusedCard ? "md:bg-transparent" : "md:rounded-page md:shadow-page md:ring-hairline md:ring-page-border"),
+        bottomInset && "md:mb-2",
       )}
     >
       {v1 ? (
@@ -81,7 +92,9 @@ export function AppShellCard({
         <SpacePanel />
       )}
       <WindowTitleBarProvider value={titleBarValue}>
-        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+        <div className={cn("relative flex min-w-0 flex-1 flex-col overflow-hidden", fusedCard === "shell" && FUSED_CARD_CLASS)}>
+          {children}
+        </div>
       </WindowTitleBarProvider>
     </main>
   );
@@ -92,14 +105,19 @@ function DashboardShellBody({
   extra,
   v1Enabled,
   workspaceV1,
+  navStyle,
+  fused,
 }: {
   children: ReactNode;
   extra?: ReactNode;
   v1Enabled: boolean;
   workspaceV1: boolean;
+  navStyle: NavRailStyle | null;
+  fused: boolean;
 }) {
+  const hasBottomBar = !v1Enabled && !navStyle && !fused;
   return (
-    <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+    <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1} navStyle={navStyle} fused={fused}>
       <ShellRouteDataPrefetch>
         <GlobalShortcuts />
         <PreferenceSaveFailureToast />
@@ -111,12 +129,16 @@ function DashboardShellBody({
           </>
         ) : (
           <>
-            <AppRail className="hidden md:flex" />
+            {navStyle ? (
+              <PreviewRail navStyle={navStyle} className="hidden md:flex" />
+            ) : (
+              <AppRail className="hidden md:flex" />
+            )}
             <CompactNavSheet />
           </>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          <AppShellCard v1={v1Enabled}>
+          <AppShellCard v1={v1Enabled} bottomInset={!v1Enabled && !hasBottomBar}>
             <NavigationProgress />
             <WorkspaceTrialNotices />
             {children}
@@ -124,23 +146,34 @@ function DashboardShellBody({
             <SourceBackfillModal />
             {extra}
           </AppShellCard>
-          {!v1Enabled && <AppBottomBar />}
+          {hasBottomBar && <AppBottomBar />}
         </div>
       </ShellRouteDataPrefetch>
     </AppShellProvider>
   );
 }
 
+/** Yields the switcher's strip. G and B also narrow the default panel width; a width the user set still wins. */
+const NAV_PREVIEW_FRAME_CLASS = "h-auto min-h-0 flex-1";
+const NAV_RAIL_FRAME_CLASS = "[--sidebar-panel-width:236px]";
+
 function DashboardShellFrame({
   children,
   extra,
+  navPreview,
 }: {
   children: ReactNode;
   extra?: ReactNode;
+  navPreview?: string;
 }) {
-  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(useCurrentWorkspace());
-  return (
+  const { workspaceV1, v1LayoutEnabled } = useV1LayoutOverride(useCurrentWorkspace());
+  const previewStyle = useNavPreviewStyle(navPreview);
+  const navStyle = navRailStyle(previewStyle);
+  // Every previewed style is built on the classic shell.
+  const v1Enabled = v1LayoutEnabled && !previewStyle;
+  const frame = (
     <SidebarProvider
+      listColumnDefaultWidth={navStyle ? 300 : undefined}
       data-app-shell=""
       data-app-shell-v1={v1Enabled ? "" : undefined}
       compactBreakpoint={v1Enabled ? 901 : undefined}
@@ -149,14 +182,30 @@ function DashboardShellFrame({
         v1Enabled
           ? "min-[901px]:bg-app-shell min-[901px]:[--sidebar-wrapper-fill:var(--app-shell)]"
           : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
+        previewStyle && NAV_PREVIEW_FRAME_CLASS,
+        navStyle && NAV_RAIL_FRAME_CLASS,
       )}
     >
       <ProjectActivityProvider>
-        <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+        <DashboardShellBody
+          extra={extra}
+          v1Enabled={v1Enabled}
+          workspaceV1={workspaceV1}
+          navStyle={navStyle}
+          fused={previewStyle === "fused"}
+        >
           {children}
         </DashboardShellBody>
       </ProjectActivityProvider>
     </SidebarProvider>
+  );
+  return previewStyle ? (
+    <div className="flex h-svh flex-col">
+      {frame}
+      <NavPreviewSwitcher style={previewStyle} />
+    </div>
+  ) : (
+    frame
   );
 }
 
@@ -164,6 +213,7 @@ export function DashboardLayout({
   children,
   extra,
   loadingIndicator,
+  navPreview,
 }: DashboardLayoutProps) {
   return (
     <>
@@ -179,7 +229,7 @@ export function DashboardLayout({
           )
         }
       >
-        <DashboardShellFrame extra={extra}>{children}</DashboardShellFrame>
+        <DashboardShellFrame extra={extra} navPreview={navPreview}>{children}</DashboardShellFrame>
       </DashboardGuard>
     </>
   );

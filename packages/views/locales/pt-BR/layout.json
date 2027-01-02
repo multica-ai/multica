@@ -165,6 +165,15 @@
     "work": "Trabalho",
     "team": "Equipe"
   },
+  "nav_preview": {
+    "label": "Prévia da navegação",
+    "classic": "Clássico",
+    "fused": "Unificado",
+    "g": "G · Ícones claros",
+    "b": "B · Rótulos escuros",
+    "my_views": "Minhas visualizações",
+    "recent_projects": "Projetos recentes"
+  },
   "rail": {
     "label": "Navegação do app",
     "sheet_description": "Alterne entre visualizações e espaços de trabalho.",

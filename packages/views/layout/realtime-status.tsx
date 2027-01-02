@@ -6,9 +6,11 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { RefreshCw, WifiOff } from "@multica/ui/icons";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useOptionalWS, type WSStatus } from "@multica/core/realtime";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useT } from "../i18n";
+import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 
 /**
  * Delay before surfacing an initial `connecting` socket so normal startup
@@ -33,6 +35,7 @@ function RealtimeStatusPill({
   hint,
   retrying,
   reduceMotion,
+  iconOnly,
   onReconnect,
 }: {
   label: string;
@@ -40,9 +43,25 @@ function RealtimeStatusPill({
   hint: string;
   retrying: boolean;
   reduceMotion: boolean;
+  iconOnly: boolean;
   onReconnect: () => void;
 }) {
   const isPresent = useIsPresent();
+  const icon = retrying ? (
+    <RefreshCw
+      aria-hidden="true"
+      className={cn(
+        "shrink-0 text-warning",
+        iconOnly ? "size-4" : "size-3.5",
+        !reduceMotion && "animate-spin motion-reduce:animate-none",
+      )}
+    />
+  ) : (
+    <WifiOff
+      aria-hidden="true"
+      className={cn("shrink-0 text-warning", iconOnly ? "size-4" : "size-3.5")}
+    />
+  );
   return (
     <motion.div
       inert={!isPresent}
@@ -61,33 +80,37 @@ function RealtimeStatusPill({
       }}
       className="flex min-w-0"
     >
-      <button
-        type="button"
-        data-slot="realtime-connection-status"
-        onClick={onReconnect}
-        title={hint}
-        aria-label={`${label}. ${actionLabel}`}
-        className="group inline-flex h-[22px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md bg-page-canvas pr-2 pl-1.5 text-caption text-foreground ring-1 ring-surface-border outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-      >
-        {retrying ? (
-          <RefreshCw
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 text-warning",
-              !reduceMotion && "animate-spin motion-reduce:animate-none",
-            )}
-          />
-        ) : (
-          <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-        )}
-        <span className="truncate font-medium">{label}</span>
-        <span aria-hidden="true" className="text-faint-foreground">
-          ·
-        </span>
-        <span className="shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
-          {actionLabel}
-        </span>
-      </button>
+      {iconOnly ? (
+        <TooltipHint label={`${label} · ${actionLabel}`} side="right" delay={0}>
+          <button
+            type="button"
+            data-slot="realtime-connection-status"
+            onClick={onReconnect}
+            aria-label={`${label}. ${actionLabel}`}
+            className={RAIL_ICON_BUTTON_CLASS}
+          >
+            {icon}
+          </button>
+        </TooltipHint>
+      ) : (
+        <button
+          type="button"
+          data-slot="realtime-connection-status"
+          onClick={onReconnect}
+          title={hint}
+          aria-label={`${label}. ${actionLabel}`}
+          className="group inline-flex h-[22px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md bg-page-canvas pr-2 pl-1.5 text-caption text-foreground ring-1 ring-surface-border outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+        >
+          {icon}
+          <span className="truncate font-medium">{label}</span>
+          <span aria-hidden="true" className="text-faint-foreground">
+            ·
+          </span>
+          <span className="shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
+            {actionLabel}
+          </span>
+        </button>
+      )}
     </motion.div>
   );
 }
@@ -97,9 +120,10 @@ function RealtimeStatusPill({
  * MUL-11183). Renders nothing while connected, signed out, or during short
  * startup/blip grace periods. Clicking triggers an immediate socket reconnect
  * attempt and refreshes active non-errored queries so users always have a
- * direct recovery control even if `/ws` is blocked by a proxy.
+ * direct recovery control even if `/ws` is blocked by a proxy. `iconOnly` fits
+ * it to the icon rail, with the text in a tooltip.
  */
-export function RealtimeConnectionStatus() {
+export function RealtimeConnectionStatus({ iconOnly = false }: { iconOnly?: boolean } = {}) {
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const queryClient = useQueryClient();
@@ -156,6 +180,7 @@ export function RealtimeConnectionStatus() {
           hint={t(($) => $.bottom_bar.realtime_paused_hint)}
           retrying={retrying}
           reduceMotion={reduceMotion}
+          iconOnly={iconOnly}
           onReconnect={handleReconnect}
         />
       )}

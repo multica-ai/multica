@@ -9,11 +9,14 @@ import {
   SheetTitle,
 } from "@multica/ui/components/ui/sheet";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
+import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { AppRail } from "./app-rail";
 import { useAppShell } from "./app-shell-context";
 import { PanelScrollFadeContext } from "./panel-nav";
+import { PreviewRail } from "./preview-rail";
+import { FUSED_COLUMN_CLASS } from "./rail-styles";
 import { SpacePanelContent } from "./space-panel";
 
 /**
@@ -52,9 +55,18 @@ export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode
           <SheetTitle>{t(($) => $.rail.label)}</SheetTitle>
           <SheetDescription>{t(($) => $.rail.sheet_description)}</SheetDescription>
         </SheetHeader>
-        <AppRail showLabels footerSlot={railFooterSlot} />
+        {shell?.navStyle ? (
+          <PreviewRail navStyle={shell.navStyle} showLabels footerSlot={railFooterSlot} />
+        ) : (
+          <AppRail showLabels footerSlot={railFooterSlot} />
+        )}
         {hasPanel && (
-          <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
+          <div
+            className={cn(
+              "my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden",
+              shell?.fusedCard ? FUSED_COLUMN_CLASS : "rounded-xl bg-page-canvas ring-hairline ring-page-border",
+            )}
+          >
             <PanelScrollFadeContext.Provider value={!coarsePointer}>
               <SpacePanelContent space={shell?.space ?? null} />
             </PanelScrollFadeContext.Provider>

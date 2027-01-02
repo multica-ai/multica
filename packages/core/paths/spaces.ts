@@ -8,6 +8,9 @@
 
 export type AppSpaceId =
   | "work"
+  // A space of its own only in the navigation preview (MUL-12800); everywhere
+  // else `/inbox` belongs to Work.
+  | "inbox"
   | "docs"
   | "team"
   | "chat"
@@ -15,7 +18,17 @@ export type AppSpaceId =
   | "settings";
 
 /** Settings lives in the rail footer rather than the space list. */
-export type RailSpaceId = Exclude<AppSpaceId, "settings">;
+export type RailSpaceId = Exclude<AppSpaceId, "settings" | "inbox">;
+
+/** The navigation preview's entries, in order (MUL-12800). */
+export const PREVIEW_RAIL_SPACES: readonly (RailSpaceId | "inbox")[] = [
+  "work",
+  "inbox",
+  "chat",
+  "docs",
+  "team",
+  "autopilots",
+];
 
 /** Spaces in rail order. */
 export const RAIL_SPACES: readonly RailSpaceId[] = [

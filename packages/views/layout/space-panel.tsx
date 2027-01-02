@@ -13,8 +13,8 @@ import { useAppShell } from "./app-shell-context";
 import { PanelResizeHandle } from "./panel-resize-handle";
 import { AutopilotsPanel } from "./panels/autopilots-panel";
 import { GuestWorkPanel } from "./panels/guest-work-panel";
-import { ChatPeek } from "./panels/list-space-peeks";
-import { LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
+import { ChatPeek, InboxPeek } from "./panels/list-space-peeks";
+import { FUSED_COLUMN_CLASS, LIST_COLUMN_WIDTH_CLASS, NAV_COLUMN_MOTION_CLASS, NAV_PEEK_CLASS, PANEL_SURFACE_CLASS } from "./rail-styles";
 import { TeamPanel } from "./panels/team-panel";
 import { KeptRowsRelease, WorkPanel } from "./panels/work-panel";
 
@@ -35,6 +35,8 @@ const PANELS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
 // a standalone copy of the list, at the list width.
 const LIST_PEEKS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
   chat: ChatPeek,
+  // Only the navigation preview has an Inbox space.
+  inbox: InboxPeek,
 };
 const PEEKS: Partial<Record<AppSpaceId, () => React.ReactNode>> = {
   ...PANELS,
@@ -133,12 +135,16 @@ export function SpacePanel() {
           className={cn(
             "relative hidden shrink-0 md:flex",
             PANEL_SURFACE_CLASS,
+            shell.fusedCard && FUSED_COLUMN_CLASS,
             open ? "w-(--sidebar-width) overflow-hidden" : "z-10 w-0",
           )}
         >
           <div
             className={cn(
-              "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden border-r bg-inherit",
+              "flex h-full w-(--sidebar-width) shrink-0 flex-col overflow-hidden bg-inherit",
+              "border-r",
+              // Kept for its width: the page card draws its own edge.
+              shell.fusedCard && "border-transparent",
               !reduceMotion && NAV_COLUMN_MOTION_CLASS,
               !open && "-translate-x-full",
             )}

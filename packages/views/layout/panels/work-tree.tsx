@@ -436,6 +436,65 @@ export function ProjectsSection({
   );
 }
 
+/**
+ * The navigation preview's recently active projects (MUL-12800): the same rows
+ * as the Projects section, in activity order, so there is nothing to drag.
+ */
+export function RecentProjectsSection({
+  wsId,
+  userId,
+  pathname,
+  projects,
+  plainRowsLit,
+  activeIssueId,
+  litSource,
+  locatedSource,
+}: Omit<ProjectsSectionProps, "totalProjects">) {
+  const { t } = useT("layout");
+  const p = useWorkspacePaths();
+  const collapsed = useSidebarTreeStore((s) => s.projectsCollapsed);
+  const setCollapsed = useSidebarTreeStore((s) => s.setProjectsCollapsed);
+  const { projectSettings, issueSettings } = useSidebarProjectPrefs(wsId);
+  return (
+    <PanelSection
+      label={t(($) => $.nav_preview.recent_projects)}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
+      action={
+        <IconButton
+          label={t(($) => $.panels.work.new_project)}
+          size="icon-xs"
+          className="text-muted-foreground"
+          onClick={() => useModalStore.getState().open("create-project")}
+        >
+          <Plus />
+        </IconButton>
+      }
+    >
+      <PanelList>
+        {projects.map((project) => {
+          const source = projectSidebarSource(project.id);
+          return (
+            <ProjectTreeItem
+              key={project.id}
+              wsId={wsId}
+              userId={userId}
+              project={project}
+              active={plainRowsLit && isPathWithin(pathname, p.projectDetail(project.id))}
+              showCount={projectSettings.showCount}
+              minimalIcon={projectSettings.minimalIcons}
+              issueSettings={issueSettings}
+              activeIssueId={litSource === source ? activeIssueId : null}
+              openIssueId={activeIssueId}
+              located={locatedSource === source}
+            />
+          );
+        })}
+      </PanelList>
+    </PanelSection>
+  );
+}
+
 /** The sortable list a row sits in: the top level, or a folder's id. */
 const TOP_CONTAINER = "top";
 /** A folder row's drop target for filing a project in it, apart from its sortable id. */

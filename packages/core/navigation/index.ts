@@ -61,3 +61,12 @@ export {
   type V1LayoutOverrideResult,
   type V1LayoutOverrideState,
 } from "./v1-layout-override";
+export {
+  NAV_PREVIEW_PARAM,
+  useNavPreviewStore,
+  useNavPreviewStyle,
+  navRailStyle,
+  NAV_PREVIEW_STYLES,
+  type NavPreviewStyle,
+  type NavRailStyle,
+} from "./nav-preview";

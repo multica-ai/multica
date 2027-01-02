@@ -163,6 +163,15 @@
     "work": "作業",
     "team": "チーム"
   },
+  "nav_preview": {
+    "label": "ナビゲーションのプレビュー",
+    "classic": "クラシック",
+    "fused": "一体型",
+    "g": "G · ライトアイコン",
+    "b": "B · ダークラベル",
+    "my_views": "マイビュー",
+    "recent_projects": "最近のプロジェクト"
+  },
   "rail": {
     "label": "アプリナビゲーション",
     "sheet_description": "ビューとワークスペースを切り替えます。",

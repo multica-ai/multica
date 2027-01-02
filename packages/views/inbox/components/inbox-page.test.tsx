@@ -590,6 +590,28 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("issue-detail")).toBeNull();
   });
 
+  // The navigation preview makes the Inbox its own space (MUL-12800).
+  it("keeps its list in its own column on desktop in the navigation preview", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [item({ id: "inbox-a", issue_id: "issue-a" })];
+    searchParams = new URLSearchParams("issue=issue-a");
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider navStyle="g">
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
+    expect(within(column).getByTestId("list")).toBeInTheDocument();
+    expect(screen.getAllByTestId("list")).toHaveLength(1);
+    expect(within(column).queryByTestId("issue-detail")).toBeNull();
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+  });
+
   // A list that never loaded is not an empty Inbox (MUL-9635).
   it.each([
     ["a phone", PHONE],

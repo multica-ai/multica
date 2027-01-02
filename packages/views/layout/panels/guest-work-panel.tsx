@@ -14,6 +14,7 @@ import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
 import { PanelBody, PanelCount, PanelHeader, PanelLink, PanelList, PanelSection, isPathWithin } from "../panel-nav";
 import { routeIconForPath } from "../route-icon-components";
+import { useAppShell } from "../app-shell-context";
 import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
 const EMPTY_PROJECTS: Project[] = [];
@@ -45,6 +46,8 @@ export function GuestWorkPanel() {
       ? searchParams.get("issue")
       : null;
   const inboxRows = useInboxSectionRows(wsId, inboxOpenKey);
+  // The navigation preview gives the Inbox its own space (MUL-12800).
+  const showInbox = !useAppShell()?.navStyle;
 
   return (
     <>
@@ -65,14 +68,14 @@ export function GuestWorkPanel() {
             active={isPathWithin(pathname, p.myIssues())}
           />
         </PanelList>
-        {wsId && (
+        {wsId && showInbox && (
           <InboxSection
             wsId={wsId}
             rows={inboxRows}
             pathname={pathname}
           />
         )}
-        {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
+        {wsId && showInbox && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
         <PanelSection label={t(($) => $.panels.work.shared_projects)}>
           <PanelList>
             {shared.map((project) => (

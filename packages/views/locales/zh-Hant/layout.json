@@ -163,6 +163,15 @@
     "work": "工作",
     "team": "團隊"
   },
+  "nav_preview": {
+    "label": "導覽預覽",
+    "classic": "經典",
+    "fused": "融合",
+    "g": "G · 淺灰圖示",
+    "b": "B · 深色文字",
+    "my_views": "我的檢視",
+    "recent_projects": "最近專案"
+  },
   "rail": {
     "label": "應用導覽",
     "sheet_description": "切換檢視與工作區。",

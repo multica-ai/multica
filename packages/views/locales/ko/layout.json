@@ -163,6 +163,15 @@
     "work": "작업",
     "team": "팀"
   },
+  "nav_preview": {
+    "label": "내비게이션 미리보기",
+    "classic": "클래식",
+    "fused": "통합형",
+    "g": "G · 밝은 아이콘",
+    "b": "B · 어두운 라벨",
+    "my_views": "내 뷰",
+    "recent_projects": "최근 프로젝트"
+  },
   "rail": {
     "label": "앱 탐색",
     "sheet_description": "뷰와 워크스페이스를 전환합니다.",

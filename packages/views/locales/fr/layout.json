@@ -165,6 +165,15 @@
     "work": "Travail",
     "team": "Équipe"
   },
+  "nav_preview": {
+    "label": "Aperçu de la navigation",
+    "classic": "Classique",
+    "fused": "Fusionné",
+    "g": "G · Icônes claires",
+    "b": "B · Libellés sombres",
+    "my_views": "Mes vues",
+    "recent_projects": "Projets récents"
+  },
   "rail": {
     "label": "Navigation de l'application",
     "sheet_description": "Changer de vue et d'espace de travail.",

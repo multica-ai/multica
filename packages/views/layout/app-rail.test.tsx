@@ -97,6 +97,10 @@ vi.mock("../common/use-app-foreground", () => ({
 vi.mock("./panels/team-status", () => ({
   useOwnOfflineRunsAlert: () => state.offlineRuns,
 }));
+vi.mock("./realtime-status", () => ({
+  RealtimeConnectionStatus: () => <button type="button">Live updates paused</button>,
+}));
+vi.mock("../billing/trial-status", () => ({ TrialStatus: () => <a href="/trial">Trial</a> }));
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));
@@ -117,7 +121,7 @@ function CollapseButton() {
   );
 }
 
-function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />) {
+function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />, fused = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -127,7 +131,7 @@ function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />) {
     <QueryClientProvider client={client}>
       <TooltipProvider delay={TOOLTIP_OPEN_DELAY}>
         <SidebarProvider>
-          <AppShellProvider>
+          <AppShellProvider fused={fused}>
             {rail}
             <CollapseButton />
             {children}
@@ -175,6 +179,23 @@ describe("AppRail global actions", () => {
     renderRail();
     expect(screen.getByRole("button", { name: /^new issue$/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Search..." })).toBeTruthy();
+  });
+});
+
+describe("AppRail workspace notices", () => {
+  it("carries the bottom bar's notices only where that bar is gone, and never for a guest", () => {
+    const notices = () => [screen.queryByText("Live updates paused"), screen.queryByText("Trial")];
+    const classic = renderRail();
+    expect(notices()).toEqual([null, null]);
+    classic.unmount();
+
+    const fused = renderRail(undefined, undefined, true);
+    expect(notices()).not.toContain(null);
+    fused.unmount();
+
+    state.guest = true;
+    renderRail(undefined, undefined, true);
+    expect(notices()).toEqual([null, null]);
   });
 });
 

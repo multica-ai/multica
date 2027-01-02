@@ -17,6 +17,7 @@ import { CollectionPageState } from "../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../layout/page-header";
 import { PanelHeader } from "../layout/panel-nav";
 import { useAppShell, useListColumnCollapsed } from "../layout/app-shell-context";
+import { FUSED_CARD_CLASS } from "../layout/rail-styles";
 import { ListColumn } from "../layout/list-column";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { useNavigation } from "../navigation";
@@ -109,7 +110,8 @@ export function ChatPage() {
     if (useChatStore.getState().activeSessionId) setComposingNew(false);
   }, [c.activeSessionId]);
 
-  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  const shell = useAppShell();
+  const v1Enabled = shell?.v1Enabled ?? false;
   // Multica 1.0 opens Chat from many places (sidebar, shortcuts, command bar,
   // desktop menu). They all link to the bare page, which returns to the chat
   // this window had open last.
@@ -565,7 +567,12 @@ export function ChatPage() {
   // -- Desktop: list column + conversation -----------------------------------
   const hasTarget = !!c.activeSessionId || composingNew;
   const conversationStage = (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      className={cn(
+        "flex h-full min-h-0 min-w-0 flex-1 flex-col",
+        shell?.fusedCard === "page" && FUSED_CARD_CLASS,
+      )}
+    >
       {effectiveListCollapsed && !c.currentSession ? (
         <PageHeader
           leading={
