@@ -423,6 +423,114 @@ func TestWorkspaceLinkCrossWorkspaceProject(t *testing.T) {
 	testutil.Call(t, testHandler.ListWorkspaceLinks, req).Want(http.StatusNotFound)
 }
 
+func TestWorkspaceLinkConcurrentCreatesKeepScopeCap(t *testing.T) {
+	ws := dbfx.Workspace(t, "Link cap", "link-cap-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	project := dbfx.Insert(t, "project", testutil.Cols{"workspace_id": ws, "title": "Launch"})
+	for _, scope := range []struct{ name, project string }{{"workspace", ""}, {"project", project}} {
+		t.Run(scope.name, func(t *testing.T) {
+			dbfx.Exec(t, `
+INSERT INTO workspace_link (workspace_id, project_id, name, url_template)
+SELECT $1, NULLIF($2, '')::uuid, 'Dashboard', 'https://example.com/dashboard'
+FROM generate_series(1, $3::int)
+`, ws, scope.project, maxLinksPerScope-1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := make(chan struct{})
+			statuses := make(chan int, 2)
+			var workers sync.WaitGroup
+			for range 2 {
+				body := map[string]any{"name": "Final slot", "url_template": "https://example.com/remaining"}
+				if scope.project != "" {
+					body["project_id"] = scope.project
+				}
+				req := newRequest(http.MethodPost, "/api/links", body).WithContext(ctx)
+				req.Header.Set("X-Workspace-ID", ws)
+				workers.Go(func() {
+					<-start
+					w := httptest.NewRecorder()
+					testHandler.CreateWorkspaceLink(w, req)
+					statuses <- w.Code
+				})
+			}
+			close(start)
+			workers.Wait()
+			first, second := <-statuses, <-statuses
+			if min(first, second) != http.StatusCreated || max(first, second) != http.StatusBadRequest {
+				t.Fatalf("one create should take the last slot and the other should be rejected: %d, %d", first, second)
+			}
+			var count int
+			dbfx.QueryRow(t, `SELECT count(*) FROM workspace_link WHERE workspace_id=$1 AND project_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid`, ws, scope.project).Scan(&count)
+			if count != maxLinksPerScope {
+				t.Fatalf("stored %d links, want %d", count, maxLinksPerScope)
+			}
+		})
+	}
+}
+
+func TestWorkspaceLinkCreateDoesNotBlockLeadWorkspaceLock(t *testing.T) {
+	ws := dbfx.Workspace(t, "Links and lead", "link-lead-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	project := dbfx.Insert(t, "project", testutil.Cols{"workspace_id": ws, "title": "Launch"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := testPool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := int32(conn.Conn().PgConn().PID())
+	conn.Release()
+	lead, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lead.Rollback(t.Context())
+	lq := testHandler.Queries.WithTx(lead)
+	// Same FOR UPDATE row mode as the first-lead update, before binding a chat.
+	if _, err := lq.LockProjectForDelete(ctx, db.LockProjectForDeleteParams{
+		ID: parseUUID(project), WorkspaceID: parseUUID(ws),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{Queries: db.New(pool), TxStarter: pool}
+	req := newRequest(http.MethodPost, "/api/links", map[string]any{
+		"project_id": project, "name": "Dashboard", "url_template": "https://example.com/dashboard",
+	}).WithContext(ctx)
+	req.Header.Set("X-Workspace-ID", ws)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	var worker sync.WaitGroup
+	worker.Go(func() {
+		w := httptest.NewRecorder()
+		h.CreateWorkspaceLink(w, req)
+		done <- w
+	})
+	defer func() {
+		cancel()
+		worker.Wait()
+	}()
+	waitForBlockedWriter(t, ctx, pid)
+	if _, err := lead.Exec(ctx, "SET LOCAL lock_timeout = 250"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lq.LockWorkspaceForChatSessionCreate(ctx, parseUUID(ws)); err != nil {
+		t.Fatalf("waiting link creation blocked the first lead from taking its shared workspace lock: %v", err)
+	}
+	if err := lead.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := <-done
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create after lead releases locks: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestWorkspaceLinkCleanupDoesNotInvertProjectLock(t *testing.T) {
 	for _, tc := range []struct {
 		name, method string

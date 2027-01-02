@@ -251,15 +251,25 @@ func (h *Handler) CreateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Serialize the count and insertion per workspace so the scope cap is exact.
+	// Serialize only creators for this scope; the shared workspace fence
+	// protects teardown without blocking a first-lead chat from taking its
+	// own shared workspace lock while it holds the project.
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeLinkDBError(w, err)
 		return
 	}
 	defer tx.Rollback(r.Context())
+	capKey := "workspace-link-cap:" + uuidToString(ws)
+	if project.Valid {
+		capKey += ":" + uuidToString(project)
+	}
+	if _, err = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", capKey); err != nil {
+		writeLinkDBError(w, err)
+		return
+	}
 	q := h.Queries.WithTx(tx)
-	if _, err = q.LockWorkspaceForDelete(r.Context(), ws); err != nil {
+	if _, err = q.LockWorkspaceForChatSessionCreate(r.Context(), ws); err != nil {
 		writeLinkDBError(w, err)
 		return
 	}
