@@ -182,6 +182,17 @@ func TestBuildIssueDescription_WebhookPayloadDoesNotHTMLEscapeURLs(t *testing.T)
 	}
 }
 
+func TestBuildIssueDescription_WebhookPayloadKeepsLargeIntegers(t *testing.T) {
+	s := &AutopilotService{}
+	payload := []byte(`{"event":"order.paid","eventPayload":{"order_id":1234567890123456789}}`)
+	run := db.AutopilotRun{Source: "webhook", TriggerPayload: payload, TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+
+	got := s.buildIssueDescription(db.Autopilot{}, run, "UTC").String
+	if !strings.Contains(got, `"order_id": 1234567890123456789`) {
+		t.Fatalf("issue description changed the order ID: %q", got)
+	}
+}
+
 func TestBuildIssueDescription_WebhookPayloadEscapesChannelMediaMarker(t *testing.T) {
 	// Mirrors client stripChannelMediaMarkers (packages/core/types/attachment-url.ts).
 	stripChannelMediaMarkersRE := regexp.MustCompile(`<!-- multica:channel-media:[0-9a-fA-F-]{36} -->`)
