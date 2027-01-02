@@ -1454,7 +1454,7 @@ html[data-resizing] [data-right-sidebar-panel] [data-sidebar-scroller] {
   }
 }
 
-/* In-page find (Cmd/Ctrl+F on the issue detail page). Matches are painted with
+/* In-page find (Cmd/Ctrl+F on the issue detail and doc pages). Matches are painted with
  * the CSS Custom Highlight API — ranges only, no DOM mutation — so the tint
  * layers cleanly over React-rendered markdown and the contenteditable
  * title/description editors. `multica-find-active` is registered with a higher
@@ -1466,6 +1466,14 @@ html[data-resizing] [data-right-sidebar-panel] [data-sidebar-scroller] {
 ::highlight(multica-find-active) {
   background-color: var(--find-match-active);
   color: var(--find-match-foreground);
+}
+/* Doc version compare (packages/views/docs): the changed words inside an
+   edited block, on top of the block's own tint. */
+::highlight(doc-diff-removed) {
+  background-color: color-mix(in oklch, var(--destructive) 28%, transparent);
+}
+::highlight(doc-diff-added) {
+  background-color: color-mix(in oklch, var(--success) 28%, transparent);
 }
 /* Doc discussions (packages/views/docs): the quoted text of each open
    discussion, and a stronger tint for the one being read. */

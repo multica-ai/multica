@@ -477,8 +477,8 @@
         "description": "Inicia un chat nuevo en la ventana de chat flotante."
       },
       "findInIssue": {
-        "label": "Buscar en la tarea",
-        "description": "Busca dentro del detalle de la tarea abierta."
+        "label": "Buscar en la tarea o el documento",
+        "description": "Busca dentro de la tarea o el documento abierto."
       },
       "archiveInboxItem": {
         "label": "Archivar notificación",

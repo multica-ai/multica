@@ -477,8 +477,8 @@
         "description": "Iniciar um novo chat na janela de chat flutuante."
       },
       "findInIssue": {
-        "label": "Localizar na tarefa",
-        "description": "Buscar nos detalhes da tarefa aberta."
+        "label": "Localizar na tarefa ou no documento",
+        "description": "Buscar na tarefa ou no documento aberto."
       },
       "archiveInboxItem": {
         "label": "Arquivar notificação",

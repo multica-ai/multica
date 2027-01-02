@@ -15,12 +15,19 @@
     "copy_link": "复制链接",
     "open_folder": "打开文件夹页",
     "open_in_new_tab": "在新标签页打开",
-    "open_in_new_window": "在新窗口中打开"
+    "open_in_new_window": "在新窗口中打开",
+    "duplicate": "创建副本",
+    "copy_title": "{{title}}（副本）"
+  },
+  "home": {
+    "recently_viewed": "最近查看",
+    "recently_updated": "最近更新"
   },
   "errors": {
     "move": "移动失败",
     "delete": "删除失败",
-    "save": "保存失败"
+    "save": "保存失败",
+    "duplicate": "无法创建文档副本"
   },
   "move": {
     "title": "移动\"{{title}}\"",
@@ -88,7 +95,14 @@
     "restore": "恢复此版本",
     "loading": "加载中...",
     "from_discussion": "来自评论：{{quote}}",
-    "from_doc_discussion": "来自文档评论"
+    "from_doc_discussion": "来自文档评论",
+    "show_changes": "显示更改",
+    "compare_with": "对比版本",
+    "no_changes": "这两个版本之间没有更改。",
+    "first_version": "这是第一个版本，没有更早的版本可以对比。",
+    "removed": "已删除",
+    "added": "已添加",
+    "show_unchanged_other": "显示 {{count}} 个未更改的内容块"
   },
   "not_found": {
     "title": "未找到该文档",
@@ -97,6 +111,7 @@
   "edited": "编辑于 {{time}}",
   "view_history": "查看历史",
   "outline": "大纲",
+  "find_placeholder": "在文档中查找...",
   "link_copied": "链接已复制",
   "comments": {
     "title": "评论",

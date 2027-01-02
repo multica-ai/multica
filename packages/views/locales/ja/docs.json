@@ -15,12 +15,19 @@
     "copy_link": "リンクをコピー",
     "open_folder": "フォルダーを開く",
     "open_in_new_tab": "新しいタブで開く",
-    "open_in_new_window": "新しいウィンドウで開く"
+    "open_in_new_window": "新しいウィンドウで開く",
+    "duplicate": "複製",
+    "copy_title": "{{title}}（コピー）"
+  },
+  "home": {
+    "recently_viewed": "最近表示したドキュメント",
+    "recently_updated": "最近更新されたドキュメント"
   },
   "errors": {
     "move": "項目を移動できませんでした",
     "delete": "項目を削除できませんでした",
-    "save": "変更を保存できませんでした"
+    "save": "変更を保存できませんでした",
+    "duplicate": "ドキュメントを複製できませんでした"
   },
   "move": {
     "title": "\"{{title}}\"を移動",
@@ -88,7 +95,14 @@
     "restore": "このバージョンを復元",
     "loading": "読み込み中...",
     "from_discussion": "コメントから：{{quote}}",
-    "from_doc_discussion": "ドキュメントのコメントから"
+    "from_doc_discussion": "ドキュメントのコメントから",
+    "show_changes": "変更を表示",
+    "compare_with": "比較対象",
+    "no_changes": "これらのバージョン間に変更はありません。",
+    "first_version": "これは最初のバージョンのため、比較できる以前のバージョンはありません。",
+    "removed": "削除",
+    "added": "追加",
+    "show_unchanged_other": "変更のない {{count}} ブロックを表示"
   },
   "not_found": {
     "title": "ドキュメントが見つかりません",
@@ -97,6 +111,7 @@
   "edited": "最終編集 {{time}}",
   "view_history": "履歴を表示",
   "outline": "目次",
+  "find_placeholder": "ドキュメント内を検索...",
   "link_copied": "リンクをコピーしました",
   "comments": {
     "title": "コメント",

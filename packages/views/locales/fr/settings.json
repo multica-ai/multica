@@ -477,8 +477,8 @@
         "description": "Démarrer une nouvelle discussion dans la fenêtre de discussion flottante."
       },
       "findInIssue": {
-        "label": "Rechercher dans la tâche",
-        "description": "Rechercher dans la tâche ouverte."
+        "label": "Rechercher dans la tâche ou le document",
+        "description": "Rechercher dans la tâche ou le document ouvert."
       },
       "archiveInboxItem": {
         "label": "Archiver la notification",

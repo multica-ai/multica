@@ -471,8 +471,8 @@
         "description": "在懸浮聊天窗裡開始新對話。"
       },
       "findInIssue": {
-        "label": "在任務中查詢",
-        "description": "搜尋當前開啟的任務詳情。"
+        "label": "在任務或文件中查詢",
+        "description": "搜尋當前開啟的任務或文件。"
       },
       "archiveInboxItem": {
         "label": "歸檔通知",

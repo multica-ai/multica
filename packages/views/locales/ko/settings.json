@@ -471,8 +471,8 @@
         "description": "플로팅 채팅 창에서 새 채팅을 시작합니다."
       },
       "findInIssue": {
-        "label": "태스크에서 찾기",
-        "description": "열린 태스크 상세 내용에서 검색합니다."
+        "label": "태스크 또는 문서에서 찾기",
+        "description": "열린 태스크 또는 문서에서 검색합니다."
       },
       "archiveInboxItem": {
         "label": "알림 보관",

@@ -31,6 +31,7 @@ import {
   ArrowUpDown,
   Check,
   ChevronRight,
+  Copy,
   ExternalLink,
   FileText,
   Folder,
@@ -134,6 +135,7 @@ import {
   type VisibilityChangeTarget,
 } from "./doc-visibility-controls";
 import { useCanDeleteDoc, useCanReclaimDoc } from "./use-can-delete-doc";
+import { useDuplicateDoc } from "./use-duplicate-doc";
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
 import {
   DOC_PRIVATE_ROOT_DROP_ID,
@@ -1003,6 +1005,7 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
     }
   };
 
+  const duplicateDoc = useDuplicateDoc();
   const openDocInNewTab = (doc: DocSummary) => {
     const path = p.docDetail(doc.id);
     const title = doc.title || t(($) => $.untitled);
@@ -1123,6 +1126,12 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
             <LinkIcon />
             {t(($) => $.actions.copy_link)}
           </DropdownMenuItem>
+          {target.kind === "doc" && (
+            <DropdownMenuItem onClick={() => void duplicateDoc(target.item)}>
+              <Copy />
+              {t(($) => $.actions.duplicate)}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onClick={() =>
               setMoving({

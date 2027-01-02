@@ -1,6 +1,6 @@
 ---
 title: Search, shortcuts, and preferences
-description: Search and run commands with ⌘K, drive issues and lists from the keyboard, review and rebind keyboard shortcuts, find text inside an issue, and set personal preferences such as theme, language, and time zone.
+description: Search and run commands with ⌘K, drive issues and lists from the keyboard, review and rebind keyboard shortcuts, find text inside an issue or doc, and set personal preferences such as theme, language, and time zone.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -43,7 +43,7 @@ Press `?` anywhere outside a text field to see every shortcut. The groups for th
 | Cycle page width | `⇧W` | `Shift+W` | Switches reading width between Standard, Wide, and Full across issues, docs, chat, and detail pages. |
 | Toggle chat window | `⌘J` | `Ctrl+J` | Opening it puts the cursor in the message input. Inactive on the Chat page and on wide touch web viewports (use the Chat tab or `G` `C` there). See [Chat from any page](/chat#chat-from-any-page). |
 | Ask Multica | `⇧⌘J` | `Ctrl+Shift+J` | Starts a new chat in the floating window (inactive where the floating window is unavailable). |
-| Find in issue | `⌘F` | `Ctrl+F` | See below. |
+| Find in issue or doc | `⌘F` | `Ctrl+F` | See below. |
 | Archive notification | `E` | `E` | On the Inbox page, archives the open notification and opens the next one. On the Archived tab, moves the open one back to the inbox. See [Inbox](/inbox#handle-notifications). |
 | Mark as done & archive | `D` | `D` | On the Inbox page, marks the open non-terminal issue as Done, archives its notification, and opens the next one. Undo (`Z`) restores both the previous issue status and the notification. See [Inbox](/inbox#handle-notifications). |
 | Unsubscribe & archive | `⇧E` | `Shift+E` | On the Inbox page, unsubscribes from the open notification's issue, archives it, and opens the next one (offered on issues that aren't yours or your agents'). See [Inbox](/inbox#handle-notifications). |
@@ -178,16 +178,16 @@ Recording rejects a few kinds of combinations and says why under the keys:
 - A combination already assigned to another action, or reserved by fixed list and filter keys (`J`, `K`, `X`, `Space`, `/`). A single key also clashes with any sequence that starts with it: while Go to Inbox is `G` then `I`, no other action can be `G` on its own.
 - A sequence on anything but a **Navigation** action, or one whose first key isn't a plain letter, digit, or symbol.
 - Combinations the browser, the desktop window, or the operating system owns, such as `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, editing keys like copy and paste, `⌘0`–`⌘9`, and the zoom keys. In a browser, `⌘P`, `⌘L`, `⌘N`, `⌘D`, and `⌘U` are off-limits too; the desktop app allows them. On Windows and Linux, any combination with the Win / Super key is rejected.
-- Actions that also work inside an input, such as Open search, Toggle chat window, and Find in issue, need `⌘`, `Ctrl`, or `Control`, so they never fire while you type. Voice input also accepts `Option` / `Alt` with a non-printing key, such as `Space`, unless the combination is reserved.
+- Actions that also work inside an input, such as Open search, Toggle chat window, and Find in issue or doc, need `⌘`, `Ctrl`, or `Control`, so they never fire while you type. Voice input also accepts `Option` / `Alt` with a non-printing key, such as `Space`, unless the combination is reserved.
 - **Send** can only be `↵` or `⌘↵`.
 
 <Callout>
 If you set **Send** to `↵`, use `Shift+Enter` for a new line: it inserts a paragraph, continues a list, or adds a line break in a code block. While a suggestion list is open, `Shift+Enter` picks the highlighted item instead.
 </Callout>
 
-## Find in issue
+## Find in issue or doc
 
-On an issue page, `⌘F` opens Multica's own find bar instead of the browser's. Browser find only sees the comments currently rendered on screen; this one searches the whole timeline, including the title, the description, and every comment.
+On an issue page, `⌘F` opens Multica's own find bar instead of the browser's. Browser find only sees the comments currently rendered on screen; this one searches the whole timeline, including the title, the description, and every comment. On a doc page, it searches the doc's body.
 
 Matching ignores case. The bar shows "current/total", or "No matches". Press `↵` for the next match, `Shift+Enter` for the previous one, and `Esc` to close. Text that spans a formatting change (say, half of it bold) isn't found.
 

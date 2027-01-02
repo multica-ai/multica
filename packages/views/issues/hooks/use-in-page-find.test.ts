@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectTextMatches, useInPageFind } from "./use-in-page-find";
 
@@ -119,6 +119,29 @@ describe("useInPageFind without the CSS Custom Highlight API", () => {
     expect(result.current.matchCount).toBe(0);
     expect(result.current.activeIndex).toBe(-1);
   });
+});
+
+it("asks a collapsed section to open for a match hidden in it", async () => {
+  const container = document.createElement("div");
+  container.innerHTML = "<p>visible</p><section><p>needle</p></section>";
+  document.body.appendChild(container);
+  // jsdom has no layout: say that only the section's text is hidden.
+  const original = Range.prototype.getClientRects;
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  const onBeforeMatch = vi.fn((event: Event) => event.preventDefault());
+  container.querySelector("section")!.addEventListener("beforematch", onBeforeMatch);
+  try {
+    const { result, unmount } = renderHook(() => useInPageFind({ container, contentKey: 0 }));
+    act(() => {
+      result.current.openFind();
+      result.current.setQuery("needle");
+    });
+    await waitFor(() => expect(onBeforeMatch).toHaveBeenCalled());
+    unmount();
+  } finally {
+    Range.prototype.getClientRects = original;
+    container.remove();
+  }
 });
 
 // The virtualized timeline: units are counted from their text, and only the

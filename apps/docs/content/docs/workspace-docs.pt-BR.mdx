@@ -11,9 +11,11 @@ Os documentos de cada espaço de trabalho ficam organizados em duas seções: **
 
 ## Criar e organizar documentos
 
+- A página inicial de Documentos lista os últimos documentos abertos neste dispositivo em **Vistos recentemente** e as edições mais recentes, com quem as fez, em **Atualizados recentemente**. As listas aparecem quando você tem acesso a seis ou mais documentos; todas as pastas e documentos vêm logo abaixo.
 - Clique no botão **+** ao lado do título da seção **Espaço de trabalho** ou **Somente eu** para criar um documento ou pasta nessa seção, ou use o botão **+** na linha de uma pasta para criar um documento dentro dela. O novo documento abre na hora, com o cursor no título.
 - Digite `/` no corpo para inserir um título, uma lista, um checklist, uma citação, um destaque (Nota, Dica, Importante, Atenção ou Cuidado), um bloco recolhível, um bloco de código, um diagrama Mermaid, uma tabela, um divisor, uma imagem ou um arquivo. Use a alça ao lado de um bloco para arrastar e reordenar, ou clique nela para transformar em outro bloco, duplicar ou excluir; `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) também movem um bloco ou item de lista pelo teclado. Blocos de código oferecem um seletor de linguagem pesquisável (incluindo pré-visualização `mermaid` e `html`), imagens podem ser redimensionadas pelas bordas laterais com legenda em linha e digitar `#` busca e vincula uma tarefa rapidamente. Imagens e arquivos colados ou arrastados são enviados como anexos.
 - Na web e no Desktop, clique em **Mostrar tudo** abaixo de uma prévia HTML longa para expandi-la. **Mostrar menos** recolhe a prévia e mantém o que você digitou.
+- Para partir de um documento existente, escolha **Duplicar** no menu **...**. A cópia fica na mesma pasta, com a mesma visibilidade e "(cópia)" no título. Os comentários e o histórico permanecem no original.
 - Para reorganizar, arraste um documento ou uma pasta entre itens do mesmo nível para definir uma **Ordem da equipe (manual)** compartilhada, solte sobre uma pasta para aninhá-lo (passar o cursor sobre uma pasta recolhida a abre automaticamente) ou solte na raiz da seção **Espaço de trabalho** ou **Somente eu** (cruzar entre seções pede confirmação antes de mudar a visibilidade). Em um documento privado, clique em **Somente eu** na barra superior para escolher o destino no espaço de trabalho e publicar em um passo. O menu **...** (ou clique com o botão direito) também traz **Mover para...**, **Publicar no espaço de trabalho**, **Tornar privado**, **Renomear** (em linha), **Copiar link**, **Abrir pasta** (para pastas) e **Excluir**.
 - Use o botão **Configurações de exibição** no cabeçalho da barra lateral de documentos para alternar entre **Ordem da equipe (manual)** e ordenações locais (**Nome (A–Z)**, **Atualizado recentemente**, **Data de criação**), ativar ou desativar **Mostrar quantidade**, ou escolher **Recolher tudo** / **Expandir tudo**. O estado recolhido das pastas é lembrado por espaço de trabalho neste dispositivo, e `←` / `→` recolhem ou expandem a pasta em foco.
 
@@ -22,6 +24,7 @@ Os documentos de cada espaço de trabalho ficam organizados em duas seções: **
 - Escolha **Copiar link** no menu **...** no canto superior direito do documento. Colado em uma tarefa, um comentário ou no chat, o link aparece como um chip de documento.
 - Para vincular um documento sem sair do que você está escrevendo, digite `@` e parte do título em uma tarefa, um comentário ou uma mensagem de chat. O chip sempre mostra o título atual do documento. Seus próprios documentos privados (**Somente eu**) também aparecem, marcados com um cadeado. Vincular um deles não o compartilha: o link é salvo como “Documento privado”. Você vê o título, mas quem não tem acesso não vê nem o título nem o conteúdo. Vincular um documento não notifica ninguém nem inicia agentes.
 - Pressione `⌘K` para buscar: o grupo **Documentos** encontra documentos do espaço de trabalho e seus próprios documentos privados pelo título e pelo conteúdo.
+- Em um documento aberto, pressione `⌘F` / `Ctrl+F` para [localizar texto no conteúdo](/shortcuts#localizar-na-tarefa-ou-no-documento). Um bloco recolhido que contém o resultado é aberto.
 
 ## Editar em conjunto
 
@@ -59,6 +62,8 @@ Ambos os pontos de entrada abrem um popover inline com o título preenchido para
 Escolha **Histórico** no menu **...** do documento, ou clique no horário de edição abaixo do título. Cada versão mostra quem a salvou e quando. Uma versão salva por um agente ao atender um comentário no documento também leva de volta à discussão (exibindo **Do comentário:** com o trecho citado, ou **De um comentário do documento** em comentários sem seleção).
 
 Selecione uma versão para visualizá-la e clique em **Restaurar esta versão** para torná-la a atual. Restaurar salva uma nova versão, então o conteúdo substituído continua no histórico.
+
+Ative **Mostrar alterações** para ver o que a versão selecionada mudou em relação à anterior: trechos removidos e adicionados ficam coloridos, as palavras alteradas são marcadas e as partes longas sem alterações ficam recolhidas. Use **Comparar com** para escolher outra versão; as alterações são sempre lidas da versão mais antiga para a mais recente.
 
 As edições de uma mesma pessoa em cerca de 30 minutos ficam em uma única versão; quando várias pessoas editam juntas ao vivo, essa versão lista todos que participaram. Uma alteração salva com um resumo (`--message` na CLI) sempre ganha uma versão própria.
 

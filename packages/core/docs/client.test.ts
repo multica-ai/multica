@@ -36,6 +36,15 @@ const validDoc = {
 };
 
 describe("knowledge base client", () => {
+  it("asks for live edits to be saved only when told to", async () => {
+    const fetchMock = respond(validDoc);
+    const client = new ApiClient("https://api.example.com");
+    await client.getDoc("d1", { flush: true });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.example.com/api/docs/d1?flush=true");
+    const plain = respond(validDoc);
+    await client.getDoc("d1");
+    expect(String(plain.mock.calls[0]?.[0])).toBe("https://api.example.com/api/docs/d1");
+  });
   it("parses a doc and tolerates unknown enum values", async () => {
     respond({
       ...validDoc,

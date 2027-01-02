@@ -1,6 +1,6 @@
 ---
 title: Busca, atalhos e preferências
-description: Busque e execute comandos com ⌘K, opere tarefas e listas pelo teclado, consulte e reatribua atalhos de teclado, localize texto dentro de uma tarefa e configure preferências pessoais como tema, idioma e fuso horário.
+description: Busque e execute comandos com ⌘K, opere tarefas e listas pelo teclado, consulte e reatribua atalhos de teclado, localize texto dentro de uma tarefa ou documento e configure preferências pessoais como tema, idioma e fuso horário.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -43,7 +43,7 @@ Pressione `?` em qualquer lugar fora de um campo de texto para ver todos os atal
 | Alternar largura da página | `⇧W` | `Shift+W` | Alterna a largura de leitura entre Padrão, Larga e Total em tarefas, documentos, chat e páginas de detalhes. |
 | Alternar janela de chat | `⌘J` | `Ctrl+J` | Abri-la coloca o cursor no campo de mensagem. Inativo na página Chat e em telas Web largas sensíveis ao toque (use a aba Chat ou `G` `C`). Veja [Converse de qualquer página](/chat#chat-from-any-page). |
 | Perguntar ao Multica | `⇧⌘J` | `Ctrl+Shift+J` | Inicia um novo chat na janela flutuante (inativo quando a janela flutuante não está disponível). |
-| Localizar na tarefa | `⌘F` | `Ctrl+F` | Veja abaixo. |
+| Localizar na tarefa ou no documento | `⌘F` | `Ctrl+F` | Veja abaixo. |
 | Arquivar notificação | `E` | `E` | Na página Caixa de entrada, arquiva a notificação aberta e abre a próxima. Na aba Arquivadas, move a aberta de volta para a caixa de entrada. Veja [Caixa de entrada](/inbox#handle-notifications). |
 | Marcar como concluído e arquivar | `D` | `D` | Na página Caixa de entrada, marca a tarefa aberta não finalizada como concluída, arquiva a notificação e abre a próxima. Desfazer (`Z`) restaura o status anterior da tarefa e a notificação. Veja [Caixa de entrada](/inbox#handle-notifications). |
 | Cancelar inscrição e arquivar | `⇧E` | `Shift+E` | Na página Caixa de entrada, cancela a inscrição na tarefa da notificação aberta, arquiva-a e abre a próxima (oferecido em tarefas que não são suas nem dos seus agentes). Veja [Caixa de entrada](/inbox#handle-notifications). |
@@ -178,16 +178,16 @@ A gravação rejeita alguns tipos de combinação e explica o motivo abaixo das 
 - Uma combinação já atribuída a outra ação ou reservada pelas teclas fixas de lista e filtro (`J`, `K`, `X`, `Space`, `/`). Uma tecla única também conflita com qualquer sequência que comece com ela: enquanto Ir para Caixa de entrada for `G` seguido de `I`, nenhuma outra ação pode ser apenas `G`.
 - Uma sequência em qualquer ação que não seja de **Navegação**, ou cuja primeira tecla não seja uma letra, dígito ou símbolo simples.
 - Combinações reservadas ao navegador, à janela do desktop ou ao sistema operacional, como `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, teclas de edição como copiar e colar, `⌘0`–`⌘9` e as teclas de zoom. No navegador, `⌘P`, `⌘L`, `⌘N`, `⌘D` e `⌘U` também são bloqueadas; o aplicativo desktop as permite. No Windows e no Linux, qualquer combinação com a tecla Win / Super é rejeitada.
-- Ações que também funcionam dentro de um campo de entrada, como Abrir busca, Alternar janela de chat e Localizar na tarefa, exigem `⌘`, `Ctrl` ou `Control` para nunca dispararem enquanto você digita. Entrada por voz também aceita `Option` / `Alt` com uma tecla não imprimível, como `Space`, desde que a combinação não seja reservada.
+- Ações que também funcionam dentro de um campo de entrada, como Abrir busca, Alternar janela de chat e Localizar na tarefa ou no documento, exigem `⌘`, `Ctrl` ou `Control` para nunca dispararem enquanto você digita. Entrada por voz também aceita `Option` / `Alt` com uma tecla não imprimível, como `Space`, desde que a combinação não seja reservada.
 - **Enviar** só pode ser `↵` ou `⌘↵`.
 
 <Callout>
 Se você definir **Enviar** como `↵`, use `Shift+Enter` para uma nova linha: isso insere um parágrafo, continua uma lista ou adiciona uma quebra de linha em um bloco de código. Com uma lista de sugestões aberta, `Shift+Enter` escolhe o item destacado.
 </Callout>
 
-## Localizar na tarefa
+## Localizar na tarefa ou no documento
 
-Na página de uma tarefa, `⌘F` abre a barra de busca própria do Multica em vez da do navegador. A busca do navegador enxerga apenas os comentários atualmente renderizados na tela; esta busca em toda a linha do tempo, incluindo o título, a descrição e todos os comentários.
+Na página de uma tarefa, `⌘F` abre a barra de busca própria do Multica em vez da do navegador. A busca do navegador enxerga apenas os comentários atualmente renderizados na tela; esta busca em toda a linha do tempo, incluindo o título, a descrição e todos os comentários. Na página de um documento, ela busca no conteúdo.
 
 A busca ignora maiúsculas e minúsculas. A barra exibe "atual/total" ou "Sem correspondências". Pressione `↵` para a próxima correspondência, `Shift+Enter` para a anterior e `Esc` para fechar. Textos que atravessam uma mudança de formatação (por exemplo, metade em negrito) não são encontrados.
 
