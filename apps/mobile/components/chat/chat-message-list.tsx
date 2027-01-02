@@ -21,6 +21,8 @@ import type {
   TaskMessagePayload,
 } from "@multica/core/types";
 import type { AgentAvailability } from "@multica/core/agents";
+import { rowKey } from "@/lib/row-keys";
+import { useOnSent } from "@/lib/use-on-sent";
 import { continuousCorners } from "@/lib/radius";
 import { THEME } from "@/lib/theme";
 import { useColorScheme } from "@/lib/use-color-scheme";
@@ -140,7 +142,7 @@ export function ChatMessageList({
   );
 
   const listRef = useRef<FlashListRef<ChatMessage>>(null);
-  const listKey = messages[0]?.id ?? "empty";
+  const listKey = messages[0] ? rowKey(messages[0].id) : "empty";
   const jump = useJumpToLatest(
     listKey,
     useMemo(() => latestReplyId(messages), [messages]),
@@ -165,6 +167,22 @@ export function ChatMessageList({
       listRef.current?.getNativeScrollRef()?.scrollToEnd({ animated: true });
     }
   }, []);
+
+  const sentIds = useMemo(
+    () =>
+      loading
+        ? null
+        : [
+            ...messages.map((message) => message.id),
+            ...queuedMessages.map((row) => row.task_id),
+          ],
+    [loading, messages, queuedMessages],
+  );
+  const { jumpToEnd } = jump;
+  useOnSent(
+    sentIds,
+    useCallback(() => jumpToEnd(scrollToEnd), [jumpToEnd, scrollToEnd]),
+  );
 
   // Show the live trace + status line until the persisted assistant
   // message lands. Once chat:done writes the assistant row, AssistantRow's
@@ -234,7 +252,7 @@ export function ChatMessageList({
       key={listKey}
       ref={listRef}
       data={messages}
-      keyExtractor={(m) => m.id}
+      keyExtractor={(m) => rowKey(m.id)}
       renderItem={({ item }) => (
         <MessageRow
           message={item}

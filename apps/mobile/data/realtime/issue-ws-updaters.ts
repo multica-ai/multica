@@ -14,6 +14,7 @@ import type {
   Reaction,
   TimelineEntry,
 } from "@multica/core/types";
+import { keepRowKey } from "@/lib/row-keys";
 import { issueKeys } from "@/data/queries/issue-keys";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 
@@ -297,6 +298,7 @@ export function appendCreatedComment(
       if (!old || hasTimelineEntry(old, entry)) return old;
       const inFlight = old.find((e) => isInFlightCommentSend(e, entry));
       if (!inFlight) return withTimelineEntry(old, entry);
+      keepRowKey(entry.id, inFlight.id);
       return withTimelineEntry(old.filter((e) => e.id !== inFlight.id), entry);
     },
   );

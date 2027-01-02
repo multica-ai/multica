@@ -32,6 +32,7 @@
  * Previously a hand-written 400-LOC twin of inline-comment-composer.tsx;
  * now ~50 LOC plus the StopButton subcomponent.
  */
+import type { Attachment } from "@multica/core/types";
 import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
@@ -55,7 +56,7 @@ interface Props {
   onSend: (
     content: string,
     attachmentIds: string[],
-    options?: { queue?: boolean },
+    options?: { queue?: boolean; attachments?: Attachment[] },
   ) => Promise<void> | void;
   /** Cancel the in-flight agent task. Only callable while `sending===true`. */
   onStop: () => void;
@@ -104,14 +105,16 @@ export function ChatComposer({
       content,
       attachmentIds,
       queue,
+      attachments,
     }: {
       content: string;
       attachmentIds: string[];
       queue: boolean;
+      attachments?: Attachment[];
     }) => {
       // `onSend` may be sync or async; await is safe in both cases. If it
       // throws, MessageComposer's catch restores text + chips.
-      await onSend(content, attachmentIds, queue ? { queue: true } : undefined);
+      await onSend(content, attachmentIds, { queue, attachments });
     },
     [onSend],
   );

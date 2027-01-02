@@ -30,6 +30,7 @@ import {
   applyCommentDeletion,
   removeCommentSubtree,
 } from "@multica/core/issues/comment-deletion";
+import { keepRowKey } from "@/lib/row-keys";
 import { api } from "@/data/api";
 import { isBuiltInIssueStatus, statusCategoryOfKey } from "@/lib/issue-status";
 import { appConfigOptions } from "@/data/queries/billing";
@@ -187,6 +188,7 @@ export function useCreateComment(issueId: string) {
           if (old.some((e) => e.type === "comment" && e.id === comment.id)) {
             return old.filter((e) => e.id !== optimisticId);
           }
+          keepRowKey(comment.id, optimisticId);
           return old.map((e) =>
             e.id === optimisticId ? commentToTimelineEntry(comment) : e,
           );

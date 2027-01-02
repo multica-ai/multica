@@ -52,6 +52,7 @@ import {
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { useActorLookup } from "@/data/use-actor-name";
+import { rowKey } from "@/lib/row-keys";
 import { timeAgo } from "@/lib/time-ago";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Markdown } from "@/lib/markdown";
@@ -265,7 +266,7 @@ export function CommentCard({
             if (unit.kind === "row") {
               const reply = unit.row;
               return (
-                <View key={reply.id} className="border-t border-border/60 pt-3">
+                <View key={rowKey(reply.id)} className="border-t border-border/60 pt-3">
                   <CommentBody
                     entry={reply}
                     issueId={issueId}
@@ -294,7 +295,7 @@ export function CommentCard({
                   onCollapse={() => setHandoffsExpanded(issueId, unit.commentIds, false)}
                 />
                 {unit.rows.map((reply) => (
-                  <View key={reply.id} className="border-t border-border/60 pt-3">
+                  <View key={rowKey(reply.id)} className="border-t border-border/60 pt-3">
                     <CommentBody
                       entry={reply}
                       issueId={issueId}
