@@ -1,11 +1,13 @@
 import type { Issue, IssueStatus, IssueStatusCategory } from "../types";
+import type { IssueStatusCatalog } from "../issue-statuses";
 import {
+  ALL_STATUSES,
+  BUILT_IN_STATUS_CATEGORY,
+  BUILT_IN_STATUS_ORDER,
   compareIssueStatusEntries,
   isBuiltInIssueStatus,
   normalizeIssueStatusCategory,
-} from "../issue-statuses";
-import type { IssueStatusCatalog } from "../issue-statuses";
-import { ALL_STATUSES, BUILT_IN_STATUS_CATEGORY, BUILT_IN_STATUS_ORDER } from "./config";
+} from "./config/status";
 
 /**
  * The internal lifecycle category used for behavior and cache predicates.

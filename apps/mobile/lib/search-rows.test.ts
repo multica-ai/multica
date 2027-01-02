@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type {
   Issue,
   SearchIssueResult,
@@ -116,5 +116,28 @@ describe("buildSearchRows", () => {
       recentIssues: [],
     });
     expect(shape(rows)).toEqual(["#Projects", "p-p1", "#Issues", "i-i1"]);
+  });
+});
+
+describe("loading under React Native", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.doUnmock("@multica/core/api");
+    vi.unstubAllGlobals();
+  });
+
+  // React Native defines `window`, but it is not an event target.
+  it("loads where window has no addEventListener", async () => {
+    vi.stubGlobal("window", {});
+    await expect(import("./search-rows")).resolves.toHaveProperty("buildSearchRows");
+  });
+
+  it("does not load core's web API client", async () => {
+    const loadApi = vi.fn(() => ({ api: {} }));
+    vi.doMock("@multica/core/api", loadApi);
+    await import("./search-rows");
+    expect(loadApi).not.toHaveBeenCalled();
   });
 });

@@ -3,12 +3,11 @@ import { api } from "../api";
 import {
   BUILT_IN_STATUS_CATEGORY,
   BUILT_IN_STATUS_LABEL,
-  BUILT_IN_STATUS_ORDER,
   STATUS_CONFIG,
   STATUS_ORDER,
 } from "../issues/config";
-import { normalizeIssueStatusCategory } from "../issues/config/status";
-import type { BuiltInIssueStatus, IssueStatusCategory, IssueStatusEntry } from "../types";
+import { isBuiltInIssueStatus, normalizeIssueStatusCategory } from "../issues/config/status";
+import type { IssueStatusCategory, IssueStatusEntry } from "../types";
 
 /**
  * The workspace issue status catalog (MUL-6243).
@@ -128,46 +127,17 @@ export interface IssueStatusCatalog {
   hasCustomStatuses: boolean;
 }
 
-const BUILT_IN = new Set<string>(BUILT_IN_STATUS_ORDER);
 const CATEGORY = new Set<string>(STATUS_ORDER);
-
-const CATEGORY_RANK = new Map<string, number>(STATUS_ORDER.map((c, i) => [c, i]));
-const BUILT_IN_RANK = new Map<string, number>(
-  BUILT_IN_STATUS_ORDER.map((status, index) => [status, index]),
-);
-
-/**
- * The server's catalog ordering, mirrored for client-side re-sorts.
- * Category rank, then intra-category position, then built-in rank/key to break ties —
- * see `ListIssueStatusEntries` in `issue_status.sql`. An optimistic reorder has
- * to re-sort with this or the new positions land in the cache while the list
- * still renders in the old order.
- */
-export function compareIssueStatusEntries(a: IssueStatusEntry, b: IssueStatusEntry): number {
-  const rank =
-    (CATEGORY_RANK.get(normalizeIssueStatusCategory(a.category) ?? "") ?? STATUS_ORDER.length) -
-    (CATEGORY_RANK.get(normalizeIssueStatusCategory(b.category) ?? "") ?? STATUS_ORDER.length);
-  if (rank !== 0) return rank;
-  if (a.position !== b.position) return a.position - b.position;
-  if (a.is_system !== b.is_system) return a.is_system ? -1 : 1;
-  if (a.is_system && b.is_system) {
-    const builtInRank =
-      (BUILT_IN_RANK.get(a.key) ?? BUILT_IN_STATUS_ORDER.length) -
-      (BUILT_IN_RANK.get(b.key) ?? BUILT_IN_STATUS_ORDER.length);
-    if (builtInRank !== 0) return builtInRank;
-  }
-  return a.key.localeCompare(b.key);
-}
 
 export function isIssueStatusCategory(value: string): value is IssueStatusCategory {
   return CATEGORY.has(value);
 }
 
-export function isBuiltInIssueStatus(value: string): value is BuiltInIssueStatus {
-  return BUILT_IN.has(value);
-}
-
-export { normalizeIssueStatusCategory } from "../issues/config/status";
+export {
+  compareIssueStatusEntries,
+  isBuiltInIssueStatus,
+  normalizeIssueStatusCategory,
+} from "../issues/config/status";
 
 /**
  * The color to paint one catalog entry with — its own hex for a custom status,

@@ -1,4 +1,4 @@
-import type { BuiltInIssueStatus, IssueStatusCategory } from "../../types";
+import type { BuiltInIssueStatus, IssueStatusCategory, IssueStatusEntry } from "../../types";
 
 // These three are keyed on CATEGORY, not on status key. A workspace can define
 // any number of custom statuses, but every one belongs to exactly one of the
@@ -31,6 +31,40 @@ export const BUILT_IN_STATUS_ORDER: BuiltInIssueStatus[] = [
   "done",
   "cancelled",
 ];
+
+const BUILT_IN = new Set<string>(BUILT_IN_STATUS_ORDER);
+
+export function isBuiltInIssueStatus(value: string): value is BuiltInIssueStatus {
+  return BUILT_IN.has(value);
+}
+
+const CATEGORY_RANK = new Map<string, number>(STATUS_ORDER.map((c, i) => [c, i]));
+const BUILT_IN_RANK = new Map<string, number>(
+  BUILT_IN_STATUS_ORDER.map((status, index) => [status, index]),
+);
+
+/**
+ * The server's catalog ordering, mirrored for client-side re-sorts.
+ * Category rank, then intra-category position, then built-in rank/key to break ties —
+ * see `ListIssueStatusEntries` in `issue_status.sql`. An optimistic reorder has
+ * to re-sort with this or the new positions land in the cache while the list
+ * still renders in the old order.
+ */
+export function compareIssueStatusEntries(a: IssueStatusEntry, b: IssueStatusEntry): number {
+  const rank =
+    (CATEGORY_RANK.get(normalizeIssueStatusCategory(a.category) ?? "") ?? STATUS_ORDER.length) -
+    (CATEGORY_RANK.get(normalizeIssueStatusCategory(b.category) ?? "") ?? STATUS_ORDER.length);
+  if (rank !== 0) return rank;
+  if (a.position !== b.position) return a.position - b.position;
+  if (a.is_system !== b.is_system) return a.is_system ? -1 : 1;
+  if (a.is_system && b.is_system) {
+    const builtInRank =
+      (BUILT_IN_RANK.get(a.key) ?? BUILT_IN_STATUS_ORDER.length) -
+      (BUILT_IN_RANK.get(b.key) ?? BUILT_IN_STATUS_ORDER.length);
+    if (builtInRank !== 0) return builtInRank;
+  }
+  return a.key.localeCompare(b.key);
+}
 
 export const BUILT_IN_STATUS_CATEGORY: Record<BuiltInIssueStatus, IssueStatusCategory> = {
   backlog: "unstarted",
