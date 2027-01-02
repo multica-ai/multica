@@ -12,6 +12,7 @@ import { parseNotebook } from "./utils/parse-notebook";
 import { buildSampleBiff8Xls, buildSparseTwoSheetXls } from "./utils/parse-xls.test";
 import * as spreadsheetBudget from "./utils/spreadsheet-budget";
 import * as zipBudget from "./utils/zip-budget";
+import { METAFILE_MAX_ENTRY_BYTES } from "./utils/metafile";
 
 vi.mock("../i18n", () => ({
   useT: () => ({
@@ -169,7 +170,7 @@ function buildDocx({
 }: {
   body: string;
   documentRels?: string;
-  files?: Record<string, string>;
+  files?: Record<string, string | Uint8Array>;
 }): ArrayBuffer {
   const zipped = zipSync({
     "[Content_Types].xml": strToU8(
@@ -178,6 +179,10 @@ function buildDocx({
         `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
         `<Default Extension="xml" ContentType="application/xml"/>` +
         `<Default Extension="html" ContentType="text/html"/>` +
+        `<Default Extension="emf" ContentType="image/x-emf"/>` +
+        `<Default Extension="wmf" ContentType="image/x-wmf"/>` +
+        `<Default Extension="png" ContentType="image/png"/>` +
+        `<Default Extension="bin" ContentType="application/octet-stream"/>` +
         `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
         `</Types>`,
     ),
@@ -198,13 +203,107 @@ function buildDocx({
     "word/document.xml": strToU8(
       `<?xml version="1.0" encoding="UTF-8"?>` +
         `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
-        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+        `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+        `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+        `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
         `<w:body>${body}</w:body>` +
         `</w:document>`,
     ),
-    ...Object.fromEntries(Object.entries(files).map(([path, text]) => [path, strToU8(text)])),
+    ...Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [
+        path,
+        typeof content === "string" ? strToU8(content) : content,
+      ]),
+    ),
   });
   return toArrayBuffer(zipped);
+}
+
+function buildMinimalEmf(): Uint8Array {
+  const bytes = new Uint8Array(88 + 24 + 20);
+  const view = new DataView(bytes.buffer);
+  // EMR_HEADER
+  view.setUint32(0, 1, true);
+  view.setUint32(4, 88, true);
+  view.setInt32(8, 0, true);
+  view.setInt32(12, 0, true);
+  view.setInt32(16, 100, true);
+  view.setInt32(20, 50, true);
+  view.setInt32(24, 0, true);
+  view.setInt32(28, 0, true);
+  view.setInt32(32, 2646, true);
+  view.setInt32(36, 1323, true);
+  view.setUint32(40, 0x464d4520, true); // " EMF"
+  view.setUint32(44, 0x00010000, true);
+  view.setUint32(48, bytes.byteLength, true);
+  view.setUint32(52, 3, true);
+  view.setUint16(56, 1, true);
+  view.setUint32(60, 0, true);
+  view.setUint32(64, 0, true);
+  view.setUint32(68, 0, true);
+  view.setInt32(72, 100, true);
+  view.setInt32(76, 50, true);
+  view.setInt32(80, 2646, true);
+  view.setInt32(84, 1323, true);
+  // EMR_RECTANGLE
+  view.setUint32(88, 43, true);
+  view.setUint32(92, 24, true);
+  view.setInt32(96, 0, true);
+  view.setInt32(100, 0, true);
+  view.setInt32(104, 100, true);
+  view.setInt32(108, 50, true);
+  // EMR_EOF
+  view.setUint32(112, 14, true);
+  view.setUint32(116, 20, true);
+  view.setUint32(128, 20, true);
+  return bytes;
+}
+
+function buildMinimalWmf(version = 0x0300, placeable = false): Uint8Array {
+  const headerSize = 18;
+  const rectSize = 14;
+  const eofSize = 6;
+  const placeableSize = placeable ? 22 : 0;
+  const bytes = new Uint8Array(placeableSize + headerSize + rectSize + eofSize);
+  const view = new DataView(bytes.buffer);
+  if (placeable) {
+    view.setUint32(0, 0x9ac6cdd7, true);
+    view.setInt16(6, 0, true);
+    view.setInt16(8, 0, true);
+    view.setInt16(10, 100, true);
+    view.setInt16(12, 50, true);
+    view.setUint16(14, 1440, true);
+  }
+  const offset = placeableSize;
+  view.setUint16(offset, 1, true); // memory metafile
+  view.setUint16(offset + 2, 9, true); // header size in words
+  view.setUint16(offset + 4, version, true);
+  view.setUint32(offset + 6, (headerSize + rectSize + eofSize) / 2, true);
+  view.setUint32(offset + 12, 7, true); // max record in words
+  const record = offset + headerSize;
+  view.setUint32(record, 7, true);
+  view.setUint16(record + 4, 0x041b, true); // META_RECTANGLE
+  view.setInt16(record + 6, 50, true);
+  view.setInt16(record + 8, 100, true);
+  view.setInt16(record + 10, 0, true);
+  view.setInt16(record + 12, 0, true);
+  const eof = record + rectSize;
+  view.setUint32(eof, 3, true);
+  view.setUint16(eof + 4, 0, true);
+  return bytes;
+}
+
+function docxImageDrawing(relId: string, cx = 914400, cy = 457200): string {
+  return (
+    `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/>` +
+    `<wp:docPr id="1" name="Picture 1"/><a:graphic>` +
+    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="image"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${relId}"/></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm></pic:spPr>` +
+    `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+  );
 }
 
 function docxParagraph(text: string, runProps = "", paragraphProps = ""): string {
@@ -486,6 +585,174 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     expect(rule).toContain("font-weight: bold");
     // Only the font carries over; the heading's underline stays off its number.
     expect(rule).not.toContain("text-decoration");
+  });
+
+  describe("DocxPreview metafile images", () => {
+    const imageRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    const converted = "data:image/svg+xml;base64,PHN2Zy8+";
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+
+    class FakeMetafileWorker {
+      static instances: FakeMetafileWorker[] = [];
+      static respond: (request: { id: number; bytes: Uint8Array; maxBytes: number }) => unknown = (
+        request,
+      ) => ({
+        id: request.id,
+        ok: true,
+        svg: converted,
+        inflatedBytes: request.bytes.byteLength,
+      });
+      requests: { id: number; bytes: Uint8Array; maxBytes: number }[] = [];
+      terminated = false;
+      private messageListeners: ((event: MessageEvent) => void)[] = [];
+      private errorListeners: ((event: Event) => void)[] = [];
+
+      constructor() {
+        FakeMetafileWorker.instances.push(this);
+      }
+
+      addEventListener(type: string, listener: (event: never) => void) {
+        if (type === "message") this.messageListeners.push(listener as (event: MessageEvent) => void);
+        if (type === "error") this.errorListeners.push(listener as (event: Event) => void);
+      }
+
+      postMessage(request: { id: number; bytes: Uint8Array; maxBytes: number }) {
+        this.requests.push(request);
+        const response = FakeMetafileWorker.respond(request);
+        if (response === undefined) return;
+        queueMicrotask(() => {
+          if (!this.terminated) {
+            for (const listener of this.messageListeners) listener({ data: response } as MessageEvent);
+          }
+        });
+      }
+
+      terminate() {
+        this.terminated = true;
+      }
+
+      fail() {
+        for (const listener of this.errorListeners) listener(new Event("error"));
+      }
+    }
+
+    beforeEach(() => {
+      FakeMetafileWorker.instances = [];
+      FakeMetafileWorker.respond = (request) => ({
+        id: request.id,
+        ok: true,
+        svg: converted,
+        inflatedBytes: request.bytes.byteLength,
+      });
+      vi.stubGlobal("Worker", FakeMetafileWorker);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("converts embedded EMF images and leaves browser-supported images unchanged", async () => {
+      const emf = buildMinimalEmf();
+      const data = buildDocx({
+        body: docxImageDrawing("rEmf") + docxImageDrawing("rPng"),
+        documentRels:
+          `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>` +
+          `<Relationship Id="rPng" Type="${imageRel}" Target="media/image2.png"/>`,
+        files: {
+          "word/media/image1.emf": emf,
+          "word/media/image2.png": png,
+        },
+      });
+      render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+      const doc = await renderedDocxFrame();
+      const images = [...doc.querySelectorAll("img")];
+      expect(images.map((image) => image.getAttribute("src"))).toEqual([
+        converted,
+        expect.stringMatching(/^data:image\/png;base64,/),
+      ]);
+      const worker = FakeMetafileWorker.instances[0]!;
+      expect(worker.requests).toHaveLength(1);
+      expect(worker.requests[0]!.bytes).toEqual(emf);
+      expect(worker.requests[0]!.maxBytes).toBe(METAFILE_MAX_ENTRY_BYTES);
+      expect(worker.terminated).toBe(true);
+    });
+
+    it.each([
+      [0x0100, false],
+      [0x0300, true],
+    ])("converts embedded WMF images (version 0x%s, placeable %s)", async (version, placeable) => {
+      const wmf = buildMinimalWmf(version, placeable);
+      const data = buildDocx({
+        body: docxImageDrawing("rWmf"),
+        documentRels: `<Relationship Id="rWmf" Type="${imageRel}" Target="media/image1.wmf"/>`,
+        files: { "word/media/image1.wmf": wmf },
+      });
+      render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+      const doc = await renderedDocxFrame();
+      expect(doc.querySelector("img")?.getAttribute("src")).toBe(converted);
+      const worker = FakeMetafileWorker.instances[0]!;
+      expect(worker.requests).toHaveLength(1);
+      expect(worker.requests[0]!.bytes).toEqual(wmf);
+    });
+
+    it("recognizes a metafile whose content type is generic", async () => {
+      const data = buildDocx({
+        body: docxImageDrawing("rEmf") + docxImageDrawing("rPng"),
+        documentRels:
+          `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.bin"/>` +
+          `<Relationship Id="rPng" Type="${imageRel}" Target="media/image2.bin"/>`,
+        files: {
+          "word/media/image1.bin": buildMinimalEmf(),
+          "word/media/image2.bin": png,
+        },
+      });
+      render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+      const doc = await renderedDocxFrame();
+      const images = [...doc.querySelectorAll("img")];
+      expect(images.map((image) => image.getAttribute("src"))).toEqual([
+        converted,
+        expect.stringMatching(/^data:application\/octet-stream;base64,/),
+      ]);
+      expect(FakeMetafileWorker.instances[0]!.requests).toHaveLength(1);
+    });
+
+    it("keeps the original image when conversion fails", async () => {
+      FakeMetafileWorker.respond = (request) => ({ id: request.id, ok: false, reason: "error" });
+      const data = buildDocx({
+        body: docxImageDrawing("rEmf"),
+        documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
+        files: { "word/media/image1.emf": buildMinimalEmf() },
+      });
+      render(<DocxPreview data={data} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />);
+
+      const doc = await renderedDocxFrame();
+      expect(doc.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/x-emf;base64,/);
+    });
+
+    it("terminates the worker when the preview switches files", async () => {
+      FakeMetafileWorker.respond = () => undefined;
+      const first = buildDocx({
+        body: docxImageDrawing("rEmf"),
+        documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
+        files: { "word/media/image1.emf": buildMinimalEmf() },
+      });
+      const second = buildDocx({
+        body: docxImageDrawing("rEmf"),
+        documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
+        files: { "word/media/image1.emf": buildMinimalEmf() },
+      });
+      const preview = (bytes: ArrayBuffer) => (
+        <DocxPreview data={bytes} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />
+      );
+      const { rerender } = render(preview(first));
+      await waitFor(() => expect(FakeMetafileWorker.instances[0]?.requests).toHaveLength(1));
+      rerender(preview(second));
+      await waitFor(() => expect(FakeMetafileWorker.instances[0]?.terminated).toBe(true));
+      await waitFor(() => expect(FakeMetafileWorker.instances[1]?.requests).toHaveLength(1));
+    });
   });
 
   describe("DocxPreview tab stops", () => {

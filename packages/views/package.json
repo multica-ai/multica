@@ -139,6 +139,7 @@
     "cmdk": "catalog:",
     "docx-preview": "^0.4.1",
     "dompurify": "^3.5.1",
+    "emf-converter": "^5.1.3",
     "fflate": "^0.8.4",
     "github-slugger": "2.0.0",
     "hast-util-to-html": "^9.0.5",

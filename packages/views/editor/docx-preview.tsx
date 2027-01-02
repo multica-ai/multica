@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Loader2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
+import { convertMetafileImages } from "./utils/metafile-images";
 import { assertZipUnpackBudget, PreviewBudgetExceededError } from "./utils/zip-budget";
 
 const FRAME_CSP =
@@ -558,6 +559,8 @@ async function renderDocxInto(doc: Document, data: ArrayBuffer, signal: AbortSig
   const numberFonts = doc.createElement("style");
   numberFonts.textContent = numberFontCss(parsed);
   styles.append(numberFonts);
+  await convertMetafileImages(body, signal);
+  if (signal.aborted) return;
   // Both measure text, so let the document's embedded fonts load first; asking
   // for the layout is what starts them.
   body.getBoundingClientRect();
