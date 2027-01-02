@@ -2,8 +2,9 @@
 
 import React, { useRef, useCallback, useState, useEffect } from "react";
 import { CHAT_MIN_W, CHAT_MIN_H, useChatStore } from "@multica/core/chat";
+import { CHAT_WINDOW_INSET } from "./use-chat-window-anchor";
 
-type DragDir = "left" | "top" | "corner";
+export type DragDir = "left" | "top" | "corner" | "right" | "top-right";
 
 const MAX_RATIO = 0.9;
 const FALLBACK_MAX_W = 800;
@@ -36,7 +37,8 @@ export function useChatResize(
   // ── Container bounds via ResizeObserver ────────────────────────────────
   const boundsRef = useRef<Bounds>({ maxW: FALLBACK_MAX_W, maxH: FALLBACK_MAX_H });
   const [boundsReady, setBoundsReady] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  const [dragDir, setDragDir] = useState<DragDir | null>(null);
+  const isDragging = dragDir !== null;
   const [, setRevision] = useState(0);
 
   useEffect(() => {
@@ -94,11 +96,12 @@ export function useChatResize(
     startY: number;
     startW: number;
     startH: number;
+    startRight?: number;
     dir: DragDir;
   } | null>(null);
 
   const startDrag = useCallback(
-    (e: React.PointerEvent, dir: DragDir) => {
+    (e: React.PointerEvent, dir: DragDir, rightInset?: number) => {
       e.preventDefault();
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
 
@@ -107,31 +110,40 @@ export function useChatResize(
         startY: e.clientY,
         startW: renderWidth,
         startH: renderHeight,
+        startRight: rightInset,
         dir,
       };
-      setIsDragging(true);
+      setDragDir(dir);
 
       const onPointerMove = (ev: PointerEvent) => {
         const d = dragRef.current;
         if (!d) return;
 
         const { maxW: mw, maxH: mh } = boundsRef.current;
+        const isRightEdge = d.dir === "right" || d.dir === "top-right";
 
         const rawW =
-          dir === "left" || dir === "corner"
+          d.dir === "left" || d.dir === "corner"
             ? d.startW - (ev.clientX - d.startX)
-            : d.startW;
+            : isRightEdge
+              ? d.startW + (ev.clientX - d.startX)
+              : d.startW;
         const rawH =
-          dir === "top" || dir === "corner"
+          d.dir === "top" || d.dir === "corner" || d.dir === "top-right"
             ? d.startH - (ev.clientY - d.startY)
             : d.startH;
 
-        setChatSize(clamp(rawW, CHAT_MIN_W, mw), clamp(rawH, CHAT_MIN_H, mh));
+        const maxWidth =
+          isRightEdge && d.startRight !== undefined
+            ? Math.min(mw, d.startW + Math.max(0, d.startRight - CHAT_WINDOW_INSET))
+            : mw;
+
+        setChatSize(clamp(rawW, CHAT_MIN_W, maxWidth), clamp(rawH, CHAT_MIN_H, mh));
       };
 
       const onPointerUp = () => {
         dragRef.current = null;
-        setIsDragging(false);
+        setDragDir(null);
         document.removeEventListener("pointermove", onPointerMove);
         document.removeEventListener("pointerup", onPointerUp);
         document.body.style.cursor = "";
@@ -143,8 +155,10 @@ export function useChatResize(
 
       const cursorMap: Record<DragDir, string> = {
         left: "col-resize",
+        right: "col-resize",
         top: "row-resize",
         corner: "nw-resize",
+        "top-right": "ne-resize",
       };
       document.body.style.cursor = cursorMap[dir];
       document.body.style.userSelect = "none";
@@ -152,5 +166,5 @@ export function useChatResize(
     [renderWidth, renderHeight, setChatSize],
   );
 
-  return { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag };
+  return { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, dragDir, toggleExpand, startDrag };
 }

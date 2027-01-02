@@ -1,8 +1,8 @@
 import { useRef } from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
-import { useChatResize } from "./use-chat-resize";
+import { useChatResize, type DragDir } from "./use-chat-resize";
 
 const memory = new Map<string, string>();
 registerChatStore(
@@ -90,5 +90,76 @@ describe("useChatResize", () => {
     resizeParent(1000);
 
     expect(screen.getByTestId("window")).toHaveAttribute("data-width", "900");
+  });
+
+  it("resizes from the right edge and clamps at the container right margin", () => {
+    function DragHarness({ rightInset }: { rightInset: number }) {
+      const ref = useRef<HTMLDivElement>(null);
+      const { renderWidth, renderHeight, dragDir, startDrag } = useChatResize(ref);
+      const handle = (dir: DragDir) => (e: React.PointerEvent) => startDrag(e, dir, rightInset);
+      return (
+        <div data-testid="parent">
+          <div
+            ref={ref}
+            data-testid="window"
+            data-width={renderWidth}
+            data-height={renderHeight}
+            data-drag-dir={dragDir ?? ""}
+          >
+            <div data-testid="handle-right" onPointerDown={handle("right")} />
+            <div data-testid="handle-top-right" onPointerDown={handle("top-right")} />
+          </div>
+        </div>
+      );
+    }
+
+    const originalSetPointerCapture = HTMLElement.prototype.setPointerCapture;
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    try {
+      useChatStore.setState({ chatWidth: 420, chatHeight: 500, isExpanded: false });
+      render(<DragHarness rightInset={208} />);
+
+      // Right-edge drag: room to right margin = 208 - 8 = 200 -> max width = 620.
+      fireEvent.pointerDown(screen.getByTestId("handle-right"), {
+        pointerId: 1,
+        clientX: 500,
+        clientY: 300,
+      });
+      expect(screen.getByTestId("window")).toHaveAttribute("data-drag-dir", "right");
+      expect(document.body.style.cursor).toBe("col-resize");
+
+      fireEvent.pointerMove(document, { clientX: 600, clientY: 300 });
+      expect(screen.getByTestId("window")).toHaveAttribute("data-width", "520");
+      expect(screen.getByTestId("window")).toHaveAttribute("data-height", "500");
+
+      // Dragging past the right margin clamps at 420 + 200 = 620.
+      fireEvent.pointerMove(document, { clientX: 900, clientY: 300 });
+      expect(screen.getByTestId("window")).toHaveAttribute("data-width", "620");
+
+      fireEvent.pointerUp(document);
+      expect(screen.getByTestId("window")).toHaveAttribute("data-drag-dir", "");
+      expect(document.body.style.cursor).toBe("");
+
+      // Top-right corner drag expands both width (rightward) and height (upward).
+      act(() => {
+        useChatStore.setState({ chatWidth: 420, chatHeight: 500, isExpanded: false });
+      });
+      fireEvent.pointerDown(screen.getByTestId("handle-top-right"), {
+        pointerId: 2,
+        clientX: 500,
+        clientY: 400,
+      });
+      expect(screen.getByTestId("window")).toHaveAttribute("data-drag-dir", "top-right");
+      expect(document.body.style.cursor).toBe("ne-resize");
+
+      fireEvent.pointerMove(document, { clientX: 580, clientY: 310 });
+      expect(screen.getByTestId("window")).toHaveAttribute("data-width", "500");
+      expect(screen.getByTestId("window")).toHaveAttribute("data-height", "590");
+
+      fireEvent.pointerUp(document);
+      expect(document.body.style.cursor).toBe("");
+    } finally {
+      HTMLElement.prototype.setPointerCapture = originalSetPointerCapture;
+    }
   });
 });

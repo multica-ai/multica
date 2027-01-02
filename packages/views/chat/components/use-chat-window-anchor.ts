@@ -12,6 +12,9 @@ const PRESSED_ANCHOR_SELECTOR = '[data-chat-anchor][aria-pressed="true"]';
 /** Anything in the bar that opens or switches the window. */
 const ANCHOR_TRIGGER_SELECTOR = "[data-chat-anchor], [data-chat-anchor-trigger]";
 
+/** Which edge stays stationary while resizing: `"right"` (left-edge drag) or `"left"` (right-edge drag). */
+export type ChatResizeAnchor = "left" | "right";
+
 /**
  * Where the floating chat window sits horizontally, as a `right` offset in its
  * container. The window opens above the bottom-bar control that opened it: its
@@ -25,21 +28,30 @@ const ANCHOR_TRIGGER_SELECTOR = "[data-chat-anchor], [data-chat-anchor-trigger]"
  *
  * `width` is the width the window is sized to, not the one it is animating
  * through. A new size (expand, restore) places the window again. While
- * `isResizing`, the dragged edge has to stay under the pointer, so the right
- * edge holds and the window is only kept inside the container.
+ * `isResizing`, the dragged edge has to stay under the pointer: `true` /
+ * `"right"` holds the right edge (left-edge drag), and `"left"` holds the left
+ * edge stationary above its anchor while clamping at the right inset.
  */
 export function useChatWindowAnchor(
   windowRef: React.RefObject<HTMLElement | null>,
   isOpen: boolean,
   width: number,
-  isResizing = false,
+  isResizing: boolean | ChatResizeAnchor = false,
 ): number {
   const [right, setRight] = useState(CHAT_WINDOW_INSET);
   const widthRef = useRef(width);
   widthRef.current = width;
-  const isResizingRef = useRef(isResizing);
-  isResizingRef.current = isResizing;
+  const resizeAnchor: ChatResizeAnchor | false =
+    isResizing === true ? "right" : isResizing;
+  const resizeAnchorRef = useRef<ChatResizeAnchor | false>(resizeAnchor);
+  resizeAnchorRef.current = resizeAnchor;
   const placedRightRef = useRef(CHAT_WINDOW_INSET);
+  const currentRightRef = useRef(CHAT_WINDOW_INSET);
+  const prevWidthRef = useRef(width);
+  const leftAnchorRef = useRef<{ right: number; width: number } | null>(null);
+  if (resizeAnchor !== "left") {
+    leftAnchorRef.current = null;
+  }
   const measureRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
@@ -53,12 +65,14 @@ export function useChatWindowAnchor(
     const pressedAnchor = () => document.querySelector<HTMLElement>(PRESSED_ANCHOR_SELECTOR);
 
     const measure = () => {
+      leftAnchorRef.current = null;
       const anchor = pressedAnchor();
       const anchorBox = anchor?.getBoundingClientRect();
       placedAt = anchor?.dataset.chatAnchor ?? null;
       // No bar, or a bar that is not laid out (display: none).
       if (!anchorBox || anchorBox.width === 0) {
         placedRightRef.current = CHAT_WINDOW_INSET;
+        currentRightRef.current = CHAT_WINDOW_INSET;
         setRight(CHAT_WINDOW_INSET);
         return;
       }
@@ -69,6 +83,7 @@ export function useChatWindowAnchor(
         box.right - CHAT_WINDOW_INSET - width,
       );
       placedRightRef.current = Math.max(CHAT_WINDOW_INSET, Math.round(box.right - left - width));
+      currentRightRef.current = placedRightRef.current;
       setRight(placedRightRef.current);
     };
 
@@ -113,14 +128,36 @@ export function useChatWindowAnchor(
 
   useLayoutEffect(() => {
     if (!isOpen) return;
-    if (!isResizingRef.current) {
+    const mode = resizeAnchorRef.current;
+    if (!mode) {
       measureRef.current?.();
+      prevWidthRef.current = width;
+      return;
+    }
+    if (mode === "left") {
+      if (!leftAnchorRef.current) {
+        leftAnchorRef.current = {
+          right: currentRightRef.current,
+          width: prevWidthRef.current,
+        };
+      }
+      const nextRight = Math.max(
+        CHAT_WINDOW_INSET,
+        leftAnchorRef.current.right - (width - leftAnchorRef.current.width),
+      );
+      placedRightRef.current = nextRight;
+      currentRightRef.current = nextRight;
+      setRight(nextRight);
+      prevWidthRef.current = width;
       return;
     }
     const container = windowRef.current?.parentElement;
     if (!container) return;
     const room = Math.round(container.getBoundingClientRect().width) - CHAT_WINDOW_INSET - width;
-    setRight(Math.max(CHAT_WINDOW_INSET, Math.min(placedRightRef.current, room)));
+    const nextRight = Math.max(CHAT_WINDOW_INSET, Math.min(placedRightRef.current, room));
+    currentRightRef.current = nextRight;
+    setRight(nextRight);
+    prevWidthRef.current = width;
   }, [windowRef, isOpen, width]);
 
   return right;

@@ -52,7 +52,7 @@ import { chatActivity } from "./chat-bar-sessions";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
 import { useChatSessionPrefetch } from "./use-chat-session-prefetch";
-import { useChatResize } from "./use-chat-resize";
+import { useChatResize, type DragDir } from "./use-chat-resize";
 import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
@@ -145,7 +145,7 @@ export function ChatWindow() {
     c.archiveSession(session.id);
   };
 
-  const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, toggleExpand, startDrag } = useChatResize(windowRef);
+  const { renderWidth, renderHeight, isAtMax, boundsReady, isDragging, dragDir, toggleExpand, startDrag } = useChatResize(windowRef);
   const reduceMotion = useReducedMotion();
   const { contentReady, markContentReady } = useChatOpenReveal(isOpen);
 
@@ -181,7 +181,18 @@ export function ChatWindow() {
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
   const keyboard = useVisualViewportKeyboard(windowRef);
-  const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
+  const isRightDrag = dragDir === "right" || dragDir === "top-right";
+  const anchorRight = useChatWindowAnchor(
+    windowRef,
+    isOpen,
+    renderWidth,
+    isRightDrag ? "left" : isDragging,
+  );
+  const allowRightResize = anchorRight > CHAT_WINDOW_INSET || isRightDrag;
+  const handleResizeStart = useCallback(
+    (e: React.PointerEvent, dir: DragDir) => startDrag(e, dir, anchorRight),
+    [startDrag, anchorRight],
+  );
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",
     pointerEvents: isOpen ? "auto" : "none",
@@ -267,7 +278,12 @@ export function ChatWindow() {
         y: visibilityTransition,
       }}
     >
-      {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
+      {!isMobile && (
+        <ChatResizeHandles
+          onDragStart={handleResizeStart}
+          allowRightResize={allowRightResize}
+        />
+      )}
       {/* Header — ⊕ new + session dropdown | window tools */}
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex items-center gap-1 min-w-0">
