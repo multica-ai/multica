@@ -22,12 +22,6 @@ const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents } };
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector?: (state: { user: { id: string } }) => unknown) =>
-    selector
-      ? selector({ user: { id: "user-1" } })
-      : { user: { id: "user-1" } },
-}));
 
 vi.mock("@multica/core/api", () => ({ api: {
   getIssue: vi.fn((id: string) => Promise.resolve({ id, title: `Issue ${id}`, identifier: id })),
