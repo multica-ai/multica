@@ -22,6 +22,10 @@ type UseIssueDetailScrollRestoreArgs = {
 const scrollPositions = new Map<string, number>();
 const SCROLL_POSITION_CACHE_MAX_SIZE = 100;
 
+export function hasSavedIssueDetailScrollPosition(restoreKey: string): boolean {
+  return scrollPositions.has(restoreKey);
+}
+
 export function useIssueDetailScrollRestore({
   restoreKey,
   scrollContainerEl,
