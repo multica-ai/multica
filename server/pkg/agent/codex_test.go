@@ -3333,7 +3333,23 @@ func assertProjectDocMaxBytes(t *testing.T, params map[string]any) {
 	}
 }
 
-func TestCodexThreadSetupLiftsProjectDocCap(t *testing.T) {
+// assertSkillDescriptionsShown checks that thread setup turns off Codex's
+// omit_skill_descriptions feature so the native skill list keeps each skill's
+// description. Resume needs it too because the override is not persisted
+// with the thread.
+func assertSkillDescriptionsShown(t *testing.T, params map[string]any) {
+	t.Helper()
+	config, ok := params["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("config = %#v, want an object carrying %s", params["config"], codexOmitSkillDescriptionsKey)
+	}
+	got, present := config[codexOmitSkillDescriptionsKey]
+	if !present || got != false {
+		t.Errorf("features.omit_skill_descriptions = %#v (present=%v), want false", got, present)
+	}
+}
+
+func TestCodexThreadSetupConfigOverrides(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -3347,9 +3363,12 @@ func TestCodexThreadSetupLiftsProjectDocCap(t *testing.T) {
 			t.Parallel()
 			c, fs, _ := newTestCodexClient(t)
 			wait := drainRPCScript(t, c, fs, []rpcResponse{{
-				method:   tc.method,
-				result:   json.RawMessage(`{"thread":{"id":"thr_prior"}}`),
-				assertFn: assertProjectDocMaxBytes,
+				method: tc.method,
+				result: json.RawMessage(`{"thread":{"id":"thr_prior"}}`),
+				assertFn: func(t *testing.T, params map[string]any) {
+					assertProjectDocMaxBytes(t, params)
+					assertSkillDescriptionsShown(t, params)
+				},
 			}})
 			defer wait()
 			if _, _, err := c.startOrResumeThread(context.Background(), tc.opts, slog.Default()); err != nil {
