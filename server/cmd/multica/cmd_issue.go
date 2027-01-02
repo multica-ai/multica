@@ -571,7 +571,8 @@ var issueSearchCmd = &cobra.Command{
 		"succeeds with the title and description matches. A note on stderr says\n" +
 		"so, and --output json carries \"comments_incomplete\": true. An issue that\n" +
 		"matches only in a comment may then be missing; narrow the search with\n" +
-		"--project, or try again later.",
+		"--project, or try again later.\n\n" +
+		"--fields trims each result in --output json, as it does for issue list.",
 	Args: cobra.ExactArgs(1),
 	RunE: runIssueSearch,
 }
@@ -636,6 +637,13 @@ var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), fun
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
 	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
+)
+
+// validIssueSearchFields are the --fields values `issue search` accepts: the
+// issue fields plus the match metadata handler.SearchIssueResponse adds to each
+// result. The search endpoint returns descriptions, unlike the list.
+var validIssueSearchFields = append(slices.Clone(validIssueFields),
+	"match_source", "matched_snippet", "matched_description_snippet", "matched_comment_snippet",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is
@@ -742,13 +750,13 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with issue get). Valid fields: "+strings.Join(validIssueListFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with issue get). Valid fields: "+strings.Join(validIssueListFields, ", ")+" (parent_id is accepted for parent_issue_id)")
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
 	issueGetCmd.Flags().String("output", "json", "Output format: table or json")
 	issueGetCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
-	issueGetCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,description). The server filters the response and skips reads for excluded fields; omit for the full issue object. Valid fields: "+strings.Join(validIssueDetailFields, ", "))
+	issueGetCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,description). The server filters the response and skips reads for excluded fields; omit for the full issue object. Valid fields: "+strings.Join(validIssueDetailFields, ", ")+" (parent_id is accepted for parent_issue_id)")
 	issueGetCmd.Flags().Bool("compact", false, "JSON output only: drop null-valued keys and empty arrays/objects from the response to shrink the payload an agent reads.")
 
 	// issue pull-requests
@@ -908,6 +916,7 @@ func init() {
 	issueSearchCmd.Flags().Bool("include-closed", false, "Include done and cancelled issues")
 	issueSearchCmd.Flags().String("project", "", "Filter by project ID")
 	issueSearchCmd.Flags().String("output", "table", "Output format: table or json")
+	issueSearchCmd.Flags().String("fields", "", "JSON output only: comma-separated list of fields to keep on each result (e.g. identifier,title,status,match_source); the response envelope, including comments_incomplete, is kept. Omit for full results. Valid fields: "+strings.Join(validIssueSearchFields, ", ")+" (parent_id is accepted for parent_issue_id)")
 
 	// issue subscriber list
 	issueSubscriberListCmd.Flags().String("output", "table", "Output format: table or json")
@@ -4000,6 +4009,12 @@ func runIssueCancelTask(cmd *cobra.Command, args []string) error {
 }
 
 func runIssueSearch(cmd *cobra.Command, args []string) error {
+	// --fields for search. Checked before any
+	// request, as `issue list` does, so a bad value costs no round trip.
+	fields, err := parseIssueFieldsFlag(cmd, validIssueSearchFields)
+	if err != nil {
+		return err
+	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -4042,6 +4057,11 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
+		// The endpoint has no projection parameter, so the CLI trims each
+		// result itself.
+		if len(fields) > 0 {
+			filterIssueFields(issuesRaw, fields)
+		}
 		return cli.PrintJSON(os.Stdout, result)
 	}
 
@@ -4540,8 +4560,19 @@ func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {
 	return actors.actor(aType, aID)
 }
 
+// issueFieldAliases maps --fields names agents commonly guess to the real
+// response key. parent_id is the name most trackers use for what the issue
+// payload calls parent_issue_id; accepting it saves a failed call and a retry.
+// The output still carries the real key, and a note on stderr says so, so a
+// script reading the JSON is pointed at the name it will actually find.
+var issueFieldAliases = map[string]string{
+	"parent_id": "parent_issue_id",
+}
+
 // parseIssueFieldsFlag validates --fields against valid, the fields the
-// command's endpoint returns; nil means the flag was not given.
+// command's endpoint returns; nil means the flag was not given. Aliases in
+// issueFieldAliases are rewritten to their real key, and repeated names are
+// kept once.
 func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
 	v, _ := cmd.Flags().GetString("fields")
 	if v == "" {
@@ -4550,10 +4581,16 @@ func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) 
 	var fields []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
+		if real, ok := issueFieldAliases[f]; ok && slices.Contains(valid, real) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Note: --fields %s is read as %s; the output uses the key %s.\n", f, real, real)
+			f = real
+		}
 		if !slices.Contains(valid, f) {
 			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(valid, ", "))
 		}
-		fields = append(fields, f)
+		if !slices.Contains(fields, f) {
+			fields = append(fields, f)
+		}
 	}
 	return fields, nil
 }
@@ -4595,19 +4632,7 @@ func checkResolvePropertiesFields(cmd *cobra.Command, fields []string, jsonOutpu
 // parseIssueDetailFieldsFlag validates --fields against validIssueDetailFields
 // for `issue get`; nil means the flag was not given.
 func parseIssueDetailFieldsFlag(cmd *cobra.Command) ([]string, error) {
-	v, _ := cmd.Flags().GetString("fields")
-	if v == "" {
-		return nil, nil
-	}
-	var fields []string
-	for _, f := range strings.Split(v, ",") {
-		f = strings.TrimSpace(f)
-		if !slices.Contains(validIssueDetailFields, f) {
-			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueDetailFields, ", "))
-		}
-		fields = append(fields, f)
-	}
-	return fields, nil
+	return parseIssueFieldsFlag(cmd, validIssueDetailFields)
 }
 
 // compactIssueJSONMap drops null values and empty arrays/objects from an issue
