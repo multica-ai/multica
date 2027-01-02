@@ -56,57 +56,92 @@ func (d *Daemon) diskPressureLoop(ctx context.Context) {
 	if !d.cfg.GCEnabled || (d.cfg.GCDiskLowWatermark <= 0 && d.cfg.GCDiskCriticalWatermark <= 0) {
 		return
 	}
+	ticker := time.NewTicker(diskPressureCheckInterval)
+	defer ticker.Stop()
+	d.monitorDiskPressure(ctx, ticker.C)
+}
+
+func (d *Daemon) monitorDiskPressure(ctx context.Context, ticks <-chan time.Time) {
 	// Read once before the first tick, so a daemon started on a full disk does
 	// not spend its first minute claiming tasks. Reclaiming waits for the tick:
 	// the startup GC cycle is about to run anyway.
 	if free, total, ok := d.diskSpace(); ok {
 		d.updateDiskClaimPause(free, total)
 	}
-	ticker := time.NewTicker(diskPressureCheckInterval)
-	defer ticker.Stop()
-	var nextPressureGC time.Time
+	var nextPressureGC, gcStartedAt time.Time
+	var gcDone <-chan int64
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
-			nextPressureGC = d.checkDiskPressure(ctx, now, nextPressureGC)
+		case reclaimed, ran := <-gcDone:
+			gcDone = nil
+			if ran {
+				nextPressureGC = d.finishDiskPressureGC(gcStartedAt, reclaimed)
+			}
+		case now := <-ticks:
+			free, low := d.checkDiskPressure(now, &nextPressureGC)
+			if low == 0 || gcDone != nil {
+				continue
+			}
+			gcStartedAt = now
+			done := make(chan int64, 1)
+			gcDone = done
+			go func() {
+				defer close(done)
+				if reclaimed, ran := d.runDiskPressureGC(ctx, free, low); ran {
+					done <- reclaimed
+				}
+			}()
 		}
 	}
 }
 
-// checkDiskPressure reads free space once, updates the claim pause, and runs a
-// GC cycle when space is low and now has reached notBefore. It returns the
-// earliest time the next such cycle may run.
-func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time) time.Time {
+// checkDiskPressure updates the claim pause and reports the sampled free space
+// and cleanup watermark when a pressure cycle is due. A zero low watermark
+// means no cycle is due.
+func (d *Daemon) checkDiskPressure(now time.Time, notBefore *time.Time) (free, low int64) {
 	free, total, ok := d.diskSpace()
 	if !ok {
 		// Unreadable is not the same as full: leave everything as it is.
-		return notBefore
+		return 0, 0
 	}
 	wasPaused := d.claimsPausedForDisk() != ""
 	d.updateDiskClaimPause(free, total)
 	if !wasPaused && d.claimsPausedForDisk() != "" {
 		// Claiming just stopped, so a wait set while the disk was merely low no
 		// longer applies.
-		notBefore = time.Time{}
+		*notBefore = time.Time{}
 	}
 
 	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
-	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
-	if low <= 0 || free >= low || now.Before(notBefore) {
-		return notBefore
+	low = effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
+	if low <= 0 || free >= low || now.Before(*notBefore) {
+		return 0, 0
+	}
+	return free, low
+}
+
+func (d *Daemon) runDiskPressureGC(ctx context.Context, free, low int64) (reclaimed int64, ran bool) {
+	// If another cycle is already reclaiming, let a later tick retry with a
+	// fresh sample. Queuing would reclaim based on space that may have recovered.
+	if !d.gcMu.TryLock() {
+		return 0, false
+	}
+	defer d.gcMu.Unlock()
+	if ctx.Err() != nil {
+		return 0, false
 	}
 	d.logger.Warn("gc: disk space low, reclaiming now",
 		"free_bytes", free,
 		"low_watermark_bytes", low,
 	)
-	d.gcMu.Lock()
 	rc := newGCRunContext(false, d.cfg.GCMaxBytes, nil)
 	rc.diskShortfall = low - free
-	reclaimed := d.runGCWithContext(ctx, rc)
-	d.gcMu.Unlock()
+	return d.runGCWithContext(ctx, rc), true
+}
 
+func (d *Daemon) finishDiskPressureGC(startedAt time.Time, reclaimed int64) time.Time {
 	if free, total, ok := d.diskSpace(); ok {
 		d.updateDiskClaimPause(free, total)
 	}
@@ -114,9 +149,9 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 		// Nothing the daemon owns can be given back yet, so repeating the walk
 		// every few minutes would only cost I/O. While claiming is paused it is
 		// worth repeating: tasks finish and cache entries become idle.
-		return now.Add(max(d.cfg.GCInterval, diskPressureGCMinInterval))
+		return startedAt.Add(max(d.cfg.GCInterval, diskPressureGCMinInterval))
 	}
-	return now.Add(diskPressureGCMinInterval)
+	return startedAt.Add(diskPressureGCMinInterval)
 }
 
 func (d *Daemon) diskSpace() (free, total int64, ok bool) {
