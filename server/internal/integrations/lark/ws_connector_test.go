@@ -34,6 +34,7 @@ type fakeWSConn struct {
 	frames    chan []byte
 	closeOnce sync.Once
 	closed    chan struct{}
+	closeErr  error // optional remote error returned on close
 	writeErr  error // optional injection for WriteMessage
 }
 
@@ -60,6 +61,9 @@ func (f *fakeWSConn) ReadMessage() (int, []byte, error) {
 		}
 		return websocket.BinaryMessage, b, nil
 	case <-f.closed:
+		if f.closeErr != nil {
+			return 0, nil, f.closeErr
+		}
 		return 0, nil, &websocket.CloseError{Code: websocket.CloseAbnormalClosure, Text: "fake closed"}
 	}
 }
@@ -926,6 +930,72 @@ func TestWSConnectorPongUpdatesPingInterval(t *testing.T) {
 		}
 		checkPings(time.Minute, 3)
 	})
+}
+
+func TestWSConnectorRemotePingTimeoutDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		closeCode  int
+		heartbeats bool
+		wantLog    []string
+	}{
+		{
+			name: "recorded heartbeats", closeCode: 3003, heartbeats: true,
+			wantLog: []string{"close_code=3003", "ping_interval=2s", "last_ping_age=1s", "last_pong_age=3s"},
+		},
+		{
+			name: "before first heartbeat", closeCode: 3003,
+			wantLog: []string{"close_code=3003", "ping_interval=10s", "last_ping_age=unavailable", "last_pong_age=unavailable"},
+		},
+		{name: "other remote close", closeCode: websocket.CloseAbnormalClosure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn := newFakeWSConn()
+				conn.closeErr = &websocket.CloseError{Code: tc.closeCode, Text: "remote-close-detail"}
+				var logs syncBuffer
+				logger := slog.New(slog.NewTextHandler(&logs, nil))
+				c := connectorWithLogger(t, conn, FrameDecoderFunc(func([]byte, Installation) (InboundMessage, bool, error) {
+					return InboundMessage{}, false, nil
+				}), 10*time.Second, logger)
+				done := make(chan error, 1)
+				go func() { done <- c.Run(t.Context(), Installation{}, nil) }()
+				synctest.Wait()
+
+				if tc.heartbeats {
+					time.Sleep(time.Second)
+					pong := NewPongFrame(7)
+					pong.Payload = []byte(`{"PingInterval":2,"detail":"private-pong-payload"}`)
+					conn.Push(pong.Marshal())
+					synctest.Wait()
+					time.Sleep(3 * time.Second)
+					synctest.Wait()
+				}
+				if err := conn.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; !errors.Is(err, conn.closeErr) {
+					t.Fatalf("Run error = %v, want wrapped remote close %v", err, conn.closeErr)
+				}
+				output := logs.String()
+				_, diagnostic, found := strings.Cut(output, "lark ws connector: remote ping timeout")
+				diagnostic, _, _ = strings.Cut(diagnostic, "\n")
+				if found != (len(tc.wantLog) > 0) {
+					t.Errorf("ping timeout diagnostic present = %t: %s", found, output)
+				}
+				for _, field := range tc.wantLog {
+					if !strings.Contains(diagnostic, field) {
+						t.Errorf("missing %q in diagnostic log: %s", field, output)
+					}
+				}
+				for _, private := range []string{"remote-close-detail", "private-pong-payload", "wss://test/ignored"} {
+					if strings.Contains(output, private) {
+						t.Errorf("diagnostic log contains %q", private)
+					}
+				}
+			})
+		})
+	}
 }
 
 func TestWSConnectorPingFailureUnblocksRead(t *testing.T) {
