@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
 import type { ReactNode } from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import type { AgentRuntime } from "@multica/core/types";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { installDefaultServerPriceResolver } from "../../test/setup";
 import enCommon from "../../locales/en/common.json";
 import enRuntimes from "../../locales/en/runtimes.json";
 import enUsage from "../../locales/en/usage.json";
@@ -379,5 +381,107 @@ describe("UsageSection — breakdowns", () => {
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("UsageSection — server pricing completeness", () => {
+  const today = new Date().toISOString().slice(0, 10);
+
+  afterEach(() => {
+    usageOverride.rows = null;
+    pricingState.pricings = {};
+    installDefaultServerPriceResolver();
+  });
+
+  it("shows — for Cost and Cache savings while server rates are loading or unavailable, without flashing Set custom prices", () => {
+    setServerPriceResolverForTest(() => ({ state: "pending" }));
+    usageOverride.rows = [
+      {
+        runtime_id: "r-1",
+        date: today,
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        input_tokens: 2_000,
+        output_tokens: 0,
+        cache_read_tokens: 1_000,
+        cache_write_tokens: 0,
+      },
+    ];
+
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+
+    // Only the Tokens KPI renders a NumberFlow; Cost and Cache savings show "—".
+    const flows = Array.from(document.querySelectorAll("number-flow-react"));
+    expect(flows).toHaveLength(1);
+    expect(flows[0]).toHaveAttribute("aria-label", "3K");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Set custom prices" }),
+    ).toBeNull();
+  });
+
+  it("prefixes mixed priced + unpriced totals with ≥ and shows — for unpriced models", () => {
+    usageOverride.rows = [
+      {
+        runtime_id: "r-1",
+        date: today,
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+      },
+      {
+        runtime_id: "r-1",
+        date: today,
+        provider: "acme",
+        model: "made-up-model-9",
+        input_tokens: 500_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+      },
+    ];
+
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+
+    const costFlow = document.querySelector('number-flow-react[aria-label="≥$3.00"]');
+    expect(costFlow).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "By model" }));
+    const pricedRow = screen.getByText("claude-sonnet-4-6").closest(".grid");
+    const unpricedRow = screen
+      .getAllByText("acme/made-up-model-9")
+      .map((el) => el.closest(".grid"))
+      .find((el) => el !== null);
+    expect(pricedRow).toHaveTextContent("$3.00");
+    expect(unpricedRow).toHaveTextContent("—");
+  });
+
+  it("renders authoritative provider cost_usd_ticks even when server pricing fails", () => {
+    setServerPriceResolverForTest(() => ({ state: "failed" }));
+    usageOverride.rows = [
+      {
+        runtime_id: "r-1",
+        date: today,
+        provider: "grok",
+        model: "grok-composer-2.5-fast",
+        input_tokens: 500,
+        output_tokens: 100,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost_usd_ticks: 25_000_000_000, // $2.50
+        uncosted_input_tokens: 0,
+        uncosted_output_tokens: 0,
+        uncosted_cache_read_tokens: 0,
+        uncosted_cache_write_tokens: 0,
+      },
+    ];
+
+    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
+
+    const costFlow = document.querySelector('number-flow-react[aria-label="$2.50"]');
+    expect(costFlow).not.toBeNull();
   });
 });

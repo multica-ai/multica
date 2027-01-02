@@ -3,6 +3,8 @@ package metrics
 import (
 	"regexp"
 	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/modelid"
 )
 
 // cursorModelPrices is what Cursor bills for each model in its catalog
@@ -16,9 +18,8 @@ import (
 // standard rate. Where the sheet lists no cache-write rate, CacheWritePerM
 // is 0.
 //
-// Columns are input, output, cache read, cache write — the same order as the
-// `cursor/` rows in packages/views/runtimes/utils.ts, which this table mirrors;
-// keep the two in sync.
+// Columns are input, output, cache read, cache write. The server pricing table
+// is the single source of truth; web and desktop query POST /api/usage/prices.
 var cursorModelPrices = buildCursorPrices([]struct {
 	model                                string
 	input, output, cacheRead, cacheWrite float64
@@ -118,61 +119,171 @@ func buildCursorPrices(rows []struct {
 }
 
 var (
-	cursorParamsRe        = regexp.MustCompile(`\[([^\]]*)\]$`)
+	cursorParamsRe        = regexp.MustCompile(`\[([^\[\]]+)\]$`)
 	cursorFastParamRe     = regexp.MustCompile(`(?:^|,)\s*fast\s*=\s*true\s*(?:,|$)`)
 	cursorVariantSuffixRe = regexp.MustCompile(`-(?:fast|thinking|none|minimal|low|medium|high|xhigh|extra-high|max)$`)
+	cursorVendorPrefixRe  = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])+`)
 )
 
-// cursorBaseModel splits a Cursor catalog id into its base model and whether
-// it selects Fast mode. Variant parts come in no fixed order
-// (`claude-opus-4-7-thinking-high-fast`, `claude-4.6-sonnet-medium-thinking`,
-// `cursor-grok-4.6-high`) or as parameters
-// (`claude-opus-4-8[context=1m,effort=high,fast=true]`). Effort and thinking
-// don't change per-token rates; Fast does.
-func cursorBaseModel(model string) (base string, fast bool) {
+// parseCursorModel splits a Cursor catalog id into:
+//   - full: the normalized model name after stripping at most one trailing
+//     bracket tag/params block and at most one trailing date/`-latest` suffix
+//     (preserving SKU parts like `-max` in `qwen3.8-max` and display names like
+//     `Gemini 3.6 Flash (High)`),
+//   - base: `full` with Cursor effort/thinking/fast suffixes and `cursor-`
+//     prefix removed,
+//   - fast: whether Fast mode was requested via `-fast` or `[...,fast=true]`,
+//   - valid: false if stacked bracket tags (`[1m][2m]`) or stacked
+//     date/`-latest` suffixes (`-latest-latest`) are present.
+func parseCursorModel(model string) (full string, base string, fast bool, valid bool) {
 	id := strings.ToLower(strings.TrimSpace(model))
+	id = strings.TrimPrefix(id, "cursor/")
+	id = modelid.NormalizeBedrock(id)
 	if m := cursorParamsRe.FindStringSubmatchIndex(id); m != nil {
 		fast = cursorFastParamRe.MatchString(id[m[2]:m[3]])
 		id = id[:m[0]]
+		if cursorParamsRe.MatchString(id) {
+			return "", "", false, false
+		}
 	}
+	id, dateStripped, ok := stripOneDateOrLatest(id)
+	if !ok {
+		return "", "", false, false
+	}
+	full = id
+	b := id
 	for {
-		loc := cursorVariantSuffixRe.FindStringIndex(id)
+		loc := cursorVariantSuffixRe.FindStringIndex(b)
 		if loc == nil {
 			break
 		}
-		if id[loc[0]:] == "-fast" {
+		if b[loc[0]:] == "-fast" {
 			fast = true
 		}
-		id = id[:loc[0]]
+		b = b[:loc[0]]
 	}
-	return strings.TrimPrefix(id, "cursor-"), fast
+	if b != full {
+		if dateStripped {
+			if dateOrLatestSuffixRe.MatchString(b) {
+				return "", "", false, false
+			}
+		} else {
+			b, _, ok = stripOneDateOrLatest(b)
+			if !ok {
+				return "", "", false, false
+			}
+		}
+	}
+	return full, strings.TrimPrefix(b, "cursor-"), fast, true
 }
 
-// priceForCursorModel prices usage reported by the Cursor runtime. A Fast
-// variant resolves only through its own `<base>-fast` row, never the base
-// model's cheaper rate. A standard variant uses Cursor's row for the base
-// model, then the vendor row for the same SKU.
-func priceForCursorModel(model string) (ModelPrice, bool) {
-	base, fast := cursorBaseModel(model)
-	if fast {
-		price, ok := cursorModelPrices[base+"-fast"]
-		return price, ok
-	}
-	if price, ok := cursorModelPrices[base]; ok {
+func cursorCatalogKey(s string) string {
+	k := strings.TrimPrefix(cursorVendorPrefixRe.ReplaceAllString(s, ""), "cursor-")
+	k = geminiDisplayNameRe.ReplaceAllString(k, "${1}gemini-${2}-${3}")
+	k = geminiEffortSuffixRe.ReplaceAllString(k, "${1}")
+	return k
+}
+
+func lookupCursorCatalog(s string) (ModelPrice, bool) {
+	key := cursorCatalogKey(s)
+	if price, ok := cursorModelPrices[key]; ok {
 		return price, true
 	}
-	return PriceForModelAlias(base)
+	if strings.HasPrefix(key, "claude-") {
+		if dashed := strings.ReplaceAll(key, ".", "-"); dashed != key {
+			if price, ok := cursorModelPrices[dashed]; ok {
+				return price, true
+			}
+		}
+	}
+	return ModelPrice{}, false
+}
+
+// genericKimiShortRe matches bare or non-Kimi-prefixed `k3` / `k3.1-pro`
+// shorthand ids. Those ids are generic enough to collide across providers, so
+// PriceForRuntimeModel restricts them to rows reported by the `kimi` provider
+// or carrying an explicit `kimi/` / `kimi-code/` prefix.
+var genericKimiShortRe = regexp.MustCompile(`(?:^|[/:])k3(?:\.1-pro)?$`)
+var explicitKimiPrefixRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(?:kimi|kimi-code)[/:]k3(?:\.1-pro)?$`)
+
+func isRestrictedBareKimi(model string) bool {
+	s := strings.ToLower(strings.TrimSpace(model))
+	s, _, ok := stripOneContextTag(s)
+	if !ok {
+		return false
+	}
+	if stripped, changed, valid := stripOneDateOrLatest(s); valid && changed {
+		s = stripped
+	}
+	return genericKimiShortRe.MatchString(s) && !explicitKimiPrefixRe.MatchString(s)
+}
+
+// priceForCursorModel prices usage reported by the Cursor runtime (or
+// explicitly prefixed with `cursor/`). Fast mode is detected first and resolves
+// ONLY through its own `<base>-fast` row, never the base model's cheaper rate
+// or the vendor table. Standard variants check Cursor's own catalog first
+// (keeping the full name as a candidate and normalizing Gemini display names
+// before consulting Cursor's rates), then fall back to the vendor table.
+func priceForCursorModel(model string) (ModelPrice, bool) {
+	full, base, fast, valid := parseCursorModel(model)
+	if !valid {
+		return ModelPrice{}, false
+	}
+	if fast {
+		for _, candidate := range []string{base, full} {
+			key := cursorCatalogKey(candidate)
+			if !strings.HasSuffix(key, "-fast") {
+				key += "-fast"
+			}
+			if price, ok := cursorModelPrices[key]; ok {
+				return price, true
+			}
+			if strings.HasPrefix(key, "claude-") {
+				if dashed := strings.ReplaceAll(key, ".", "-"); dashed != key {
+					if price, ok := cursorModelPrices[dashed]; ok {
+						return price, true
+					}
+				}
+			}
+		}
+		return ModelPrice{}, false
+	}
+	if price, ok := lookupCursorCatalog(full); ok {
+		return price, true
+	}
+	if base != full {
+		if price, ok := lookupCursorCatalog(base); ok {
+			return price, true
+		}
+	}
+	if !isRestrictedBareKimi(full) {
+		if price, ok := matchModelAlias(full); ok {
+			return price, true
+		}
+	}
+	if base != full && !isRestrictedBareKimi(base) {
+		if price, ok := matchModelAlias(base); ok {
+			return price, true
+		}
+	}
+	return ModelPrice{}, false
 }
 
 // PriceForRuntimeModel prices usage by the runtime provider that reported it.
-// Cursor rows resolve through cursorModelPrices (its own rates); Antigravity
-// rows go through priceForAntigravityModel (effort-suffixed ids); every other
-// provider uses the vendor table.
+// Cursor rows (and explicit `cursor/…` model ids reported by any provider)
+// resolve through cursorModelPrices (its own rates); Antigravity rows (and
+// explicit `antigravity/…` ids) go through priceForAntigravityModel; every
+// other provider uses the vendor table.
 func PriceForRuntimeModel(provider, model string) (ModelPrice, bool) {
-	if strings.EqualFold(strings.TrimSpace(provider), "cursor") {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	m := strings.ToLower(strings.TrimSpace(model))
+	if p != "kimi" && isRestrictedBareKimi(m) {
+		return ModelPrice{}, false
+	}
+	if p == "cursor" || strings.HasPrefix(m, "cursor/") {
 		return priceForCursorModel(model)
 	}
-	if strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+	if p == "antigravity" || strings.HasPrefix(m, "antigravity/") {
 		return priceForAntigravityModel(model)
 	}
 	return PriceForModelAlias(model)

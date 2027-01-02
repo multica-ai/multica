@@ -16,11 +16,17 @@ import {
 } from "@multica/core/dashboard";
 import {
   addDaysIso,
+  COMPLETE_COST_COMPLETENESS,
   estimateCost,
   estimateCostBreakdown,
   formatShortDate,
+  inspectRowCostStatus,
+  inspectRowsCostStatus,
+  mergeCostCompleteness,
   todayIso,
   weekStartIso,
+  type CostCompleteness,
+  type CostStatus,
   type DailyTokenData,
 } from "../runtimes/utils";
 import type {
@@ -55,6 +61,7 @@ export interface DailyCostStack {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+  costStatus?: CostStatus;
 }
 
 function formatDateLabel(d: string): string {
@@ -72,7 +79,13 @@ function formatDateLabel(d: string): string {
 export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack[] {
   const map = new Map<
     string,
-    { input: number; output: number; cacheRead: number; cacheWrite: number }
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      completeness: CostCompleteness;
+    }
   >();
   for (const u of usage) {
     const b = estimateCostBreakdown(u);
@@ -81,11 +94,16 @@ export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack
       output: 0,
       cacheRead: 0,
       cacheWrite: 0,
+      completeness: COMPLETE_COST_COMPLETENESS,
     };
     entry.input += b.input;
     entry.output += b.output;
     entry.cacheRead += b.cacheRead;
     entry.cacheWrite += b.cacheWrite;
+    entry.completeness = mergeCostCompleteness([
+      entry.completeness,
+      inspectRowCostStatus(u),
+    ]);
     map.set(u.date, entry);
   }
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -104,6 +122,7 @@ export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack
         cacheRead,
         cacheWrite,
         total: round(input + output + cacheRead + cacheWrite),
+        costStatus: s.completeness.status,
       };
     });
 }
@@ -150,6 +169,8 @@ export interface DashboardTokenTotals {
   cacheRead: number;
   cacheWrite: number;
   cost: number;
+  costStatus?: CostStatus;
+  costCompleteness?: CostCompleteness;
   taskCount: number;
 }
 
@@ -159,7 +180,8 @@ export interface DashboardTokenTotals {
 // acceptable for a KPI ("rough volume") and the per-agent run-time card
 // gives the precise figure.
 export function computeDailyTotals(usage: DashboardUsageDaily[]): DashboardTokenTotals {
-  return usage.reduce<DashboardTokenTotals>(
+  const completeness = inspectRowsCostStatus(usage);
+  const totals = usage.reduce<DashboardTokenTotals>(
     (acc, u) => ({
       input: acc.input + u.input_tokens,
       output: acc.output + u.output_tokens,
@@ -170,12 +192,19 @@ export function computeDailyTotals(usage: DashboardUsageDaily[]): DashboardToken
     }),
     { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, taskCount: 0 },
   );
+  return {
+    ...totals,
+    costStatus: completeness.status,
+    costCompleteness: completeness,
+  };
 }
 
 export interface AgentCostRow {
   agentId: string;
   tokens: number;
   cost: number;
+  costStatus?: CostStatus;
+  costCompleteness?: CostCompleteness;
   taskCount: number;
 }
 
@@ -189,12 +218,19 @@ export function aggregateAgentTokens(rows: DashboardUsageByAgent[]): AgentCostRo
       agentId: r.agent_id,
       tokens: 0,
       cost: 0,
+      costStatus: "complete" as CostStatus,
+      costCompleteness: COMPLETE_COST_COMPLETENESS,
       taskCount: 0,
     };
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     entry.cost += estimateCost(r);
     entry.taskCount += r.task_count;
+    entry.costCompleteness = mergeCostCompleteness([
+      entry.costCompleteness,
+      inspectRowCostStatus(r),
+    ]);
+    entry.costStatus = entry.costCompleteness.status;
     map.set(r.agent_id, entry);
   }
   return Array.from(map.values()).toSorted((a, b) => b.cost - a.cost);
@@ -204,6 +240,8 @@ export interface AgentDashboardRow {
   agentId: string;
   tokens: number;
   cost: number;
+  costStatus?: CostStatus;
+  costCompleteness?: CostCompleteness;
   seconds: number;
   taskCount: number;
   unreportedTaskCount: number;
@@ -244,6 +282,8 @@ export function mergeAgentDashboardRows(
       agentId: r.agentId,
       tokens: r.tokens,
       cost: r.cost,
+      ...(r.costStatus ? { costStatus: r.costStatus } : {}),
+      ...(r.costCompleteness ? { costCompleteness: r.costCompleteness } : {}),
       seconds: rt?.total_seconds ?? 0,
       taskCount,
       unreportedTaskCount: Math.max(0, taskCount - meteredTaskCount),
@@ -338,6 +378,7 @@ export function bucketUnknownAgentRows(
     hasUsageTotals: false,
   };
   let hasDeleted = false;
+  const deletedCompleteness: (CostCompleteness | undefined)[] = [];
   for (const r of rows) {
     if (knownAgentIds.has(r.agentId) || r.agentId === RESTRICTED_AGENTS_ROW_ID) {
       known.push(r);
@@ -349,6 +390,14 @@ export function bucketUnknownAgentRows(
     bucket.unreportedTaskCount += r.unreportedTaskCount;
     bucket.hasReportedUsage ||= r.hasReportedUsage;
     bucket.hasUsageTotals ||= r.hasUsageTotals;
+    if (r.hasUsageTotals && r.costCompleteness) {
+      deletedCompleteness.push(r.costCompleteness);
+    }
+  }
+  if (deletedCompleteness.length > 0) {
+    const mergedCompleteness = mergeCostCompleteness(deletedCompleteness);
+    bucket.costCompleteness = mergedCompleteness;
+    bucket.costStatus = mergedCompleteness.status;
   }
   return hasDeleted ? [...known, bucket] : known;
 }
@@ -852,6 +901,8 @@ export interface SquadDashboardRow {
   squadId: string;
   tokens: number;
   cost: number;
+  costStatus?: CostStatus;
+  costCompleteness?: CostCompleteness;
   seconds: number;
   taskCount: number;
   unreportedTaskCount: number;
@@ -946,6 +997,7 @@ export function aggregateSquadDashboardRows(
     let unreportedTaskCount = 0;
     let hasReportedUsage = false;
     let hasUsageTotals = false;
+    const memberCompleteness: (CostCompleteness | undefined)[] = [];
     for (const m of members) {
       tokens += m.tokens;
       cost += m.cost;
@@ -954,12 +1006,21 @@ export function aggregateSquadDashboardRows(
       unreportedTaskCount += m.unreportedTaskCount;
       hasReportedUsage ||= m.hasReportedUsage;
       hasUsageTotals ||= m.hasUsageTotals;
+      if (m.hasUsageTotals && m.costCompleteness) {
+        memberCompleteness.push(m.costCompleteness);
+      }
     }
+    const squadCompleteness =
+      memberCompleteness.length > 0
+        ? mergeCostCompleteness(memberCompleteness)
+        : COMPLETE_COST_COMPLETENESS;
 
     rows.push({
       squadId,
       tokens,
       cost,
+      costStatus: squadCompleteness.status,
+      costCompleteness: squadCompleteness,
       seconds,
       taskCount,
       unreportedTaskCount,

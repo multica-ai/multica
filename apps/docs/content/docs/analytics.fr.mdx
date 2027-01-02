@@ -77,9 +77,9 @@ Pour le sens de chaque code et la manière de le traiter, voir [Exécutions · R
 
 Tous les coûts affichés dans Statistiques sont des estimations en USD, pas une facture de l'outil de codage IA ni du fournisseur de modèle :
 
-- Multica embarque une table des tarifs publiés des modèles, avec un prix par million de tokens pour l'entrée, la sortie, la lecture et l'écriture de cache, qu'il multiplie par les tokens transmis.
+- Le serveur maintient la table des tarifs publiés des modèles (avec un prix par million de tokens pour l'entrée, la sortie, la lecture et l'écriture de cache) et la sert aux clients web et bureau via `POST /api/usage/prices`, afin que tous restent synchronisés sans reconstruire le client.
 - Quand l'outil de codage IA communique son propre coût (c'est le cas de Grok Build, par exemple), ce chiffre est repris tel quel au lieu d'une estimation.
-- Les tokens des modèles absents de la table sont comptés, mais leur coût vaut $0. Vous pouvez [définir des tarifs personnalisés](#tarifs-personnalisés) pour ces modèles depuis la consommation d'un runtime.
+- Les tokens des modèles absents de la table sont comptés, tandis que les tarifs manquants ou en cours de chargement affichent `—` au lieu de `$0.00` (et les totaux combinant modèles tarifés et non tarifés portent le préfixe `≥` afin qu'un total incomplet ne soit jamais présenté comme complet). Vous pouvez [définir des tarifs personnalisés](#tarifs-personnalisés) pour les modèles sans tarif depuis la consommation d'un runtime.
 - Certains modèles appliquent un tarif plus élevé au-delà d'une certaine longueur de prompt. Les données agrégées ne disent pas quelle était la longueur de chaque requête, tout est donc compté au tarif standard, et ces exécutions peuvent être sous-estimées.
 
 Les tokens sont transmis par l'outil de codage IA. Quand un outil n'en transmet aucun, l'exécution compte quand même dans le temps d'exécution et le nombre d'exécutions, mais n'ajoute ni tokens ni coût. Par exemple, le GitHub Copilot CLI actuel n'indique pas de nombre de tokens dans sa sortie ; les agents qui l'utilisent affichent donc `≥` et le nombre d'exécutions non transmises dans le classement.
@@ -102,7 +102,7 @@ La page d'un runtime propose `7d`, `30d`, `90d` et `180d`.
 Quand la période choisie contient des modèles absents de la table des tarifs, la consommation du runtime affiche au-dessus des chiffres un avis indiquant combien de modèles n'ont pas de tarif maintenu et que leurs tokens sont exclus du coût. Cliquez sur **Définir des tarifs personnalisés**, saisissez pour chaque modèle les tarifs d'entrée, de sortie, de lecture et d'écriture de cache en USD par million de tokens, puis enregistrez. Une fois que tous les modèles ont un tarif, un bouton **Modifier les tarifs personnalisés** reste en place pour les changer plus tard. Pour retirer le tarif d'un modèle, videz tous ses champs et enregistrez, ou cliquez sur le bouton de suppression à côté.
 
 <Callout type="info">
-Les tarifs personnalisés sont stockés uniquement dans le navigateur ou l'application de bureau de cet appareil. Ils ne sont pas synchronisés avec votre compte ni partagés avec les autres membres, et s'appliquent à tous les espaces de travail de cet appareil. Les autres membres voient toujours $0 pour ces modèles.
+Les tarifs personnalisés sont stockés uniquement dans le navigateur ou l'application de bureau de cet appareil. Ils ne sont pas synchronisés avec votre compte ni partagés avec les autres membres, et s'appliquent à tous les espaces de travail de cet appareil. Les autres membres voient toujours `—` (ou `≥` sur les totaux mixtes) pour ces modèles.
 </Callout>
 
 Les tarifs personnalisés ne s'appliquent qu'aux modèles absents de la table : ils ne remplacent pas un tarif intégré, ni un coût que l'outil de codage IA a communiqué lui-même. Après l'enregistrement, Statistiques, la consommation des runtimes et les boîtes de dialogue Exécutions des tâches sont recalculées avec les nouveaux tarifs sur cet appareil.

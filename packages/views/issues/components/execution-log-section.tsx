@@ -9,7 +9,7 @@ import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import type { AgentTask } from "@multica/core/types";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { cn } from "@multica/ui/lib/utils";
@@ -98,7 +98,6 @@ export function ExecutionLogSection({
   const setIncludeSubIssues = useExecutionLogStore((s) => s.setIncludeSubIssues);
   const scopeLabelId = useId();
   const includeDescendants = hasChildren && includeSubIssues;
-  const pricings = useCustomPricingStore((s) => s.pricings);
 
   // Cache key registered in `issueKeys.tasks` (packages/core/issues/queries.ts)
   // so the global useRealtimeSync `task:` prefix path invalidates it via
@@ -108,6 +107,11 @@ export function ExecutionLogSection({
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeDescendants),
   );
+  const usageRows = useMemo(
+    () => tasks.flatMap((task) => task.usage ?? []),
+    [tasks],
+  );
+  const pricing = usePricingSnapshot(usageRows);
 
   const activeTasks = useMemo(
     () =>
@@ -146,11 +150,11 @@ export function ExecutionLogSection({
   }, [tasks]);
 
   const formatSpend = useFormatSpend();
-  // Keep the header total priced with the same helpers and custom rates as the dialog.
+  // Keep the header total priced with the same helpers and server/custom rates as the dialog.
   const timeline = useMemo(
     () => buildRunTimeline(tasks, Date.now()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `pricings` re-prices on a saved custom rate
-    [tasks, pricings],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `pricing` re-prices when server or custom rates change
+    [tasks, pricing],
   );
 
   if (!hasChildren && activeTasks.length === 0 && pastTasks.length === 0) return null;
@@ -170,7 +174,7 @@ export function ExecutionLogSection({
     </span>
   ) : timeline.pricedCount > 0 ? (
     <span data-testid="execution-log-spend" title={t(($) => $.runs_timeline.stat_spent)} className="shrink-0 text-caption text-muted-foreground tabular-nums">
-      {formatSpend({ cost: timeline.totalCost, credits: timeline.totalCredits })}
+      {formatSpend({ cost: timeline.totalCost, credits: timeline.totalCredits, costStatus: timeline.costStatus })}
     </span>
   ) : undefined;
 
@@ -455,6 +459,7 @@ function QueuedTasksGroup({ tasks, issueId, showIssue }: { tasks: AgentTask[]; i
 
 function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueId: string; showIssue?: boolean }) {
   const { t } = useT("issues");
+  usePricingSnapshot(task.usage);
   const formatSpend = useFormatSpend();
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();

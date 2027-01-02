@@ -77,9 +77,9 @@ Para saber o que cada código significa e como tratá-lo, veja [Execuções · R
 
 Todo custo em Análises é uma estimativa em USD, não uma fatura da ferramenta de código com IA nem do provedor de modelos:
 
-- O Multica traz uma tabela de preços públicos de modelos, precificados por milhão de tokens separadamente para entrada, saída, leitura de cache e escrita de cache, e multiplica por ela os tokens reportados.
+- O servidor mantém a tabela de preços públicos de modelos (precificados por milhão de tokens separadamente para entrada, saída, leitura de cache e escrita de cache) e a fornece aos clientes web e desktop via `POST /api/usage/prices`, mantendo ambos sincronizados sem reconstruir o cliente.
 - Quando a ferramenta de código com IA reporta seu próprio custo (como faz o Grok Build, por exemplo), esse valor é usado diretamente em vez de uma estimativa.
-- Tokens de modelos ausentes na tabela continuam sendo contados, mas seu custo entra como $0. Você pode [definir preços personalizados](#custom-prices) para esses modelos a partir do uso de um runtime.
+- Tokens de modelos ausentes na tabela continuam sendo contados, enquanto tarifas ausentes ou em carregamento exibem `—` em vez de `$0.00` (e totais que combinam modelos precificados e sem preço levam o prefixo `≥` para que totais incompletos nunca sejam apresentados como completos). Você pode [definir preços personalizados](#custom-prices) para modelos sem preço a partir do uso de um runtime.
 - Alguns modelos cobram uma tarifa mais alta quando um prompt ultrapassa certo tamanho. Os dados consolidados não conseguem distinguir o tamanho de cada requisição, então tudo é calculado pela tarifa padrão, e essas execuções podem ficar subestimadas.
 
 Os tokens são reportados pela ferramenta de código com IA. Quando uma ferramenta não reporta nenhum, a execução ainda conta para tempo de execução e contagem de execuções, mas não adiciona tokens nem custo. O GitHub Copilot CLI atual, por exemplo, não inclui contagem de tokens na saída, então agentes que o usam exibem `≥` e a contagem não reportada no ranking.
@@ -102,7 +102,7 @@ A página do runtime oferece `7d`, `30d`, `90d` e `180d`.
 Quando o período selecionado inclui modelos ausentes na tabela de preços, o uso do runtime mostra um aviso acima dos indicadores informando quantos modelos não possuem preço mantido e que os tokens deles estão excluídos do custo. Clique em **Definir preços personalizados**, informe as tarifas de entrada, saída, leitura de cache e escrita de cache de cada modelo em USD por milhão de tokens e salve. Depois que todos os modelos tiverem preço, um botão **Editar preços personalizados** permanece ali para ajustes futuros. Para remover o preço de um modelo, limpe todos os campos dele e salve, ou clique no botão de excluir ao lado.
 
 <Callout type="info">
-Preços personalizados são armazenados apenas no navegador ou no aplicativo desktop deste dispositivo. Eles não são sincronizados com sua conta nem compartilhados com outros membros do espaço de trabalho, e valem para todos os espaços de trabalho neste dispositivo. Outros membros continuam vendo $0 para esses modelos.
+Preços personalizados são armazenados apenas no navegador ou no aplicativo desktop deste dispositivo. Eles não são sincronizados com sua conta nem compartilhados com outros membros do espaço de trabalho, e valem para todos os espaços de trabalho neste dispositivo. Outros membros continuam vendo `—` (ou `≥` em totais mistos) para esses modelos.
 </Callout>
 
 Preços personalizados se aplicam somente a modelos ausentes na tabela de preços; eles não sobrescrevem tarifas integradas e nunca substituem um custo reportado pela própria ferramenta de código com IA. Após salvar, Análises, uso de runtimes e diálogos de Execuções das tarefas neste dispositivo recalculam com as novas tarifas.

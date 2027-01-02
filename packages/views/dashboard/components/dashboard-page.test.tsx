@@ -14,6 +14,7 @@ import type { NavigationAdapter } from "../../navigation";
 // Capture every queryKey passed to useQuery. queryOptions() inside the
 // dashboard options builders runs for real, so the key is the production key.
 const queryKeys = vi.hoisted(() => [] as unknown[][]);
+const invalidateQueriesSpy = vi.hoisted(() => vi.fn());
 const dashboardDataRef = vi.hoisted(() => ({ current: false }));
 // Swaps the per-agent fixtures for ones with enough agents to exercise the
 // top-offenders and leaderboard caps. Kept off by default so the other tests
@@ -83,9 +84,9 @@ vi.mock("@tanstack/react-query", async () => {
     );
   return {
     ...actual,
-    // The page reads the client only to invalidate the dashboard keys from
-    // the refresh button; there is no provider in these renders.
-    useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+    // The page reads the client only to invalidate the dashboard and price
+    // keys from the refresh button; there is no provider in these renders.
+    useQueryClient: () => ({ invalidateQueries: invalidateQueriesSpy }),
     useQuery: (opts: { queryKey: unknown[] }) => {
       queryKeys.push(opts.queryKey);
       if (opts.queryKey[0] === "workspace-features") {
@@ -811,6 +812,21 @@ describe("DashboardPage — one header carries the tabs and the filters", () => 
     const bar = within(screen.getByRole("banner"));
     expect(bar.getByRole("tab", { name: /Errors/ })).toHaveAttribute("aria-selected", "true");
     expect(bar.getByRole("button", { name: "Period" })).toHaveTextContent("30d");
+  });
+
+  it("invalidates both dashboard data and cached server prices on Refresh", async () => {
+    invalidateQueriesSpy.mockClear();
+    const user = userEvent.setup();
+    renderDashboard();
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(invalidateQueriesSpy).toHaveBeenCalledWith({
+      queryKey: ["dashboard", "ws-1"],
+    });
+    expect(invalidateQueriesSpy).toHaveBeenCalledWith({
+      queryKey: ["usage", "prices"],
+    });
   });
 });
 

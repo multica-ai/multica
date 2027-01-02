@@ -495,6 +495,7 @@ import {
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
+  UsagePricesResponseSchema,
   RuntimeRateLimitsResponseSchema,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
@@ -807,6 +808,28 @@ export interface ClientRuntimeSnapshot {
   provider_summary?: Record<string, number>;
   online_count?: number;
   offline_count?: number;
+}
+
+export interface UsagePriceQuery {
+  provider: string;
+  model: string;
+}
+
+export interface UsagePriceTier {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+}
+
+export interface UsagePriceResult {
+  provider: string;
+  model: string;
+  price: UsagePriceTier | null;
+}
+
+export interface UsagePricesResponse {
+  prices: UsagePriceResult[];
 }
 
 export interface ClientUsageRequest {
@@ -4149,6 +4172,23 @@ export class ApiClient {
       [],
       { endpoint: "GET /api/runtimes/:id/usage/by-agent" },
     );
+  }
+
+  async getUsagePrices(models: UsagePriceQuery[]): Promise<UsagePricesResponse> {
+    const raw = await this.fetch<unknown>("/api/usage/prices", {
+      method: "POST",
+      body: JSON.stringify({ models }),
+    });
+    const parsed = parseWithFallback<UsagePricesResponse | null>(
+      raw,
+      UsagePricesResponseSchema,
+      null,
+      { endpoint: "POST /api/usage/prices" },
+    );
+    if (parsed === null) {
+      throw new Error("Malformed response from POST /api/usage/prices");
+    }
+    return parsed;
   }
 
   // Workspace dashboard — six rollups for `/{slug}/usage`. Each accepts an

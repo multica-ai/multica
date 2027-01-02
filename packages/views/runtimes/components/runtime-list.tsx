@@ -55,8 +55,10 @@ import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { RuntimeListVisibility } from "./runtime-list-visibility";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import {
   computeCostInWindow,
+  computeWindowCostCompleteness,
   pctChange,
 } from "../utils";
 import { runtimeRowLabel } from "./runtime-machines";
@@ -313,15 +315,33 @@ export function CostCell({
     ...runtimeUsageOptions(runtimeId, COST_CELL_DAYS, tz),
     enabled,
   });
-  const cost7d = useMemo(() => computeCostInWindow(usage, 7, tz), [usage, tz]);
-  const costPrev7d = useMemo(
-    () => computeCostInWindow(usage, 7, tz, 7),
-    [usage, tz],
-  );
-  const delta = pctChange(cost7d, costPrev7d);
+  const pricing = usePricingSnapshot(usage);
+  const cost7d = useMemo(() => {
+    void pricing;
+    return computeCostInWindow(usage, 7, tz);
+  }, [usage, tz, pricing]);
+  const costPrev7d = useMemo(() => {
+    void pricing;
+    return computeCostInWindow(usage, 7, tz, 7);
+  }, [usage, tz, pricing]);
+  const cost7dStatus = useMemo(() => {
+    void pricing;
+    return computeWindowCostCompleteness(usage, 7, tz).status;
+  }, [usage, tz, pricing]);
+  const costPrev7dStatus = useMemo(() => {
+    void pricing;
+    return computeWindowCostCompleteness(usage, 7, tz, 7).status;
+  }, [usage, tz, pricing]);
+  const delta =
+    cost7dStatus === "complete" && costPrev7dStatus === "complete"
+      ? pctChange(cost7d, costPrev7d)
+      : null;
 
-  if (usage.length === 0) return <CollectionEmptyValue />;
+  if (usage.length === 0 || cost7dStatus === "unavailable") {
+    return <CollectionEmptyValue />;
+  }
   const fmt = cost7d >= 100 ? `$${cost7d.toFixed(0)}` : `$${cost7d.toFixed(2)}`;
+  const ariaLabel = cost7dStatus === "partial" ? `≥${fmt}` : fmt;
   const deltaTone =
     delta == null
       ? "text-muted-foreground"
@@ -338,12 +358,15 @@ export function CostCell({
         : `${delta > 0 ? "↑" : "↓"}${Math.abs(delta)}%`;
   return (
     <span className="flex items-baseline gap-1.5">
-      <CurrencyNumberFlow
-        value={cost7d}
-        locales={locales}
-        aria-label={fmt}
-        className="text-caption font-medium text-foreground"
-      />
+      <span className="inline-flex items-baseline text-caption font-medium text-foreground">
+        {cost7dStatus === "partial" && <span>≥</span>}
+        <CurrencyNumberFlow
+          value={cost7d}
+          locales={locales}
+          aria-label={ariaLabel}
+          className="text-caption font-medium text-foreground"
+        />
+      </span>
       {deltaLabel && (
         <span className={`text-micro tabular-nums ${deltaTone}`}>
           {deltaLabel}

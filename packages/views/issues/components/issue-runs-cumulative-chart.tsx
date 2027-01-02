@@ -6,9 +6,10 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatDuration } from "../../dashboard/utils";
 import { useLocale, useT } from "../../i18n";
-import { formatUsd } from "../../runtimes/utils";
+import { formatUsd, formatUsdWithStatus, type CostStatus } from "../../runtimes/utils";
 import {
   cumulativeCostAt,
+  cumulativeCostStatusAt,
   idleSpanAround,
   niceTicks,
   runIndexAt,
@@ -182,7 +183,7 @@ export function RunCumulativeChart({
         role="img"
         aria-label={t(($) => $.runs_timeline.cumulative_aria, {
           count: timeline.runs.length,
-          cost: formatUsd(timeline.totalCost),
+          cost: formatUsdWithStatus(timeline.totalCost, timeline.costStatus),
         })}
         className="flex gap-3"
         onPointerMove={trackPointer}
@@ -320,6 +321,7 @@ export function RunCumulativeChart({
                   <IdleHoverCard
                     {...idleSpanAround(timeline.runs, hover.t, hover.lane)}
                     total={timeline.pricedCount > 0 ? cumulativeCostAt(steps, hover.t) : null}
+                    costStatus={cumulativeCostStatusAt(steps, hover.t)}
                   />
                 )}
               </div>
@@ -371,7 +373,7 @@ export function RunCumulativeChart({
               className="absolute left-1 -translate-y-1/2 font-medium text-foreground"
               style={{ top: `${yPct(last.cost)}%` }}
             >
-              {formatUsd(last.cost)}
+              {formatUsdWithStatus(last.cost, timeline.costStatus)}
             </span>
           )}
         </div>
@@ -408,7 +410,11 @@ function PeakLabel({
   );
 }
 
-function CumulativeRunCard({ run }: { run: TimelineRun }) {
+function CumulativeRunCard({
+  run,
+}: {
+  run: TimelineRun;
+}) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const trigger = useTriggerText(run.task);
@@ -438,11 +444,15 @@ function CumulativeRunCard({ run }: { run: TimelineRun }) {
       </span>
       <span className="text-micro tabular-nums">
         <span className="font-medium">
-          {run.usage ? formatUsd(run.usage.cost) : t(($) => $.runs_timeline.no_usage)}
+          {run.usage
+            ? formatUsdWithStatus(run.usage.cost, run.usage.costStatus)
+            : t(($) => $.runs_timeline.no_usage)}
         </span>
         <span className="text-muted-foreground">
           {" · "}
-          {t(($) => $.runs_timeline.tooltip_total, { cost: formatUsd(run.costSoFar) })}
+          {t(($) => $.runs_timeline.tooltip_total, {
+            cost: formatUsdWithStatus(run.costSoFar, run.costSoFarStatus),
+          })}
         </span>
       </span>
     </div>
@@ -455,11 +465,13 @@ function IdleHoverCard({
   fromMs,
   toMs,
   total,
+  costStatus,
 }: {
   fromMs: number | null;
   toMs: number | null;
   /** Null when no run reported usage — there is no total to quote. */
   total: number | null;
+  costStatus: CostStatus;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -487,7 +499,9 @@ function IdleHoverCard({
       )}
       {total != null && (
         <span className="text-micro tabular-nums text-muted-foreground">
-          {t(($) => $.runs_timeline.tooltip_total, { cost: formatUsd(total) })}
+          {t(($) => $.runs_timeline.tooltip_total, {
+            cost: formatUsdWithStatus(total, costStatus),
+          })}
         </span>
       )}
     </div>

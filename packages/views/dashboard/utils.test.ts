@@ -83,8 +83,58 @@ describe("aggregateDailyCost", () => {
     ]);
     // claude-sonnet-4-6: input $3/M, cacheRead $0.30/M, cacheWrite $3.75/M.
     // $3 + $6 + $3.75 = $12.75.
-    expect(result[0]).toMatchObject({ input: 3, cacheRead: 6, cacheWrite: 3.75 });
+    expect(result[0]).toMatchObject({ input: 3, cacheRead: 6, cacheWrite: 3.75, costStatus: "complete" });
     expect(result[0]?.total).toBeCloseTo(12.75, 2);
+  });
+
+  it("tracks per-day costStatus independently across complete, partial, and unavailable days", () => {
+    const result = aggregateDailyCost([
+      {
+        date: "2026-05-09",
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        task_count: 1,
+      },
+      {
+        date: "2026-05-10",
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        task_count: 1,
+      },
+      {
+        date: "2026-05-10",
+        provider: "acme",
+        model: "unknown-model-x",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        task_count: 1,
+      },
+      {
+        date: "2026-05-11",
+        provider: "acme",
+        model: "unknown-model-x",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        task_count: 1,
+      },
+    ]);
+    expect(result.map((r) => [r.date, r.costStatus])).toEqual([
+      ["2026-05-09", "complete"],
+      ["2026-05-10", "partial"],
+      ["2026-05-11", "unavailable"],
+    ]);
   });
 
   it("treats unmapped models as zero-cost", () => {

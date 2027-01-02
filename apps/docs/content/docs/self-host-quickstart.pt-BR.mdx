@@ -371,6 +371,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## Atualização
 
+<Callout type="info">
+**Ordem de atualização:** atualize o servidor auto-hospedado antes de atualizar os clientes desktop. As estimativas de custo são obtidas do servidor (`POST /api/usage/prices`); um aplicativo desktop mais recente conectado a um servidor mais antigo exibe `—` para custos calculados pela tabela de modelos até que o servidor seja atualizado.
+</Callout>
+
 <Steps>
 <Step>
 

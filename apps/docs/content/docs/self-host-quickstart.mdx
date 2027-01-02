@@ -371,6 +371,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## Upgrade
 
+<Callout type="info">
+**Upgrade order:** Upgrade the self-hosted server before updating desktop clients. Cost estimates are fetched from the server (`POST /api/usage/prices`); a newer desktop app connected to an older server shows `—` for model-priced costs until the server is upgraded.
+</Callout>
+
 <Steps>
 <Step>
 

@@ -4213,3 +4213,81 @@ it("keeps browser subscription secrets out of the request observer and fails clo
     setApiRequestObserver(null);
   }
 });
+
+describe("getUsagePrices schema validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("parses valid price rows and ignores extra fields from newer servers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          prices: [
+            {
+              provider: "anthropic",
+              model: "claude-sonnet-4-6",
+              price: {
+                input: 3,
+                output: 15,
+                cache_read: 0.3,
+                cache_write: 3.75,
+                future_field: 99,
+              },
+              extra_row_field: true,
+            },
+            {
+              provider: "acme",
+              model: "unknown-model",
+              price: null,
+            },
+          ],
+          extra_root_field: "ok",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.getUsagePrices([
+      { provider: "anthropic", model: "claude-sonnet-4-6" },
+      { provider: "acme", model: "unknown-model" },
+    ]);
+    expect(res).toEqual({
+      prices: [
+        {
+          provider: "anthropic",
+          model: "claude-sonnet-4-6",
+          price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+        },
+        { provider: "acme", model: "unknown-model", price: null },
+      ],
+    });
+  });
+
+  it("rejects malformed responses via parseWithFallback instead of returning empty prices", async () => {
+    const malformedPayloads: unknown[] = [
+      null,
+      {},
+      { prices: "not-an-array" },
+      { prices: [{ provider: "anthropic", model: "claude-sonnet-4-6", price: { input: "3" } }] },
+      { prices: [{ provider: 123, model: "claude-sonnet-4-6", price: null }] },
+    ];
+    const fetchMock = vi.fn();
+    for (const payload of malformedPayloads) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < malformedPayloads.length; i++) {
+      await expect(
+        client.getUsagePrices([{ provider: "anthropic", model: "claude-sonnet-4-6" }]),
+      ).rejects.toThrow("Malformed response from POST /api/usage/prices");
+    }
+  });
+});

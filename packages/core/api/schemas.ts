@@ -6612,3 +6612,20 @@ export const RecentDesktopClientSchema = z.object({
 export const RecentDesktopClientsResponseSchema = z.object({
   clients: z.array(RecentDesktopClientSchema).default([]),
 }).loose();
+
+export const UsagePriceTierSchema = z.object({
+  input: z.number(),
+  output: z.number(),
+  cache_read: z.number(),
+  cache_write: z.number(),
+});
+
+export const UsagePriceResultSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  price: UsagePriceTierSchema.nullable(),
+});
+
+export const UsagePricesResponseSchema = z.object({
+  prices: z.array(UsagePriceResultSchema),
+});

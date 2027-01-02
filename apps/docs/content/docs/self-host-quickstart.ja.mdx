@@ -370,6 +370,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## アップグレード
 
+<Callout type="info">
+**アップグレード順序:** デスクトップクライアントを更新する前に、セルフホストサーバーをアップグレードしてください。コストの概算はサーバーから取得されます（`POST /api/usage/prices`）。古いサーバーに接続した新しいデスクトップアプリでは、サーバーがアップグレードされるまでモデル単価に基づくコストが `—` と表示されます。
+</Callout>
+
 <Steps>
 <Step>
 

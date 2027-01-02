@@ -23,6 +23,7 @@ import {
   runtimeUsageByAgentOptions,
 } from "@multica/core/runtimes/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import {
   cacheHitRatePercent,
@@ -35,6 +36,8 @@ import {
   aggregateCostByAgent,
   aggregateCostByModel,
   collectUnmappedModels,
+  inspectCacheSavingsStatus,
+  inspectRowsCostStatus,
   pctChange,
   sliceWindow,
   type CostByKey,
@@ -92,11 +95,12 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
     runtimeUsageOptions(runtimeId, 180, tz),
   );
   const [days, setDays] = useState<TimeRange>(30);
-  // Subscribe so the KPI cards (which call estimateCost at render-time, not
-  // through a memo) re-evaluate when the user saves a custom rate. The
-  // aggregate sub-components (WhenChart, CostByBlock, ActivityHeatmap) each
-  // subscribe on their own and pass pricings as a memo dep there.
-  useCustomPricingStore((s) => s.pricings);
+  // Observe server-resolved rates for the runtime's usage rows so the KPI
+  // cards (which call estimateCost at render-time) re-evaluate when rates
+  // resolve, retry, or change. The aggregate sub-components (WhenChart,
+  // CostByBlock, ActivityHeatmap) each subscribe on their own and pass the
+  // snapshot as a memo dep there.
+  usePricingSnapshot(usage);
 
   if (loading) return <UsageSkeleton />;
   if (usage.length === 0) return <UsageEmpty />;
@@ -110,6 +114,9 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
 
   const totals = computeTotals(filtered);
   const prevTotals = computeTotals(prevFiltered);
+  const costCompleteness = inspectRowsCostStatus(filtered);
+  const prevCostCompleteness = inspectRowsCostStatus(prevFiltered);
+  const cacheSavingsStatus = inspectCacheSavingsStatus(filtered);
 
   const tokensTotal =
     totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
@@ -119,7 +126,13 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
     totals.cacheWrite,
   );
 
-  const costDelta = pctChange(totals.cost, prevTotals.cost);
+  // Suppress the period-over-period delta unless both windows have complete
+  // rates; comparing partial totals produces misleading percentage swings.
+  const costDelta =
+    costCompleteness.status === "complete" &&
+    prevCostCompleteness.status === "complete"
+      ? pctChange(totals.cost, prevTotals.cost)
+      : null;
   const locales = i18n.resolvedLanguage ?? i18n.language;
 
   return (
@@ -158,11 +171,24 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
         <KpiCard
           label={t(($) => $.usage.kpi_cost_label, { days })}
           value={
-            <CurrencyNumberFlow
-              value={totals.cost}
-              locales={locales}
-              aria-label={formatUsd(totals.cost)}
-            />
+            costCompleteness.status === "unavailable" ? (
+              <span>—</span>
+            ) : costCompleteness.status === "partial" ? (
+              <span className="inline-flex items-baseline">
+                <span>≥</span>
+                <CurrencyNumberFlow
+                  value={totals.cost}
+                  locales={locales}
+                  aria-label={`≥${formatUsd(totals.cost)}`}
+                />
+              </span>
+            ) : (
+              <CurrencyNumberFlow
+                value={totals.cost}
+                locales={locales}
+                aria-label={formatUsd(totals.cost)}
+              />
+            )
           }
           hint={
             costDelta == null ? undefined : (
@@ -186,13 +212,30 @@ export function UsageSection({ runtime }: { runtime: AgentRuntime }) {
         <KpiCard
           label={t(($) => $.usage.kpi_cache_label, { days })}
           value={
-            <CurrencyNumberFlow
-              value={totals.cacheSavings}
-              locales={locales}
-              aria-label={formatUsd(totals.cacheSavings)}
-            />
+            cacheSavingsStatus === "unavailable" ? (
+              <span>—</span>
+            ) : cacheSavingsStatus === "partial" ? (
+              <span className="inline-flex items-baseline">
+                <span>≥</span>
+                <CurrencyNumberFlow
+                  value={totals.cacheSavings}
+                  locales={locales}
+                  aria-label={`≥${formatUsd(totals.cacheSavings)}`}
+                />
+              </span>
+            ) : (
+              <CurrencyNumberFlow
+                value={totals.cacheSavings}
+                locales={locales}
+                aria-label={formatUsd(totals.cacheSavings)}
+              />
+            )
           }
-          accent={totals.cacheSavings > 0 ? "success" : "default"}
+          accent={
+            cacheSavingsStatus !== "unavailable" && totals.cacheSavings > 0
+              ? "success"
+              : "default"
+          }
           hint={
             <span>
               {cacheHitRate == null
@@ -266,25 +309,25 @@ function WhenChart({
   const [showHeatmap, setShowHeatmap] = useState(false);
   // Daily and Weekly share a Cost-vs-Tokens metric toggle.
   const [chartMetric, setChartMetric] = useState<DailyMetric>("cost");
-  // Memo dep — the aggregates below run `estimateCost`, which now consults
-  // the user override store. Without listing pricings here the memos cache
-  // pre-override totals when query data hasn't changed.
-  const pricings = useCustomPricingStore((s) => s.pricings);
+  // Memo dep — the aggregates below run `estimateCost`, which consults the
+  // server pricing cache and local custom overrides. Without listing pricing
+  // here the memos cache stale totals when query data hasn't changed.
+  const pricing = usePricingSnapshot(usage);
 
-  const { dailyCostStack, dailyTokens } = useMemo(
-    () => aggregateByDate(filtered),
-    [filtered, pricings],
-  );
+  const { dailyCostStack, dailyTokens } = useMemo(() => {
+    void pricing;
+    return aggregateByDate(filtered);
+  }, [filtered, pricing]);
   // Weekly aggregation builds exactly N trailing calendar weeks anchored at
   // today (in the runtime tz). Buckets are pre-zeroed inside aggregateByWeek
   // so weeks with no usage render as empty bars; rows outside the window are
   // dropped. This avoids the earlier bug where slicing on a sparse 180-day
   // aggregate surfaced old populated weeks instead of in-range empty ones.
   const weekCount = Math.max(1, Math.ceil(days / 7));
-  const { weeklyTokens, weeklyCostStack } = useMemo(
-    () => aggregateByWeek(usage, tz, weekCount),
-    [usage, tz, weekCount, pricings],
-  );
+  const { weeklyTokens, weeklyCostStack } = useMemo(() => {
+    void pricing;
+    return aggregateByWeek(usage, tz, weekCount);
+  }, [usage, tz, weekCount, pricing]);
 
   const metricToggleVisible = !showHeatmap;
   // Both metrics carry a cache-read segment now: the token stack always did,
@@ -420,11 +463,10 @@ function WeeklyTab({
 }
 
 // EmptyChartState — drop-in replacement for "the chart would render empty".
-// Two cases worth distinguishing:
+// Three cases worth distinguishing:
 //   1. No tokens at all → "no usage" (genuinely nothing happened).
-//   2. Tokens present but cost is $0 → almost always means the model name
-//      reported by the daemon isn't in our pricing table. List the offenders
-//      so a developer can update MODEL_PRICING in one go.
+//   2. Tokens present while server rates are loading or unavailable → "—".
+//   3. Tokens present and server confirmed no rate → list the unmapped models.
 
 function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
   const { t } = useT("runtimes");
@@ -433,6 +475,7 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
       u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens >
       0,
   );
+  const costCompleteness = inspectRowsCostStatus(usage);
   const unmapped = collectUnmappedModels(usage);
 
   return (
@@ -442,6 +485,8 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
         <p className="text-caption text-muted-foreground">
           {t(($) => $.usage.empty_no_usage)}
         </p>
+      ) : costCompleteness.hasPendingOrFailed ? (
+        <p className="text-caption text-muted-foreground">—</p>
       ) : unmapped.length > 0 ? (
         // CTA lives in the page-level UnmappedPricingNotice above. Keep the
         // chart-area copy descriptive only so the two surfaces don't bicker.
@@ -482,6 +527,9 @@ function EmptyChartState({ usage }: { usage: RuntimeUsage[] }) {
 function CustomPricingBar({ usage }: { usage: RuntimeUsage[] }) {
   const { t } = useT("runtimes");
   const [dialogOpen, setDialogOpen] = useState(false);
+  // Observe server pricing resolutions as well as custom overrides so the
+  // bar appears only after the server confirms a model has no rate.
+  usePricingSnapshot(usage);
   // Boolean (not the object) so the selector stays referentially stable.
   const hasOverrides = useCustomPricingStore(
     (s) => Object.keys(s.pricings).length > 0,
@@ -580,10 +628,6 @@ function CostByBlock({
 }) {
   const { t } = useT("runtimes");
   const [tab, setTab] = useState<"agent" | "model">("agent");
-  // Memo dep — same reason as WhenChart: aggregateCostBy{Agent,Model} call
-  // estimateCost, which now reads the override store.
-  const pricings = useCustomPricingStore((s) => s.pricings);
-
   // by-agent is server-side aggregation (fetched lazily on tab activation).
   // by-model derives from the daily cache the parent already has — free.
   const { data: byAgentRows = [] } = useQuery({
@@ -591,17 +635,27 @@ function CostByBlock({
     enabled: tab === "agent",
   });
 
+  // Memo dep — same reason as WhenChart: aggregateCostBy{Agent,Model} call
+  // estimateCost, which consults the server pricing cache and override store.
+  const pricingSubjects = useMemo(
+    () => [...usage, ...byAgentRows],
+    [usage, byAgentRows],
+  );
+  const pricing = usePricingSnapshot(pricingSubjects, {
+    includeBareModels: true,
+  });
+
   const wsId = useWorkspaceId();
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
 
-  const byAgent = useMemo(
-    () => aggregateCostByAgent(byAgentRows),
-    [byAgentRows, pricings],
-  );
-  const byModel = useMemo(
-    () => aggregateCostByModel(usage),
-    [usage, pricings],
-  );
+  const byAgent = useMemo(() => {
+    void pricing;
+    return aggregateCostByAgent(byAgentRows);
+  }, [byAgentRows, pricing]);
+  const byModel = useMemo(() => {
+    void pricing;
+    return aggregateCostByModel(usage);
+  }, [usage, pricing]);
 
   const caption =
     tab === "agent"
@@ -683,11 +737,21 @@ function CostByList({
       </p>
     );
   }
-  const maxCost = rows.reduce((m, r) => Math.max(m, r.cost), 0);
+  const maxCost = rows.reduce(
+    (m, r) => (r.costStatus === "unavailable" ? m : Math.max(m, r.cost)),
+    0,
+  );
   return (
     <div className="space-y-2">
       {rows.map((row) => {
-        const pct = maxCost > 0 ? (row.cost / maxCost) * 100 : 0;
+        const pct =
+          row.costStatus === "unavailable" || maxCost <= 0
+            ? 0
+            : (row.cost / maxCost) * 100;
+        const costLabel =
+          row.costStatus === "unavailable"
+            ? "—"
+            : `${row.costStatus === "partial" ? "≥" : ""}$${row.cost.toFixed(2)}`;
         return (
           <div
             key={row.key}
@@ -704,7 +768,7 @@ function CostByList({
               {formatTokens(row.tokens)}
             </div>
             <div className="text-right text-body font-medium tabular-nums">
-              ${row.cost.toFixed(2)}
+              {costLabel}
             </div>
           </div>
         );

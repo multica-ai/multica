@@ -61,6 +61,10 @@ func TestPriceForRuntimeModelCursorRates(t *testing.T) {
 		{"claude-fable-5-2-xhigh", 8, 40, 0.2, 10},
 		{"gpt-5.5-high-fast", 12.5, 75, 1.25, 0},
 		{"gemini-3.6-flash-high", 1.5, 7.5, 0.15, 0},
+		{"google/gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
+		{"google/gemini-3.6-flash-high", 1.5, 7.5, 0.15, 0},
+		{"custom:google/gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
+		{"openai/gpt-5.5-latest", 5, 30, 0.5, 0},
 		{"gemini-3.5-flash", 1.5, 9, 0.15, 0},
 		{"gemini-4-hydrogen-high", 1.5, 7.5, 0.075, 0},
 		{"gemini-4-hydrogen-xhigh", 1.5, 7.5, 0.075, 0},
@@ -85,6 +89,7 @@ func TestPriceForRuntimeModelCursorFastNeverBorrowsStandardRate(t *testing.T) {
 		"kimi-k3-fast",
 		"gemini-4-argon-fast",
 		"gemini-4-hydrogen-high-fast",
+		"google/gemini-3.6-flash-fast",
 	} {
 		if got, ok := PriceForRuntimeModel("cursor", model); ok {
 			t.Errorf("PriceForRuntimeModel(cursor, %q) = %+v; want unmapped", model, got)
@@ -113,9 +118,7 @@ func TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor(t *testing.T) {
 // Claude are stripped, the version is a major or major.minor number, and
 // only the antigravity provider gets the rewrite — the non-Antigravity rows
 // stay pinned unmapped by
-// TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor. Mirrors the
-// antigravity branch of pricingCandidates in
-// packages/views/runtimes/utils.ts.
+// TestPriceForRuntimeModelKeepsCursorParsingScopedToCursor.
 func TestPriceForRuntimeModelAntigravityClaudeEffort(t *testing.T) {
 	for _, tc := range []struct {
 		model string

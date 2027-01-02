@@ -370,6 +370,10 @@ docker compose -f docker-compose.selfhost.yml down
 
 ## 업그레이드
 
+<Callout type="info">
+**업그레이드 순서:** 데스크톱 클라이언트를 업데이트하기 전에 셀프 호스트 서버를 먼저 업그레이드하세요. 비용 추정치는 서버에서 가져옵니다(`POST /api/usage/prices`). 예전 서버에 연결된 최신 데스크톱 앱에서는 서버를 업그레이드하기 전까지 모델 단가 기반 비용이 `—`로 표시됩니다.
+</Callout>
+
 <Steps>
 <Step>
 
