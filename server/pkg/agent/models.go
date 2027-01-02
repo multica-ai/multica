@@ -2161,11 +2161,13 @@ func discoverReasonixModels(ctx context.Context, runtimeCmd Command) ([]Model, e
 }
 
 // discoverKiroModels spins up a throwaway `kiro-cli acp` process and parses
-// the models block Kiro returns from session/new.
+// the models block Kiro returns from session/new. It launches Kiro exactly like
+// a task run so both reach the same engine; see kiroACPLaunchArgs.
 func discoverKiroModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
 	return discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
 		defaultBin:   "kiro-cli",
-		clientName:   "multica-model-discovery",
+		clientName:   kiroACPClientName,
+		acpArgs:      kiroACPLaunchArgs(),
 		tmpdirPrefix: "multica-kiro-discovery-",
 		enrich:       enrichKiroModelThinking,
 	})

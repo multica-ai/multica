@@ -126,6 +126,51 @@ done
 	}
 }
 
+// Kiro CLI 3 picks its `acp` engine from the launch flags and the ACP client
+// name. This fake does the same, so discovery only sees the catalog runs use
+// when it launches Kiro the way a run does (GH #14200).
+func TestDiscoverKiroModelsUsesTheRunEngine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	t.Parallel()
+	script := `#!/bin/sh
+args="$*"
+engine=v3
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      case "$line" in
+        *'"name":"multica-agent-sdk"'*) [ "$args" = "acp --trust-all-tools" ] && engine=v2 ;;
+      esac
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"method":"session/new"'*)
+      if [ "$engine" = v2 ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"discovery","models":{"currentModelId":"retired","availableModels":[{"modelId":"current-a"},{"modelId":"current-b"}]}}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"discovery","configOptions":[{"id":"model","currentValue":"retired","options":[{"value":"retired"}]}]}}\n' "$id"
+      fi ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id" ;;
+  esac
+done
+`
+	fake := filepath.Join(t.TempDir(), "kiro-cli")
+	writeTestExecutable(t, fake, []byte(script))
+	catalog, err := ListModels(context.Background(), "kiro", Command{Path: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(catalog.Models))
+	for _, model := range catalog.Models {
+		ids = append(ids, model.ID)
+	}
+	if want := []string{"current-a", "current-b"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("models = %v, want the run engine's catalog %v", ids, want)
+	}
+}
+
 func TestKiroBackendAppliesEffortBeforePrompt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLI is a shell script")
