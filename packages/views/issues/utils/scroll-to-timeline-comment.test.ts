@@ -68,11 +68,61 @@ describe("scrollToTimelineComment", () => {
     expect(container.scrollTop).toBe(4750);
   });
 
-  it("yields immediately when the user scrolls during alignment", async () => {
+  it("keeps a root landing aligned across a late image measurement", async () => {
+    const container = document.createElement("div");
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+    Object.defineProperty(container, "clientHeight", { value: 600 });
+    Object.defineProperty(container, "scrollHeight", { value: 10000 });
+    document.body.append(container);
+    let top = 5000;
+    const el = anchor(container, top);
+    el.getBoundingClientRect = () => new DOMRect(0, top - container.scrollTop, 400, 100);
+    const image = document.createElement("img");
+    Object.defineProperty(image, "complete", { get: () => top !== 5000 });
+    el.append(image);
+    container.append(el);
+    const onComplete = vi.fn();
+    const stop = scrollToTimelineComment({
+      container, virtualizer: null, index: 0, commentId: "target", settleRoot: true, onComplete,
+    });
+    try {
+      for (let i = 0; i < 12; i++) await frame();
+      expect(onComplete).not.toHaveBeenCalled();
+      top = 5200;
+      for (let i = 0; i < 30 && !onComplete.mock.calls.length; i++) await frame();
+      expect(container.scrollTop).toBe(4950);
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    } finally { stop(); }
+  });
+
+  it("does not hold a root landing for an offscreen lazy image", async () => {
+    const container = document.createElement("div");
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+    Object.defineProperty(container, "clientHeight", { value: 600 });
+    Object.defineProperty(container, "scrollHeight", { value: 10000 });
+    document.body.append(container);
+    const el = anchor(container, 5000);
+    const image = document.createElement("img");
+    Object.defineProperty(image, "complete", { value: false });
+    Object.defineProperty(image, "loading", { value: "lazy" });
+    image.getBoundingClientRect = () => new DOMRect(0, 2000, 400, 100);
+    el.append(image);
+    container.append(el);
+    const onComplete = vi.fn();
+    const stop = scrollToTimelineComment({ container, virtualizer: null, index: 0, commentId: "target", settleRoot: true, onComplete });
+    try {
+      for (let i = 0; i < 30 && !onComplete.mock.calls.length; i++) await frame();
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(container.scrollTop).toBe(4750);
+    } finally { stop(); }
+  });
+
+  it.each([false, true])("yields immediately when the user scrolls during alignment (root settle %s)", async (settleRoot) => {
     const container = document.createElement("div");
     container.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
     Object.defineProperty(container, "clientHeight", { value: 600 });
     document.body.append(container);
+    Object.defineProperty(container, "scrollHeight", { value: 10000 });
     let driftingTop = 5000;
     const el = document.createElement("div");
     el.id = "comment-target";
@@ -81,7 +131,7 @@ describe("scrollToTimelineComment", () => {
 
     const onComplete = vi.fn();
     const onUserCancel = vi.fn();
-    scrollToTimelineComment({ container, virtualizer: null, index: 0, commentId: "target", onComplete, onUserCancel });
+    scrollToTimelineComment({ container, virtualizer: null, index: 0, commentId: "target", settleRoot, onComplete, onUserCancel });
     await frame();
     await frame();
 
