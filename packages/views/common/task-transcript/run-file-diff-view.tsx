@@ -342,6 +342,11 @@ function RunFiles({
         <span className="min-w-0 truncate text-caption font-medium">
           {t(($) => $.transcript.files_title)}
         </span>
+        {annotations && !collection?.detailsHidden ? (
+          <span className="hidden min-w-0 truncate text-caption text-muted-foreground @[36rem]/file-diff:inline">
+            · {t(($) => $.transcript.files_annotate_hint)}
+          </span>
+        ) : null}
         <div className="ml-auto flex items-center gap-1.5">
           {hasFiles ? (
             <DiffExpandControls

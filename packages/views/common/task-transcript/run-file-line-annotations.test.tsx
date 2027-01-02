@@ -29,8 +29,9 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 // Who receives the reply is the issues suite's concern; here it reaches the agent.
+const triggerPreview = vi.hoisted(() => vi.fn((_: { content: string }) => ({ agents: [], blocked: [], hasAllMembersMention: false, isCurrent: true })));
 vi.mock("../../issues/hooks/use-comment-trigger-preview", () => ({
-  useCommentTriggerPreview: () => ({ agents: [], blocked: [], hasAllMembersMention: false, isCurrent: true }),
+  useCommentTriggerPreview: triggerPreview,
   commentTriggerPreviewSignature: (content: string) => content,
 }));
 // A plain textarea stands in for the rich note editor.
@@ -156,7 +157,7 @@ afterEach(() => {
 });
 
 describe("annotating a run's changed lines", () => {
-  it("adds a note on a line: marker, note card and file count, stored with its anchor", async () => {
+  it("adds a note on a line: a Pending card under the line, the file count, and the stored anchor", async () => {
     renderPanel();
     await openFile();
     const line = await screen.findByRole("button", { name: "Annotate new line 1" });
@@ -164,9 +165,16 @@ describe("annotating a run's changed lines", () => {
     fireEvent.pointerUp(document);
 
     const composer = await screen.findByTestId("run-diff-annotation-composer");
-    expect(composer).toHaveTextContent("src/client.ts · line 1 (after)");
+    // A GitHub-style form: the header names the line; the code is not quoted again.
+    expect(composer).toHaveTextContent("Comment on line +1");
+    expect(composer).not.toHaveTextContent("new");
+    expect(within(composer).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    expect(within(composer).getByRole("button", { name: "Send" })).toBeDisabled();
     const add = within(composer).getByRole("button", { name: "Add annotation" });
     expect(add).toBeDisabled();
+    // Split view: the form sits in the after side's column, the before column stays empty.
+    const row = composer.closest("[data-diff-thread-row]")!;
+    expect(row.firstElementChild).toHaveAttribute("aria-hidden");
     fireEvent.change(within(composer).getByLabelText("Comment"), { target: { value: "Use a constant." } });
     fireEvent.click(add);
 
@@ -179,12 +187,62 @@ describe("annotating a run's changed lines", () => {
     });
     expect(useCommentDraftStore.getState().drafts[draftKey]?.replyTarget?.commentId).toBe("result-1");
     expect(screen.queryByTestId("run-diff-annotation-composer")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit annotation 1" })).toBeInTheDocument();
-    expect(screen.getByTestId("run-diff-annotation-card")).toHaveTextContent("Use a constant.");
+    const card = screen.getByTestId("run-diff-annotation-card");
+    expect(card).toHaveTextContent("You");
+    expect(card).toHaveTextContent("Pending");
+    expect(card).toHaveTextContent("#1");
+    expect(card).toHaveTextContent("line +1");
+    expect(card).toHaveTextContent("Use a constant.");
+    expect(within(card).getByRole("button", { name: "Annotation 1 actions" })).toBeInTheDocument();
     expect(screen.getByTestId("run-file-diff-note-count")).toHaveTextContent("1 annotation");
     expect(screen.getByTestId("run-annotation-bar")).toHaveTextContent("Reply to Fixture Worker in “Fix the client”");
     // Focus goes back to the line after Add.
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
+  });
+
+  it("previews the reply's recipients with the note being written, before it is added", async () => {
+    renderPanel();
+    await openFile();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "Annotate new line 1" }), { button: 0 });
+    fireEvent.pointerUp(document);
+    const form = await screen.findByTestId("run-diff-annotation-composer");
+    fireEvent.change(within(form).getByLabelText("Comment"), { target: { value: "Name it after the package." } });
+    await waitFor(() =>
+      expect(triggerPreview.mock.calls.some(([args]) => args.content.includes("Name it after the package."))).toBe(true),
+    );
+  });
+
+  it("edits and deletes a saved note from its menu", async () => {
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    await openFile();
+    const card = await screen.findByTestId("run-diff-annotation-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Annotation 1 actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+
+    const form = await screen.findByTestId("run-diff-annotation-composer");
+    expect(form).toHaveTextContent("Pending");
+    expect(within(form).getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText("Comment"), { target: { value: "Keep the old name, please." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(useCommentDraftStore.getState().getAnnotations(draftKey)[0]?.note).toBe("Keep the old name, please.");
+
+    const saved = await screen.findByTestId("run-diff-annotation-card");
+    fireEvent.click(within(saved).getByRole("button", { name: "Annotation 1 actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(0);
+    expect(screen.queryByTestId("run-diff-annotation-card")).not.toBeInTheDocument();
+  });
+
+  it("counts every note it will send on the form's Send button", async () => {
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote({ quote: "q", diff: { ...savedNote().diff!, start: { side: "before", line: 1 }, end: { side: "before", line: 1 }, before: [1, 1], after: undefined } }));
+    renderPanel();
+    await openFile();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "Annotate new line 1" }), { button: 0 });
+    fireEvent.pointerUp(document);
+    const form = await screen.findByTestId("run-diff-annotation-composer");
+    fireEvent.change(within(form).getByLabelText("Comment"), { target: { value: "And this." } });
+    expect(within(form).getByRole("button", { name: "Send all 2" })).toBeEnabled();
   });
 
   it("cancels with Esc and keeps the draft untouched", async () => {
