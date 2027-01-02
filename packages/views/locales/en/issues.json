@@ -704,6 +704,24 @@
     "task_tree_expand_one": "Expand {{identifier}} ({{count}} sub-issue)",
     "task_tree_expand_other": "Expand {{identifier}} ({{count}} sub-issues)"
   },
+  "workflow_history": {
+    "title": "Workflow history",
+    "elapsed": "Elapsed",
+    "execution": "Execution",
+    "wait": "Review wait",
+    "retries": "Failure retries",
+    "rework": "Review returns",
+    "unknown": "Unknown",
+    "partial": "Some records are missing. Only recorded events are shown.",
+    "outcome": "Outcome",
+    "returned": "Sent back",
+    "cleared": "Cleared by {{name}}",
+    "reply": "Reply to {{file}}",
+    "review_file": "Review reply to",
+    "current": "Current",
+    "retry": "Retry of {{id}}",
+    "note": "Parallel runs count once. Review wait excludes execution. A finished run alone doesn’t establish a stage outcome."
+  },
   "timeline": {
     "loading": "Loading...",
     "load_failed": "Could not load activity.",

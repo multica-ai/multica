@@ -704,6 +704,24 @@
     "task_tree_expand_one": "Développer {{identifier}} ({{count}} sous-tâche)",
     "task_tree_expand_other": "Développer {{identifier}} ({{count}} sous-tâches)"
   },
+  "workflow_history": {
+    "title": "Historique du workflow",
+    "elapsed": "Durée totale",
+    "execution": "Exécution",
+    "wait": "Attente de revue",
+    "retries": "Relances après échec",
+    "rework": "Retours en revue",
+    "unknown": "Inconnu",
+    "partial": "Il manque des données. Seuls les événements enregistrés sont affichés.",
+    "outcome": "Résultat",
+    "returned": "Renvoyé",
+    "cleared": "Débloqué par {{name}}",
+    "reply": "Réponse à {{file}}",
+    "review_file": "Fichier commenté en revue",
+    "current": "En cours",
+    "retry": "Relance de {{id}}",
+    "note": "Les exécutions simultanées comptent une seule fois. L’attente de revue exclut l’exécution. La fin d’une exécution ne suffit pas à établir le résultat d’une étape."
+  },
   "timeline": {
     "loading": "Chargement...",
     "load_failed": "Impossible de charger l'activité.",

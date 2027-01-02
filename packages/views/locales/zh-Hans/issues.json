@@ -688,6 +688,24 @@
     "task_tree_collapse_other": "折叠 {{identifier}} 的 {{count}} 个子任务",
     "task_tree_expand_other": "展开 {{identifier}} 的 {{count}} 个子任务"
   },
+  "workflow_history": {
+    "title": "工作流历史",
+    "elapsed": "总耗时",
+    "execution": "运行耗时",
+    "wait": "等待审核",
+    "retries": "失败后重试",
+    "rework": "审核退回",
+    "unknown": "未知",
+    "partial": "部分记录缺失，仅显示有记录的事件。",
+    "outcome": "阶段结果",
+    "returned": "已退回",
+    "cleared": "{{name}} 解除了阻塞",
+    "reply": "回复 {{file}}",
+    "review_file": "审核回复对应的文件",
+    "current": "当前",
+    "retry": "重试 {{id}}",
+    "note": "并行运行的重叠时间只算一次。等待审核时长扣除运行时间。仅凭运行结束无法判断阶段结果。"
+  },
   "timeline": {
     "loading": "加载中...",
     "load_failed": "无法加载动态。",
