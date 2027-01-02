@@ -423,4 +423,84 @@ describe("annotating a run's changed lines", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "2 annotations" })).not.toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(countBtn));
   });
+
+  it("expands a collapsed directory group and returns focus to the annotated line on Escape", async () => {
+    const user = userEvent.setup();
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    await openFile();
+    await screen.findByRole("button", { name: "Annotate new line 1" });
+
+    const groupBtn = screen.getByRole("button", { name: /repo/ });
+    const groupPanel = document.getElementById(groupBtn.getAttribute("aria-controls")!)!;
+    await user.click(groupBtn);
+    expect(groupBtn).toHaveAttribute("aria-expanded", "false");
+    expect(groupPanel).toHaveAttribute("hidden");
+
+    await user.click(screen.getByRole("button", { name: "1 annotation" }));
+    expect(await screen.findByRole("dialog", { name: "1 annotation" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "1 annotation" })).not.toBeInTheDocument());
+    await waitFor(() => expect(groupBtn).toHaveAttribute("aria-expanded", "true"));
+    expect(groupPanel).not.toHaveAttribute("hidden");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
+  });
+
+  it("expands both a collapsed directory group and collapsed file on Escape from the annotation list", async () => {
+    const user = userEvent.setup();
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    const title = await screen.findByTitle("repo / src/client.ts");
+    const fileBtn = title.closest("button")!;
+    expect(fileBtn).toHaveAttribute("aria-expanded", "false");
+
+    const groupBtn = screen.getByRole("button", { name: /repo/ });
+    await user.click(groupBtn);
+    expect(groupBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "1 annotation" }));
+    expect(await screen.findByRole("dialog", { name: "1 annotation" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(groupBtn).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(fileBtn).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
+  });
+
+  it("expands a collapsed directory group when editing an annotation from the list", async () => {
+    const user = userEvent.setup();
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    await openFile();
+    await screen.findByRole("button", { name: "Annotate new line 1" });
+
+    const groupBtn = screen.getByRole("button", { name: /repo/ });
+    await user.click(groupBtn);
+    expect(groupBtn).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "1 annotation" }));
+    await user.click(await screen.findByRole("button", { name: "Edit annotation 1" }));
+
+    await waitFor(() => expect(groupBtn).toHaveAttribute("aria-expanded", "true"));
+    const composer = await screen.findByTestId("run-diff-annotation-composer");
+    expect(within(composer).getByRole("textbox")).toBeInTheDocument();
+  });
+
+  it("wraps the file card header on narrow containers when annotations are present", async () => {
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel({ narrow: true });
+    const pill = await screen.findByTestId("run-file-diff-note-count");
+    expect(pill).toHaveTextContent("1 annotation");
+    expect(pill.className).toContain("ml-5");
+    expect(pill.className).toContain("@[480px]/file-diff:ml-0");
+    const header = pill.parentElement!;
+    expect(header.className).toContain("flex-wrap");
+    expect(header.className).toContain("@[480px]/file-diff:flex-nowrap");
+    const title = within(header).getByTitle("repo / src/client.ts");
+    const trigger = title.closest("button")!;
+    expect(trigger.className).toContain("overflow-hidden");
+    expect(trigger.parentElement!.className).toContain("basis-full");
+    expect(trigger.parentElement!.className).toContain("@[480px]/file-diff:basis-auto");
+  });
 });

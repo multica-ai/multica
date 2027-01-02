@@ -720,9 +720,17 @@ function useLineSelection({
     const target = find();
     if (target) {
       target.focus({ preventScroll: false });
-      setActiveKey(pendingFocus.key);
-      setPendingFocus(null);
-      return;
+      if (document.activeElement === target) {
+        setActiveKey(pendingFocus.key);
+        setPendingFocus(null);
+        return;
+      }
+      const frame = requestAnimationFrame(() => {
+        find()?.focus({ preventScroll: false });
+        setActiveKey(pendingFocus.key);
+        setPendingFocus(null);
+      });
+      return () => cancelAnimationFrame(frame);
     }
     // A virtualized line may not be mounted yet: bring it into view, then retry.
     const slot = latest.current.slots.find((candidate) => candidate.key === pendingFocus.key);
