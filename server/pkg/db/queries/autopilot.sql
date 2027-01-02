@@ -37,7 +37,24 @@ WHERE a.workspace_id = $1
     (sqlc.narg('status')::text IS NULL AND a.status <> 'archived')
     OR a.status = sqlc.narg('status')
   )
+  AND (sqlc.narg('metadata_filter')::jsonb IS NULL OR a.metadata @> sqlc.narg('metadata_filter')::jsonb)
 ORDER BY a.created_at DESC;
+
+-- name: SetAutopilotMetadataKey :one
+-- Atomically sets one metadata key, so concurrent writers of different keys
+-- never overwrite each other.
+UPDATE autopilot SET
+    metadata = jsonb_set(metadata, ARRAY[sqlc.arg('key')::text], sqlc.arg('value')::jsonb),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
+-- name: DeleteAutopilotMetadataKey :one
+UPDATE autopilot SET
+    metadata = metadata - sqlc.arg('key')::text,
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
 
 -- name: GetAutopilot :one
 SELECT * FROM autopilot

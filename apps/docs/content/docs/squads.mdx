@@ -137,6 +137,12 @@ You can export any squad you can access into a portable `.squad` package (a stan
 - **Export from the app**: open **Export squad** from a squad's row menu or detail page to select which members and linked skills to include, download a `.squad` archive, or use **Copy to workspace** to hand the package straight into another workspace's import flow.
 - **Import with an agent**: click **+** on the Squads page and choose **Import squad**. Upload a `.squad`/`.zip` archive, select a local folder containing `SQUAD.md`, or paste a public GitHub URL, pick an agent in this workspace, and add optional customization notes. Multica creates an issue assigned to that agent, which reads the package, asks about workspace-specific mappings (runtimes, member slots, skill conflicts) if needed, and reconstructs the skills, agents, and squad. Pick an agent you own that runs on your own runtime: new agents belong to that runtime's owner and get **Only me** access unless you ask for wider access.
 
+## Group and filter with metadata [#metadata]
+
+Add key-value metadata such as `team` = `payments` in the **Metadata** section of a squad's page. Anyone who can edit the squad can change it. You can then pick its values in the list's filter menu and group the list by a key in the display menu.
+
+Metadata only describes a squad: it isn't added to the instructions of a run. Everyone who can see the squad can read it, so don't store secrets in it.
+
 ## Using the CLI
 
 ```bash

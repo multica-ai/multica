@@ -163,6 +163,7 @@ func init() {
 	agentCmd.AddCommand(agentAvatarCmd)
 	agentCmd.AddCommand(agentSkillsCmd)
 	agentCmd.AddCommand(agentEnvCmd)
+	agentCmd.AddCommand(newMetadataCmd(metadataResource{noun: "agent", basePath: "/api/agents", resolve: literalID}))
 
 	agentSkillsCmd.AddCommand(agentSkillsListCmd)
 	agentSkillsCmd.AddCommand(agentSkillsSetCmd)
@@ -174,6 +175,7 @@ func init() {
 
 	// agent list
 	agentListCmd.Flags().String("output", "table", "Output format: table or json")
+	agentListCmd.Flags().StringSlice("metadata", nil, metadataFilterUsage)
 	agentListCmd.Flags().Bool("include-archived", false, "Include archived agents")
 
 	// agent get
@@ -583,6 +585,9 @@ func runAgentList(cmd *cobra.Command, _ []string) error {
 	params.Set("workspace_id", client.WorkspaceID)
 	if v, _ := cmd.Flags().GetBool("include-archived"); v {
 		params.Set("include_archived", "true")
+	}
+	if err := setMetadataFilterParam(cmd, params); err != nil {
+		return err
 	}
 	path := "/api/agents"
 	if len(params) > 0 {

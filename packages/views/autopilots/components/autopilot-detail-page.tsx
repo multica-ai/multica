@@ -12,6 +12,7 @@ import { isRunSkippedByLimit } from "@multica/core/billing";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import {
   useUpdateAutopilot,
+  useWriteAutopilotMetadata,
   useDeleteAutopilot,
   useCreateAutopilotTrigger,
   useDeleteAutopilotTrigger,
@@ -66,6 +67,7 @@ import { browserTimezone } from "../../common/timezone-select";
 import { cronFields, parseCron, toCron } from "./schedule-editor/cron-mapping";
 import { useDescribeSchedule } from "./schedule-editor/describe";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
+import { MetadataPanelSection } from "../../common/metadata-editor";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useScheduleSubmitGate } from "./schedule-editor/validate";
 import type {
@@ -1040,6 +1042,13 @@ function AutopilotProperties({ autopilot, canWrite }: { autopilot: Autopilot; ca
   );
 }
 
+function AutopilotMetadata({ autopilot, canWrite }: { autopilot: Autopilot; canWrite: boolean }) {
+  const { mutateAsync } = useWriteAutopilotMetadata(autopilot.id);
+  // Older servers omit the field and have no endpoint to write it.
+  if (!autopilot.metadata) return null;
+  return <MetadataPanelSection metadata={autopilot.metadata} canWrite={canWrite} onWrite={mutateAsync} />;
+}
+
 /** One line on what the autopilot does: when it fires, then what the run produces. */
 function useAutopilotSummary(autopilot: Autopilot | null, triggers: AutopilotTrigger[]) {
   const { t } = useT("autopilots");
@@ -1241,9 +1250,12 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
         </>
       }
       panel={
-        <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
-          <AutopilotProperties autopilot={autopilot} canWrite={canWrite} />
-        </ObjectPanelSection>
+        <>
+          <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
+            <AutopilotProperties autopilot={autopilot} canWrite={canWrite} />
+          </ObjectPanelSection>
+          <AutopilotMetadata autopilot={autopilot} canWrite={canWrite} />
+        </>
       }
     >
       <div className={OBJECT_PAGE_BODY}>

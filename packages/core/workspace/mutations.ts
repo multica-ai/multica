@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { forgetLocalSearchIndex } from "../search-index/instance";
 import type { Workspace } from "../types";
+import type { MetadataWrite } from "../metadata";
+import { useWorkspaceId } from "../hooks";
 import { api } from "../api";
 import { defaultStorage } from "../platform/storage";
 import { clearWorkspaceStorage } from "../platform/storage-cleanup";
@@ -194,5 +196,33 @@ export function useSetWorkspacePinned() {
       if (context?.previous) qc.setQueryData(workspaceKeys.list(), context.previous);
     },
     onSettled: () => { void qc.invalidateQueries({ queryKey: workspaceKeys.list() }); },
+  });
+}
+
+/** Sets one metadata key, or deletes it when `value` is null. */
+export function useWriteAgentMetadata(id: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ key, value }: MetadataWrite) =>
+      value === null
+        ? api.deleteAgentMetadataKey(id, key)
+        : api.setAgentMetadataKey(id, key, value),
+    // The agent detail query lives under the list key.
+    onSettled: () => qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) }),
+  });
+}
+
+/** Sets one metadata key, or deletes it when `value` is null. */
+export function useWriteSquadMetadata(id: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ key, value }: MetadataWrite) =>
+      value === null
+        ? api.deleteSquadMetadataKey(id, key)
+        : api.setSquadMetadataKey(id, key, value),
+    // The squad detail query lives under the list key.
+    onSettled: () => qc.invalidateQueries({ queryKey: workspaceKeys.squads(wsId) }),
   });
 }

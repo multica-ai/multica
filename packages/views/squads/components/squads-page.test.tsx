@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Squad } from "@multica/core/types";
 import {
   useSquadImportHandoffStore,
   type SquadsScope,
 } from "@multica/core/squads/stores";
+import { metadataToken } from "@multica/core/metadata";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { SquadsPage } from "./squads-page";
@@ -19,7 +20,9 @@ const mocks = vi.hoisted(() => ({
     sortField: "name",
     sortDirection: "asc",
     hiddenColumns: [] as string[],
-    filters: { leaders: [] as string[], creators: [] as string[] },
+    filters: { leaders: [] as string[], creators: [] as string[], metadata: [] as string[] },
+    groupBy: "",
+    setGroupBy: vi.fn(),
     setScope: vi.fn(),
     toggleSort: vi.fn(),
     setSortField: vi.fn(),
@@ -107,7 +110,8 @@ beforeEach(() => {
   mocks.squads = [squad("s1", "Strike Team", "me"), squad("s2", "Design Crew", "someone")];
   mocks.v1Enabled = false;
   mocks.viewState.scope = "all";
-  mocks.viewState.filters = { leaders: [], creators: [] };
+  mocks.viewState.filters = { leaders: [], creators: [], metadata: [] };
+  mocks.viewState.groupBy = "";
   mocks.viewState.setScope.mockReset();
   mocks.viewState.clearFilters.mockReset();
   mocks.openModal.mockReset();
@@ -156,7 +160,7 @@ describe("SquadsPage header", () => {
 
   it("names the active filter count on the filter control, and Reset clears the filters", async () => {
     const user = userEvent.setup();
-    mocks.viewState.filters = { leaders: ["agent-s1"], creators: ["me"] };
+    mocks.viewState.filters = { leaders: ["agent-s1"], creators: ["me"], metadata: [] };
     renderPage();
 
     expect(screen.getByRole("button", { name: "2 filters" })).toBeInTheDocument();
@@ -228,5 +232,41 @@ describe("SquadsPage header", () => {
 
     await user.click(within(intro).getByRole("button", { name: "Import squad" }));
     expect(mocks.openModal).toHaveBeenCalledWith("import-squad");
+  });
+});
+
+describe("SquadsPage metadata", () => {
+  beforeEach(() => {
+    mocks.squads = [
+      { ...squad("s1", "Strike Team", "me"), metadata: { team: "payments" } },
+      { ...squad("s2", "Design Crew", "me"), metadata: { team: "platform" } },
+      { ...squad("s3", "New Squad", "me"), metadata: {} },
+    ];
+  });
+
+  it("groups squads by a metadata key", () => {
+    mocks.viewState.groupBy = "team";
+    renderPage();
+    expect(screen.getAllByText(/^(payments|platform|No value)$/).map((label) => label.textContent)).toEqual([
+      "payments",
+      "platform",
+      "No value",
+    ]);
+  });
+
+  it("filters squads by a metadata value", () => {
+    mocks.viewState.filters = { leaders: [], creators: [], metadata: [metadataToken("team", "platform")] };
+    renderPage();
+    expect(screen.getByText("Design Crew")).toBeInTheDocument();
+    expect(screen.queryByText("Strike Team")).toBeNull();
+    expect(screen.getByRole("button", { name: "1 filter" })).toBeInTheDocument();
+  });
+
+  it("offers the metadata values in the filter menu", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Metadata" }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /payments/ }));
+    expect(mocks.viewState.toggleFilter).toHaveBeenCalledWith("metadata", metadataToken("team", "payments"));
   });
 });

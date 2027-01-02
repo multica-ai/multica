@@ -2,6 +2,7 @@
 
 import type { Autopilot } from "@multica/core/types";
 import type { AutopilotListFilters } from "@multica/core/autopilots/stores";
+import { matchesMetadataFilter } from "@multica/core/metadata";
 import { useActorName } from "@multica/core/workspace/hooks";
 import {
   DropdownMenu,
@@ -14,6 +15,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
+import { MetadataFilterSubmenu } from "../../common/metadata-filter";
 import { useT } from "../../i18n";
 import { CollectionFilterButton } from "../../layout/collection-page";
 
@@ -34,6 +36,7 @@ export function countActiveFilterDimensions(
   if (filters.modes.length > 0) count++;
   if (filters.triggerKinds.length > 0) count++;
   if (filters.creators.length > 0) count++;
+  if (filters.metadata.length > 0) count++;
   return count;
 }
 
@@ -48,7 +51,8 @@ export function matchesAutopilotFilters(
     passes(filters.assignees, [actorFilterValue(a.assignee_type, a.assignee_id)]) &&
     passes(filters.modes, [a.execution_mode]) &&
     passes(filters.triggerKinds, a.trigger_kinds ?? []) &&
-    passes(filters.creators, [actorFilterValue(a.created_by_type, a.created_by_id)])
+    passes(filters.creators, [actorFilterValue(a.created_by_type, a.created_by_id)]) &&
+    matchesMetadataFilter(a.metadata, filters.metadata)
   );
 }
 
@@ -243,6 +247,12 @@ export function AutopilotFilterMenu({
             )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+
+        <MetadataFilterSubmenu
+          metadatas={allRows.map((row) => row.metadata)}
+          selected={filters.metadata}
+          onToggle={(token) => onToggleFilter("metadata", token)}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );

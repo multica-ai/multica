@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"mime"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,8 +40,16 @@ func runSquadList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
+	params := url.Values{}
+	if err := setMetadataFilterParam(cmd, params); err != nil {
+		return err
+	}
+	path := "/api/squads"
+	if len(params) > 0 {
+		path += "?" + params.Encode()
+	}
 	var squads []map[string]any
-	if err := client.GetJSON(ctx, "/api/squads", &squads); err != nil {
+	if err := client.GetJSON(ctx, path, &squads); err != nil {
 		return fmt.Errorf("list squads: %w", err)
 	}
 
@@ -853,6 +862,7 @@ func runSquadExport(cmd *cobra.Command, args []string) error {
 func init() {
 	// list
 	squadListCmd.Flags().String("output", "table", "Output format: table or json")
+	squadListCmd.Flags().StringSlice("metadata", nil, metadataFilterUsage)
 
 	// get
 	squadGetCmd.Flags().String("output", "table", "Output format: table or json")
@@ -929,4 +939,5 @@ func init() {
 	squadCmd.AddCommand(squadDeleteCmd)
 	squadCmd.AddCommand(squadMemberCmd)
 	squadCmd.AddCommand(squadActivityCmd)
+	squadCmd.AddCommand(newMetadataCmd(metadataResource{noun: "squad", basePath: "/api/squads", resolve: literalID}))
 }

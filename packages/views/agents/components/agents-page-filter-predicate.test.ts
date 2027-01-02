@@ -8,6 +8,7 @@ import {
   EMPTY_AGENT_FILTERS,
   type AgentListFilters,
 } from "@multica/core/agents/stores";
+import { metadataToken } from "@multica/core/metadata";
 import {
   matchesAgentSearch,
   rowMatchesFilters,
@@ -255,5 +256,15 @@ describe("matchesAgentSearch", () => {
     expect(matchesAgentSearch(chinese, "shzs")).toBe(true);
     expect(matchesAgentSearch(chinese, "daima")).toBe(true);
     expect(matchesAgentSearch(chinese, "fabu")).toBe(false);
+  });
+});
+
+describe("rowMatchesFilters metadata", () => {
+  it("matches any selected value of a key and requires every key", () => {
+    const row = makeRow({ metadata: { team: "payments", tier: 1 } });
+    const matches = (...metadata: string[]) => rowMatchesFilters(row, { ...EMPTY_AGENT_FILTERS, metadata });
+    expect(matches(metadataToken("team", "platform"), metadataToken("team", "payments"))).toBe(true);
+    expect(matches(metadataToken("team", "payments"), metadataToken("tier", 2))).toBe(false);
+    expect(matches(metadataToken("tier", "1"))).toBe(false);
   });
 });

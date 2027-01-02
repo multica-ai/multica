@@ -243,6 +243,7 @@ func guestAgentView(a AgentResponse) AgentResponse {
 		InvocationTargets:     []AgentInvocationTargetDTO{},
 		Skills:                []AgentSkillSummary{},
 		DisabledRuntimeSkills: []DisabledRuntimeSkill{},
+		Metadata:              map[string]any{},
 	}
 }
 
