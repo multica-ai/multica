@@ -12948,9 +12948,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// cancellation won the outer select. Result delivery is the linearization
 	// point: TerminalObserved must be published before that send, so checking it
 	// afterwards preserves a provider outcome without racing a flag read. A
-	// delivered non-authoritative result is still returned to the idle-watchdog
-	// caller for re-tagging; ordinary upstream cancellation deliberately ignores
-	// it and keeps the existing generic cancelled disposition.
+	// delivered result can still carry usage for completed turns even when
+	// the idle watchdog or upstream cancellation determines the final status.
 	awaitTerminalResult := func(trigger string) (result agent.Result, delivered, authoritative bool) {
 		if !handsOverTerminal {
 			return agent.Result{}, false, false
@@ -13071,14 +13070,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// upstream runCtx fired runCancel(); context.DeadlineExceeded is the
 		// drain deadline expiring on its own.
 		if errors.Is(drainCtx.Err(), context.Canceled) {
-			if result, delivered, authoritative := awaitTerminalResult("upstream_context"); authoritative || (delivered && result.Status == "cleanup_unconfirmed") {
+			result, delivered, authoritative := awaitTerminalResult("upstream_context")
+			if authoritative || (delivered && result.Status == "cleanup_unconfirmed") {
 				return result, toolCount.Load(), nil
-			} else if session.CleanupRequired && !delivered {
+			}
+			if session.CleanupRequired && !delivered {
 				return cleanupUnconfirmed()
 			}
 			return agent.Result{
 				Status: "cancelled",
 				Error:  "task cancelled by upstream context (server cancel or daemon shutdown)",
+				Usage:  result.Usage,
 			}, toolCount.Load(), nil
 		}
 		if session.CleanupRequired {

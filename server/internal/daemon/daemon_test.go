@@ -4662,6 +4662,10 @@ func TestExecuteAndDrain_PiWithoutTurnErrorKeepsUpstreamCancellation(t *testing.
 	script := "#!/bin/sh\n" +
 		"cat > /dev/null\n" +
 		`printf '%s\n' '{"type":"agent_start"}'` + "\n" +
+		`printf '%s\n' '{"type":"turn_start"}'` + "\n" +
+		`printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"test","stopReason":"toolUse","usage":{"input":17,"output":5,"cacheRead":3,"cacheWrite":2}}}'` + "\n" +
+		`printf '%s\n' '{"type":"turn_start"}'` + "\n" +
+		`printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"partial"}}'` + "\n" +
 		"exec sleep 300\n"
 	writeTestExecutable(t, fakePath, []byte(script))
 
@@ -4677,7 +4681,9 @@ func TestExecuteAndDrain_PiWithoutTurnErrorKeepsUpstreamCancellation(t *testing.
 	matched := make(chan struct{})
 	backend = waitForAgentMessageBackend{
 		Backend: backend,
-		match:   func(msg agent.Message) bool { return msg.Type == agent.MessageStatus },
+		match: func(msg agent.Message) bool {
+			return msg.Type == agent.MessageText && msg.Content == "partial"
+		},
 		onMatch: func() { close(matched) },
 		// Both Done and Result can become ready on cancellation. Pin the drain
 		// arm rather than requiring select to choose it over an aborted Result.
@@ -4711,7 +4717,7 @@ func TestExecuteAndDrain_PiWithoutTurnErrorKeepsUpstreamCancellation(t *testing.
 	case <-matched:
 		cancel()
 	case <-time.After(5 * time.Second):
-		t.Fatal("Pi never started")
+		t.Fatal("Pi never reached the turn after reporting usage")
 	}
 
 	select {
@@ -4724,6 +4730,13 @@ func TestExecuteAndDrain_PiWithoutTurnErrorKeepsUpstreamCancellation(t *testing.
 		}
 		if got.result.Status != "cancelled" || !strings.Contains(got.result.Error, "task cancelled by upstream context") {
 			t.Fatalf("result = %+v, want existing upstream cancellation", got.result)
+		}
+		if got.result.Output != "" || got.result.SessionID != "" {
+			t.Fatalf("cancelled result kept partial output or session: %+v", got.result)
+		}
+		want := agent.TokenUsage{InputTokens: 17, OutputTokens: 5, CacheReadTokens: 3, CacheWriteTokens: 2}
+		if len(got.result.Usage) != 1 || got.result.Usage["test"] != want {
+			t.Fatalf("usage = %+v, want the completed turn's usage for test: %+v", got.result.Usage, want)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("executeAndDrain did not return after upstream cancellation")
