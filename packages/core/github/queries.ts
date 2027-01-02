@@ -26,14 +26,16 @@ export const githubInstallationRepositoriesOptions = (
 ) =>
   infiniteQueryOptions({
     queryKey: githubKeys.repositories(wsId, installationId),
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       api.listGitHubInstallationRepositories(wsId, installationId, {
         page: pageParam,
         per_page: 100,
-      }),
+      }, signal),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => lastPage.next_page ?? undefined,
     enabled: !!wsId && !!installationId,
+    // GitHub does not tell us when access changes, so never reuse an old list.
+    gcTime: 0,
   });
 
 export type IssuePullRequestSummariesByIssue = Readonly<

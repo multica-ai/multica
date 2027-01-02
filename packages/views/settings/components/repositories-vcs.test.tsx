@@ -24,6 +24,7 @@ vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => workspace }))
 vi.mock("@multica/core/api", () => ({
   api: {
     listGitHubInstallations: vi.fn().mockResolvedValue({ installations: [], can_manage: false }),
+    listGitHubInstallationRepositories: vi.fn(),
     listVCSConnections: vi.fn(),
     listVCSConnectionRepositories: vi.fn(),
     updateWorkspace: vi.fn().mockResolvedValue({ id: "ws" }),
@@ -33,14 +34,29 @@ vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams: new URLSearchParams("tab=code") }),
 }));
 
+type ConnectionOverrides = Partial<{
+  connecting: boolean;
+  connect: () => Promise<boolean>;
+  connectExisting: () => Promise<boolean>;
+  connectNewInstall: () => Promise<boolean>;
+  connectedInstallationID: string;
+  reset: () => void;
+}>;
+
 function setup(
   vcsAvailable = true,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  overrides: ConnectionOverrides = {},
 ) {
   const user = userEvent.setup();
   const connection = {
-    connecting: false, connect: vi.fn(), connectExisting: vi.fn(), connectNewInstall: vi.fn(),
-    connectedInstallationID: "", reset: vi.fn(),
+    connecting: false,
+    connect: vi.fn(async () => true),
+    connectExisting: vi.fn(async () => true),
+    connectNewInstall: vi.fn(async () => true),
+    connectedInstallationID: "",
+    reset: vi.fn(),
+    ...overrides,
   };
   render(
     <QueryClientProvider client={client}>
@@ -195,6 +211,53 @@ describe("workspace repository discovery", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Gitea.*code\.example\.org/ }));
     expect(await screen.findByRole("checkbox", { name: /team\/mobile/ })).not.toBeChecked();
     expect(screen.queryByText("team/web")).toBeNull();
+    expect(api.updateWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("does not close a different picker when a delayed connect request finishes", async () => {
+    vi.mocked(api.listGitHubInstallations).mockResolvedValueOnce({
+      installations: [{
+        id: "gh-row", workspace_id: "ws", installation_id: 42, account_login: "octocat",
+        account_type: "Organization", account_avatar_url: null, created_at: "2026-01-01T00:00:00Z",
+      }],
+      configured: true, repository_browse_configured: true, can_manage: true,
+    } as never);
+    vi.mocked(api.listGitHubInstallationRepositories).mockResolvedValue({
+      repository_selection: "selected",
+      repositories: [{
+        id: 10, full_name: "octocat/hello", html_url: "https://github.com/octocat/hello",
+        clone_url: "https://github.com/octocat/hello.git", description: null,
+        private: true, archived: false, default_branch: "main",
+      }],
+      total_count: 1,
+      next_page: null,
+    });
+    vi.mocked(api.listVCSConnectionRepositories).mockResolvedValueOnce({
+      repositories: [repo(1, "team/mobile")], next_page: null, url_mismatch_count: 0,
+    });
+    let resolveConnect: (value: boolean) => void = () => {};
+    const connectExisting = vi.fn(() => new Promise<boolean>((resolve) => {
+      resolveConnect = resolve;
+    }));
+    const user = setup(true, new QueryClient({ defaultOptions: { queries: { retry: false } } }), { connectExisting });
+
+    await user.click(screen.getByRole("button", { name: /Add repository/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await user.click(await screen.findByRole("button", { name: "Connect existing installation" }));
+    expect(connectExisting).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: /Add repository/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /git\.example\.org/ }));
+    const checkbox = await screen.findByRole("checkbox", { name: /team\/mobile/ });
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    resolveConnect(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /team\/mobile/ })).toBeChecked();
     expect(api.updateWorkspace).not.toHaveBeenCalled();
   });
 
