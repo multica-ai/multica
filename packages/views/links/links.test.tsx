@@ -102,7 +102,7 @@ describe("embedded links", () => {
     ]);
     render(<EmbeddedLinkPage id="link" />, "project=project");
     expect((await screen.findByTitle("Docs")).getAttribute("src")).toBe("https://example.com/project");
-    expect(state.list).toHaveBeenCalledWith("project");
+    expect(state.list).toHaveBeenCalledWith("project", { workspaceId: "ws" });
   });
   it("shows the standard missing state for deleted links", async () => {
     state.list.mockResolvedValue([]);
@@ -173,10 +173,10 @@ describe("link management", () => {
     render(<LinksSection />);
     await screen.findByText("CI");
     await userEvent.click(screen.getAllByRole("button", { name: "Move down" })[0]!);
-    await waitFor(() => expect(state.update).toHaveBeenCalledWith("link", { position: 1 }));
-    expect(state.update).toHaveBeenCalledWith("other", { position: 0 });
+    await waitFor(() => expect(state.update).toHaveBeenCalledWith("link", { position: 1 }, { workspaceId: "ws" }));
+    expect(state.update).toHaveBeenCalledWith("other", { position: 0 }, { workspaceId: "ws" });
     await userEvent.click(screen.getAllByRole("button", { name: "Delete link" })[0]!);
-    await waitFor(() => expect(state.remove).toHaveBeenCalledWith("link"));
+    await waitFor(() => expect(state.remove).toHaveBeenCalledWith("link", { workspaceId: "ws" }));
   });
 });
 
@@ -192,6 +192,7 @@ describe("link editor", () => {
     await waitFor(() =>
       expect(state.create).toHaveBeenCalledWith(
         expect.objectContaining({ icon: "", showName: false }),
+        { workspaceId: "ws" },
       ),
     );
   });
@@ -207,6 +208,7 @@ describe("link editor", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(state.create).toHaveBeenCalledWith(
       expect.objectContaining({ name: "Docs", openMode: "embed", allowSameOrigin: false }),
+      { workspaceId: "ws" },
     );
   });
 });

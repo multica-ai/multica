@@ -1283,7 +1283,7 @@ export function ProjectWorkbench({
             <TabsList aria-label={t(($) => $.workbench.tabs_aria)} className="min-w-0 max-w-full">
               <TabsTrigger
                 value="overview"
-                className="min-w-0 flex-initial px-2 text-label"
+                className="min-w-0 flex-initial px-2 text-label @min-[420px]/workbench-right:shrink-0"
                 data-testid="project-workbench-tab-overview"
               >
                 <FileText className="hidden size-3.5 @min-[360px]/workbench-right:block" />
@@ -1291,7 +1291,7 @@ export function ProjectWorkbench({
               </TabsTrigger>
               <TabsTrigger
                 value="issues"
-                className="min-w-0 flex-initial px-2 text-label"
+                className="min-w-0 flex-initial px-2 text-label @min-[420px]/workbench-right:shrink-0"
                 data-testid="project-workbench-tab-issues"
               >
                 <CheckCircle2 className="hidden size-3.5 @min-[360px]/workbench-right:block" />

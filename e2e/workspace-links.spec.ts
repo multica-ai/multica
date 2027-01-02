@@ -1,6 +1,16 @@
 import "./env";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createTestApi, signIn } from "./helpers";
+
+async function captureLinkEvidence(page: Page, filename: string) {
+  const directory = process.env.LINKS_SCREENSHOT_DIR;
+  if (directory) {
+    await page.screenshot({
+      path: `${directory}/${filename}.png`,
+      style: "nextjs-portal { display: none !important; }",
+    });
+  }
+}
 
 test("configures workspace and project quick links and opens the embedded page", async ({ page }) => {
   test.setTimeout(240_000);
@@ -9,7 +19,6 @@ test("configures workspace and project quick links and opens the embedded page",
   api.setWorkspaceId(workspace.id);
   api.setWorkspaceSlug(workspace.slug);
   const project = await api.createProject("Quick links project");
-  const screenshotDir = process.env.LINKS_SCREENSHOT_DIR;
   let workspaceLinkId: string | undefined;
 
   try {
@@ -60,7 +69,7 @@ test("configures workspace and project quick links and opens the embedded page",
     await expect(
       page.getByText(`https://example.com/${workspace.slug}?workspace=${workspace.id}`, { exact: true }),
     ).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/link-editor.png` });
+    await captureLinkEvidence(page, "link-editor");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("Team documentation", { exact: true })).toBeVisible();
@@ -72,7 +81,7 @@ test("configures workspace and project quick links and opens the embedded page",
       .getByRole("link", { name: "Team documentation" });
     await expect(iconOnly).toHaveAccessibleName("Team documentation", { timeout: 25_000 });
     await expect(iconOnly).toHaveText("");
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/header-icon-only.png` });
+    await captureLinkEvidence(page, "header-icon-only");
     await iconOnly.click();
     await expect(page.locator("iframe")).toHaveAttribute(
       "src",
@@ -86,7 +95,7 @@ test("configures workspace and project quick links and opens the embedded page",
     await expect(
       page.frameLocator("iframe").getByRole("heading", { name: "Team documentation", exact: true }),
     ).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/embedded-link.png` });
+    await captureLinkEvidence(page, "embedded-link");
     await page.goto(`/${workspace.slug}/projects/${project.id}?tab=overview`);
     const overview = page.getByTestId("project-workbench-overview");
     await overview.getByRole("button", { name: "Add link", exact: true }).click();
@@ -103,7 +112,7 @@ test("configures workspace and project quick links and opens the embedded page",
     await page.setViewportSize({ width: 480, height: 900 });
     await page.getByRole("button", { name: "Quick links", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "Team documentation" })).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/narrow-links.png` });
+    await captureLinkEvidence(page, "narrow-links");
 
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(`/${workspace.slug}/settings?tab=preferences`);
@@ -116,7 +125,7 @@ test("configures workspace and project quick links and opens the embedded page",
     expect(
       (await page.context().cookies()).find((cookie) => cookie.name === "multica-locale")?.value,
     ).toBe("zh-Hans");
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/settings-links-zh.png` });
+    await captureLinkEvidence(page, "settings-links-zh");
   } finally {
     if (workspaceLinkId) await api.deleteLink(workspaceLinkId);
     await api.cleanup();
@@ -138,7 +147,6 @@ test("keeps project links in the workbench without remounting the conversation",
   const chat = page.getByTestId("project-workbench-chat");
   const primary = right.getByRole("tab", { name: "Launch dashboard", exact: true });
   const linkMenu = right.getByRole("button", { name: "Quick links", exact: true });
-  const screenshotDir = process.env.LINKS_SCREENSHOT_DIR;
   const projectPath = `/${workspace.slug}/projects/${project.id}`;
   let workspaceLinkId: string | undefined;
   try {
@@ -183,7 +191,7 @@ test("keeps project links in the workbench without remounting the conversation",
     expect(await mountedChat!.evaluate((node) => node === document.querySelector('[data-testid="project-workbench-chat"]'))).toBe(true);
     await expect(composer).toHaveText("Keep this draft while I check the dashboard.");
     await expect(page).toHaveURL(new RegExp(`/projects/${project.id}(?:\\?.*)?$`));
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/split-en.png` });
+    await captureLinkEvidence(page, "split-en");
 
     await linkMenu.click();
     await expect(page.getByRole("menuitem", { name: "Release notes" })).toBeVisible();
@@ -202,7 +210,7 @@ test("keeps project links in the workbench without remounting the conversation",
     await overviewTab.click();
     const overview = right.getByTestId("project-workbench-overview");
     await expect(overview.getByRole("button", { name: "Launch dashboard", exact: true })).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/overview-en.png` });
+    await captureLinkEvidence(page, "overview-en");
     await overview.getByRole("button", { name: "Launch dashboard", exact: true }).click();
     await expect(right.locator("iframe")).toBeVisible();
     await page.getByTestId("project-workbench-expand-btn").click();
@@ -212,8 +220,8 @@ test("keeps project links in the workbench without remounting the conversation",
     await boardMenu.click();
     await page.getByRole("menuitem", { name: "Launch dashboard" }).click();
     const drawer = page.getByRole("complementary", { name: "Launch dashboard", exact: true });
-    await expect(drawer.locator("iframe")).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/board-drawer-en.png` });
+    await expect(drawer.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    await captureLinkEvidence(page, "board-drawer-en");
     await page.keyboard.press("Escape");
     await expect(drawer.locator("iframe")).toHaveCount(0);
     await expect(boardMenu).toBeFocused();
@@ -228,12 +236,14 @@ test("keeps project links in the workbench without remounting the conversation",
     if (!(await right.isVisible())) await page.getByTestId("project-workbench-toggle-right-btn").click();
     await primary.click();
     await expect(right.locator("iframe")).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/narrow-en.png` });
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    await captureLinkEvidence(page, "narrow-en");
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.context().addCookies([{ name: "multica-locale", value: "zh-Hans", url: new URL(page.url()).origin }]);
     await page.reload();
     await expect(right.getByRole("button", { name: "新标签页打开", exact: true })).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/split-zh.png` });
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    await captureLinkEvidence(page, "split-zh");
 
     const missingAccess = (url: URL) => url.pathname === "/api/links" && url.searchParams.get("project_id") === project.id;
     await page.route(missingAccess, (route) => route.fulfill({ status: 403, json: { error: "Forbidden" } }));
