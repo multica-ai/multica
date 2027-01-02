@@ -219,7 +219,7 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		 SELECT ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid, ('00000000-0000-0000-0003-' || lpad(to_hex(g), 12, '0'))::uuid, 'runtime', 'local', 'claude', 'online', 'private'
 		 FROM generate_series(0, 22) g`,
 		`INSERT INTO agent (id, workspace_id, name, runtime_mode, runtime_id)
-		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex(g * 4 + k), 12, '0'))::uuid, ('00000000-0000-0000-0003-' || lpad(to_hex(g), 12, '0'))::uuid, 'agent', 'local',
+		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex(g * 4 + k), 12, '0'))::uuid, ('00000000-0000-0000-0003-' || lpad(to_hex(g), 12, '0'))::uuid, 'agent-' || k, 'local',
 		        ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid
 		 FROM generate_series(0, 22) g, generate_series(0, 2) k`,
 		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at, completed_at)
