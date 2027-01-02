@@ -187,6 +187,26 @@ func (h *Handler) dashboardProjectVisible(w http.ResponseWriter, r *http.Request
 	return true
 }
 
+// Keep an explicit zero charge distinct from an unreported credit unit.
+func dashboardCredits(micros int64, reported bool) *int64 {
+	if !reported {
+		return nil
+	}
+	return &micros
+}
+
+// Restricted buckets are already keyed by provider and model.
+func sumDashboardCredits(a, b *int64) *int64 {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	total := *a + *b
+	return &total
+}
+
 // DashboardUsageDailyResponse is one (date, provider, model) bucket. Cost-side
 // math happens on the client from a per-model pricing table; provider + model
 // stay on the wire so the client can disambiguate bare model ids that collide
@@ -204,12 +224,13 @@ type DashboardUsageDailyResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks             int64  `json:"cost_usd_ticks"`
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
+	TaskCount                int32  `json:"task_count"`
 }
 
 // GetDashboardUsageDaily returns per-(date, model) token rows for the
@@ -274,6 +295,7 @@ func (h *Handler) listDashboardUsageDaily(
 			CacheReadTokens:          row.CacheReadTokens,
 			CacheWriteTokens:         row.CacheWriteTokens,
 			CostUSDTicks:             row.CostUsdTicks,
+			CreditsMicros:            dashboardCredits(row.CreditsMicros, row.HasCredits),
 			UncostedInputTokens:      row.UncostedInputTokens,
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
@@ -300,12 +322,13 @@ type DashboardUsageByAgentResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks             int64  `json:"cost_usd_ticks"`
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
+	TaskCount                int32  `json:"task_count"`
 }
 
 // GetDashboardUsageByAgent returns per-(agent, model) token aggregates
@@ -381,6 +404,7 @@ func foldRestrictedUsageByAgent(
 			dst.CacheReadTokens += src.CacheReadTokens
 			dst.CacheWriteTokens += src.CacheWriteTokens
 			dst.CostUSDTicks += src.CostUSDTicks
+			dst.CreditsMicros = sumDashboardCredits(dst.CreditsMicros, src.CreditsMicros)
 			dst.UncostedInputTokens += src.UncostedInputTokens
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens
@@ -420,6 +444,7 @@ func (h *Handler) listDashboardUsageByAgent(
 			CacheReadTokens:          row.CacheReadTokens,
 			CacheWriteTokens:         row.CacheWriteTokens,
 			CostUSDTicks:             row.CostUsdTicks,
+			CreditsMicros:            dashboardCredits(row.CreditsMicros, row.HasCredits),
 			UncostedInputTokens:      row.UncostedInputTokens,
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
@@ -444,6 +469,7 @@ type DashboardUsageBySquadResponse struct {
 	CacheReadTokens          int64  `json:"cache_read_tokens"`
 	CacheWriteTokens         int64  `json:"cache_write_tokens"`
 	CostUSDTicks             int64  `json:"cost_usd_ticks"`
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
 	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
@@ -501,6 +527,7 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 			CacheReadTokens:          row.CacheReadTokens,
 			CacheWriteTokens:         row.CacheWriteTokens,
 			CostUSDTicks:             row.CostUsdTicks,
+			CreditsMicros:            dashboardCredits(row.CreditsMicros, row.HasCredits),
 			UncostedInputTokens:      row.UncostedInputTokens,
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
@@ -532,6 +559,7 @@ func foldRestrictedUsageBySquad(
 			dst.CacheReadTokens += src.CacheReadTokens
 			dst.CacheWriteTokens += src.CacheWriteTokens
 			dst.CostUSDTicks += src.CostUSDTicks
+			dst.CreditsMicros = sumDashboardCredits(dst.CreditsMicros, src.CreditsMicros)
 			dst.UncostedInputTokens += src.UncostedInputTokens
 			dst.UncostedOutputTokens += src.UncostedOutputTokens
 			dst.UncostedCacheReadTokens += src.UncostedCacheReadTokens

@@ -38,6 +38,7 @@ type UsageMetric = "tokens" | "cost" | "time" | "tasks";
  * own chart on the Errors tab.
  */
 export function UsageTrendCard({
+  creditsOnly,
   allowedDims,
   dailyCost,
   dailyTokens,
@@ -49,6 +50,7 @@ export function UsageTrendCard({
   weeklyTasks,
   lessThanMinuteLabel,
 }: {
+  creditsOnly: boolean;
   allowedDims: readonly Dim[];
   dailyCost: ReturnType<typeof aggregateDailyCost>;
   dailyTokens: ReturnType<typeof aggregateDailyTokens>;
@@ -61,7 +63,8 @@ export function UsageTrendCard({
   lessThanMinuteLabel: string;
 }) {
   const { t } = useT("usage");
-  const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [selectedMetric, setMetric] = useState<UsageMetric | null>(null);
+  const metric = selectedMetric ?? (creditsOnly ? "tasks" : "tokens");
   const [dim, setDim] = useState<Dim>("daily");
   // Derived, never reset: when the range narrows to 1d the card simply draws
   // the one dimension that range allows, and a later widening restores the
@@ -134,7 +137,9 @@ export function UsageTrendCard({
           <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
             <BarChart3 className="h-5 w-5 text-faint-foreground" />
             <p className="text-caption text-muted-foreground">
-              {t(($) => $.daily.no_data)}
+              {creditsOnly && (metric === "cost" || metric === "tokens")
+                ? "—"
+                : t(($) => $.daily.no_data)}
             </p>
           </div>
         ) : weekly ? (

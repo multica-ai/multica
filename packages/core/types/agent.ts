@@ -1292,6 +1292,7 @@ export interface DashboardUsageDaily {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;
@@ -1299,9 +1300,8 @@ export interface DashboardUsageDaily {
   task_count: number;
 }
 
-// Per-(agent, model) token totals for the workspace dashboard. Identical
-// wire shape to RuntimeUsageByAgent — the client folds by agent_id and
-// sums cost.
+// Per-(agent, model) token totals for the workspace dashboard. The client
+// folds by agent_id, keeping provider credits separate from USD.
 export interface DashboardUsageByAgent {
   agent_id: string;
   provider: string;
@@ -1311,6 +1311,7 @@ export interface DashboardUsageByAgent {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;

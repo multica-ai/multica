@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,7 +251,7 @@ done
 	`
 }
 
-func fakeQoderACPUsageWithDefaultModelScript() string {
+func fakeQoderACPUsageWithDefaultModelScript(result string) string {
 	return `#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -262,7 +263,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses_model","models":{"currentModelId":"qoder:auto","availableModels":[{"modelId":"qoder:auto","name":"Qoder Auto"}]}}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":17,"outputTokens":5,"cachedReadTokens":3,"cachedWriteTokens":2,"costUsdTicks":900}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":` + result + `}\n' "$id"
       exit 0
       ;;
   esac
@@ -867,51 +868,57 @@ func TestQoderPromotesTerminalProviderErrorWithOutput(t *testing.T) {
 	}
 }
 
-func TestQoderBackendAttributesUsageToACPDefaultModel(t *testing.T) {
-	t.Parallel()
-
-	fakePath := filepath.Join(t.TempDir(), "qodercli")
-	writeTestExecutable(t, fakePath, []byte(fakeQoderACPUsageWithDefaultModelScript()))
-
-	backend, err := New("qoder", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+func runQoderUsage(t *testing.T, provider, result string) map[string]TokenUsage {
+	t.Helper()
+	fakePath := filepath.Join(t.TempDir(), provider)
+	writeTestExecutable(t, fakePath, []byte(fakeQoderACPUsageWithDefaultModelScript(result)))
+	backend, err := New(provider, Config{ExecutablePath: fakePath, Logger: slog.Default()})
 	if err != nil {
-		t.Fatalf("new qoder backend: %v", err)
+		t.Fatal(err)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-
-	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
-		Timeout: 30 * time.Second,
-	})
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Timeout: 30 * time.Second})
 	if err != nil {
-		t.Fatalf("execute: %v", err)
+		t.Fatal(err)
 	}
 	go func() {
 		for range session.Messages {
 		}
 	}()
-
 	select {
-	case result, ok := <-session.Result:
-		if !ok {
-			t.Fatal("result channel closed without a value")
+	case got := <-session.Result:
+		if got.Status != "completed" {
+			t.Fatalf("unexpected result: %+v", got)
 		}
-		if result.Status != "completed" {
-			t.Fatalf("expected completed result, got %q: %s", result.Status, result.Error)
-		}
-		if _, ok := result.Usage["unknown"]; ok {
-			t.Fatalf("usage should not be attributed to unknown: %+v", result.Usage)
-		}
-		usage, ok := result.Usage["qoder:auto"]
-		if !ok {
-			t.Fatalf("expected usage under Qoder current model, got %+v", result.Usage)
-		}
-		if usage != (TokenUsage{InputTokens: 17, OutputTokens: 5, CacheReadTokens: 3, CacheWriteTokens: 2, CostUSDTicks: 900}) {
-			t.Fatalf("usage = %+v, want all prompt-result fields", usage)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("timeout waiting for result")
+		return got.Usage
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		return nil
+	}
+}
+
+func TestQoderBackendAttributesUsageToACPDefaultModel(t *testing.T) {
+	t.Parallel()
+	usage := runQoderUsage(t, "qoder", `{"stopReason":"end_turn","usage":{"inputTokens":17,"outputTokens":5,"cachedReadTokens":3,"cachedWriteTokens":2,"costUsdTicks":900}}`)
+	if len(usage) != 1 || usage["qoder:auto"] != (TokenUsage{InputTokens: 17, OutputTokens: 5, CacheReadTokens: 3, CacheWriteTokens: 2, CostUSDTicks: 900}) {
+		t.Fatalf("expected usage under Qoder current model, got %+v", usage)
+	}
+}
+
+func TestQoderCNReportsCreditsWithoutTokens(t *testing.T) {
+	t.Parallel()
+	// The terminal session/prompt response from #14392, with no usage_update.
+	const result = `{"stopReason":"end_turn","usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0,"cachedReadTokens":0,"cachedWriteTokens":0},` +
+		`"_meta":{"quota":{"token_count":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},` +
+		`"model_usage":[{"model":"dfmodel","token_count":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}],` +
+		`"total_credits":1.001397,"credits_by_model":{"dfmodel":1.001397}}}}`
+	usage := runQoderUsage(t, "qoderclicn", result)
+	if usage["dfmodel"] != (TokenUsage{CreditsMicros: 1_001_397}) || len(usage) != 1 {
+		t.Fatalf("want one metered dfmodel row, got %+v", usage)
+	}
+	if got := runQoderUsage(t, "qoder", result); len(got) != 0 {
+		t.Fatalf("non-CN runtime picked up CN credits: %+v", got)
 	}
 }
 
@@ -1042,5 +1049,38 @@ func TestQoderDrainsNotificationsAfterPromptResponse(t *testing.T) {
 	}
 	if !strings.Contains(result.Output, "ok tail") {
 		t.Fatalf("late output was truncated: %q", result.Output)
+	}
+}
+
+func TestQoderCNQuota(t *testing.T) {
+	tokens := TokenUsage{InputTokens: 17, OutputTokens: 2, CostUSDTicks: 900}
+	for _, tc := range []struct {
+		name, model, quota string
+		usage              TokenUsage
+		want               map[string]TokenUsage
+	}{
+		{"total and resolved model", "auto", `{"model_usage":[{"model":"qmodel_38max"}],"total_credits":12.541945679999998}`, TokenUsage{},
+			map[string]TokenUsage{"qmodel_38max": {CreditsMicros: 12_541_946}}},
+		{"only breakdown", "", `{"credits_by_model":{"a":0.000001,"b":0.25,"empty":0,"negative":-1,"bad":"3"," ":1}}`, TokenUsage{},
+			map[string]TokenUsage{"a": {CreditsMicros: 1}, "b": {CreditsMicros: 250_000}}},
+		{"total duplicates breakdown", "a", `{"total_credits":2.25,"credits_by_model":{"a":2,"b":0.25}}`, tokens,
+			map[string]TokenUsage{"a": {InputTokens: 17, OutputTokens: 2, CostUSDTicks: 900, CreditsMicros: 2_000_000}, "b": {CreditsMicros: 250_000}}},
+		{"incomplete breakdown", "auto", `{"model_usage":[{"model":"a"},{"model":"b"}],"credits_by_model":{"a":1,"b":null},"total_credits":2}`, TokenUsage{},
+			map[string]TokenUsage{"auto": {CreditsMicros: 2_000_000}}},
+		{"bad total", "qoder:auto", `{"total_credits":"invalid","model_usage":[{"model":"a"}],"credits_by_model":{"auto":1}}`, tokens,
+			map[string]TokenUsage{"a": {InputTokens: 17, OutputTokens: 2, CostUSDTicks: 900, CreditsMicros: 1_000_000}}},
+		{"invalid credits preserve usage", "", `{"total_credits":1e40,"credits_by_model":[]}`, tokens,
+			map[string]TokenUsage{"unknown": tokens}},
+		{"rounded split", "auto", `{"total_credits":1.5000008,"credits_by_model":{"a":1.0000004,"b":0.5000004}}`, TokenUsage{},
+			map[string]TokenUsage{"a": {CreditsMicros: 1_000_001}, "b": {CreditsMicros: 500_000}}},
+		{"no signal", "", `{"total_credits":0,"credits_by_model":{"a":-1,"b":1e500,"c":null,"d":0.0000001}}`, TokenUsage{}, nil},
+		{"missing", "auto", `{}`, TokenUsage{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := qoderUsage(tc.usage, tc.model, json.RawMessage(`{"_meta":{"quota":`+tc.quota+`}}`))
+			if !maps.Equal(got, tc.want) {
+				t.Fatalf("usage = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

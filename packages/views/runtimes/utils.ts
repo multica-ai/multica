@@ -134,7 +134,9 @@ export function formatSpend(
 ): string {
   const parts = usage.cost > 0 || usage.credits.size === 0 ? [formatUsd(usage.cost)] : [];
   for (const [provider, credits] of usage.credits) {
-    parts.push(creditsLabel(formatCredits(credits), provider));
+    // Qoder CN charges can be as small as a millionth of a credit.
+    const amount = provider === "qoderclicn" ? String(Number(credits.toFixed(6))) : formatCredits(credits);
+    parts.push(creditsLabel(amount, provider));
   }
   return parts.join(" + ");
 }

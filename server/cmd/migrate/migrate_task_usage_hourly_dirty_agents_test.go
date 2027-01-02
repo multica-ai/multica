@@ -14,10 +14,11 @@ import (
 )
 
 // The migrations that replaced 957's batch function without changing its
-// results, oldest first.
+// existing columns, oldest first.
 var taskUsageHourlyRecomputes = []string{
 	"1083_task_usage_hourly_recompute_dirty_agents",
 	"1086_task_usage_hourly_agent_lookup",
+	"1087_task_usage_hourly_credits",
 }
 
 // newTaskUsageRollupSchema copies the tables the hourly rollup reads and
@@ -119,8 +120,8 @@ const rawHourlyRollup = `
 
 // 1083 recomputes a batch from the usage of its dirty agents instead of from
 // every usage row of its hours (MUL-12666), and 1086 looks up only those agents
-// (MUL-12741). On the same data each must write the same task_usage_hourly rows
-// as 957, leave the same rows queued and report the same row counts, after
+// (MUL-12741). 1087 adds credits. Each version must preserve the values of
+// the original columns, the queue and the row counts from 957 after
 // every batch: the uncapped window, the tick and the drain. Once drained, the
 // rollup must equal the raw usage.
 func TestTaskUsageHourlyDirtyAgentsMatchesPreviousRecompute(t *testing.T) {

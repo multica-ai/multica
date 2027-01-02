@@ -406,6 +406,8 @@ type TokenUsage struct {
 	// a turn — so the stored token counts cannot say which tier any single
 	// request hit. The provider's own figure already has that priced in.
 	CostUSDTicks int64
+	// CreditsMicros holds a provider charge in millionths of a credit, independent of USD.
+	CreditsMicros int64
 }
 
 // CostUSDTicksPerUSD is the scale of the provider-reported cost unit: xAI

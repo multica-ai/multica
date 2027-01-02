@@ -14,6 +14,7 @@ import type { NavigationAdapter } from "../../navigation";
 // Capture every queryKey passed to useQuery. queryOptions() inside the
 // dashboard options builders runs for real, so the key is the production key.
 const queryKeys = vi.hoisted(() => [] as unknown[][]);
+const creditUsageRef = vi.hoisted(() => ({ current: false }));
 const dashboardDataRef = vi.hoisted(() => ({ current: false }));
 // Swaps the per-agent fixtures for ones with enough agents to exercise the
 // top-offenders and leaderboard caps. Kept off by default so the other tests
@@ -137,6 +138,23 @@ vi.mock("@tanstack/react-query", async () => {
           };
         }
         const kind = opts.queryKey[2];
+        if (creditUsageRef.current && (kind === "daily" || kind === "by-agent")) {
+          const row = {
+            provider: "qoderclicn",
+            model: "dfmodel",
+            credits_micros: 1_001_397,
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            task_count: 12,
+          };
+          return {
+            data: [kind === "daily" ? { ...row, date: todayIso() } : { ...row, agent_id: "agent-1" }],
+            isLoading: false,
+            isSuccess: true,
+          };
+        }
         // Bulk fixture: 12 agents, every per-agent metric strictly descending
         // so both caps (leaderboard top 10, offenders top 8) are testable by
         // rank without the ties an equal-valued fixture would create. The
@@ -305,7 +323,7 @@ vi.mock("@multica/core/runtimes/custom-pricing-store", () => {
       sel ? sel(state()) : state(),
     { getState: state },
   );
-  return { useCustomPricingStore };
+  return { useCustomPricingStore, getCustomPricing: () => undefined };
 });
 
 import { DashboardPage } from "./dashboard-page";
@@ -453,6 +471,22 @@ describe("DashboardPage — unreported usage", () => {
     runtimeMeteredCountRef.current = undefined;
     tzRef.current = "UTC";
     cleanup();
+  });
+
+  afterEach(() => {
+    creditUsageRef.current = false;
+  });
+
+  it("shows a provider charge in the KPI and leaderboard without inventing tokens or USD", () => {
+    runtimeMeteredCountRef.current = 12;
+    creditUsageRef.current = true;
+    renderDashboard();
+
+    expect(screen.getAllByText("1.001397 Qoder CN credits")).toHaveLength(2);
+    const row = within(screen.getByRole("list", { name: "Leaderboard" })).getAllByRole("listitem")[0]!;
+    expect(row).toHaveTextContent("1.001397 Qoder CN credits");
+    expect(row).not.toHaveTextContent(/did not report usage|processing|\$/);
+    expect(within(row).getAllByText("—")).toHaveLength(2);
   });
 
   it("keeps the run visible while replacing invented token and cost zeroes", () => {

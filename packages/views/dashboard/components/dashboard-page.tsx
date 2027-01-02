@@ -81,6 +81,7 @@ import {
   ALL_SQUADS,
   STANDALONE_SQUAD,
   DurationNumberFlow,
+  ProviderCredits,
   dimsForDays,
   type TimeRange,
 } from "./dashboard-shared";
@@ -471,6 +472,8 @@ export function DashboardPage() {
     () => computeDailyTotals(dailyUsageInWindow),
     [dailyUsageInWindow],
   );
+  const totalTokens = totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
+  const creditsOnly = !!totals.creditsMicros && totalTokens === 0 && totals.cost === 0;
   const dailyCost = useMemo(
     () => aggregateDailyCost(dailyUsageInWindow),
     [dailyUsageInWindow],
@@ -742,7 +745,16 @@ export function DashboardPage() {
                 <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
                   <KpiCard
                     label={t(($) => $.kpi.cost_label, { days })}
-                    value={<CurrencyNumberFlow value={totals.cost} locales={locales} />}
+                    value={
+                      <>
+                        {(!totals.creditsMicros || totals.cost > 0) && (
+                          <CurrencyNumberFlow value={totals.cost} locales={locales} />
+                        )}
+                        {totals.creditsMicros && (
+                          <ProviderCredits micros={totals.creditsMicros} primary={totals.cost === 0} />
+                        )}
+                      </>
+                    }
                     hint={
                       selectedSquad
                         ? t(($) => $.kpi.cost_squad_hint, { name: selectedSquad.name })
@@ -756,18 +768,8 @@ export function DashboardPage() {
                   />
                   <KpiCard
                     label={t(($) => $.kpi.tokens_label, { days })}
-                    value={
-                      <CompactNumberFlow
-                        value={
-                          totals.input +
-                          totals.output +
-                          totals.cacheRead +
-                          totals.cacheWrite
-                        }
-                        locales={locales}
-                      />
-                    }
-                    hint={t(($) => $.kpi.tokens_hint, {
+                    value={creditsOnly ? "—" : <CompactNumberFlow value={totalTokens} locales={locales} />}
+                    hint={creditsOnly ? undefined : t(($) => $.kpi.tokens_hint, {
                       input: formatTokens(totals.input),
                       output: formatTokens(totals.output),
                     })}
@@ -808,6 +810,7 @@ export function DashboardPage() {
                 </div>
 
                 <UsageTrendCard
+                  creditsOnly={creditsOnly}
                   allowedDims={allowedDims}
                   dailyCost={dailyCost}
                   dailyTokens={dailyTokens}

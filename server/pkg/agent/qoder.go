@@ -357,7 +357,7 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Let the daemon pin the resume pointer while the turn is in flight.
 		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
 		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
-		_, err = c.request(runCtx, "session/prompt", map[string]any{
+		promptResult, err := c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
 				{"type": "text", "text": userText + mcpDropNotice},
@@ -442,16 +442,10 @@ func (b *qoderBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("qoder", finalStatus, finalError, promptStopReason)
 
-		u := c.accumulatedUsage()
-
-		var usageMap map[string]TokenUsage
-		if acpUsagePresent(u) {
-			model := effectiveModel
-			if model == "" {
-				model = "unknown"
-			}
-			usageMap = map[string]TokenUsage{model: u}
+		if b.defaultExecutable != "qoderclicn" || err != nil {
+			promptResult = nil
 		}
+		usageMap := qoderUsage(c.accumulatedUsage(), effectiveModel, promptResult)
 
 		resCh <- Result{
 			Status:         finalStatus,

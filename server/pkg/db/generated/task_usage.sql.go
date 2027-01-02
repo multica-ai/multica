@@ -679,6 +679,8 @@ SELECT
     SUM(cache_read_tokens)::bigint   AS cache_read_tokens,
     SUM(cache_write_tokens)::bigint  AS cache_write_tokens,
     SUM(cost_usd_ticks)::bigint                                          AS cost_usd_ticks,
+    COALESCE(SUM(credits_micros), 0)::bigint                             AS credits_micros,
+    COUNT(credits_micros) > 0                                            AS has_credits,
     SUM(COALESCE(uncosted_input_tokens, input_tokens))::bigint           AS uncosted_input_tokens,
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
@@ -714,6 +716,8 @@ type ListDashboardUsageByAgentRow struct {
 	CacheReadTokens          int64       `json:"cache_read_tokens"`
 	CacheWriteTokens         int64       `json:"cache_write_tokens"`
 	CostUsdTicks             int64       `json:"cost_usd_ticks"`
+	CreditsMicros            int64       `json:"credits_micros"`
+	HasCredits               bool        `json:"has_credits"`
 	UncostedInputTokens      int64       `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
@@ -759,6 +763,8 @@ func (q *Queries) ListDashboardUsageByAgent(ctx context.Context, arg ListDashboa
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostUsdTicks,
+			&i.CreditsMicros,
+			&i.HasCredits,
 			&i.UncostedInputTokens,
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
@@ -786,6 +792,8 @@ SELECT
     SUM(cache_read_tokens)::bigint   AS cache_read_tokens,
     SUM(cache_write_tokens)::bigint  AS cache_write_tokens,
     SUM(cost_usd_ticks)::bigint                                          AS cost_usd_ticks,
+    COALESCE(SUM(credits_micros), 0)::bigint                             AS credits_micros,
+    COUNT(credits_micros) > 0                                            AS has_credits,
     SUM(COALESCE(uncosted_input_tokens, input_tokens))::bigint           AS uncosted_input_tokens,
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
@@ -822,6 +830,8 @@ type ListDashboardUsageBySquadRow struct {
 	CacheReadTokens          int64       `json:"cache_read_tokens"`
 	CacheWriteTokens         int64       `json:"cache_write_tokens"`
 	CostUsdTicks             int64       `json:"cost_usd_ticks"`
+	CreditsMicros            int64       `json:"credits_micros"`
+	HasCredits               bool        `json:"has_credits"`
 	UncostedInputTokens      int64       `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
@@ -858,6 +868,8 @@ func (q *Queries) ListDashboardUsageBySquad(ctx context.Context, arg ListDashboa
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostUsdTicks,
+			&i.CreditsMicros,
+			&i.HasCredits,
 			&i.UncostedInputTokens,
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,
@@ -884,6 +896,8 @@ SELECT
     SUM(cache_read_tokens)::bigint   AS cache_read_tokens,
     SUM(cache_write_tokens)::bigint  AS cache_write_tokens,
     SUM(cost_usd_ticks)::bigint                                          AS cost_usd_ticks,
+    COALESCE(SUM(credits_micros), 0)::bigint                             AS credits_micros,
+    COUNT(credits_micros) > 0                                            AS has_credits,
     SUM(COALESCE(uncosted_input_tokens, input_tokens))::bigint           AS uncosted_input_tokens,
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
@@ -920,6 +934,8 @@ type ListDashboardUsageDailyRow struct {
 	CacheReadTokens          int64       `json:"cache_read_tokens"`
 	CacheWriteTokens         int64       `json:"cache_write_tokens"`
 	CostUsdTicks             int64       `json:"cost_usd_ticks"`
+	CreditsMicros            int64       `json:"credits_micros"`
+	HasCredits               bool        `json:"has_credits"`
 	UncostedInputTokens      int64       `json:"uncosted_input_tokens"`
 	UncostedOutputTokens     int64       `json:"uncosted_output_tokens"`
 	UncostedCacheReadTokens  int64       `json:"uncosted_cache_read_tokens"`
@@ -969,6 +985,8 @@ func (q *Queries) ListDashboardUsageDaily(ctx context.Context, arg ListDashboard
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostUsdTicks,
+			&i.CreditsMicros,
+			&i.HasCredits,
 			&i.UncostedInputTokens,
 			&i.UncostedOutputTokens,
 			&i.UncostedCacheReadTokens,

@@ -1044,3 +1044,28 @@ describe("aggregateSquadFailures & sortSquadFailures", () => {
     ]);
   });
 });
+
+describe("dashboard provider credits", () => {
+  it("keeps provider units distinct across models, deleted agents and squads", () => {
+    const base = {
+      date: "2026-05-10", agent_id: "gone", squad_id: "team", provider: "qoderclicn",
+      model: "dfmodel", input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_write_tokens: 0, task_count: 1, credits_micros: 1_001_397,
+    };
+    const rows = [
+      base,
+      { ...base, model: "qmodel_38max", credits_micros: 1 },
+      { ...base, agent_id: "other", provider: "qoder_cloud", credits_micros: 0 },
+      { ...base, agent_id: "other", provider: "grok", credits_micros: undefined, cost_usd_ticks: 10_000_000_000 },
+    ];
+    const expected = new Map([["qoderclicn", 1_001_398], ["qoder_cloud", 0]]);
+    const totals = computeDailyTotals(rows);
+    expect(totals.creditsMicros).toEqual(expected);
+    expect(totals.cost).toBe(1);
+    const [team] = aggregateSquadDashboardRows(rows, [], new Set(), new Set(["team"]));
+    expect(team?.creditsMicros).toEqual(expected);
+    expect(team?.cost).toBe(1);
+    expect(team?.members[0]?.agentId).toBe(DELETED_AGENTS_ROW_ID);
+    expect(team?.members[0]?.creditsMicros).toEqual(expected);
+  });
+});

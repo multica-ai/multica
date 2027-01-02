@@ -43,7 +43,9 @@ The **Leaderboard** lists tokens, cost, run time, and runs, ranked by whichever 
 - Under **Squads**, each squad combines its leader's and delegated members' runs; expand a squad row to see its per-member breakdown (with the leader marked). Two additional rows keep totals reconciled: **Standalone agents (non-Squad)** — pinned at the bottom for direct `@`-mentions and assignments — and **Deleted squads**.
 - When filtered to a single squad in **Attribution**, the leaderboard switches directly to that squad's member breakdown.
 
-When some of an agent's or squad's runs did not report tokens, its Tokens and Cost carry a `≥` prefix and a line under its name says how many runs did not report usage.
+When some of an agent's or squad's runs did not report usage, its Tokens and Cost carry a `≥` prefix and a line under its name says how many runs did not report usage.
+
+The Cost card and leaderboard show provider credits separately from USD, grouped by provider. A Qoder CN run that reports only credits counts as metered even when all token counts are zero.
 
 In the clip below, a workspace with three agents (Engineer, Reviewer, and Docs) reviews daily token usage, switches to cost and the leaderboard, then inspects failures on the Errors tab.
 

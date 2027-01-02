@@ -32,6 +32,7 @@ import {
   DashboardFailureByAgentListSchema,
   DashboardFailureDailyListSchema,
   DashboardUsageByAgentListSchema,
+  DashboardUsageBySquadListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
   ChatMessageSchema,
@@ -1633,6 +1634,22 @@ describe("SquadBriefsResponseSchema drift", () => {
 // that field to a sane default rather than dropping the WHOLE array to
 // the `[]` fallback — one drifted row must not blank the entire chart.
 describe("dashboard + runtime usage schema drift", () => {
+  it("keeps valid dashboard credits and ignores missing or malformed charges", () => {
+    for (const schema of [
+      DashboardUsageDailyListSchema,
+      DashboardUsageByAgentListSchema,
+      DashboardUsageBySquadListSchema,
+    ]) {
+      const rows = schema.parse([
+        {}, { credits_micros: 0 }, { credits_micros: 1_001_397 },
+        { credits_micros: -1 }, { credits_micros: 0.5 }, { credits_micros: "oops" },
+      ]);
+      expect(rows.map((row) => row.credits_micros)).toEqual([
+        undefined, 0, 1_001_397, undefined, undefined, undefined,
+      ]);
+    }
+  });
+
   it("coerces a missing numeric field to 0 instead of dropping the array", () => {
     const parsed = DashboardUsageDailyListSchema.parse([
       { date: "2026-05-19", model: "claude-opus-4-7", input_tokens: 100 },

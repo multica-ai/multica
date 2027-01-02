@@ -2592,6 +2592,7 @@ const DashboardUsageDailySchema = z.object({
   cache_read_tokens: z.number().default(0),
   cache_write_tokens: z.number().default(0),
   ...CostSplitShape,
+  credits_micros: z.number().int().nonnegative().optional().catch(undefined),
   task_count: z.number().default(0),
 }).loose();
 
@@ -2606,6 +2607,7 @@ const DashboardUsageByAgentSchema = z.object({
   cache_read_tokens: z.number().default(0),
   cache_write_tokens: z.number().default(0),
   ...CostSplitShape,
+  credits_micros: z.number().int().nonnegative().optional().catch(undefined),
   task_count: z.number().default(0),
 }).loose();
 
