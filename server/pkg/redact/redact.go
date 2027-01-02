@@ -38,10 +38,12 @@ var patterns = []secretPattern{
 		literals:    []string{"AKIA"},
 	},
 
-	// AWS secret access keys (40 char base64-ish, preceded by a common separator)
+	// AWS secret access keys (40+ char base64-ish, preceded by a common separator).
+	// Quotes, JSON-escaped or not, may sit on either side of the separator.
 	{
-		re:          regexp.MustCompile(`(?i)(?:aws_secret_access_key|secret_?access_?key)\s*[=:]\s*(?P<secret>[A-Za-z0-9/+=]{40})`),
-		replacement: "[REDACTED AWS SECRET]",
+		re:          regexp.MustCompile(`(?i)((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?[ \t\n\r\f]*[=:][ \t\n\r\f]*(?:\\*["'])?)(?P<secret>[A-Za-z0-9/+=]{40,})`),
+		replacement: "${1}[REDACTED AWS SECRET]",
+		placeholder: "[REDACTED AWS SECRET]",
 		rule:        RuleAWSSecretKey,
 		foldLiteral: "access",
 	},
@@ -599,7 +601,7 @@ func Mask(m Match) string {
 
 // credentialNames are the variable names, or endings of names, whose value is
 // masked whatever it looks like.
-const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN`
+const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN`
 
 // The generic rule runs last so specific rules can label credentials first.
 // Keep this in sync with packages/core/security/redact-secrets.ts: transcripts
@@ -611,9 +613,10 @@ const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_
 //
 // A marker inside a longer value may hold a space. It is still part of that
 // value, so the rest of the value after it is masked too.
-var credentialAssignment = regexp.MustCompile(
-	`(?i)(\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(` + Marker + `))((?:(?-i:` + Marker + `)|\S)*)|(?:(?-i:` + Marker + `)|\S)+)`,
+var (
+	// Whitespace is spelled out to match isASCIIWhitespace (and JS) exactly.
+	credentialAssignment = regexp.MustCompile(`(?i)\b[A-Z0-9_]*(?:` + credentialNames + `)[ \t\n\r\f]*[=:][ \t\n\r\f]*`)
+	markerPrefix         = regexp.MustCompile(`^(?:` + Marker + `)`)
 )
 
 // Marker is a case-sensitive regular expression matching exactly the markers
@@ -831,16 +834,136 @@ func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	})
 }
 
-func maskAssignments(s string) string {
-	return credentialAssignment.ReplaceAllStringFunc(s, func(match string) string {
-		parts := credentialAssignment.FindStringSubmatch(match)
-		assignment, quote, marker, suffix := parts[1], parts[2], parts[3], parts[4]
-		// Preserve a complete marker only when it is the whole value.
-		if quote == "" && marker != "" && suffix == "" {
-			return match
+// isASCIIWhitespace matches the same characters as [ \t\n\r\f] in
+// credentialAssignment, so a value never starts with a character that ends it.
+func isASCIIWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+// quoteEscapeBS returns the backslash count belonging to a quote at its own
+// JSON escaping depth: 0 for `"`, 1 for `\"`, 3 for `\\\"`, 5 (0b0101) -> 1 for `\\\\\"`.
+func quoteEscapeBS(bs int) int {
+	d := 0
+	for d < 4 && (bs>>d)&1 == 1 {
+		d++
+	}
+	return (1 << d) - 1
+}
+
+// quoteEndsValue reports whether a closing quote ending just before s[i] (with
+// bs escaping backslashes) ends the assigned value. It ends at EOF, whitespace,
+// or clear JSON array/object continuation punctuation such as `","` or `"]`; a
+// bare comma or bracket followed by ordinary text (e.g. `"abc",def`) keeps
+// masking.
+func quoteEndsValue(s string, i int, quote byte, bs int) bool {
+	for i < len(s) && (s[i] == ']' || s[i] == '}') {
+		i++
+	}
+	comma := i < len(s) && s[i] == ','
+	if comma {
+		i++
+	}
+	if i == len(s) || isASCIIWhitespace(s[i]) {
+		return true
+	}
+	j := i
+	for j < len(s) && s[j] == '\\' {
+		j++
+	}
+	if j == len(s) || s[j] != quote {
+		return false
+	}
+	if comma {
+		return j-i == bs // opens the next item at the same escaping depth
+	}
+	// An enclosing JSON string quote must sit at a valid shallower escaping
+	// depth (0, 1, 3, 7) and end cleanly itself.
+	return j-i < bs && j-i == quoteEscapeBS(j-i) && quoteEndsValue(s, j+1, quote, j-i)
+}
+
+// assignmentValueEnd returns the end offset of the value starting at start.
+// When a quote opened right before the name, a matching closing quote (at
+// openBS or an enclosing JSON depth) ends the value only when quoteEndsValue
+// accepts what follows; once a closing quote is rejected, scanning stops
+// trusting further quotes at that depth.
+func assignmentValueEnd(s string, start int, quote byte, openBS int) int {
+	for i := start; i < len(s); {
+		c := s[i]
+		if isASCIIWhitespace(c) {
+			return i
 		}
-		return assignment + "[REDACTED CREDENTIAL]"
-	})
+		if c == '[' {
+			if m := markerPrefix.FindStringIndex(s[i:]); m != nil {
+				i += m[1]
+				continue
+			}
+		}
+		if quote != 0 && (c == quote || c == '\\') {
+			j := i
+			for j < len(s) && s[j] == '\\' {
+				j++
+			}
+			if j < len(s) && s[j] == quote {
+				unit := 2 * (openBS + 1)
+				if rem := (j - i) % unit; rem != unit-1 {
+					closeBS := quoteEscapeBS(rem)
+					if quoteEndsValue(s, j+1, quote, closeBS) {
+						return j - closeBS
+					}
+					// Value continued past its closing quote, so it is not a
+					// JSON string at this depth; only a strictly enclosing
+					// quote can still end it.
+					if closeBS == 0 {
+						quote = 0
+					}
+					openBS = closeBS / 2
+				}
+				i = j + 1
+				continue
+			}
+			if j > i {
+				i = j
+				continue
+			}
+		}
+		i++
+	}
+	return len(s)
+}
+
+func maskAssignments(s string) string {
+	var b strings.Builder
+	pos := 0
+	for pos < len(s) {
+		loc := credentialAssignment.FindStringIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		nameStart, valStart := pos+loc[0], pos+loc[1]
+		var quote byte
+		var openBS int
+		if nameStart > 0 && (s[nameStart-1] == '"' || s[nameStart-1] == '\'') {
+			quote = s[nameStart-1]
+			bs := 0
+			for j := nameStart - 2; j >= 0 && s[j] == '\\'; j-- {
+				bs++
+			}
+			openBS = quoteEscapeBS(bs)
+		}
+		valEnd := assignmentValueEnd(s, valStart, quote, openBS)
+		b.WriteString(s[pos:valStart])
+		if val := s[valStart:valEnd]; val == "" || IsMarker(val) {
+			b.WriteString(val)
+		} else {
+			b.WriteString("[REDACTED CREDENTIAL]")
+		}
+		pos = valEnd
+	}
+	if pos == 0 {
+		return s
+	}
+	b.WriteString(s[pos:])
+	return b.String()
 }
 
 // Piping a secret through base64 (`cat .env | base64`) hides it from every
