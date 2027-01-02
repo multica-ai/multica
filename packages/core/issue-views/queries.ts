@@ -68,3 +68,16 @@ export function canManageIssueView(
   if (view.owner_id === userId) return true;
   return view.visibility === "workspace" && (role === "owner" || role === "admin");
 }
+
+/**
+ * Only the owner may change who a view is shared with. Workspace admins can
+ * edit any shared view, but making someone else's view private would hide it
+ * from every other member — the editor included. Mirrors the server check.
+ */
+export function canChangeIssueViewVisibility(
+  view: { owner_id: string },
+  userId: string | null,
+  role: string | null | undefined,
+): boolean {
+  return !!userId && role !== "guest" && view.owner_id === userId;
+}

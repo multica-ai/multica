@@ -18,6 +18,7 @@ const actions = vi.hoisted(() => ({
   edit: vi.fn(),
   remove: vi.fn(),
   canManage: vi.fn(() => true),
+  canChangeVisibility: vi.fn(() => true),
   setVisibility: vi.fn(),
 }));
 

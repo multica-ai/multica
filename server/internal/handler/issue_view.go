@@ -363,11 +363,16 @@ func (h *Handler) GetIssueViewByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, issueViewToResponse(view))
 }
 
+// ownsIssueView: the caller is the view's owner, acting as themselves.
+func (h *Handler) ownsIssueView(r *http.Request, view db.IssueView, userID string) bool {
+	return view.OwnerID == parseUUID(userID) && h.requestIsUser(r, view.OwnerID)
+}
+
 // canManageIssueView: the owner, or a workspace admin/owner for shared
 // views. Private views of others are invisible (404 in the loader), so
 // admin powers never reach them.
 func (h *Handler) canManageIssueView(r *http.Request, view db.IssueView, userID string) bool {
-	if view.OwnerID == parseUUID(userID) && h.requestIsUser(r, view.OwnerID) {
+	if h.ownsIssueView(r, view, userID) {
 		return true
 	}
 	if view.Visibility != "workspace" {
@@ -441,6 +446,13 @@ func (h *Handler) UpdateIssueView(w http.ResponseWriter, r *http.Request) {
 		}
 		if view.ScopeType == "my" && *req.Visibility != "private" {
 			writeError(w, http.StatusBadRequest, "my views are always private")
+			return
+		}
+		// Sharing is the owner's call. An admin who isn't the owner could
+		// otherwise make someone else's shared view private and lock every
+		// other member, themselves included, out of it.
+		if *req.Visibility != view.Visibility && !h.ownsIssueView(r, view, userID) {
+			writeError(w, http.StatusForbidden, "only the owner can change visibility")
 			return
 		}
 		visibility = *req.Visibility

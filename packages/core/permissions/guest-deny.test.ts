@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Comment, MemberRole, RuntimeDevice, Skill } from "../types";
 import { canDeleteDoc } from "../docs/deletion-permissions";
-import { canManageIssueView } from "../issue-views/queries";
+import { canChangeIssueViewVisibility, canManageIssueView } from "../issue-views/queries";
 import { canDeleteIssue } from "../issues/deletion-permissions";
 import { canChangeProjectLead, canManageProjectAccess } from "../projects/access";
 import { canDeleteProject } from "../projects/deletion-permissions";
@@ -41,6 +41,7 @@ const cases: Case[] = [
   ["canChangeProjectLead (workspace-visible project)", "member", (role) => canChangeProjectLead(openProject, ME, role, null)],
   ["canChangeProjectLead (lead of a private project)", "member", (role) => canChangeProjectLead(ledProject, ME, role, ME)],
   ["canManageIssueView (own view)", "member", (role) => canManageIssueView({ owner_id: ME, visibility: "workspace" }, ME, role)],
+  ["canChangeIssueViewVisibility (own view)", "member", (role) => canChangeIssueViewVisibility({ owner_id: ME }, ME, role)],
   ["canEditAgent (own agent)", "member", (role) => rules.canEditAgent(myAgent, { userId: ME, role }).allowed],
   ["canAssignAgentToIssue (own agent)", "member", (role) => rules.canAssignAgentToIssue(ownedAgent, { userId: ME, role }).allowed],
   ["canAssignAgentToIssue (workspace-shared agent)", "member", (role) => rules.canAssignAgentToIssue(ownedAgent, { userId: OTHER, role }).allowed],
