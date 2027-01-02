@@ -759,15 +759,25 @@ function Start-Stop {
     Write-Host ""
     Write-Info "Stopping Multica services..."
 
+    $failures = @()
     if (Test-Path $InstallDir) {
         Push-Location $InstallDir
-        if (Test-Path "docker-compose.selfhost.yml") {
-            docker compose -f docker-compose.selfhost.yml down
-            Write-Ok "Docker services stopped"
-        } else {
-            Write-Warn "No docker-compose.selfhost.yml found at $InstallDir"
+        try {
+            if (Test-Path "docker-compose.selfhost.yml") {
+                docker compose -f docker-compose.selfhost.yml down
+                if ($LASTEXITCODE -ne 0) {
+                    $failures += "docker compose down exited with code $LASTEXITCODE"
+                } else {
+                    Write-Ok "Docker services stopped"
+                }
+            } else {
+                Write-Warn "No docker-compose.selfhost.yml found at $InstallDir"
+            }
+        } catch {
+            $failures += "docker compose down failed: $_"
+        } finally {
+            Pop-Location
         }
-        Pop-Location
     } else {
         Write-Warn "No Multica installation found at $InstallDir"
     }
@@ -775,8 +785,18 @@ function Start-Stop {
     if (Test-CommandExists "multica") {
         try {
             multica daemon stop 2>$null
-            Write-Ok "Daemon stopped"
-        } catch {}
+            if ($LASTEXITCODE -ne 0) {
+                $failures += "multica daemon stop exited with code $LASTEXITCODE"
+            } else {
+                Write-Ok "Daemon stopped"
+            }
+        } catch {
+            $failures += "multica daemon stop failed: $_"
+        }
+    }
+
+    if ($failures) {
+        throw ($failures -join "; ")
     }
 
     Write-Host ""
