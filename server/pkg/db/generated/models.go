@@ -1656,8 +1656,8 @@ type IssueWakeup struct {
 	MaxFires             pgtype.Int4        `json:"max_fires"`
 	FireCount            int32              `json:"fire_count"`
 	PausedReason         pgtype.Text        `json:"paused_reason"`
-	Calendar             string             `json:"calendar"`
 	InstructionUpdatedBy pgtype.UUID        `json:"instruction_updated_by"`
+	Calendar             string             `json:"calendar"`
 }
 
 type IssueWakeupReceipt struct {
@@ -2633,11 +2633,11 @@ type User struct {
 	GithubLogin            pgtype.Text        `json:"github_login"`
 	GitName                pgtype.Text        `json:"git_name"`
 	GitEmail               pgtype.Text        `json:"git_email"`
-	ChineseHolidayCalendar pgtype.Bool        `json:"chinese_holiday_calendar"`
 	LayoutTourSeenAt       pgtype.Timestamptz `json:"layout_tour_seen_at"`
 	SuspendedAt            pgtype.Timestamptz `json:"suspended_at"`
 	SuspendedBy            pgtype.Text        `json:"suspended_by"`
 	SuspendedReason        pgtype.Text        `json:"suspended_reason"`
+	ChineseHolidayCalendar pgtype.Bool        `json:"chinese_holiday_calendar"`
 }
 
 type UserAcquisition struct {

@@ -20,7 +20,7 @@ WHERE id = $2
     whats_new_seen_version IS NULL
     OR string_to_array(whats_new_seen_version, '.')::int[] < string_to_array($1::text, '.')::int[]
   )
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type AdvanceWhatsNewSeenVersionParams struct {
@@ -60,11 +60,11 @@ func (q *Queries) AdvanceWhatsNewSeenVersion(ctx context.Context, arg AdvanceWha
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -77,7 +77,7 @@ WHERE id = $1
   AND star_prompt_starred_at IS NULL
   AND star_prompt_shown_count < $2::int
   AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $3::timestamptz)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type ClaimStarPromptShowingParams struct {
@@ -116,11 +116,11 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -132,7 +132,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -162,11 +162,11 @@ func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -174,7 +174,7 @@ func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (
 const createUser = `-- name: CreateUser :one
 INSERT INTO "user" (name, email, avatar_url)
 VALUES ($1, $2, $3)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type CreateUserParams struct {
@@ -210,11 +210,11 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -224,7 +224,7 @@ UPDATE "user" SET
     star_prompt_shown_count = GREATEST(star_prompt_shown_count, $1::int),
     star_prompt_last_shown_at = COALESCE(star_prompt_last_shown_at, now())
 WHERE id = $2
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type DismissStarPromptParams struct {
@@ -260,17 +260,17 @@ func (q *Queries) DismissStarPrompt(ctx context.Context, arg DismissStarPromptPa
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar FROM "user"
 WHERE id = $1
 `
 
@@ -301,11 +301,11 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -329,7 +329,7 @@ func (q *Queries) GetUserAccountState(ctx context.Context, id pgtype.UUID) (GetU
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar FROM "user"
 WHERE email = $1
 `
 
@@ -360,11 +360,11 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -439,7 +439,7 @@ WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type JoinCloudWaitlistParams struct {
@@ -478,17 +478,17 @@ func (q *Queries) JoinCloudWaitlist(ctx context.Context, arg JoinCloudWaitlistPa
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
 
 const lockUserForDeletion = `-- name: LockUserForDeletion :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar FROM "user"
 WHERE id = $1
 FOR UPDATE
 `
@@ -521,11 +521,11 @@ func (q *Queries) LockUserForDeletion(ctx context.Context, id pgtype.UUID) (User
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -535,7 +535,7 @@ UPDATE "user" SET
     layout_tour_seen_at = COALESCE(layout_tour_seen_at, now()),
     updated_at = now()
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 func (q *Queries) MarkLayoutTourSeen(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -565,11 +565,11 @@ func (q *Queries) MarkLayoutTourSeen(ctx context.Context, id pgtype.UUID) (User,
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -578,7 +578,7 @@ const markStarPromptStarred = `-- name: MarkStarPromptStarred :one
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 // Keeps the first confirmed star time; repeating the call is a no-op.
@@ -609,11 +609,11 @@ func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (Us
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -627,7 +627,7 @@ UPDATE "user" SET
     onboarded_at = COALESCE(onboarded_at, now()),
     updated_at = now()
 WHERE id = $2
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type MarkUserOnboardedParams struct {
@@ -664,11 +664,11 @@ func (q *Queries) MarkUserOnboarded(ctx context.Context, arg MarkUserOnboardedPa
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -681,7 +681,7 @@ WHERE id = $2
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type PatchUserOnboardingParams struct {
@@ -720,11 +720,11 @@ func (q *Queries) PatchUserOnboarding(ctx context.Context, arg PatchUserOnboardi
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -735,7 +735,7 @@ UPDATE "user" SET
     suspended_by = CASE WHEN suspended_at IS NULL THEN $1::text ELSE suspended_by END,
     suspended_reason = CASE WHEN suspended_at IS NULL THEN $2::text ELSE suspended_reason END
 WHERE id = $3
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type SuspendUserParams struct {
@@ -772,11 +772,11 @@ func (q *Queries) SuspendUser(ctx context.Context, arg SuspendUserParams) (User,
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -804,7 +804,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 // Turns a live account into a tombstone: the id stays so authored content
@@ -837,11 +837,11 @@ func (q *Queries) TombstoneUser(ctx context.Context, id pgtype.UUID) (User, erro
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -852,7 +852,7 @@ UPDATE "user" SET
     suspended_by = NULL,
     suspended_reason = NULL
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 func (q *Queries) UnsuspendUser(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -882,11 +882,11 @@ func (q *Queries) UnsuspendUser(ctx context.Context, id pgtype.UUID) (User, erro
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -918,7 +918,7 @@ WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type UpdateUserParams struct {
@@ -982,11 +982,11 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
@@ -998,7 +998,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, chinese_holiday_calendar, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, suspended_at, suspended_by, suspended_reason, chinese_holiday_calendar
 `
 
 type UpdateUserGitHubIdentityParams struct {
@@ -1034,11 +1034,11 @@ func (q *Queries) UpdateUserGitHubIdentity(ctx context.Context, arg UpdateUserGi
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
-		&i.ChineseHolidayCalendar,
 		&i.LayoutTourSeenAt,
 		&i.SuspendedAt,
 		&i.SuspendedBy,
 		&i.SuspendedReason,
+		&i.ChineseHolidayCalendar,
 	)
 	return i, err
 }
