@@ -29,9 +29,17 @@
 
 import { useCallback, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2 } from "@multica/ui/icons";
-import { api } from "@multica/core/api";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  FileQuestion,
+  Loader2,
+  RefreshCw,
+} from "@multica/ui/icons";
+import { ApiError, api } from "@multica/core/api";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
+import { Button } from "@multica/ui/components/ui/button";
+import { cn } from "@multica/ui/lib/utils";
 import { getPreviewKind } from "../editor/utils/preview";
 import { useT } from "../i18n";
 import { useBackOrReplace } from "../navigation";
@@ -67,6 +75,8 @@ export function AttachmentPreviewPage({
     queryFn: () => api.getAttachment(attachmentId),
     // Images authenticate once per page open; loaded streams stay stable.
     staleTime: Infinity,
+    // Fail immediately when offline instead of pausing on the spinner without Back.
+    networkMode: "always",
     refetchOnMount: (query) =>
       query.state.data && getPreviewKind(
         query.state.data.content_type, query.state.data.filename,
@@ -123,20 +133,131 @@ export function AttachmentPreviewPage({
     );
   }
 
+  if (query.isPending || imagePending) {
+    return (
+      <div
+        data-slot="attachment-preview-standalone"
+        className="dark flex h-full w-full items-center justify-center gap-2 bg-black/95 px-4 pt-[var(--pwa-top-inset,env(safe-area-inset-top))] text-body text-muted-foreground"
+      >
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+        {t(($) => $.attachment.preview_loading)}
+      </div>
+    );
+  }
+
+  const errorKind = classifyPreviewError(query.error);
+
   return (
     <div
       data-slot="attachment-preview-standalone"
-      className="dark flex h-full w-full items-center justify-center gap-2 bg-black/95 px-4 pt-[var(--pwa-top-inset,env(safe-area-inset-top))] text-body text-muted-foreground"
+      className="dark flex h-full w-full items-center justify-center bg-black/95 px-4 pt-[var(--pwa-top-inset,env(safe-area-inset-top))] text-body text-muted-foreground"
     >
-      {query.isPending || imagePending ? (
-        <>
-          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-          {t(($) => $.attachment.preview_loading)}
-        </>
-      ) : (
-        <span data-testid="attachment-preview-page-error">
-          {t(($) => $.attachment.preview_failed)}
-        </span>
+      <AttachmentPreviewErrorCard
+        kind={errorKind}
+        filename={title}
+        retrying={query.isFetching}
+        onRetry={errorKind === "load_failed" ? () => void query.refetch() : undefined}
+        onBack={slug ? leave : undefined}
+      />
+    </div>
+  );
+}
+
+type AttachmentPreviewErrorKind = "not_found" | "load_failed";
+
+function classifyPreviewError(error: unknown): AttachmentPreviewErrorKind {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+    return "not_found";
+  }
+  return "load_failed";
+}
+
+function AttachmentPreviewErrorCard({
+  kind,
+  filename,
+  retrying,
+  onRetry,
+  onBack,
+}: {
+  kind: AttachmentPreviewErrorKind;
+  filename?: string;
+  retrying: boolean;
+  onRetry?: () => void;
+  onBack?: () => void;
+}) {
+  const { t } = useT("editor");
+  const config =
+    kind === "not_found"
+      ? {
+          icon: FileQuestion,
+          badgeClass: "bg-muted text-muted-foreground",
+          title: t(($) => $.attachment.preview_not_found_title),
+          description: t(($) => $.attachment.preview_not_found_description),
+        }
+      : {
+          icon: AlertTriangle,
+          badgeClass: "bg-destructive-soft text-destructive",
+          title: t(($) => $.attachment.preview_failed),
+          description: t(($) => $.attachment.preview_failed_description),
+        };
+  const Icon = config.icon;
+
+  return (
+    <div
+      role="alert"
+      data-testid="attachment-preview-page-error"
+      data-preview-error-kind={kind}
+      className="flex w-full max-w-md flex-col items-center rounded-xl border border-border bg-surface px-6 py-7 text-center shadow-surface"
+    >
+      <div
+        className={cn(
+          "mb-3 flex size-10 items-center justify-center rounded-full",
+          config.badgeClass,
+        )}
+      >
+        <Icon className="size-5" aria-hidden />
+      </div>
+      <h1 className="text-base font-semibold text-foreground">{config.title}</h1>
+      {filename && (
+        <p
+          className="mt-1 max-w-full truncate text-caption text-muted-foreground"
+          title={filename}
+        >
+          {filename}
+        </p>
+      )}
+      <p className="mt-2 text-body text-muted-foreground">{config.description}</p>
+      {(onRetry || onBack) && (
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {onRetry && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onRetry}
+              disabled={retrying}
+            >
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  retrying && "animate-spin motion-reduce:animate-none",
+                )}
+                aria-hidden
+              />
+              {t(($) => $.attachment.preview_retry)}
+            </Button>
+          )}
+          {onBack && (
+            <Button
+              type="button"
+              variant={onRetry ? "outline" : "default"}
+              size="sm"
+              onClick={onBack}
+            >
+              <ArrowLeft className="size-3.5" aria-hidden />
+              {t(($) => $.attachment.back)}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
