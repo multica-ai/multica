@@ -5,7 +5,9 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 import { describe, expect, it, vi, beforeAll, afterAll } from "vitest";
-import { act, fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useAppearanceStore } from "@multica/core/appearance";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   type IssueViewState,
   viewStoreSlice,
@@ -13,13 +15,14 @@ import {
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import type { Issue } from "@multica/core/types";
 import { toDateOnly } from "@multica/core/issues/date";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import {
   ScrollRestorationProvider,
   type ScrollRestorationAdapter,
 } from "../../platform";
 import { IssueContextMenuProvider } from "../actions";
-import { IssuePeekIdContext } from "../surface/peek-context";
+import { IssuePeekActionsContext, IssuePeekIdContext } from "../surface/peek-context";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
@@ -38,24 +41,6 @@ vi.mock("@multica/ui/components/ui/tooltip", () => ({
   TooltipContent: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock("../../navigation", () => ({
-  AppLink: ({
-    children,
-    href,
-    style,
-    className,
-  }: {
-    children: React.ReactNode;
-    href: string;
-    style?: React.CSSProperties;
-    className?: string;
-  }) => <a href={href} style={style} className={className}>{children}</a>,
-  useNavigation: () => ({ push: vi.fn(), pathname: "/issues" }),
-  resolveClickIntent: () => "push",
-  useIntentNavigate: () => () => {},
-  NavigationProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
-
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return {
@@ -67,6 +52,16 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 });
 
 import { GanttView } from "./gantt-view";
+
+const navigation: NavigationAdapter = {
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+  pathname: "/acme/issues",
+  searchParams: new URLSearchParams(),
+  hash: "",
+  getShareableUrl: (path) => path,
+};
 
 const ISSUE = {
   id: "issue-1",
@@ -101,7 +96,9 @@ function ganttTree(
     <ViewStoreProvider store={store}>
       <ScrollRestorationProvider adapter={scroll}>
         <IssueContextMenuProvider>
-          <GanttView issues={issues} />
+          <NavigationProvider value={navigation}>
+            <GanttView issues={issues} />
+          </NavigationProvider>
         </IssueContextMenuProvider>
       </ScrollRestorationProvider>
     </ViewStoreProvider>
@@ -114,6 +111,109 @@ function renderGantt(
 ) {
   return renderWithI18n(ganttTree([ISSUE], scroll), { locale });
 }
+
+describe("GanttView sub-issues", () => {
+  const laptop = {
+    ...ISSUE, id: "laptop", identifier: "TCK-01", title: "New Laptop Rollout",
+    start_date: "2026-12-05", due_date: "2026-12-20",
+  };
+  const server = {
+    ...ISSUE, id: "server", identifier: "TCK-02", title: "Windows Server Upgrades",
+    start_date: "2026-12-18", due_date: "2026-12-25",
+  };
+  const image = {
+    ...ISSUE, id: "image", identifier: "TCK-03", title: "Image new laptop devices",
+    parent_issue_id: "laptop", start_date: "2026-12-05", due_date: "2026-12-08",
+  };
+
+  it("preserves nested folds and single-date markers across sorting and parent toggles", async () => {
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    // Motion restores the viewport after measuring auto height. jsdom has no layout.
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const leaf = {
+      ...image, id: "pilot", identifier: "TCK-04", title: "Pilot",
+      parent_issue_id: image.id, start_date: null,
+    };
+    const { container, unmount } = renderWithI18n(
+      ganttTree([leaf, image, server, laptop, image], undefined, store),
+    );
+    const ids = () => Array.from(
+      container.querySelectorAll<HTMLElement>("[data-peek-target]"),
+      (row) => row.dataset.peekTarget,
+    );
+    try {
+      expect(ids()).toEqual(["server", "laptop", "image", "pilot"]);
+      expect(container.querySelector('a[href$="TCK-04"][style*=left]')).toHaveClass("rotate-45");
+      fireEvent.click(screen.getByRole("button", { name: /Collapse TCK-03/ }));
+      await waitFor(() => expect(ids()).toEqual(["server", "laptop", "image"]));
+      fireEvent.click(screen.getByRole("button", { name: /Collapse TCK-01/ }));
+      await waitFor(() => expect(ids()).toEqual(["server", "laptop"]));
+      act(() => store.setState({ sortBy: "title", sortDirection: "asc" }));
+      fireEvent.click(screen.getByRole("button", { name: /Expand TCK-01/ }));
+      expect(ids()).toEqual(["laptop", "image", "server"]);
+      fireEvent.click(screen.getByRole("button", { name: /Expand TCK-03/ }));
+      expect(ids()).toEqual(["laptop", "image", "pilot", "server"]);
+    } finally {
+      unmount();
+      scrollTo.mockRestore();
+    }
+  });
+
+  it("groups the project schedule and keeps links and peek order in sync with keyboard toggles", async () => {
+    const user = userEvent.setup();
+    const peek = { open: vi.fn(), toggle: vi.fn(), close: vi.fn(), publishColumns: vi.fn() };
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    const renderSchedule = (issues: Issue[]) => (
+      <IssuePeekActionsContext.Provider value={peek}>
+        {ganttTree(issues, undefined, store)}
+      </IssuePeekActionsContext.Provider>
+    );
+    const { container, rerender, unmount } = renderWithI18n(renderSchedule([laptop, server, image]));
+    function expectRows(issues: Issue[]) {
+      const ids = issues.map((issue) => issue.id);
+      const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-peek-target]"));
+      expect(rows.map((row) => row.dataset.peekTarget)).toEqual(ids);
+      expect(peek.publishColumns).toHaveBeenLastCalledWith([ids]);
+      for (const [index, row] of rows.entries()) {
+        const links = row.querySelectorAll("a");
+        expect(links).toHaveLength(2);
+        expect(links[0]!.href).toContain(issues[index]!.identifier);
+        expect(links[1]!.href).toBe(links[0]!.href);
+      }
+    }
+
+    try {
+      expectRows([laptop, image, server]);
+      const toggle = screen.getByRole("button", { name: /Collapse TCK-01/ });
+      expect(toggle.closest("a")).toBeNull();
+      toggle.focus();
+      await user.keyboard("{Enter}");
+      expect(toggle).toHaveFocus();
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expectRows([laptop, server]);
+      await user.click(screen.getByRole("button", { name: "Month" }));
+      expectRows([laptop, server]);
+      toggle.focus();
+      await user.keyboard(" ");
+      expectRows([laptop, image, server]);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await user.click(toggle);
+      rerender(renderSchedule([server, image]));
+      expectRows([server, image]);
+      expect(container.querySelector("button[aria-expanded]")).toBeNull();
+      expect(peek.open).not.toHaveBeenCalled();
+      expect(navigation.push).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("TCK-03"));
+      expect(navigation.push).toHaveBeenCalledWith("/acme/issues/TCK-03");
+      fireEvent.click(container.querySelector('a[href$="TCK-03"][style*=left]')!, { shiftKey: true });
+      expect(peek.toggle).toHaveBeenCalledWith("image");
+    } finally {
+      unmount();
+      useAppearanceStore.getState().set({ reduceMotion: false });
+    }
+  });
+});
 
 describe("GanttView scroll restoration", () => {
   function scroller() {
@@ -179,10 +279,11 @@ describe("GanttView date localization", () => {
   });
 
   it("still formats in English when the UI is English", () => {
-    const { container } = renderGantt("en");
+    const { container, unmount } = renderGantt("en");
 
     expect(screen.getByText("Mar 2026")).toBeTruthy();
     expect(container.textContent ?? "").not.toMatch(/年/);
+    unmount();
   });
 });
 
@@ -244,8 +345,8 @@ describe("GanttView keeps the dates in view", () => {
   function withBrowserScroll(scroller: HTMLElement) {
     let left = scroller.scrollLeft;
     const max = () => {
-      const content = scroller.firstElementChild as HTMLElement;
-      return Math.max(0, parseFloat(content.style.minWidth) - 800);
+      const axis = scroller.firstElementChild!.firstElementChild!.lastElementChild as HTMLElement;
+      return Math.max(0, 320 + parseFloat(axis.style.width) - 800);
     };
     Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
     Object.defineProperty(scroller, "scrollLeft", {
@@ -351,7 +452,7 @@ describe("GanttView side peek", () => {
       const row = container.querySelector(`[data-peek-target="${ISSUE.id}"]`);
       expect(row).toHaveAttribute("data-peeked");
       expect(row?.className).toContain("bg-brand/8");
-      const stickyLabel = row?.querySelector("a");
+      const stickyLabel = row?.querySelector(".sticky");
       expect(stickyLabel?.className).toContain("bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))]");
       expect(stickyLabel?.className).not.toContain("inset_2px_0_0");
     } finally {

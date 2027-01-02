@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
+import type { IssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useViewStore, useViewStoreApi } from "@multica/core/issues/stores/view-store-context";
 import type { GanttZoom } from "@multica/core/issues/stores/view-store";
 import { projectListOptions } from "@multica/core/projects/queries";
-import type { Issue, IssueStatusCategory } from "@multica/core/types";
+import type { Issue, IssueStatusCategory, Project } from "@multica/core/types";
 import { issueStatusCategory, statusColumnKeys } from "@multica/core/issues";
 import { dateOnlyToUTCDate, todayDateOnly } from "@multica/core/issues/date";
 import { cn } from "@multica/ui/lib/utils";
@@ -18,6 +19,9 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import { Button } from "@multica/ui/components/ui/button";
+import { ChevronRight } from "@multica/ui/icons";
+import { PanelDisclosure } from "../../layout/panel-nav";
+import { ganttGroups, ganttRows, type GanttRow } from "./gantt-rows";
 import { AppLink } from "../../navigation";
 import {
   PEEK_TARGET_ATTR,
@@ -75,7 +79,8 @@ function isWeekStartUTC(d: Date): boolean {
 
 const ROW_HEIGHT = 36;
 const HEADER_HEIGHT = 56;
-const LEFT_COL_WIDTH = 320;
+// Leave some timeline visible even when the project pane is narrow.
+const LEFT_COL_WIDTH = "min(320px, 60cqw)";
 
 const DAY_PX_BY_ZOOM: Record<GanttZoom, number> = {
   day: 36,
@@ -88,7 +93,7 @@ interface Range {
   end: Date;
 }
 
-function computeRange(issues: Issue[], today: Date, zoom: GanttZoom): Range {
+function computeRange(rows: GanttRow[], today: Date, zoom: GanttZoom): Range {
   const defaultPad: Record<GanttZoom, number> = {
     day: 21,
     week: 60,
@@ -96,9 +101,9 @@ function computeRange(issues: Issue[], today: Date, zoom: GanttZoom): Range {
   };
   let minTs = today.getTime() - defaultPad[zoom] * MS_PER_DAY;
   let maxTs = today.getTime() + defaultPad[zoom] * MS_PER_DAY;
-  for (const i of issues) {
-    const s = parseDay(i.start_date);
-    const e = parseDay(i.due_date);
+  for (const { issue } of rows) {
+    const s = parseDay(issue.start_date);
+    const e = parseDay(issue.due_date);
     if (s && s.getTime() < minTs) minTs = s.getTime();
     if (e && e.getTime() > maxTs) maxTs = e.getTime();
     if (s && s.getTime() > maxTs) maxTs = s.getTime();
@@ -240,19 +245,17 @@ function GanttAxis({
 function BackgroundLayer({
   range,
   dayPx,
-  height,
   todayOffsetDays,
 }: {
   range: Range;
   dayPx: number;
-  height: number;
   todayOffsetDays: number;
 }) {
   const totalDays = daysBetween(range.start, range.end);
   return (
     <div
       className="pointer-events-none absolute inset-0"
-      style={{ height, width: totalDays * dayPx }}
+      style={{ width: totalDays * dayPx }}
     >
       {Array.from({ length: totalDays }, (_, i) => {
         const date = addDays(range.start, i);
@@ -302,13 +305,21 @@ const STATUS_BAR_BG: Record<IssueStatusCategory, string> = {
 
 // One row — left label cell + right timeline track with absolute bar.
 
-function ScheduledRow({
-  issue,
+const ScheduledRow = memo(function ScheduledRow({
+  row: { issue, depth, childCount },
+  expanded,
+  onToggle,
+  project,
+  statusCatalog,
   range,
   dayPx,
   totalDays,
 }: {
-  issue: Issue;
+  row: GanttRow;
+  expanded: boolean;
+  onToggle: (id: string) => void;
+  project?: Project;
+  statusCatalog: IssueStatusCatalog;
   range: Range;
   dayPx: number;
   totalDays: number;
@@ -316,13 +327,7 @@ function ScheduledRow({
   const { t } = useT("issues");
   const locale = useLocale();
   const p = useWorkspacePaths();
-  const wsId = useWorkspaceId();
-  const { colorOf, iconOf } = useIssueStatuses(wsId);
-  const { data: projects = [] } = useQuery({
-    ...projectListOptions(wsId),
-    enabled: !!issue.project_id,
-  });
-  const project = issue.project_id ? projects.find((pr) => pr.id === issue.project_id) : undefined;
+  const { colorOf, iconOf } = statusCatalog;
   const peeked = useIsIssuePeeked(issue.id);
   const peekLinkProps = useIssuePeekLinkProps(issue);
 
@@ -372,39 +377,66 @@ function ScheduledRow({
       >
         {/* Sticky label cell — carries the opaque peeked brand tint so scrolled
             timeline bars never show through, without a leading inset bar. */}
-        <AppLink
-          href={p.issueDetail(issueRouteRef(issue))}
-          newTabTitle={issue.identifier}
+        <div
           className={cn(
-            "sticky left-0 z-1 flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
+            "sticky left-0 z-1 flex shrink-0 items-center border-r bg-background pr-3",
             peeked &&
               "bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] group-hover/gantt-row:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]",
           )}
-          style={{ width: LEFT_COL_WIDTH }}
-          {...peekLinkProps}
+          style={{ width: LEFT_COL_WIDTH, paddingLeft: 4 + Math.min(depth, 3) * 14 }}
         >
-          <StatusIcon
-            status={issue.status}
-            color={colorOf(issue.status)}
-            icon={iconOf(issue.status)}
-            category={issueStatusCategory(issue) ?? undefined}
-            className="h-3.5 w-3.5"
-          />
-          <PriorityIcon priority={issue.priority} />
-          <span className="w-14 shrink-0 text-caption text-muted-foreground tabular-nums truncate">
-            {issue.identifier}
-          </span>
-          <span className="truncate flex-1">{issue.title}</span>
-          {project && <ProjectIcon project={project} size="sm" />}
-          {issue.assignee_type && issue.assignee_id && (
-            <ActorAvatar
-              actorType={issue.assignee_type}
-              actorId={issue.assignee_id}
-              size="sm"
-              enableHoverCard
-            />
+          {childCount > 0 ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="size-6 shrink-0 text-muted-foreground"
+              aria-expanded={expanded}
+              aria-label={expanded
+                ? t(($) => $.detail.task_tree_collapse, { identifier: issue.identifier, count: childCount })
+                : t(($) => $.detail.task_tree_expand, { identifier: issue.identifier, count: childCount })}
+              onClick={() => onToggle(issue.id)}
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                  expanded && "rotate-90",
+                )}
+              />
+            </Button>
+          ) : (
+            <span className="w-6 shrink-0" />
           )}
-        </AppLink>
+          <AppLink
+            href={p.issueDetail(issueRouteRef(issue))}
+            newTabTitle={issue.identifier}
+            className="flex h-full min-w-0 flex-1 items-center gap-2 text-body @max-[420px]:gap-1"
+            {...peekLinkProps}
+          >
+            <StatusIcon
+              status={issue.status}
+              color={colorOf(issue.status)}
+              icon={iconOf(issue.status)}
+              category={issueStatusCategory(issue) ?? undefined}
+              className="h-3.5 w-3.5"
+            />
+            <PriorityIcon priority={issue.priority} className="@max-[520px]:hidden" />
+            <span className="w-14 shrink-0 text-caption text-muted-foreground tabular-nums truncate">
+              {issue.identifier}
+            </span>
+            <span className="truncate flex-1">{issue.title}</span>
+            {project && <ProjectIcon project={project} size="sm" className="@max-[520px]:hidden" />}
+            {issue.assignee_type && issue.assignee_id && (
+              <ActorAvatar
+                className="@max-[420px]:hidden"
+                actorType={issue.assignee_type}
+                actorId={issue.assignee_id}
+                size="sm"
+                enableHoverCard
+              />
+            )}
+          </AppLink>
+        </div>
         {/* Timeline track */}
         <div
           className="relative shrink-0"
@@ -417,6 +449,7 @@ function ScheduledRow({
                   <AppLink
                     href={p.issueDetail(issueRouteRef(issue))}
                     newTabTitle={issue.identifier}
+                    aria-label={`${issue.identifier} ${issue.title}`}
                     {...peekLinkProps}
                     className={cn(
                       "absolute top-1/2 -translate-y-1/2 transition-opacity hover:opacity-90",
@@ -455,7 +488,7 @@ function ScheduledRow({
       </div>
     </IssueActionsContextMenu>
   );
-}
+});
 
 // GanttView — public component
 
@@ -491,9 +524,14 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const act = useViewStoreApi().getState();
-  // Board order for `sort=status`, archived included: an issue can still sit on
-  // an archived status and has to rank with the rest (MUL-7379).
-  const statusCatalog = useIssueStatuses(useWorkspaceId());
+  const wsId = useWorkspaceId();
+  const statusCatalog = useIssueStatuses(wsId);
+  const { data: projects } = useQuery({
+    ...projectListOptions(wsId),
+    enabled: issues.some((issue) => !!issue.project_id),
+  });
+  const projectsById = useMemo(() => new Map(projects?.map((p) => [p.id, p])), [projects]);
+  // Include archived statuses so they keep their board rank (MUL-7379).
   const statusOrder = useMemo(() => statusColumnKeys(statusCatalog, true), [statusCatalog]);
 
   const today = useGanttToday();
@@ -505,28 +543,42 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   // Those rules used to live here, which meant the header chip could count
   // rows this canvas would never draw (MUL-4884). Keep this view a renderer:
   // it orders rows, it does not decide which ones exist.
-  const scheduled = useMemo(() => {
+  const rows = useMemo(() => {
     // "position" makes no sense on a gantt — default to start_date asc when
     // the user hasn't picked a more specific sort.
     const sortField = sortBy === "position" ? "start_date" : sortBy;
-    return sortIssues(issues, sortField, sortDirection, statusOrder);
+    return ganttRows(sortIssues(issues, sortField, sortDirection, statusOrder));
   }, [issues, sortBy, sortDirection, statusOrder]);
+
+  const [collapsed, setCollapsed] = useState(() => new Set<string>());
+  const toggle = useCallback((id: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+  const groups = useMemo(() => ganttGroups(rows, collapsed), [rows, collapsed]);
 
   // Side peek steps through the rows top to bottom.
   const peek = useIssuePeekActions();
   useEffect(() => {
-    peek?.publishColumns([scheduled.map((issue) => issue.id)]);
-  }, [peek, scheduled]);
+    peek?.publishColumns([
+      groups.flatMap((group) => group.hidden ? [] : group.rows.map((row) => row.issue.id)),
+    ]);
+  }, [peek, groups]);
   useEffect(() => () => peek?.publishColumns(null), [peek]);
 
+  // Folding a branch must not move the dates under the pointer.
   const range = useMemo(
-    () => computeRange(scheduled, today, zoom),
-    [scheduled, today, zoom],
+    () => computeRange(rows, today, zoom),
+    [rows, today, zoom],
   );
   const totalDays = daysBetween(range.start, range.end);
   const timelineWidth = totalDays * dayPx;
   const todayOffsetDays = daysBetween(range.start, today);
 
+  const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Pull-based scroll restoration (MUL-4741) for the two-axis scroller. A
   // restored horizontal offset replaces the jump to today on mount.
@@ -565,14 +617,13 @@ export function GanttView({ issues }: { issues: Issue[] }) {
       // the range.
       el.scrollLeft = Math.max(0, lastLeft.current + shift);
     } else {
-      // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
-      const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
+      const visibleWidth = Math.max(0, el.clientWidth - (headerRef.current?.offsetWidth ?? 0));
       el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
     }
     lastLeft.current = el.scrollLeft;
   }, [range.start, dayPx, todayOffsetDays]);
 
-  if (scheduled.length === 0) {
+  if (rows.length === 0) {
     return (
       <div className="flex-1 min-h-0 flex items-center justify-center text-body text-muted-foreground">
         {t(($) => $.gantt.empty)}
@@ -625,12 +676,13 @@ export function GanttView({ issues }: { issues: Issue[] }) {
           lastLeft.current = e.currentTarget.scrollLeft;
         }}
         data-tab-scroll-root={GANTT_SCROLL_KEY}
-        className="flex-1 min-h-0 overflow-auto"
+        className="@container flex-1 min-h-0 overflow-auto"
       >
-        <div style={{ minWidth: LEFT_COL_WIDTH + timelineWidth }}>
+        <div style={{ minWidth: `calc(${LEFT_COL_WIDTH} + ${timelineWidth}px)` }}>
           {/* Sticky header row */}
           <div className="sticky top-0 z-20 flex">
             <div
+              ref={headerRef}
               className="sticky left-0 z-30 shrink-0 border-b border-r bg-background"
               style={{ width: LEFT_COL_WIDTH, height: HEADER_HEIGHT }}
             >
@@ -652,25 +704,41 @@ export function GanttView({ issues }: { issues: Issue[] }) {
             {/* Background gridlines + today line spanning all rows. Positioned
                 starting after the left label column. */}
             <div
-              className="pointer-events-none absolute top-0"
+              className="pointer-events-none absolute inset-y-0"
               style={{ left: LEFT_COL_WIDTH, width: timelineWidth }}
             >
               <BackgroundLayer
                 range={range}
                 dayPx={dayPx}
-                height={scheduled.length * ROW_HEIGHT}
                 todayOffsetDays={todayOffsetDays}
               />
             </div>
-            {scheduled.map((issue) => (
-              <ScheduledRow
-                key={issue.id}
-                issue={issue}
-                range={range}
-                dayPx={dayPx}
-                totalDays={totalDays}
-              />
-            ))}
+            {groups.map((group) => {
+              const content = !group.hidden && group.rows.map((row) => (
+                <ScheduledRow
+                  key={row.issue.id}
+                  row={row}
+                  expanded={!collapsed.has(row.issue.id)}
+                  onToggle={toggle}
+                  project={row.issue.project_id ? projectsById.get(row.issue.project_id) : undefined}
+                  statusCatalog={statusCatalog}
+                  range={range}
+                  dayPx={dayPx}
+                  totalDays={totalDays}
+                />
+              ));
+              // overflow:clip keeps sticky labels attached to the scroller
+              // even while the disclosure is changing height.
+              return group.depth === 0 ? content : (
+                <PanelDisclosure
+                  key={group.rows[0]!.issue.id}
+                  open={!group.hidden}
+                  className="[&.overflow-hidden]:overflow-clip"
+                >
+                  {content}
+                </PanelDisclosure>
+              );
+            })}
           </div>
         </div>
       </div>
