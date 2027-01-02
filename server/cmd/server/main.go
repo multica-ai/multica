@@ -993,6 +993,12 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
 	}
+	// #10191: the scheduler's own history. 0 keeps it forever.
+	if retention := envNonNegativeDuration("MULTICA_SCHEDULER_HISTORY_RETENTION", scheduler.DefaultExecutionHistoryRetention); retention > 0 {
+		if err := schedulerMgr.Register(scheduler.ExecutionHistoryPruneJob(pool, retention)); err != nil {
+			slog.Warn("scheduler: failed to register execution history prune job", "error", err)
+		}
+	}
 	if err := schedulerMgr.Register(scheduler.IssueWakeupJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register issue wakeups", "error", err)
 	}
