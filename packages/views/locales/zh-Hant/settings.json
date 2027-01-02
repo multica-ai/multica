@@ -217,6 +217,14 @@
     "auto_open_in_desktop": {
       "title": "自動在桌面版開啟連結",
       "hint": "從瀏覽器外部開啟任務、聊天、專案與文件連結時，自動轉到桌面版。僅對目前瀏覽器生效。"
+    },
+    "open_file": {
+      "finder": "访达",
+      "hint": "从执行记录 Diff 打开文件时使用。保存在当前设备上。",
+      "title": "打开文件",
+      "file_manager": "文件管理器",
+      "desktop_only": "仅桌面应用可用",
+      "explorer": "资源管理器"
     }
   },
   "appearance": {

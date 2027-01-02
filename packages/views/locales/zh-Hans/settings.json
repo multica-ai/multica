@@ -217,6 +217,14 @@
     "auto_open_in_desktop": {
       "title": "自动在桌面端打开链接",
       "hint": "从浏览器外部打开任务、聊天、项目和文档链接时，自动转到桌面端。仅对当前浏览器生效。"
+    },
+    "open_file": {
+      "title": "打开文件",
+      "hint": "从执行记录 Diff 打开文件时使用。保存在当前设备上。",
+      "desktop_only": "仅桌面应用可用",
+      "finder": "访达",
+      "explorer": "资源管理器",
+      "file_manager": "文件管理器"
     }
   },
   "appearance": {
