@@ -2308,6 +2308,13 @@ func TestCleanupNewRepoMaintenanceLocksPreservesPreexistingFiles(t *testing.T) {
 	if err := os.WriteFile(preexisting, []byte("existing"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	preexistingIdx := filepath.Join(barePath, "objects", "pack", "tmp_idx_existing")
+	if err := os.MkdirAll(filepath.Dir(preexistingIdx), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(preexistingIdx, []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	before := snapshotRepoMaintenanceArtifacts(barePath)
 
 	created := []string{
@@ -2315,6 +2322,8 @@ func TestCleanupNewRepoMaintenanceLocksPreservesPreexistingFiles(t *testing.T) {
 		filepath.Join(barePath, "objects", "pack", "multi-pack-index.lock"),
 		filepath.Join(barePath, "packed-refs.lock"),
 		filepath.Join(barePath, "gc.pid"),
+		filepath.Join(barePath, "objects", "pack", "tmp_pack_interrupted"),
+		filepath.Join(barePath, "objects", "pack", "tmp_idx_interrupted"),
 	}
 	for _, path := range created {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -2331,16 +2340,26 @@ func TestCleanupNewRepoMaintenanceLocksPreservesPreexistingFiles(t *testing.T) {
 	if err := os.WriteFile(outsideWhitelist, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	protected := []string{
+		filepath.Join(barePath, "objects", "pack", "pack-valid.pack"),
+		filepath.Join(barePath, "objects", "pack", "pack-valid.idx"),
+		filepath.Join(barePath, "refs", "tmp_idx_user_file"),
+	}
+	for _, path := range protected {
+		if err := os.WriteFile(path, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
 	for _, path := range created {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("new maintenance lock %s survived, stat error = %v", path, err)
+			t.Errorf("new maintenance artifact %s survived, stat error = %v", path, err)
 		}
 	}
-	for _, path := range []string{preexisting, outsideWhitelist} {
+	for _, path := range append(protected, preexisting, preexistingIdx, outsideWhitelist) {
 		if _, err := os.Stat(path); err != nil {
-			t.Errorf("unowned lock %s was removed: %v", path, err)
+			t.Errorf("unowned artifact %s was removed: %v", path, err)
 		}
 	}
 }
@@ -2370,8 +2389,13 @@ func TestPruneWorktreePreemptionCleansGitArtifactsBeforeTaskStarts(t *testing.T)
 	}
 	packDir := filepath.Join(barePath, "objects", "pack")
 	newPack := filepath.Join(packDir, "tmp_pack_new")
+	newIdx := filepath.Join(packDir, "tmp_idx_new")
 	existingPack := filepath.Join(packDir, "tmp_pack_existing")
+	existingIdx := filepath.Join(packDir, "tmp_idx_existing")
 	if err := os.WriteFile(existingPack, []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(existingIdx, []byte("existing"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	startedPath := filepath.Join(t.TempDir(), "maintenance-started")
@@ -2388,6 +2412,7 @@ done
 if [ "$is_gc" = "1" ]; then
   : > "$2/refs/remotes/origin/main.lock"
   : > "$2/objects/pack/tmp_pack_new"
+  : > "$2/objects/pack/tmp_idx_new"
   trap 'exit 143' TERM INT
   : > "$MULTICA_TEST_MAINTENANCE_STARTED"
   while :; do sleep 1; done
@@ -2433,8 +2458,14 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 	if _, err := os.Stat(newPack); !os.IsNotExist(err) {
 		t.Fatalf("new temporary pack survived task preemption, stat error = %v", err)
 	}
+	if _, err := os.Stat(newIdx); !os.IsNotExist(err) {
+		t.Fatalf("new temporary pack index survived task preemption, stat error = %v", err)
+	}
 	if contents, err := os.ReadFile(existingPack); err != nil || string(contents) != "existing" {
 		t.Fatalf("pre-existing temporary pack was changed: contents = %q, error = %v", contents, err)
+	}
+	if contents, err := os.ReadFile(existingIdx); err != nil || string(contents) != "existing" {
+		t.Fatalf("pre-existing temporary pack index was changed: contents = %q, error = %v", contents, err)
 	}
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("fetch did not recover after preempted maintenance cleanup: %v", err)

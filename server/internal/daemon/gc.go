@@ -2607,8 +2607,8 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 
 type repoMaintenanceArtifactSnapshot map[string]struct{}
 
-// snapshotRepoMaintenanceArtifacts records locks and temporary packs Git
-// maintenance can leave behind. Cleanup only removes new paths after the
+// snapshotRepoMaintenanceArtifacts records locks and temporary pack/index files
+// Git maintenance can leave behind. Cleanup only removes new paths after the
 // process tree has exited. Checkout waits on the same repo gate, and task
 // dispatch waits for CancelMaintenance's barrier.
 func snapshotRepoMaintenanceArtifacts(barePath string) repoMaintenanceArtifactSnapshot {
@@ -2644,7 +2644,8 @@ func repoMaintenanceArtifactPaths(barePath string) []string {
 				}
 				return nil
 			}
-			isTempPack := filepath.Dir(path) == packDir && entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "tmp_pack_")
+			isTempPack := filepath.Dir(path) == packDir && entry.Type().IsRegular() &&
+				(strings.HasPrefix(entry.Name(), "tmp_pack_") || strings.HasPrefix(entry.Name(), "tmp_idx_"))
 			if isTempPack || (!entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock")) {
 				artifacts = append(artifacts, path)
 			}
