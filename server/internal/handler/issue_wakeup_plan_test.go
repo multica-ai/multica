@@ -8,8 +8,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// The wakeup lists join each wakeup to its last task, its agent and the agent
-// or member it filters on. Generic plans used to read, once per wakeup, every
+// The wakeup lists join each wakeup to its last task and to the agents and
+// member it names. Generic plans used to read, once per wakeup, every
 // task the agent ran on the issue (MUL-12602) and every agent and member of the
 // workspace (MUL-12787), to keep the one the wakeup names.
 func TestWakeupListsLookUpJoinedRowsByID(t *testing.T) {
@@ -52,24 +52,32 @@ func TestWakeupListsLookUpJoinedRowsByID(t *testing.T) {
 		 FROM generate_series(1, 400) n`,
 		`INSERT INTO agent_task_queue (id, agent_id, runtime_id, issue_id, status) VALUES
 		 (md5('on another issue')::uuid, md5('agent-1')::uuid, md5('runtime')::uuid, md5('issue-1')::uuid, 'completed'),
-		 (md5('by another agent')::uuid, md5('agent-2')::uuid, md5('runtime')::uuid, md5('issue')::uuid, 'completed')`,
+		 (md5('by another agent')::uuid, md5('agent-2')::uuid, md5('runtime')::uuid, md5('issue')::uuid, 'completed'),
+		 (md5('by a hidden agent')::uuid, md5('agent-100')::uuid, md5('runtime')::uuid, md5('issue')::uuid, 'completed'),
+		 (md5('by an agent elsewhere')::uuid, md5('other-agent-1')::uuid, md5('runtime')::uuid, md5('issue')::uuid, 'completed')`,
 		`INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, last_task_id)
 		 SELECT gen_random_uuid(), md5('ws')::uuid, md5('issue')::uuid, md5('agent-1')::uuid, md5('user')::uuid, name, 'every', 'continuous',
 		        CASE WHEN name <> 'never ran' THEN md5(name)::uuid END
 		 FROM unnest(ARRAY['task-1', 'task-400', 'never ran', 'on another issue', 'by another agent']) name`,
-		`INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, filter_actor_type, filter_actor_id, filter_agent_id)
+		`INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, filter_actor_type, filter_actor_id, filter_agent_id, filter_task_id, source_task_id)
 		 SELECT gen_random_uuid(), md5('ws')::uuid, md5('issue')::uuid, md5('agent-1')::uuid, md5('user')::uuid, name, 'event', 'continuous',
-		        actor_type, md5(actor)::uuid, md5(source)::uuid
+		        actor_type, md5(actor)::uuid, md5(source)::uuid, md5(task)::uuid, md5(creator_task)::uuid
 		 FROM (VALUES
-		  ('actor is an agent', 'agent', 'agent-2', NULL),
-		  ('actor is a hidden agent', 'agent', 'agent-100', NULL),
-		  ('actor is an agent elsewhere', 'agent', 'other-agent-1', NULL),
-		  ('actor is a member', 'member', 'user-2', NULL),
-		  ('actor is a member elsewhere', 'member', 'user-61', NULL),
-		  ('source is an agent', NULL, NULL, 'agent-3'),
-		  ('source is a hidden agent', NULL, NULL, 'agent-100'),
-		  ('source is an agent elsewhere', NULL, NULL, 'other-agent-1')
-		 ) v(name, actor_type, actor, source)`,
+		  ('actor is an agent', 'agent', 'agent-2', NULL, NULL, NULL),
+		  ('actor is a hidden agent', 'agent', 'agent-100', NULL, NULL, NULL),
+		  ('actor is an agent elsewhere', 'agent', 'other-agent-1', NULL, NULL, NULL),
+		  ('actor is a member', 'member', 'user-2', NULL, NULL, NULL),
+		  ('actor is a member elsewhere', 'member', 'user-61', NULL, NULL, NULL),
+		  ('source is an agent', NULL, NULL, 'agent-3', NULL, NULL),
+		  ('source is a hidden agent', NULL, NULL, 'agent-100', NULL, NULL),
+		  ('source is an agent elsewhere', NULL, NULL, 'other-agent-1', NULL, NULL),
+		  ('task by an agent', NULL, NULL, NULL, 'by another agent', NULL),
+		  ('task by a hidden agent', NULL, NULL, NULL, 'by a hidden agent', NULL),
+		  ('task by an agent elsewhere', NULL, NULL, NULL, 'by an agent elsewhere', NULL),
+		  ('created by an agent', NULL, NULL, NULL, NULL, 'by another agent'),
+		  ('created by a hidden agent', NULL, NULL, NULL, NULL, 'by a hidden agent'),
+		  ('created by an agent elsewhere', NULL, NULL, NULL, NULL, 'by an agent elsewhere')
+		 ) v(name, actor_type, actor, source, task, creator_task)`,
 		`INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode)
 		 SELECT gen_random_uuid(), md5('ws-' || n / 4)::uuid, md5('issue-' || n / 4)::uuid, md5('other-agent-' || n)::uuid, md5('user')::uuid, 'other', 'every', 'continuous'
 		 FROM generate_series(1, 1000) n`,
@@ -94,30 +102,35 @@ func TestWakeupListsLookUpJoinedRowsByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type joined struct{ lastTaskStatus, actor, source string }
+	type joined struct {
+		lastTaskStatus, actor, source, creator string
+		task                                   bool
+	}
 	want := map[string]joined{
 		"task-1": {lastTaskStatus: "completed"}, "task-400": {lastTaskStatus: "completed"},
 		"never ran": {}, "on another issue": {}, "by another agent": {},
 		"actor is an agent": {actor: "agent 2"}, "actor is a hidden agent": {}, "actor is an agent elsewhere": {},
 		"actor is a member": {actor: "user 2"}, "actor is a member elsewhere": {},
 		"source is an agent": {source: "agent 3"}, "source is a hidden agent": {}, "source is an agent elsewhere": {},
+		"task by an agent": {task: true}, "task by a hidden agent": {}, "task by an agent elsewhere": {},
+		"created by an agent": {creator: "agent 2"}, "created by a hidden agent": {}, "created by an agent elsewhere": {},
 	}
 	if len(rows) != len(want) {
 		t.Errorf("got %d wakeups, want %d", len(rows), len(want))
 	}
 	for _, row := range rows {
-		got := joined{row.LastTaskStatus.String, row.FilterActorName, row.FilterAgentName.String}
+		got := joined{row.LastTaskStatus.String, row.FilterActorName, row.FilterAgentName.String, row.SourceAgentName.String, row.FilterTaskID.Valid}
 		if got != want[row.Instruction] {
 			t.Errorf("%s: got %+v, want %+v", row.Instruction, got, want[row.Instruction])
 		}
-		if row.FilterActorID.Valid != (got.actor != "") || row.FilterAgentID.Valid != (got.source != "") || row.FilterAgentName.Valid != (got.source != "") {
+		if row.FilterActorID.Valid != (got.actor != "") || row.FilterAgentID.Valid != (got.source != "") || row.FilterAgentName.Valid != (got.source != "") || row.SourceAgentID.Valid != (got.creator != "") {
 			t.Errorf("%s: an id is returned without its name: %+v", row.Instruction, row)
 		}
 	}
 
 	byID := map[string]string{
 		"a": "(id = w.agent_id)", "actor_agent": "(id = w.filter_actor_id)",
-		"actor_member": "(user_id = w.filter_actor_id)", "source": "(id = w.filter_agent_id)",
+		"actor_member": "(user_id = w.filter_actor_id)", "source": "(id = w.filter_agent_id)", "fa": "(id = ft.agent_id)",
 	}
 	checkPlan := func(name string, lookups map[string]string) {
 		t.Helper()
@@ -140,7 +153,7 @@ func TestWakeupListsLookUpJoinedRowsByID(t *testing.T) {
 		}
 	}
 	checkPlan("ListIssueWakeups", byID)
-	checkPlan("ListIssueWakeups", map[string]string{"t": "(id = w.last_task_id)"})
+	checkPlan("ListIssueWakeups", map[string]string{"t": "(id = w.last_task_id)", "creator_agent": "(id = creator_task.agent_id)"})
 	if _, err := queries.ListWorkspaceWakeupSummaryRows(ctx, db.ListWorkspaceWakeupSummaryRowsParams{WorkspaceID: arg.WorkspaceID, AgentIds: arg.AgentIds}); err != nil {
 		t.Fatal(err)
 	}

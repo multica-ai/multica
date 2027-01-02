@@ -9,14 +9,15 @@ VALUES(@id,@workspace_id,@issue_id,@agent_id,@created_by,sqlc.narg(source_task_i
 -- Agents and members are looked up by id for the same reason: with = on
 -- workspace_id, or ANY on the joined agent's id, a generic plan can read every
 -- agent and member of the workspace for each wakeup. agent_ids still hides the
--- agents the caller cannot see; it is checked on the wakeup's own column.
+-- agents the caller cannot see; it is checked on the column the agent is joined
+-- by, since ANY in an index lookup also sorts the whole list every time.
 SELECT w.id,w.workspace_id,w.issue_id,w.agent_id,w.created_by,w.source_task_id,w.parent_comment_id,w.instruction,
  w.kind,w.mode,w.event_types,w.filter_actor_type,
  (CASE WHEN actor_agent.id IS NOT NULL OR actor_member.user_id IS NOT NULL THEN w.filter_actor_id END)::uuid AS filter_actor_id,
  COALESCE(actor_agent.name,actor_user.name,'')::text AS filter_actor_name,
  (CASE WHEN source.id IS NOT NULL THEN w.filter_agent_id END)::uuid AS filter_agent_id,
- (CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id=w.workspace_id
-  WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND fa.id=ANY(@agent_ids::uuid[])) THEN w.filter_task_id END)::uuid AS filter_task_id,
+ (CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id IS NOT DISTINCT FROM w.workspace_id
+  WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND ft.agent_id=ANY(@agent_ids::uuid[])) THEN w.filter_task_id END)::uuid AS filter_task_id,
  w.interval_seconds,w.cron_expression,w.timezone,w.next_fire_at,w.enabled,w.disabled_at,w.revision,
  w.last_task_id,w.last_error,w.created_at,w.updated_at,a.name AS agent_name,source.name AS filter_agent_name,t.status AS last_task_status,
  w.expires_at,w.expiry_seconds,w.on_timeout,w.timed_out_at,
@@ -26,7 +27,7 @@ SELECT w.id,w.workspace_id,w.issue_id,w.agent_id,w.created_by,w.source_task_id,w
 FROM issue_wakeup w JOIN agent a ON a.id=w.agent_id AND a.workspace_id IS NOT DISTINCT FROM w.workspace_id
 LEFT JOIN "user" creator ON creator.id=w.created_by
 LEFT JOIN agent_task_queue creator_task ON creator_task.id=w.source_task_id
-LEFT JOIN agent creator_agent ON creator_agent.id=creator_task.agent_id AND creator_agent.workspace_id=w.workspace_id AND creator_agent.id=ANY(@agent_ids::uuid[])
+LEFT JOIN agent creator_agent ON creator_agent.id=creator_task.agent_id AND creator_agent.workspace_id IS NOT DISTINCT FROM w.workspace_id AND creator_task.agent_id=ANY(@agent_ids::uuid[])
 LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_actor_id=ANY(@agent_ids::uuid[])
 LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id IS NOT DISTINCT FROM w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
@@ -41,8 +42,8 @@ WITH ranked AS (
  SELECT w.issue_id,w.id,w.agent_id,a.name AS agent_name,w.kind,w.mode,w.event_types,w.filter_actor_type,
  (CASE WHEN actor_agent.id IS NOT NULL OR actor_member.user_id IS NOT NULL THEN w.filter_actor_id END)::uuid AS filter_actor_id,
  COALESCE(actor_agent.name,actor_user.name,'')::text AS filter_actor_name,
-  (CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id=w.workspace_id
-   WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND fa.id=ANY(@agent_ids::uuid[])) THEN w.filter_task_id END)::uuid AS filter_task_id,
+  (CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id IS NOT DISTINCT FROM w.workspace_id
+   WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND ft.agent_id=ANY(@agent_ids::uuid[])) THEN w.filter_task_id END)::uuid AS filter_task_id,
   source.name AS filter_agent_name,w.interval_seconds,w.cron_expression,w.timezone,w.next_fire_at,w.expires_at,w.condition,
   (w.source_task_id IS NOT NULL)::bool AS created_by_agent,w.created_at,
   count(*) OVER(PARTITION BY w.issue_id) AS active_count,
@@ -89,8 +90,8 @@ WITH candidates AS (
         COALESCE(actor_agent.name, actor_user.name, '')::text AS filter_actor_name,
         (CASE WHEN EXISTS (
             SELECT 1 FROM agent_task_queue ft
-            JOIN agent fa ON fa.id = ft.agent_id AND fa.workspace_id = w.workspace_id
-            WHERE ft.id = w.filter_task_id AND ft.issue_id = w.issue_id AND fa.id = ANY(@agent_ids::uuid[])
+            JOIN agent fa ON fa.id = ft.agent_id AND fa.workspace_id IS NOT DISTINCT FROM w.workspace_id
+            WHERE ft.id = w.filter_task_id AND ft.issue_id = w.issue_id AND ft.agent_id = ANY(@agent_ids::uuid[])
         ) THEN w.filter_task_id END)::uuid AS filter_task_id,
         source.name AS filter_agent_name,
         w.interval_seconds,
