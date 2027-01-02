@@ -51,7 +51,7 @@ func (a *auditBot) serve(w http.ResponseWriter, r *http.Request) {
 	a.methods = append(a.methods, method)
 	w.Header().Set("Content-Type", "application/json")
 	switch method {
-	case "sendRichMessage":
+	case "sendRichMessage", "sendMessage":
 		a.sends++
 		a.messages[a.sends] = sentText(body)
 		if a.serverErrorAfterAccept && a.sends == 1 {
