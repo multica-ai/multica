@@ -115,8 +115,13 @@ vi.mock("./project-activity", () => ({
   },
 }));
 
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-const linkTestScope = vi.hoisted(() => ({ enabled: false, workspaceReady: true, list: vi.fn() }));
+const linkTestScope = vi.hoisted(() => ({
+  enabled: false,
+  workspaceId: "ws-1",
+  role: "member",
+  list: vi.fn(),
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => linkTestScope.workspaceId }));
 vi.mock("@multica/core/api", async (original) => {
   const actual = await original<typeof import("@multica/core/api")>();
   return {
@@ -127,10 +132,10 @@ vi.mock("@multica/core/api", async (original) => {
   };
 });
 vi.mock("@multica/core/permissions", () => ({
-  useCurrentMember: () => ({ role: linkTestScope.enabled ? "member" : null, isLoading: false }),
+  useCurrentMember: () => ({ role: linkTestScope.enabled ? linkTestScope.role : null, isLoading: false }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => linkTestScope.enabled && linkTestScope.workspaceReady ? { id: "ws-1", slug: "dev" } : null,
+  useCurrentWorkspace: () => linkTestScope.enabled ? { id: linkTestScope.workspaceId, slug: "dev" } : null,
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/dev/issues/${id}`,
@@ -364,24 +369,28 @@ function renderWorkbench(options?: {
 }
 
 describe("ProjectWorkbench link preference", () => {
-  it("keeps the saved selection while workspace navigation initializes", async () => {
+  it.each(["member", "guest"])("keeps a mounted project's saved link when the workspace route is for a different %s", async (role) => {
     window.localStorage.clear();
     linkTestScope.enabled = true;
-    linkTestScope.workspaceReady = false;
+    linkTestScope.workspaceId = "ws-other";
+    linkTestScope.role = role;
     linkTestScope.list.mockImplementation(async (projectId?: string) => projectId
       ? [{ id: "saved", projectId, name: "Launch dashboard", openMode: "embed", urlTemplate: "https://example.com/launch" }]
       : []);
     try {
       saveWorkbenchTab(PROJECT.id, "link:saved");
-      const { rerenderWorkbench } = renderWorkbench();
+      const { rerenderWorkbench } = renderWorkbench({ seedProjectLinks: true });
       expect(screen.getByTestId("project-workbench-tab-issues").getAttribute("aria-selected")).toBe("true");
       expect(readSavedWorkbenchTab(PROJECT.id)).toBe("link:saved");
-      linkTestScope.workspaceReady = true;
+      expect(linkTestScope.list).not.toHaveBeenCalled();
+      linkTestScope.workspaceId = "ws-1";
+      linkTestScope.role = "member";
       rerenderWorkbench();
       expect((await screen.findByRole("tab", { name: "Launch dashboard" })).getAttribute("aria-selected")).toBe("true");
     } finally {
       linkTestScope.list.mockReset();
-      linkTestScope.workspaceReady = true;
+      linkTestScope.workspaceId = "ws-1";
+      linkTestScope.role = "member";
       linkTestScope.enabled = false;
     }
   });

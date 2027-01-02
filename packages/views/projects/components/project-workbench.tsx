@@ -380,13 +380,15 @@ export function ProjectWorkbench({
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
   const { role, isLoading: roleLoading, isError: roleError } = useCurrentMember(wsId);
-  const linkScopeReady = workspace?.id === wsId && Boolean(role) && !roleLoading && !roleError;
+  const linkScopeReady = wsId === project.workspace_id && Boolean(role) && !roleLoading && !roleError;
   const canReadLinks = linkScopeReady && role !== "guest";
+  // Confirm absence with a fresh catalog, including when membership becomes
+  // available after the workbench has mounted.
   const projectLinkQuery = useQuery({
-    ...linkListOptions(wsId, project.id), enabled: canReadLinks, refetchOnMount: "always",
+    ...linkListOptions(wsId, project.id), enabled: canReadLinks, staleTime: 0,
   });
   const workspaceLinkQuery = useQuery({
-    ...linkListOptions(wsId), enabled: canReadLinks, refetchOnMount: "always",
+    ...linkListOptions(wsId), enabled: canReadLinks, staleTime: 0,
   });
   const projectLinks = canReadLinks && !projectLinkQuery.isError ? (projectLinkQuery.data ?? []).filter(
     (link) => link.projectId === project.id && !validateLinkUrl(link.urlTemplate, true),
@@ -607,7 +609,7 @@ export function ProjectWorkbench({
   );
 
   const openProjectLink = (link: WorkspaceLink) => {
-    if (!workspace) return;
+    if (!workspace || !canReadLinks) return;
     const destination = linkDestination(link, workspace);
     if (!destination) return;
     if (link.openMode === "new_tab") {
