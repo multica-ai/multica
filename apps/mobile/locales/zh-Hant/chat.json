@@ -2,6 +2,10 @@
   "tabs": {
     "title": "聊天"
   },
+  "message_status": {
+    "sending": "傳送中",
+    "sent": "已傳送"
+  },
   "composer": {
     "no_agent": "未選擇 AI 代理",
     "revoked": "你已無法執行該 AI 代理",

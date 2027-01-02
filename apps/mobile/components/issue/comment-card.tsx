@@ -56,6 +56,7 @@ import { timeAgo } from "@/lib/time-ago";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Markdown } from "@/lib/markdown";
 import { CommentAttachmentList } from "@/components/issue/comment-attachment-list";
+import { StatusTick } from "@/components/ui/status-tick";
 import {
   discardFailedComment,
   sendComment,
@@ -892,6 +893,9 @@ function CommentBody({
           · {timeAgo(entry.created_at)}
           {edited ? " · (edited)" : ""}
         </Text>
+        {entry.actor_type === "member" && entry.actor_id === userId && !failed ? (
+          <StatusTick sending={entry.id.startsWith("optimistic-")} />
+        ) : null}
       </View>
       {entry.content ? (
         <Markdown

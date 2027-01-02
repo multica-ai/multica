@@ -51,6 +51,7 @@ import { JumpToLatestButton, useJumpToLatest } from "./jump-to-latest";
 // referenced inline in the message content, with same-file dedup.
 import { CommentAttachmentList } from "@/components/issue/comment-attachment-list";
 import { StatusPill } from "./status-pill";
+import { StatusTick } from "@/components/ui/status-tick";
 import {
   Collapsible,
   CollapsibleContent,
@@ -426,6 +427,9 @@ function MessageRow({
           attachments={message.attachments}
           content={message.content}
         />
+        <View className="self-end">
+          <StatusTick sending={message.id.startsWith("optimistic-")} />
+        </View>
       </View>
     );
     if (isSelecting) return body;
