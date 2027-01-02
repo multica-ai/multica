@@ -22,7 +22,8 @@ import (
 // Alongside passive observations emitted during Claude Code and Codex tasks,
 // the daemon periodically probes CLIs that expose an official, read-only local
 // quota interface (Codex app-server `account/rateLimits/read`, Antigravity
-// `agy usage --output-format json`, and Grok `grok usage --json`).
+// `agy usage --output-format json`, Grok `grok usage --json`, and Oh-My-Pi
+// `omp usage --json --redact --no-extensions`).
 //
 // Safety invariants:
 //   - Official CLI-only: never reads local OAuth token files or OS keychains,
@@ -61,6 +62,7 @@ var rateLimitProbeProviders = map[string]bool{
 	"codex":       true,
 	"antigravity": true,
 	"grok":        true,
+	"omp":         true,
 }
 
 // SupportsRateLimitProbe reports whether provider has an active official-CLI
@@ -80,6 +82,8 @@ func ProbeRateLimits(ctx context.Context, provider string, cmd Command) (*RateLi
 		return probeAntigravityRateLimits(ctx, cmd)
 	case "grok":
 		return probeGrokRateLimits(ctx, cmd)
+	case "omp":
+		return probeOmpRateLimits(ctx, cmd)
 	default:
 		return nil, nil
 	}
@@ -431,7 +435,7 @@ type antigravityEnvelope struct {
 	} `json:"command"`
 }
 
-func antigravityWindowKindAndMinutes(window string) (string, int64) {
+func rateLimitWindowKindAndMinutes(window string) (string, int64) {
 	w := strings.ToLower(strings.TrimSpace(window))
 	switch {
 	case w == "5h" || w == "5_hour" || w == "five_hour" || w == "session":
@@ -517,7 +521,7 @@ func parseAntigravityUsageStdout(stdout []byte, now time.Time) (*RateLimitSnapsh
 				if used == nil {
 					continue
 				}
-				kind, mins := antigravityWindowKindAndMinutes(b.Window)
+				kind, mins := rateLimitWindowKindAndMinutes(b.Window)
 				label := groupName
 				bucketName := strings.TrimSpace(b.Name)
 				hasBucket := len(enabled) > 1 && bucketName != ""

@@ -15,7 +15,7 @@ import (
 )
 
 func TestSupportsRateLimitProbe_OfficialCLIOnly(t *testing.T) {
-	for _, provider := range []string{"codex", "antigravity", "grok"} {
+	for _, provider := range []string{"codex", "antigravity", "grok", "omp"} {
 		if !SupportsRateLimitProbe(provider) {
 			t.Fatalf("expected SupportsRateLimitProbe(%q) = true", provider)
 		}

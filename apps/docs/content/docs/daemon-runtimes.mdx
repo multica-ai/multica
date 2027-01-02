@@ -144,11 +144,11 @@ Once a limit is reached, new runs keep queueing. Higher-priority runs start firs
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
-For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time.
+For Claude Code, Codex, Antigravity, Grok CLI, and Oh-My-Pi runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time. If you have multiple Oh-My-Pi accounts with one provider, Multica uses anonymous labels such as `Anthropic #1`.
 
 On Web and Desktop, click **Runtime quota** near the bottom of the left navigation bar. When both tabs appear, **My online** shows your online runtimes and **Others** shows your offline and shared runtimes. You can also check the runtime list or open a runtime’s details, including on mobile web.
 
-Claude Code updates from rate-limit events emitted while running tasks; Codex, Antigravity (`agy` 1.5.22+), and Grok CLI are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier `agy` builds skip background quota checks. API-key accounts have no plan limits to show.
+Claude Code updates from rate-limit events emitted while running tasks. Codex, Antigravity (`agy` 1.5.22+), Grok CLI, and Oh-My-Pi (`omp` 18.4.1+) are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier versions of `agy` and `omp` skip background quota checks. API-key accounts have no plan limits to show.
 
 ## Local MCP configuration [#local-mcp]
 
