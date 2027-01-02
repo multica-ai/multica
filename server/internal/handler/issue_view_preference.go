@@ -18,8 +18,19 @@ import (
 
 // resolvePreferenceScope validates scope params and backfills scope_id so
 // the composite key never carries NULL: workspace scope uses the workspace
-// id, my, both sidebar scopes and the All Projects page the user id, project
-// scope the project id (validated).
+// id; my, the sidebar scopes, the All Projects page, and runtime_quota use
+// the user id; project scope uses the project id (validated).
+func (h *Handler) requireNonGuestPreferenceMember(
+	w http.ResponseWriter, r *http.Request, wsUUID pgtype.UUID, userID string,
+) bool {
+	member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))
+	if err != nil || member.Role == "guest" {
+		writeError(w, http.StatusForbidden, "members only")
+		return false
+	}
+	return true
+}
+
 func (h *Handler) resolvePreferenceScope(
 	w http.ResponseWriter, r *http.Request,
 	wsUUID pgtype.UUID, userID string, scopeType, rawScopeID string,
@@ -29,9 +40,12 @@ func (h *Handler) resolvePreferenceScope(
 		if !h.requireMulticaV1Enabled(w, r) {
 			return pgtype.UUID{}, false
 		}
-		member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))
-		if err != nil || member.Role == "guest" {
-			writeError(w, http.StatusForbidden, "members only")
+		if !h.requireNonGuestPreferenceMember(w, r, wsUUID, userID) {
+			return pgtype.UUID{}, false
+		}
+		return parseUUID(userID), true
+	case "runtime_quota":
+		if !h.requireNonGuestPreferenceMember(w, r, wsUUID, userID) {
 			return pgtype.UUID{}, false
 		}
 		return parseUUID(userID), true
