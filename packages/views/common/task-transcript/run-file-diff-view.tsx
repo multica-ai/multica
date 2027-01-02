@@ -571,7 +571,7 @@ function FileDiffStatus({
       className={
         list
           ? "grid flex-1 place-items-center px-6 py-8"
-          : "flex items-start gap-2 px-3 py-3.5"
+          : "flex items-start gap-2 px-3 py-3"
       }
     >
       {list ? (
