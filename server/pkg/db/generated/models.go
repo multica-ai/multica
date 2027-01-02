@@ -740,6 +740,7 @@ type ChatSession struct {
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
 	IsProjectChannel        bool               `json:"is_project_channel"`
+	SquadID                 pgtype.UUID        `json:"squad_id"`
 }
 
 type ChatSessionAgentState struct {

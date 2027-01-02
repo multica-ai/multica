@@ -29,7 +29,7 @@ import {
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import type { Agent, ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -53,12 +53,14 @@ import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 export function ChatSessionHeader({
   session,
   agent,
+  squad,
   agentLoading,
   onArchive,
   leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
+  squad?: Squad;
   agentLoading?: boolean;
   // Archiving the open conversation must move the pane off it (advance to the
   // next chat on desktop, back to the list on mobile), so the parent owns it —
@@ -177,7 +179,7 @@ export function ChatSessionHeader({
       )}
       {agent && !session.is_project_main && (
         <V1AgentSidebarMenuItem
-          entry={{ kind: "agent", agent }}
+          entry={squad ? { kind: "squad", squad } : { kind: "agent", agent }}
           iconClassName="h-4 w-4"
         />
       )}
@@ -301,17 +303,17 @@ export function ChatSessionHeader({
           agent
             ? [
                 {
-                  href: wsPaths.agentDetail(agent.id),
+                  href: squad ? wsPaths.squadDetail(squad.id) : wsPaths.agentDetail(agent.id),
                   label: (
                     <>
                       <ActorAvatar
-                        actorType="agent"
-                        actorId={agent.id}
+                        actorType={squad ? "squad" : "agent"}
+                        actorId={squad?.id ?? agent.id}
                         size="sm"
                         profileLink={false}
-                        showStatusDot
+                        showStatusDot={!squad}
                       />
-                      <span className="truncate">{agent.name}</span>
+                      <span className="truncate">{squad?.name ?? agent.name}</span>
                     </>
                   ),
                   className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",

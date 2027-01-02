@@ -1,6 +1,6 @@
 ---
-title: Conversar com agentes
-description: Uma conversa individual com um agente que só você consegue ver. O agente começa sem contexto de tarefa e não cria tarefas por conta própria; quando você pede explicitamente, ele age com o seu acesso ao espaço de trabalho.
+title: Conversar com agentes ou squads
+description: Uma conversa privada com um agente ou squad. O agente começa sem contexto de tarefa e não cria tarefas por conta própria; quando você pede explicitamente, ele age com o seu acesso ao espaço de trabalho.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,7 +9,7 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 O Chat combina com trabalhos que ainda não viraram uma tarefa clara: organizar ideias, consultar o espaço de trabalho, discutir uma abordagem, fazer uma pergunta que não pertence a nenhuma tarefa ou pedir a um agente para concluir algo pequeno primeiro.
 
-O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
+Converse com um [agente](/agents) ou [squad](/squads) fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
 
 Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
 
@@ -27,7 +27,9 @@ Abra **Chat** na barra lateral.
 </Step>
 <Step>
 
-Clique em novo e escolha um agente que você tem permissão para executar.
+Clique em **Novo chat** e escolha um agente ou um squad cujo líder você tenha permissão para executar.
+
+O líder pode responder diretamente ou delegar o pedido a um agente do squad que você possa executar. O agente relata o resultado no mesmo chat e o líder resume a resposta. Isso não cria tarefas automaticamente nem notifica os membros humanos. Se o squad for arquivado ou mudar de líder, inicie um novo chat.
 
 </Step>
 <Step>

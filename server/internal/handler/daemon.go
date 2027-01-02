@@ -4555,6 +4555,24 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		resp.ChatSessionID = uuidToString(cs.ID)
 		resp.ThreadName = cs.Title
+		if cs.SquadID.Valid {
+			squad, err := service.ActiveChatSquad(r.Context(), h.Queries, cs)
+			var allowed bool
+			if err == nil {
+				allowed, err = service.CanRunSquadChat(r.Context(), h.Queries, cs, agent)
+			}
+			if err != nil && !errors.Is(err, service.ErrChatSquadUnavailable) {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(cs.SquadID))
+			}
+			if !allowed || (agent.ID != cs.AgentID && (!task.DelegatedFromTaskID.Valid || task.SquadID != cs.SquadID)) {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task, "This squad chat is no longer available.", taskfailure.ReasonInvalidTaskIdentity, "chat_squad_unavailable", http.StatusConflict, "squad chat unavailable")
+			}
+			brief, err := squadChatBriefing(r.Context(), h.Queries, cs, squad, *task)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(cs.SquadID))
+			}
+			resp.Agent.Instructions = strings.TrimSpace(resp.Agent.Instructions + "\n\n" + brief)
+		}
 		// Legacy compatibility: agent creation no longer creates intro chats,
 		// but historical is_agent_intro sessions can still be resumed. Such a
 		// session carries no user message on its opening turn, so flag it for

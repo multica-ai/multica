@@ -1213,7 +1213,7 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 	if session.IsProjectChannel {
 		return ErrProjectChannelInactive
 	}
-	if session.Status != "active" || session.AgentID != task.AgentID {
+	if session.Status != "active" || (session.AgentID != task.AgentID && !squadChatMemberTurn(session, task)) {
 		return ErrChatWakeupClaimForbidden
 	}
 	if err := s.checkProjectMainBinding(ctx, q, session, task.AgentID); err != nil {

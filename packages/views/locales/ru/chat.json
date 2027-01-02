@@ -32,6 +32,7 @@
   "input": {
     "page_context_add": "Добавить эту страницу в контекст",
     "page_context_remove": "Убрать контекст страницы",
+    "squad_unavailable": "Команда недоступна или сменился руководитель. Начните новый чат.",
     "placeholder_no_agent": "Создайте агента, чтобы начать общение",
     "placeholder_archived": "Этот чат в архиве",
     "placeholder_archived_agent": "Этот агент был архивирован",
@@ -279,7 +280,7 @@
     "others": "Остальные",
     "no_agents": "Нет агентов",
     "history_group": "История чата",
-    "agent_filter_placeholder": "Поиск агентов...",
+    "agent_filter_placeholder": "Поиск агентов или команд...",
     "agent_needs_runtime": "Нужна среда выполнения",
     "agent_needs_runtime_hint": "Привяжите среду выполнения перед началом чата с этим агентом"
   },

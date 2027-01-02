@@ -277,7 +277,7 @@ func requeueChatTaskSupplementsWithService(
 				// Only members create supplements; the requeued turn keeps the
 				// verified member stamp an explicit skill selection requires.
 				Context: []byte(`{"chat_input_actor_type":"member"}`), ID: dbid.NewV7(), AgentID: task.AgentID, RuntimeID: task.RuntimeID,
-				Priority: 3, ChatSessionID: task.ChatSessionID, InitiatorUserID: row.AuthorID,
+				Priority: 3, ChatSessionID: task.ChatSessionID, SquadID: session.SquadID, InitiatorUserID: row.AuthorID,
 				OriginatorUserID: row.AuthorID, AccountableUserID: row.AuthorID,
 				OriginatorSource: source, TriggerEvidenceKind: evidenceKind,
 				TriggerEvidenceRefID: evidenceRef,

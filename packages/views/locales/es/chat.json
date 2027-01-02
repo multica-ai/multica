@@ -28,6 +28,7 @@
   "input": {
     "page_context_add": "Añadir esta página como contexto",
     "page_context_remove": "Quitar el contexto de la página",
+    "squad_unavailable": "El squad ya no está disponible o cambió de líder. Inicia un chat nuevo.",
     "placeholder_no_agent": "Crea un agente para empezar a chatear",
     "placeholder_archived": "Este chat está archivado",
     "placeholder_archived_agent": "Este agente se ha archivado",
@@ -263,7 +264,7 @@
     "others": "Otros",
     "no_agents": "Sin agentes",
     "history_group": "Historial de chats",
-    "agent_filter_placeholder": "Buscar agentes...",
+    "agent_filter_placeholder": "Buscar agentes o squads...",
     "agent_needs_runtime": "Necesita runtime",
     "agent_needs_runtime_hint": "Vincula un runtime antes de empezar un chat con este agente"
   },

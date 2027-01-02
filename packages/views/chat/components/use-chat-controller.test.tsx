@@ -14,12 +14,14 @@ const h = vi.hoisted(() => {
   const store = {
     activeSessionId: null as string | null,
     selectedAgentId: null as string | null,
+    selectedSquadId: null as string | null,
     selectedProjectId: null as string | null,
     setActiveSession: vi.fn((id: string | null) => {
       store.activeSessionId = id;
     }),
-    setSelectedAgentId: vi.fn((id: string | null) => {
+    setSelectedAgentId: vi.fn((id: string | null, squadId?: string) => {
       store.selectedAgentId = id;
+      store.selectedSquadId = squadId ?? null;
     }),
     setSelectedProjectId: vi.fn((id: string | null) => {
       store.selectedProjectId = id;
@@ -67,7 +69,7 @@ const h = vi.hoisted(() => {
     markReadMutate: vi.fn(),
     // Stable across renders so tests can assert on it; lazy-creates the session
     // a new chat's first send needs.
-    createSessionMutate: vi.fn(async () => ({ id: "new-session" })),
+    createSessionMutate: vi.fn(async (): Promise<{ id: string; agent_id?: string }> => ({ id: "new-session" })),
     // Foreground gate for the auto mark-read effect; tests flip it.
     appForeground: { value: true },
     currentWorkspaceId: "ws-1",
@@ -95,6 +97,7 @@ vi.mock("@multica/core/auth", () => ({
     sel({ user: { id: "user-1" } }),
 }));
 vi.mock("@multica/core/workspace/queries", () => ({
+  squadListOptions: () => ({ queryKey: ["squads"] }),
   agentListOptions: () => ({ queryKey: ["agents"] }),
   memberListOptions: () => ({ queryKey: ["members"] }),
 }));
@@ -185,6 +188,10 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
     ...actual,
     useQuery: (options: { queryKey?: unknown[] }) => {
       const key = options.queryKey ?? [];
+      if (key.includes("squads")) return { data: [
+        { id: "team", leader_id: "agent-a" },
+        { id: "unavailable", leader_id: "missing" },
+      ] };
       if (key.includes("agents")) return { data: h.agents };
       if (key.includes("members")) {
         return { data: [{ user_id: "user-1", role: "admin" }] };
@@ -394,6 +401,30 @@ describe("useChatController project context", () => {
     expect(h.setProjectMutate).not.toHaveBeenCalled();
     expect(h.store.setSelectedProjectId).not.toHaveBeenCalled();
     expect(h.store.setActiveSession).not.toHaveBeenCalled();
+  });
+
+  it("sends only the chosen squad id and can switch to its leader directly", async () => {
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = agentA.id;
+    h.agents = [agentA];
+    h.sessions = [];
+    h.createSessionMutate.mockResolvedValueOnce({ id: "new-session", agent_id: agentA.id });
+    vi.mocked(api.sendChatMessage).mockResolvedValue({
+      message_id: "message-1", task_id: "task-1", created_at: new Date(0).toISOString(),
+    } as Awaited<ReturnType<typeof api.sendChatMessage>>);
+    const { result, rerender } = renderHook(() => useChatController());
+    expect(result.current.availableSquads.map((s) => s.id)).toEqual(["team"]);
+    act(() => result.current.handleSelectAgent(agentA, result.current.availableSquads[0]));
+    rerender();
+    expect(result.current.activeSquad?.id).toBe("team");
+    await act(async () => {
+      await result.current.handleSend("hello", undefined, vi.fn());
+    });
+    expect(h.createSessionMutate).toHaveBeenCalledWith({
+      workspaceId: "ws-1", squad_id: "team", project_id: null,
+    });
+    act(() => result.current.handleSelectAgent(agentA));
+    expect(h.store.selectedSquadId).toBeNull();
   });
 
   it("persists the selected project when lazy-creating a session", async () => {

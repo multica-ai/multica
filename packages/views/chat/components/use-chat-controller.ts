@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { getCurrentWsId } from "@multica/core/platform";
-import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
+import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { useWorkspaceAgentAvailability } from "@multica/core/agents";
@@ -31,6 +31,7 @@ import {
 import {
   V1_SIDEBAR_AGENTS_ENABLED,
   agentEntryKey,
+  squadEntryKey,
   resolveV1SidebarAgents,
   useV1SidebarActions,
   useV1SidebarPrefs,
@@ -147,6 +148,7 @@ export function useChatWorkspaceController(opts?: {
   const qc = useQueryClient();
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const selectedAgentId = useChatStore((s) => s.selectedAgentId);
+  const selectedSquadId = useChatStore((s) => s.selectedSquadId);
   const selectedProjectId = useChatStore((s) => s.selectedProjectId);
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
@@ -160,6 +162,7 @@ export function useChatWorkspaceController(opts?: {
   const { data: agents = [], isSuccess: agentsLoaded, isLoading: agentsLoading } = useQuery(
     agentListOptions(wsId),
   );
+  const { data: squads = EMPTY_SQUADS, isSuccess: squadsLoaded } = useQuery(squadListOptions(wsId));
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
     memberListOptions(wsId),
   );
@@ -200,6 +203,10 @@ export function useChatWorkspaceController(opts?: {
   const availableAgents = agents.filter(
     (a) => !a.archived_at && canAssignAgent(a, user?.id, memberRole),
   );
+  const leaderIds = new Set(availableAgents.map((agent) => agent.id));
+  const availableSquads = squads.filter((squad) => !squad.archived_at && leaderIds.has(squad.leader_id));
+  const activeSquadId = currentSession ? currentSession.squad_id : selectedSquadId;
+  const activeSquad = squads.find((squad) => squad.id === activeSquadId);
   const agentsSettled = agentsLoaded && membersLoaded;
 
   const sessionAgent = currentSession
@@ -207,11 +214,21 @@ export function useChatWorkspaceController(opts?: {
     : null;
 
   // Resolve selected agent: open session's agent → stored preference → first available.
+  // A squad draft must never fall back to another agent while it loads.
   const activeAgent =
-    sessionAgent ??
-    availableAgents.find((a) => a.id === selectedAgentId) ??
-    availableAgents[0] ??
-    null;
+    !activeSessionId && activeSquadId
+      ? availableAgents.find((a) => a.id === activeSquad?.leader_id) ?? null
+      : sessionAgent ??
+        availableAgents.find((a) => a.id === selectedAgentId) ??
+        availableAgents[0] ??
+        null;
+  const squadUnavailable = Boolean(
+    activeSquadId &&
+      squadsLoaded &&
+      (!activeSquad ||
+        activeSquad.archived_at ||
+        (currentSession && activeSquad.leader_id !== currentSession.agent_id)),
+  );
 
   // An open chat only exposes its own agent's skills (never falls back to
   // stored preference while the session row or agent list is loading).
@@ -231,7 +248,7 @@ export function useChatWorkspaceController(opts?: {
   const currentHasUnread =
     sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
 
-  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
+  const sessionPromiseRef = useRef<{ target: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(async (): Promise<string | null> => {
     if (
       activeSessionId &&
@@ -242,16 +259,23 @@ export function useChatWorkspaceController(opts?: {
       return activeSessionId;
     }
     if (!activeAgent) return null;
-    if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
+    const target = [wsId, activeAgent.id, activeSquadId, activeProjectId].join(":");
+    if (sessionPromiseRef.current?.target === target) return sessionPromiseRef.current.promise;
 
     const promise = createSession
       .mutateAsync({
         workspaceId: wsId,
-        agent_id: activeAgent.id,
+        ...(activeSquadId ? { squad_id: activeSquadId } : { agent_id: activeAgent.id }),
         project_id: activeProjectId,
       })
-      .then((session) => session.id);
-    sessionPromiseRef.current = { wsId, promise };
+      .then((session) => {
+        // The leader may have changed between selection and session creation.
+        if (activeSquadId && session.agent_id !== activeAgent.id) {
+          throw new Error("Squad leader changed before send");
+        }
+        return session.id;
+      });
+    sessionPromiseRef.current = { target, promise };
     try {
       return await promise;
     } finally {
@@ -261,6 +285,7 @@ export function useChatWorkspaceController(opts?: {
     wsId,
     activeSessionId,
     activeAgent,
+    activeSquadId,
     activeProjectId,
     createSession,
     sessions,
@@ -293,18 +318,16 @@ export function useChatWorkspaceController(opts?: {
       if (isNewSession && addsAgentToSidebar && memberRole !== "guest" && agentId) {
         const targetAgent = agents.find((a) => a.id === agentId);
         if (targetAgent && !targetAgent.archived_at) {
-          const cachedSquads =
-            qc.getQueryData<Squad[]>(["workspaces", wsId, "squads"]) ?? EMPTY_SQUADS;
           const { visible } = resolveV1SidebarAgents({
             agents,
-            squads: cachedSquads,
+            squads,
             sessions,
             byAgent: EMPTY_PRESENCE_MAP,
             activeKey: null,
             userId: user?.id,
             prefs: v1SidebarPrefs,
           });
-          const key = agentEntryKey(agentId);
+          const key = activeSquadId ? squadEntryKey(activeSquadId) : agentEntryKey(agentId);
           if (!visible.some((entry) => entry.key === key)) {
             v1SidebarActions.addAgent(
               key,
@@ -327,6 +350,8 @@ export function useChatWorkspaceController(opts?: {
     },
     [
       agents,
+      squads,
+      activeSquadId,
       memberRole,
       qc,
       sessions,
@@ -350,7 +375,8 @@ export function useChatWorkspaceController(opts?: {
     slashSkillAgent,
     memberRole,
     isActive,
-    isReadOnly: isSessionArchived,
+    isReadOnly: isSessionArchived || squadUnavailable,
+    inputNoAgent: noAgent || squadUnavailable,
     noAgent,
     ensureSession,
     onSendAccepted,
@@ -377,12 +403,13 @@ export function useChatWorkspaceController(opts?: {
   ]);
 
   const handleStartNewChat = useCallback(
-    (agent: Agent) => {
+    (agent: Agent, squad?: Squad) => {
       uiLogger.info("startNewChat", {
         agentId: agent.id,
         previousSessionId: activeSessionId,
       });
-      setSelectedAgentId(agent.id);
+      if (squad) setSelectedAgentId(agent.id, squad.id);
+      else setSelectedAgentId(agent.id);
       setSelectedProjectId(null);
       setActiveSession(null);
       requestInputFocus();
@@ -397,20 +424,22 @@ export function useChatWorkspaceController(opts?: {
   );
 
   const handleSelectAgent = useCallback(
-    (agent: Agent) => {
-      if (activeAgent && agent.id === activeAgent.id) return;
+    (agent: Agent, squad?: Squad) => {
+      if (agent.id === activeAgent?.id && squad?.id === (activeSquadId ?? undefined)) return;
       uiLogger.info("selectAgent", {
         from: selectedAgentId,
         to: agent.id,
         previousSessionId: activeSessionId,
       });
-      setSelectedAgentId(agent.id);
+      if (squad) setSelectedAgentId(agent.id, squad.id);
+      else setSelectedAgentId(agent.id);
       setSelectedProjectId(currentSession ? null : activeProjectId);
       setActiveSession(null);
       requestInputFocus();
     },
     [
       activeAgent,
+      activeSquadId,
       selectedAgentId,
       activeSessionId,
       activeProjectId,
@@ -425,24 +454,18 @@ export function useChatWorkspaceController(opts?: {
   // Moves the selection without touching focus; the archive auto-advance uses
   // it directly so archiving from the history list leaves focus in the list.
   const selectSession = useCallback(
-    (session: { id: string; agent_id: string; project_id?: string | null }) => {
-      if (activeAgent && session.agent_id !== activeAgent.id) {
-        uiLogger.info("selectSession (cross-agent)", {
-          from: activeAgent.id,
-          toAgent: session.agent_id,
-          toSession: session.id,
-        });
-        setSelectedAgentId(session.agent_id);
-      }
+    (session: { id: string; agent_id: string; squad_id?: string | null; project_id?: string | null }) => {
+      if (session.squad_id) setSelectedAgentId(session.agent_id, session.squad_id);
+      else if (selectedSquadId || session.agent_id !== activeAgent?.id) setSelectedAgentId(session.agent_id);
       setActiveSession(session.id);
     },
-    [activeAgent, setSelectedAgentId, setActiveSession],
+    [activeAgent, selectedSquadId, setSelectedAgentId, setActiveSession],
   );
 
   // The person picked a chat from the history: they came to continue it, so
   // ask this surface to put the cursor in its compose box once it shows it.
   const handleSelectSession = useCallback(
-    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+    (session: { id: string; agent_id: string; squad_id?: string | null; project_id?: string | null }) => {
       requestComposerFocus(session.id, focusSurface);
       selectSession(session);
     },
@@ -469,7 +492,8 @@ export function useChatWorkspaceController(opts?: {
           setSessionProject.mutate({ sessionId: plan.sessionId, projectId: null });
           break;
         case "startFreshChat":
-          setSelectedAgentId(plan.agentId);
+          if (currentSession?.squad_id) setSelectedAgentId(plan.agentId, currentSession.squad_id);
+          else setSelectedAgentId(plan.agentId);
           setSelectedProjectId(plan.projectId);
           setActiveSession(null);
           break;
@@ -527,6 +551,10 @@ export function useChatWorkspaceController(opts?: {
     user,
     agents,
     availableAgents,
+    squads,
+    activeSquad,
+    availableSquads,
+    squadUnavailable,
     agentsSettled,
     agentsLoading,
     sessions,

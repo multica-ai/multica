@@ -1071,8 +1071,9 @@ function V1WorkspaceSidebarContent({
     if (pathname === p.chat()) {
       const sessionId = searchParams.get("session");
       const queryAgentId = searchParams.get("agent");
-      const resolvedAgentId =
-        (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
+      const session = sessionId ? sessions.find((s) => s.id === sessionId) : undefined;
+      if (session?.squad_id) return squadEntryKey(session.squad_id);
+      const resolvedAgentId = session?.agent_id ?? queryAgentId;
       if (resolvedAgentId) return agentEntryKey(resolvedAgentId);
     }
     return null;
@@ -2155,6 +2156,7 @@ function V1CollapsedRailContent({
     if (isPathWithin(pathname, p.chat())) {
       if (activeSessionId) {
         const session = sessions.find((s) => s.id === activeSessionId);
+        if (session?.squad_id) return squadEntryKey(session.squad_id);
         if (session) return agentEntryKey(session.agent_id);
       }
       if (activeAgentParam) return agentEntryKey(activeAgentParam);

@@ -21,6 +21,7 @@ import type {
   ChatMessage,
   ChatPendingTask,
   ChatSession,
+  CreateChatSessionInput,
   Comment,
   CreateIssueRequest,
   CreateLabelRequest,
@@ -1199,7 +1200,7 @@ class ApiClient {
   }
 
   async createChatSession(
-    data: { agent_id: string; title?: string },
+    data: CreateChatSessionInput,
   ): Promise<ChatSession> {
     // Strict parse — a malformed create response derails the optimistic
     // burst (we need the new session id to seed caches). Fallback would
@@ -1214,6 +1215,9 @@ class ApiClient {
         issues: parsed.error.issues,
       });
       throw new ApiError("Create chat session response invalid", 0, raw);
+    }
+    if (!parsed.data.id || (data.squad_id && parsed.data.squad_id !== data.squad_id)) {
+      throw new ApiError("Invalid chat session recipient", 0, raw);
     }
     return parsed.data;
   }

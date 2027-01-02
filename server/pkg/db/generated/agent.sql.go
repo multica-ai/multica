@@ -2039,7 +2039,8 @@ WHERE id = (
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
-          WHERE active.agent_id = atq.agent_id
+          WHERE (active.agent_id = atq.agent_id
+                 OR (atq.squad_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id))
             AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
             AND (
               (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
@@ -2063,8 +2064,8 @@ WHERE id = (
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue ahead
           WHERE ahead.chat_session_id = atq.chat_session_id
-            AND ahead.agent_id = atq.agent_id
-            AND ahead.runtime_id = atq.runtime_id
+            AND ((ahead.agent_id = atq.agent_id AND ahead.runtime_id = atq.runtime_id)
+                 OR atq.squad_id IS NOT NULL)
             AND ahead.status = 'queued'
             AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
       )
@@ -7353,7 +7354,8 @@ LEFT JOIN LATERAL (
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
-          WHERE active.agent_id = atq.agent_id
+          WHERE (active.agent_id = atq.agent_id
+                 OR (atq.squad_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id))
             AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
             AND (
               (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
@@ -7374,8 +7376,8 @@ LEFT JOIN LATERAL (
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue ahead
           WHERE ahead.chat_session_id = atq.chat_session_id
-            AND ahead.agent_id = atq.agent_id
-            AND ahead.runtime_id = atq.runtime_id
+            AND ((ahead.agent_id = atq.agent_id AND ahead.runtime_id = atq.runtime_id)
+                 OR atq.squad_id IS NOT NULL)
             AND ahead.status = 'queued'
             AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
       )

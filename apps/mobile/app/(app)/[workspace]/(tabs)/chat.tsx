@@ -46,6 +46,7 @@ import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Agent,
+  Squad,
   ChatMessage,
   ChatPendingTask,
 } from "@multica/core/types";
@@ -59,6 +60,7 @@ import { canAssignAgentToIssue } from "@multica/core/permissions/rules";
 import { api } from "@/data/api";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
+import { squadListOptions } from "@/data/queries/squads";
 import { agentListOptions } from "@/data/queries/agents";
 import { memberListOptions } from "@/data/queries/members";
 import {
@@ -111,6 +113,7 @@ export default function ChatTab() {
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [selectedSquadId, setSelectedSquadId] = useState<string | null>(null);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
 
   // Bridge to the chat-sessions formSheet route. Mirror local
@@ -133,6 +136,7 @@ export default function ChatTab() {
 
   // ── Server state ───────────────────────────────────────────────────────
   const { data: sessions = [] } = useQuery(chatSessionsOptions(wsId));
+  const { data: squads = [], isSuccess: squadsLoaded } = useQuery(squadListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
 
@@ -188,6 +192,17 @@ export default function ChatTab() {
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
     [sessions, activeSessionId],
+  );
+
+  const availableSquads = useMemo(() => {
+    const leaders = new Set(availableAgents.map((a) => a.id));
+    return squads.filter((s) => !s.archived_at && leaders.has(s.leader_id));
+  }, [squads, availableAgents]);
+  const squadId = activeSession ? activeSession.squad_id : selectedSquadId;
+  const currentSquad = squads.find((s) => s.id === squadId);
+  const squadUnavailable = Boolean(
+    squadId && squadsLoaded &&
+    (!currentSquad || currentSquad.leader_id !== (activeSession?.agent_id ?? selectedAgentId)),
   );
 
   // Active agent: explicit selection wins; otherwise inherit from the
@@ -260,30 +275,32 @@ export default function ChatTab() {
   const deleteSession = useDeleteChatSession();
 
   // ── Send burst ─────────────────────────────────────────────────────────
-  const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
+  const sessionPromiseRef = useRef<{ target: string; promise: Promise<string> } | null>(null);
 
   const ensureSession = useCallback(
     async (): Promise<string | null> => {
       if (activeSessionId) return activeSessionId;
       if (!currentAgent) return null;
-      if (sessionPromiseRef.current) return sessionPromiseRef.current;
+      const target = [wsId, currentAgent.id, squadId].join(":");
+      if (sessionPromiseRef.current?.target === target) return sessionPromiseRef.current.promise;
 
-      const promise = (async () => {
-        try {
-          // Untitled on purpose: the server derives the title from the first
-          // message it accepts, the same rule for every client and channel.
-          const session = await createSession.mutateAsync({
-            agent_id: currentAgent.id,
-          });
-          return session.id;
-        } finally {
-          sessionPromiseRef.current = null;
+      // The server derives the title from the first accepted message.
+      const promise = createSession.mutateAsync(
+        squadId ? { squad_id: squadId } : { agent_id: currentAgent.id },
+      ).then((session) => {
+        if (squadId && session.agent_id !== currentAgent.id) {
+          throw new Error("Squad leader changed before send");
         }
-      })();
-      sessionPromiseRef.current = promise;
-      return promise;
+        return session.id;
+      });
+      sessionPromiseRef.current = { target, promise };
+      try {
+        return await promise;
+      } finally {
+        if (sessionPromiseRef.current?.promise === promise) sessionPromiseRef.current = null;
+      }
     },
-    [activeSessionId, currentAgent, createSession],
+    [activeSessionId, currentAgent, createSession, squadId, wsId],
   );
 
   const handleSend = useCallback(
@@ -428,16 +445,18 @@ export default function ChatTab() {
 
   // ── Header / sheet actions ─────────────────────────────────────────────
   const handleNewChat = useCallback(() => {
-    if (availableAgents.length > 1) {
+    if (availableAgents.length > 1 || availableSquads.length > 0) {
       setAgentPickerOpen(true);
       return;
     }
     setSelectedAgentId(null);
+    setSelectedSquadId(null);
     setActiveSessionId(null);
-  }, [availableAgents.length]);
+  }, [availableAgents.length, availableSquads.length]);
 
-  const handlePickAgent = useCallback((agent: Agent) => {
+  const handlePickAgent = useCallback((agent: Agent, squad?: Squad) => {
     setSelectedAgentId(agent.id);
+    setSelectedSquadId(squad?.id ?? null);
     setActiveSessionId(null);
   }, []);
 
@@ -447,6 +466,7 @@ export default function ChatTab() {
   if (selectRequest && selectRequest !== appliedSelect) {
     setAppliedSelect(selectRequest);
     setSelectedAgentId(null);
+    setSelectedSquadId(null);
     setActiveSessionId(selectRequest.id);
   }
   useEffect(() => {
@@ -476,22 +496,25 @@ export default function ChatTab() {
 
   // ── Composer disabled-state ────────────────────────────────────────────
   const disabled =
+    squadUnavailable ||
     !currentAgent ||
     accessRevoked ||
     availability === "none" ||
     isArchived === true ||
     !runtimeBound;
-  const disabledReason = !currentAgent
-    ? t("composer.no_agent")
-    : accessRevoked
-      ? t("composer.revoked")
-      : availability === "none"
-        ? t("composer.no_agents")
-        : isArchived
-          ? t("composer.archived")
-          : !runtimeBound
-            ? t("composer.runtime_required")
-          : undefined;
+  const disabledReason = squadUnavailable
+    ? t("composer.squad_unavailable")
+    : !currentAgent
+      ? t("composer.no_agent")
+      : accessRevoked
+        ? t("composer.revoked")
+        : availability === "none"
+          ? t("composer.no_agents")
+          : isArchived
+            ? t("composer.archived")
+            : !runtimeBound
+              ? t("composer.runtime_required")
+              : undefined;
 
   return (
     <View className="flex-1 bg-background">
@@ -500,6 +523,7 @@ export default function ChatTab() {
           <ChatTitleButton
             currentSession={activeSession}
             currentAgent={currentAgent}
+            squad={currentSquad}
             onPress={() => {
               if (!wsSlug) return;
               router.push({
@@ -527,6 +551,7 @@ export default function ChatTab() {
           loading={messagesLoading}
           hasSessions={sessions.length > 0}
           agent={currentAgent}
+          squad={currentSquad}
           onPickPrompt={(text) => setDraft(draftKey, text)}
           onQuickAction={(action) =>
             handleSend(action.prompt, [], { clearDraft: false })
@@ -564,6 +589,8 @@ export default function ChatTab() {
       <AgentPickerSheet
         visible={agentPickerOpen}
         agents={availableAgents}
+        squads={availableSquads}
+        currentSquadId={squadId}
         currentAgentId={currentAgent?.id ?? null}
         onPick={handlePickAgent}
         onClose={() => setAgentPickerOpen(false)}

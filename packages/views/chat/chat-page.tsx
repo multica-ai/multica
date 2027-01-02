@@ -11,7 +11,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
-import type { Agent, ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, Squad } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../layout/page-header";
@@ -28,7 +28,7 @@ import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
-import { NewChatButton } from "./components/new-chat-button";
+import { AgentDropdown, NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
 import { useComposerFocusRequest } from "./components/use-chat-input-focus";
@@ -281,20 +281,21 @@ export function ChatPage() {
     c.archiveSession(session.id);
   };
 
-  const startNewChat = (agent: Agent | null) => {
+  const startNewChat = (agent: Agent | null, squad?: Squad) => {
     supersedeAgentIntent();
     setSessionTransition(null);
-    if (agent) c.handleStartNewChat(agent);
+    if (agent && squad) c.handleStartNewChat(agent, squad);
+    else if (agent) c.handleStartNewChat(agent);
     else c.handleNewChat();
     setComposingNew(true);
   };
 
   // ⊕ in the list header. At compact widths the draft replaces the list, so it
   // gets a history entry of its own and Back returns to the list.
-  const startNewChatFromList = (agent: Agent | null) => {
+  const startNewChatFromList = (agent: Agent | null, squad?: Squad) => {
     const opensOverList =
       isSurfaceActive && isCompact && !c.activeSessionId && !urlSession && !urlAgent && !composingNew;
-    startNewChat(agent);
+    startNewChat(agent, squad);
     if (opensOverList) pushWithReturnPath?.(chatPath);
   };
 
@@ -361,6 +362,7 @@ export function ChatPage() {
   const newChatButton = (
     <NewChatButton
       agents={c.availableAgents}
+      squads={c.availableSquads}
       userId={c.user?.id}
       onStart={startNewChatFromList}
       side="bottom"
@@ -378,6 +380,7 @@ export function ChatPage() {
       <ChatThreadList
         sessions={c.sessions}
         agents={c.agents}
+        squads={c.squads}
         agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
@@ -462,6 +465,7 @@ export function ChatPage() {
           session={c.currentSession}
           agentLoading={c.agentsLoading}
           agent={c.activeAgent}
+          squad={c.activeSquad}
           onArchive={handleArchive}
         />
       ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
@@ -477,7 +481,19 @@ export function ChatPage() {
         conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
-        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
+        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent, c.activeSquad) : undefined}
+        inputLeftAdornment={!c.activeSessionId && (c.availableSquads?.length || c.squadUnavailable) ? (
+          <AgentDropdown
+            agents={c.availableAgents}
+            squads={c.availableSquads}
+            activeAgent={c.activeAgent}
+            activeSquad={c.activeSquad}
+            userId={c.user?.id}
+            onSelect={c.handleSelectAgent}
+          />
+        ) : undefined}
+        recipientName={c.activeSquad?.name}
+        inputNoAgentPlaceholder={c.squadUnavailable ? t(($) => $.input.squad_unavailable) : undefined}
         inputContextItems={contextItems}
         extraFocusRequest={composerFocus.focusRequest}
         appliedFocusRequest={composerFocus.appliedFocusRequest}
@@ -490,6 +506,7 @@ export function ChatPage() {
           >
             <EmptyState
               agent={c.activeAgent}
+              squad={c.activeSquad}
               hasSessions={c.sessions.length > 0}
               onPickPrompt={c.sendConversationStarter}
             />
@@ -580,14 +597,14 @@ export function ChatPage() {
           {v1Enabled && c.activeAgent ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <ActorAvatar
-                actorType="agent"
-                actorId={c.activeAgent.id}
+                actorType={c.activeSquad ? "squad" : "agent"}
+                actorId={c.activeSquad?.id ?? c.activeAgent.id}
                 size="sm"
                 profileLink={false}
-                showStatusDot
+                showStatusDot={!c.activeSquad}
               />
               <span className="truncate text-body font-medium text-foreground">
-                {c.activeAgent.name}
+                {c.activeSquad?.name ?? c.activeAgent.name}
               </span>
             </div>
           ) : (

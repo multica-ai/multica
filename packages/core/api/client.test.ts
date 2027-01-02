@@ -2724,6 +2724,14 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(init.signal).toBe(signal);
   });
 
+  it("rejects a create response that lost the chosen squad", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubOk({ id: "chat", agent_id: "lead" });
+    await expect(client.createChatSession({ squad_id: "team" })).rejects.toThrow();
+    stubOk({ id: 42 });
+    await expect(client.createChatSession({ agent_id: "lead" })).rejects.toThrow();
+  });
+
   // A chat send that started in one workspace must land there even if the
   // user switches workspaces while the request is in flight.
   it("binds chat session creation and sends to the given workspace id", async () => {

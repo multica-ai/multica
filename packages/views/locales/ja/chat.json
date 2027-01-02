@@ -26,6 +26,7 @@
   "input": {
     "page_context_add": "このページをコンテキストに追加",
     "page_context_remove": "ページのコンテキストを削除",
+    "squad_unavailable": "スクワッドが利用できないか、リーダーが変更されました。新しいチャットを開始してください。",
     "placeholder_no_agent": "チャットを始めるにはエージェントを作成してください",
     "placeholder_archived": "このチャットはアーカイブされています",
     "placeholder_archived_agent": "このエージェントはアーカイブされています",
@@ -255,7 +256,7 @@
     "others": "その他",
     "no_agents": "エージェントなし",
     "history_group": "チャット履歴",
-    "agent_filter_placeholder": "エージェントを検索...",
+    "agent_filter_placeholder": "エージェントまたはスクワッドを検索...",
     "agent_needs_runtime": "ランタイム未設定",
     "agent_needs_runtime_hint": "このエージェントとチャットする前にランタイムを設定してください"
   },

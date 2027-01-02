@@ -313,6 +313,15 @@ describe("chat store — bottom bar chips", () => {
 });
 
 describe("chat store — Ask Multica agent", () => {
+  it("remembers a squad until its leader is explicitly selected alone", () => {
+    const storage = memStorage();
+    const store = createChatStore({ storage });
+    store.getState().setSelectedAgentId("leader", "team");
+    expect(createChatStore({ storage }).getState().selectedSquadId).toBe("team");
+    store.getState().setSelectedAgentId("leader");
+    expect(createChatStore({ storage }).getState().selectedSquadId).toBeNull();
+  });
+
   it("has no preference by default, and persists one until it is cleared", () => {
     const storage = memStorage();
     const store = createChatStore({ storage });

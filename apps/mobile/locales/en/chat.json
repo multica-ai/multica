@@ -3,6 +3,7 @@
     "title": "Chat"
   },
   "composer": {
+    "squad_unavailable": "Squad unavailable or leader changed. Start a new chat.",
     "no_agent": "No agent selected",
     "revoked": "You can no longer run this agent",
     "no_agents": "No agents in this workspace",
@@ -37,6 +38,8 @@
     "starter_action_prompt": "Review what you know about my workspace and recommend a useful first action."
   },
   "picker": {
+    "choose_recipient": "Choose an agent or squad",
+    "squad": "Squad",
     "title": "Choose an agent",
     "empty": "No agents available.",
     "needs_runtime": "Needs runtime"

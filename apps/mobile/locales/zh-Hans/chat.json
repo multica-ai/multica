@@ -3,6 +3,7 @@
     "title": "聊天"
   },
   "composer": {
+    "squad_unavailable": "小队已不可用或队长已更换，请新建对话。",
     "no_agent": "未选择智能体",
     "revoked": "你已无法运行该智能体",
     "no_agents": "该工作区没有智能体",
@@ -37,6 +38,8 @@
     "starter_action_prompt": "了解我的工作区后，推荐一个有用的首要操作。"
   },
   "picker": {
+    "choose_recipient": "选择智能体或小队",
+    "squad": "小队",
     "title": "选择智能体",
     "empty": "没有可用智能体。",
     "needs_runtime": "需要运行时"

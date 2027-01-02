@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ChatPendingTaskSchema, SendChatMessageResponseSchema } from "./schemas";
+import { ChatSessionSchema, ChatPendingTaskSchema, SendChatMessageResponseSchema } from "./schemas";
+
+describe("ChatSessionSchema", () => {
+  it("keeps the squad separate from its leader and tolerates malformed bindings", () => {
+    const session = { id: "chat", agent_id: "lead" };
+    expect(ChatSessionSchema.parse({ ...session, squad_id: "team" }).squad_id).toBe("team");
+    expect(ChatSessionSchema.parse({ ...session, squad_id: 17 }).squad_id).toBeUndefined();
+    expect(ChatSessionSchema.parse(session).squad_id).toBeUndefined();
+  });
+});
 
 describe("ChatPendingTaskSchema", () => {
   it("keeps the pending head and valid queue rows when one row is malformed", () => {

@@ -687,3 +687,59 @@ func squadMemberBriefingForClaim(ctx context.Context, q *db.Queries, issue db.Is
 	}
 	return buildSquadMemberBriefing(ctx, q, squad, agent)
 }
+
+// Chat handoffs use a private assistant reply and the existing automated
+// turn queue. The issue protocol would publish comments and change status.
+func squadChatBriefing(ctx context.Context, q *db.Queries, session db.ChatSession, squad db.Squad, task db.AgentTaskQueue) (string, error) {
+	const common = "This is a private squad chat. Keep the conversation in chat. Do not create issues or post comments unless explicitly requested by the user."
+	brief := common
+	switch {
+	case task.AgentID != squad.LeaderID:
+		brief += "\nYou are the assigned squad member. Carry out the leader's assignment within its scope and report your findings here. Your reply returns to the leader automatically. Do not delegate."
+	case task.DelegatedFromTaskID.Valid:
+		brief += "\nYou are the squad leader. Review the member's report as evidence and give the user your final answer. Do not delegate again."
+	default:
+		roster, err := squadChatRoster(ctx, q, session)
+		if err != nil {
+			return "", err
+		}
+		if roster == "" {
+			brief += "\nYou are the squad leader. No other agent is available to this user for this chat. Answer directly and explain any work you cannot do."
+			break
+		}
+		brief += "\nYou are the squad leader. Follow the squad's routing rules. To delegate, put exactly one agent member's markdown mention from the roster alone on the FIRST line of your final reply, then a self-contained assignment on the next line. Include only the context needed for the work. Stop there. The platform runs the member and returns the report to you. Human members cannot be dispatched in chat. For a direct answer, do not start with a standalone mention.\n\n## Squad Roster\n\n" + roster
+	}
+	return brief + "\n\n## Squad Instructions (" + squad.Name + ")\n\n" + strings.TrimSpace(squad.Instructions), nil
+}
+
+// A chat can only delegate to agents the person starting it may run.
+// Keep the same roles, skill hints and canonical mentions as issue rosters.
+func squadChatRoster(ctx context.Context, q *db.Queries, session db.ChatSession) (string, error) {
+	members, err := q.ListSquadMembers(ctx, session.SquadID)
+	if err != nil {
+		return "", err
+	}
+	skills, loaded := loadSquadMemberSkillNames(ctx, q, members, uuidToString(session.AgentID))
+	var roster strings.Builder
+	for _, member := range members {
+		if member.MemberType != "agent" || member.MemberID == session.AgentID {
+			continue
+		}
+		agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{WorkspaceID: session.WorkspaceID, ID: member.MemberID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		allowed, err := service.CanInvokeChatAgent(ctx, q, session, agent)
+		if err != nil {
+			return "", err
+		}
+		if allowed {
+			id := uuidToString(agent.ID)
+			roster.WriteString(formatRosterRow(agent.Name, "agent", strings.TrimSpace(member.Role), agentSkillsRosterSegment(skills, loaded, id), formatMention(agent.Name, "agent", id)))
+		}
+	}
+	return roster.String(), nil
+}

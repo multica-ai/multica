@@ -221,6 +221,7 @@ export {
 } from "./attachment-url";
 export type {
   ChatSession,
+  CreateChatSessionInput,
   ChatLastMessage,
   ChatPinnedAgent,
   ChatMessage,

@@ -1,6 +1,6 @@
 ---
-title: "Discuter avec des agents"
-description: "Conversation en tête-à-tête avec un agent, visible de vous seul. L'agent démarre sans contexte de tâche et ne crée pas de tâches de lui-même ; quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail."
+title: Discuter avec des agents ou des squads
+description: Conversation privée avec un agent ou un squad. L'agent démarre sans contexte de tâche et ne crée pas de tâches de lui-même ; quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,7 +9,7 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Discussion convient aux sujets qui n'ont pas encore pris la forme d'une tâche claire : clarifier des idées, faire le point sur l'espace de travail, discuter d'une approche, poser une question qui ne relève d'aucune tâche, ou confier d'abord un petit travail à un agent.
 
-Une discussion est une conversation en tête-à-tête entre vous et un [agent](/agents), en dehors du tableau des [tâches](/issues). Elle est **entièrement privée** : personne d'autre dans l'[espace de travail](/workspaces), pas même les administrateurs, ne peut la voir.
+Vous pouvez discuter avec un [agent](/agents) ou un [squad](/squads) en dehors du tableau des [tâches](/issues). Elle est **entièrement privée** : personne d'autre dans l'[espace de travail](/workspaces), pas même les administrateurs, ne peut la voir.
 
 Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre tableau, ne reçoit pas automatiquement la description et les commentaires d'une tâche, et ne transforme pas la conversation en tâches de lui-même. Il peut toujours utiliser le CLI Multica pour consulter les espaces de travail, projets, tâches et skills dans la limite de ses autorisations, et quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail, par exemple pour créer une tâche.
 
@@ -27,7 +27,9 @@ Ouvrez **Discussion** dans la barre latérale.
 </Step>
 <Step>
 
-Cliquez sur Nouvelle discussion et choisissez un agent que vous avez la permission d'exécuter.
+Cliquez sur **Nouvelle discussion** et choisissez un agent ou un squad dont vous pouvez lancer le chef.
+
+Le chef peut répondre directement ou confier la demande à un agent du squad que vous pouvez exécuter. Le membre rend compte dans la même discussion et le chef résume le résultat. Aucune tâche n’est créée automatiquement et les membres humains ne sont pas avertis. Si le squad est archivé ou change de chef, ouvrez une nouvelle discussion.
 
 </Step>
 <Step>

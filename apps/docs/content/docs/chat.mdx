@@ -1,6 +1,6 @@
 ---
-title: Chat with agents
-description: A one-to-one conversation with an agent that only you can see. The agent starts with no issue context and doesn't create issues on its own; when you explicitly ask, it acts with your workspace access.
+title: Chat with agents and squads
+description: A private conversation with an agent or squad. The agent starts with no issue context and doesn't create issues on its own; when you explicitly ask, it acts with your workspace access.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -9,7 +9,7 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Chat fits work that hasn't become a clear issue yet: sorting out ideas, checking on the workspace, discussing an approach, asking a question that doesn't belong to any issue, or having an agent finish a small task first.
 
-Chat is a one-to-one conversation between you and an [agent](/agents), off the [issue](/issues) board. The whole conversation is **fully private**: nobody else in the [workspace](/workspaces), admins included, can see it.
+Chat with an [agent](/agents) or a [squad](/squads) outside the [issue](/issues) board. The whole conversation is **fully private**: nobody else in the [workspace](/workspaces), admins included, can see it.
 
 A chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
 
@@ -27,7 +27,9 @@ Open **Chat** in the sidebar.
 </Step>
 <Step>
 
-Click new and pick an agent you have permission to run.
+Click **New chat** and choose an agent or a squad whose leader you can run.
+
+In a squad chat, the leader can answer directly or delegate to one agent you can run. The member reports back and the leader summarizes the result in the same chat. This does not create an issue or notify human members. If the squad is archived or its leader changes, start a new chat.
 
 </Step>
 <Step>

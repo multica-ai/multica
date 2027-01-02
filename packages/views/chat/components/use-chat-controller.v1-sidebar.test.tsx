@@ -40,6 +40,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
+  squadListOptions: () => ({ queryKey: ["workspaces", h.wsId, "squads"], queryFn: async () => [] }),
   agentListOptions: () => ({
     queryKey: ["workspaces", h.wsId, "agents"],
     queryFn: async () => h.agents,

@@ -36,6 +36,7 @@ const chatSessionTitleMaxLen = 200
 // Chat Sessions
 
 type CreateChatSessionRequest struct {
+	SquadID   string  `json:"squad_id"`
 	AgentID   string  `json:"agent_id"`
 	Title     string  `json:"title"`
 	ProjectID *string `json:"project_id"`
@@ -56,12 +57,8 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.AgentID == "" {
-		writeError(w, http.StatusBadRequest, "agent_id is required")
-		return
-	}
-	agentID, ok := parseUUIDOrBadRequest(w, req.AgentID, "agent_id")
-	if !ok {
+	if (req.AgentID == "") == (req.SquadID == "") {
+		writeError(w, http.StatusBadRequest, "choose exactly one of agent_id and squad_id")
 		return
 	}
 	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -71,6 +68,29 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	projectID := pgtype.UUID{Valid: false}
 	if req.ProjectID != nil && strings.TrimSpace(*req.ProjectID) != "" {
 		projectID, ok = parseUUIDOrBadRequest(w, strings.TrimSpace(*req.ProjectID), "project_id")
+		if !ok {
+			return
+		}
+	}
+
+	var agentID, squadID pgtype.UUID
+	if req.SquadID != "" {
+		squadID, ok = parseUUIDOrBadRequest(w, req.SquadID, "squad_id")
+		if !ok {
+			return
+		}
+		squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{WorkspaceID: workspaceUUID, ID: squadID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && squad.ArchivedAt.Valid) {
+			writeError(w, http.StatusNotFound, "active squad not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load squad")
+			return
+		}
+		agentID = squad.LeaderID
+	} else {
+		agentID, ok = parseUUIDOrBadRequest(w, req.AgentID, "agent_id")
 		if !ok {
 			return
 		}
@@ -136,10 +156,23 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if squadID.Valid {
+		// Stabilize the leader whose invocation and project access we checked.
+		squad, err := qtx.LockSquadForAutopilotAssignment(r.Context(), db.LockSquadForAutopilotAssignmentParams{WorkspaceID: workspaceUUID, ID: squadID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to lock squad")
+			return
+		}
+		if err != nil || squad.ArchivedAt.Valid || squad.LeaderID != agentID {
+			writeError(w, http.StatusConflict, "squad is no longer available with this leader")
+			return
+		}
+	}
 	session, err := qtx.CreateChatSession(r.Context(), db.CreateChatSessionParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceUUID,
 		AgentID:     agentID,
+		SquadID:     squadID,
 		CreatorID:   parseUUID(userID),
 		Title:       req.Title,
 		ProjectID:   projectID,
@@ -233,6 +266,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				ID:          uuidToString(s.ID),
 				WorkspaceID: uuidToString(s.WorkspaceID),
 				AgentID:     uuidToString(s.AgentID),
+				SquadID:     uuidToPtr(s.SquadID),
 				CreatorID:   uuidToString(s.CreatorID),
 				ProjectID:   uuidToPtr(s.ProjectID),
 				Title:       s.Title,
@@ -263,6 +297,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				ID:          uuidToString(s.ID),
 				WorkspaceID: uuidToString(s.WorkspaceID),
 				AgentID:     uuidToString(s.AgentID),
+				SquadID:     uuidToPtr(s.SquadID),
 				CreatorID:   uuidToString(s.CreatorID),
 				ProjectID:   uuidToPtr(s.ProjectID),
 				Title:       s.Title,
@@ -1077,6 +1112,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
 		case errors.Is(err, service.ErrChatSessionArchived):
 			writeError(w, http.StatusConflict, "chat session is archived")
+		case errors.Is(err, service.ErrChatSquadUnavailable):
+			writeErrorCode(w, http.StatusConflict, "chat_squad_unavailable", err.Error())
 		case errors.Is(err, service.ErrChatSessionAgentChanged):
 			writeError(w, http.StatusConflict, "project Lead Agent changed; please retry")
 		case errors.As(err, &runtimeChanged):
@@ -2547,6 +2584,7 @@ func (h *Handler) CancelTaskByUser(w http.ResponseWriter, r *http.Request) {
 // Response types & helpers
 
 type ChatSessionResponse struct {
+	SquadID     *string `json:"squad_id,omitempty"`
 	ID          string  `json:"id"`
 	WorkspaceID string  `json:"workspace_id"`
 	AgentID     string  `json:"agent_id"`
@@ -2729,6 +2767,7 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		ID:            uuidToString(s.ID),
 		WorkspaceID:   uuidToString(s.WorkspaceID),
 		AgentID:       uuidToString(s.AgentID),
+		SquadID:       uuidToPtr(s.SquadID),
 		CreatorID:     uuidToString(s.CreatorID),
 		ProjectID:     uuidToPtr(s.ProjectID),
 		Title:         s.Title,

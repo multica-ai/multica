@@ -16,7 +16,7 @@
  * key-by-key swap.
  */
 import { View } from "react-native";
-import type { Agent, AgentConversationStarter } from "@multica/core/types";
+import type { Agent, AgentConversationStarter, Squad } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
@@ -30,15 +30,17 @@ const FALLBACK_CONVERSATION_STARTER_KEYS = [
 interface Props {
   hasSessions: boolean;
   agent: Agent | null;
+  squad?: Squad;
   onPickPrompt: (text: string) => void;
 }
 
-export function ChatEmptyState({ hasSessions, agent, onPickPrompt }: Props) {
+export function ChatEmptyState({ hasSessions, agent, squad, onPickPrompt }: Props) {
   const { t } = useT("chat");
-  const title = agent
-    ? t("empty.greeting", { name: agent.name })
+  const recipient = squad ?? agent;
+  const title = recipient
+    ? t("empty.greeting", { name: recipient.name })
     : t("empty.no_agent_title");
-  const configured = (agent?.conversation_starters ?? []).filter(
+  const configured = (squad ? [] : agent?.conversation_starters ?? []).filter(
     (item) => item.label.trim() && item.prompt.trim(),
   );
   const fallbackStarters: AgentConversationStarter[] = FALLBACK_CONVERSATION_STARTER_KEYS.map(
@@ -54,9 +56,9 @@ export function ChatEmptyState({ hasSessions, agent, onPickPrompt }: Props) {
         <Text className="text-base font-semibold text-foreground text-center">
           {title}
         </Text>
-        {agent?.description ? (
+        {recipient?.description ? (
           <Text className="text-sm text-muted-foreground text-center">
-            {agent.description}
+            {recipient.description}
           </Text>
         ) : null}
         {!hasSessions ? (

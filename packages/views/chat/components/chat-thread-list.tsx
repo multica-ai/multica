@@ -37,7 +37,7 @@ import {
   useUpdateChatSession,
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
-import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
+import type { Agent, ChatSession, PendingChatTasksResponse, Squad } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import {
@@ -100,6 +100,7 @@ function toPreview(content: string): string {
 export function ChatThreadList({
   sessions,
   agents,
+  squads,
   agentsLoading,
   activeSessionId,
   onSelectSession,
@@ -109,6 +110,7 @@ export function ChatThreadList({
 }: {
   sessions: ChatSession[];
   agents: Agent[];
+  squads?: Squad[];
   agentsLoading?: boolean;
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
@@ -139,6 +141,7 @@ export function ChatThreadList({
   const openInNewTab = navigation?.openInNewTab;
   const openInDesktop = navigation?.openInDesktop;
   const getShareableUrl = navigation?.getShareableUrl;
+  const squadById = useMemo(() => new Map(squads?.map((s) => [s.id, s])), [squads]);
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
   // Split the flat cache locally: active chats fill the default history view,
@@ -344,7 +347,8 @@ export function ChatThreadList({
   const renderRow = (session: ChatSession) => {
     const isCurrent = session.id === activeSessionId;
     const agent = agentById.get(session.agent_id) ?? null;
-    const agentName = agent?.name.trim() || null;
+    const squad = session.squad_id ? squadById.get(session.squad_id) : undefined;
+    const agentName = squad?.name || agent?.name.trim() || null;
     const pendingTask = pendingTaskBySessionId.get(session.id);
     const isRunning = !!pendingTask;
     // Only "offline" (definitively long-offline) downgrades typing → waiting.
@@ -501,7 +505,7 @@ export function ChatThreadList({
         {/* Thin ring keeps photo + fallback avatars reading as the same circle
             (the fallback's faint bg otherwise looks smaller). */}
         {agent ? (
-          <ActorAvatar actorType="agent" actorId={agent.id} size="lg" enableHoverCard className="ring-1 ring-inset ring-border" />
+          <ActorAvatar actorType={session.squad_id ? "squad" : "agent"} actorId={session.squad_id ?? agent.id} size="lg" enableHoverCard className="ring-1 ring-inset ring-border" />
         ) : (
           <span className="size-8 shrink-0" />
         )}

@@ -28,6 +28,7 @@
   "input": {
     "page_context_add": "Ajouter cette page comme contexte",
     "page_context_remove": "Retirer le contexte de la page",
+    "squad_unavailable": "Squad indisponible ou responsable modifié. Ouvrez une nouvelle discussion.",
     "placeholder_no_agent": "Créez un agent pour commencer à discuter",
     "placeholder_archived": "Cette discussion est archivée",
     "placeholder_archived_agent": "Cet agent a été archivé",
@@ -263,7 +264,7 @@
     "others": "Autres",
     "no_agents": "Aucun agent",
     "history_group": "Historique des discussions",
-    "agent_filter_placeholder": "Rechercher des agents...",
+    "agent_filter_placeholder": "Rechercher un agent ou un squad...",
     "agent_needs_runtime": "Runtime requis",
     "agent_needs_runtime_hint": "Associez un runtime avant de démarrer une discussion avec cet agent"
   },

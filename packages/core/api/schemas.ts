@@ -3133,6 +3133,7 @@ const ChatChannelSourceSchema = z.object({
 
 export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   id: z.string(),
+  squad_id: z.string().min(1).nullable().optional().catch(undefined),
   workspace_id: z.string().default(""),
   agent_id: z.string().default(""),
   creator_id: z.string().default(""),
