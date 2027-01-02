@@ -2574,6 +2574,7 @@ SET last_read_at = now()
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
   AND (
     cs.explicitly_created_at IS NOT NULL
@@ -2602,6 +2603,7 @@ SET status = 'archived',
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND cs.pinned_at IS NULL
   AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
   AND (
@@ -2634,6 +2636,7 @@ SET status = 'archived',
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND cs.pinned_at IS NULL
   AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
   AND (
@@ -2672,6 +2675,7 @@ FROM chat_session AS cs
 WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
   AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
   AND (
     cs.explicitly_created_at IS NOT NULL
@@ -2707,6 +2711,7 @@ WHERE cs.workspace_id = $1
   AND cs.creator_id = $2
   AND cs.id = ANY(sqlc.arg('session_ids')::uuid[])
   AND cs.status = 'archived'
+  AND cs.is_project_main = FALSE
   AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
   AND (
     cs.explicitly_created_at IS NOT NULL
