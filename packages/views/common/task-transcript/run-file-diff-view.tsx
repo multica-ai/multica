@@ -818,7 +818,7 @@ function FileCard({
         {noteCount > 0 ? (
           <span
             data-testid="run-file-diff-note-count"
-            className="pointer-events-none relative z-[1] flex shrink-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-micro text-brand"
+            className="pointer-events-none relative z-1 flex shrink-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-micro text-brand"
           >
             <MessageSquare aria-hidden className="size-3" />
             {tIssues(($) => $.reply.annotations.count, { count: noteCount })}
