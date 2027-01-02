@@ -1151,7 +1151,7 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
 // The browser cancels requests still in flight when their page goes away. A
 // save sent from a `pagehide` handler has to be `keepalive` to arrive.
 let pageClosing = false;
-if (typeof window !== "undefined") {
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   // All that Safari fires when it closes one of several tabs. The page may also
   // stay, as it does for a link to a download, and only then does the timer run.
   window.addEventListener("beforeunload", () => {
