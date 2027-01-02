@@ -790,12 +790,14 @@ export const SubIssueRow = memo(function SubIssueRow({
           ...updates,
         })
         .then(
-          () => {
+          (updatedIssue) => {
             if (qc && undoSnapshot && undoMessage) {
               pushSingleIssueUndo({
                 qc,
                 wsId,
                 snapshot: undoSnapshot,
+                updatedIssue,
+                undoConflictMessage: t(($) => $.revision.conflict),
                 message: undoMessage,
                 undoLabel,
                 undoFailedMessage: undoFailed,

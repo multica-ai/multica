@@ -191,7 +191,7 @@ export function RunConfirmModal({
           issueIds[0]!,
           payload,
         );
-        await updateIssue.mutateAsync({
+        const updatedIssue = await updateIssue.mutateAsync({
           id: issueIds[0]!,
           ...payload,
         });
@@ -210,6 +210,8 @@ export function RunConfirmModal({
             qc,
             wsId,
             snapshot: undoSnapshot,
+            updatedIssue,
+            undoConflictMessage: tIssues(($) => $.revision.conflict),
             message: undoMessageForKind(undoSnapshot.kind),
             undoLabel: tIssues(($) => $.undo.action),
             undoFailedMessage: tIssues(($) => $.undo.failed),

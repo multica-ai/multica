@@ -243,6 +243,8 @@ export function BatchActionToolbar({
                   qc,
                   wsId,
                   snapshot: undoSnapshot,
+                  response,
+                  undoConflictMessage: t(($) => $.revision.conflict),
                   message,
                   undoLabel,
                   undoFailedMessage: undoFailed,

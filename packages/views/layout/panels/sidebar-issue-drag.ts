@@ -13,7 +13,7 @@ import {
   resolveProjectWorkflow,
   useIssueWorkflows,
 } from "@multica/core/issue-workflows";
-import type { Issue, Project, UpdateIssueRequest } from "@multica/core/types";
+import type { Issue, Project } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { pushSingleIssueUndo } from "../../issues/actions/issue-undo";
 
@@ -88,31 +88,6 @@ const sameMoveInputs = (a: Issue, b: Issue) =>
   (a.project_id ?? null) === (b.project_id ?? null) && a.status === b.status && sameAssignee(a, b);
 
 /**
- * What undoing a project move writes. The request names only the project, but
- * the server may also remap the status onto the target's workflow and a
- * confirmed handoff reassigns the issue, so the patch compares the issue with
- * what the move returned and restores just what changed. `before` must be the
- * revision the move was written on, or someone else's edit in between would
- * read as the move's own. Pinning the returned
- * revision refuses the undo once anyone has edited the issue since.
- */
-function projectMoveUndoPatch(before: Issue, moved: Issue): UpdateIssueRequest {
-  const patch: UpdateIssueRequest = { project_id: before.project_id ?? null };
-  if (moved.status !== before.status) {
-    patch.status = before.status;
-    // Without a position the server puts the issue on top of its old column.
-    patch.position = before.position;
-  }
-  if (!sameAssignee(before, moved)) {
-    patch.assignee_type = before.assignee_type ?? null;
-    patch.assignee_id = before.assignee_id ?? null;
-  }
-  // Older backends return no revision.
-  if (moved.revision !== undefined) patch.expected_revision = moved.revision;
-  return patch;
-}
-
-/**
  * File an issue into another project from the sidebar tree: the same write,
  * undo entry and error toasts a board drag's move goes through. The update
  * changes only the project — no positional anchor, so the issue keeps its
@@ -181,8 +156,10 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
                 issueId: issue.id,
                 identifier: before.identifier ?? null,
                 kind: "move",
-                previousPatch: projectMoveUndoPatch(before, moved),
+                before,
+                previousPatch: { project_id: before.project_id ?? null },
               },
+              updatedIssue: moved,
               message: tIssues(($) => $.undo.issue_moved),
               undoLabel: tIssues(($) => $.undo.action),
               undoFailedMessage: tIssues(($) => $.undo.failed),

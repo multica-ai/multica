@@ -109,12 +109,14 @@ export function useIssueSurfaceActions({
           },
         )
         .then(
-          () => {
+          (updatedIssue) => {
             if (qc && undoSnapshot && undoMessage) {
               pushSingleIssueUndo({
                 qc,
                 wsId,
                 snapshot: undoSnapshot,
+                updatedIssue,
+                undoConflictMessage: tIssues(($) => $.revision.conflict),
                 message: undoMessage,
                 undoLabel,
                 undoFailedMessage: undoFailed,
@@ -164,12 +166,14 @@ export function useIssueSurfaceActions({
           { onSettled },
         )
         .then(
-          () => {
+          (updatedIssue) => {
             if (qc && undoSnapshot) {
               pushSingleIssueUndo({
                 qc,
                 wsId,
                 snapshot: undoSnapshot,
+                updatedIssue,
+                undoConflictMessage: tIssues(($) => $.revision.conflict),
                 message: undoMessage,
                 undoLabel,
                 undoFailedMessage: undoFailed,

@@ -105,6 +105,8 @@ export function useIssueTargetWriter(target: IssueTarget) {
                     qc,
                     wsId,
                     snapshot: undoSnapshot,
+                    response,
+                    undoConflictMessage: t(($) => $.revision.conflict),
                     message,
                     undoLabel,
                     undoFailedMessage: undoFailed,
@@ -154,12 +156,14 @@ export function useIssueTargetWriter(target: IssueTarget) {
       void updateIssue
         .mutateAsync({ id: issue.id, ...updates })
         .then(
-          () => {
+          (updatedIssue) => {
             if (qc && undoSnapshot && undoMessage) {
               pushSingleIssueUndo({
                 qc,
                 wsId,
                 snapshot: undoSnapshot,
+                updatedIssue,
+                undoConflictMessage: t(($) => $.revision.conflict),
                 message: undoMessage,
                 undoLabel,
                 undoFailedMessage: undoFailed,
