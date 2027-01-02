@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemonws"
+	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
@@ -364,4 +366,114 @@ func TestQoderTaskSignalsFollowTaskWakeups(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("task wakeup did not reach the bridge subscription")
 	}
+}
+
+// The in-process heartbeat brings a runtime back online and reports a deleted
+// one distinctly, so the bridge stops for it but retries any other failure.
+func TestQoderHeartbeat(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	runtimeID := dbfx.Runtime(t, "Qoder heartbeat", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud", "status": "offline"})
+	if err := testHandler.qoderHeartbeat(t.Context(), runtimeID); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := readRuntimeRow(t, runtimeID); status != "online" {
+		t.Fatalf("runtime status = %q after a heartbeat, want online", status)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := testHandler.qoderHeartbeat(cancelled, runtimeID); err == nil || errors.Is(err, qoderruntime.ErrRuntimeGone) {
+		t.Fatalf("interrupted heartbeat returned %v, want a retryable error", err)
+	}
+
+	dbfx.Exec(t, `DELETE FROM agent_runtime WHERE id=$1`, runtimeID)
+	if err := testHandler.qoderHeartbeat(t.Context(), runtimeID); !errors.Is(err, qoderruntime.ErrRuntimeGone) {
+		t.Fatalf("heartbeat for a deleted runtime returned %v, want ErrRuntimeGone", err)
+	}
+}
+
+// The in-process heartbeat does not check the connection, so the supervisor
+// alone must stop a running bridge and its remote session once the
+// connection's owner loses access.
+func TestQoderSupervisorStopsRemoteWorkAfterOwnerDemotion(t *testing.T) {
+	withVCSBox(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	runtimeID := dbfx.Runtime(t, "demoted owner QCA", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud", "status": "offline"})
+	agentID := dbfx.Agent(t, "demoted owner agent", runtimeID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "running"})
+	ownerID := dbfx.User(t, "Qoder owner", "qoder-demoted-owner@multica.test")
+	memberID := dbfx.Member(t, testWorkspaceID, ownerID, "admin")
+
+	multica := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/daemon/register":
+			_, _ = w.Write([]byte(`{"runtimes":[{"id":"` + runtimeID + `","provider":"qoder_cloud"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			_, _ = w.Write([]byte(`{"status":"running"}`))
+		case r.URL.Path == "/api/daemon/heartbeat":
+			t.Error("managed bridge sent an HTTP heartbeat")
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer multica.Close()
+	cancelled := make(chan struct{}, 8)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions/sess_demoted/cancel" {
+			cancelled <- struct{}{}
+		}
+		_, _ = w.Write([]byte(`{"status":"idle","data":[]}`))
+	}))
+	defer remote.Close()
+
+	seedQoderCleanupConnection(t, remote.URL)
+	state, _ := json.Marshal(map[string]any{
+		"binding": qoderruntime.Binding("", testWorkspaceID, remote.URL, "env_test"), "runtime_id": runtimeID,
+		"runs": []map[string]any{{"task_id": taskID, "session_id": "sess_demoted", "phase": "running", "started": true, "deadline": time.Now().Add(time.Hour)}},
+	})
+	journal, err := testHandler.sealVCSSecret(string(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE cloud_agent_connection SET owner_id=$2,enabled=true,journal_encrypted=$3 WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID, ownerID, journal)
+
+	conn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer conn.Release()
+		testHandler.runQoderSupervisor(ctx, conn, multica.URL)
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); !ok(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+	waitFor("the bridge's first heartbeat", func() bool {
+		status, _, _ := readRuntimeRow(t, runtimeID)
+		return status == "online"
+	})
+	if len(cancelled) != 0 {
+		t.Fatal("remote session cancelled while the owner still had access")
+	}
+
+	dbfx.Exec(t, `UPDATE member SET role='member' WHERE id=$1`, memberID)
+	waitFor("the remote session to be cancelled", func() bool { return len(cancelled) > 0 })
+	waitFor("the task to fail", func() bool {
+		return dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='failed'`, taskID) == 1
+	})
 }
