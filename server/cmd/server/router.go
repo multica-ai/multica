@@ -1025,8 +1025,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				slog.Error("dingtalk: InstallService init failed; install disabled", "error", installErr)
 			} else {
 				h.DingTalkInstall = installSvc
+				// QR registration is not a general-purpose public DingTalk contract.
+				// Enable only with a DingTalk-issued source and shared Redis.
+				h.DingTalkScan = dingtalk.NewScanService(installSvc, rdb, os.Getenv("MULTICA_DINGTALK_REGISTRATION_SOURCE"))
 			}
-			slog.Info("dingtalk integration enabled (BYO per-installation stream mode)")
+			slog.Info("dingtalk integration enabled (per-installation stream mode)")
 		}
 	} else {
 		logSecretboxGateDisabled("dingtalk integration", "MULTICA_DINGTALK_SECRET_KEY", err)
@@ -2355,6 +2358,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/dingtalk/installations/{installationId}/groups/{conversationId}", h.ForgetDingTalkGroup)
 					r.Delete("/dingtalk/installations/{installationId}", h.RevokeDingTalkInstallation)
 					r.Post("/dingtalk/install/byo", h.RegisterDingTalkBYO)
+					r.With(apiRateLimiter.Endpoint("dingtalk-scan-begin", 5, 10*time.Minute)).Post("/dingtalk/install/begin", h.BeginDingTalkScan)
+					r.Post("/dingtalk/install/{sessionId}/poll", h.PollDingTalkScan)
+					r.Delete("/dingtalk/install/{sessionId}", h.CancelDingTalkScan)
 				})
 
 				r.Group(func(r chi.Router) {
