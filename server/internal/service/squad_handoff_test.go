@@ -137,10 +137,17 @@ func recoveryPending(t *testing.T, svc *TaskService, commentID pgtype.UUID) bool
 	return false
 }
 
-// A leader run woken by a member's comment on a direct-handoff squad's issue
-// fails: the member that handed it over recovers, as under leader dispatch.
-// Retargeting to the leader would make the failed leader its own recovery
-// target and drop the signal.
+// A failed leader run is the coordinator side of a ping-pong that must not
+// exist. The shape is a wakeup edge on the leader's OWN issue: its
+// delegated_from_task_id points at the member that woke it, so recovering it
+// would hand coordination to a member and invert the squad hierarchy. Repeated
+// leader/worker failures then ping-pong until each side's three-attempt budget
+// is spent. The gate therefore refuses that same-issue shape in every handoff
+// mode (see leaderFailureInvertsHierarchy), and this test asserts only that
+// side; the member-failure direction is covered by
+// TestDelegatedFailureRecoveryGoesToDirectSquadLeader and
+// TestMemberFailureRecoversToLeaderSource, and the cross-issue delegation edge
+// by TestLeaderFailureOnDelegatedSubIssueStillRecovers.
 func TestDelegatedFailureRecoveryForFailedDirectSquadLeader(t *testing.T) {
 	for _, mode := range []string{SquadHandoffModeDirect, SquadHandoffModeLeader} {
 		t.Run(mode, func(t *testing.T) {
@@ -178,21 +185,29 @@ func TestDelegatedFailureRecoveryForFailedDirectSquadLeader(t *testing.T) {
 			}
 
 			target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
-			if err != nil || target == nil || !created {
-				t.Fatalf("recovery signal: target=%v created=%v err=%v", target != nil, created, err)
+			if err != nil || target != nil || created {
+				t.Fatalf("recovery signal for a failed leader run: target=%v created=%v err=%v, want none",
+					target != nil, created, err)
 			}
-			if util.UUIDToString(target.agent.ID) != f.coordinator || target.leaderSquad != nil {
-				t.Fatalf("recovery target = %s (leader squad %v), want member %s", util.UUIDToString(target.agent.ID), target.leaderSquad != nil, f.coordinator)
+			if n := f.recoveryTasks(t, failedID); n != 0 {
+				t.Fatalf("recovery tasks for a failed leader run = %d, want 0", n)
 			}
 			var handoffs int
 			if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM activity_log WHERE issue_id = $1 AND action = $2`, f.issueID, SquadHandoffAction).Scan(&handoffs); err != nil {
 				t.Fatal(err)
 			}
 			if handoffs != 0 {
-				t.Fatalf("a failed leader run must not record a handoff to itself, got %d", handoffs)
+				t.Fatalf("a failed leader run must not record a handoff to the member that woke it, got %d", handoffs)
 			}
-			if !recoveryPending(t, svc, target.comment.ID) {
-				t.Fatal("recovery signal not pending for the member that woke the leader")
+			var signals int
+			if err := f.pool.QueryRow(ctx, `
+				SELECT count(*) FROM comment
+				WHERE issue_id = $1 AND author_type = 'system' AND type = 'progress_update'
+				  AND source_task_id = $2`, f.issueID, failedID).Scan(&signals); err != nil {
+				t.Fatalf("count recovery signals: %v", err)
+			}
+			if signals != 0 {
+				t.Fatalf("recovery signals for a failed leader run = %d, want 0", signals)
 			}
 		})
 	}

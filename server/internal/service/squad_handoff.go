@@ -46,8 +46,12 @@ func IsValidSquadHandoffMode(mode string) bool {
 // failed member run instead of the member that handed the work over. That is
 // the case only for a direct-handoff squad's issue, when the run that handed
 // off was a member turn on that same issue: a leader dispatch already recovers
-// to the leader, a handoff across issues keeps its own coordinator, and a
-// failed leader run recovers to the member that woke it, as in leader mode.
+// to the leader, and a handoff across issues keeps its own coordinator. A
+// leader run that fails on its OWN issue is not recovered at all — it is no
+// longer handed back to the member that woke it (see
+// loadDelegatedFailureRecoveryTarget), because that edge inverts the squad
+// hierarchy and ping-pongs the failure. A leader run that fails on a
+// sub-issue it was delegated still recovers to the run that delegated to it.
 func squadDirectHandoffLeader(ctx context.Context, q *db.Queries, issue db.Issue, failed, source db.AgentTaskQueue) *db.Squad {
 	if source.IsLeaderTask || failed.IssueID != issue.ID ||
 		!issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
