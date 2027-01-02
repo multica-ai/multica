@@ -221,26 +221,35 @@ func (s *TaskService) HasHeldRunInThread(ctx context.Context, issueID, agentID, 
 // it, with their grant on a machine that needs one. Call it before
 // NotifyTaskEnqueued, which holds a run without a grant there.
 func (s *TaskService) releaseOwnRun(ctx context.Context, attr attribution.Result, task db.AgentTaskQueue) {
-	if !s.runVerificationEnabled(ctx) {
+	if s == nil {
 		return
 	}
-	c, err := s.clearanceFor(ctx, s.Queries, attr, task.RuntimeID)
+	if err := s.releaseOwnRunWithQueries(ctx, s.Queries, attr, task); err != nil {
+		slog.Warn("run verification: recording who asked for a run failed; it, or what it hands on, will be held",
+			"task_id", util.UUIDToString(task.ID), "error", err)
+	}
+}
+
+// A run created inside an issue transaction must carry the same request
+// evidence when a daemon first sees it as it does after notification.
+func (s *TaskService) releaseOwnRunWithQueries(ctx context.Context, q *db.Queries, attr attribution.Result, task db.AgentTaskQueue) error {
+	if !s.runVerificationEnabled(ctx) {
+		return nil
+	}
+	c, err := s.clearanceFor(ctx, q, attr, task.RuntimeID)
 	switch {
 	case err != nil:
 	case c.grantID.Valid:
-		_, err = s.Queries.ReleaseTasksWithGrant(ctx, db.ReleaseTasksWithGrantParams{
+		_, err = q.ReleaseTasksWithGrant(ctx, db.ReleaseTasksWithGrantParams{
 			TaskIds: []pgtype.UUID{task.ID}, GrantID: c.grantID,
 		})
 	case !c.protected:
 		var asked bool
-		if asked, err = personAsked(ctx, s.Queries, attr); asked {
-			err = s.Queries.MarkRunRequested(ctx, db.MarkRunRequestedParams{TaskID: task.ID, UserID: attr.UserID})
+		if asked, err = personAsked(ctx, q, attr); asked {
+			err = q.MarkRunRequested(ctx, db.MarkRunRequestedParams{TaskID: task.ID, UserID: attr.UserID})
 		}
 	}
-	if err != nil {
-		slog.Warn("run verification: recording who asked for a run failed; it, or what it hands on, will be held",
-			"task_id", util.UUIDToString(task.ID), "error", err)
-	}
+	return err
 }
 
 // holdUnverifiedRun holds a run that was just queued and was not released. It

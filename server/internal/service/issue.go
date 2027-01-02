@@ -207,8 +207,8 @@ var ErrSourceContextAlreadyAttached = errors.New("source context is already atta
 type IssueCreateResult struct {
 	Issue       db.Issue
 	Attachments []db.Attachment
-	// AssignedTaskID is populated when Create enqueues the automatic task for
-	// an agent assignee, including a task deferred by AssignedAgentRunFireAt.
+	// AssignedTaskID identifies the first run, including deferred channel
+	// work. Omit it when publication already cancelled that assignment.
 	AssignedTaskID pgtype.UUID
 	// Labels is the authoritative set of labels attached to the new issue in
 	// the create transaction (empty when none were requested). Callers echo it
@@ -274,15 +274,9 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 //  3. Lock & check the duplicate guard.
 //  4. Increment the workspace issue counter.
 //  5. Insert the issue row (with optional origin stamping).
-//  6. Commit.
-//  7. Link any pre-uploaded attachments (post-commit, idempotent).
-//  8. For a media-gated channel issue, persist its deferred assigned-agent
-//     task in the issue transaction so both rows become visible atomically.
-//     Ordinary creates keep their existing event-before-enqueue ordering.
-//  9. Publish EventIssueCreated to the bus (payload via opts.BroadcastPayload).
-//  10. Capture the IssueCreated analytics event.
-//  11. Enqueue the ordinary agent task or trigger the squad leader when the
-//     issue is assigned and not in `backlog`.
+//  6. Insert any initial assignment task and link its inputs.
+//  7. Commit, then link any uploads that have no immediate consumer.
+//  8. Publish the issue before announcing the new task to clients and runtimes.
 //
 // Validation that lives in the service (parent existence, project
 // workspace membership, parent → project back-fill) is enforced here so
@@ -297,7 +291,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	}
 	defer tx.Rollback(ctx)
 	qtx := s.Queries.WithTx(tx)
-	if len(p.BlockedBy) > 0 || p.Stage.Valid {
+	// Until commit, only manual edges supplied here or a stage can
+	// block this new row. Check admission and acknowledge a release
+	// for exactly the creates that participate in the blocker graph.
+	mayHaveBlockers := len(p.BlockedBy) > 0 || p.Stage.Valid
+	if mayHaveBlockers {
 		if err = qtx.LockIssueBlockerGraph(ctx, p.WorkspaceID); err != nil {
 			return IssueCreateResult{}, err
 		}
@@ -444,7 +442,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	}
 
 	var issue db.Issue
-	var assignedTask db.AgentTaskQueue
 	if p.OriginType.Valid {
 		var requester pgtype.UUID
 		if p.CreatorType == "agent" && p.OriginID.Valid && (p.OriginType.String == "quick_create" || p.OriginType.String == "agent_create") {
@@ -613,66 +610,59 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	if !opts.SuppressRun && !opts.AssignedAgentRunFireAt.IsZero() && s.shouldEnqueueAgentTaskWithQueries(ctx, qtx, issue) {
-		// The issue must never become visible without its media-gated assigned
-		// task. Inserting both rows through qtx makes the unique-index winner
-		// deterministic: any observer that can discover the committed issue also
-		// sees the inert deferred task and must merge into it.
-		//txconn:ignore a deferred task is created without the broadcast that would use the pool
-		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
-		if err != nil {
-			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
-		}
+	assignment, err := s.createInitialAssignment(ctx, qtx, issue, opts, mayHaveBlockers)
+	if err != nil {
+		return IssueCreateResult{}, fmt.Errorf("create initial assignment: %w", err)
 	}
 
+	task := assignment.task
+	// A polling daemon can claim a queued run before the request resumes.
+	// Its pre-uploaded inputs must be visible in the same commit.
+	var attachments []db.Attachment
+	if task.Status == "queued" {
+		attachments, err = linkIssueAttachments(ctx, qtx, issue, p.AttachmentIDs)
+		if err != nil {
+			return IssueCreateResult{}, fmt.Errorf("link initial assignment attachments: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return IssueCreateResult{}, fmt.Errorf("commit: %w", err)
 	}
 
-	attachments := s.linkAttachments(ctx, issue, p.AttachmentIDs)
-
+	if task.Status != "queued" {
+		// Without an immediate run, attachment binding remains best-effort.
+		attachments, err = linkIssueAttachments(ctx, s.Queries, issue, p.AttachmentIDs)
+		if err != nil {
+			slog.Warn("failed to link attachments to issue", "issue_id", util.UUIDToString(issue.ID), "error", err)
+		}
+	}
 	actorID := opts.ActorID
 	if actorID == "" {
 		actorID = util.UUIDToString(issue.CreatorID)
 	}
 
-	var assignedTaskID pgtype.UUID
-	if !opts.SuppressRun && !opts.AssignedAgentRunFireAt.IsZero() {
-		assignedTaskID = assignedTask.ID
-		if assignedTaskID.Valid {
-			// The deferred task became durable with the issue at commit. Refresh the
-			// daemon's schedule only now so a wakeup can never race uncommitted data.
-			s.TaskService.notifyRuntimeMayHaveWork(assignedTask.RuntimeID, "")
-			if err := s.TaskService.hydrateDeferredChannelIssueTaskOverlay(ctx, assignedTask); err != nil {
-				// Runtime overlays are best-effort on every enqueue path. The task is
-				// already durable and safely deferred, so an optional integration
-				// failure must not turn a committed issue into a retry duplicate.
-				slog.Warn("hydrate deferred channel issue task overlay failed",
-					"issue_id", util.UUIDToString(issue.ID),
-					"task_id", util.UUIDToString(assignedTask.ID),
-					"error", err)
-			}
-		} else if s.shouldEnqueueSquadLeaderOnAssign(ctx, issue) {
-			// AssignedAgentRunFireAt currently belongs to channel /issue, which
-			// always resolves an agent assignee. Preserve the ordinary squad path
-			// for any future caller that supplies the option with a squad.
-			assignedTaskID = s.enqueueSquadLeaderTask(ctx, issue, pgtype.UUID{}, p.CreatorType, actorID)
+	if task.ID.Valid && task.Status == "deferred" {
+		// The media gate keeps the task inert until the channel binds its uploads.
+		s.TaskService.notifyRuntimeMayHaveWork(task.RuntimeID, "")
+		if err := s.TaskService.hydrateDeferredChannelIssueTaskOverlay(ctx, task); err != nil {
+			slog.Warn("hydrate deferred channel issue task overlay failed",
+				"issue_id", util.UUIDToString(issue.ID), "task_id", util.UUIDToString(task.ID), "error", err)
 		}
 	}
-
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
-	if !opts.SuppressRun && opts.AssignedAgentRunFireAt.IsZero() {
-		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
+	if RuntimeBlockedNeedsNotice(assignment.notice.Reason) {
+		s.noteRuntimeUnusable(ctx, issue, assignment.notice)
 	}
-	// Creating an issue already assigned to an agent is the member delegating
-	// work. The run itself is attributed through the creator fallback, which
-	// system wakeups share, so record the action here, at the create, for both
-	// the immediate and the deferred (channel media) path.
-	if assignedTaskID.Valid && p.CreatorType == "member" && issue.AssigneeType.String == "agent" {
+	assignedTaskID := task.ID
+	if task.Status == "queued" {
+		assignedTaskID = s.publishInitialAssignment(ctx, issue.WorkspaceID, task)
+	}
+	// The creator fallback is also used for system wakeups. Only an actual
+	// member creating an assigned issue counts as a delegation.
+	if task.ID.Valid && p.CreatorType == "member" {
 		s.TaskService.RecordHumanDelegation(ctx, attribution.DirectHumanRun(p.CreatorID, attribution.EvidenceIssueAssignment, issue.ID))
 	}
-
 	return IssueCreateResult{Issue: issue, Attachments: attachments, Labels: labels, AssignedTaskID: assignedTaskID}, nil
 }
 
@@ -790,37 +780,22 @@ func validateIssueLabels(ctx context.Context, qtx *db.Queries, workspaceID pgtyp
 	return deduped, nil
 }
 
-// linkAttachments links the given attachment IDs to the newly created
-// issue and returns the re-fetched attachment rows so callers can build
-// their response without a second query. Errors are logged and swallowed
-// — attachment linking is a best-effort post-commit step, and a stale
-// attachment row doesn't justify failing the whole create.
-func (s *IssueService) linkAttachments(ctx context.Context, issue db.Issue, ids []pgtype.UUID) []db.Attachment {
+func linkIssueAttachments(ctx context.Context, q *db.Queries, issue db.Issue, ids []pgtype.UUID) ([]db.Attachment, error) {
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	if _, err := s.Queries.LinkAttachmentsToIssue(ctx, db.LinkAttachmentsToIssueParams{
+	if _, err := q.LinkAttachmentsToIssue(ctx, db.LinkAttachmentsToIssueParams{
 		IssueID:       issue.ID,
 		WorkspaceID:   issue.WorkspaceID,
 		AttachmentIds: ids,
 		BumpRevision:  false,
 	}); err != nil {
-		slog.Error("failed to link attachments to issue",
-			"issue_id", util.UUIDToString(issue.ID),
-			"error", err)
-		return nil
+		return nil, err
 	}
-	list, err := s.Queries.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{
+	return q.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil {
-		slog.Warn("failed to list attachments for new issue",
-			"issue_id", util.UUIDToString(issue.ID),
-			"error", err)
-		return nil
-	}
-	return list
 }
 
 func (s *IssueService) publishIssueCreated(issue db.Issue, attachments []db.Attachment, labels []db.IssueLabel, creatorType, actorID string, opts IssueCreateOpts) {
@@ -980,168 +955,151 @@ func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p Is
 	return def, err
 }
 
-func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time) pgtype.UUID {
-	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
-		return pgtype.UUID{}
+type initialAssignment struct {
+	task   db.AgentTaskQueue
+	notice AgentVerdict
+}
+
+// createInitialAssignment stores an admitted run before any observer can
+// change the issue's owner. A reassignment can then cancel the old owner's
+// unclaimed work even if it arrives during the issue:created broadcast.
+func (s *IssueService) createInitialAssignment(ctx context.Context, q *db.Queries, issue db.Issue, opts IssueCreateOpts, mayHaveBlockers bool) (initialAssignment, error) {
+	if opts.SuppressRun || !issue.AssigneeType.Valid || !issue.AssigneeID.Valid ||
+		(issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") ||
+		issue.TriageState.Valid || issuestatus.IsTerminal(ctx, q, issue.WorkspaceID, issue.Status) {
+		return initialAssignment{}, nil
 	}
-	// Terminal statuses (done/closed) and parked statuses never auto-start on assign.
-	//
-	// Triage refuses for a different reason and so returns just as quietly: the
-	// entry is not yet work anyone agreed to do (MUL-7189 §2.3).
-	if issue.TriageState.Valid ||
-		issuestatus.IsTerminal(ctx, s.Queries, issue.WorkspaceID, issue.Status) ||
-		issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
-		return pgtype.UUID{}
+	parked, err := issuestatus.IsParkedWithError(ctx, q, issue.WorkspaceID, issue.Status)
+	if err != nil || parked {
+		return initialAssignment{}, err
 	}
-	verdict, admitted := agentAssigneeVerdict(ctx, s.runtimeLookup(s.Queries), issue)
-	if !admitted && RuntimeBlockedNeedsNotice(verdict.Reason) {
-		// Assignment has no response the assigner reads for this outcome, so the
-		// refusal explains itself on the issue instead of vanishing (MUL-6164).
-		// Only here, not in the create-with-assignee path above: that one runs
-		// inside the issue's transaction, and a notice about a machine has no
-		// business deciding whether the issue itself commits.
-		s.noteRuntimeUnusable(ctx, issue, verdict)
-	}
-	if admitted {
-		var task db.AgentTaskQueue
-		var err error
-		if agentRunFireAt.IsZero() {
-			task, err = s.TaskService.EnqueueTaskForIssue(ctx, issue)
-		} else {
-			task, err = s.TaskService.EnqueueDeferredChannelIssueTask(ctx, issue, agentRunFireAt)
+	if mayHaveBlockers {
+		if err := guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
+			if errors.Is(err, ErrIssueHasBlockers) || errors.Is(err, ErrIssueInTriage) {
+				return initialAssignment{}, nil
+			}
+			return initialAssignment{}, err
 		}
+	}
+	agent, squadID, err := lockInitialAssignee(ctx, q, issue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return initialAssignment{}, nil
+	}
+	if err != nil {
+		return initialAssignment{}, err
+	}
+	verdict, err := AgentReadiness(ctx, s.runtimeLookup(q), agent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return initialAssignment{}, nil
+	}
+	if err != nil {
+		return initialAssignment{}, err
+	}
+	// An offline runtime can claim work on reconnect. Only a blocked one
+	// declines it. Send the existing direct-assignment repair notice after commit.
+	if verdict.Blocked() {
+		if !squadID.Valid && opts.AssignedAgentRunFireAt.IsZero() {
+			return initialAssignment{notice: verdict}, nil
+		}
+		return initialAssignment{}, nil
+	}
+	if !squadID.Valid && !opts.AssignedAgentRunFireAt.IsZero() {
+		//txconn:ignore a deferred task is created without the broadcast that would use the pool
+		task, err := s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, q, issue, opts.AssignedAgentRunFireAt)
+		return initialAssignment{task: task}, err
+	}
+
+	// A member creating an assigned issue is the actor, not just a
+	// creator fallback. Verification still requires their own session.
+	var actor pgtype.UUID
+	if issue.CreatorType == "member" {
+		actor = issue.CreatorID
+	}
+	attr := attributionForIssueTaskWithQueries(ctx, q, issue, pgtype.UUID{}, attribution.SourceDelegation, actor)
+	attr, err = applyAttributionFallbackWithQueries(ctx, q, attr, agent)
+	if err != nil {
+		if errors.Is(err, ErrAttributionFailClosed) && !errors.Is(err, ErrAttributionPolicyRead) {
+			return initialAssignment{}, nil
+		}
+		return initialAssignment{}, err
+	}
+	if err := guardRunProjectsAccess(ctx, q, issue.WorkspaceID, agent, attr.UserID, attr.AccountableUserID, issue.ProjectID); err != nil {
+		if errors.Is(err, ErrProjectAccessDenied) {
+			return initialAssignment{}, nil
+		}
+		return initialAssignment{}, err
+	}
+	overlay, err := s.TaskService.buildRuntimeMCPOverlayWithQueries(ctx, q, attr.UserID, agent)
+	if err != nil {
+		return initialAssignment{}, err
+	}
+	params := issueTaskParams(ctx, q, issue, agent, squadID, attr, overlay)
+	params.IsLeaderTask = pgtype.Bool{Bool: squadID.Valid, Valid: squadID.Valid}
+	task, err := q.CreateAgentTask(ctx, params)
+	if err != nil {
+		return initialAssignment{}, err
+	}
+	if mayHaveBlockers {
+		if err := acknowledgeIssueBlockerRelease(ctx, q, OriginDerived, task.ID); err != nil {
+			return initialAssignment{}, err
+		}
+	}
+	if err := s.TaskService.releaseOwnRunWithQueries(ctx, q, attr, task); err != nil {
+		return initialAssignment{}, fmt.Errorf("record initial run request: %w", err)
+	}
+	return initialAssignment{task: task}, nil
+}
+
+// Use the same shared locks and order as Autopilot assignment and squad
+// leader rotation. Once chosen, neither the leader nor its runtime binding
+// can change between the readiness check and the initial task commit.
+func lockInitialAssignee(ctx context.Context, q *db.Queries, issue db.Issue) (db.Agent, pgtype.UUID, error) {
+	agentID := issue.AssigneeID
+	var squadID pgtype.UUID
+	if issue.AssigneeType.String == "squad" {
+		squad, err := q.LockSquadForAutopilotAssignment(ctx, db.LockSquadForAutopilotAssignmentParams{
+			ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID,
+		})
 		if err != nil {
-			slog.Warn("enqueue agent task on create failed",
-				"issue_id", util.UUIDToString(issue.ID),
-				"error", err)
-		} else {
-			return task.ID
+			return db.Agent{}, squadID, err
 		}
+		if squad.ArchivedAt.Valid {
+			return db.Agent{}, squadID, pgx.ErrNoRows
+		}
+		agentID, squadID = squad.LeaderID, squad.ID
 	}
-	if s.shouldEnqueueSquadLeaderOnAssign(ctx, issue) {
-		return s.enqueueSquadLeaderTask(ctx, issue, pgtype.UUID{}, creatorType, actorID)
-	}
-	return pgtype.UUID{}
-}
-
-// shouldEnqueueAgentTaskWithQueries returns true when an issue create should
-// trigger the assigned agent. Parked statuses are skipped — they act as a
-// parking lot for pre-assigning without immediate execution. The assignment
-// path does the same test through agentAssigneeVerdict, which also tells it
-// WHY a refusal happened; this one runs inside the create transaction, where
-// there is nothing to tell anyone yet.
-func (s *IssueService) shouldEnqueueAgentTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue) bool {
-	// Resolved through q, not s.Queries: this runs inside the create
-	// transaction and must see the same snapshot as the rest of it. (MUL-6243)
-	// That snapshot is also the only place a just-created Triage issue is
-	// visible, which is why the Triage check belongs on the same read.
-	if issue.TriageState.Valid ||
-		issuestatus.IsTerminal(ctx, q, issue.WorkspaceID, issue.Status) ||
-		issuestatus.IsParked(ctx, q, issue.WorkspaceID, issue.Status) {
-		return false
-	}
-	blocked, err := q.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	if err != nil || blocked {
-		return false
-	}
-	return isAgentAssigneeReadyWithQueries(ctx, s.runtimeLookup(q), issue)
-}
-
-func isAgentAssigneeReadyWithQueries(ctx context.Context, lookup RuntimeLookup, issue db.Issue) bool {
-	_, ok := agentAssigneeVerdict(ctx, lookup, issue)
-	return ok
-}
-
-// agentAssigneeVerdict resolves the issue's agent assignee through the shared
-// readiness check and reports whether work may be enqueued for it, plus the
-// verdict when it may not.
-//
-// Only a BLOCKED verdict stops the enqueue. A merely offline machine still
-// queues: that work runs when the laptop comes back, and people rely on it.
-func agentAssigneeVerdict(ctx context.Context, lookup RuntimeLookup, issue db.Issue) (AgentVerdict, bool) {
-	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid {
-		return AgentVerdict{}, false
-	}
-	agent, err := lookup.Queries.GetAgent(ctx, issue.AssigneeID)
-	if err != nil {
-		return AgentVerdict{}, false
-	}
-	verdict, err := AgentReadiness(ctx, lookup, agent)
-	if err != nil {
-		return AgentVerdict{}, false
-	}
-	return verdict, !verdict.Blocked()
-}
-
-func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, issue db.Issue) bool {
-	if issue.TriageState.Valid ||
-		issuestatus.IsTerminal(ctx, s.Queries, issue.WorkspaceID, issue.Status) ||
-		issuestatus.IsParked(ctx, s.Queries, issue.WorkspaceID, issue.Status) {
-		return false
-	}
-	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	if err != nil || blocked {
-		return false
-	}
-	return s.isSquadLeaderAssignable(ctx, issue)
-}
-
-// isSquadLeaderAssignable reports whether work may be enqueued for the leader of
-// the issue's squad assignee. As in agentAssigneeVerdict, only a BLOCKED verdict
-// stops the enqueue: a run for a merely offline machine waits for it.
-func (s *IssueService) isSquadLeaderAssignable(ctx context.Context, issue db.Issue) bool {
-	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
-		return false
-	}
-	squad, err := s.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
-		ID:          issue.AssigneeID,
-		WorkspaceID: issue.WorkspaceID,
+	agent, err := q.LockAgentForAutopilotAssignment(ctx, db.LockAgentForAutopilotAssignmentParams{
+		ID: agentID, WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil {
-		return false
-	}
-	agent, err := s.Queries.GetAgent(ctx, squad.LeaderID)
-	if err != nil {
-		return false
-	}
-	verdict, err := AgentReadiness(ctx, s.runtimeLookup(s.Queries), agent)
-	if err != nil {
-		return false
-	}
-	return !verdict.Blocked()
+	return agent, squadID, err
 }
 
-func (s *IssueService) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, authorType, authorID string) pgtype.UUID {
-	squad, err := s.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
-		ID:          issue.AssigneeID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil {
+// Both issue:created and task:queued subscribers run synchronously. Either
+// can reassign the issue. A claimed run still counts as started, but a
+// cancelled one must neither wake the old runtime nor be reported as queued.
+func (s *IssueService) publishInitialAssignment(ctx context.Context, workspaceID pgtype.UUID, initial db.AgentTaskQueue) pgtype.UUID {
+	parent := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	key := db.GetAgentTaskInWorkspaceParams{ID: initial.ID, WorkspaceID: workspaceID}
+	task, err := s.Queries.GetAgentTaskInWorkspace(ctx, key)
+	if err == nil && task.Status == "queued" {
+		s.TaskService.BroadcastTaskQueued(ctx, task)
+		// A slow subscriber may have used the entire first read budget.
+		ctx, cancel = context.WithTimeout(parent, 5*time.Second)
+		defer cancel()
+		task, err = s.Queries.GetAgentTaskInWorkspace(ctx, key)
+	}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), task.Status == "cancelled":
 		return pgtype.UUID{}
-	}
-	hasPending, err := s.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
-		IssueID: issue.ID,
-		AgentID: squad.LeaderID,
-		// Key dedup on the reviewed head (TEN-356).
-		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issue.ID)),
-	})
-	if err != nil || hasPending {
+	case err != nil:
+		slog.Warn("reload initial assignment for notification", "task_id", util.UUIDToString(initial.ID), "error", err)
+		// Invalidate the empty-queue cache without naming unconfirmed work.
+		s.TaskService.notifyRuntimeMayHaveWork(initial.RuntimeID, "")
 		return pgtype.UUID{}
+	case task.Status == "queued":
+		s.TaskService.NotifyTaskEnqueued(ctx, task)
 	}
-	task, err := s.TaskService.EnqueueTaskForSquadLeader(ctx, issue, squad.LeaderID, squad.ID, triggerCommentID, OriginDerived)
-	if err != nil {
-		slog.Warn("enqueue squad leader task on create failed",
-			"issue_id", util.UUIDToString(issue.ID),
-			"squad_id", util.UUIDToString(squad.ID),
-			"leader_id", util.UUIDToString(squad.LeaderID),
-			"error", err)
-		return pgtype.UUID{}
-	}
-	// A member creating an issue assigned to a squad delegates the same way as
-	// one assigned to an agent (see Create). A trigger comment, when present,
-	// already recorded its author at enqueue.
-	if !triggerCommentID.Valid && authorType == "member" {
-		s.TaskService.RecordHumanDelegation(ctx, attribution.DirectHumanRun(issue.CreatorID, attribution.EvidenceIssueAssignment, issue.ID))
-	}
-	return task.ID
+	return initial.ID
 }
