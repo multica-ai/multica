@@ -34,6 +34,7 @@ export default defineConfig({
       "components/issue/run-cancel-button.test.ts",
       "components/issue/short-label-layout.test.ts",
       "components/issue/standby-banner.test.ts",
+      "components/issue/agent-question-card.test.ts",
       "components/inbox/inbox-screen.test.ts",
       "components/issue/timeline-list.test.ts",
     ],

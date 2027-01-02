@@ -346,6 +346,59 @@ describe("commentToTimelineEntry", () => {
 
     expect(entry.deleted_at).toBe("2026-09-11T08:00:00Z");
   });
+
+  it("preserves structured agent question and answer metadata on WS comment snapshots", () => {
+    const question = {
+      text: "Need decision",
+      questions: [
+        {
+          id: "q1",
+          title: "Mode",
+          description: "Which mode?",
+          type: "single" as const,
+          allow_other: false,
+          options: [{ id: "a", label: "A" }],
+        },
+      ],
+    };
+    const questionAnswer = {
+      question_comment_id: "comment-q1",
+      answers: [{ question_id: "q1", option_ids: ["a"] }],
+    };
+    const source = {
+      id: "comment-q1",
+      issue_id: "issue-1",
+      author_type: "agent" as const,
+      author_id: "agent-1",
+      content: "Need decision",
+      type: "comment" as const,
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      created_at: "2026-12-25T10:00:00Z",
+      updated_at: "2026-12-25T10:02:00Z",
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+      question,
+      question_answer: questionAnswer,
+      question_answered_at: "2026-12-25T10:02:00Z",
+      question_answer_comment_id: "comment-a1",
+    };
+    const entry = commentToTimelineEntry(source);
+
+    const dismissed = commentToTimelineEntry({
+      ...source,
+      question_answer: null,
+      question_answer_comment_id: null,
+      question_dismissed: true,
+    });
+    expect(dismissed.question_dismissed).toBe(true);
+    expect(entry.question).toEqual(question);
+    expect(entry.question_answer).toEqual(questionAnswer);
+    expect(entry.question_answered_at).toBe("2026-12-25T10:02:00Z");
+    expect(entry.question_answer_comment_id).toBe("comment-a1");
+  });
 });
 
 // Timeline fixtures for the append helpers: a comment from earlier, the one

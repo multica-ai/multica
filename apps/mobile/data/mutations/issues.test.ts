@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/data/api";
 import { appConfigOptions } from "@/data/queries/billing";
+import { inboxKeys } from "@/data/queries/inbox";
 import { issueKeys } from "@/data/queries/issue-keys";
 import { appendCreatedComment, commentToTimelineEntry } from "@/data/realtime/issue-ws-updaters";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
@@ -15,6 +16,7 @@ import {
   discardFailedComment,
   prepareComposerComment,
   sendComment,
+  useAnswerCommentQuestion,
   useCancelTask,
   useCreateComment,
   useDeleteComment,
@@ -55,6 +57,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 
 vi.mock("@/data/api", () => ({
   api: {
+    answerCommentQuestion: vi.fn(),
     createComment: vi.fn(),
     deleteComment: vi.fn(async () => undefined),
     cancelTaskById: vi.fn(async () => undefined),
@@ -598,5 +601,205 @@ describe("useDeleteIssue", () => {
     expect(state.qc.getQueryData(timelineKey)).toEqual([comment("comment-1")]);
     expect(state.qc.getQueryData(issueKeys.activeTasks(wsId, issueId))).toEqual([{ id: "run-1" }]);
     expect(state.qc.getQueryData(issueKeys.tasks(wsId, issueId))).toEqual([{ id: "run-1" }]);
+  });
+});
+
+describe("useAnswerCommentQuestion", () => {
+  beforeEach(() => {
+    state.qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    state.reuseObserver = false;
+    vi.mocked(api.answerCommentQuestion).mockReset();
+  });
+
+  it("updates the question comment, appends the answer comment, and invalidates tasks/inbox", async () => {
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [
+      {
+        type: "comment",
+        id: "comment-q1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        created_at: "2026-12-25T10:00:00Z",
+        content: "Pick one",
+        question: {
+          text: "Pick one",
+          questions: [
+            {
+              id: "q1",
+              title: "Mode",
+              description: "Mode?",
+              type: "single",
+              allow_other: false,
+              options: [{ id: "opt-a", label: "A" }],
+            },
+          ],
+        },
+      },
+    ]);
+    const tasksKey = issueKeys.tasks(wsId, issueId);
+    const activeKey = issueKeys.activeTasks(wsId, issueId);
+    const inboxListKey = inboxKeys.list(wsId);
+    const unreadSummaryKey = inboxKeys.unreadSummary();
+    state.qc.setQueryData(tasksKey, []);
+    state.qc.setQueryData(activeKey, []);
+    state.qc.setQueryData(inboxListKey, []);
+    state.qc.setQueryData(unreadSummaryKey, []);
+
+    vi.mocked(api.answerCommentQuestion).mockResolvedValueOnce({
+      question: {
+        id: "comment-q1",
+        issue_id: issueId,
+        author_type: "agent",
+        author_id: "agent-1",
+        content: "Pick one",
+        type: "comment",
+        parent_id: null,
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:00:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        revision: 2,
+        resolved_at: null,
+        resolved_by_type: null,
+        resolved_by_id: null,
+        question_answered_at: "2026-12-25T10:02:00Z",
+        question_answer_comment_id: "comment-a1",
+      },
+      answer: {
+        id: "comment-a1",
+        issue_id: issueId,
+        author_type: "member",
+        author_id: "user-1",
+        content: "A",
+        type: "comment",
+        parent_id: "comment-q1",
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:02:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        revision: 1,
+        resolved_at: null,
+        resolved_by_type: null,
+        resolved_by_id: null,
+        question_answer: {
+          question_comment_id: "comment-q1",
+          answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+        },
+      },
+      agent_started: true,
+    });
+
+    await useAnswerCommentQuestion(issueId).mutateAsync({
+      commentId: "comment-q1",
+      answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+    });
+
+    const timeline = state.qc.getQueryData<TimelineEntry[]>(timelineKey);
+    expect(timeline).toHaveLength(2);
+    expect(timeline?.[0]).toMatchObject({
+      id: "comment-q1",
+      question_answered_at: "2026-12-25T10:02:00Z",
+      question_answer_comment_id: "comment-a1",
+    });
+    expect(timeline?.[1]).toMatchObject({
+      id: "comment-a1",
+      parent_id: "comment-q1",
+      question_answer: {
+        question_comment_id: "comment-q1",
+        answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+      },
+    });
+    expect(state.qc.getQueryState(tasksKey)?.isInvalidated).toBe(true);
+    expect(state.qc.getQueryState(activeKey)?.isInvalidated).toBe(true);
+    expect(state.qc.getQueryState(inboxListKey)?.isInvalidated).toBe(true);
+    expect(state.qc.getQueryState(unreadSummaryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps a newer WS comment revision instead of rolling back to a stale HTTP response", async () => {
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [
+      {
+        type: "comment",
+        id: "comment-q1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        created_at: "2026-12-25T10:00:00Z",
+        content: "Pick one (reopened by WS)",
+        revision: 3,
+        resolved_at: null,
+        question_answered_at: "2026-12-25T10:02:00Z",
+        question_answer_comment_id: "comment-a1",
+      },
+    ]);
+
+    vi.mocked(api.answerCommentQuestion).mockResolvedValueOnce({
+      question: {
+        id: "comment-q1",
+        issue_id: issueId,
+        author_type: "agent",
+        author_id: "agent-1",
+        content: "Pick one (stale HTTP)",
+        type: "comment",
+        parent_id: null,
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:00:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        revision: 2,
+        resolved_at: "2026-12-25T10:01:00Z",
+        resolved_by_type: "member",
+        resolved_by_id: "user-1",
+        question_answered_at: "2026-12-25T10:02:00Z",
+        question_answer_comment_id: "comment-a1",
+      },
+      answer: {
+        id: "comment-a1",
+        issue_id: issueId,
+        author_type: "member",
+        author_id: "user-1",
+        content: "A",
+        type: "comment",
+        parent_id: "comment-q1",
+        reactions: [],
+        attachments: [],
+        created_at: "2026-12-25T10:02:00Z",
+        updated_at: "2026-12-25T10:02:00Z",
+        revision: 1,
+        resolved_at: null,
+        resolved_by_type: null,
+        resolved_by_id: null,
+        question_answer: {
+          question_comment_id: "comment-q1",
+          answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+        },
+      },
+      agent_started: true,
+    });
+
+    await useAnswerCommentQuestion(issueId).mutateAsync({
+      commentId: "comment-q1",
+      answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+    });
+
+    const timeline = state.qc.getQueryData<TimelineEntry[]>(timelineKey);
+    expect(timeline?.[0]).toMatchObject({
+      id: "comment-q1",
+      revision: 3,
+      content: "Pick one (reopened by WS)",
+      resolved_at: null,
+    });
+  });
+
+  it("invalidates timeline when answering fails (e.g. 409 already answered by teammate)", async () => {
+    state.qc.setQueryData<TimelineEntry[]>(timelineKey, [comment("comment-q1")]);
+    const err = Object.assign(new Error("Already answered"), { status: 409 });
+    vi.mocked(api.answerCommentQuestion).mockRejectedValueOnce(err);
+
+    await expect(
+      useAnswerCommentQuestion(issueId).mutateAsync({
+        commentId: "comment-q1",
+        answers: [{ question_id: "q1", option_ids: ["opt-a"] }],
+      }),
+    ).rejects.toBe(err);
+
+    expect(state.qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
   });
 });

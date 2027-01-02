@@ -690,5 +690,10 @@ export function commentToTimelineEntry(comment: Comment): TimelineEntry {
     // A delete tombstones a comment that has replies and announces it as
     // comment:updated; dropping this would render it as an empty comment.
     deleted_at: comment.deleted_at,
+    question_dismissed: comment.question_dismissed,
+    question: comment.question,
+    question_answer: comment.question_answer,
+    question_answered_at: comment.question_answered_at,
+    question_answer_comment_id: comment.question_answer_comment_id,
   };
 }

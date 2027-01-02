@@ -16,6 +16,7 @@
 import type {
   Agent,
   AgentName,
+  AgentQuestionAnswerItem,
   AgentTask,
   Attachment,
   ChatMessage,
@@ -64,7 +65,9 @@ import type {
 } from "@multica/core/types";
 import {
   AgentNameListSchema,
+  AnswerCommentQuestionResponseSchema,
   AppConfigSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
   EMPTY_WORKFLOW_HANDOFF_PREVIEW,
@@ -908,6 +911,25 @@ class ApiClient {
       EMPTY_COMMENT,
       { method: "DELETE" },
       { endpoint: "unresolveComment" },
+    );
+  }
+
+  // POST /api/comments/:id/question-answer — submits answers to an agent's
+  // structured question comment and wakes the agent (MUL-7067).
+  async answerCommentQuestion(
+    commentId: string,
+    answers: AgentQuestionAnswerItem[],
+    note?: string,
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
+    return this.fetchValidatedWith(
+      `/api/comments/${commentId}/question-answer`,
+      AnswerCommentQuestionResponseSchema,
+      EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
+      {
+        method: "POST",
+        body: JSON.stringify({ answers, ...(note ? { note } : {}) }),
+      },
+      { endpoint: "answerCommentQuestion" },
     );
   }
 
