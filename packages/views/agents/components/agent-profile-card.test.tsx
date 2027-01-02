@@ -201,6 +201,102 @@ describe("AgentProfileCard — Model row", () => {
     expect(screen.queryByText("high")).toBeNull();
     expect(screen.queryByText("medium")).toBeNull();
   });
+
+  it("renders hydrated sourceTaskRuntime for cross-issue comments without leaking template thinking_level", () => {
+    mockAgents.current = [
+      makeAgent({
+        share_runtime: false,
+        runtime_mode: "local",
+        runtime_id: "",
+        model: "template-model",
+        thinking_level: "high",
+        owner_id: "user-creator",
+      }),
+    ];
+    mockMembers.current = [
+      { user_id: "user-runner", name: "Runner" },
+      { user_id: "user-creator", name: "Creator" },
+    ];
+    mockRuntimes.current = [];
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentProfileCard
+          agentId="agent-1"
+          sourceTaskRuntime={{
+            runtime_id: "rt-private-1",
+            runtime_name: "Runner Mac",
+            runtime_provider: "codex",
+            runtime_mode: "local",
+            runtime_owner_id: "user-runner",
+            runtime_status: "online",
+            effective_model: "gpt-5.4",
+            effective_thinking_level: "",
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("Runner Mac")).toBeInTheDocument();
+    expect(screen.getByText("gpt-5.4")).toBeInTheDocument();
+    expect(screen.getByText("Runner")).toBeInTheDocument();
+    expect(screen.queryByText(enAgents.profile_card.unknown_runtime)).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+  });
+
+  it("honors empty viewer model and thinking_level on smart agents instead of falling back to template defaults", () => {
+    mockAgents.current = [
+      makeAgent({
+        share_runtime: false,
+        runtime_mode: "local",
+        runtime_id: "",
+        model: "template-model",
+        thinking_level: "high",
+        runtime_config_summary: {
+          recommended: {
+            runtime_id: "",
+            cli: "codex",
+            model: "template-model",
+            thinking_level: "high",
+          },
+          current: {
+            strategy: "custom",
+            source: "user_override",
+            runtime_id: "rt-viewer",
+            model: "",
+            thinking_level: "",
+          },
+        },
+      }),
+    ];
+    mockRuntimes.current = [
+      {
+        id: "rt-viewer",
+        workspace_id: "ws-1",
+        daemon_id: null,
+        name: "Viewer Mac",
+        custom_name: null,
+        runtime_mode: "local",
+        provider: "codex",
+        launch_header: "codex",
+        status: "online",
+        device_info: "",
+        metadata: {},
+        owner_id: "viewer-1",
+        visibility: "private",
+        profile_id: null,
+        last_seen_at: null,
+        created_at: "2026-04-01T00:00:00Z",
+        updated_at: "2026-04-01T00:00:00Z",
+      },
+    ];
+
+    renderCard();
+
+    expect(screen.getByText(enAgents.profile_card.model_unset)).toBeInTheDocument();
+    expect(screen.queryByText("template-model")).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+  });
 });
 
 describe("AgentProfileCard — Settings", () => {

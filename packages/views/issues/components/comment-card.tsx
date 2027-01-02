@@ -1267,6 +1267,9 @@ function CommentRowImpl({
           size="md"
           enableHoverCard
           showStatusDot
+          sourceTaskRuntime={
+            entry.actor_type === "agent" ? entry.source_task_runtime : undefined
+          }
         />
         <span className="cursor-pointer text-body font-medium">
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
@@ -2090,6 +2093,9 @@ function CommentCardImpl({
                     size="md"
                     enableHoverCard
                     showStatusDot
+                    sourceTaskRuntime={
+                      entry.actor_type === "agent" ? entry.source_task_runtime : undefined
+                    }
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
                     {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}

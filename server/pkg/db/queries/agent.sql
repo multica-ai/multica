@@ -1655,6 +1655,31 @@ JOIN agent_runtime rt ON rt.id = t.runtime_id
 WHERE rt.workspace_id = sqlc.arg('workspace_id')
   AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
 
+-- name: ListTaskRuntimeIdentitiesByIDs :many
+-- Batch runtime display snapshot for comments whose source_task_id may belong
+-- to another issue, chat session, doc thread, or autopilot run in the same
+-- workspace. Joins agent for workspace authorization and LEFT JOINs
+-- agent_runtime so tasks whose runtime row was deleted still keep their
+-- enqueue-time hint/model snapshot.
+SELECT
+  t.id,
+  t.runtime_id,
+  t.effective_model,
+  t.effective_thinking_level,
+  t.runtime_config_hint,
+  r.name AS runtime_name,
+  r.custom_name AS runtime_custom_name,
+  r.provider AS runtime_provider,
+  r.runtime_mode AS runtime_mode,
+  r.owner_id AS runtime_owner_id,
+  r.status AS runtime_status,
+  r.last_seen_at AS runtime_last_seen_at
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+LEFT JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE a.workspace_id = sqlc.arg('workspace_id')
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
+
 -- name: GetAgentTaskStatus :one
 -- Hot-path status polling needs only the task status and the owning agent's
 -- workspace for authorization. Keep this independent of optional source links

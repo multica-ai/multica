@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Agent, AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime, SourceTaskRuntime } from "@multica/core/types";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   deriveRuntimeHealth,
+  providerDisplayName,
   runtimeDisplayLabel,
   type RuntimeHealth,
 } from "@multica/core/runtimes";
@@ -28,9 +29,68 @@ import { useT } from "../../i18n";
 
 interface AgentProfileCardProps {
   agentId: string;
+  sourceTaskRuntime?: SourceTaskRuntime | null;
 }
 
-export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
+function sourceTaskRuntimeToAgentRuntime(
+  sourceTaskRuntime: SourceTaskRuntime,
+): AgentRuntime | null {
+  const runtimeId = sourceTaskRuntime.runtime_id?.trim() ?? "";
+  const hintName =
+    sourceTaskRuntime.runtime_config_hint?.kind === "agent"
+      ? sourceTaskRuntime.runtime_config_hint.runtime_name.trim()
+      : "";
+  const provider = sourceTaskRuntime.runtime_provider?.trim() ?? "";
+  const providerLabel = provider ? providerDisplayName(provider) : "";
+  const name =
+    sourceTaskRuntime.runtime_name?.trim() ||
+    hintName ||
+    providerLabel ||
+    runtimeId;
+  const customName = sourceTaskRuntime.runtime_custom_name?.trim() || null;
+  const runtimeMode =
+    sourceTaskRuntime.runtime_mode === "cloud" ? "cloud" : "local";
+  const ownerId = sourceTaskRuntime.runtime_owner_id ?? null;
+  if (!name && !customName && !provider && !ownerId && runtimeMode !== "cloud") {
+    return null;
+  }
+  return {
+    id: runtimeId,
+    workspace_id: "",
+    daemon_id: null,
+    name,
+    custom_name: customName,
+    runtime_mode: runtimeMode,
+    provider,
+    launch_header: provider,
+    status:
+      sourceTaskRuntime.runtime_status === "offline" ? "offline" : "online",
+    device_info: "",
+    metadata: {},
+    owner_id: ownerId,
+    visibility: "private",
+    profile_id: null,
+    last_seen_at: sourceTaskRuntime.runtime_last_seen_at ?? null,
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+function sourceTaskRuntimeModelLabel(
+  sourceTaskRuntime: SourceTaskRuntime,
+): string {
+  const hint = sourceTaskRuntime.runtime_config_hint;
+  if (hint?.kind === "agent") {
+    const fromHint = hint.model_label?.trim() || hint.model_name?.trim() || "";
+    if (fromHint) return fromHint;
+  }
+  return sourceTaskRuntime.effective_model?.trim() || "";
+}
+
+export function AgentProfileCard({
+  agentId,
+  sourceTaskRuntime,
+}: AgentProfileCardProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
@@ -63,23 +123,60 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
     );
   }
 
-  const owner = agent.owner_id
-    ? members.find((m) => m.user_id === agent.owner_id) ?? null
-    : null;
   // Smart agents leave the template's runtime_id empty; the agent list
   // payload carries the viewer's effective runtime configuration, so the
   // card resolves the runtime and model the agent would actually use for
-  // this member instead of reading "Unknown runtime".
+  // this member instead of reading "Unknown runtime". When hovering a comment
+  // authored by a specific run, prefer that run's hydrated snapshot so cross-
+  // issue comments reflect the machine/model that actually produced the reply.
   const isSmart = agent.share_runtime === false;
   const current = agent.runtime_config_summary?.current ?? null;
-  const runtime = canOpenProfile
-    ? (runtimes.find(
-        (r) => r.id === (isSmart ? current?.runtime_id ?? "" : agent.runtime_id),
-      ) ?? null)
+  const sourceRuntimeId = sourceTaskRuntime?.runtime_id?.trim() ?? "";
+  const runtime = sourceTaskRuntime
+    ? ((canOpenProfile && sourceRuntimeId
+        ? runtimes.find((r) => r.id === sourceRuntimeId)
+        : null) ?? sourceTaskRuntimeToAgentRuntime(sourceTaskRuntime))
+    : canOpenProfile
+      ? (runtimes.find(
+          (r) => r.id === (isSmart ? current?.runtime_id ?? "" : agent.runtime_id),
+        ) ?? null)
+      : null;
+  const ownerId = sourceTaskRuntime
+    ? (runtime?.owner_id ?? sourceTaskRuntime.runtime_owner_id ?? agent.owner_id)
+    : agent.owner_id;
+  const owner = ownerId
+    ? members.find((m) => m.user_id === ownerId) ?? null
     : null;
-  const displayModel = isSmart && current?.model ? current.model : agent.model;
-  const displayThinkingLevel =
-    isSmart && current?.thinking_level ? current.thinking_level : agent.thinking_level;
+  const displayModel = sourceTaskRuntime
+    ? sourceTaskRuntimeModelLabel(sourceTaskRuntime)
+    : isSmart && current
+      ? current.source === "user_preference"
+        ? current.runtime_id
+          ? current.model
+          : ""
+        : current.strategy === "recommended"
+          ? (agent.runtime_config_summary?.recommended.model ?? "")
+          : current.runtime_id
+            ? current.model
+            : agent.model
+      : agent.model;
+  const displayThinkingLevel = sourceTaskRuntime
+    ? sourceTaskRuntime.effective_thinking_level !== undefined
+      ? sourceTaskRuntime.effective_thinking_level.trim()
+      : isSmart
+        ? ""
+        : agent.thinking_level
+    : isSmart && current
+      ? current.source === "user_preference"
+        ? current.runtime_id
+          ? current.thinking_level
+          : ""
+        : current.strategy === "recommended"
+          ? (agent.runtime_config_summary?.recommended.thinking_level ?? "")
+          : current.runtime_id
+            ? current.thinking_level
+            : agent.thinking_level
+      : agent.thinking_level;
   const isArchived = !!agent.archived_at;
   const initials = agent.name
     .split(" ")
@@ -214,7 +311,9 @@ function RuntimeRow({
   runtime: AgentRuntime | null;
 }) {
   const { t } = useT("agents");
-  const isCloud = agent.runtime_mode === "cloud";
+  const isCloud =
+    runtime?.runtime_mode === "cloud" ||
+    (!runtime && agent.runtime_mode === "cloud");
   const health: RuntimeHealth = isCloud
     ? "online"
     : runtime

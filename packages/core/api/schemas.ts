@@ -1508,6 +1508,25 @@ const agentQuestionFields = {
   reply_actions_text: z.string().nullable().optional().catch(undefined),
 };
 
+const SourceTaskRuntimeSchema = z
+  .object({
+    runtime_id: z.string().optional(),
+    runtime_name: z.string().optional(),
+    runtime_custom_name: z.string().optional(),
+    runtime_provider: z.string().optional(),
+    runtime_mode: z.string().optional(),
+    runtime_owner_id: z.string().nullable().optional(),
+    runtime_status: z.string().optional(),
+    runtime_last_seen_at: z.string().nullable().optional(),
+    effective_model: z.string().optional(),
+    effective_thinking_level: z.string().optional(),
+    runtime_config_hint: z.record(z.string(), z.unknown()).nullable().optional(),
+  })
+  .loose()
+  .nullable()
+  .optional()
+  .catch(undefined);
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1526,6 +1545,7 @@ const TimelineEntrySchema = z.object({
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
+  source_task_runtime: SourceTaskRuntimeSchema,
   handoff_foldable: z.boolean().optional(),
   actor_source: z.string().nullable().optional(),
   actor_source_label: z.string().nullable().optional(),
@@ -1781,6 +1801,7 @@ export const CommentSchema = z.object({
   updated_at: z.string(),
   revision: z.number().int().positive().optional(),
   source_task_id: z.string().nullable().optional(),
+  source_task_runtime: SourceTaskRuntimeSchema,
   handoff_foldable: z.boolean().optional(),
   actor_source: z.string().nullable().optional(),
   actor_source_label: z.string().nullable().optional(),

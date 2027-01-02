@@ -9613,6 +9613,85 @@ func (q *Queries) ListTaskGCStatuses(ctx context.Context, arg ListTaskGCStatuses
 	return items, nil
 }
 
+const listTaskRuntimeIdentitiesByIDs = `-- name: ListTaskRuntimeIdentitiesByIDs :many
+SELECT
+  t.id,
+  t.runtime_id,
+  t.effective_model,
+  t.effective_thinking_level,
+  t.runtime_config_hint,
+  r.name AS runtime_name,
+  r.custom_name AS runtime_custom_name,
+  r.provider AS runtime_provider,
+  r.runtime_mode AS runtime_mode,
+  r.owner_id AS runtime_owner_id,
+  r.status AS runtime_status,
+  r.last_seen_at AS runtime_last_seen_at
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+LEFT JOIN agent_runtime r ON r.id = t.runtime_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY($2::uuid[])
+`
+
+type ListTaskRuntimeIdentitiesByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListTaskRuntimeIdentitiesByIDsRow struct {
+	ID                     pgtype.UUID        `json:"id"`
+	RuntimeID              pgtype.UUID        `json:"runtime_id"`
+	EffectiveModel         pgtype.Text        `json:"effective_model"`
+	EffectiveThinkingLevel pgtype.Text        `json:"effective_thinking_level"`
+	RuntimeConfigHint      []byte             `json:"runtime_config_hint"`
+	RuntimeName            pgtype.Text        `json:"runtime_name"`
+	RuntimeCustomName      pgtype.Text        `json:"runtime_custom_name"`
+	RuntimeProvider        pgtype.Text        `json:"runtime_provider"`
+	RuntimeMode            pgtype.Text        `json:"runtime_mode"`
+	RuntimeOwnerID         pgtype.UUID        `json:"runtime_owner_id"`
+	RuntimeStatus          pgtype.Text        `json:"runtime_status"`
+	RuntimeLastSeenAt      pgtype.Timestamptz `json:"runtime_last_seen_at"`
+}
+
+// Batch runtime display snapshot for comments whose source_task_id may belong
+// to another issue, chat session, doc thread, or autopilot run in the same
+// workspace. Joins agent for workspace authorization and LEFT JOINs
+// agent_runtime so tasks whose runtime row was deleted still keep their
+// enqueue-time hint/model snapshot.
+func (q *Queries) ListTaskRuntimeIdentitiesByIDs(ctx context.Context, arg ListTaskRuntimeIdentitiesByIDsParams) ([]ListTaskRuntimeIdentitiesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskRuntimeIdentitiesByIDs, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskRuntimeIdentitiesByIDsRow{}
+	for rows.Next() {
+		var i ListTaskRuntimeIdentitiesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuntimeID,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.RuntimeConfigHint,
+			&i.RuntimeName,
+			&i.RuntimeCustomName,
+			&i.RuntimeProvider,
+			&i.RuntimeMode,
+			&i.RuntimeOwnerID,
+			&i.RuntimeStatus,
+			&i.RuntimeLastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTasksByIssue = `-- name: ListTasksByIssue :many
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier FROM agent_task_queue
 WHERE issue_id = $1

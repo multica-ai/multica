@@ -55,7 +55,8 @@ type CommentResponse struct {
 	PinnedAt       *string `json:"pinned_at"`
 	PinnedByType   *string `json:"pinned_by_type"`
 	PinnedByID     *string `json:"pinned_by_id"`
-	SourceTaskID   *string `json:"source_task_id,omitempty"`
+	SourceTaskID      *string                    `json:"source_task_id,omitempty"`
+	SourceTaskRuntime *CommentSourceTaskRuntime  `json:"source_task_runtime,omitempty"`
 	// DeletedAt marks a tombstone: a comment deleted while it still had
 	// replies (#8296). Its content is empty and it carries no attachments or
 	// reactions; it stays only so the replies keep their direct parent.
@@ -161,6 +162,82 @@ type CommentTriggerOutcome struct {
 	// agent whose comment is being answered. Its name is not sent; a client that
 	// may see the agent already has it in its directory.
 	Source commentAgentTriggerSource `json:"source,omitempty"` // issue_assignee | thread_parent
+}
+
+// CommentSourceTaskRuntime is a workspace-scoped display snapshot of the run
+// that authored a comment, hydrated even when source_task_id belongs to a
+// different issue, chat session, doc thread, or autopilot run. It exposes only
+// runtime display fields — never the source entity ID, prompt, or output.
+type CommentSourceTaskRuntime struct {
+	RuntimeID              string                     `json:"runtime_id,omitempty"`
+	RuntimeName            string                     `json:"runtime_name,omitempty"`
+	RuntimeCustomName      string                     `json:"runtime_custom_name,omitempty"`
+	RuntimeProvider        string                     `json:"runtime_provider,omitempty"`
+	RuntimeMode            string                     `json:"runtime_mode,omitempty"`
+	RuntimeOwnerID         *string                    `json:"runtime_owner_id,omitempty"`
+	RuntimeStatus          string                     `json:"runtime_status,omitempty"`
+	RuntimeLastSeenAt      *string                    `json:"runtime_last_seen_at,omitempty"`
+	EffectiveModel         string                     `json:"effective_model,omitempty"`
+	EffectiveThinkingLevel string                     `json:"effective_thinking_level,omitempty"`
+	RuntimeConfigHint      *service.RuntimeConfigHint `json:"runtime_config_hint,omitempty"`
+}
+
+func (h *Handler) loadCommentSourceTaskRuntimes(ctx context.Context, workspaceID pgtype.UUID, comments []db.Comment) map[string]*CommentSourceTaskRuntime {
+	seen := make(map[string]struct{})
+	taskIDs := make([]pgtype.UUID, 0)
+	for _, c := range comments {
+		if c.DeletedAt.Valid || !c.SourceTaskID.Valid {
+			continue
+		}
+		tid := uuidToString(c.SourceTaskID)
+		if _, ok := seen[tid]; ok {
+			continue
+		}
+		seen[tid] = struct{}{}
+		taskIDs = append(taskIDs, c.SourceTaskID)
+	}
+	if len(taskIDs) == 0 {
+		return nil
+	}
+	rows, err := h.Queries.ListTaskRuntimeIdentitiesByIDs(ctx, db.ListTaskRuntimeIdentitiesByIDsParams{
+		WorkspaceID: workspaceID,
+		TaskIds:     taskIDs,
+	})
+	if err != nil {
+		slog.Warn("failed to load comment source task runtimes", "workspace_id", uuidToString(workspaceID), "error", err)
+		return nil
+	}
+	out := make(map[string]*CommentSourceTaskRuntime, len(rows))
+	for _, row := range rows {
+		snap := &CommentSourceTaskRuntime{
+			RuntimeName:            textString(row.RuntimeName),
+			RuntimeCustomName:      textString(row.RuntimeCustomName),
+			RuntimeProvider:        textString(row.RuntimeProvider),
+			RuntimeMode:            textString(row.RuntimeMode),
+			RuntimeOwnerID:         uuidToPtr(row.RuntimeOwnerID),
+			RuntimeStatus:          textString(row.RuntimeStatus),
+			RuntimeLastSeenAt:      timestampToPtr(row.RuntimeLastSeenAt),
+			EffectiveModel:         textString(row.EffectiveModel),
+			EffectiveThinkingLevel: textString(row.EffectiveThinkingLevel),
+			RuntimeConfigHint:      service.DecodeRuntimeConfigHint(row.RuntimeConfigHint),
+		}
+		if row.RuntimeID.Valid {
+			snap.RuntimeID = uuidToString(row.RuntimeID)
+		}
+		if snap.RuntimeID == "" &&
+			snap.RuntimeName == "" &&
+			snap.RuntimeCustomName == "" &&
+			snap.RuntimeProvider == "" &&
+			snap.RuntimeMode == "" &&
+			snap.RuntimeOwnerID == nil &&
+			snap.EffectiveModel == "" &&
+			snap.EffectiveThinkingLevel == "" &&
+			snap.RuntimeConfigHint == nil {
+			continue
+		}
+		out[uuidToString(row.ID)] = snap
+	}
+	return out
 }
 
 func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments []AttachmentResponse) CommentResponse {
@@ -736,11 +813,18 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	}
 	grouped := h.groupReactions(r, commentIDs)
 	groupedAtt := h.groupAttachments(r, commentIDs)
+	var sourceTaskRuntimes map[string]*CommentSourceTaskRuntime
+	if !compact {
+		sourceTaskRuntimes = h.loadCommentSourceTaskRuntimes(r.Context(), issue.WorkspaceID, result.Comments)
+	}
 
 	resp := make([]CommentResponse, len(result.Comments))
 	for i, c := range result.Comments {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, grouped[cid], groupedAtt[cid])
+		if c.SourceTaskID.Valid && !c.DeletedAt.Valid && sourceTaskRuntimes != nil {
+			resp[i].SourceTaskRuntime = sourceTaskRuntimes[uuidToString(c.SourceTaskID)]
+		}
 		if rootLimit > 0 {
 			resp[i].RootCursorAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 		}
@@ -2594,6 +2678,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
+	if comment.SourceTaskID.Valid && !comment.DeletedAt.Valid {
+		resp.SourceTaskRuntime = h.loadCommentSourceTaskRuntimes(r.Context(), issue.WorkspaceID, []db.Comment{comment})[uuidToString(comment.SourceTaskID)]
+	}
 	h.decorateCommentReplyAction(r, uuidToString(issue.WorkspaceID), &resp)
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
@@ -4779,6 +4866,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, grouped[cid], groupedAtt[cid])
+	if comment.SourceTaskID.Valid && !comment.DeletedAt.Valid {
+		resp.SourceTaskRuntime = h.loadCommentSourceTaskRuntimes(r.Context(), wsUUID, []db.Comment{comment})[uuidToString(comment.SourceTaskID)]
+	}
 	h.decorateCommentReplyAction(r, workspaceID, &resp)
 	resp.IssueRevision = issueRevision
 	slog.Info("comment updated", append(logger.RequestAttrs(r), "comment_id", commentId)...)
@@ -4893,6 +4983,9 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 	comment := updated.Comment()
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, h.groupReactions(r, []pgtype.UUID{comment.ID})[cid], h.groupAttachments(r, []pgtype.UUID{comment.ID})[cid])
+	if comment.SourceTaskID.Valid && !comment.DeletedAt.Valid {
+		resp.SourceTaskRuntime = h.loadCommentSourceTaskRuntimes(r.Context(), workspaceID, []db.Comment{comment})[uuidToString(comment.SourceTaskID)]
+	}
 	h.decorateCommentReplyAction(r, uuidToString(workspaceID), &resp)
 	resp.IssueRevision = updated.IssueRevision
 	payload := map[string]any{"comment": resp}

@@ -88,6 +88,8 @@ function applyCommentSnapshot(
             ...commentToTimelineEntry(comment),
             actor_name: entry.actor_name,
             actor_avatar_url: entry.actor_avatar_url,
+            source_task_runtime:
+              comment.source_task_runtime ?? entry.source_task_runtime,
           }
         : entry;
     }),

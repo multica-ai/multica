@@ -13,6 +13,7 @@ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
+import type { SourceTaskRuntime } from "@multica/core/types";
 import { AgentProfileCard } from "../agents/components/agent-profile-card";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
@@ -74,6 +75,12 @@ interface ActorAvatarProps {
    */
   hoverCardVariant?: AgentHoverCardVariant;
   /**
+   * Server-hydrated runtime snapshot of the run that authored a comment,
+   * forwarded to the agent profile hover card so cross-issue comments display
+   * the executing runtime and model instead of the viewer's configuration.
+   */
+  sourceTaskRuntime?: SourceTaskRuntime | null;
+  /**
    * Make the avatar click through to the actor page. Defaults on for members,
    * agents, and squads, while picker/menu controls keep their own click
    * behavior. Disabled until workspace membership resolves to a non-guest role,
@@ -98,6 +105,7 @@ export function ActorAvatar({
   enableHoverCard,
   showStatusDot,
   hoverCardVariant = "profile",
+  sourceTaskRuntime,
   profileLink,
 }: ActorAvatarProps) {
   const {
@@ -175,7 +183,11 @@ export function ActorAvatar({
   }
   if (actorType === "agent") {
     return (
-      <AgentAvatarHoverCard agentId={actorId} variant={hoverCardVariant}>
+      <AgentAvatarHoverCard
+        agentId={actorId}
+        variant={hoverCardVariant}
+        sourceTaskRuntime={sourceTaskRuntime}
+      >
         {content}
       </AgentAvatarHoverCard>
     );
@@ -288,17 +300,22 @@ export function AgentStatusDot({ agentId, size }: { agentId: string; size?: Avat
 function AgentAvatarHoverCard({
   agentId,
   variant,
+  sourceTaskRuntime,
   children,
 }: {
   agentId: string;
   variant: AgentHoverCardVariant;
+  sourceTaskRuntime?: SourceTaskRuntime | null;
   children: React.ReactNode;
 }) {
   const content =
     variant === "live" ? (
       <AgentLivePeekCard agentId={agentId} />
     ) : (
-      <AgentProfileCard agentId={agentId} />
+      <AgentProfileCard
+        agentId={agentId}
+        sourceTaskRuntime={sourceTaskRuntime}
+      />
     );
   return (
     <ActorAvatarHoverCardShell content={content}>

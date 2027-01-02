@@ -1,3 +1,5 @@
+import type { RuntimeConfigHint } from "./agent";
+
 export type CommentType = "comment" | "status_change" | "progress_update" | "system";
 
 // `system` is used by platform-generated rows (e.g. the parent-issue
@@ -96,6 +98,21 @@ export interface CommentReplyActionFields {
   reply_actions_text?: string | null;
 }
 
+/** Workspace-scoped runtime display snapshot for a comment's authoring task. */
+export interface SourceTaskRuntime {
+  runtime_id?: string;
+  runtime_name?: string;
+  runtime_custom_name?: string;
+  runtime_provider?: string;
+  runtime_mode?: "local" | "cloud" | string;
+  runtime_owner_id?: string | null;
+  runtime_status?: "online" | "offline" | string;
+  runtime_last_seen_at?: string | null;
+  effective_model?: string;
+  effective_thinking_level?: string;
+  runtime_config_hint?: RuntimeConfigHint | null;
+}
+
 export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
   id: string;
   issue_id: string;
@@ -120,6 +137,7 @@ export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
   pinned_by_type?: CommentAuthorType | null;
   pinned_by_id?: string | null;
   source_task_id?: string | null;
+  source_task_runtime?: SourceTaskRuntime | null;
   // The quick action that produced this comment (MUL-5465). A quick action
   // posts an ORDINARY comment and marks it with this id; the collapsed card
   // keys off the id rather than a dedicated `type`, because `type` is
