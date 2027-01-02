@@ -255,3 +255,14 @@ SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS con
 FROM task_message
 WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
 ORDER BY seq ASC;
+
+-- name: ListTaskReplyPartsSince :many
+-- What a run added to its Telegram reply past the last row a replica holds:
+-- prose, tool calls and errors. Each replica of a deployment is told about the
+-- part of a run that was reported to it, and reads the rest here. Not output:
+-- a tool's result is never shown and is routinely the largest column.
+SELECT seq, type, tool, content, input FROM task_message
+WHERE task_id = @task_id
+  AND seq > @after_seq
+  AND type IN ('text', 'tool_use', 'error')
+ORDER BY seq ASC;
