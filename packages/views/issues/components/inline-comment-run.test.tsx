@@ -518,6 +518,75 @@ describe("InlineCommentRun", () => {
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 
+  it("shows redacted failure details without hover and omits redundant errors", () => {
+    const { rerender } = setup(task({
+      status: "failed", failure_reason: "agent_error.unknown",
+      error: "Request failed for sk-ant-api03-abcdef1234567890abcdef",
+    }));
+    const detail = screen.getByText(/Request failed for/);
+    expect(detail).toBeVisible();
+    expect(detail).not.toHaveTextContent("abcdef1234567890abcdef");
+
+    rerender(task({ status: "failed", failure_reason: "agent_error.process_failure", error: "Unexpected EOF" }));
+    expect(screen.getByText("Unexpected EOF")).toBeVisible();
+
+    rerender(task({ status: "failed", error: "Failed" }));
+    expect(screen.getAllByText("Failed")).toHaveLength(1);
+  });
+
+  it.each([
+    "agent_error", "agent_error.unknown", "agent_error.process_failure",
+    "environment_prepare_failed", "local_directory_error", "invalid_task_identity",
+    "future_failure", undefined,
+  ])("shows context inline without a reply for %s", (reason) => {
+    setup(task({ status: "failed", failure_reason: reason, error: "Could not open the input." }));
+    expect(screen.getByText("Could not open the input.")).toBeVisible();
+  });
+
+  it("shows generic details in activity after a normal reply and inline for a failure notice", () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([]);
+    const client = new QueryClient();
+    const failed = task({ status: "failed", failure_reason: "agent_error.process_failure", error: "Process exited with code 2" });
+    const view = (replacesFailureNotice: boolean) => <QueryClientProvider client={client}>
+      <InlineCommentRun run={{ task: failed, commentId: "comment", hasReply: true }} replacesFailureNotice={replacesFailureNotice} />
+    </QueryClientProvider>;
+    const { rerender } = renderWithI18n(view(false));
+    expect(screen.queryByText("Process exited with code 2")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: /View activity/ });
+    fireEvent.click(button);
+    expect(screen.getByText("Process exited with code 2")).toBeVisible();
+    fireEvent.click(button);
+    rerender(view(true));
+    expect(screen.getByText("Process exited with code 2")).toBeVisible();
+  });
+
+  it("keeps a localized daemon restart on one line and exposes redacted details in View activity", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([]);
+    const failed = task({ status: "failed", failure_reason: "runtime_recovery",
+      error: "Daemon restarted while processing sk-ant-api03-abcdef1234567890abcdef" });
+    renderWithI18n(<QueryClientProvider client={new QueryClient()}>
+      <InlineCommentRun run={{ task: failed, commentId: "comment", hasReply: false }} />
+    </QueryClientProvider>, { locale: "zh-Hans" });
+    expect(screen.getByText("守护进程已重启")).toBeVisible();
+    expect(screen.queryByText(/Daemon restarted/)).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "查看执行过程" });
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    const detail = screen.getByText(/Daemon restarted/);
+    expect(detail).toBeVisible();
+    expect(detail).not.toHaveTextContent("abcdef1234567890abcdef");
+    expect(document.getElementById(button.getAttribute("aria-controls")!)).toContainElement(detail);
+  });
+
+  it.each(["manual", "user_cancelled", "cancelled"])("keeps %s out of inline and expanded diagnostics", async (reason) => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([]);
+    setup(task({ status: "failed", failure_reason: reason, error: "Stopped at the user's request." }));
+    expect(screen.queryByText("Stopped at the user's request.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    await screen.findByText("No activity recorded yet.");
+    expect(screen.queryByText("Stopped at the user's request.")).not.toBeInTheDocument();
+  });
+
   it("offers retry beside a reply only when that reply is the run's failure notice", () => {
     const client = new QueryClient();
     const failed = task({ status: "failed", failure_reason: "timeout", error: "run timed out" });

@@ -33,7 +33,7 @@ import { runOutputKey } from "../utils/timeline-row-content";
 import { ReadonlyContent } from "../../editor";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
-import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
+import { FAILURE_REASON_I18N_KEYS, failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
@@ -215,6 +215,20 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
       </div> : undefined} />;
 }
 
+// These labels identify the failing step but do not explain what went wrong.
+const GENERIC_FAILURE_REASONS = new Set([
+  "agent_error.unknown",
+  "agent_error",
+  "agent_error.process_failure",
+  "environment_prepare_failed",
+  "local_directory_error",
+  "invalid_task_identity",
+]);
+
+function needsFailureContext(reason: string | undefined): boolean {
+  return !reason || GENERIC_FAILURE_REASONS.has(reason) || !Object.hasOwn(FAILURE_REASON_I18N_KEYS, reason);
+}
+
 function InlineCommentRunBody({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false, highlighted = false }: InlineCommentRunProps) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
@@ -226,11 +240,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
-  // One label says how the run ended (MUL-7692). The raw error stays
-  // reachable: on hover, or in view when someone has to fix a setting.
   const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
-  const needsAction = failureNeedsAction(task);
+  const hasDetail = rawError !== "" && rawError !== statusText;
+  const failureDetail = hasDetail && task.status === "failed" && !cancelled;
+  const showInlineError = failureDetail && (failureNeedsAction(task) ||
+    ((!hasReply || replacesFailureNotice) && needsFailureContext(task.failure_reason)));
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
   const active = isActiveCommentRun(task);
@@ -304,6 +319,9 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status) && !held;
   const expandedSteps = expanded && (
     <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
+      {failureDetail && !showInlineError && (
+        <p className="whitespace-pre-wrap break-words font-mono text-caption text-muted-foreground">{rawError}</p>
+      )}
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
       {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
@@ -389,7 +407,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
           showProgress && "sr-only")}
           role="status" data-run-status>
           <TaskStatusIcon status={cancelled ? "cancelled" : task.status} />
-          {rawError && rawError !== statusText && !needsAction ? <Tooltip>
+          {hasDetail && !showInlineError ? <Tooltip>
             <TooltipTrigger render={<span className="truncate">{statusText}</span>} />
             <TooltipContent side="top" className="flex-col items-start">
               <span>{statusText}</span>
@@ -429,12 +447,15 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
-        {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
-          <p
-            className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words rounded-md border bg-muted/50 px-2.5 py-1.5 font-mono text-caption text-muted-foreground">
-            {rawError}
-          </p>
-        </TruncatedTooltip>}
+        {showInlineError && (
+          <div className="mt-1.5 rounded-md border bg-muted/50 px-2.5 py-1.5">
+            <TruncatedTooltip content={rawError} focusable>
+              <p className="line-clamp-4 whitespace-pre-wrap break-words font-mono text-caption text-muted-foreground">
+                {rawError}
+              </p>
+            </TruncatedTooltip>
+          </div>
+        )}
         {expandedSteps}
       </div>
       {transcript}
