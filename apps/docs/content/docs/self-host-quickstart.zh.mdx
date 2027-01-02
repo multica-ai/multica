@@ -263,6 +263,8 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 
 输入验证码并创建第一个工作区。配置 Resend 或 SMTP 后，验证码通过邮件发送，成员无需读取容器日志，具体见[登录与注册配置](/auth-setup)。
 
+在仅允许本机回环访问的可信设备上，也可以[在登录页复制验证码](/auth-setup)。
+
 <Callout type="warning">
 自托管部署默认使用 `APP_ENV=production`，不会启用固定验证码。不要在公网实例上设置 `MULTICA_DEV_VERIFICATION_CODE`。
 </Callout>

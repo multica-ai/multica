@@ -52,6 +52,17 @@ func (s *EmailService) SetVerificationCodeSender(fn func(to, code string) error)
 	s.codeSenderMu.Unlock()
 }
 
+// UsesLogDelivery excludes custom senders as well as configured providers.
+// A provider error must never turn into permission to show a code.
+func (s *EmailService) UsesLogDelivery() bool {
+	if s == nil {
+		return false
+	}
+	s.codeSenderMu.RLock()
+	defer s.codeSenderMu.RUnlock()
+	return s.codeSender == nil && s.smtpHost == "" && s.client == nil
+}
+
 type smtpAuthClient interface {
 	Auth(smtp.Auth) error
 	Extension(string) (bool, string)

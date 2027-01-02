@@ -79,6 +79,14 @@ O servidor ainda inicia, mas os códigos de verificação e links de convite sã
 
 O log de inicialização informa se o modo atual é `Resend API`, `SMTP relay` ou `DEV mode`.
 
+## Copiar o código de acesso localmente
+
+Em uma máquina confiável com envio de códigos apenas para os logs, defina `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` e recrie o contêiner de backend. Mantenha `APP_ENV=production`. Abra a origem exata configurada para o aplicativo, clique em **Copiar código de verificação** e cole o código nos seis campos. Copiar não envia o formulário. A segunda etapa continua obrigatória quando configurada.
+
+<Callout type="warning">
+Restrinja o acesso à interface e à API ao loopback e use URLs de loopback. Mantenha SMTP, Resend e a integração com a nuvem desativados. Quem conseguir acessar a instalação poderá concluir a etapa de e-mail sem abrir a caixa de entrada. Nunca exponha a instalação pela rede local, por proxy ou por túnel.
+</Callout>
+
 ## Código de verificação local fixo
 
 Testes automatizados locais podem definir um código de verificação fixo:

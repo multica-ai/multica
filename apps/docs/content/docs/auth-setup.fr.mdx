@@ -79,6 +79,14 @@ Le serveur démarre quand même, mais les codes de vérification et les liens d'
 
 Le journal de démarrage indique si le mode actuel est `Resend API`, `SMTP relay` ou `DEV mode`.
 
+## Copier un code de connexion en local
+
+Sur une machine de confiance où les codes sont envoyés uniquement aux journaux, définissez `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` et recréez le conteneur du serveur. Conservez `APP_ENV=production`. Ouvrez l’origine exacte de l’application, copiez le code et collez-le dans les six cases. La copie seule ne valide rien. Le second facteur reste obligatoire si le compte le demande.
+
+<Callout type="warning">
+Limitez le site et l’API à la boucle locale, y compris leurs URL. Laissez SMTP, Resend et la connexion au cloud désactivés. Toute personne ayant accès à cette installation peut valider l’étape e-mail sans accéder à la boîte de réception. Ne l’exposez jamais sur le réseau local, via un proxy ou un tunnel.
+</Callout>
+
 ## Code de vérification local fixe
 
 Les tests automatisés locaux peuvent définir un code de vérification fixe :

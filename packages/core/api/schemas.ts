@@ -1556,6 +1556,12 @@ const FeatureFlagsSchema = z.preprocess(
   z.record(z.string(), BooleanWithDefaultSchema(false)).default({}),
 );
 
+// Malformed optional credentials are discarded silently: schema warnings must
+// never include a login response's code or other unrecognised fields.
+export const SendCodeResponseSchema = z.object({
+  local_verification_code: z.string().length(6).regex(/^[0-9]+$/).optional().catch(undefined),
+}).catch({});
+
 /**
  * POST /api/auth/refresh — sliding session renewal (MUL-7436).
  *

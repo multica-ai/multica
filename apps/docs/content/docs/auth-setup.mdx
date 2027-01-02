@@ -79,6 +79,14 @@ The server still starts, but verification codes and invitation links are written
 
 The startup log states whether the current mode is `Resend API`, `SMTP relay`, or `DEV mode`.
 
+## Copy a sign-in code locally
+
+On a trusted machine with log-only delivery, set `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` and recreate the backend container. Keep `APP_ENV=production`. Open the exact configured app origin, click **Copy verification code** and paste into the six boxes. Copying alone does not submit the form. Any required second factor still applies.
+
+<Callout type="warning">
+Both web and API access must be restricted to loopback. Use loopback URLs and leave SMTP, Resend and cloud integration off. Anyone who can reach this installation can complete the email step without mailbox access. Never expose it over a LAN, proxy or tunnel.
+</Callout>
+
 ## Fixed local verification code
 
 Local automated tests can set a fixed verification code:

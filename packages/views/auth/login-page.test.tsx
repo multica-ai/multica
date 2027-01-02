@@ -28,6 +28,7 @@ function renderWithI18n(ui: ReactElement) {
 // ---------------------------------------------------------------------------
 
 const mockSendCode = vi.hoisted(() => vi.fn());
+const mockCopyText = vi.hoisted(() => vi.fn());
 const mockVerifyCode = vi.hoisted(() => vi.fn());
 const mockCompleteTwoFactor = vi.hoisted(() => vi.fn());
 const mockApiListWorkspaces = vi.hoisted(() => vi.fn());
@@ -91,6 +92,7 @@ vi.mock("@multica/core/api", () => ({
 }));
 
 vi.mock("@multica/core/types", () => ({}));
+vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: mockCopyText }));
 
 // The browser's side of a passkey never runs here: the module that talks to
 // WebAuthn is replaced whole.
@@ -132,6 +134,8 @@ describe("LoginPage", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
+    mockSendCode.mockReset();
+    mockCopyText.mockReset().mockResolvedValue(true);
     mockAuthState.expired = false;
     mockAuthState.accessNotAllowed = false;
     // Default: no existing session (getMe rejects when no auth)
@@ -437,6 +441,169 @@ describe("LoginPage", () => {
 
     await user.click(resendBtn);
     expect(mockSendCode).toHaveBeenCalledTimes(2);
+  });
+
+  // -------------------------------------------------------------------------
+  // Local verification code
+  // -------------------------------------------------------------------------
+
+  it("copies a returned local code without filling or submitting the OTP", async () => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" });
+    const view = renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    expect(screen.queryByText(/check your email/i)).not.toBeInTheDocument();
+    expect(getOTPInput()).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: /copy verification code/i }));
+    expect(mockCopyText).toHaveBeenCalledWith("012345");
+    expect(screen.getByRole("button", { name: /copied/i })).toBeInTheDocument();
+    expect(mockVerifyCode).not.toHaveBeenCalled();
+    expect(mockApiVerifyCode).not.toHaveBeenCalled();
+    expect(JSON.stringify({ ...localStorage })).not.toContain("012345");
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("012345");
+
+    view.unmount();
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+  });
+
+  it("does not show the local-code action for an ordinary server response", async () => {
+    mockSendCode.mockResolvedValueOnce({});
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    expect(screen.getByText(/check your email/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy verification code/i })).not.toBeInTheDocument();
+  });
+
+  it("offers manual copying when clipboard access fails", async () => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" });
+    mockCopyText.mockResolvedValueOnce(false);
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await user.click(screen.getByRole("button", { name: /copy verification code/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/select the code and copy it manually/i);
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copied/i })).not.toBeInTheDocument();
+    expect(mockVerifyCode).not.toHaveBeenCalled();
+  });
+
+  it("clears the local code when returning to another email", async () => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" }).mockResolvedValueOnce({});
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /back/i }));
+    await user.clear(screen.getByLabelText(/email/i));
+    await user.type(screen.getByLabelText(/email/i), "other@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy verification code/i })).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])("clears the local code after verification (success: %s)", async (success) => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" });
+    if (success) {
+      mockVerifyCode.mockResolvedValueOnce(undefined);
+      mockApiListWorkspaces.mockResolvedValueOnce([]);
+    } else {
+      mockVerifyCode.mockRejectedValueOnce(new Error("Invalid code"));
+    }
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    await user.type(getOTPInput(), "012345");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: /copy verification code/i })).not.toBeInTheDocument());
+    expect(mockVerifyCode).toHaveBeenCalledWith("login@example.test", "012345");
+  });
+
+  it("does not display a late code response for an edited email", async () => {
+    let resolveSend!: (value: { local_verification_code: string }) => void;
+    mockSendCode.mockReturnValueOnce(new Promise((resolve) => { resolveSend = resolve; }));
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    await user.clear(screen.getByLabelText(/email/i));
+    await user.type(screen.getByLabelText(/email/i), "other@example.test");
+    await act(async () => { resolveSend({ local_verification_code: "012345" }); });
+
+    expect(screen.getByLabelText(/email/i)).toHaveValue("other@example.test");
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+  });
+
+  it("replaces the old code and resets copy feedback after a successful resend", async () => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" })
+      .mockResolvedValueOnce({ local_verification_code: "654321" });
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /copy verification code/i }));
+    expect(screen.getByRole("button", { name: /copied/i })).toBeInTheDocument();
+    for (let i = 0; i < 61; i++) {
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+    }
+    await user.click(screen.getByRole("button", { name: /resend code/i }));
+
+    expect(await screen.findByText("654321")).toBeInTheDocument();
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /copy verification code/i }));
+    expect(mockCopyText).toHaveBeenLastCalledWith("654321");
+  });
+
+  it("clears the old code before resend and ignores a response after going back", async () => {
+    let resolveResend!: (value: { local_verification_code: string }) => void;
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" })
+      .mockReturnValueOnce(new Promise((resolve) => { resolveResend = resolve; }));
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    for (let i = 0; i < 61; i++) {
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+    }
+    await user.click(screen.getByRole("button", { name: /resend code/i }));
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /back/i }));
+    await act(async () => { resolveResend({ local_verification_code: "654321" }); });
+
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+    expect(screen.queryByText("654321")).not.toBeInTheDocument();
+  });
+
+  it("clears the local code after a resend failure", async () => {
+    mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" })
+      .mockRejectedValueOnce(new Error("Rate limited"));
+    renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.type(screen.getByLabelText(/email/i), "login@example.test");
+    await user.click(screen.getByRole("button", { name: /continue/i }));
+    expect(screen.getByText("012345")).toBeInTheDocument();
+    for (let i = 0; i < 61; i++) {
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+    }
+    await user.click(screen.getByRole("button", { name: /resend code/i }));
+
+    expect(await screen.findByText("Rate limited")).toBeInTheDocument();
+    expect(screen.queryByText("012345")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy verification code/i })).not.toBeInTheDocument();
   });
 
   // -------------------------------------------------------------------------
@@ -894,6 +1061,22 @@ describe("LoginPage", () => {
         methods,
         expires_in: 600,
       });
+
+    it("discards the local code and waits for the account's second factor", async () => {
+      mockSendCode.mockResolvedValueOnce({ local_verification_code: "012345" });
+      mockVerifyCode.mockRejectedValueOnce(twoFactorRequired());
+      renderWithI18n(<LoginPage onSuccess={onSuccess} />);
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText(/email/i), "login@example.test");
+      await user.click(screen.getByRole("button", { name: /continue/i }));
+      expect(screen.getByText("012345")).toBeInTheDocument();
+      await user.type(getOTPInput(), "012345");
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      expect(screen.queryByText("012345")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /copy verification code/i })).not.toBeInTheDocument();
+      expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
 
     // Email, then the emailed code, which the account answers with a challenge.
     async function reachSecondStep(user: ReturnType<typeof userEvent.setup>) {

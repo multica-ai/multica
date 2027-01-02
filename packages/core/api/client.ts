@@ -402,6 +402,7 @@ import {
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
+  SendCodeResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
   IssueTreeResponseSchema,
@@ -822,6 +823,26 @@ export interface RecentDesktopClient {
 
 export interface RecentDesktopClientsResponse {
   clients: RecentDesktopClient[];
+}
+
+export interface SendCodeResponse {
+  local_verification_code?: string;
+}
+
+// An API response may come from an older or misconfigured server. Only
+// surface its optional code on a loopback page talking to a loopback API.
+function localLoginOrigins(baseUrl: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const page = new URL(window.location.href);
+    const api = new URL(baseUrl || "/", page);
+    return [page, api].every(({ protocol, hostname }) =>
+      (protocol === "http:" || protocol === "https:") &&
+      (hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname)),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export interface LoginResponse {
@@ -1722,10 +1743,14 @@ export class ApiClient {
   }
 
   // Auth
-  async sendCode(email: string): Promise<void> {
-    await this.fetch("/auth/send-code", {
+  async sendCode(email: string): Promise<SendCodeResponse> {
+    const raw = await this.fetch<unknown>("/auth/send-code", {
       method: "POST",
       body: JSON.stringify({ email }),
+    });
+    if (!localLoginOrigins(this.baseUrl)) return {};
+    return parseWithFallback<SendCodeResponse>(raw, SendCodeResponseSchema, {}, {
+      endpoint: "POST /auth/send-code",
     });
   }
 

@@ -79,6 +79,14 @@ SMTP_EHLO_NAME=mail.example.com
 
 啟動日誌會說明當前使用的是 `Resend API`、`SMTP relay` 還是 `DEV mode`。
 
+## 在本機複製登入驗證碼
+
+若受信任的裝置只將驗證碼寫入記錄，可設定 `MULTICA_LOCAL_LOGIN_CODE_ENABLED=true` 並重新建立後端容器。保留 `APP_ENV=production`。開啟與設定完全相符的應用程式來源，複製驗證碼並貼入六個輸入格。只複製不會送出表單。已啟用兩步驟驗證的帳號仍須完成第二步。
+
+<Callout type="warning">
+前端與 API 的存取範圍和網址都必須限制為本機回送位址。請勿設定 SMTP、Resend 或雲端連線。任何能存取此執行個體的人都可以在無法存取信箱的情況下通過電子郵件驗證。請勿透過區域網路、代理伺服器或通道對外開放。
+</Callout>
+
 ## 本地固定驗證碼
 
 本地自動化測試可以設定固定驗證碼：

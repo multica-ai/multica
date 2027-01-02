@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { PasskeySignInAnswer, User, StorageAdapter, TwoFactorVerification } from "../types";
 import { identify as identifyAnalytics, resetAnalytics } from "../analytics";
-import type { ApiClient, LoginResponse, SessionEndReason } from "../api/client";
+import type { ApiClient, LoginResponse, SendCodeResponse, SessionEndReason } from "../api/client";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 
 export interface AuthStoreOptions {
@@ -53,7 +53,7 @@ export interface AuthState {
   accessNotAllowed: boolean;
 
   retryAuthentication: () => void;
-  sendCode: (email: string) => Promise<void>;
+  sendCode: (email: string) => Promise<SendCodeResponse>;
   /**
    * `verifyCode` and `loginWithGoogle` reject without signing anyone in when
    * the account has two-step verification on. Read the challenge off that
@@ -107,9 +107,7 @@ export function createAuthStore(options: AuthStoreOptions) {
       }));
     },
 
-    sendCode: async (email: string) => {
-      await api.sendCode(email);
-    },
+    sendCode: (email: string) => api.sendCode(email),
 
     verifyCode: async (email: string, code: string) =>
       startSession(await api.verifyCode(email, code)),
