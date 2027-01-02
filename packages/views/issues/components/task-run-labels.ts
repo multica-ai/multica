@@ -65,6 +65,16 @@ const HTML_ENTITIES: Record<string, string> = {
   nbsp: " ",
 };
 
+function decodeEntity(entity: string, name: string): string {
+  const named = HTML_ENTITIES[name.toLowerCase()];
+  if (named !== undefined) return named;
+  const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+  // Quoted code is entity-escaped character by character (`&#46;` for a dot).
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+    ? String.fromCodePoint(code)
+    : entity;
+}
+
 /**
  * One-line plain text for a trigger snapshot.
  *
@@ -73,8 +83,9 @@ const HTML_ENTITIES: Record<string, string> = {
  * ampersand the editor escaped, and a comment that opens with a screenshot as
  * `![CleanShot 2026-…` — the cut usually lands inside the image's URL. Images
  * become `imageLabel` (whole or cut), links become their text, mentions their
- * name, entities their character. Decoding is a single pass, so `&amp;lt;`
- * reads `&lt;` exactly as the author typed it.
+ * name, entities (named or numeric) their character, and bold/italic
+ * markers disappear. Decoding is a single pass, so `&amp;lt;` reads `&lt;`
+ * exactly as the author typed it.
  */
 export function plainTriggerSummary(raw: string, imageLabel: string): string {
   return stripMentionMarkdown(raw)
@@ -82,7 +93,10 @@ export function plainTriggerSummary(raw: string, imageLabel: string): string {
     .replace(/!\[[^\]]*(?:\]\([^)]*)?…?$/, imageLabel)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*…$/, "$1…")
-    .replace(/&(amp|lt|gt|quot|#39|#x27|nbsp);/g, (_, name: string) => HTML_ENTITIES[name] ?? "")
+    // Bold and italic markers around words (an annotated reply opens with
+    // a bold file path); a lone `*` or `_` inside text stays.
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+    .replace(/&(amp|lt|gt|quot|#39|#x27|nbsp|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (entity, name: string) => decodeEntity(entity, name))
     .replace(/\s+/g, " ")
     .trim();
 }
