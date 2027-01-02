@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ type cancellationUploadStorage struct {
 	fail func() error
 }
 
-func (s *cancellationUploadStorage) Upload(context.Context, string, []byte, string, string) (string, error) {
+func (s *cancellationUploadStorage) UploadStream(context.Context, string, io.Reader, int64, string, string) (string, error) {
 	return "", s.fail()
 }
 
@@ -161,8 +162,8 @@ type workspaceGoneUploadStorage struct {
 	during func()
 }
 
-func (s workspaceGoneUploadStorage) Upload(ctx context.Context, key string, data []byte, contentType, filename string) (string, error) {
-	link, err := s.mockStorage.Upload(ctx, key, data, contentType, filename)
+func (s workspaceGoneUploadStorage) UploadStream(ctx context.Context, key string, data io.Reader, size int64, contentType, filename string) (string, error) {
+	link, err := s.mockStorage.UploadStream(ctx, key, data, size, contentType, filename)
 	s.during()
 	return link, err
 }

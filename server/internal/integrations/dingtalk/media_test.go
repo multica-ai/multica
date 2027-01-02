@@ -43,6 +43,13 @@ func (f *fakeStorage) Upload(_ context.Context, key string, data []byte, _ strin
 	f.uploads[key] = append([]byte(nil), data...)
 	return f.ObjectURL(key), nil
 }
+func (f *fakeStorage) UploadStream(ctx context.Context, key string, r io.Reader, _ int64, contentType, filename string) (string, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	return f.Upload(ctx, key, data, contentType, filename)
+}
 func (f *fakeStorage) Delete(context.Context, string)             {}
 func (f *fakeStorage) DeleteObject(context.Context, string) error { return nil }
 func (f *fakeStorage) DeleteKeys(context.Context, []string)       {}
