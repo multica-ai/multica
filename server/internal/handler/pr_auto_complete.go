@@ -301,6 +301,11 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		slog.Warn("pr auto-complete: status write failed", "err", err, "issue_id", uuidToString(issueID))
 		return
 	}
+	// The merge only changed the status. The assignee may have changed
+	// since the decision, so use the owner returned by the write.
+	prev := updated
+	prev.Status = issue.Status
+	h.reconcileUnclaimedRuns(ctx, prev, updated, false, "system", "")
 	h.broadcastCancelledWakeups(ctx, updated.WorkspaceID, cancelledWakeups)
 	// A merged PR is the most common way a sub-issue reaches done; the parent
 	// hears about it on the same path as a manual status change.
