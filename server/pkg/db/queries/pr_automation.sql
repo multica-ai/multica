@@ -60,7 +60,8 @@ ORDER BY pr_number;
 -- issue is still in the status the decision saw (two merges racing move it
 -- once), is not already in the target, and the linked PRs are still all merged
 -- when the write runs (a PR linked between the decision and this statement
--- keeps the issue where it is). Repositions and clears a duplicate mark like
+-- keeps the issue where it is). For a done target, recheck blockers too.
+-- Repositions and clears a duplicate mark like
 -- UpdateIssueStatus does; the target is never cancelled.
 UPDATE issue AS i SET
     status = sqlc.arg('target_status')::text,
@@ -78,6 +79,7 @@ WHERE i.id = $1
   AND i.workspace_id = $2
   AND i.status = sqlc.arg('expected_status')::text
   AND i.status <> sqlc.arg('target_status')::text
+  AND (NOT sqlc.arg('target_is_done')::boolean OR NOT issue_has_open_blockers(i.workspace_id, i.id))
   AND EXISTS (
       SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id
       UNION ALL

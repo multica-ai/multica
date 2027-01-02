@@ -37,6 +37,7 @@ import (
 //     by default, or any started or done status, custom ones included) or leave
 //     it alone. When every PR linked to an issue is merged, the issue moves to
 //     that status, unless someone turned the automation off for that one issue.
+//     Open blockers prevent moves to done statuses, including custom ones.
 //
 // The decision is evaluated only when a PR event touches the issue: a linked PR
 // merges, a PR is linked, or a link is removed. Changing a setting, reopening an
@@ -47,7 +48,7 @@ import (
 // Decision states, shared with the issue page (see prAutoCompleteResponse).
 // The names predate the configurable target and stay for installed clients.
 const (
-	prAutoCompleteNone              = "none"               // no linked PR
+	prAutoCompleteNone              = "none"               // no linked PR or completion blocked
 	prAutoCompleteWorkspaceDisabled = "workspace_disabled" // workspace leaves status alone
 	prAutoCompleteIssueDisabled     = "issue_disabled"     // turned off for this issue
 	prAutoCompleteTerminal          = "terminal"           // already done / cancelled
@@ -74,7 +75,8 @@ type prAutoCompleteDecision struct {
 	State string
 	// Target is the status a merge moves the issue to, or "" when the
 	// workspace leaves status alone (or its choice no longer resolves).
-	Target string
+	Target       string
+	TargetIsDone bool
 	// PRs the state is about: still open for waiting, closed-unmerged for
 	// not_merged, every linked PR for all_merged.
 	PRs []db.ListIssueLinkedPullRequestStatesRow
@@ -156,16 +158,17 @@ func reconcilePRMergeSettings(stored, incoming map[string]any) {
 // live started or done status other than Blocked; anything else (an archived
 // custom status, a failed catalog read) fails closed to no write. It shares
 // the delivery's resolver, so a built-in target costs no catalog read.
-func (h *Handler) resolvePRMergeTarget(ctx context.Context, ws db.Workspace, resolver *issuestatus.Resolver) string {
+func (h *Handler) resolvePRMergeTarget(ctx context.Context, ws db.Workspace, resolver *issuestatus.Resolver) (target string, isDone bool) {
 	key := prMergeStatusSetting(ws)
 	if key == prMergeStatusNone || key == issuestatus.Blocked {
-		return ""
+		return "", false
 	}
-	switch resolver.WritableCategory(ctx, h.issueStatusCatalog(), key) {
+	category := resolver.WritableCategory(ctx, h.issueStatusCatalog(), key)
+	switch category {
 	case issuestatus.CategoryStarted, issuestatus.CategoryDone:
-		return key
+		return key, category == issuestatus.CategoryDone
 	}
-	return ""
+	return "", false
 }
 
 // decidePRAutoComplete computes the decision for one issue. resolver may be
@@ -183,7 +186,8 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 	if resolver == nil {
 		resolver = issuestatus.NewResolver(issue.WorkspaceID)
 	}
-	d := prAutoCompleteDecision{IssueDisabled: disabled, Target: h.resolvePRMergeTarget(ctx, ws, resolver)}
+	d := prAutoCompleteDecision{IssueDisabled: disabled}
+	d.Target, d.TargetIsDone = h.resolvePRMergeTarget(ctx, ws, resolver)
 	if len(prs) == 0 {
 		d.State = prAutoCompleteNone
 		return d, nil
@@ -240,6 +244,19 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 	default:
 		d.State, d.PRs = prAutoCompleteAllMerged, prs
 	}
+	// Don't promise completion while blocked. A closed, unmerged PR still
+	// has its own actionable explanation regardless of blockers.
+	if d.TargetIsDone && d.State != prAutoCompleteNotMerged {
+		blocked, err := h.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		})
+		if err != nil {
+			return prAutoCompleteDecision{}, err
+		}
+		if blocked {
+			d.State, d.PRs = prAutoCompleteNone, nil
+		}
+	}
 	return d, nil
 }
 
@@ -283,10 +300,11 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		ID:             issue.ID,
 		WorkspaceID:    issue.WorkspaceID,
 		TargetStatus:   d.Target,
+		TargetIsDone:   d.TargetIsDone,
 		ExpectedStatus: issue.Status,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Someone changed the status since the decision; their write wins.
+		// The status, linked PRs or blockers changed since the decision.
 		return
 	}
 	var cancelledWakeups []db.AgentTaskQueue

@@ -11,7 +11,7 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 **Self-hosted Multica only.** If the Git integration is missing from **Settings → Code**, check `MULTICA_VCS_INTEGRATION_ENABLED`. If **Connect** is disabled for a workspace owner or admin, check `MULTICA_VCS_SECRET_KEY`.
 </Callout>
 
-Multica connects to a self-hosted Git provider per workspace: Forgejo, Gitea, or GitLab. Once connected, any pull request (GitLab: merge request) whose branch name or title contains an issue identifier (for example `MUL-123`), or whose body names one after a closing keyword (`Closes MUL-123`), is auto-linked to that [issue](/issues) and appears under **Pull requests** in the issue sidebar. When every PR linked to the issue is merged, the issue moves to the status the workspace chose (**Done** by default). CI for the head commit shows as a checks bar on the card.
+Multica connects to a self-hosted Git provider per workspace: Forgejo, Gitea, or GitLab. Once connected, any pull request (GitLab: merge request) whose branch name or title contains an issue identifier (for example `MUL-123`), or whose body names one after a closing keyword (`Closes MUL-123`), is auto-linked to that [issue](/issues) and appears under **Pull requests** in the issue sidebar. When every PR linked to the issue is merged, the issue moves to the status the workspace chose (**Done** by default). Open blockers prevent automatic moves to any `done` status. CI for the head commit shows as a checks bar on the card.
 
 These providers run alongside GitHub, and a workspace can connect several of them.
 

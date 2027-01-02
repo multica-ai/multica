@@ -65,7 +65,7 @@ Atribuições e comentários conduzem a passagem de trabalho, e a tarefa preserv
 1. **O agente escreve o código.** Atribua a tarefa a um agente. Por padrão, ele muda o status para `in_progress` ao começar. Ao entregar, publica o resultado em um comentário, geralmente com o link do pull request, e muda o status para `in_review`.
 2. **Um colega revisa.** O revisor lê o registro de execução e o PR vinculado na tarefa. Com a [integração com o GitHub](/github-integration), a tarefa mostra o estado do PR, resultados de CI e conflitos.
 3. **Um agente corrige os comentários da revisão.** O revisor responde na tarefa e menciona o agente com `@` — ou outro agente — indicando o que ajustar. O agente mencionado assume a mesma tarefa com toda a discussão. Se ele ainda estiver trabalhando, a resposta pode [entrar na execução atual](/mentioning-agents#steer-a-running-agent).
-4. **O trabalho é encerrado.** Por padrão, agentes param em `in_review`; o status `done` fica a cargo de uma pessoa ou da integração com o GitHub, que por padrão move a tarefa para `done` assim que todos os PRs vinculados são mesclados.
+4. **O trabalho é encerrado.** Por padrão, agentes param em `in_review`; o status `done` fica a cargo de uma pessoa ou da integração com o GitHub, que por padrão move a tarefa para `done` se todos os PRs vinculados forem mesclados e não houver bloqueios pendentes.
 
 Para tornar as etapas fixas em vez de improvisadas, use um [fluxo de trabalho](/workflows). Cada status pode entregar a tarefa a um agente ou a um membro, com instruções para aquela etapa, além de **Ao concluir, mover para** e **Se rejeitado, devolver para**. Mover uma tarefa para Revisão passa então a entregá-la ao agente revisor, e uma rejeição a devolve para Desenvolvimento.
 

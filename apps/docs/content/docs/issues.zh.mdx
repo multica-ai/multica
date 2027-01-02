@@ -106,7 +106,7 @@ import { DeliverablesDemo } from "@/components/demos/deliverables-demo";
 两个变化由系统执行：
 
 - 执行失败，且该任务没有其他执行、也没有触发重试时，`in_progress` 回到 `todo`。
-- 任务的所有关联 PR 都合并时，任务改为工作区选定的状态（默认 `done`），除非工作区设置为不改变，或该任务设置了合并后不改状态。详见 [GitHub 集成](/github-integration)。
+- 任务的所有关联 PR 都合并时，任务改为工作区选定的状态（默认 `done`），除非工作区设置为不改变，或该任务设置了合并后不改状态。还有未结束的前置任务时，合并 PR 不会自动将任务改为任何 `done` 类别的状态。详见 [GitHub 集成](/github-integration)。
 </Callout>
 
 ### 自定义状态

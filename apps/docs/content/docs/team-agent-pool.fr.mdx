@@ -65,7 +65,7 @@ L'assignation et les commentaires portent le passage de relais, et la tâche gar
 1. **L'agent écrit le code.** Assignez la tâche à un agent. Par défaut, il passe la tâche à `in_progress` au démarrage. Il publie le résultat en commentaire, généralement avec un lien vers une pull request, puis passe la tâche à `in_review`.
 2. **Un collègue relit.** Le relecteur consulte sur la tâche le journal d'exécution et la PR liée. Avec l'[intégration GitHub](/github-integration), la tâche affiche l'état de la PR, les résultats de CI et les conflits.
 3. **Un agent corrige les remarques.** Le relecteur répond sur la tâche et @mentionne l'agent, ou un autre agent, en précisant quoi changer. L'agent mentionné reprend la même tâche avec toute la discussion. S'il travaille encore, la réponse peut [rejoindre son exécution en cours](/mentioning-agents#réorienter-un-agent-en-cours-dexécution).
-4. **Le travail se clôt.** Par défaut, les agents s'arrêtent à `in_review` ; `done` revient à une personne, ou à l'intégration GitHub, qui par défaut passe la tâche en `done` une fois toutes les PR liées fusionnées.
+4. **Le travail se clôt.** Par défaut, les agents s'arrêtent à `in_review` ; `done` revient à une personne, ou à l'intégration GitHub, qui par défaut passe la tâche en `done` si toutes les PR liées sont fusionnées et que plus aucune tâche ne la bloque.
 
 Pour figer ces étapes plutôt que de les improviser, utilisez un [workflow](/workflows). Chaque statut peut confier la tâche à un agent ou à un membre, avec des instructions pour cette étape, ainsi que **Une fois terminé, passer à** et **En cas de rejet, renvoyer à**. Faire entrer une tâche en Revue la confie alors à l'agent de revue, et un rejet la renvoie en Développement.
 
