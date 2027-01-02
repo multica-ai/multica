@@ -3377,6 +3377,20 @@ describe("workspace quick links", () => {
   });
 });
 
+describe("listWorkspaceLinks response handling", () => {
+  it.each([{}, { links: [{}] }])("does not treat a malformed catalog as empty: %j", async (body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(body)));
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.listWorkspaceLinks(undefined, { workspaceId: "ws-a" })).rejects.toThrow("Invalid quick links response");
+  });
+
+  it("accepts an explicitly empty catalog", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ links: [] })));
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.listWorkspaceLinks(undefined, { workspaceId: "ws-a" })).resolves.toEqual([]);
+  });
+});
+
 describe("importSkillArchive", () => {
   it("pins archive upload and CSRF retry headers to the original workspace", async () => {
     setCurrentWorkspace("workspace-a", "ws-1");

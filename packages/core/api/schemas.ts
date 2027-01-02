@@ -1111,7 +1111,7 @@ export const WorkspaceLinkSchema = z
   }));
 
 export const WorkspaceLinksSchema = z
-  .object({ links: z.array(WorkspaceLinkSchema).default([]) })
+  .object({ links: z.array(WorkspaceLinkSchema) })
   .loose();
 
 export const EMPTY_WORKSPACE_LINK = {

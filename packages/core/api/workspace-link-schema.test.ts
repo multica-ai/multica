@@ -44,14 +44,9 @@ describe("workspace link response compatibility", () => {
       parseWithFallback<WorkspaceLink>(raw, WorkspaceLinkSchema, EMPTY_WORKSPACE_LINK, { endpoint: "test" }),
     ).toBe(EMPTY_WORKSPACE_LINK);
   });
-  it("rejects malformed catalogs", () => {
-    expect(
-      parseWithFallback<{ links: WorkspaceLink[] }>(
-        { links: [{}] },
-        WorkspaceLinksSchema,
-        { links: [] },
-        { endpoint: "test" },
-      ),
-    ).toEqual({ links: [] });
+  it("distinguishes malformed catalogs from a valid empty list", () => {
+    expect(WorkspaceLinksSchema.safeParse({ links: [{}] }).success).toBe(false);
+    expect(WorkspaceLinksSchema.safeParse({}).success).toBe(false);
+    expect(WorkspaceLinksSchema.parse({ links: [], extra: true }).links).toEqual([]);
   });
 });

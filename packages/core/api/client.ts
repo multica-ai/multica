@@ -6674,9 +6674,12 @@ export class ApiClient {
   async listWorkspaceLinks(projectId: string | undefined, scope: WorkspaceScope): Promise<WorkspaceLink[]> {
     const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
     const raw = await this.fetch<unknown>(`/api/links${query}`, { headers: workspaceHeader(scope) });
-    return parseWithFallback(raw, WorkspaceLinksSchema, { links: [] }, {
+    const catalog = parseWithFallback<{ links: WorkspaceLink[] } | null>(raw, WorkspaceLinksSchema, null, {
       endpoint: "GET /api/links",
-    }).links;
+    });
+    // Only an explicitly empty, valid response proves that saved links are gone.
+    if (!catalog) throw new Error("Invalid quick links response");
+    return catalog.links;
   }
 
   private workspaceLinkPayload(data: Partial<WorkspaceLinkInput>) {
