@@ -408,7 +408,7 @@ func (o *Outbound) WaitWithTimeout(timeout time.Duration) bool {
 // errors.
 func (o *Outbound) handleTaskMessage(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
-	if !ok || !isChatRun(e) {
+	if !ok || payload.Subagent != nil || !isChatRun(e) {
 		return
 	}
 	// A chat is not one of the people the agent shows its tool details to,

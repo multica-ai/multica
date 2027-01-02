@@ -53,6 +53,8 @@ Les étapes d'installation se trouvent dans [Installer les outils de codage IA](
 | ZeroClaw | `zeroclaw` | ✓ | — | — | — |
 | ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
 
+Quand le moteur Hermes signale des sessions enfants via ACP v1, le journal d’exécution regroupe les activités par sous-agent. Le parent peut répondre alors qu’un sous-agent travaille encore. Multica attend son retour au repos pendant deux minutes au maximum, dans la limite du délai de l’exécution. Si l’état reste incertain, l’attente est brève. En cas d’interruption du suivi, l’exécution le signale et le résultat du sous-agent reste à confirmer.
+
 <Callout type="info">
 Gemini CLI n'est pas pris en charge. Il a été retiré des outils intégrés : une page qui cite Gemini parmi les outils que Multica exécute n'est plus à jour.
 </Callout>

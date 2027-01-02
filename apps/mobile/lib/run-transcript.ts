@@ -1,4 +1,5 @@
-import type { AgentTask, TaskMessagePayload } from "@multica/core/types";
+import { sameSubagentStream, transcriptMessages } from "@multica/core/agents/transcript";
+import type { AgentTask, TaskMessagePayload, TaskSubagent } from "@multica/core/types";
 import { redactSecrets } from "@multica/core/security/redact-secrets";
 import { failureReasonKey } from "./failure-reason-label";
 
@@ -38,12 +39,14 @@ export function buildRunTranscript(
   messages: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
   const items: TaskMessagePayload[] = [];
-  for (const message of [...messages].sort((a, b) => a.seq - b.seq)) {
+  for (const message of transcriptMessages(messages)) {
     const previous = items[items.length - 1];
     if (
       previous &&
       (message.type === "text" || message.type === "thinking") &&
-      previous.type === message.type
+      previous.type === message.type &&
+      previous.task_id === message.task_id &&
+      sameSubagentStream(previous.subagent, message.subagent)
     ) {
       previous.content = `${previous.content ?? ""}${message.content ?? ""}`;
       previous.created_at = message.created_at ?? previous.created_at;
@@ -59,7 +62,10 @@ export function buildRunTranscript(
   }));
 }
 
+type SubagentGroup = { kind: "subagent"; task_id: string; seq: number; child: TaskSubagent; entries: RunTranscriptEntry[] };
+
 export type RunTranscriptEntry =
+  | SubagentGroup
   | { kind: "message"; task_id: string; seq: number; message: TaskMessagePayload }
   | { kind: "tool"; task_id: string; seq: number; call?: TaskMessagePayload; result?: TaskMessagePayload };
 
@@ -68,12 +74,27 @@ export function buildRunTranscriptEntries(messages: readonly TaskMessagePayload[
   const entries: RunTranscriptEntry[] = [];
   const pending = new Map<string, Extract<RunTranscriptEntry, { kind: "tool" }>>();
 
+  const children = new Map<string, SubagentGroup>();
   for (const message of buildRunTranscript(messages)) {
+    const child = message.subagent;
+    let target = entries;
+    if (child) {
+      const id = JSON.stringify([message.task_id, child.session_id]);
+      let group = children.get(id);
+      if (!group) {
+        group = { kind: "subagent", task_id: message.task_id, seq: message.seq, child, entries: [] };
+        entries.push(group);
+        children.set(id, group);
+      }
+      group.child = child;
+      target = group.entries;
+      if (message.type === "subagent" && !message.content) continue;
+    }
     // Missing IDs stay unpaired rather than guessing which parallel call won.
-    const key = message.call_id ? `${message.task_id}:${message.call_id}` : null;
+    const key = message.call_id ? JSON.stringify([message.task_id, child?.session_id, message.call_id]) : null;
     if (message.type === "tool_use") {
       const entry = { kind: "tool" as const, task_id: message.task_id, seq: message.seq, call: message };
-      entries.push(entry);
+      target.push(entry);
       if (key) pending.set(key, entry);
     } else if (message.type === "tool_result") {
       const call = key ? pending.get(key) : undefined;
@@ -81,10 +102,10 @@ export function buildRunTranscriptEntries(messages: readonly TaskMessagePayload[
         call.result = message;
         pending.delete(key);
       } else {
-        entries.push({ kind: "tool", task_id: message.task_id, seq: message.seq, result: message });
+        target.push({ kind: "tool", task_id: message.task_id, seq: message.seq, result: message });
       }
     } else {
-      entries.push({ kind: "message", task_id: message.task_id, seq: message.seq, message });
+      target.push({ kind: "message", task_id: message.task_id, seq: message.seq, message });
     }
   }
   return entries;

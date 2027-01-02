@@ -540,3 +540,56 @@ func TestReportTaskMessagesRejectsOversizedIdempotencyKeyAtomically(t *testing.T
 		t.Fatalf("persisted %d rows before validation failed", n)
 	}
 }
+
+func TestReportTaskMessagesSubagentReplay(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	id := seedBatchTask(t, "child-replay")
+	taskID := util.MustParseUUID(id)
+	shared := testHandler.Bus
+	testHandler.Bus = events.New()
+	t.Cleanup(func() { testHandler.Bus = shared })
+	var live []protocol.TaskMessagePayload
+	testHandler.Bus.Subscribe(protocol.EventTaskMessage, func(e events.Event) {
+		if e.TaskID == id {
+			live = append(live, e.Payload.(protocol.TaskMessagePayload))
+		}
+	})
+	child := protocol.TaskSubagent{SessionID: "a", ParentSessionID: "root", Title: "Sc\x00out", State: "running"}
+	batch := []any{
+		map[string]any{"seq": 1, "type": "text", "content": "parent"},
+		map[string]any{"seq": 2, "type": "subagent", "subagent": child},
+		map[string]any{"seq": 3, "type": "text", "content": "child", "subagent": child},
+		map[string]any{"seq": 4, "type": "tool_use", "tool": "Read", "input": map[string]any{"path": "notes"}, "subagent": child},
+	}
+	testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, id, batch)).Want(http.StatusOK)
+	rows, err := testHandler.Queries.ListTaskMessages(t.Context(), taskID)
+	if err != nil || len(rows) != 4 || len(live) != 4 {
+		t.Fatalf("db=%d live=%d err=%v", len(rows), len(live), err)
+	}
+	for i, row := range rows {
+		replay := taskMessageToPayload(row, id, "")
+		if i == 0 {
+			if replay.Subagent != nil || live[i].Subagent != nil {
+				t.Fatal("parent tagged as child")
+			}
+			continue
+		}
+		if replay.Subagent == nil || live[i].Subagent == nil || *replay.Subagent != *live[i].Subagent || replay.Subagent.SessionID != "a" || replay.Subagent.ParentSessionID != "root" || replay.Subagent.Title != "Scout" {
+			t.Fatalf("row %d: %+v", i, replay.Subagent)
+		}
+	}
+	hidden := live[3].WithoutToolDetails()
+	if hidden.Input != nil || !hidden.DetailsHidden || hidden.Subagent == nil {
+		t.Fatal("tool detail policy lost")
+	}
+	reply, err := testHandler.Queries.ListTaskReplyFragments(t.Context(), taskID)
+	if err != nil || len(reply) != 1 || reply[0].Content != "parent" {
+		t.Fatalf("reply contains child events: %+v %v", reply, err)
+	}
+	progress, err := testHandler.Queries.ListTaskProgressSince(t.Context(), db.ListTaskProgressSinceParams{TaskID: taskID})
+	if err != nil || len(progress) > 0 {
+		t.Fatalf("child in channel progress: %+v %v", progress, err)
+	}
+}

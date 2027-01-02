@@ -51,9 +51,10 @@ WITH async_commit AS (
         unnest($8::text[]) AS input,
         unnest($9::text[]) AS output,
         unnest($10::text[]) AS created_at,
-        unnest($11::text[]) AS output_truncated
+        unnest($11::text[]) AS subagent,
+        unnest($12::text[]) AS output_truncated
 ), inserted AS (
-    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id)
+    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent)
     SELECT
         m.id,
         $1::uuid,
@@ -65,14 +66,15 @@ WITH async_commit AS (
         NULLIF(m.output, ''),
         COALESCE(NULLIF(m.created_at, '')::timestamptz, now()),
         NULLIF(m.output_truncated, '')::bool,
-        NULLIF(m.call_id, '')
+        NULLIF(m.call_id, ''),
+        NULLIF(m.subagent, '')::jsonb
     FROM incoming AS m
     CROSS JOIN async_commit
     CROSS JOIN live_task
     ON CONFLICT (id) DO NOTHING
-    RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+    RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent
 )
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM inserted ORDER BY seq ASC
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent FROM inserted ORDER BY seq ASC
 `
 
 type CreateTaskMessagesParams struct {
@@ -86,6 +88,7 @@ type CreateTaskMessagesParams struct {
 	Inputs            []string      `json:"inputs"`
 	Outputs           []string      `json:"outputs"`
 	CreatedAts        []string      `json:"created_ats"`
+	Subagents         []string      `json:"subagents"`
 	OutputTruncations []string      `json:"output_truncations"`
 }
 
@@ -101,6 +104,7 @@ type CreateTaskMessagesRow struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	OutputTruncated pgtype.Bool        `json:"output_truncated"`
 	CallID          pgtype.Text        `json:"call_id"`
+	Subagent        []byte             `json:"subagent"`
 }
 
 // The only writer of task_message: persists a whole daemon-reported batch in
@@ -174,6 +178,7 @@ func (q *Queries) CreateTaskMessages(ctx context.Context, arg CreateTaskMessages
 		arg.Inputs,
 		arg.Outputs,
 		arg.CreatedAts,
+		arg.Subagents,
 		arg.OutputTruncations,
 	)
 	if err != nil {
@@ -195,6 +200,7 @@ func (q *Queries) CreateTaskMessages(ctx context.Context, arg CreateTaskMessages
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.Subagent,
 		); err != nil {
 			return nil, err
 		}
@@ -331,7 +337,7 @@ func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID
 }
 
 const listTaskMessages = `-- name: ListTaskMessages :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent FROM task_message
 WHERE task_id = $1
 ORDER BY seq ASC
 `
@@ -357,6 +363,7 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.Subagent,
 		); err != nil {
 			return nil, err
 		}
@@ -369,7 +376,7 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 }
 
 const listTaskMessagesSince = `-- name: ListTaskMessagesSince :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC
 `
@@ -400,6 +407,7 @@ func (q *Queries) ListTaskMessagesSince(ctx context.Context, arg ListTaskMessage
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.Subagent,
 		); err != nil {
 			return nil, err
 		}
@@ -414,6 +422,7 @@ func (q *Queries) ListTaskMessagesSince(ctx context.Context, arg ListTaskMessage
 const listTaskProgressSince = `-- name: ListTaskProgressSince :many
 SELECT seq, type, tool, content, input FROM task_message
 WHERE task_id = $1
+  AND subagent IS NULL
   AND seq > $2
   AND type IN ('tool_use', 'thinking', 'error')
 ORDER BY seq ASC
@@ -467,7 +476,7 @@ func (q *Queries) ListTaskProgressSince(ctx context.Context, arg ListTaskProgres
 const listTaskReplyFragments = `-- name: ListTaskReplyFragments :many
 SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS content
 FROM task_message
-WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
+WHERE task_id = $1 AND subagent IS NULL AND type IN ('text', 'tool_use', 'error')
 ORDER BY seq ASC
 `
 

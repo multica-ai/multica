@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestExecuteAndDrain_ScopesToolCallIdentity(t *testing.T) {
@@ -68,5 +69,47 @@ func TestExecuteAndDrain_ScopesToolCallIdentity(t *testing.T) {
 		if _, ok := batch[6]["call_id"]; ok {
 			t.Fatal("must not invent an identity when the provider supplies none")
 		}
+	}
+}
+
+func TestExecuteAndDrain_SubagentIdentity(t *testing.T) {
+	d, rec := newTranscriptRecorder(t)
+	var seq atomic.Int32
+	a := &protocol.TaskSubagent{SessionID: "a", ParentSessionID: "root", Title: "Scout"}
+	b := &protocol.TaskSubagent{SessionID: "b", ParentSessionID: "a", Title: "Scout"}
+	for range 2 {
+		messages := make(chan agent.Message, 10)
+		messages <- agent.Message{Type: agent.MessageSubagent, Subagent: a}
+		messages <- agent.Message{Type: agent.MessageText, Content: "parent"}
+		messages <- agent.Message{Type: agent.MessageText, Content: "child", Subagent: a}
+		messages <- agent.Message{Type: agent.MessageText, Content: "nested", Subagent: b}
+		messages <- agent.Message{Type: agent.MessageToolUse, CallID: "x", Tool: "Parent"}
+		messages <- agent.Message{Type: agent.MessageToolUse, CallID: "x", Tool: "Read", Subagent: a}
+		messages <- agent.Message{Type: agent.MessageToolResult, CallID: "x", Subagent: a}
+		messages <- agent.Message{Type: agent.MessageToolResult, CallID: "x"}
+		close(messages)
+		results := make(chan agent.Result, 1)
+		results <- agent.Result{Status: "completed"}
+		close(results)
+		backend := sessionBackend{session: &agent.Session{Messages: messages, Result: results}}
+		if _, _, err := d.executeAndDrain(t.Context(), backend, "p", agent.ExecOptions{}, slog.Default(), "subagents", "", &seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := rec.snapshot()
+	slices.SortFunc(rows, func(a, b TaskMessageData) int { return a.Seq - b.Seq })
+	if len(rows) != 16 {
+		t.Fatalf("got %d rows", len(rows))
+	}
+	for _, r := range [][]TaskMessageData{rows[:8], rows[8:]} {
+		if r[0].Type != "subagent" || r[1].Content != "parent" || r[1].Subagent != nil || r[2].Content != "child" || r[3].Content != "nested" || r[0].Subagent.SessionID != r[2].Subagent.SessionID || r[3].Subagent.ParentSessionID != r[2].Subagent.SessionID {
+			t.Fatalf("lost scope: %+v", r)
+		}
+		if r[4].CallID == r[5].CallID || r[4].CallID != r[7].CallID || r[5].CallID != r[6].CallID || r[6].Tool != "Read" || r[7].Tool != "Parent" || r[6].Subagent.SessionID != r[2].Subagent.SessionID {
+			t.Fatalf("crossed calls: %+v", r)
+		}
+	}
+	if rows[0].Subagent.SessionID == rows[8].Subagent.SessionID {
+		t.Fatal("retry reused child identity")
 	}
 }

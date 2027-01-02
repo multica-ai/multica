@@ -403,14 +403,28 @@ type ChatQuickActionsPayload struct {
 	Failed bool `json:"failed,omitempty"`
 }
 
+// TaskSubagent is an immutable snapshot attached to each child event. The
+// daemon assigns opaque session IDs per execution, including same-run retries.
+// The immediate parent may itself be a child.
+type TaskSubagent struct {
+	SessionID       string `json:"session_id"`
+	ParentSessionID string `json:"parent_session_id"`
+	Title           string `json:"title,omitempty"`
+	State           string `json:"state,omitempty"`
+	StopReason      string `json:"stop_reason,omitempty"`
+	Event           string `json:"event,omitempty"`
+	MessageID       string `json:"message_id,omitempty"`
+}
+
 // TaskMessagePayload represents a single agent execution message (tool call, text, etc.)
 type TaskMessagePayload struct {
+	Subagent *TaskSubagent `json:"subagent,omitempty"`
 	// CallID is an opaque tool-call identity scoped to one backend execution.
 	CallID  string         `json:"call_id,omitempty"`
 	TaskID  string         `json:"task_id"`
 	IssueID string         `json:"issue_id,omitempty"`
 	Seq     int            `json:"seq"`
-	Type    string         `json:"type"`              // "text", "thinking", "tool_use", "tool_result", "error", "notice"
+	Type    string         `json:"type"`              // "text", "thinking", "tool_use", "tool_result", "error", "notice", "subagent"
 	Tool    string         `json:"tool,omitempty"`    // tool name for tool_use/tool_result
 	Content string         `json:"content,omitempty"` // text content
 	Input   map[string]any `json:"input,omitempty"`   // tool input (tool_use only)

@@ -1504,7 +1504,7 @@ function AssistantMessage({
   // array reference when a duplicate event arrives, so this recomputes only
   // when a genuinely new message lands.
   const timeline: ChatTimelineItem[] = useMemo(
-    () => transformTimeline(buildTimeline(taskMessages ?? []), transformContent),
+    () => transformTimeline(buildTimeline((taskMessages ?? []).filter((msg) => !msg.subagent && msg.type !== "subagent")), transformContent),
     [taskMessages, transformContent],
   );
   // Avoid showing duplicate elapsed time when the ThinkingStream header above

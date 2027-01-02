@@ -53,6 +53,8 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 | ZeroClaw | `zeroclaw` | ✓ | — | — | — |
 | ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
 
+Quando o runtime do Hermes informa sessões filhas via ACP v1, o registro da execução agrupa a atividade por subagente. O agente principal pode responder enquanto um subagente ainda trabalha. O Multica aguarda até dois minutos pelo estado ocioso, respeitando o tempo limite da execução. Se o estado for incerto, a espera é breve. Caso o rastreamento termine antes disso, a execução indica que ele ficou incompleto e o resultado do subagente permanece sem confirmação.
+
 <Callout type="info">
 O Gemini CLI não é compatível. Ele foi removido das ferramentas nativas, portanto qualquer página que liste o Gemini entre as ferramentas executadas pelo Multica está desatualizada.
 </Callout>

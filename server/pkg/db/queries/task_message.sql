@@ -147,9 +147,10 @@ WITH async_commit AS (
         unnest(sqlc.arg('inputs')::text[]) AS input,
         unnest(sqlc.arg('outputs')::text[]) AS output,
         unnest(sqlc.arg('created_ats')::text[]) AS created_at,
+        unnest(sqlc.arg('subagents')::text[]) AS subagent,
         unnest(sqlc.arg('output_truncations')::text[]) AS output_truncated
 ), inserted AS (
-    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id)
+    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, subagent)
     SELECT
         m.id,
         sqlc.arg('task_id')::uuid,
@@ -161,7 +162,8 @@ WITH async_commit AS (
         NULLIF(m.output, ''),
         COALESCE(NULLIF(m.created_at, '')::timestamptz, now()),
         NULLIF(m.output_truncated, '')::bool,
-        NULLIF(m.call_id, '')
+        NULLIF(m.call_id, ''),
+        NULLIF(m.subagent, '')::jsonb
     FROM incoming AS m
     CROSS JOIN async_commit
     CROSS JOIN live_task
@@ -189,6 +191,7 @@ ORDER BY seq ASC;
 -- shows, and routinely the largest column in the table.
 SELECT seq, type, tool, content, input FROM task_message
 WHERE task_id = @task_id
+  AND subagent IS NULL
   AND seq > @after_seq
   AND type IN ('tool_use', 'thinking', 'error')
 ORDER BY seq ASC;
@@ -253,5 +256,5 @@ WHERE id = @id AND result IS NOT NULL;
 -- paragraph boundaries without loading arguments, results, or reasoning.
 SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS content
 FROM task_message
-WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
+WHERE task_id = $1 AND subagent IS NULL AND type IN ('text', 'tool_use', 'error')
 ORDER BY seq ASC;
