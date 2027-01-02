@@ -4071,7 +4071,7 @@ describe("agent list", () => {
   });
 
   it("does not advertise it when reading one agent", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "agent-1" }), {
       status: 200, headers: { "Content-Type": "application/json" },
     }));
     vi.stubGlobal("fetch", fetchMock);

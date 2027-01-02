@@ -585,6 +585,8 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	if daemonHub != nil {
 		taskSvc.TerminalWakeup = daemonHub
 	}
+	modelCatalogCache := NewInMemoryModelCatalogCache()
+	taskSvc.LiveRuntimeModels = LiveRuntimeModelsFromCache(modelCatalogCache)
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
 	// Chat follow-up suggestions and Project chat rolling summaries run through
@@ -614,7 +616,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		Restarts:                     NewRestartStore(nil),
 		UpdateStore:                  NewInMemoryUpdateStore(),
 		ModelListStore:               NewInMemoryModelListStore(),
-		ModelCatalogCache:            NewInMemoryModelCatalogCache(),
+		ModelCatalogCache:            modelCatalogCache,
 		LocalSkillListStore:          NewInMemoryLocalSkillListStore(),
 		LocalSkillImportStore:        NewInMemoryLocalSkillImportStore(),
 		GithubStarRelayStore:         NewInMemoryGithubStarRelayStore(),
@@ -1367,6 +1369,7 @@ func issueFromWorkspaceWithoutDescriptionRow(r db.GetIssueInWorkspaceWithoutDesc
 		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
 		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
 		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+		RuntimeOwnerUserID: r.RuntimeOwnerUserID, RuntimeOwnerUpdatedAt: r.RuntimeOwnerUpdatedAt,
 	}
 }
 
@@ -1384,6 +1387,7 @@ func issueFromByNumberWithoutDescriptionRow(r db.GetIssueByNumberWithoutDescript
 		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
 		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
 		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+		RuntimeOwnerUserID: r.RuntimeOwnerUserID, RuntimeOwnerUpdatedAt: r.RuntimeOwnerUpdatedAt,
 	}
 }
 

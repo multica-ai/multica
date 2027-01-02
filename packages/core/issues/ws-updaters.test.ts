@@ -1691,4 +1691,35 @@ describe("sidebar issue lists", () => {
       expect(invalidated(otherTree)).toBe(false);
     });
   });
+
+  it("clears cached runtime_owner_user_id when issue:updated omits it on reset", () => {
+    qc.setQueryData(issueKeys.detail(WS_ID, ISSUE_ID), {
+      ...otherIssue,
+      id: ISSUE_ID,
+      revision: 7,
+      runtime_owner_user_id: "user-bob",
+    });
+
+    onIssueUpdated(
+      qc,
+      WS_ID,
+      { id: ISSUE_ID, revision: 8, creator_id: "user-alice" },
+      { runtimeOwnerChanged: true },
+    );
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.runtime_owner_user_id).toBeNull();
+
+    qc.setQueryData(issueKeys.detail(WS_ID, ISSUE_ID), {
+      ...otherIssue,
+      id: ISSUE_ID,
+      revision: 9,
+      runtime_owner_user_id: "user-bob",
+    });
+    // Full snapshot omitting runtime_owner_user_id (even without runtimeOwnerChanged) still clears it.
+    onIssueUpdated(qc, WS_ID, {
+      id: ISSUE_ID,
+      revision: 10,
+      creator_id: "user-alice",
+    });
+    expect(qc.getQueryData<Issue>(issueKeys.detail(WS_ID, ISSUE_ID))?.runtime_owner_user_id).toBeNull();
+  });
 });

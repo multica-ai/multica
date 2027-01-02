@@ -57,17 +57,18 @@ type TimelineEntry struct {
 	ReplyActions     json.RawMessage `json:"reply_actions,omitempty"`
 	ReplyActionsText *string         `json:"reply_actions_text,omitempty"`
 	// Server-stamped external write source (e.g. "mcp") and client label snapshot.
-	ActorSource      *string              `json:"actor_source,omitempty"`
-	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
-	Reactions        []ReactionResponse   `json:"reactions,omitempty"`
-	Attachments      []AttachmentResponse `json:"attachments,omitempty"`
-	ResolvedAt       *string              `json:"resolved_at,omitempty"`
-	ResolvedByType   *string              `json:"resolved_by_type,omitempty"`
-	ResolvedByID     *string              `json:"resolved_by_id,omitempty"`
-	PinnedAt         *string              `json:"pinned_at,omitempty"`
-	PinnedByType     *string              `json:"pinned_by_type,omitempty"`
-	PinnedByID       *string              `json:"pinned_by_id,omitempty"`
-	SourceTaskID     *string              `json:"source_task_id,omitempty"`
+	ActorSource       *string                   `json:"actor_source,omitempty"`
+	ActorSourceLabel  *string                   `json:"actor_source_label,omitempty"`
+	Reactions         []ReactionResponse        `json:"reactions,omitempty"`
+	Attachments       []AttachmentResponse      `json:"attachments,omitempty"`
+	ResolvedAt        *string                   `json:"resolved_at,omitempty"`
+	ResolvedByType    *string                   `json:"resolved_by_type,omitempty"`
+	ResolvedByID      *string                   `json:"resolved_by_id,omitempty"`
+	PinnedAt          *string                   `json:"pinned_at,omitempty"`
+	PinnedByType      *string                   `json:"pinned_by_type,omitempty"`
+	PinnedByID        *string                   `json:"pinned_by_id,omitempty"`
+	SourceTaskID      *string                   `json:"source_task_id,omitempty"`
+	SourceTaskRuntime *CommentSourceTaskRuntime `json:"source_task_runtime,omitempty"`
 	// Set only on a tombstone: a comment deleted while it still had replies.
 	DeletedAt *string `json:"deleted_at,omitempty"`
 	// Supplements lists every running turn this comment steered; the single
@@ -346,6 +347,7 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 	reactions := h.groupReactions(r, ids)
 	attachments := h.groupAttachments(r, ids)
 	supplements := h.listCommentSupplements(r.Context(), comments[0].WorkspaceID, ids)
+	sourceTaskRuntimes := h.loadCommentSourceTaskRuntimes(r.Context(), comments[0].WorkspaceID, comments)
 
 	out := make([]TimelineEntry, len(comments))
 	for i, c := range comments {
@@ -383,6 +385,9 @@ func (h *Handler) commentsToEntries(r *http.Request, comments []db.Comment) []Ti
 			PinnedByID:              uuidToPtr(c.PinnedByID),
 			SourceTaskID:            uuidToPtr(c.SourceTaskID),
 			DeletedAt:               timestampToPtr(c.DeletedAt),
+		}
+		if c.SourceTaskID.Valid && !c.DeletedAt.Valid && sourceTaskRuntimes != nil {
+			out[i].SourceTaskRuntime = sourceTaskRuntimes[uuidToString(c.SourceTaskID)]
 		}
 		if receipts := supplements[cid]; len(receipts) > 0 {
 			out[i].Supplements = receipts

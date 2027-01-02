@@ -66,6 +66,10 @@ import {
   ListPropertiesResponseSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   RuntimeModelListRequestSchema,
+  AgentRuntimeConfigSummarySchema,
+  UserRuntimePreferenceSchema,
+  MALFORMED_USER_RUNTIME_PREFERENCE,
+  RuntimeConfigHintSchema,
   SearchProjectsResponseSchema,
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
@@ -3376,5 +3380,104 @@ describe("IssueWaitingSummaryRowSchema", () => {
     expect(blockerRow.agent_id).toBe("");
     // Unknown/system-only condition shapes catch cleanly to null while waiting_source drives the badge label.
     expect(blockerRow.condition).toBeNull();
+  });
+});
+
+describe("user preference schemas", () => {
+  it("accepts user_preference source on AgentRuntimeConfigSummarySchema and preference source on RuntimeConfigHintSchema", () => {
+    const parsedSummary = AgentRuntimeConfigSummarySchema.parse({
+      recommended: {
+        cli: "cursor",
+        runtime_id: "",
+        model: "composer-2.5",
+        thinking_level: "medium",
+        max_concurrent_tasks: 2,
+        editable: false,
+      },
+      current: {
+        runtime_id: "rt-codex",
+        model: "gpt-5.4",
+        thinking_level: "high",
+        service_tier: "priority",
+        max_concurrent_tasks: 4,
+        strategy: "recommended",
+        source: "user_preference",
+        persisted: false,
+        editable: true,
+        notice_required: false,
+        resolution_status: "ready",
+      },
+    });
+    expect(parsedSummary.current.source).toBe("user_preference");
+
+    const hint = RuntimeConfigHintSchema.parse({
+      kind: "agent",
+      should_show: false,
+      runtime_name: "Codex Local",
+      model_label: "gpt-5.4",
+      source: "preference",
+    });
+    expect(hint).toMatchObject({ kind: "agent", source: "preference" });
+  });
+
+  it("parses complete UserRuntimePreference payloads and falls back cleanly on malformed data", () => {
+    const parsed = UserRuntimePreferenceSchema.parse({
+      runtime_id: "rt-codex",
+      model: "gpt-5.4",
+      thinking_level: "high",
+      service_tier: "priority",
+      max_concurrent_tasks: 4,
+      prioritize_over_recommended: true,
+      persisted: true,
+      editable: true,
+      resolution_status: "ready",
+    });
+    expect(parsed).toMatchObject({
+      runtime_id: "rt-codex",
+      model: "gpt-5.4",
+      thinking_level: "high",
+      service_tier: "priority",
+      max_concurrent_tasks: 4,
+      prioritize_over_recommended: true,
+      persisted: true,
+      editable: true,
+      resolution_status: "ready",
+    });
+
+    expect(
+      parseWithFallback(
+        { max_concurrent_tasks: "invalid" },
+        UserRuntimePreferenceSchema,
+        MALFORMED_USER_RUNTIME_PREFERENCE,
+        { endpoint: "GET /api/runtime-preferences" },
+      ),
+    ).toEqual(MALFORMED_USER_RUNTIME_PREFERENCE);
+  });
+});
+
+describe("Issue & AgentTask runtime ownership fields", () => {
+  it("parses optional runtime_owner_user_id on Issue", () => {
+    const withOwner = IssueSchema.parse({
+      ...baseIssue,
+      runtime_owner_user_id: "user-2",
+    });
+    expect(withOwner.runtime_owner_user_id).toBe("user-2");
+
+    const withoutOwner = IssueSchema.parse(baseIssue);
+    expect(withoutOwner.runtime_owner_user_id).toBeUndefined();
+  });
+
+  it("parses optional execution_member_user_id on AgentTask", () => {
+    const task = AgentTaskSchema.parse({
+      id: "t-1",
+      issue_id: "issue-1",
+      agent_id: "agent-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      priority: 0,
+      execution_member_user_id: "user-exec",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    expect(task.execution_member_user_id).toBe("user-exec");
   });
 });

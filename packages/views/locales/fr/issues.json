@@ -841,6 +841,9 @@
     "task_rerun_agent": "a relancé {{name}}",
     "task_rerun": "a relancé ce ticket",
     "task_reassigned": "a transféré l’exécution en file de {{from}} vers {{to}}",
+    "runtime_owner_set": "a défini {{name}} comme propriétaire du runtime par défaut",
+    "runtime_owner_reset": "a rétabli le créateur du ticket comme propriétaire du runtime par défaut",
+    "runtime_owner_changed": "a modifié le propriétaire du runtime par défaut",
     "wakeup_enabled": "a activé le réveil : {{condition}} · réveiller {{agent}}",
     "wakeup_enabled_scheduled": "a activé le réveil pour {{agent}} : {{condition}}",
     "wakeup_disabled": "a désactivé le réveil : {{condition}} · réveiller {{agent}}",
@@ -1407,7 +1410,9 @@
       "recent_group": "Récents",
       "members_group": "Membres",
       "agents_group": "Agents",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Associez un runtime avant d'assigner du travail à cet agent",
+      "squad_runtime_required": "Associez un runtime au chef de ce squad avant d'assigner du travail"
     },
     "start_date": {
       "trigger_label": "Date de début",

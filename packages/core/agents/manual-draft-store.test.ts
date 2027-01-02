@@ -93,6 +93,7 @@ describe("manual agent drafts", () => {
     ["thinking level", { thinkingLevel: "high" }],
     ["service tier", { serviceTier: "priority" }],
     ["access scope", { permissionScope: "workspace" as const }],
+    ["max concurrent tasks", { maxConcurrentTasks: 8 }],
     ["skills", { skillIds: new Set(["skill-1"]) }],
     ["members", { memberIds: new Set(["member-1"]) }],
     ["teams", { teamIds: new Set(["team-1"]) }],
@@ -111,5 +112,29 @@ describe("manual agent drafts", () => {
     expect(
       manualDraftEntryHasContent({ ...entry(), runtimeId: "runtime-9" }),
     ).toBe(false);
+  });
+
+  it("ignores untouched preference baselines while keeping subsequent edits", () => {
+    const baseline = toStoredAgentDraft(
+      { ...EMPTY_AGENT_DRAFT, model: "gpt-5.4", maxConcurrentTasks: 9 },
+      null,
+    );
+    const matching = entry({
+      model: "gpt-5.4",
+      maxConcurrentTasks: 9,
+      defaultAvatarUrl: "/api/agent-avatars/v1/12.png",
+    });
+
+    expect(manualDraftEntryHasContent(matching, baseline)).toBe(false);
+    expect(
+      setManualDraftEntry({ byOwner: {} }, "blank", matching, baseline).byOwner,
+    ).toEqual({});
+
+    const edited = entry({ model: "gpt-5.4", maxConcurrentTasks: 4 });
+    expect(manualDraftEntryHasContent(edited, baseline)).toBe(true);
+    expect(
+      setManualDraftEntry({ byOwner: {} }, "blank", edited, baseline).byOwner
+        .blank?.draft.max_concurrent_tasks,
+    ).toBe(4);
   });
 });

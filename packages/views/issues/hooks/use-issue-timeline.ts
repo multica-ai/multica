@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback, useMemo } from "react";
+import type { CommentRoutingArgs } from "../../issues/components/comment-runtime-originator";
 import {
   useQuery,
   useQueryClient,
@@ -87,6 +88,8 @@ function applyCommentSnapshot(
             ...commentToTimelineEntry(comment),
             actor_name: entry.actor_name,
             actor_avatar_url: entry.actor_avatar_url,
+            source_task_runtime:
+              comment.source_task_runtime ?? entry.source_task_runtime,
           }
         : entry;
     }),
@@ -413,8 +416,10 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       suppressAgentIds?: string[],
       steerTaskIds?: string[],
       attachments?: Attachment[],
+      ...routingArgs: CommentRoutingArgs
     ): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
       try {
         const comment = await createComment({
           content,
@@ -423,6 +428,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           suppressAgentIds,
           steerTaskIds,
           authorId: userId,
+          requesterRuntimeAgentIds,
+          runtimeSourceTaskIds,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
@@ -442,8 +449,13 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       suppressAgentIds?: string[],
       steerTaskIds?: string[],
       attachments?: Attachment[],
+      ...routingArgs: CommentRoutingArgs
     ): Promise<string | false> => {
       if (!content.trim() || !userId) return false;
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
+      void attachmentIds;
+      void suppressAgentIds;
+      void steerTaskIds;
       try {
         const comment = await createComment({
           content,
@@ -454,6 +466,8 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           suppressAgentIds,
           steerTaskIds,
           authorId: userId,
+          requesterRuntimeAgentIds,
+          runtimeSourceTaskIds,
         });
         warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
         return comment.id;
@@ -543,13 +557,16 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
   );
 
   const editComment = useCallback(
-    async (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string) => {
+    async (commentId: string, content: string, attachmentIds: string[], suppressAgentIds?: string[], contentBase?: string, ...routingArgs: CommentRoutingArgs) => {
+      const [requesterRuntimeAgentIds, runtimeSourceTaskIds] = routingArgs;
       const comment = await updateComment({
         commentId,
         content,
         attachmentIds,
         suppressAgentIds,
         contentBase,
+        requesterRuntimeAgentIds,
+        runtimeSourceTaskIds,
       });
       warnUnhandledTriggers(comment?.trigger_outcomes, comment?.content);
     },

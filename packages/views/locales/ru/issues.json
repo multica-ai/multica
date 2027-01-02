@@ -898,6 +898,9 @@
     "task_rerun_agent": "перезапустил {{name}}",
     "task_rerun": "перезапустил задачу",
     "task_reassigned": "переключил запуск в очереди с {{from}} на {{to}}",
+    "runtime_owner_set": "переключил владельца рантайма по умолчанию на {{name}}",
+    "runtime_owner_reset": "вернул владельца рантайма по умолчанию автору задачи",
+    "runtime_owner_changed": "изменил владельца рантайма по умолчанию",
     "wakeup_enabled": "включил пробуждение: {{condition}} · разбудить {{agent}}",
     "wakeup_enabled_scheduled": "включил пробуждение для {{agent}}: {{condition}}",
     "wakeup_disabled": "отключил пробуждение: {{condition}} · разбудить {{agent}}",
@@ -1554,7 +1557,9 @@
       "recent_group": "Недавние",
       "members_group": "Участники",
       "agents_group": "Агенты",
-      "squads_group": "Команды"
+      "squads_group": "Команды",
+      "agent_runtime_required": "Привяжите среду выполнения, прежде чем назначать работу этому агенту",
+      "squad_runtime_required": "Привяжите среду выполнения к лидеру этой команды, прежде чем назначать работу"
     },
     "start_date": {
       "trigger_label": "Дата начала",

@@ -160,6 +160,8 @@ export interface IssueUpdatedPayload {
   // so these tell the realtime layer whose duplicate relations to refresh.
   duplicate_of_issue_id?: string | null;
   prev_duplicate_of_issue_id?: string | null;
+  runtime_owner_changed?: boolean;
+  prev_runtime_owner_user_id?: string | null;
 }
 
 export interface IssueDeletedPayload {

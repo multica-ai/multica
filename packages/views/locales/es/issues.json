@@ -819,6 +819,9 @@
     "task_rerun_agent": "volvió a ejecutar {{name}}",
     "task_rerun": "volvió a ejecutar esta incidencia",
     "task_reassigned": "cambió la ejecución en cola de {{from}} a {{to}}",
+    "runtime_owner_set": "cambió el propietario del runtime predeterminado a {{name}}",
+    "runtime_owner_reset": "restauró el propietario del runtime predeterminado al creador de la tarea",
+    "runtime_owner_changed": "cambió el propietario del runtime predeterminado",
     "wakeup_enabled": "activó la regla de activación: {{condition}} · activar a {{agent}}",
     "wakeup_enabled_scheduled": "activó la regla para {{agent}}: {{condition}}",
     "wakeup_disabled": "desactivó la regla de activación: {{condition}} · activar a {{agent}}",
@@ -1317,7 +1320,9 @@
       "recent_group": "Recientes",
       "members_group": "Miembros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Vincula un runtime antes de asignar trabajo a este agente",
+      "squad_runtime_required": "Vincula un runtime al líder de este squad antes de asignar trabajo"
     },
     "start_date": {
       "trigger_label": "Fecha de inicio",

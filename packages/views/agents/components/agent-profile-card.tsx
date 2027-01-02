@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Agent, AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime, SourceTaskRuntime } from "@multica/core/types";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   deriveRuntimeHealth,
+  providerDisplayName,
   runtimeDisplayLabel,
   type RuntimeHealth,
 } from "@multica/core/runtimes";
@@ -23,13 +24,81 @@ import { AppLink } from "../../navigation";
 import { HealthIcon } from "../../runtimes/components/shared";
 import { availabilityConfig } from "../presence";
 import { VisibilityBadge } from "./visibility-badge";
+import { SmartRuntimeAgentBadge } from "./agent-runtime-hover";
 import { useT } from "../../i18n";
 
 interface AgentProfileCardProps {
   agentId: string;
+  sourceTaskRuntime?: SourceTaskRuntime | null;
 }
 
-export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
+function trimString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function sourceTaskRuntimeToAgentRuntime(
+  sourceTaskRuntime: SourceTaskRuntime,
+): AgentRuntime | null {
+  const runtimeId = trimString(sourceTaskRuntime.runtime_id);
+  const runtimeName = trimString(sourceTaskRuntime.runtime_name);
+  const hintName =
+    sourceTaskRuntime.runtime_config_hint?.kind === "agent"
+      ? trimString(sourceTaskRuntime.runtime_config_hint.runtime_name)
+      : "";
+  const provider = trimString(sourceTaskRuntime.runtime_provider);
+  const providerLabel = provider ? providerDisplayName(provider) : "";
+  const customName = trimString(sourceTaskRuntime.runtime_custom_name) || null;
+  const runtimeMode =
+    sourceTaskRuntime.runtime_mode === "cloud" ? "cloud" : "local";
+  const ownerId = trimString(sourceTaskRuntime.runtime_owner_id) || null;
+  if (
+    !runtimeName &&
+    !hintName &&
+    !customName &&
+    !provider &&
+    !ownerId &&
+    runtimeMode !== "cloud"
+  ) {
+    return null;
+  }
+  const name = runtimeName || hintName || providerLabel || runtimeId;
+  return {
+    id: runtimeId,
+    workspace_id: "",
+    daemon_id: null,
+    name,
+    custom_name: customName,
+    runtime_mode: runtimeMode,
+    provider,
+    launch_header: provider,
+    status:
+      sourceTaskRuntime.runtime_status === "offline" ? "offline" : "online",
+    device_info: "",
+    metadata: {},
+    owner_id: ownerId,
+    visibility: "private",
+    profile_id: null,
+    last_seen_at: sourceTaskRuntime.runtime_last_seen_at ?? null,
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+function sourceTaskRuntimeModelLabel(
+  sourceTaskRuntime: SourceTaskRuntime,
+): string {
+  const hint = sourceTaskRuntime.runtime_config_hint;
+  if (hint?.kind === "agent") {
+    const fromHint = trimString(hint.model_label) || trimString(hint.model_name);
+    if (fromHint) return fromHint;
+  }
+  return trimString(sourceTaskRuntime.effective_model);
+}
+
+export function AgentProfileCard({
+  agentId,
+  sourceTaskRuntime,
+}: AgentProfileCardProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
@@ -62,12 +131,60 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
     );
   }
 
-  const owner = agent.owner_id
-    ? members.find((m) => m.user_id === agent.owner_id) ?? null
+  // Smart agents leave the template's runtime_id empty; the agent list
+  // payload carries the viewer's effective runtime configuration, so the
+  // card resolves the runtime and model the agent would actually use for
+  // this member instead of reading "Unknown runtime". When hovering a comment
+  // authored by a specific run, prefer that run's hydrated snapshot so cross-
+  // issue comments reflect the machine/model that actually produced the reply.
+  const isSmart = agent.share_runtime === false;
+  const current = agent.runtime_config_summary?.current ?? null;
+  const sourceRuntimeId = trimString(sourceTaskRuntime?.runtime_id);
+  const runtime = sourceTaskRuntime
+    ? ((canOpenProfile && sourceRuntimeId
+        ? runtimes.find((r) => r.id === sourceRuntimeId)
+        : null) ?? sourceTaskRuntimeToAgentRuntime(sourceTaskRuntime))
+    : canOpenProfile
+      ? (runtimes.find(
+          (r) => r.id === (isSmart ? current?.runtime_id ?? "" : agent.runtime_id),
+        ) ?? null)
+      : null;
+  const ownerId = sourceTaskRuntime
+    ? (runtime?.owner_id ?? sourceTaskRuntime.runtime_owner_id ?? agent.owner_id)
+    : agent.owner_id;
+  const owner = ownerId
+    ? members.find((m) => m.user_id === ownerId) ?? null
     : null;
-  const runtime = canOpenProfile
-    ? (runtimes.find((r) => r.id === agent.runtime_id) ?? null)
-    : null;
+  const displayModel = sourceTaskRuntime
+    ? sourceTaskRuntimeModelLabel(sourceTaskRuntime)
+    : isSmart && current
+      ? current.source === "user_preference"
+        ? current.runtime_id
+          ? current.model
+          : ""
+        : current.strategy === "recommended"
+          ? (agent.runtime_config_summary?.recommended.model ?? "")
+          : current.runtime_id
+            ? current.model
+            : agent.model
+      : agent.model;
+  const displayThinkingLevel = sourceTaskRuntime
+    ? sourceTaskRuntime.effective_thinking_level !== undefined
+      ? trimString(sourceTaskRuntime.effective_thinking_level)
+      : isSmart
+        ? ""
+        : agent.thinking_level
+    : isSmart && current
+      ? current.source === "user_preference"
+        ? current.runtime_id
+          ? current.thinking_level
+          : ""
+        : current.strategy === "recommended"
+          ? (agent.runtime_config_summary?.recommended.thinking_level ?? "")
+          : current.runtime_id
+            ? current.thinking_level
+            : agent.thinking_level
+      : agent.thinking_level;
   const isArchived = !!agent.archived_at;
   const initials = agent.name
     .split(" ")
@@ -99,6 +216,10 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <p className="truncate text-body font-semibold">{agent.name}</p>
+            <SmartRuntimeAgentBadge
+              shareRuntime={agent.share_runtime}
+              archived={isArchived}
+            />
             {!isArchived && <VisibilityBadge value={agent.visibility} compact />}
             {isArchived && (
               <span className="rounded-md bg-muted px-1.5 py-0.5 text-micro font-medium text-muted-foreground">
@@ -133,7 +254,7 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
         <RuntimeRow agent={agent} runtime={runtime} />
-        <ModelRow model={agent.model} thinkingLevel={agent.thinking_level} />
+        <ModelRow model={displayModel} thinkingLevel={displayThinkingLevel} />
         {agent.skills.length > 0 && (
           <SkillsRow skills={agent.skills.map((s) => s.name)} />
         )}
@@ -198,7 +319,9 @@ function RuntimeRow({
   runtime: AgentRuntime | null;
 }) {
   const { t } = useT("agents");
-  const isCloud = agent.runtime_mode === "cloud";
+  const isCloud =
+    runtime?.runtime_mode === "cloud" ||
+    (!runtime && agent.runtime_mode === "cloud");
   const health: RuntimeHealth = isCloud
     ? "online"
     : runtime
@@ -244,17 +367,18 @@ function ModelRow({
   thinkingLevel?: string;
 }) {
   const { t } = useT("agents");
-  const hasModel = model.trim().length > 0;
-  const effort = thinkingLevel?.trim();
+  const normalizedModel = trimString(model);
+  const hasModel = normalizedModel.length > 0;
+  const effort = trimString(thinkingLevel);
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-12 shrink-0 text-muted-foreground">
         {t(($) => $.profile_card.model_label)}
       </span>
       {hasModel ? (
-        <TruncatedTooltip content={model}>
+        <TruncatedTooltip content={normalizedModel}>
           <span className="min-w-0 truncate font-mono text-micro">
-            {model}
+            {normalizedModel}
           </span>
         </TruncatedTooltip>
       ) : (

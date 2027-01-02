@@ -841,6 +841,9 @@
     "task_rerun_agent": "executou {{name}} novamente",
     "task_rerun": "executou esta tarefa novamente",
     "task_reassigned": "trocou a execução na fila de {{from}} para {{to}}",
+    "runtime_owner_set": "alterou o responsável padrão do runtime para {{name}}",
+    "runtime_owner_reset": "restaurou o responsável padrão do runtime para o criador da tarefa",
+    "runtime_owner_changed": "alterou o responsável padrão do runtime",
     "wakeup_enabled": "ativou o despertar: {{condition}} · acordar {{agent}}",
     "wakeup_enabled_scheduled": "ativou o despertar para {{agent}}: {{condition}}",
     "wakeup_disabled": "desativou o despertar: {{condition}} · acordar {{agent}}",
@@ -1407,7 +1410,9 @@
       "recent_group": "Recentes",
       "members_group": "Membros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Vincule um runtime antes de atribuir trabalho a este agente",
+      "squad_runtime_required": "Vincule um runtime ao líder deste squad antes de atribuir trabalho"
     },
     "start_date": {
       "trigger_label": "Data de início",

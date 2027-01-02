@@ -217,6 +217,26 @@
     "auto_open_in_desktop": {
       "title": "自動在桌面版開啟連結",
       "hint": "從瀏覽器外部開啟任務、聊天、專案與文件連結時，自動轉到桌面版。僅對目前瀏覽器生效。"
+    },
+    "runtime_title": "偏好執行環境",
+    "runtime": {
+      "description": "智能執行環境與新建智能體的預設設定。",
+      "runtime": "執行環境",
+      "model": "模型",
+      "thinking": "思考",
+      "speed": "速度",
+      "concurrency": "並行數",
+      "concurrency_hint": "預設 {{count}}。",
+      "prioritize_over_recommended": "優先級高於推薦",
+      "prioritize_over_recommended_hint": "優先使用此處設定，而非智能體推薦設定。",
+      "reset": "恢復預設",
+      "loading": "載入中...",
+      "load_failed": "載入偏好執行環境失敗。",
+      "saved_toast": "偏好執行環境已更新",
+      "reset_toast": "已恢復預設偏好執行環境",
+      "save_failed_toast": "更新偏好執行環境失敗",
+      "reset_failed_toast": "恢復預設偏好執行環境失敗",
+      "model_unavailable_named": "模型 \"{{model}}\" 不可用，請更換或清除。"
     }
   },
   "appearance": {

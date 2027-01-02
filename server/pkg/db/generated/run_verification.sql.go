@@ -348,7 +348,7 @@ SET status = 'deferred', fire_at = NULL,
               || jsonb_build_object('two_factor_hold', now())
 WHERE id = $1 AND status = 'dispatched' AND started_at IS NULL AND dispatched_at = $2
   AND COALESCE(context->>'two_factor_release', '') = $3::text
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier
 `
 
 type HoldClaimedTaskForVerificationParams struct {
@@ -430,6 +430,13 @@ func (q *Queries) HoldClaimedTaskForVerification(ctx context.Context, arg HoldCl
 		&i.TranscriptPurgedAt,
 		&i.TranscriptPurgedBy,
 		&i.FirstDispatchedAt,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
+		&i.EffectiveRuntimeConfig,
+		&i.EffectiveMaxConcurrentTasks,
+		&i.RuntimeConfigSource,
+		&i.RuntimeConfigHint,
+		&i.EffectiveServiceTier,
 	)
 	return i, err
 }
@@ -441,7 +448,7 @@ SET status = 'deferred', fire_at = NULL,
               || jsonb_build_object('two_factor_hold', now())
 WHERE id = $1 AND status = 'queued'
   AND COALESCE(context->>'two_factor_release', '') = $2::text
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier
 `
 
 type HoldQueuedTaskForVerificationParams struct {
@@ -522,6 +529,13 @@ func (q *Queries) HoldQueuedTaskForVerification(ctx context.Context, arg HoldQue
 		&i.TranscriptPurgedAt,
 		&i.TranscriptPurgedBy,
 		&i.FirstDispatchedAt,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
+		&i.EffectiveRuntimeConfig,
+		&i.EffectiveMaxConcurrentTasks,
+		&i.RuntimeConfigSource,
+		&i.RuntimeConfigHint,
+		&i.EffectiveServiceTier,
 	)
 	return i, err
 }
@@ -597,7 +611,7 @@ func (q *Queries) ListActiveMachineGrants(ctx context.Context, arg ListActiveMac
 }
 
 const listExpiredHeldTasks = `-- name: ListExpiredHeldTasks :many
-SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at FROM agent_task_queue
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier FROM agent_task_queue
 WHERE status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL
   AND (context->>'two_factor_hold')::timestamptz <= now() - interval '24 hours'
 ORDER BY created_at
@@ -681,6 +695,13 @@ func (q *Queries) ListExpiredHeldTasks(ctx context.Context, maxRows int32) ([]Ag
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}
@@ -871,7 +892,7 @@ func (q *Queries) ListMachinePoliciesForWorkspace(ctx context.Context, workspace
 }
 
 const listOlderHeldAutopilotTasks = `-- name: ListOlderHeldAutopilotTasks :many
-SELECT older.id, older.agent_id, older.issue_id, older.status, older.priority, older.dispatched_at, older.started_at, older.completed_at, older.result, older.error, older.created_at, older.context, older.runtime_id, older.session_id, older.work_dir, older.trigger_comment_id, older.chat_session_id, older.autopilot_run_id, older.attempt, older.max_attempts, older.parent_task_id, older.failure_reason, older.trigger_summary, older.force_fresh_session, older.is_leader_task, older.wait_reason, older.initiator_user_id, older.handoff_note, older.prepare_lease_expires_at, older.squad_id, older.runtime_mcp_overlay, older.escalation_for_task_id, older.fire_at, older.originator_user_id, older.runtime_connected_apps, older.coalesced_comment_ids, older.delivered_comment_ids, older.chat_input_task_id, older.chat_finalize_deferred_at, older.originator_source, older.delegated_from_task_id, older.retry_of_task_id, older.rerun_of_task_id, older.rule_version_id, older.trigger_evidence_kind, older.trigger_evidence_ref_id, older.accountable_user_id, older.session_rollout_missing, older.retired_session_id, older.quick_actions_disabled, older.regenerate_quick_actions_for, older.branch_name, older.durable_work_dir, older.channel_context_revision, older.comment_thread_id, older.cancelled_by_type, older.cancelled_by_id, older.cancelled_by_name, older.issue_snapshot, older.workflow_step, older.usage_squad_id, older.doc_id, older.doc_thread_id, older.doc_comment_id, older.transcript_purged_at, older.transcript_purged_by, older.first_dispatched_at FROM agent_task_queue older
+SELECT older.id, older.agent_id, older.issue_id, older.status, older.priority, older.dispatched_at, older.started_at, older.completed_at, older.result, older.error, older.created_at, older.context, older.runtime_id, older.session_id, older.work_dir, older.trigger_comment_id, older.chat_session_id, older.autopilot_run_id, older.attempt, older.max_attempts, older.parent_task_id, older.failure_reason, older.trigger_summary, older.force_fresh_session, older.is_leader_task, older.wait_reason, older.initiator_user_id, older.handoff_note, older.prepare_lease_expires_at, older.squad_id, older.runtime_mcp_overlay, older.escalation_for_task_id, older.fire_at, older.originator_user_id, older.runtime_connected_apps, older.coalesced_comment_ids, older.delivered_comment_ids, older.chat_input_task_id, older.chat_finalize_deferred_at, older.originator_source, older.delegated_from_task_id, older.retry_of_task_id, older.rerun_of_task_id, older.rule_version_id, older.trigger_evidence_kind, older.trigger_evidence_ref_id, older.accountable_user_id, older.session_rollout_missing, older.retired_session_id, older.quick_actions_disabled, older.regenerate_quick_actions_for, older.branch_name, older.durable_work_dir, older.channel_context_revision, older.comment_thread_id, older.cancelled_by_type, older.cancelled_by_id, older.cancelled_by_name, older.issue_snapshot, older.workflow_step, older.usage_squad_id, older.doc_id, older.doc_thread_id, older.doc_comment_id, older.transcript_purged_at, older.transcript_purged_by, older.first_dispatched_at, older.effective_model, older.effective_thinking_level, older.effective_runtime_config, older.effective_max_concurrent_tasks, older.runtime_config_source, older.runtime_config_hint, older.effective_service_tier FROM agent_task_queue older
 WHERE older.agent_id = $1 AND older.id <> $2
   AND older.status = 'deferred' AND older.context->>'two_factor_hold' IS NOT NULL
   AND older.trigger_comment_id IS NULL AND older.context->>'wakeup_id' IS NULL
@@ -978,6 +999,13 @@ func (q *Queries) ListOlderHeldAutopilotTasks(ctx context.Context, arg ListOlder
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}
@@ -1103,7 +1131,7 @@ WITH due AS (
 UPDATE agent_task_queue
 SET status = 'queued'
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1) AND status = 'deferred'
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier
 `
 
 // PromoteDueDeferredTasksForRuntime for runs that just stopped waiting for
@@ -1187,6 +1215,13 @@ func (q *Queries) QueueReleasedTasks(ctx context.Context, ids []pgtype.UUID) ([]
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}
@@ -1214,7 +1249,7 @@ WHERE t.id = ANY($1::uuid[])
        OR (t.context->>'two_factor_hold')::timestamptz > now() - interval '24 hours')
   AND r.id = t.runtime_id AND r.owner_id = g.owner_id
   AND COALESCE(NULLIF(r.daemon_id, ''), r.id::text) = g.target_id
-RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at
+RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at, t.effective_model, t.effective_thinking_level, t.effective_runtime_config, t.effective_max_concurrent_tasks, t.runtime_config_source, t.runtime_config_hint, t.effective_service_tier
 `
 
 type ReleaseTasksWithGrantParams struct {
@@ -1302,6 +1337,13 @@ func (q *Queries) ReleaseTasksWithGrant(ctx context.Context, arg ReleaseTasksWit
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}
@@ -1412,7 +1454,7 @@ const unholdTasks = `-- name: UnholdTasks :many
 UPDATE agent_task_queue
 SET context = context - 'two_factor_hold', fire_at = now()
 WHERE id = ANY($1::uuid[]) AND status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, effective_model, effective_thinking_level, effective_runtime_config, effective_max_concurrent_tasks, runtime_config_source, runtime_config_hint, effective_service_tier
 `
 
 // Hands runs back to the claim gate, which holds them again if they still
@@ -1494,6 +1536,13 @@ func (q *Queries) UnholdTasks(ctx context.Context, ids []pgtype.UUID) ([]AgentTa
 			&i.TranscriptPurgedAt,
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.EffectiveRuntimeConfig,
+			&i.EffectiveMaxConcurrentTasks,
+			&i.RuntimeConfigSource,
+			&i.RuntimeConfigHint,
+			&i.EffectiveServiceTier,
 		); err != nil {
 			return nil, err
 		}

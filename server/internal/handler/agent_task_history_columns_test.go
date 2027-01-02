@@ -86,7 +86,9 @@ func TestListAgentTasksSkipsUnusedColumnsAndKeepsResponseFields(t *testing.T) {
 		t.Fatalf("get seeded task: %v", err)
 	}
 	full.Result = nil
-	wantJSON, err := json.Marshal(taskToResponse(full, testWorkspaceID))
+	want := []AgentTaskResponse{taskToResponse(full, testWorkspaceID)}
+	testHandler.hydrateTaskRuntimeIdentity(t.Context(), parseUUID(testWorkspaceID), []db.AgentTaskQueue{full}, want)
+	wantJSON, err := json.Marshal(want[0])
 	if err != nil {
 		t.Fatal(err)
 	}

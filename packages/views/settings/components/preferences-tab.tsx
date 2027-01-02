@@ -64,6 +64,7 @@ import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
+import { RuntimePreferenceSection } from "./runtime-preference-section";
 import {
   SETTINGS_ANCHOR_ATTR,
   SETTINGS_SEGMENTED_GROUP_CLASS,
@@ -170,6 +171,8 @@ export function PreferencesTab() {
           <IssueFieldsBlock />
         </SettingsCard>
       </SettingsSection>
+
+      <RuntimePreferenceSection />
     </SettingsTab>
   );
 }

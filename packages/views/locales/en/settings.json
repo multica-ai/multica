@@ -218,6 +218,26 @@
     "auto_open_in_desktop": {
       "title": "Automatically open links in Desktop",
       "hint": "Hand off issue, chat, project, and doc links opened from outside the browser to Multica Desktop. Saved on this browser."
+    },
+    "runtime_title": "Preferred runtime",
+    "runtime": {
+      "description": "Default runtime settings for smart-runtime and new agents.",
+      "runtime": "Runtime",
+      "model": "Model",
+      "thinking": "Thinking",
+      "speed": "Speed",
+      "concurrency": "Concurrency",
+      "concurrency_hint": "Defaults to {{count}}.",
+      "prioritize_over_recommended": "Prioritize over recommended",
+      "prioritize_over_recommended_hint": "Prefer this over an agent's recommended runtime.",
+      "reset": "Reset",
+      "loading": "Loading...",
+      "load_failed": "Failed to load preferred runtime.",
+      "saved_toast": "Preferred runtime updated",
+      "reset_toast": "Preferred runtime reset to defaults",
+      "save_failed_toast": "Failed to update preferred runtime",
+      "reset_failed_toast": "Failed to reset preferred runtime",
+      "model_unavailable_named": "Model \"{{model}}\" isn't available here. Pick another or clear it."
     }
   },
   "appearance": {

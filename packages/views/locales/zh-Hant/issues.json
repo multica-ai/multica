@@ -812,6 +812,9 @@
     "task_rerun_agent": "重新執行了 {{name}}",
     "task_rerun": "觸發了重新執行",
     "task_reassigned": "將排隊中的執行從 {{from}} 切換至 {{to}}",
+    "runtime_owner_set": "將預設執行階段歸屬人切換為 {{name}}",
+    "runtime_owner_reset": "將預設執行階段歸屬人恢復為建立人",
+    "runtime_owner_changed": "更改了預設執行階段歸屬人",
     "wakeup_enabled": "啟用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
     "wakeup_enabled_scheduled": "為 {{agent}} 啟用了喚醒規則：{{condition}}",
     "wakeup_disabled": "停用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
@@ -1333,7 +1336,9 @@
       "recent_group": "最近",
       "members_group": "成員",
       "agents_group": "AI 代理",
-      "squads_group": "小隊"
+      "squads_group": "小隊",
+      "agent_runtime_required": "請先為該 AI 代理繫結執行時，再分配工作",
+      "squad_runtime_required": "請先為該小隊的負責人繫結執行時，再分配工作"
     },
     "start_date": {
       "trigger_label": "開始日期",

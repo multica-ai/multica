@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -71,6 +72,10 @@ type TaskService struct {
 	// AgentSecrets seals the per-task MCP overlay before it is stored. Nil
 	// keeps it plaintext (no agent secret key configured).
 	AgentSecrets *agentsecret.Codec
+	// LiveRuntimeModels is the last daemon-reported model catalog per runtime.
+	// Nil (or a miss) fails the model-availability check open: the static
+	// Codex table must not gate save/resolve.
+	LiveRuntimeModels LiveRuntimeModels
 	// EmptyClaim caches "this runtime has no queued task" so the daemon
 	// poll path can skip a Postgres scan on the steady-state empty case.
 	// Optional — a nil cache disables the fast path and every claim
@@ -568,6 +573,90 @@ func (s *TaskService) resolveOriginatorFromTriggerComment(ctx context.Context, w
 	return s.attributionFromTriggerComment(ctx, workspaceID, commentID, attribution.SourceCommentSource).UserID
 }
 
+// runtimeOverrideSuperseded reports whether an explicit persistent
+// issue.runtime_owner_user_id update happened at or after task creation, so a
+// pre-switch one-shot override on task must not override the new default owner.
+func runtimeOverrideSuperseded(issue db.Issue, task db.AgentTaskQueue) bool {
+	return issue.RuntimeOwnerUpdatedAt.Valid && task.CreatedAt.Valid && !issue.RuntimeOwnerUpdatedAt.Time.Before(task.CreatedAt.Time)
+}
+
+// resolveSameIssueAgentRuntimeOverride inspects an agent-authored trigger
+// comment's authoring task only when that task belongs to the same issue, so
+// cross-issue/chat/doc comments never steer the target issue's runtime routing.
+func (s *TaskService) resolveSameIssueAgentRuntimeOverride(ctx context.Context, issue db.Issue, commentID pgtype.UUID) (pgtype.UUID, *db.AgentTaskQueue) {
+	if s == nil || s.Queries == nil || !commentID.Valid {
+		return pgtype.UUID{}, nil
+	}
+	comment, err := s.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		ID:          commentID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || comment.AuthorType != "agent" || !comment.SourceTaskID.Valid {
+		return pgtype.UUID{}, nil
+	}
+	parent, err := s.Queries.GetAgentTask(ctx, comment.SourceTaskID)
+	if err != nil || !parent.IssueID.Valid || parent.IssueID != issue.ID {
+		return pgtype.UUID{}, nil
+	}
+	if override := TaskContextRuntimeOverride(parent); override.Valid && !runtimeOverrideSuperseded(issue, parent) {
+		return override, &parent
+	}
+	return pgtype.UUID{}, &parent
+}
+
+// ResolveIssueCreationOriginator returns the human the issue was created for
+// (member creator, origin task execution member / override / originator,
+// autopilot principal, or requester_user_id).
+func (s *TaskService) ResolveIssueCreationOriginator(ctx context.Context, issue db.Issue) pgtype.UUID {
+	return s.resolveIssueCreationOriginator(ctx, issue)
+}
+
+// ResolveIssueDefaultRuntimeOwner returns the issue's persistent default
+// smart-runtime owner: explicit issue.runtime_owner_user_id if set, otherwise
+// the issue creation originator.
+func (s *TaskService) ResolveIssueDefaultRuntimeOwner(ctx context.Context, issue db.Issue) pgtype.UUID {
+	if issue.RuntimeOwnerUserID.Valid {
+		return issue.RuntimeOwnerUserID
+	}
+	return s.resolveIssueCreationOriginator(ctx, issue)
+}
+
+// resolveIssueCreationOriginator returns the human an issue's execution
+// descends from: the member creator, or for agent-created issues the origin
+// task's execution member / override / originator, the autopilot trigger
+// principal, or requester_user_id.
+func (s *TaskService) resolveIssueCreationOriginator(ctx context.Context, issue db.Issue) pgtype.UUID {
+	if issue.CreatorType == "member" && issue.CreatorID.Valid {
+		return issue.CreatorID
+	}
+	if s != nil && s.Queries != nil && issue.OriginType.Valid && issue.OriginID.Valid {
+		switch issue.OriginType.String {
+		case "quick_create", "agent_create":
+			if task, err := s.Queries.GetAgentTask(ctx, issue.OriginID); err == nil {
+				if execMember := TaskContextExecutionMember(task); execMember.Valid {
+					return execMember
+				}
+				if override := TaskContextRuntimeOverride(task); override.Valid {
+					return override
+				}
+				if task.OriginatorUserID.Valid {
+					return task.OriginatorUserID
+				}
+			}
+		case "autopilot":
+			if run, err := s.Queries.GetAutopilotRunByIssue(ctx, issue.ID); err == nil {
+				if principal := ResolveAutopilotTriggerPrincipal(ctx, s.Queries, run.TriggerID, issue.OriginID, issue.WorkspaceID); principal.Valid {
+					return principal
+				}
+			}
+		}
+	}
+	if issue.RequesterUserID.Valid {
+		return issue.RequesterUserID
+	}
+	return pgtype.UUID{}
+}
+
 // attributionFromTriggerComment resolves the full attribution (accountable
 // human + provenance label + delegation lineage + evidence) for a
 // comment-triggered run. It performs the DB reads and hands the gathered facts
@@ -618,6 +707,373 @@ func attributionFromComment(ctx context.Context, q *db.Queries, comment db.Comme
 		}
 	}
 	return attribution.ClassifyComment(facts, agentAuthoredSource)
+}
+
+// resolveIssueRuntimeRouting resolves both the effective smart-runtime subject
+// and the one-shot runtime_override_user_id stamp:
+//
+//  1. Explicit manual override (originatorOverride): runs on that user once and
+//     stamps runtime_override_user_id when it differs from the issue's default
+//     owner, propagating only along same-issue agent->agent replies.
+//  2. Same-issue agent reply carrying an unsuperseded runtime_override_user_id:
+//     propagates the override along the same-issue handoff chain.
+//  3. Otherwise: stays on ResolveIssueDefaultRuntimeOwner
+//     (issue.runtime_owner_user_id -> creator / origin / requester_user_id).
+//     Cross-issue agent comments, collaborator answers, plain member comments,
+//     and prior one-shot overrides never rewrite it.
+//  4. Only originless issues with no default owner fall back to same-issue
+//     parent -> latest task -> trigger comment.
+func (s *TaskService) resolveIssueRuntimeRouting(ctx context.Context, issue db.Issue, triggerCommentID, originatorOverride pgtype.UUID) (runtimeOriginator, runtimeOverrideStamp pgtype.UUID) {
+	defaultOwner := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+	if originatorOverride.Valid {
+		if !defaultOwner.Valid || originatorOverride != defaultOwner {
+			return originatorOverride, originatorOverride
+		}
+		return originatorOverride, pgtype.UUID{}
+	}
+	if triggerCommentID.Valid {
+		override, sameIssueParent := s.resolveSameIssueAgentRuntimeOverride(ctx, issue, triggerCommentID)
+		if override.Valid {
+			return override, override
+		}
+		if defaultOwner.Valid {
+			return defaultOwner, pgtype.UUID{}
+		}
+		if sameIssueParent != nil {
+			if originator := s.runtimeOriginatorForTask(ctx, *sameIssueParent); originator.Valid {
+				return originator, pgtype.UUID{}
+			}
+		}
+		if originator := s.latestIssueTaskRuntimeOriginator(ctx, issue.ID); originator.Valid {
+			return originator, pgtype.UUID{}
+		}
+		return s.resolveOriginatorFromTriggerComment(ctx, issue.WorkspaceID, triggerCommentID), pgtype.UUID{}
+	}
+	if defaultOwner.Valid {
+		return defaultOwner, pgtype.UUID{}
+	}
+	return s.latestIssueTaskRuntimeOriginator(ctx, issue.ID), pgtype.UUID{}
+}
+
+func (s *TaskService) resolveOriginatorForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID) pgtype.UUID {
+	originator, _ := s.resolveIssueRuntimeRouting(ctx, issue, triggerCommentID, pgtype.UUID{})
+	return originator
+}
+
+func (s *TaskService) resolveAcceptedCommentRuntimeRouting(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, originatorOverride, fallbackUserID pgtype.UUID) (runtimeOriginator, runtimeOverrideStamp pgtype.UUID) {
+	defaultOwner := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+	if originatorOverride.Valid {
+		if !defaultOwner.Valid || originatorOverride != defaultOwner {
+			return originatorOverride, originatorOverride
+		}
+		return originatorOverride, pgtype.UUID{}
+	}
+	var sameIssueParent *db.AgentTaskQueue
+	if accepted.ActorType == "agent" && accepted.AuthoringTaskID.Valid {
+		if parent, err := s.Queries.GetAgentTask(ctx, accepted.AuthoringTaskID); err == nil && parent.IssueID.Valid && parent.IssueID == issue.ID {
+			if override := TaskContextRuntimeOverride(parent); override.Valid && !runtimeOverrideSuperseded(issue, parent) {
+				return override, override
+			}
+			sameIssueParent = &parent
+		}
+	}
+	if defaultOwner.Valid {
+		return defaultOwner, pgtype.UUID{}
+	}
+	if sameIssueParent != nil {
+		if originator := s.runtimeOriginatorForTask(ctx, *sameIssueParent); originator.Valid {
+			return originator, pgtype.UUID{}
+		}
+	}
+	if originator := s.latestIssueTaskRuntimeOriginator(ctx, issue.ID); originator.Valid {
+		return originator, pgtype.UUID{}
+	}
+	return fallbackUserID, pgtype.UUID{}
+}
+
+func (s *TaskService) resolveOriginatorForAcceptedComment(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, originatorOverride, fallbackUserID pgtype.UUID) pgtype.UUID {
+	originator, _ := s.resolveAcceptedCommentRuntimeRouting(ctx, issue, accepted, originatorOverride, fallbackUserID)
+	return originator
+}
+
+func (s *TaskService) resolveOriginatorForIssueTaskWithOverride(ctx context.Context, issue db.Issue, triggerCommentID, originatorOverride pgtype.UUID) pgtype.UUID {
+	originator, _ := s.resolveIssueRuntimeRouting(ctx, issue, triggerCommentID, originatorOverride)
+	return originator
+}
+
+func (s *TaskService) runtimeOriginatorForTask(ctx context.Context, task db.AgentTaskQueue) pgtype.UUID {
+	if execMember := TaskContextExecutionMember(task); execMember.Valid {
+		return execMember
+	}
+	// runtime_config_source is the immutable task-time mode snapshot. A NULL
+	// source predates the snapshot column and keeps the legacy behavior of
+	// inheriting the task originator.
+	if !task.RuntimeConfigSource.Valid || task.RuntimeConfigSource.String == string(RuntimeConfigSourceShared) {
+		return task.OriginatorUserID
+	}
+	runtime, err := s.runtimeLookup().Get(ctx, task.RuntimeID)
+	if err != nil {
+		return pgtype.UUID{}
+	}
+	return runtime.OwnerID
+}
+
+// stickyRuntimeForContinuation recovers the machine the issue's latest
+// personal run resolved to, together with that run's id as the authorization
+// source. A sticky continuation pins this machine instead of re-resolving:
+// with two online machines of the same CLI a fresh resolution would drift to
+// whichever heartbeated last, splitting one conversation across machines.
+// stickyRuntimeForContinuation recovers the latest personal run's full
+// execution snapshot. Scoped to the target agent: two smart agents on one
+// issue run on two of the owner's machines, and a continuation of agent A
+// must not inherit agent B's machine (or model) just because B's run is
+// newer.
+// stickyRuntimeForExplicitSource resolves the continuation against the run
+// the member explicitly picked in the popover. A missing or ineligible row is
+// a typed error — the caller surfaces "re-select the run" instead of silently
+// continuing on the latest run, which is exactly the drift the explicit pick
+// exists to prevent.
+// StickyRuntimeForExplicitSource resolves the continuation against the run
+// the member explicitly picked in the popover using the caller's query handle.
+// A missing or ineligible row returns ErrStickySourceUnavailable so callers
+// fail closed instead of drifting onto another run.
+func StickyRuntimeForExplicitSource(ctx context.Context, q *db.Queries, issueID, agentID, sourceTaskID pgtype.UUID) (db.GetStickyContinuationSourceTaskRow, error) {
+	if q == nil {
+		return db.GetStickyContinuationSourceTaskRow{}, ErrStickySourceUnavailable
+	}
+	src, err := q.GetStickyContinuationSourceTask(ctx, db.GetStickyContinuationSourceTaskParams{
+		SourceTaskID: sourceTaskID,
+		IssueID:      issueID,
+		AgentID:      agentID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.GetStickyContinuationSourceTaskRow{}, ErrStickySourceUnavailable
+	}
+	if err != nil {
+		return db.GetStickyContinuationSourceTaskRow{}, fmt.Errorf("load sticky continuation source: %w", err)
+	}
+	return src, nil
+}
+
+func (s *TaskService) stickyRuntimeForExplicitSource(ctx context.Context, issueID, agentID, sourceTaskID pgtype.UUID) (db.GetStickyContinuationSourceTaskRow, error) {
+	if s == nil {
+		return db.GetStickyContinuationSourceTaskRow{}, ErrStickySourceUnavailable
+	}
+	return StickyRuntimeForExplicitSource(ctx, s.Queries, issueID, agentID, sourceTaskID)
+}
+
+// EnqueueCommentTaskWithStickySource continues the run the member explicitly
+// picked in the popover. The normal issue/project authorization still runs;
+// a stale pick returns ErrStickySourceUnavailable so the client can ask the
+// member to re-select.
+func (s *TaskService) EnqueueCommentTaskWithStickySource(ctx context.Context, issue db.Issue, agentID, squadID, commentID, sourceTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
+	// No actorUserID: attribution resolves from the trigger comment itself,
+	// exactly like the plain comment-triggered paths. The continuation always
+	// follows the MENTIONED agent — the issue's assignee is irrelevant, and an
+	// unassigned issue must not block the member's explicit pick.
+	if squadID.Valid {
+		return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, true, squadID, false, "", RunActor{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
+	}
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, false, pgtype.UUID{}, false, "", RunActor{}, pgtype.UUID{}, pgtype.UUID{}, sourceTaskID, origin, false, false, nil)
+}
+
+// ErrStickySourceUnavailable: the explicitly picked run can no longer vouch
+// for a continuation (deleted, never dispatched, or switched strategies).
+var ErrStickySourceUnavailable = errors.New("the selected run is no longer available; re-open the @ menu and pick the current task again")
+
+// ValidateIssueSmartRuntimeOwner verifies that ownerUserID (the member whose
+// smart runtime will execute a run on issue) is still an active non-guest
+// workspace member with access to issue.ProjectID.
+func ValidateIssueSmartRuntimeOwner(ctx context.Context, q *db.Queries, issue db.Issue, ownerUserID pgtype.UUID) error {
+	if !ownerUserID.Valid {
+		return nil
+	}
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      ownerUserID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return newRuntimeConfigResolutionError(RuntimeConfigResolutionNoUserRuntime, nil)
+		}
+		return fmt.Errorf("verify smart runtime owner membership: %w", err)
+	}
+	if projectaccess.IsGuestRole(member.Role) {
+		return ErrProjectAccessDenied
+	}
+	hidden, err := projectaccess.ForMember(ctx, q, member)
+	if err != nil {
+		return fmt.Errorf("resolve smart runtime owner project access: %w", err)
+	}
+	if !hidden.CanSeeProject(issue.ProjectID) {
+		return ErrProjectAccessDenied
+	}
+	return nil
+}
+
+// ValidateStickyContinuationSourceOwner resolves the human runtime owner of
+// an explicitly selected sticky continuation source task and verifies that
+// owner is still an active non-guest workspace member with access to the
+// issue's project.
+func ValidateStickyContinuationSourceOwner(ctx context.Context, q *db.Queries, issue db.Issue, src db.GetStickyContinuationSourceTaskRow) (pgtype.UUID, error) {
+	ownerUserID := taskContextUUID(src.Context, "execution_member_user_id")
+	if !ownerUserID.Valid {
+		ownerUserID = src.RuntimeOwnerID
+	}
+	if !ownerUserID.Valid {
+		return pgtype.UUID{}, nil
+	}
+	if err := ValidateIssueSmartRuntimeOwner(ctx, q, issue, ownerUserID); err != nil {
+		return pgtype.UUID{}, err
+	}
+	return ownerUserID, nil
+}
+
+func (s *TaskService) stickyRuntimeForContinuation(ctx context.Context, issueID, agentID, ownerUserID pgtype.UUID) (db.GetLatestIssueTaskStickyRuntimeRow, bool) {
+	if s == nil || s.Queries == nil || !issueID.Valid || !agentID.Valid {
+		return db.GetLatestIssueTaskStickyRuntimeRow{}, false
+	}
+	src, err := s.Queries.GetLatestIssueTaskStickyRuntime(ctx, db.GetLatestIssueTaskStickyRuntimeParams{
+		IssueID:     issueID,
+		AgentID:     agentID,
+		OwnerUserID: ownerUserID,
+	})
+	if err != nil || !src.RuntimeID.Valid {
+		return db.GetLatestIssueTaskStickyRuntimeRow{}, false
+	}
+	return src, true
+}
+
+// adoptStickySnapshot overlays the source run's whole execution snapshot onto
+// the resolved config. Machine, model, and every execution knob come from the
+// same run: keeping the pinned machine while re-reading a personal config
+// saved after that run would send a model the machine never advertised.
+func adoptStickySnapshot(effective *EffectiveRuntimeConfig, sourceTaskID, runtimeID pgtype.UUID, runtimeName string, model, thinkingLevel, serviceTier pgtype.Text, runtimeConfig []byte, maxConcurrentTasks pgtype.Int4, runtimeConfigSource pgtype.Text) {
+	effective.RuntimeID = runtimeID
+	effective.RuntimeName = runtimeName
+	effective.Model = model.String
+	effective.ThinkingLevel = thinkingLevel.String
+	effective.ServiceTier = serviceTier.String
+	if len(runtimeConfig) > 0 {
+		effective.RuntimeConfig = runtimeConfig
+	}
+	if maxConcurrentTasks.Valid && maxConcurrentTasks.Int32 > 0 {
+		effective.MaxConcurrentTasks = maxConcurrentTasks.Int32
+	}
+	if runtimeConfigSource.Valid && runtimeConfigSource.String != "" {
+		effective.Source = RuntimeConfigSummarySource(runtimeConfigSource.String)
+	}
+	effective.ResolutionStatus = RuntimeConfigResolutionReady
+	effective.ResolutionMessage = ""
+}
+
+// stickyInheritanceMarker builds the context stamp the claim fence reads for
+// an inherited machine: the task's own id (so a copied context cannot vouch
+// for another task), the pinned machine, and the source run.
+func stickyInheritanceMarker(taskID, runtimeID, sourceTaskID pgtype.UUID) []byte {
+	marker, err := json.Marshal(struct {
+		Inherited bool   `json:"sticky_runtime_inherited"`
+		RuntimeID string `json:"sticky_runtime_inherited_runtime_id"`
+		TaskID    string `json:"sticky_runtime_inherited_task_id"`
+		SourceID  string `json:"sticky_runtime_source_task_id"`
+	}{
+		Inherited: true,
+		RuntimeID: util.UUIDToString(runtimeID),
+		TaskID:    util.UUIDToString(taskID),
+		SourceID:  util.UUIDToString(sourceTaskID),
+	})
+	if err != nil {
+		return nil
+	}
+	return marker
+}
+
+func (s *TaskService) latestIssueTaskRuntimeOriginator(ctx context.Context, issueID pgtype.UUID) pgtype.UUID {
+	if s == nil || s.Queries == nil || !issueID.Valid {
+		return pgtype.UUID{}
+	}
+	originator, err := s.Queries.GetLatestIssueTaskRuntimeOriginator(ctx, issueID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("resolve latest issue task runtime originator failed", "issue_id", util.UUIDToString(issueID), "error", err)
+		}
+		return pgtype.UUID{}
+	}
+	return originator
+}
+
+type runtimeAvailabilityPolicy uint8
+
+const (
+	requireRuntimeOnline runtimeAvailabilityPolicy = iota
+	allowRuntimeOffline
+)
+
+func (s *TaskService) resolveTaskRuntimeConfig(ctx context.Context, agent db.Agent, originatorUserID pgtype.UUID, policy runtimeAvailabilityPolicy) (EffectiveRuntimeConfig, error) {
+	effectiveRuntime, err := s.ResolveEffectiveRuntimeConfig(ctx, agent, originatorUserID)
+	if err == nil {
+		return effectiveRuntime, nil
+	}
+	status, _, resolutionErr := RuntimeConfigResolutionFromError(err)
+	if policy == allowRuntimeOffline && resolutionErr && status == RuntimeConfigResolutionRuntimeOffline && effectiveRuntime.RuntimeID.Valid {
+		return effectiveRuntime, nil
+	}
+	return effectiveRuntime, err
+}
+
+// resolveTaskRuntimeConfigOn is wakeup dispatch's runtime resolution against
+// the caller's own connection — a transaction's view when queries is a qtx —
+// with the enqueue path's offline tolerance and live model catalog baked in.
+// The catalog must be the same daemon-reported one the enqueue admission
+// reads: an unknown catalog fails the model check open, so a
+// transaction-scoped resolution without it would queue a model the
+// pre-transaction admission had just refused. Admission, disabling and the
+// enqueue must read one authoritative result, so the wakeup paths resolve
+// under the ownership fence on the transaction's connection rather than
+// trusting a pre-transaction read.
+func resolveTaskRuntimeConfigOn(ctx context.Context, queries *db.Queries, agent db.Agent, originatorUserID pgtype.UUID, catalog LiveRuntimeModels) (EffectiveRuntimeConfig, error) {
+	effectiveRuntime, err := ResolveEffectiveRuntimeConfig(ctx, queries, agent, originatorUserID, catalog)
+	if err == nil {
+		return effectiveRuntime, nil
+	}
+	status, _, resolutionErr := RuntimeConfigResolutionFromError(err)
+	if resolutionErr && status == RuntimeConfigResolutionRuntimeOffline && effectiveRuntime.RuntimeID.Valid {
+		return effectiveRuntime, nil
+	}
+	return effectiveRuntime, err
+}
+
+// retryRuntimeFallbackForParent is the runtime override a caller passes to
+// CreateRetryTask's COALESCE, which keeps the plain inheritance whenever the
+// override is NULL. Callers pass the parent row as it reads INSIDE the retry
+// transaction — its current runtime, not a pre-transaction snapshot, decides:
+// a runtime teardown that NULLed a terminal parent after the snapshot must
+// resolve a fallback instead of letting the NULL reach the new active row. A
+// parent with a current runtime passes no override. The fallback resolves the
+// inherited originator's effective runtime on the caller's own connection,
+// with the live model catalog like the enqueue admission; a deterministic
+// failure reports resolvable=false so the caller gives up the retry (the
+// parent still lands failed), and a transient DB error comes back as err.
+func (s *TaskService) retryRuntimeFallbackForParent(ctx context.Context, qtx *db.Queries, agent db.Agent, parent db.AgentTaskQueue) (fallback pgtype.UUID, resolvable bool, err error) {
+	if parent.RuntimeID.Valid {
+		return pgtype.UUID{}, true, nil
+	}
+	subject := TaskContextRuntimeOverride(parent)
+	if !subject.Valid {
+		subject = TaskContextExecutionMember(parent)
+	}
+	if !subject.Valid {
+		subject = parent.OriginatorUserID
+	}
+	effective, rerr := resolveTaskRuntimeConfigOn(ctx, qtx, agent, subject, s.LiveRuntimeModels)
+	if rerr != nil {
+		var resolution *RuntimeConfigResolutionError
+		if errors.As(rerr, &resolution) {
+			return pgtype.UUID{}, false, nil
+		}
+		return pgtype.UUID{}, false, fmt.Errorf("resolve retry runtime: %w", rerr)
+	}
+	return effective.RuntimeID, true, nil
 }
 
 // attributionForIssueTask resolves the full attribution for an issue-backed
@@ -1517,7 +1973,7 @@ func (s *TaskService) EnqueueTaskForIssueWithHandoff(ctx context.Context, issue 
 // otherwise the step gets its own run, which waits behind a claimed one
 // instead of being absorbed by it.
 func (s *TaskService) EnqueueTaskForWorkflowHandoff(ctx context.Context, issue db.Issue, handoffNote string, actor RunActor) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true, nil)
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actor, pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, true, nil)
 }
 
 // enqueueIssueTask is the shared implementation behind EnqueueTaskForIssue
@@ -1566,10 +2022,10 @@ func (s *TaskService) ResolveIssueReviewSHAParam(ctx context.Context, issueID pg
 }
 
 func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actor, rerunOfTaskID, fireAt, origin, false, false, nil)
+	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actor, rerunOfTaskID, pgtype.UUID{}, pgtype.UUID{}, fireAt, origin, false, false, nil)
 }
 
-func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, originatorOverride pgtype.UUID, stickySourceTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
@@ -1587,9 +2043,13 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		slog.Debug("task enqueue skipped: agent is archived", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agent.ID))
 		return db.AgentTaskQueue{}, ErrAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	if !AgentHasRuntimeBinding(agent) {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "agent has no runtime")
 		return db.AgentTaskQueue{}, ErrAgentNoRuntime
+	}
+	if acceptedComment != nil && agent.ShareRuntime {
+		originatorOverride = pgtype.UUID{}
+		stickySourceTaskID = pgtype.UUID{}
 	}
 
 	// The issue assignee reacting to an agent-authored comment is a
@@ -1617,44 +2077,104 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		return db.AgentTaskQueue{}, err
 	}
 	var headSha pgtype.Text
+	var runtimeOriginatorUserID, runtimeOverrideStamp pgtype.UUID
+	defaultOwner := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
 	if acceptedComment != nil {
 		headSha, err = commentDeliveryReviewHead(ctx, s.Queries, issue.ID)
 		if err != nil {
 			return db.AgentTaskQueue{}, err
 		}
+		runtimeOriginatorUserID, runtimeOverrideStamp = s.resolveAcceptedCommentRuntimeRouting(ctx, issue, *acceptedComment, originatorOverride, attr.UserID)
 	} else {
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
+		runtimeOriginatorUserID, runtimeOverrideStamp = s.resolveIssueRuntimeRouting(ctx, issue, triggerCommentID, originatorOverride)
 	}
-	originatorUserID := attr.UserID
-	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
+	taskID := dbid.NewV7()
+	var (
+		effective         EffectiveRuntimeConfig
+		stickyInheritance []byte
+	)
+	if !agent.ShareRuntime && !originatorOverride.Valid && stickySourceTaskID.Valid {
+		src, srcErr := s.stickyRuntimeForExplicitSource(ctx, issue.ID, issue.AssigneeID, stickySourceTaskID)
+		if srcErr != nil {
+			return db.AgentTaskQueue{}, srcErr
+		}
+		srcOwner, ownerErr := ValidateStickyContinuationSourceOwner(ctx, s.Queries, issue, src)
+		if ownerErr != nil {
+			return db.AgentTaskQueue{}, ownerErr
+		}
+		if srcOwner.Valid {
+			runtimeOriginatorUserID = srcOwner
+			if !defaultOwner.Valid || srcOwner != defaultOwner {
+				runtimeOverrideStamp = srcOwner
+			} else {
+				runtimeOverrideStamp = pgtype.UUID{}
+			}
+		}
+		adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
+		stickyInheritance = stickyInheritanceMarker(taskID, src.RuntimeID, src.SourceTaskID)
+	} else {
+		if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, runtimeOriginatorUserID); err != nil {
+				return db.AgentTaskQueue{}, err
+			}
+		}
+		effective, err = s.resolveTaskRuntimeConfig(ctx, agent, runtimeOriginatorUserID, allowRuntimeOffline)
+		if err != nil {
+			return db.AgentTaskQueue{}, err
+		}
+		// A smart continuation pins the latest run's machine for the resolved owner:
+		// the fence would otherwise re-resolve and drift to another online CLI.
+		if !agent.ShareRuntime && !originatorOverride.Valid {
+			if src, ok := s.stickyRuntimeForContinuation(ctx, issue.ID, issue.AssigneeID, runtimeOriginatorUserID); ok {
+				adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
+				stickyInheritance = stickyInheritanceMarker(taskID, src.RuntimeID, src.SourceTaskID)
+			}
+		}
+	}
+	var executionMemberUserID pgtype.UUID
+	if !agent.ShareRuntime && runtimeOriginatorUserID.Valid && runtimeOriginatorUserID != attr.UserID {
+		executionMemberUserID = runtimeOriginatorUserID
+	}
+	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, runtimeOriginatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
 	createParams := db.CreateAgentTaskParams{
-		ID:                   dbid.NewV7(),
-		AgentID:              issue.AssigneeID,
-		RuntimeID:            agent.RuntimeID,
-		IssueID:              issue.ID,
-		Priority:             priorityToInt(issue.Priority),
-		TriggerCommentID:     triggerCommentID,
-		CoalescedCommentIds:  coalescedCommentIDs,
-		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
-		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
-		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
-		UsageSquadID:         inheritedSquadID,
-		OriginatorUserID:     originatorUserID,
-		AccountableUserID:    attr.AccountableUserID,
-		RuleVersionID:        attr.RuleVersionID,
-		RerunOfTaskID:        rerunOfTaskID,
-		FreshRerun:           pgtype.Bool{Bool: freshRerun, Valid: true},
-		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		OriginatorSource:     attrSource,
-		DelegatedFromTaskID:  attrDelegatedFrom,
-		TriggerEvidenceKind:  attrEvidenceKind,
-		TriggerEvidenceRefID: attrEvidenceRef,
+		ID:                          taskID,
+		AgentID:                     issue.AssigneeID,
+		RuntimeID:                   effective.RuntimeID,
+		StickyInheritance:           stickyInheritance,
+		ExecutionMemberUserID:       executionMemberUserID,
+		RuntimeOverrideUserID:       runtimeOverrideStamp,
+		EffectiveModel:              TaskEffectiveModel(effective),
+		EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+		EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+		EffectiveRuntimeConfig:      effective.RuntimeConfig,
+		EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+		RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+		RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+		IssueID:                     issue.ID,
+		Priority:                    priorityToInt(issue.Priority),
+		TriggerCommentID:            triggerCommentID,
+		CoalescedCommentIds:         coalescedCommentIDs,
+		TriggerSummary:              s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
+		ForceFreshSession:           pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
+		HandoffNote:                 pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		UsageSquadID:                inheritedSquadID,
+		OriginatorUserID:            attr.UserID,
+		AccountableUserID:           attr.AccountableUserID,
+		RuleVersionID:               attr.RuleVersionID,
+		RerunOfTaskID:               rerunOfTaskID,
+		FreshRerun:                  pgtype.Bool{Bool: freshRerun, Valid: true},
+		RuntimeMcpOverlay:           runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps:        runtimeMCPOverlay.ConnectedApps,
+		OriginatorSource:            attrSource,
+		DelegatedFromTaskID:         attrDelegatedFrom,
+		TriggerEvidenceKind:         attrEvidenceKind,
+		TriggerEvidenceRefID:        attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
@@ -1688,7 +2208,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	}
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
-		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, effective.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+				if ownerErr := ValidateIssueSmartRuntimeOwner(ctx, q, issue, runtimeOriginatorUserID); ownerErr != nil {
+					return ownerErr
+				}
+			}
 			createParams.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, createParams); writeErr != nil {
@@ -1700,30 +2225,37 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
 			if fireAt.Valid {
 				return q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
-					ID:                   dbid.NewV7(),
-					AgentID:              createParams.AgentID,
-					RuntimeID:            createParams.RuntimeID,
-					IssueID:              createParams.IssueID,
-					Priority:             createParams.Priority,
-					TriggerCommentID:     createParams.TriggerCommentID,
-					CoalescedCommentIds:  createParams.CoalescedCommentIds,
-					TriggerSummary:       createParams.TriggerSummary,
-					ForceFreshSession:    createParams.ForceFreshSession,
-					IsLeaderTask:         createParams.IsLeaderTask,
-					HandoffNote:          createParams.HandoffNote,
-					SquadID:              createParams.SquadID,
-					HeadSha:              createParams.HeadSha,
-					OriginatorUserID:     createParams.OriginatorUserID,
-					AccountableUserID:    createParams.AccountableUserID,
-					RuntimeMcpOverlay:    createParams.RuntimeMcpOverlay,
-					RuntimeConnectedApps: createParams.RuntimeConnectedApps,
-					OriginatorSource:     createParams.OriginatorSource,
-					DelegatedFromTaskID:  createParams.DelegatedFromTaskID,
-					RuleVersionID:        createParams.RuleVersionID,
-					RerunOfTaskID:        createParams.RerunOfTaskID,
-					TriggerEvidenceKind:  createParams.TriggerEvidenceKind,
-					TriggerEvidenceRefID: createParams.TriggerEvidenceRefID,
-					FireAt:               fireAt,
+					ID:                          dbid.NewV7(),
+					AgentID:                     createParams.AgentID,
+					RuntimeID:                   createParams.RuntimeID,
+					EffectiveModel:              createParams.EffectiveModel,
+					EffectiveThinkingLevel:      createParams.EffectiveThinkingLevel,
+					EffectiveServiceTier:        createParams.EffectiveServiceTier,
+					EffectiveRuntimeConfig:      createParams.EffectiveRuntimeConfig,
+					EffectiveMaxConcurrentTasks: createParams.EffectiveMaxConcurrentTasks,
+					RuntimeConfigSource:         createParams.RuntimeConfigSource,
+					RuntimeConfigHint:           createParams.RuntimeConfigHint,
+					IssueID:                     createParams.IssueID,
+					Priority:                    createParams.Priority,
+					TriggerCommentID:            createParams.TriggerCommentID,
+					CoalescedCommentIds:         createParams.CoalescedCommentIds,
+					TriggerSummary:              createParams.TriggerSummary,
+					ForceFreshSession:           createParams.ForceFreshSession,
+					IsLeaderTask:                createParams.IsLeaderTask,
+					HandoffNote:                 createParams.HandoffNote,
+					SquadID:                     createParams.SquadID,
+					HeadSha:                     createParams.HeadSha,
+					OriginatorUserID:            createParams.OriginatorUserID,
+					AccountableUserID:           createParams.AccountableUserID,
+					RuntimeMcpOverlay:           createParams.RuntimeMcpOverlay,
+					RuntimeConnectedApps:        createParams.RuntimeConnectedApps,
+					OriginatorSource:            createParams.OriginatorSource,
+					DelegatedFromTaskID:         createParams.DelegatedFromTaskID,
+					RuleVersionID:               createParams.RuleVersionID,
+					RerunOfTaskID:               createParams.RerunOfTaskID,
+					TriggerEvidenceKind:         createParams.TriggerEvidenceKind,
+					TriggerEvidenceRefID:        createParams.TriggerEvidenceRefID,
+					FireAt:                      fireAt,
 				})
 			}
 			return q.CreateAgentTask(ctx, createParams)
@@ -1810,10 +2342,10 @@ func (s *TaskService) EnqueueTaskForSquadLeaderWithHandoff(ctx context.Context, 
 }
 
 func (s *TaskService) enqueueMentionTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actor, rerunOfTaskID, origin, false, false, nil)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actor, rerunOfTaskID, pgtype.UUID{}, pgtype.UUID{}, origin, false, false, nil)
 }
 
-func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, originatorOverride pgtype.UUID, stickySourceTaskID pgtype.UUID, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
 	if err := guardIssueNotInTriage(ctx, s.Queries, issue.ID, origin); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -1826,9 +2358,13 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		slog.Debug("mention task enqueue skipped: agent is archived", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID))
 		return db.AgentTaskQueue{}, ErrAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	if !AgentHasRuntimeBinding(agent) {
 		slog.Error("mention task enqueue failed: agent has no runtime", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID))
 		return db.AgentTaskQueue{}, ErrAgentNoRuntime
+	}
+	if acceptedComment != nil && agent.ShareRuntime {
+		originatorOverride = pgtype.UUID{}
+		stickySourceTaskID = pgtype.UUID{}
 	}
 
 	// An explicit mention / thread-parent / squad-leader hop from an
@@ -1855,53 +2391,118 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		return db.AgentTaskQueue{}, err
 	}
 	var headSha pgtype.Text
+	var runtimeOriginatorUserID, runtimeOverrideStamp pgtype.UUID
+	defaultOwner := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
 	if acceptedComment != nil {
 		headSha, err = commentDeliveryReviewHead(ctx, s.Queries, issue.ID)
 		if err != nil {
 			return db.AgentTaskQueue{}, err
 		}
+		runtimeOriginatorUserID, runtimeOverrideStamp = s.resolveAcceptedCommentRuntimeRouting(ctx, issue, *acceptedComment, originatorOverride, attr.UserID)
 	} else {
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
+		runtimeOriginatorUserID, runtimeOverrideStamp = s.resolveIssueRuntimeRouting(ctx, issue, triggerCommentID, originatorOverride)
 	}
-	originatorUserID := attr.UserID
-	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
+	mentionTaskID := dbid.NewV7()
+	var (
+		effective         EffectiveRuntimeConfig
+		stickyInheritance []byte
+	)
+	if !agent.ShareRuntime && !originatorOverride.Valid && stickySourceTaskID.Valid {
+		src, srcErr := s.stickyRuntimeForExplicitSource(ctx, issue.ID, agentID, stickySourceTaskID)
+		if srcErr != nil {
+			return db.AgentTaskQueue{}, srcErr
+		}
+		srcOwner, ownerErr := ValidateStickyContinuationSourceOwner(ctx, s.Queries, issue, src)
+		if ownerErr != nil {
+			return db.AgentTaskQueue{}, ownerErr
+		}
+		if srcOwner.Valid {
+			runtimeOriginatorUserID = srcOwner
+			if !defaultOwner.Valid || srcOwner != defaultOwner {
+				runtimeOverrideStamp = srcOwner
+			} else {
+				runtimeOverrideStamp = pgtype.UUID{}
+			}
+		}
+		adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
+		stickyInheritance = stickyInheritanceMarker(mentionTaskID, src.RuntimeID, src.SourceTaskID)
+	} else {
+		if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, runtimeOriginatorUserID); err != nil {
+				return db.AgentTaskQueue{}, err
+			}
+		}
+		effective, err = s.resolveTaskRuntimeConfig(ctx, agent, runtimeOriginatorUserID, allowRuntimeOffline)
+		if err != nil {
+			return db.AgentTaskQueue{}, err
+		}
+		// Same smart continuation pin as the issue-assignee path: keep the run's
+		// machine for the resolved owner instead of drifting across online CLIs.
+		if !agent.ShareRuntime && !originatorOverride.Valid {
+			if src, ok := s.stickyRuntimeForContinuation(ctx, issue.ID, agentID, runtimeOriginatorUserID); ok {
+				adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
+				stickyInheritance = stickyInheritanceMarker(mentionTaskID, src.RuntimeID, src.SourceTaskID)
+			}
+		}
+	}
+	var executionMemberUserID pgtype.UUID
+	if !agent.ShareRuntime && runtimeOriginatorUserID.Valid && runtimeOriginatorUserID != attr.UserID {
+		executionMemberUserID = runtimeOriginatorUserID
+	}
+	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, runtimeOriginatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
 	params := db.CreateAgentTaskParams{
-		ID:                   dbid.NewV7(),
-		AgentID:              agentID,
-		RuntimeID:            agent.RuntimeID,
-		IssueID:              issue.ID,
-		Priority:             priorityToInt(issue.Priority),
-		TriggerCommentID:     triggerCommentID,
-		CoalescedCommentIds:  coalescedCommentIDs,
-		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
-		IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
-		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
-		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
-		SquadID:              squadID,
-		UsageSquadID:         resolvedSquadID,
-		OriginatorUserID:     originatorUserID,
-		AccountableUserID:    attr.AccountableUserID,
-		RuleVersionID:        attr.RuleVersionID,
-		RerunOfTaskID:        rerunOfTaskID,
-		FreshRerun:           pgtype.Bool{Bool: freshRerun, Valid: true},
-		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		OriginatorSource:     attrSource,
-		DelegatedFromTaskID:  attrDelegatedFrom,
-		TriggerEvidenceKind:  attrEvidenceKind,
-		TriggerEvidenceRefID: attrEvidenceRef,
+		ID:                          mentionTaskID,
+		AgentID:                     agentID,
+		RuntimeID:                   effective.RuntimeID,
+		StickyInheritance:           stickyInheritance,
+		ExecutionMemberUserID:       executionMemberUserID,
+		RuntimeOverrideUserID:       runtimeOverrideStamp,
+		EffectiveModel:              TaskEffectiveModel(effective),
+		EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+		EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+		EffectiveRuntimeConfig:      effective.RuntimeConfig,
+		EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+		RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+		RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+		IssueID:                     issue.ID,
+		Priority:                    priorityToInt(issue.Priority),
+		TriggerCommentID:            triggerCommentID,
+		CoalescedCommentIds:         coalescedCommentIDs,
+		TriggerSummary:              s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
+		IsLeaderTask:                pgtype.Bool{Bool: isLeader, Valid: isLeader},
+		ForceFreshSession:           pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
+		HandoffNote:                 pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		SquadID:                     squadID,
+		UsageSquadID:                resolvedSquadID,
+		OriginatorUserID:            attr.UserID,
+		AccountableUserID:           attr.AccountableUserID,
+		RuleVersionID:               attr.RuleVersionID,
+		RerunOfTaskID:               rerunOfTaskID,
+		FreshRerun:                  pgtype.Bool{Bool: freshRerun, Valid: true},
+		RuntimeMcpOverlay:           runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps:        runtimeMCPOverlay.ConnectedApps,
+		OriginatorSource:            attrSource,
+		DelegatedFromTaskID:         attrDelegatedFrom,
+		TriggerEvidenceKind:         attrEvidenceKind,
+		TriggerEvidenceRefID:        attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
 	}
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
-		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, effective.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+				if ownerErr := ValidateIssueSmartRuntimeOwner(ctx, q, issue, runtimeOriginatorUserID); ownerErr != nil {
+					return ownerErr
+				}
+			}
 			params.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
@@ -2032,8 +2633,9 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, fmt.Errorf("agent is archived")
 	}
-	if !agent.RuntimeID.Valid {
-		return db.AgentTaskQueue{}, fmt.Errorf("agent has no runtime")
+	effective, err := ResolveEffectiveRuntimeConfig(ctx, s.Queries, agent, requesterID, s.LiveRuntimeModels)
+	if err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 
 	payload := QuickCreateContext{
@@ -2096,19 +2698,26 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	}
 	taskID := dbid.NewV7()
 	createParams := db.CreateQuickCreateTaskParams{
-		ID:                   taskID,
-		AgentID:              agentID,
-		RuntimeID:            agent.RuntimeID,
-		Priority:             priorityToInt("high"),
-		Context:              contextJSON,
-		UsageSquadID:         squadID,
-		OriginatorUserID:     requesterID,
-		AccountableUserID:    attr.AccountableUserID,
-		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		OriginatorSource:     attrSource,
-		TriggerEvidenceKind:  attrEvidenceKind,
-		TriggerEvidenceRefID: attrEvidenceRef,
+		ID:                          taskID,
+		AgentID:                     agentID,
+		RuntimeID:                   effective.RuntimeID,
+		EffectiveModel:              TaskEffectiveModel(effective),
+		EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+		EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+		EffectiveRuntimeConfig:      effective.RuntimeConfig,
+		EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+		RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+		RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+		Priority:                    priorityToInt("high"),
+		Context:                     contextJSON,
+		UsageSquadID:                squadID,
+		OriginatorUserID:            requesterID,
+		AccountableUserID:           attr.AccountableUserID,
+		RuntimeMcpOverlay:           runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps:        runtimeMCPOverlay.ConnectedApps,
+		OriginatorSource:            attrSource,
+		TriggerEvidenceKind:         attrEvidenceKind,
+		TriggerEvidenceRefID:        attrEvidenceRef,
 	}
 	var task db.AgentTaskQueue
 	if capture == nil {
@@ -2200,7 +2809,7 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 		return nil, ErrSourceContextRetryUnavailable
 	}
 	agent, err := s.Queries.GetAgent(ctx, parent.AgentID)
-	if err != nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+	if err != nil || agent.ArchivedAt.Valid || (agent.ShareRuntime && !agent.RuntimeID.Valid) {
 		return nil, ErrSourceContextRetryUnavailable
 	}
 	if canInvoke != nil && !canInvoke(agent) {
@@ -2233,6 +2842,9 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 		NewTaskID:            dbid.NewV7(),
 		SourceTaskID:         sourceTaskID,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrSourceContextRetryUnavailable
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create source context manual retry: %w", err)
 	}
@@ -2365,17 +2977,20 @@ func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Querie
 	if agent.ArchivedAt.Valid {
 		return PreparedChatTaskEnqueue{}, ErrChatTaskAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
-		return PreparedChatTaskEnqueue{}, ErrChatTaskAgentNoRuntime
+	q := qtx
+	if q == nil {
+		q = s.Queries
+	}
+	if _, err := resolveTaskRuntimeConfigOn(ctx, q, agent, initiatorUserID, s.LiveRuntimeModels); err != nil {
+		if errors.Is(err, ErrEffectiveRuntimeMissing) {
+			return PreparedChatTaskEnqueue{}, ErrChatTaskAgentNoRuntime
+		}
+		return PreparedChatTaskEnqueue{}, err
 	}
 
 	attr := attribution.DirectHumanRun(
 		initiatorUserID, attribution.EvidenceChat, pgtype.UUID{},
 	)
-	q := qtx
-	if q == nil {
-		q = s.Queries
-	}
 	attr, err := applyAttributionFallbackWithQueries(ctx, q, attr, agent)
 	if err != nil {
 		slog.Warn("chat task enqueue refused: attribution fail-closed",
@@ -2535,8 +3150,12 @@ func (s *TaskService) enqueueChatTaskTx(
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
-		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
+	effective, err := resolveTaskRuntimeConfigOn(ctx, qtx, agent, initiatorUserID, s.LiveRuntimeModels)
+	if err != nil {
+		if errors.Is(err, ErrEffectiveRuntimeMissing) {
+			return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
+		}
+		return db.AgentTaskQueue{}, err
 	}
 
 	binding, bindingErr := qtx.LockChannelChatSessionBindingForContext(ctx, chatSession.ID)
@@ -2593,21 +3212,28 @@ func (s *TaskService) enqueueChatTaskTx(
 	}
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
-		ID:                   dbid.NewV7(),
-		AgentID:              chatSession.AgentID,
-		RuntimeID:            agent.RuntimeID,
-		Priority:             2,
-		ChatSessionID:        chatSession.ID,
-		InitiatorUserID:      initiatorUserID,
-		FireAt:               mediaPendingUntil,
-		OriginatorUserID:     initiatorUserID,
-		AccountableUserID:    prepared.accountableUser,
-		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: true},
-		RuntimeMcpOverlay:    prepared.runtimeOverlay.Overlay,
-		RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps,
-		OriginatorSource:     prepared.attrSource,
-		TriggerEvidenceKind:  prepared.attrEvidenceKind,
-		TriggerEvidenceRefID: chatSession.ID,
+		ID:                          dbid.NewV7(),
+		AgentID:                     chatSession.AgentID,
+		RuntimeID:                   effective.RuntimeID,
+		EffectiveModel:              TaskEffectiveModel(effective),
+		EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+		EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+		EffectiveRuntimeConfig:      effective.RuntimeConfig,
+		EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+		RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+		RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+		Priority:                    2,
+		ChatSessionID:               chatSession.ID,
+		InitiatorUserID:             initiatorUserID,
+		FireAt:                      mediaPendingUntil,
+		OriginatorUserID:            initiatorUserID,
+		AccountableUserID:           prepared.accountableUser,
+		ForceFreshSession:           pgtype.Bool{Bool: forceFreshSession, Valid: true},
+		RuntimeMcpOverlay:           prepared.runtimeOverlay.Overlay,
+		RuntimeConnectedApps:        prepared.runtimeOverlay.ConnectedApps,
+		OriginatorSource:            prepared.attrSource,
+		TriggerEvidenceKind:         prepared.attrEvidenceKind,
+		TriggerEvidenceRefID:        chatSession.ID,
 		ChannelContextRevision: pgtype.Int8{
 			Int64: contextRevision, Valid: contextRevision > 0,
 		},
@@ -2974,8 +3600,12 @@ func (s *TaskService) sendDirectChatMessage(
 		if carrier.ArchivedAt.Valid {
 			return ErrChatTaskAgentArchived
 		}
-		if !carrier.RuntimeID.Valid {
-			return ErrChatTaskAgentNoRuntime
+		effective, err := resolveTaskRuntimeConfigOn(ctx, qtx, carrier, initiatorUserID, s.LiveRuntimeModels)
+		if err != nil {
+			if errors.Is(err, ErrEffectiveRuntimeMissing) {
+				return ErrChatTaskAgentNoRuntime
+			}
+			return err
 		}
 		if mode.ExpectedRuntimeID != "" && mode.ExpectedRuntimeID != util.UUIDToString(carrier.RuntimeID) {
 			return &ChatRuntimeChangedError{RuntimeID: carrier.RuntimeID}
@@ -3038,21 +3668,28 @@ func (s *TaskService) sendDirectChatMessage(
 			}
 			chatContext, _ := json.Marshal(fields)
 			task, err = qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
-				Context:              chatContext,
-				ID:                   dbid.NewV7(),
-				AgentID:              session.AgentID,
-				RuntimeID:            carrier.RuntimeID,
-				Priority:             2, // medium priority for chat; matches EnqueueChatTask
-				ChatSessionID:        session.ID,
-				InitiatorUserID:      initiatorUserID,
-				OriginatorUserID:     attr.UserID,
-				AccountableUserID:    attr.AccountableUserID,
-				ForceFreshSession:    pgtype.Bool{Bool: false, Valid: true},
-				RuntimeMcpOverlay:    overlay.Overlay,
-				RuntimeConnectedApps: overlay.ConnectedApps,
-				OriginatorSource:     attrSource,
-				TriggerEvidenceKind:  attrEvidenceKind,
-				TriggerEvidenceRefID: attrEvidenceRef,
+				Context:                     chatContext,
+				ID:                          dbid.NewV7(),
+				AgentID:                     session.AgentID,
+				RuntimeID:                   effective.RuntimeID,
+				EffectiveModel:              TaskEffectiveModel(effective),
+				EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+				EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+				EffectiveRuntimeConfig:      effective.RuntimeConfig,
+				EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+				RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+				RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+				Priority:                    2, // medium priority for chat; matches EnqueueChatTask
+				ChatSessionID:               session.ID,
+				InitiatorUserID:             initiatorUserID,
+				OriginatorUserID:            attr.UserID,
+				AccountableUserID:           attr.AccountableUserID,
+				ForceFreshSession:           pgtype.Bool{Bool: false, Valid: true},
+				RuntimeMcpOverlay:           overlay.Overlay,
+				RuntimeConnectedApps:        overlay.ConnectedApps,
+				OriginatorSource:            attrSource,
+				TriggerEvidenceKind:         attrEvidenceKind,
+				TriggerEvidenceRefID:        attrEvidenceRef,
 			})
 			if err != nil {
 				return fmt.Errorf("create direct chat task: %w", err)
@@ -4434,9 +5071,15 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		// loaded Agent before returning any payload. Runtime mutation paths settle
 		// the remaining queued rows: teardown and revocation cancel them, and
 		// UpdateAgent re-stamps them to the new runtime.
-		if runtimeID.Valid && agent.RuntimeID != runtimeID {
-			outcome = "runtime_mismatch"
-			return nil
+		if agent.ShareRuntime && runtimeID.Valid && agent.RuntimeID != runtimeID {
+			candidates, err := qtx.ListClaimCandidateAgents(ctx, []pgtype.UUID{runtimeID})
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(candidates, func(candidate db.ListClaimCandidateAgentsRow) bool { return candidate.AgentID == agentID }) {
+				outcome = "runtime_mismatch"
+				return nil
+			}
 		}
 
 		t0 = time.Now()
@@ -4446,7 +5089,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			outcome = "error_count_running"
 			return fmt.Errorf("count running tasks: %w", err)
 		}
-		if running >= int64(agent.MaxConcurrentTasks) {
+		if agent.ShareRuntime && running >= int64(agent.MaxConcurrentTasks) {
 			decisionDetail = claimDecisionDetail{running: running, maxConcurrent: int64(agent.MaxConcurrentTasks)}
 			outcome = "no_capacity"
 			return nil
@@ -6429,9 +7072,14 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if createRetry {
 			var child db.AgentTaskQueue
 			_, cerr := qtx.LockAgentForTaskEnqueue(ctx, t.AgentID)
+			var runtimeFallback pgtype.UUID
+			if cerr == nil {
+				runtimeFallback, cerr = s.resolveRetryRuntimeFallback(ctx, qtx, t.ID)
+			}
 			if cerr == nil {
 				child, cerr = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
 					NewTaskID:            dbid.NewV7(),
+					RuntimeID:            runtimeFallback,
 					ID:                   taskID,
 					FireAt:               retryFireAt,
 					MaxAttempts:          retryMaxAttempts,
@@ -6994,7 +7642,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 	}
 	if err := guardAutoRetry(ctx, qtx, parent); err != nil {
-		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) {
+		_, _, isResolution := RuntimeConfigResolutionFromError(err)
+		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) || errors.Is(err, ErrProjectAccessDenied) || isResolution {
 			slog.Info("task auto-retry skipped: issue does not run",
 				"parent_task_id", util.UUIDToString(parent.ID),
 				"issue_id", util.UUIDToString(parent.IssueID),
@@ -7005,9 +7654,14 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	}
 	var child db.AgentTaskQueue
 	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
+	var runtimeFallback pgtype.UUID
+	if err == nil {
+		runtimeFallback, err = s.resolveRetryRuntimeFallback(ctx, qtx, parent.ID)
+	}
 	if err == nil {
 		child, err = qtx.CreateRetryTask(ctx, db.CreateRetryTaskParams{
 			NewTaskID:            dbid.NewV7(),
+			RuntimeID:            runtimeFallback,
 			ID:                   parent.ID,
 			FireAt:               retryFireAt,
 			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
@@ -7255,13 +7909,23 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 	// so a since-reassigned issue can't be used to re-fire a private agent the
 	// operator may only view. A block fails closed: no prior task is cancelled,
 	// no new task is created.
-	if canInvoke != nil {
-		targetAgent, err := s.Queries.GetAgent(ctx, agentID)
-		if err != nil {
-			return nil, fmt.Errorf("load target agent: %w", err)
+	targetAgent, err := s.Queries.GetAgent(ctx, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("load target agent: %w", err)
+	}
+	if canInvoke != nil && !canInvoke(targetAgent) {
+		return nil, ErrRerunInvokeNotAllowed
+	}
+	if !targetAgent.ShareRuntime {
+		rerunSubject := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+		if !rerunSubject.Valid {
+			rerunSubject = s.latestIssueTaskRuntimeOriginator(ctx, issue.ID)
 		}
-		if !canInvoke(targetAgent) {
-			return nil, ErrRerunInvokeNotAllowed
+		if !rerunSubject.Valid {
+			rerunSubject = actorUserID
+		}
+		if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, rerunSubject); err != nil {
+			return nil, err
 		}
 	}
 
@@ -7419,11 +8083,18 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 // the conversation, resume its session (MUL-4869). An explicit fresh rerun stamps
 // context.fresh_rerun in the same insert so claim cannot race ahead of that choice.
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
+	// Manual rerun keeps the issue's default smart-runtime owner while keeping
+	// audit attribution on actorUserID. Only originless issues with no default
+	// owner and no prior task history fall back to actorUserID.
+	var runtimeOverride pgtype.UUID
+	if !s.ResolveIssueDefaultRuntimeOwner(ctx, issue).Valid && !s.latestIssueTaskRuntimeOriginator(ctx, issue.ID).Valid {
+		runtimeOverride = actorUserID
+	}
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false, nil)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, runtimeOverride, pgtype.UUID{}, pgtype.Timestamptz{}, origin, fresh, false, nil)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, origin, fresh, false, nil)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", RunActor{UserID: actorUserID}, rerunOfTaskID, runtimeOverride, pgtype.UUID{}, origin, fresh, false, nil)
 }
 
 // The bulk terminal writes below are the sweeper, archive and daemon-recovery
@@ -7977,7 +8648,7 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 		}
 		return nil, fmt.Errorf("load source agent: %w", err)
 	}
-	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || agent.WorkspaceID != issue.WorkspaceID || agent.ID == failed.AgentID {
+	if agent.ArchivedAt.Valid || !AgentHasRuntimeBinding(agent) || agent.WorkspaceID != issue.WorkspaceID || agent.ID == failed.AgentID {
 		return nil, nil
 	}
 	return &delegatedFailureRecoveryTarget{failed: failed, source: source, issue: issue, agent: agent, leaderSquad: leaderSquad}, nil
@@ -8332,7 +9003,34 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			}
 			return delegatedFailureRecoveryCovered, err
 		}
-		overlay, err := s.buildRuntimeMCPOverlay(ctx, originator, target.agent)
+		var runtimeSubject, runtimeOverrideStamp pgtype.UUID
+		if override := TaskContextRuntimeOverride(target.failed); override.Valid && !runtimeOverrideSuperseded(target.issue, target.failed) {
+			runtimeSubject = override
+			runtimeOverrideStamp = override
+		} else if defaultOwner := s.ResolveIssueDefaultRuntimeOwner(ctx, target.issue); defaultOwner.Valid {
+			runtimeSubject = defaultOwner
+		} else if execMember := TaskContextExecutionMember(target.failed); execMember.Valid {
+			runtimeSubject = execMember
+		} else {
+			runtimeSubject = originator
+		}
+		var executionMemberUserID pgtype.UUID
+		if !target.agent.ShareRuntime && runtimeSubject.Valid && runtimeSubject != originator {
+			executionMemberUserID = runtimeSubject
+		}
+		if !target.agent.ShareRuntime && runtimeSubject.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, target.issue, runtimeSubject); err != nil {
+				if errors.Is(err, ErrProjectAccessDenied) {
+					return delegatedFailureRecoveryCovered, nil
+				}
+				return delegatedFailureRecoveryCovered, err
+			}
+		}
+		effective, err := s.resolveTaskRuntimeConfig(ctx, target.agent, runtimeSubject, allowRuntimeOffline)
+		if err != nil {
+			return delegatedFailureRecoveryCovered, err
+		}
+		overlay, err := s.buildRuntimeMCPOverlay(ctx, runtimeSubject, target.agent)
 		if err != nil {
 			return delegatedFailureRecoveryCovered, err
 		}
@@ -8344,26 +9042,35 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
 		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
-			ID:                   dbid.NewV7(),
-			AgentID:              target.agent.ID,
-			RuntimeID:            target.agent.RuntimeID,
-			IssueID:              target.issue.ID,
-			Priority:             priorityToInt(target.issue.Priority),
-			TriggerCommentID:     target.comment.ID,
-			TriggerSummary:       s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
-			IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
-			SquadID:              squadID,
-			UsageSquadID:         usageSquadID,
-			OriginatorUserID:     originator,
-			AccountableUserID:    accountable,
-			RuntimeMcpOverlay:    overlay.Overlay,
-			RuntimeConnectedApps: overlay.ConnectedApps,
-			OriginatorSource:     pgtype.Text{String: string(source), Valid: true},
-			DelegatedFromTaskID:  target.failed.ID,
-			RuleVersionID:        ruleVersionID,
-			TriggerEvidenceKind:  pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
-			TriggerEvidenceRefID: target.failed.ID,
-			HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
+			ID:                          dbid.NewV7(),
+			AgentID:                     target.agent.ID,
+			RuntimeID:                   effective.RuntimeID,
+			ExecutionMemberUserID:       executionMemberUserID,
+			RuntimeOverrideUserID:       runtimeOverrideStamp,
+			EffectiveModel:              TaskEffectiveModel(effective),
+			EffectiveThinkingLevel:      TaskEffectiveThinkingLevel(effective),
+			EffectiveServiceTier:        TaskEffectiveServiceTier(effective),
+			EffectiveRuntimeConfig:      effective.RuntimeConfig,
+			EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective),
+			RuntimeConfigSource:         TaskRuntimeConfigSource(effective),
+			RuntimeConfigHint:           RuntimeConfigHintJSON(effective.Hint),
+			IssueID:                     target.issue.ID,
+			Priority:                    priorityToInt(target.issue.Priority),
+			TriggerCommentID:            target.comment.ID,
+			TriggerSummary:              s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
+			IsLeaderTask:                pgtype.Bool{Bool: isLeader, Valid: isLeader},
+			SquadID:                     squadID,
+			UsageSquadID:                usageSquadID,
+			OriginatorUserID:            originator,
+			AccountableUserID:           accountable,
+			RuntimeMcpOverlay:           overlay.Overlay,
+			RuntimeConnectedApps:        overlay.ConnectedApps,
+			OriginatorSource:            pgtype.Text{String: string(source), Valid: true},
+			DelegatedFromTaskID:         target.failed.ID,
+			RuleVersionID:               ruleVersionID,
+			TriggerEvidenceKind:         pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
+			TriggerEvidenceRefID:        target.failed.ID,
+			HeadSha:                     headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
 		})
 		if err == nil {
 			slog.Info("delegated failure recovery task enqueued",
@@ -9708,7 +10415,7 @@ func resolveDuplicateOf(ctx context.Context, q IssueMapQuerier, issue db.Issue, 
 }
 
 func IssueToMap(issue db.Issue, issuePrefix string) map[string]any {
-	return map[string]any{
+	m := map[string]any{
 		"id":           util.UUIDToString(issue.ID),
 		"workspace_id": util.UUIDToString(issue.WorkspaceID),
 		"number":       issue.Number,
@@ -9750,6 +10457,10 @@ func IssueToMap(issue db.Issue, issuePrefix string) map[string]any {
 		"metadata":             util.JSONObjectOrEmpty(issue.Metadata),
 		"properties":           util.JSONObjectOrEmpty(issue.Properties),
 	}
+	if issue.RuntimeOwnerUserID.Valid {
+		m["runtime_owner_user_id"] = util.UUIDToPtr(issue.RuntimeOwnerUserID)
+	}
+	return m
 }
 
 // IssueIdentifier renders the human-facing issue key ("MUL-42"). Callers that
@@ -10114,4 +10825,31 @@ func agentToMap(a db.Agent) map[string]any {
 		"archived_at":          util.TimestampToPtr(a.ArchivedAt),
 		"archived_by":          util.UUIDToPtr(a.ArchivedBy),
 	}
+}
+
+func (s *TaskService) resolveRetryRuntimeFallback(ctx context.Context, q *db.Queries, parentID pgtype.UUID) (pgtype.UUID, error) {
+	parent, err := q.GetAgentTask(ctx, parentID)
+	if err != nil || parent.RuntimeID.Valid {
+		return pgtype.UUID{}, err
+	}
+	agent, err := q.GetAgent(ctx, parent.AgentID)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	fallback, resolvable, err := s.retryRuntimeFallbackForParent(ctx, q, agent, parent)
+	if err == nil && !resolvable {
+		return pgtype.UUID{}, pgx.ErrNoRows
+	}
+	return fallback, err
+}
+
+// EnqueueCommentTaskForRequester runs a member's explicit requester selection
+// on that member's runtime. The normal issue/project authorization still runs.
+func (s *TaskService) EnqueueCommentTaskForRequester(ctx context.Context, issue db.Issue, agentID, squadID, commentID, requesterID pgtype.UUID, assignee bool, origin RunOrigin) (db.AgentTaskQueue, error) {
+	// The member explicitly picked their own runtime, so the override pins it:
+	// without it the sticky chain would recover the previous owner instead.
+	if assignee && !squadID.Valid {
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, commentID, nil, false, "", RunActor{UserID: requesterID}, pgtype.UUID{}, requesterID, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, nil)
+	}
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, commentID, nil, squadID.Valid, squadID, false, "", RunActor{UserID: requesterID}, pgtype.UUID{}, requesterID, pgtype.UUID{}, origin, false, false, nil)
 }

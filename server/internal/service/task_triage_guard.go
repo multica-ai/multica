@@ -123,7 +123,36 @@ func guardAutoRetry(ctx context.Context, q *db.Queries, parent db.AgentTaskQueue
 	if parent.TriggerCommentID.Valid {
 		origin = OriginCommentAssignee
 	}
-	return guardIssueNotInTriage(ctx, q, parent.IssueID, origin)
+	if err := guardIssueNotInTriage(ctx, q, parent.IssueID, origin); err != nil {
+		return err
+	}
+	if !parent.IssueID.Valid || !parent.AgentID.Valid {
+		return nil
+	}
+	agent, err := q.GetAgent(ctx, parent.AgentID)
+	if err != nil || agent.ShareRuntime {
+		return nil
+	}
+	subject := TaskContextExecutionMember(parent)
+	if !subject.Valid {
+		subject = TaskContextRuntimeOverride(parent)
+	}
+	if !subject.Valid && parent.RuntimeID.Valid {
+		if rt, rerr := q.GetAgentRuntime(ctx, parent.RuntimeID); rerr == nil && rt.OwnerID.Valid {
+			subject = rt.OwnerID
+		}
+	}
+	if !subject.Valid {
+		subject = parent.OriginatorUserID
+	}
+	if !subject.Valid {
+		return nil
+	}
+	issue, ierr := q.GetIssue(ctx, parent.IssueID)
+	if ierr != nil {
+		return nil
+	}
+	return ValidateIssueSmartRuntimeOwner(ctx, q, issue, subject)
 }
 
 // TriageContextType marks a task as a Triage run in its context JSONB

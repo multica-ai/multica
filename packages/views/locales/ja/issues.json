@@ -812,6 +812,9 @@
     "task_rerun_agent": "{{name}} を再実行しました",
     "task_rerun": "再実行を開始しました",
     "task_reassigned": "待機中の実行を {{from}} から {{to}} に切り替えました",
+    "runtime_owner_set": "デフォルトのランタイム所有者を {{name}} に切り替えました",
+    "runtime_owner_reset": "デフォルトのランタイム所有者を作成者に戻しました",
+    "runtime_owner_changed": "デフォルトのランタイム所有者を変更しました",
     "wakeup_enabled": "ウェイクアップを有効化しました：{{condition}} · {{agent}} を起動",
     "wakeup_enabled_scheduled": "{{agent}} のウェイクアップを有効化しました：{{condition}}",
     "wakeup_disabled": "ウェイクアップを無効化しました：{{condition}} · {{agent}} を起動",
@@ -1333,7 +1336,9 @@
       "recent_group": "最近",
       "members_group": "メンバー",
       "agents_group": "エージェント",
-      "squads_group": "スクワッド"
+      "squads_group": "スクワッド",
+      "agent_runtime_required": "作業を割り当てる前に、このエージェントにランタイムをバインドしてください",
+      "squad_runtime_required": "作業を割り当てる前に、このスクワッドのリーダーにランタイムをバインドしてください"
     },
     "start_date": {
       "trigger_label": "開始日",

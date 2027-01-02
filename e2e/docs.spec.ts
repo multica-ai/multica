@@ -338,7 +338,7 @@ test("docs link from issues, show up in Cmd+K, and reorganize from the tree", as
     await composer.click({ force: true, timeout: 2000 });
   }).toPass();
   await page.keyboard.type("@runbook");
-  await page.getByRole("button", { name: "Release runbook" }).click();
+  await page.getByRole("option", { name: "Release runbook" }).click();
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(page.locator("a.doc-mention")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("docs-mention.png"), animations: "disabled", style: "nextjs-portal { display: none; }" });
@@ -639,7 +639,7 @@ test("mention a personal doc in an issue without showing its title to teammates"
   const composer = page.locator('[data-mc=comment-composer] .ProseMirror[contenteditable="true"]').first();
   await composer.click();
   await page.keyboard.type("See @Launch plan");
-  const option = page.getByRole("button", { name: /Launch plan draft/ });
+  const option = page.getByRole("option", { name: /Launch plan draft/ });
   await expect(option.getByRole("img", { name: "Private doc" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("mention-private-doc.png"), ...shot });
   await option.click();

@@ -270,6 +270,19 @@ export function formatActivity(
         : "?";
       return t(($) => $.activity.task_reassigned, { from: fromName, to: toName });
     }
+    case "runtime_owner_changed": {
+      const toId =
+        typeof rawDetails.runtime_owner_user_id === "string"
+          ? rawDetails.runtime_owner_user_id.trim()
+          : "";
+      if (toId) {
+        const toName = resolveActorName ? resolveActorName("member", toId) : null;
+        return toName
+          ? t(($) => $.activity.runtime_owner_set, { name: toName })
+          : t(($) => $.activity.runtime_owner_changed);
+      }
+      return t(($) => $.activity.runtime_owner_reset);
+    }
     case "squad_leader_evaluated": {
       const reason = details.reason?.trim();
       switch (details.outcome) {

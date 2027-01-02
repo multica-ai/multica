@@ -841,6 +841,9 @@
     "task_rerun_agent": "reran {{name}}",
     "task_rerun": "reran this issue",
     "task_reassigned": "switched queued run from {{from}} to {{to}}",
+    "runtime_owner_set": "switched default runtime owner to {{name}}",
+    "runtime_owner_reset": "restored default runtime owner to issue creator",
+    "runtime_owner_changed": "changed default runtime owner",
     "wakeup_enabled": "enabled wakeup: {{condition}} · wake {{agent}}",
     "wakeup_enabled_scheduled": "enabled wakeup for {{agent}}: {{condition}}",
     "wakeup_disabled": "disabled wakeup: {{condition}} · wake {{agent}}",
@@ -1407,7 +1410,9 @@
       "recent_group": "Recent",
       "members_group": "Members",
       "agents_group": "Agents",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Bind a runtime before assigning work to this agent",
+      "squad_runtime_required": "Bind a runtime to this squad's leader before assigning work"
     },
     "start_date": {
       "trigger_label": "Start date",

@@ -181,6 +181,7 @@ function buildIndex(
     "task_cancelled",
     "task_rerun",
     "task_reassigned",
+    "runtime_owner_changed",
   ]);
   // A wakeup check-in replaces its run's quiet-run row (whether standalone or
   // anchored to a --parent thread) and preceding wakeup_triggered row ONLY once

@@ -216,6 +216,9 @@ function historyTask(index: number): AgentTask {
     completed_at: new Date(Date.now() - index * 60000).toISOString(),
     created_at: new Date(Date.now() - index * 60000).toISOString(),
     result: null, error: null,
+    // The tab defaults to the signed-in caller's runs; rows must carry the
+    // attribution or the caller filter hides every fixture row.
+    originator_user_id: "user-1",
   };
 }
 

@@ -812,6 +812,9 @@
     "task_rerun_agent": "重新运行了 {{name}}",
     "task_rerun": "触发了重新运行",
     "task_reassigned": "将排队中的运行从 {{from}} 切换至 {{to}}",
+    "runtime_owner_set": "将默认运行时归属人切换为 {{name}}",
+    "runtime_owner_reset": "将默认运行时归属人恢复为创建人",
+    "runtime_owner_changed": "更改了默认运行时归属人",
     "wakeup_enabled": "启用了唤醒规则：{{condition}} · 唤醒 {{agent}}",
     "wakeup_enabled_scheduled": "为 {{agent}} 启用了唤醒规则：{{condition}}",
     "wakeup_disabled": "停用了唤醒规则：{{condition}} · 唤醒 {{agent}}",
@@ -1333,7 +1336,9 @@
       "recent_group": "最近",
       "members_group": "成员",
       "agents_group": "智能体",
-      "squads_group": "小队"
+      "squads_group": "小队",
+      "agent_runtime_required": "请先为该智能体绑定运行时，再分配工作",
+      "squad_runtime_required": "请先为该小队的负责人绑定运行时，再分配工作"
     },
     "start_date": {
       "trigger_label": "开始日期",

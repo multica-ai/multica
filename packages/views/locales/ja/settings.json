@@ -217,6 +217,26 @@
     "auto_open_in_desktop": {
       "title": "リンクを自動でデスクトップアプリで開く",
       "hint": "ブラウザ外から開いたタスク・チャット・プロジェクト・ドキュメントのリンクを自動でデスクトップアプリに渡します。このブラウザに保存されます。"
+    },
+    "runtime_title": "優先ランタイム",
+    "runtime": {
+      "description": "スマートランタイムと新規エージェントの既定設定。",
+      "runtime": "ランタイム",
+      "model": "モデル",
+      "thinking": "思考",
+      "speed": "速度",
+      "concurrency": "同時実行数",
+      "concurrency_hint": "既定値: {{count}}。",
+      "prioritize_over_recommended": "推奨設定より優先",
+      "prioritize_over_recommended_hint": "エージェントの推奨設定よりこちらを優先します。",
+      "reset": "リセット",
+      "loading": "読み込み中...",
+      "load_failed": "優先ランタイムの読み込みに失敗しました。",
+      "saved_toast": "優先ランタイムを更新しました",
+      "reset_toast": "優先ランタイムを既定値に戻しました",
+      "save_failed_toast": "優先ランタイムの更新に失敗しました",
+      "reset_failed_toast": "優先ランタイムのリセットに失敗しました",
+      "model_unavailable_named": "モデル「{{model}}」は利用できません。別のモデルを選ぶかクリアしてください。"
     }
   },
   "appearance": {

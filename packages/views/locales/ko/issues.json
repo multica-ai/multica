@@ -812,6 +812,9 @@
     "task_rerun_agent": "{{name}}을(를) 다시 실행했습니다",
     "task_rerun": "다시 실행했습니다",
     "task_reassigned": "대기 중인 실행을 {{from}}에서 {{to}}(으)로 전환했습니다",
+    "runtime_owner_set": "기본 런타임 소유자를 {{name}}(으)로 전환했습니다",
+    "runtime_owner_reset": "기본 런타임 소유자를 이슈 생성자로 복원했습니다",
+    "runtime_owner_changed": "기본 런타임 소유자를 변경했습니다",
     "wakeup_enabled": "깨우기 규칙을 활성화했습니다: {{condition}} · {{agent}} 깨우기",
     "wakeup_enabled_scheduled": "{{agent}}의 깨우기 규칙을 활성화했습니다: {{condition}}",
     "wakeup_disabled": "깨우기 규칙을 비활성화했습니다: {{condition}} · {{agent}} 깨우기",
@@ -1333,7 +1336,9 @@
       "recent_group": "최근",
       "members_group": "멤버",
       "agents_group": "에이전트",
-      "squads_group": "스쿼드"
+      "squads_group": "스쿼드",
+      "agent_runtime_required": "작업을 할당하기 전에 이 에이전트에 런타임을 연결하세요",
+      "squad_runtime_required": "작업을 할당하기 전에 이 스쿼드의 리더에 런타임을 연결하세요"
     },
     "start_date": {
       "trigger_label": "시작일",

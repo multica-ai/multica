@@ -4,8 +4,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { PluginKey } from "@tiptap/pm/state";
 import { forwardRef, useImperativeHandle, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useAppearanceStore } from "@multica/core/appearance";
 import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@multica/ui/components/ui/context-menu";
 import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
 import {
@@ -58,7 +59,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function makeEditor(char: "@" | "/") {
+function makeEditor(char: "@" | "/", opts?: { bottomSheetBelowPx?: number }) {
   const pluginKey = new PluginKey(`test-${char}-suggestion`);
   const item = char === "@"
     ? { id: "u1", label: "Alice" }
@@ -84,6 +85,7 @@ function makeEditor(char: "@" | "/") {
               command: props.command,
             }),
             onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
+            bottomSheetBelowPx: opts?.bottomSheetBelowPx,
           }),
         }),
       ];
@@ -235,6 +237,275 @@ describe("createSuggestionPopupRender", () => {
       });
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// The bottom sheet anchors to the viewport and never runs the floating-ui
+// `size` middleware, so the shell would keep its 420px fallback and overflow
+// short viewports. Publish min(420, innerHeight - 24) (12px margin per side).
+// ---------------------------------------------------------------------------
+
+describe("bottom sheet viewport clamp", () => {
+  const realInnerHeight = window.innerHeight;
+
+  afterEach(() => {
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: realInnerHeight,
+    });
+  });
+
+  function sheetPopup(): HTMLDivElement {
+    const popup = [...document.body.children].find(
+      (el): el is HTMLDivElement =>
+        el instanceof HTMLDivElement && el.dataset.sheet === "true",
+    );
+    expect(popup).toBeDefined();
+    return popup!;
+  }
+
+  it("clamps the sheet shell to innerHeight − 24 on short viewports", async () => {
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 400,
+    });
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@a");
+
+    expect(
+      sheetPopup().style.getPropertyValue("--suggestion-available-height"),
+    ).toBe("376px");
+  });
+
+  it("keeps the 420px design max on tall-enough viewports", async () => {
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 900,
+    });
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@a");
+
+    expect(
+      sheetPopup().style.getPropertyValue("--suggestion-available-height"),
+    ).toBe("420px");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Under default motion (no reduced-motion preference), onStart hides the popup
+// wrapper (`opacity: 0; pointer-events: none`) until positioned. Stub WAAPI
+// because jsdom lacks Element.prototype.animate, exercising the exact browser
+// path at 375px, 767px, and 768px.
+// ---------------------------------------------------------------------------
+
+describe("bottom sheet visibility and 767/768px boundary under default motion", () => {
+  const realClientWidth = Object.getOwnPropertyDescriptor(
+    document.documentElement,
+    "clientWidth",
+  );
+  const realAnimate = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "animate",
+  );
+  const realMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
+  const realReduceMotion = useAppearanceStore.getState().reduceMotion;
+  let animateSpy: ReturnType<typeof vi.fn>;
+
+  function setClientWidth(width: number) {
+    Object.defineProperty(document.documentElement, "clientWidth", {
+      configurable: true,
+      value: width,
+    });
+  }
+
+  function popupWrapper(): HTMLDivElement {
+    const popup = screen
+      .getByTestId("suggestion-popup")
+      .closest<HTMLDivElement>("[data-sheet]");
+    expect(popup).toBeInstanceOf(HTMLDivElement);
+    return popup!;
+  }
+
+  beforeEach(() => {
+    useAppearanceStore.setState({ reduceMotion: false });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+    animateSpy = vi.fn(() => {
+      const anim = {
+        onfinish: null as ((this: Animation, ev: AnimationPlaybackEvent) => unknown) | null,
+        oncancel: null as ((this: Animation, ev: AnimationPlaybackEvent) => unknown) | null,
+      };
+      queueMicrotask(() => {
+        anim.onfinish?.call(anim as unknown as Animation, {} as AnimationPlaybackEvent);
+      });
+      return anim as unknown as Animation;
+    });
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: animateSpy,
+    });
+  });
+
+  afterEach(async () => {
+    if (editor) {
+      const active = editor;
+      editor = null;
+      act(() => {
+        active.destroy();
+      });
+      await Promise.resolve();
+    }
+    if (realClientWidth) {
+      Object.defineProperty(document.documentElement, "clientWidth", realClientWidth);
+    }
+    if (realAnimate) {
+      Object.defineProperty(HTMLElement.prototype, "animate", realAnimate);
+    } else {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
+    }
+    if (realMatchMedia) {
+      Object.defineProperty(window, "matchMedia", realMatchMedia);
+    } else {
+      delete (window as Partial<Window>).matchMedia;
+    }
+    useAppearanceStore.setState({ reduceMotion: realReduceMotion });
+  });
+
+  it("reveals and allows clicking the bottom sheet at clientWidth = 767 with default motion", async () => {
+    setClientWidth(767);
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@");
+
+    const popup = popupWrapper();
+    expect(popup.dataset.sheet).toBe("true");
+    expect(popup.dataset.side).toBe("top");
+    expect(popup.style.opacity).toBe("");
+    expect(popup.style.pointerEvents).toBe("");
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+
+    // Updating the query while open must not replay the enter animation.
+    await act(async () => {
+      ed.commands.insertContent("a");
+    });
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+
+    const row = screen.getByRole("button", { name: "Alice" });
+    act(() => {
+      fireEvent.pointerDown(row);
+      fireEvent.click(row);
+    });
+    await waitFor(() => {
+      expect(ed.getText()).toContain("@Alice");
+    });
+  });
+
+  it("renders a clickable bottom sheet at clientWidth = 375 with default motion", async () => {
+    setClientWidth(375);
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@");
+
+    const popup = popupWrapper();
+    expect(popup.dataset.sheet).toBe("true");
+    expect(popup.style.bottom).toBe("12px");
+    expect(popup.style.left).toBe("12px");
+    expect(popup.style.right).toBe("12px");
+    expect(popup.style.getPropertyValue("--mention-row-h")).toBe("56px");
+    expect(popup.style.opacity).toBe("");
+    expect(popup.style.pointerEvents).toBe("");
+
+    const row = screen.getByRole("button", { name: "Alice" });
+    act(() => {
+      fireEvent.pointerDown(row);
+      fireEvent.click(row);
+    });
+    await waitFor(() => {
+      expect(ed.getText()).toContain("@Alice");
+    });
+  });
+
+  it("keeps caret positioning and reveals at clientWidth = 768 with default motion", async () => {
+    setClientWidth(768);
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@");
+
+    const popup = popupWrapper();
+    await waitFor(() => {
+      expect(popup.dataset.sheet).toBe("false");
+      expect(popup.style.opacity).toBe("");
+      expect(popup.style.pointerEvents).toBe("");
+      expect(popup.style.bottom).toBe("");
+      expect(popup.style.right).toBe("");
+      expect(animateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const row = screen.getByRole("button", { name: "Alice" });
+    act(() => {
+      fireEvent.pointerDown(row);
+      fireEvent.click(row);
+    });
+    await waitFor(() => {
+      expect(ed.getText()).toContain("@Alice");
+    });
+  });
+
+  it("keeps the 767px bottom sheet visible without animating under reduced motion", async () => {
+    useAppearanceStore.setState({ reduceMotion: true });
+    setClientWidth(767);
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@");
+
+    const popup = popupWrapper();
+    expect(popup.dataset.sheet).toBe("true");
+    expect(popup.style.opacity).toBe("");
+    expect(popup.style.pointerEvents).toBe("");
+    expect(animateSpy).not.toHaveBeenCalled();
+
+    const row = screen.getByRole("button", { name: "Alice" });
+    act(() => {
+      fireEvent.pointerDown(row);
+      fireEvent.click(row);
+    });
+    await waitFor(() => {
+      expect(ed.getText()).toContain("@Alice");
+    });
+  });
+
+  it("switches from bottom sheet to caret layout on resize from 767px to 768px", async () => {
+    setClientWidth(767);
+    const ed = makeEditor("@", { bottomSheetBelowPx: 768 });
+    await triggerSuggestion(ed, "@");
+
+    const popup = popupWrapper();
+    expect(popup.dataset.sheet).toBe("true");
+    expect(popup.style.opacity).toBe("");
+    expect(popup.style.pointerEvents).toBe("");
+
+    await act(async () => {
+      setClientWidth(768);
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    await waitFor(() => {
+      expect(popup.dataset.sheet).toBe("false");
+      expect(popup.style.opacity).toBe("");
+      expect(popup.style.pointerEvents).toBe("");
+      expect(popup.style.bottom).toBe("");
+      expect(popup.style.right).toBe("");
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

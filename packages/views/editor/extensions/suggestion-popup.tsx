@@ -8,7 +8,15 @@ import {
   type ComponentType,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
+import {
+  autoUpdate,
+  computePosition,
+  flip,
+  offset,
+  shift,
+  size,
+  type Middleware,
+} from "@floating-ui/dom";
 import { ReactRenderer } from "@tiptap/react";
 import { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
 import type { PluginKey } from "@tiptap/pm/state";
@@ -33,6 +41,49 @@ interface SuggestionPopupRenderOptions<
   ) => boolean;
   /** Preferred side; `flip` still moves it when that side lacks room. */
   placement?: "top-start" | "bottom-start";
+  /** Cap the popup height so flip/shift use the real max footprint, not the current row count. */
+  maxHeightCap?: number;
+  /**
+   * below this viewport width the popup anchors to the bottom of the
+   * screen as a sheet (12px side/bottom margins) instead of following the
+   * caret, and publishes `--mention-row-h: 56px` for taller touch rows.
+   * Undefined keeps the caret-anchored behaviour everywhere.
+   */
+  bottomSheetBelowPx?: number;
+  /**
+   * stamp the ARIA combobox pattern onto the editor's
+   * contenteditable while the picker is open (role="combobox",
+   * aria-expanded, aria-controls → the popup container). The active-option
+   * pointer itself is maintained by the list component, which knows the
+   * highlight index. All stamped attributes are removed on exit.
+   */
+  combobox?: boolean;
+}
+
+/** Bias flip toward the capped max height so a short first paint still flips near the viewport edge. */
+function flipHeightHint(maxHeightCap?: number): Middleware {
+  return {
+    name: "flipHeightHint",
+    fn({ rects, elements }) {
+      if (!maxHeightCap) return {};
+      const hintedHeight = Math.min(
+        maxHeightCap,
+        Math.max(rects.floating.height, elements.floating.scrollHeight),
+      );
+      if (hintedHeight <= rects.floating.height) return {};
+      return {
+        reset: {
+          rects: {
+            ...rects,
+            floating: {
+              ...rects.floating,
+              height: hintedHeight,
+            },
+          },
+        },
+      };
+    },
+  };
 }
 
 export function createSuggestionPopupRender<
@@ -47,15 +98,45 @@ export function createSuggestionPopupRender<
   subscribe,
   onKeyDown,
   placement = "top-start",
+  maxHeightCap,
+  bottomSheetBelowPx,
+  combobox = false,
 }: SuggestionPopupRenderOptions<TItem, TSelected, TRef, TComponentProps>) {
   return () => {
     let renderer: ReactRenderer<TRef> | null = null;
     let popup: HTMLDivElement | null = null;
     let removeOutsideListeners: (() => void) | null = null;
     let removeAutoUpdate: (() => void) | null = null;
+    let comboboxDom: HTMLElement | null = null;
     let unsubscribe: (() => void) | undefined;
     let currentProps: SuggestionProps<TItem, TSelected> | null = null;
     let entered = false;
+
+    const wantsBottomSheet = (doc: Document): boolean =>
+      bottomSheetBelowPx != null &&
+      doc.documentElement.clientWidth < bottomSheetBelowPx;
+
+    const applyBottomSheet = (el: HTMLDivElement) => {
+      el.dataset.sheet = "true";
+      el.style.setProperty("--mention-row-h", "56px");
+      // the sheet anchors to the viewport and never runs the
+      // `size` middleware, so the fixed-height shell would keep its 420px
+      // fallback and overflow short viewports. Publish the same viewport
+      // budget the caret path gets: the design max clamped to the viewport
+      // minus the sheet's 12px top and bottom margins. Floor at 0 — a
+      // negative custom property would invalidate the `min()` height.
+      const viewportBudget = Math.max(0, window.innerHeight - 24);
+      el.style.setProperty(
+        "--suggestion-available-height",
+        `${Math.min(420, viewportBudget)}px`,
+      );
+      // Clear anything the caret-anchored path may have set earlier.
+      el.style.top = "";
+      el.style.bottom = "12px";
+      el.style.left = "12px";
+      el.style.right = "12px";
+      el.style.removeProperty("max-height");
+    };
 
     const cleanup = () => {
       unsubscribe?.();
@@ -68,6 +149,15 @@ export function createSuggestionPopupRender<
       removeAutoUpdate = null;
       const exitingPopup = popup;
       const exitingRenderer = renderer;
+      // Only strip what we stamped: the editor dom predates the picker.
+      if (comboboxDom) {
+        comboboxDom.removeAttribute("role");
+        comboboxDom.removeAttribute("aria-expanded");
+        comboboxDom.removeAttribute("aria-haspopup");
+        comboboxDom.removeAttribute("aria-controls");
+        comboboxDom.removeAttribute("aria-activedescendant");
+        comboboxDom = null;
+      }
       popup = null;
       renderer = null;
       if (exitingPopup && typeof exitingPopup.animate === "function" && !prefersReducedMotion()) {
@@ -136,10 +226,46 @@ export function createSuggestionPopupRender<
       };
     };
 
+    const revealPopup = (
+      el: HTMLDivElement,
+      side: "top" | "bottom",
+      transformOrigin: string,
+    ) => {
+      el.dataset.side = side;
+      if (entered) return;
+      entered = true;
+      el.style.opacity = "";
+      el.style.pointerEvents = "";
+      el.style.transformOrigin = transformOrigin;
+      if (typeof el.animate === "function" && !prefersReducedMotion()) {
+        const dy = side === "top" ? 4 : -4;
+        el.animate(
+          [
+            { opacity: 0, transform: `translateY(${dy}px) scale(0.97)` },
+            { opacity: 1, transform: "translateY(0) scale(1)" },
+          ],
+          { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
+        );
+      }
+    };
+
     const updatePosition = (
       el: HTMLDivElement,
       clientRect: (() => DOMRect | null) | null | undefined,
     ) => {
+      const doc = el.ownerDocument;
+      if (wantsBottomSheet(doc)) {
+        applyBottomSheet(el);
+        revealPopup(el, "top", "bottom center");
+        return;
+      }
+      el.dataset.sheet = "false";
+      el.style.removeProperty("--mention-row-h");
+      // Drop the sheet's viewport budget so a stale value from a prior sheet
+      // layout can't win the frame before `size` publishes the caret one.
+      el.style.removeProperty("--suggestion-available-height");
+      el.style.bottom = "";
+      el.style.right = "";
       if (!clientRect) return;
       const virtualEl = {
         getBoundingClientRect: () => clientRect() ?? new DOMRect(),
@@ -160,6 +286,7 @@ export function createSuggestionPopupRender<
         strategy: "fixed",
         middleware: [
           offset(6),
+          ...(maxHeightCap ? [flipHeightHint(maxHeightCap)] : []),
           flip({ padding: 8 }),
           shift({ padding: 8 }),
           size({
@@ -183,27 +310,11 @@ export function createSuggestionPopupRender<
           }),
         ],
       }).then(({ x, y, placement }) => {
-        if (popup !== el) return;
+        if (popup !== el || wantsBottomSheet(el.ownerDocument)) return;
         el.style.left = `${x}px`;
         el.style.top = `${y}px`;
         const side = placement.startsWith("top") ? "top" : "bottom";
-        el.dataset.side = side;
-        if (!entered) {
-          entered = true;
-          el.style.opacity = "";
-          el.style.pointerEvents = "";
-          el.style.transformOrigin = side === "top" ? "bottom left" : "top left";
-          if (typeof el.animate === "function" && !prefersReducedMotion()) {
-            const dy = side === "top" ? 4 : -4;
-            el.animate(
-              [
-                { opacity: 0, transform: `translateY(${dy}px) scale(0.97)` },
-                { opacity: 1, transform: "translateY(0) scale(1)" },
-              ],
-              { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
-            );
-          }
-        }
+        revealPopup(el, side, side === "top" ? "bottom left" : "top left");
       });
     };
 
@@ -213,6 +324,23 @@ export function createSuggestionPopupRender<
     ) => {
       removeAutoUpdate?.();
       removeAutoUpdate = null;
+      // The sheet anchors to the viewport, not the caret — listen for resize
+      // to refresh the height budget and switch to caret tracking at >= breakpoint.
+      if (wantsBottomSheet(el.ownerDocument)) {
+        const win = el.ownerDocument.defaultView ?? window;
+        const onResize = () => {
+          if (popup !== el) return;
+          if (!wantsBottomSheet(el.ownerDocument)) {
+            trackPosition(el, clientRect);
+          }
+          updatePosition(el, clientRect);
+        };
+        win.addEventListener("resize", onResize);
+        removeAutoUpdate = () => {
+          win.removeEventListener("resize", onResize);
+        };
+        return;
+      }
       if (!clientRect) return;
       const virtualEl = {
         getBoundingClientRect: () => clientRect() ?? new DOMRect(),
@@ -237,6 +365,9 @@ export function createSuggestionPopupRender<
         popup = doc.createElement("div");
         popup.style.position = "fixed";
         popup.style.zIndex = "var(--z-popover)";
+        popup.style.display = "flex";
+        popup.style.flexDirection = "column";
+        popup.style.overflow = "hidden";
         if (typeof popup.animate === "function" && !prefersReducedMotion()) {
           popup.style.opacity = "0";
           popup.style.pointerEvents = "none";
@@ -245,6 +376,16 @@ export function createSuggestionPopupRender<
         if (owner) popup.setAttribute("data-editor-overlay-owner", owner);
         popup.appendChild(renderer.element);
         doc.body.appendChild(popup);
+
+        if (combobox) {
+          const editorDom = props.editor.view.dom;
+          comboboxDom = editorDom;
+          editorDom.setAttribute("role", "combobox");
+          editorDom.setAttribute("aria-expanded", "true");
+          editorDom.setAttribute("aria-haspopup", "listbox");
+          popup.id = "mention-popup";
+          editorDom.setAttribute("aria-controls", popup.id);
+        }
 
         installOutsideListeners(props);
         trackPosition(popup, props.clientRect);

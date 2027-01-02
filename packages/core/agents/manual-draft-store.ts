@@ -54,11 +54,30 @@ export function manualDraftOwner(duplicateId: string | null): string {
  * The form seeds the runtime and avatar suggestion automatically. Neither
  * should create a draft for a form nobody touched.
  */
-export function manualDraftEntryHasContent(entry: ManualDraftEntry): boolean {
-  return !storedAgentDraftsEqual(
-    { ...entry.draft, default_avatar_url: undefined },
-    EMPTY_MANUAL_DRAFT_ENTRY.draft,
-  );
+function normalizeStoredDraftForComparison(
+  draft: StoredAgentDraft,
+): StoredAgentDraft {
+  return { ...draft, default_avatar_url: undefined };
+}
+
+export function manualDraftEntryHasContent(
+  entry: ManualDraftEntry,
+  baseline?: StoredAgentDraft | null,
+): boolean {
+  const normalized = normalizeStoredDraftForComparison(entry.draft);
+  if (storedAgentDraftsEqual(normalized, EMPTY_MANUAL_DRAFT_ENTRY.draft)) {
+    return false;
+  }
+  if (
+    baseline &&
+    storedAgentDraftsEqual(
+      normalized,
+      normalizeStoredDraftForComparison(baseline),
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -71,9 +90,10 @@ export function setManualDraftEntry(
   drafts: ManualAgentDrafts,
   owner: string,
   entry: ManualDraftEntry | null,
+  baseline?: StoredAgentDraft | null,
 ): ManualAgentDrafts {
   const byOwner = { ...drafts.byOwner };
-  if (entry && manualDraftEntryHasContent(entry)) {
+  if (entry && manualDraftEntryHasContent(entry, baseline)) {
     byOwner[owner] = entry;
   } else {
     delete byOwner[owner];
@@ -87,5 +107,7 @@ export const useManualAgentDraftStore = createDraftStore<ManualAgentDrafts>({
   storageKey: "multica:agents:manual-draft",
   emptyData: EMPTY_MANUAL_AGENT_DRAFTS,
   hasMeaningful: (drafts) =>
-    Object.values(drafts.byOwner).some(manualDraftEntryHasContent),
+    Object.values(drafts.byOwner).some((entry) =>
+      manualDraftEntryHasContent(entry),
+    ),
 });

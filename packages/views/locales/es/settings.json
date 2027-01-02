@@ -218,6 +218,26 @@
     "auto_open_in_desktop": {
       "title": "Abrir enlaces automáticamente en escritorio",
       "hint": "Envía automáticamente a Multica Desktop los enlaces de tareas, chats, proyectos y documentos abiertos fuera del navegador. Se guarda en este navegador."
+    },
+    "runtime_title": "Entorno preferido",
+    "runtime": {
+      "description": "Configuración predeterminada para agentes inteligentes y nuevos.",
+      "runtime": "Entorno",
+      "model": "Modelo",
+      "thinking": "Razonamiento",
+      "speed": "Velocidad",
+      "concurrency": "Concurrencia",
+      "concurrency_hint": "Predeterminado: {{count}}.",
+      "prioritize_over_recommended": "Priorizar sobre la configuración recomendada",
+      "prioritize_over_recommended_hint": "Usar esta configuración antes que la recomendada del agente.",
+      "reset": "Restablecer",
+      "loading": "Cargando...",
+      "load_failed": "No se pudo cargar el entorno preferido.",
+      "saved_toast": "Entorno preferido actualizado",
+      "reset_toast": "Entorno preferido restablecido",
+      "save_failed_toast": "No se pudo actualizar el entorno preferido",
+      "reset_failed_toast": "No se pudo restablecer el entorno preferido",
+      "model_unavailable_named": "El modelo \"{{model}}\" no está disponible. Elige otro o límpialo."
     }
   },
   "appearance": {

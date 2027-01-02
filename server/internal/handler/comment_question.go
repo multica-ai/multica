@@ -140,7 +140,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		ID:          question.AuthorID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || question.AuthorType != "agent" || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+	if err != nil || question.AuthorType != "agent" || agent.ArchivedAt.Valid || !service.AgentHasRuntimeBinding(agent) {
 		writeError(w, http.StatusConflict, "the agent that asked cannot continue right now")
 		return
 	}
@@ -148,6 +148,53 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if !h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
 		return
+	}
+	if !agent.ShareRuntime {
+		var runtimeOriginator pgtype.UUID
+		if h.TaskService != nil {
+			runtimeOriginator = h.TaskService.ResolveIssueDefaultRuntimeOwner(r.Context(), issue)
+		}
+		if !runtimeOriginator.Valid && originatorUserID != "" {
+			runtimeOriginator = parseUUID(originatorUserID)
+		}
+		if ownerErr := service.ValidateIssueSmartRuntimeOwner(r.Context(), h.Queries, issue, runtimeOriginator); ownerErr != nil {
+			if errors.Is(ownerErr, service.ErrProjectAccessDenied) {
+				h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
+				return
+			}
+			if reason, ok := service.RuntimeConfigDispatchReason(ownerErr); ok {
+				h.writeDispatchBlocked(w, http.StatusConflict, reason)
+				return
+			}
+			slog.Warn("answer question: validate agent runtime owner failed", append(logger.RequestAttrs(r),
+				"error", ownerErr,
+				"comment_id", uuidToString(question.ID),
+				"agent_id", uuidToString(agent.ID),
+			)...)
+			writeError(w, http.StatusInternalServerError, "failed to validate agent runtime owner")
+			return
+		}
+		effective, resolveErr := service.ResolveEffectiveRuntimeConfig(r.Context(), h.Queries, agent, runtimeOriginator, h.liveRuntimeModels())
+		if resolveErr != nil {
+			status, _, isResolution := service.RuntimeConfigResolutionFromError(resolveErr)
+			if !isResolution {
+				slog.Warn("answer question: resolve agent runtime failed", append(logger.RequestAttrs(r),
+					"error", resolveErr,
+					"comment_id", uuidToString(question.ID),
+					"agent_id", uuidToString(agent.ID),
+				)...)
+				writeError(w, http.StatusInternalServerError, "failed to resolve agent runtime")
+				return
+			}
+			if status != service.RuntimeConfigResolutionRuntimeOffline || !effective.RuntimeID.Valid {
+				reason := ReasonAgentRuntimeRequired
+				if mapped, ok := service.RuntimeConfigDispatchReason(resolveErr); ok {
+					reason = mapped
+				}
+				h.writeDispatchBlocked(w, http.StatusConflict, reason)
+				return
+			}
+		}
 	}
 
 	var req AnswerCommentQuestionRequest

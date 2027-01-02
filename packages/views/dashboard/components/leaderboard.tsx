@@ -23,6 +23,7 @@ import {
 } from "../utils";
 import { Segmented } from "./dashboard-shared";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { SmartRuntimeAgentBadgeById } from "../../agents/components/agent-runtime-hover";
 
 // Which metric ranks the leaderboard. Drives row order, progress bar
 // width, and which column header is emphasised — keeping the three in
@@ -250,6 +251,7 @@ export function Leaderboard({
                   >
                     {agent?.name ?? row.agentId}
                   </span>
+                  <SmartRuntimeAgentBadgeById agentId={row.agentId} />
                   {isLeader ? (
                     <span className="shrink-0 rounded-md bg-warning/15 px-1 py-0.5 text-micro font-medium text-warning">
                       {tSquads(($) => $.members_tab.leader_chip)}
