@@ -125,4 +125,33 @@ func TestLegacyAWSSecretFindingCanBeRedactedAndCleanedOnEdit(t *testing.T) {
 			t.Fatalf("github finding status after edit = %q, want %q", got, StatusOpen)
 		}
 	})
+
+	t.Run("editing comment while keeping the same long key resolves older finding and leaves new one open", func(t *testing.T) {
+		e := newEnv(t)
+		c := e.comment(t, e.authorID, "before AWS_SECRET_ACCESS_KEY="+k64a)
+
+		salt := saltOf(t, e)
+		fullFPa := fingerprint(salt, redact.Match{Rule: redact.RuleAWSSecretKey, Value: k64a})
+		legacyFPa := fingerprint(salt, redact.Match{Rule: redact.RuleAWSSecretKey, Value: k64a[:40]})
+
+		findings := e.issueFindings(t, e.authorID)
+		if len(findings) != 1 || findings[0].Fingerprint != fullFPa {
+			t.Fatalf("initial findings = %+v, want single full finding %q", findings, fullFPa)
+		}
+		legacyID := findings[0].ID
+		e.fx.Exec(t, `UPDATE secret_finding SET fingerprint = $1 WHERE id = $2`, legacyFPa, legacyID)
+
+		e.edit(t, e.authorID, c.ID, "after AWS_SECRET_ACCESS_KEY="+k64a)
+
+		if got := statusByID(t, e, legacyID); got != StatusResolved {
+			t.Fatalf("legacy finding status after edit = %q, want %q", got, StatusResolved)
+		}
+		after := e.issueFindings(t, e.authorID)
+		if len(after) != 1 || after[0].Fingerprint != fullFPa || after[0].ID == legacyID {
+			t.Fatalf("open findings after edit = %+v, want only new full finding %q", after, fullFPa)
+		}
+		if got := statusByID(t, e, after[0].ID); got != StatusOpen {
+			t.Fatalf("new finding status after edit = %q, want %q", got, StatusOpen)
+		}
+	})
 }

@@ -612,4 +612,38 @@ describe("redactSecrets", () => {
       expect(redactSecrets(got)).toBe(got);
     }
   });
+
+  it("keeps masking across shell quote continuations and uses one whitespace set", () => {
+    const r = "[REDACTED CREDENTIAL]";
+    const k40 = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY"].join("");
+
+    for (const [input, want] of [
+      [String.raw`docker run -e 'DB_PASSWORD=it'\''s-example' app`, `docker run -e 'DB_PASSWORD=${r} app`],
+      ['docker run -e "DB_PASSWORD=abc"def-example app', `docker run -e "DB_PASSWORD=${r} app`],
+      ['docker run -e "DB_PASSWORD=abc",def-example app', `docker run -e "DB_PASSWORD=${r} app`],
+      [`docker run -e "APP_SECRET="'{"user":"x","pw":"hunter2"}' app`, `docker run -e "APP_SECRET=${r} app`],
+      ['docker run -e "APP_SECRET={"user":"x","pw":"hunter2"}" app', `docker run -e "APP_SECRET=${r} app`],
+      ['docker run -e "DB_PASSWORD=abc"","def-example app', `docker run -e "DB_PASSWORD=${r} app`],
+      [String.raw`sh -c "docker run -e \"DB_PASSWORD=abc\""def-example" app"`, String.raw`sh -c "docker run -e \"DB_PASSWORD=${r} app"`],
+      ['docker run -e "DB_PASSWORD=abc"]def-example app', `docker run -e "DB_PASSWORD=${r} app`],
+      ['docker run -e "DB_PASSWORD=abc"}def-example app', `docker run -e "DB_PASSWORD=${r} app`],
+      ['docker run -e "DB_PASSWORD=abc"]"def-example" app', `docker run -e "DB_PASSWORD=${r} app`],
+      [String.raw`docker run -e "DB_PASSWORD=abc",\"def-example app`, `docker run -e "DB_PASSWORD=${r} app`],
+      ['{"a":"DB_PASSWORD=abc","b":"ok"}', `{"a":"DB_PASSWORD=${r}","b":"ok"}`],
+      ['{"env":["DB_PASSWORD=abc"],"b":1}', `{"env":["DB_PASSWORD=${r}"],"b":1}`],
+      ['["DB_PASSWORD=abc", "next"]', `["DB_PASSWORD=${r}", "next"]`],
+      ['["DB_PASSWORD=","API_KEY=secret123"]', `["DB_PASSWORD=","API_KEY=${r}"]`],
+      [String.raw`{"msg":"\"DB_PASSWORD=abc\""}`, String.raw`{"msg":"\"DB_PASSWORD=${r}\""}`],
+      [String.raw`{"msg":"\"DB_PASSWORD=abc\"def"}`, String.raw`{"msg":"\"DB_PASSWORD=${r}"}`],
+      ["DB_PASSWORD=\vdef-example", `DB_PASSWORD=${r}`],
+      ["DB_PASSWORD=abc\vdef-example", `DB_PASSWORD=${r}`],
+      ["DB_PASSWORD=\u00a0def-example", `DB_PASSWORD=${r}`],
+      ["DB_PASSWORD=abc\u00a0def-example", `DB_PASSWORD=${r}`],
+      [`AWS_SECRET_ACCESS_KEY=\v${k40}`, `AWS_SECRET_ACCESS_KEY=${r}`],
+      [`AWS_SECRET_ACCESS_KEY=\u00a0${k40}`, `AWS_SECRET_ACCESS_KEY=${r}`],
+    ] as const) {
+      expect(redactSecrets(input)).toBe(want);
+      expect(redactSecrets(want)).toBe(want);
+    }
+  });
 });

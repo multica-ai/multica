@@ -204,3 +204,51 @@ func TestRedactCompactJSONArrayAndQuoteBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactShellQuoteContinuationAndWhitespaceBoundaries(t *testing.T) {
+	t.Parallel()
+	const r = "[REDACTED CREDENTIAL]"
+	k40 := asm("wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY")
+
+	for _, tc := range []struct{ name, in, want string }{
+		{"shell single-quote escape", `docker run -e 'DB_PASSWORD=it'\''s-example' app`, `docker run -e 'DB_PASSWORD=` + r + ` app`},
+		{"shell double-quote adjacent", `docker run -e "DB_PASSWORD=abc"def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"shell double-quote comma", `docker run -e "DB_PASSWORD=abc",def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"shell empty quote then JSON object", `docker run -e "APP_SECRET="'{"user":"x","pw":"hunter2"}' app`, `docker run -e "APP_SECRET=` + r + ` app`},
+		{"shell quoted JSON object value", `docker run -e "APP_SECRET={"user":"x","pw":"hunter2"}" app`, `docker run -e "APP_SECRET=` + r + ` app`},
+		{"shell double-quote comma-quote", `docker run -e "DB_PASSWORD=abc"","def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"sh -c escaped quote continuation", `sh -c "docker run -e \"DB_PASSWORD=abc\""def-example" app"`, `sh -c "docker run -e \"DB_PASSWORD=` + r + ` app"`},
+		{"bare bracket then text", `docker run -e "DB_PASSWORD=abc"]def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"bare brace then text", `docker run -e "DB_PASSWORD=abc"}def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"bracket then same-depth quote", `docker run -e "DB_PASSWORD=abc"]"def-example" app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"comma then deeper-escaped quote", `docker run -e "DB_PASSWORD=abc",\"def-example app`, `docker run -e "DB_PASSWORD=` + r + ` app`},
+		{"JSON object continuation", `{"a":"DB_PASSWORD=abc","b":"ok"}`, `{"a":"DB_PASSWORD=` + r + `","b":"ok"}`},
+		{"JSON array inside object", `{"env":["DB_PASSWORD=abc"],"b":1}`, `{"env":["DB_PASSWORD=` + r + `"],"b":1}`},
+		{"JSON array with space after comma", `["DB_PASSWORD=abc", "next"]`, `["DB_PASSWORD=` + r + `", "next"]`},
+		{"empty quoted value before credential", `["DB_PASSWORD=","API_KEY=secret123"]`, `["DB_PASSWORD=","API_KEY=` + r + `"]`},
+		{"nested JSON string holding quoted assignment", `{"msg":"\"DB_PASSWORD=abc\""}`, `{"msg":"\"DB_PASSWORD=` + r + `\""}`},
+		{"nested JSON string with trailing text", `{"msg":"\"DB_PASSWORD=abc\"def"}`, `{"msg":"\"DB_PASSWORD=` + r + `"}`},
+		{"vertical tab before value", "DB_PASSWORD=\vdef-example", "DB_PASSWORD=" + r},
+		{"vertical tab inside value", "DB_PASSWORD=abc\vdef-example", "DB_PASSWORD=" + r},
+		{"non-breaking space before value", "DB_PASSWORD=\u00a0def-example", "DB_PASSWORD=" + r},
+		{"non-breaking space inside value", "DB_PASSWORD=abc\u00a0def-example", "DB_PASSWORD=" + r},
+		{"AWS secret vertical tab before value", "AWS_SECRET_ACCESS_KEY=\v" + k40, "AWS_SECRET_ACCESS_KEY=" + r},
+		{"AWS secret NBSP before value", "AWS_SECRET_ACCESS_KEY=\u00a0" + k40, "AWS_SECRET_ACCESS_KEY=" + r},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Text(tc.in); got != tc.want {
+				t.Fatalf("Text(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+			if twice := Text(tc.want); twice != tc.want {
+				t.Fatalf("Text is not idempotent: %q -> %q", tc.want, twice)
+			}
+			gotMap := InputMap(map[string]any{"command": tc.in, "argv": []string{tc.in}})
+			if gotMap["command"] != tc.want {
+				t.Fatalf("InputMap command = %#v, want %q", gotMap["command"], tc.want)
+			}
+			if argv, _ := gotMap["argv"].([]string); len(argv) != 1 || argv[0] != tc.want {
+				t.Fatalf("InputMap argv = %#v, want [%q]", argv, tc.want)
+			}
+		})
+	}
+}

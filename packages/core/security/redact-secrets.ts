@@ -7,7 +7,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // AWS access key IDs
   { re: /\bAKIA[0-9A-Z]{16}\b/g, replacement: "[REDACTED AWS KEY]" },
   // AWS secret access keys
-  { re: /((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?\s*[=:]\s*(?:\\*["'])?)[A-Za-z0-9/+=]{40,}/gi, replacement: "$1[REDACTED AWS SECRET]" },
+  { re: /((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?[ \t\n\r\f]*[=:][ \t\n\r\f]*(?:\\*["'])?)[A-Za-z0-9/+=]{40,}/gi, replacement: "$1[REDACTED AWS SECRET]" },
   // PEM private keys
   { re: /-----BEGIN[A-Z\s]*PRIVATE KEY-----[\s\S]*?-----END[A-Z\s]*PRIVATE KEY-----/g, replacement: "[REDACTED PRIVATE KEY]" },
   // GitHub OAuth / classic tokens (ghp_/gho_/ghu_/ghs_/ghr_)
@@ -71,16 +71,17 @@ const patterns: { re: RegExp; replacement: string }[] = [
 
 // Apply after specific rules and recognize complete markers from the server.
 // Keep this in sync with server/pkg/redact/redact.go. Names match in any case;
-// markers only in their exact form.
+// markers only in their exact form. Whitespace is spelled out because JS `\s`
+// also matches \v, NBSP and other Unicode spaces that isWhitespace and Go do not.
 const credentialAssignment =
-  /\b[A-Za-z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)\s*[=:]\s*/gi;
+  /\b[A-Za-z0-9_]*(?:API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN)[ \t\n\r\f]*[=:][ \t\n\r\f]*/gi;
 const markerSource =
   String.raw`\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\]`;
 const markerAt = new RegExp(markerSource, "y");
 const exactMarker = new RegExp(`^${markerSource}$`);
 
 function isWhitespace(c: number): boolean {
-  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c || c === 0x0b;
+  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c;
 }
 
 // Backslash count belonging to a quote at its own JSON escaping depth:
@@ -91,10 +92,25 @@ function quoteEscapeBS(bs: number): number {
   return (1 << d) - 1;
 }
 
-function assignmentValueEnd(text: string, start: number, quote: string, openBS: number): [number, number] {
+// Mirrors quoteEndsValue in server/pkg/redact/redact.go.
+function quoteEndsValue(text: string, start: number, quote: string, bs: number): boolean {
+  let i = start;
+  while (text[i] === "]" || text[i] === "}") i++;
+  const comma = text[i] === ",";
+  if (comma) i++;
+  if (i === text.length || isWhitespace(text.charCodeAt(i))) return true;
+  let j = i;
+  while (text[j] === "\\") j++;
+  if (text[j] !== quote) return false;
+  // Same depth opens the next item; a valid shallower depth closes an enclosing string cleanly.
+  if (comma) return j - i === bs;
+  return j - i < bs && j - i === quoteEscapeBS(j - i) && quoteEndsValue(text, j + 1, quote, j - i);
+}
+
+function assignmentValueEnd(text: string, start: number, quote: string, openBS: number): number {
   for (let i = start; i < text.length; ) {
     const ch = text[i];
-    if (isWhitespace(text.charCodeAt(i))) return [i, 0];
+    if (isWhitespace(text.charCodeAt(i))) return i;
     if (ch === "[") {
       markerAt.lastIndex = i;
       const m = markerAt.exec(text);
@@ -109,12 +125,17 @@ function assignmentValueEnd(text: string, start: number, quote: string, openBS: 
       if (j < text.length && text[j] === quote) {
         const unit = 2 * (openBS + 1);
         const rem = (j - i) % unit;
-        if (rem === unit - 1) {
-          i = j + 1;
-          continue;
+        if (rem !== unit - 1) {
+          const closeBS = quoteEscapeBS(rem);
+          if (quoteEndsValue(text, j + 1, quote, closeBS)) {
+            return j - closeBS;
+          }
+          // Value continued past its closing quote; only a strictly enclosing quote can still end it.
+          if (closeBS === 0) quote = "";
+          openBS = closeBS >> 1;
         }
-        const closeBS = quoteEscapeBS(rem);
-        return [j - closeBS, closeBS + 1];
+        i = j + 1;
+        continue;
       }
       if (j > i) {
         i = j;
@@ -123,13 +144,12 @@ function assignmentValueEnd(text: string, start: number, quote: string, openBS: 
     }
     i++;
   }
-  return [text.length, 0];
+  return text.length;
 }
 
 function maskAssignments(text: string): string {
   let out = "";
   let pos = 0;
-  let minQuote = 0;
   while (pos < text.length) {
     credentialAssignment.lastIndex = pos;
     const match = credentialAssignment.exec(text);
@@ -138,37 +158,17 @@ function maskAssignments(text: string): string {
     const valStart = nameStart + match[0].length;
     let quote = "";
     let openBS = 0;
-    const prev = nameStart > minQuote ? text[nameStart - 1] : undefined;
+    const prev = nameStart > 0 ? text[nameStart - 1] : undefined;
     if (prev === '"' || prev === "'") {
       quote = prev;
       let bs = 0;
-      for (let j = nameStart - 2; j >= minQuote && text[j] === "\\"; j--) bs++;
+      for (let j = nameStart - 2; j >= 0 && text[j] === "\\"; j--) bs++;
       openBS = quoteEscapeBS(bs);
     }
-    let [valEnd, closeLen] = assignmentValueEnd(text, valStart, quote, openBS);
-    if (valEnd === valStart && quote) {
-      const after = valStart + closeLen;
-      const next = text[after];
-      if (
-        closeLen > 0 &&
-        (after === text.length || isWhitespace(text.charCodeAt(after)) || next === "," || next === "]" || next === "}")
-      ) {
-        out += text.slice(pos, after);
-        pos = after;
-        minQuote = after;
-        continue;
-      }
-      [valEnd, closeLen] = assignmentValueEnd(text, valStart, "", 0);
-    }
-    out += text.slice(pos, valStart);
-    if (valEnd === valStart) {
-      pos = valStart;
-      continue;
-    }
+    const valEnd = assignmentValueEnd(text, valStart, quote, openBS);
     const val = text.slice(valStart, valEnd);
-    out += exactMarker.test(val) ? val : "[REDACTED CREDENTIAL]";
+    out += text.slice(pos, valStart) + (val === "" || exactMarker.test(val) ? val : "[REDACTED CREDENTIAL]");
     pos = valEnd;
-    if (closeLen > 0) minQuote = valEnd + closeLen;
   }
   return pos === 0 ? text : out + text.slice(pos);
 }

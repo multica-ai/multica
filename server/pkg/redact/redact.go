@@ -41,7 +41,7 @@ var patterns = []secretPattern{
 	// AWS secret access keys (40+ char base64-ish, preceded by a common separator).
 	// Quotes, JSON-escaped or not, may sit on either side of the separator.
 	{
-		re:          regexp.MustCompile(`(?i)((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?\s*[=:]\s*(?:\\*["'])?)(?P<secret>[A-Za-z0-9/+=]{40,})`),
+		re:          regexp.MustCompile(`(?i)((?:aws_secret_access_key|secret_?access_?key)(?:\\*["'])?[ \t\n\r\f]*[=:][ \t\n\r\f]*(?:\\*["'])?)(?P<secret>[A-Za-z0-9/+=]{40,})`),
 		replacement: "${1}[REDACTED AWS SECRET]",
 		placeholder: "[REDACTED AWS SECRET]",
 		rule:        RuleAWSSecretKey,
@@ -614,7 +614,8 @@ const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET_ACCESS_KEY|SECRET|
 // A marker inside a longer value may hold a space. It is still part of that
 // value, so the rest of the value after it is masked too.
 var (
-	credentialAssignment = regexp.MustCompile(`(?i)\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*`)
+	// Whitespace is spelled out to match isASCIIWhitespace (and JS) exactly.
+	credentialAssignment = regexp.MustCompile(`(?i)\b[A-Z0-9_]*(?:` + credentialNames + `)[ \t\n\r\f]*[=:][ \t\n\r\f]*`)
 	markerPrefix         = regexp.MustCompile(`^(?:` + Marker + `)`)
 )
 
@@ -833,8 +834,10 @@ func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	})
 }
 
+// isASCIIWhitespace matches the same characters as [ \t\n\r\f] in
+// credentialAssignment, so a value never starts with a character that ends it.
 func isASCIIWhitespace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
 // quoteEscapeBS returns the backslash count belonging to a quote at its own
@@ -847,15 +850,47 @@ func quoteEscapeBS(bs int) int {
 	return (1 << d) - 1
 }
 
-// assignmentValueEnd returns the end offset of the value starting at start and
-// the byte length of the closing quote delimiter if one ended it. When a quote
-// opened right before the name, a matching closing quote (at openBS or an
-// enclosing JSON depth) ends the value while escaped quotes stay inside it.
-func assignmentValueEnd(s string, start int, quote byte, openBS int) (int, int) {
+// quoteEndsValue reports whether a closing quote ending just before s[i] (with
+// bs escaping backslashes) ends the assigned value. It ends at EOF, whitespace,
+// or clear JSON array/object continuation punctuation such as `","` or `"]`; a
+// bare comma or bracket followed by ordinary text (e.g. `"abc",def`) keeps
+// masking.
+func quoteEndsValue(s string, i int, quote byte, bs int) bool {
+	for i < len(s) && (s[i] == ']' || s[i] == '}') {
+		i++
+	}
+	comma := i < len(s) && s[i] == ','
+	if comma {
+		i++
+	}
+	if i == len(s) || isASCIIWhitespace(s[i]) {
+		return true
+	}
+	j := i
+	for j < len(s) && s[j] == '\\' {
+		j++
+	}
+	if j == len(s) || s[j] != quote {
+		return false
+	}
+	if comma {
+		return j-i == bs // opens the next item at the same escaping depth
+	}
+	// An enclosing JSON string quote must sit at a valid shallower escaping
+	// depth (0, 1, 3, 7) and end cleanly itself.
+	return j-i < bs && j-i == quoteEscapeBS(j-i) && quoteEndsValue(s, j+1, quote, j-i)
+}
+
+// assignmentValueEnd returns the end offset of the value starting at start.
+// When a quote opened right before the name, a matching closing quote (at
+// openBS or an enclosing JSON depth) ends the value only when quoteEndsValue
+// accepts what follows; once a closing quote is rejected, scanning stops
+// trusting further quotes at that depth.
+func assignmentValueEnd(s string, start int, quote byte, openBS int) int {
 	for i := start; i < len(s); {
 		c := s[i]
 		if isASCIIWhitespace(c) {
-			return i, 0
+			return i
 		}
 		if c == '[' {
 			if m := markerPrefix.FindStringIndex(s[i:]); m != nil {
@@ -870,13 +905,21 @@ func assignmentValueEnd(s string, start int, quote byte, openBS int) (int, int) 
 			}
 			if j < len(s) && s[j] == quote {
 				unit := 2 * (openBS + 1)
-				rem := (j - i) % unit
-				if rem == unit-1 {
-					i = j + 1
-					continue
+				if rem := (j - i) % unit; rem != unit-1 {
+					closeBS := quoteEscapeBS(rem)
+					if quoteEndsValue(s, j+1, quote, closeBS) {
+						return j - closeBS
+					}
+					// Value continued past its closing quote, so it is not a
+					// JSON string at this depth; only a strictly enclosing
+					// quote can still end it.
+					if closeBS == 0 {
+						quote = 0
+					}
+					openBS = closeBS / 2
 				}
-				closeBS := quoteEscapeBS(rem)
-				return j - closeBS, closeBS + 1
+				i = j + 1
+				continue
 			}
 			if j > i {
 				i = j
@@ -885,12 +928,12 @@ func assignmentValueEnd(s string, start int, quote byte, openBS int) (int, int) 
 		}
 		i++
 	}
-	return len(s), 0
+	return len(s)
 }
 
 func maskAssignments(s string) string {
 	var b strings.Builder
-	pos, minQuote := 0, 0
+	pos := 0
 	for pos < len(s) {
 		loc := credentialAssignment.FindStringIndex(s[pos:])
 		if loc == nil {
@@ -899,38 +942,22 @@ func maskAssignments(s string) string {
 		nameStart, valStart := pos+loc[0], pos+loc[1]
 		var quote byte
 		var openBS int
-		if nameStart > minQuote && (s[nameStart-1] == '"' || s[nameStart-1] == '\'') {
+		if nameStart > 0 && (s[nameStart-1] == '"' || s[nameStart-1] == '\'') {
 			quote = s[nameStart-1]
 			bs := 0
-			for j := nameStart - 2; j >= minQuote && s[j] == '\\'; j-- {
+			for j := nameStart - 2; j >= 0 && s[j] == '\\'; j-- {
 				bs++
 			}
 			openBS = quoteEscapeBS(bs)
 		}
-		valEnd, closeLen := assignmentValueEnd(s, valStart, quote, openBS)
-		if valEnd == valStart && quote != 0 {
-			after := valStart + closeLen
-			if closeLen > 0 && (after == len(s) || isASCIIWhitespace(s[after]) || s[after] == ',' || s[after] == ']' || s[after] == '}') {
-				b.WriteString(s[pos:after])
-				pos, minQuote = after, after
-				continue
-			}
-			valEnd, closeLen = assignmentValueEnd(s, valStart, 0, 0)
-		}
+		valEnd := assignmentValueEnd(s, valStart, quote, openBS)
 		b.WriteString(s[pos:valStart])
-		if valEnd == valStart {
-			pos = valStart
-			continue
-		}
-		if val := s[valStart:valEnd]; IsMarker(val) {
+		if val := s[valStart:valEnd]; val == "" || IsMarker(val) {
 			b.WriteString(val)
 		} else {
 			b.WriteString("[REDACTED CREDENTIAL]")
 		}
 		pos = valEnd
-		if closeLen > 0 {
-			minQuote = valEnd + closeLen
-		}
 	}
 	if pos == 0 {
 		return s
