@@ -159,19 +159,44 @@ func TestRunFileChangesDigestMismatchDegrades(t *testing.T) {
 	req := testutil.WithURLParams(diffGet(id, testWorkspaceID, "/d1"), "taskId", id, "fileId", "d1")
 	testutil.Decode[rundiff.File](t, testHandler.GetRunFileChange, req, 200)
 
-	// Rewrite the stored row's body behind the manifest's back (the drift the
-	// digest exists to catch) and require the degraded answer.
-	dbfx.Exec(t, `UPDATE run_file_change
-	  SET bodies = jsonb_set(bodies, '{d1,after}', '"TAMPERED"')
-	  WHERE task_id=$1`, id)
-	mismatch := testutil.Call(t, testHandler.GetRunFileChange, req).Want(http.StatusGone)
-	var errBody map[string]string
-	mismatch.JSON(&errBody)
-	if errBody["code"] != "digest_mismatch" {
-		t.Fatalf("drifted body must answer digest_mismatch, got %+v", errBody)
-	}
-	if got := mismatch.Header().Get("Cache-Control"); got != "no-store" {
-		t.Fatalf("mismatch cache-control: %q", got)
+	for _, replacement := range []struct {
+		name   string
+		after  string
+		digest string
+		status int
+	}{
+		{"changed bytes", "ALTERNATE_BODY", c.Files[0].BodySHA256, http.StatusGone},
+		{"replacement with matching own digest", "ALTERNATE_BODY", rundiff.BodyDigest(before, "ALTERNATE_BODY"), http.StatusGone},
+		{"replacement without own digest", "ALTERNATE_BODY", "", http.StatusGone},
+		{"original bytes without own digest", after, "", http.StatusOK},
+	} {
+		t.Run(replacement.name, func(t *testing.T) {
+			f := c.Files[0]
+			f.After, f.BodySHA256 = &replacement.after, replacement.digest
+			bodies, err := json.Marshal(map[string]rundiff.File{f.ID: f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Only replace the body object; the immutable manifest stays intact.
+			dbfx.Exec(t, "UPDATE run_file_change SET bodies=$2 WHERE task_id=$1", id, bodies)
+			response := testutil.Call(t, testHandler.GetRunFileChange, req).Want(replacement.status)
+			if replacement.status == http.StatusOK {
+				var got rundiff.File
+				response.JSON(&got)
+				if got.BodySHA256 != c.Files[0].BodySHA256 {
+					t.Fatal("response lost manifest anchor")
+				}
+				return
+			}
+			var errBody map[string]string
+			response.JSON(&errBody)
+			if errBody["code"] != "digest_mismatch" {
+				t.Fatalf("unexpected error: %+v", errBody)
+			}
+			if response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("mismatch must not be cached")
+			}
+		})
 	}
 
 	// An upload whose digest does not cover its own manifest is rejected
