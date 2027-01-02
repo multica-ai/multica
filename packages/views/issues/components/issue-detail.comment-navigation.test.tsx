@@ -411,6 +411,39 @@ describe("IssueDetail (comment navigation)", () => {
       expect(holdTimelinePositionSpy).toHaveBeenCalledWith(expect.any(HTMLElement), expect.any(HTMLElement), "comment-2");
     });
 
+    it.each([false, true])("keeps the reading position when child activity arrives late (row measured: %s)", async (measured) => {
+      const child = { ...mockIssue, id: "child", parent_issue_id: mockIssue.id, identifier: "TES-2" };
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: [child] });
+      let finish!: (events: unknown[]) => void;
+      mockApiObj.listChildActivity.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      renderIssueDetail();
+      await screen.findByText(mockTimeline[1]!.content!);
+      const scroller = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      scroller.scrollTop = 400;
+      expect(holdTimelinePositionSpy).not.toHaveBeenCalled();
+      // Virtuoso still reports the old range during the layout effect.
+      const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this === scroller) return new DOMRect(0, 0, 400, 200);
+        if (measured && this.dataset.itemIndex === "1") return new DOMRect(0, 70, 400, 120);
+        return new DOMRect();
+      });
+      try {
+        finish([{
+          id: "child:created", issue_id: child.id, action: "created", actor_type: "member",
+          actor_id: "user-1", created_at: "2026-01-16T12:00:00Z",
+        }]);
+        await screen.findByRole("button", { name: /Sub-issue activity/ });
+        if (measured) {
+          await waitFor(() => expect(scrollToIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 2, offset: -70 })));
+        } else {
+          expect(holdTimelinePositionSpy).toHaveBeenCalledWith(scroller, expect.any(HTMLElement));
+        }
+        expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      } finally {
+        bounds.mockRestore();
+      }
+    });
+
     it("leaves the scroll alone on a page opened without a comment", async () => {
       renderIssueDetail();
       await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());

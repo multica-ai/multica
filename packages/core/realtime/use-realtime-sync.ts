@@ -1132,6 +1132,8 @@ export function useRealtimeSync(
         const wsId = getCurrentWsId();
         if (wsId) {
           qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+          // Archiving a project removes its issues from parent activity.
+          qc.invalidateQueries({ queryKey: issueKeys.childActivityAll(wsId) });
           // Workflow responses include the projects using them. Creating,
           // deleting or changing a project also changes that usage list.
           qc.invalidateQueries({ queryKey: issueWorkflowKeys.all(wsId) });
@@ -1359,6 +1361,18 @@ export function useRealtimeSync(
       next.lifecycle ||= type !== "task:usage";
       subtreeChanges.set(issueId, next);
     };
+    // Run and activity broadcasts identify the child, not the parent. Match
+    // the visible children list, including children outside the event window.
+    const refreshChildActivity = (wsId: string, issueId: string) => {
+      markForCoalescedRefresh(qc, wsId, [{
+        queryKey: issueKeys.childActivityAll(wsId),
+        predicate: ({ queryKey }) => {
+          const parent = queryKey[3];
+          return typeof parent === "string" &&
+            !!qc.getQueryData<Issue[]>(issueKeys.children(wsId, parent))?.some((child) => child.id === issueId);
+        },
+      }]);
+    };
     const refreshIssueRuns = (issueId: string | null) => {
       debouncedRefresh(`issue-task:${issueId ?? "all"}`, () => {
         qc.invalidateQueries({ queryKey: issueId ? issueKeys.tasks(issueId) : issueKeys.tasksAll() });
@@ -1492,6 +1506,9 @@ export function useRealtimeSync(
             msg.type === "task:failed" ||
             msg.type === "task:cancelled";
           if (issueId) noteRunChange(issueId, taskId, msg.type);
+          if (wsId && issueId && (isTerminalTaskEvent || msg.type === "task:running")) {
+            refreshChildActivity(wsId, issueId);
+          }
           if (msg.type === "task:usage") {
             refreshIssueRunsForUsage(issueId);
           } else {
@@ -2184,6 +2201,10 @@ export function useRealtimeSync(
     const unsubActivityCreated = ws.on("activity:created", (p) => {
       const { issue_id, entry } = p as ActivityCreatedPayload & { entry?: { action?: string } };
       if (issue_id) invalidateTimeline(issue_id);
+      if (issue_id && entry?.action && ["status_changed", "assignee_changed", "squad_handoff", "task_reassigned"].includes(entry.action)) {
+        const wsId = getCurrentWsId();
+        if (wsId) refreshChildActivity(wsId, issue_id);
+      }
       if (entry?.action?.startsWith("wakeup_")) {
         const wsId = getCurrentWsId();
         if (wsId) refreshWakeups(wsId, issue_id);

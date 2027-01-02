@@ -354,6 +354,7 @@ export interface IssueDetailMockApi {
   listTasksByIssue: Mock;
   rerunIssue: Mock;
   listTaskMessages: Mock;
+  listChildActivity: Mock;
   listChildIssues: Mock;
   getIssueTree: Mock;
   getChildIssueProgress: Mock;
@@ -399,6 +400,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   listTasksByIssue: vi.fn().mockResolvedValue([]),
   rerunIssue: vi.fn(),
   listTaskMessages: vi.fn().mockResolvedValue([]),
+  listChildActivity: vi.fn().mockResolvedValue([]),
   listChildIssues: vi.fn().mockResolvedValue({ issues: [] }),
   getIssueTree: vi.fn().mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false }),
   getChildIssueProgress: vi.fn().mockResolvedValue({ progress: [] }),
@@ -932,6 +934,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.listComments.mockResolvedValue([]);
   mockApiObj.listIssueReactions.mockResolvedValue([]);
   mockApiObj.listIssueSubscribers.mockResolvedValue([]);
+  mockApiObj.listChildActivity.mockResolvedValue([]);
   mockApiObj.listChildIssues.mockResolvedValue({ issues: [] });
   mockApiObj.getIssueTree.mockResolvedValue({ root_id: "issue-1", current_id: "issue-1", nodes: [], truncated: false });
   mockApiObj.getChildIssueProgress.mockResolvedValue({ progress: [] });

@@ -124,6 +124,7 @@ func TestGuestRoutesAreDenyByDefault(t *testing.T) {
 		want         int
 	}{
 		{http.MethodGet, "/api/issues/" + f.sharedIssue, http.StatusNoContent},
+		{http.MethodGet, "/api/issues/" + f.sharedIssue + "/child-activity", http.StatusForbidden},
 		{http.MethodPost, "/api/issues/" + f.sharedIssue + "/comments", http.StatusNoContent},
 		{http.MethodGet, "/api/projects", http.StatusNoContent},
 		{http.MethodPut, "/api/issues/" + f.sharedIssue, http.StatusForbidden},

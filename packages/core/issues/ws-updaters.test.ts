@@ -1398,9 +1398,13 @@ describe("onIssueDeleted", () => {
       otherIssue,
     ]);
     qc.setQueryData(issueKeys.childProgress(WS_ID), new Map());
+    qc.setQueryData(issueKeys.childActivity(WS_ID, PARENT_ISSUE_ID), []);
+    qc.setQueryData(issueKeys.childActivity(WS_ID, ISSUE_ID), []);
 
     onIssueDeleted(qc, WS_ID, ISSUE_ID);
 
+    expectInvalidated(qc, issueKeys.childActivity(WS_ID, PARENT_ISSUE_ID));
+    expect(qc.getQueryState(issueKeys.childActivity(WS_ID, ISSUE_ID))).toBeUndefined();
     const parentChildren = qc.getQueryData<Issue[]>(
       issueKeys.children(WS_ID, PARENT_ISSUE_ID),
     );

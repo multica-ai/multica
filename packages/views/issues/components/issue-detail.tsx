@@ -145,6 +145,7 @@ import {
   resolveProcessGroupDisplay,
   trailingProcessGroupId,
   type ActivityStreamRow,
+  type ChildActivityEvent,
   type ProcessEvent,
   type UnifiedTimelineGroup,
 } from "../utils/process-timeline";
@@ -205,7 +206,7 @@ import {
 import { useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import { issueListOptions, issueDetailOptions, childIssuesOptions, childActivityOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions, projectListOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { propertyListOptions } from "@multica/core/properties";
@@ -2158,12 +2159,42 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (!desktopPage && (timelineLoading || commentTasksLoading)) releaseLandingChrome();
   }, [desktopPage, timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
+  const {
+    data: childIssues = [],
+    isLoading: childrenLoading,
+    isSuccess: childIssuesLoaded,
+    isFetching: childIssuesFetching,
+    isStale: childIssuesOutdated,
+  } = useQuery({
+    ...childIssuesOptions(wsId, id),
+    enabled: !!issue,
+  });
+  const showChildActivity = !!issue && !!currentUserRole && !guest && childIssuesLoaded && childIssues.length > 0;
+  const childActivity = useQuery({
+    ...childActivityOptions(wsId, id),
+    enabled: showChildActivity,
+  });
+  const childEvents = useMemo(() => {
+    // Reconcile with the current visible list even when Query retains an
+    // older member response during a move, deletion or permission change.
+    if (!showChildActivity || childActivity.isError || !childActivity.data?.length) return;
+    const children = new Map(childIssues.map((child) => [child.id, child]));
+    const events = new Map<string, ChildActivityEvent>();
+    for (const row of childActivity.data) {
+      const child = children.get(row.issue_id);
+      if (child?.parent_issue_id !== id || child.workspace_id !== wsId) continue;
+      const action = row.action === "created" ? "child_created" : row.action;
+      events.set(row.id, { kind: "activity", child, entry: { ...row, type: "activity", action } });
+    }
+    return events;
+  }, [showChildActivity, childActivity.data, childActivity.isError, childIssues, id, wsId]);
+
   const previousIndex = useRef<IssueTimelineIndex | null>(null);
   const { normalizedTimeline, commentRuns, earlierLogs, displayTimeline, timelineView } = useMemo(() => {
-    const index = issueTimelineIndex(timeline, commentTasks, previousIndex.current);
+    const index = issueTimelineIndex(timeline, commentTasks, previousIndex.current, childEvents);
     previousIndex.current = index;
     return index;
-  }, [timeline, commentTasks]);
+  }, [timeline, commentTasks, childEvents]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -2863,6 +2894,33 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (!landsOnComment || !landingSettled || !scrollContainerEl || !timeline) return;
     return holdTimelinePosition(scrollContainerEl, timeline, landedCommentIdRef.current);
   }, [landsOnComment, landingSettled, scrollContainerEl]);
+  // Late child events can move the visible row outside Virtuoso's mounted
+  // range. Reuse the reading-position landing when that row changes index.
+  const previousRows = useRef({ timelineKey, items, childEvents });
+  useLayoutEffect(() => {
+    const previous = previousRows.current;
+    previousRows.current = { timelineKey, items, childEvents };
+    const timeline = virtualTimelineRef.current;
+    if (!timeline || !scrollContainerEl?.scrollTop || previous.timelineKey !== timelineKey) return;
+    if (previous.childEvents === childEvents || effectiveTimelineFilter === "comments") return;
+    if ((pendingHighlight && !landingSettled) || readingAnchor) return;
+    const viewport = scrollContainerEl.getBoundingClientRect();
+    const middle = viewport.top + viewport.height / 2;
+    for (const row of timeline.querySelectorAll<HTMLElement>("[data-item-index]")) {
+      const bounds = row.getBoundingClientRect();
+      if (bounds.bottom <= middle || bounds.top > middle) continue;
+      const oldIndex = Number(row.dataset.itemIndex);
+      const old = previous.items[oldIndex];
+      if (!old) break;
+      const index = items.findIndex((item) => item.id === old.id);
+      if (index < 0 || index === oldIndex) break;
+      return scrollToTimelineComment({
+        container: scrollContainerEl, virtualizer: virtuosoRef.current, index,
+        commentId: old.id, selector: `[data-item-index="${index}"]`, offset: bounds.top - viewport.top,
+      });
+    }
+    return holdTimelinePosition(scrollContainerEl, timeline);
+  }, [timelineKey, items, childEvents, scrollContainerEl, pendingHighlight, landingSettled, readingAnchor, effectiveTimelineFilter]);
   // Reveal a freshly posted comment or reply only if it sits outside the
   // unobstructed viewport, using a single measured scroll instead of forcing
   // visible threads down to the composer or running a blind 100ms second jump.
@@ -3325,16 +3383,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     ? knownProjects?.find((project) => project.id === issueProjectId)
     : undefined);
   const resolvingCrumb = !breadcrumbProject && !inbox && !!issueProjectId && awaitingFirstAnswer(projectQuery);
-  const {
-    data: childIssues = [],
-    isLoading: childrenLoading,
-    isSuccess: childIssuesLoaded,
-    isFetching: childIssuesFetching,
-    isStale: childIssuesOutdated,
-  } = useQuery({
-    ...childIssuesOptions(wsId, id),
-    enabled: !!issue,
-  });
   // Inline replies live after the list. Keep their first mount out of
   // Virtuoso's zero-height measurement frame. Never unmount a live editor
   // on a filter change, a background update or an empty-to-populated list.

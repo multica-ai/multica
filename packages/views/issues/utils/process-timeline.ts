@@ -1,4 +1,4 @@
-import type { TimelineEntry } from "@multica/core/types";
+import type { Issue, TimelineEntry } from "@multica/core/types";
 import { isQuietRun, type CommentRun } from "../components/comment-runs";
 
 /** Minimum consecutive process events before a non-trailing block folds. */
@@ -10,15 +10,25 @@ export const QUIET_ONLY_FOLD_MIN = 2;
 /** Trailing process block shows at most this many recent events by default. */
 export const TRAILING_PROCESS_VISIBLE_LIMIT = 4;
 
+export interface ChildActivityEvent {
+  kind: "activity";
+  entry: TimelineEntry;
+  child: Pick<Issue, "id" | "identifier" | "title">;
+}
+
 /** One non-discussion event on the unified process track. */
 export type ProcessEvent =
-  | { kind: "activity"; entry: TimelineEntry }
+  | { kind: "activity"; entry: TimelineEntry; child?: ChildActivityEvent["child"] }
   | { kind: "quiet-run"; run: CommentRun };
 
 export type UnifiedTimelineGroup =
   | { type: "comment"; entries: TimelineEntry[] }
   | { type: "run"; run: CommentRun; entry?: TimelineEntry }
   | { type: "activities"; id: string; events: ProcessEvent[] };
+
+export function isChildEvent(event: ProcessEvent | undefined): event is ChildActivityEvent {
+  return event?.kind === "activity" && !!event.child;
+}
 
 export function processEventId(event: ProcessEvent): string {
   return event.kind === "activity" ? event.entry.id : `run-fold:${event.run.task.id}`;
@@ -39,11 +49,13 @@ export function processEventTimestamp(event: ProcessEvent): string {
 export function groupTimelineWithProcess(
   chronological: readonly (TimelineEntry | CommentRun)[],
   entryById: ReadonlyMap<string, TimelineEntry>,
+  childEvents?: ReadonlyMap<string, ChildActivityEvent>,
 ): UnifiedTimelineGroup[] {
   const groups: UnifiedTimelineGroup[] = [];
   const pushProcess = (event: ProcessEvent) => {
     const last = groups[groups.length - 1];
-    if (last?.type === "activities") {
+    // A child milestone must never summarize a change to the parent.
+    if (last?.type === "activities" && isChildEvent(last.events[0]) === isChildEvent(event)) {
       last.events.push(event);
     } else {
       groups.push({ type: "activities", id: processEventId(event), events: [event] });
@@ -62,7 +74,7 @@ export function groupTimelineWithProcess(
         });
       }
     } else if (item.type === "activity") {
-      pushProcess({ kind: "activity", entry: item });
+      pushProcess(childEvents?.get(item.id) ?? { kind: "activity", entry: item });
     } else {
       groups.push({ type: "comment", entries: [item] });
     }
@@ -118,7 +130,7 @@ export function resolveProcessGroupDisplay({
 
   // 2+ consecutive quiet-only runs always fold by default, even at the tail of
   // an issue (MUL-10549: scheduled babysitter checks with nothing to report).
-  if (allQuietRuns && events.length >= QUIET_ONLY_FOLD_MIN) {
+  if (isChildEvent(events[0]) || (allQuietRuns && events.length >= QUIET_ONLY_FOLD_MIN)) {
     const expanded = manuallyExpanded && !manuallyCollapsed;
     return {
       collapsible: true,

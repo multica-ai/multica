@@ -21,7 +21,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/
 import type { IssuePriority, IssueStatus, IssueStatusCategory, TimelineEntry } from "@multica/core/types";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { AppLink } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
@@ -46,6 +46,7 @@ import type { useWakeupText } from "./wakeup-presentation";
 import { InlineCommentRun } from "./inline-comment-run";
 import { commentPreview } from "./thread-minimap";
 import {
+  isChildEvent,
   resolveProcessGroupDisplay,
   summarizeProcessGroup,
   type ActivityStreamRow,
@@ -249,6 +250,7 @@ function ProcessEventRow({
   wakeupText: ReturnType<typeof useWakeupText>;
   ctx: ProcessRowRenderContext;
 }) {
+  const paths = useWorkspacePaths();
   if (event.kind === "quiet-run") {
     return (
       <InlineCommentRun
@@ -334,6 +336,15 @@ function ProcessEventRow({
           {leadIcon}
         </div>
         <div className="flex min-w-0 flex-1 items-center gap-1">
+          {event.child && (
+            <AppLink
+              href={paths.issueDetail(issueRouteRef(event.child))}
+              title={event.child.title}
+              className="mr-1 shrink-0 rounded-xs bg-muted px-1.5 text-caption font-medium tabular-nums text-foreground hover:underline"
+            >
+              {event.child.identifier}
+            </AppLink>
+          )}
           {!(isWakeup && entry.actor_type === "system") && (
             <span className="shrink-0 font-medium text-foreground">
               {entry.actor_name || ctx.getActorName(entry.actor_type, entry.actor_id)}
@@ -351,7 +362,7 @@ function ProcessEventRow({
                       ctx.locale,
                       ctx.getActorName,
                       ctx.resolveStatusLabel,
-                      ctx.requesterName,
+                      event.child ? undefined : ctx.requesterName,
                     )
               }
             />
@@ -448,6 +459,17 @@ export function ProcessActivityBlock({
   const timeSpan = from && to ? (from === to ? from : `${from} – ${to}`) : "";
 
   const renderSummaryLabel = (): ReactNode => {
+    const latest = events.at(-1);
+    if (isChildEvent(latest)) {
+      return (
+        <>
+          <span className="font-medium text-foreground">{t(($) => $.activity.child_activity)}</span>
+          {" · "}{summary.count}{" · "}{latest.child.identifier}{" "}
+          {getActorName(latest.entry.actor_type, latest.entry.actor_id)}{" "}
+          {formatActivity(latest.entry, t, locale, getActorName, resolveStatusLabel)}
+        </>
+      );
+    }
     if (summary.allQuietRuns) {
       const agentIds = [...new Set(summary.quietRuns.map((run) => run.task.agent_id))];
       const single = agentIds.length === 1;
@@ -569,6 +591,7 @@ export function ProcessActivityBlock({
         !display.showHeader && display.expanded && "flex flex-col gap-2",
       )}
       data-process-group
+      data-child-activity={isChildEvent(events[0]) || undefined}
       data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
     >
       {display.showHeader && (

@@ -79,3 +79,69 @@ WHERE issue_id = @issue_id
   AND details->>'kind' = 'member'
   AND created_at > @since
   AND details->>'comment_id' IS DISTINCT FROM sqlc.narg(exclude_comment_id)::text;
+
+-- name: ListChildActivity :many
+-- Keep the parent timeline's window independent. Bound both the sibling
+-- fan-out and each source before merging. Creation and run milestones have
+-- canonical timestamps; never replay their legacy activity_log copies.
+WITH children AS MATERIALIZED (
+    SELECT i.id, i.creator_type, i.creator_id, i.created_at
+    FROM issue i
+    WHERE i.workspace_id = @workspace_id AND i.parent_issue_id = @parent_issue_id
+      AND i.id <> @parent_issue_id
+      AND (i.project_id IS NULL OR EXISTS (
+          SELECT 1 FROM project p
+          WHERE p.id = i.project_id AND p.workspace_id = i.workspace_id
+            AND p.archived_at IS NULL
+            AND (sqlc.narg(hidden_project_ids)::uuid[] IS NULL
+                 OR NOT (p.id = ANY(sqlc.narg(hidden_project_ids)::uuid[])))
+      ))
+    ORDER BY COALESCE(i.last_activity_at, i.created_at) DESC, i.id DESC
+    LIMIT @child_limit
+), milestones AS (
+    SELECT c.id AS issue_id, c.id AS source_id, c.creator_type AS actor_type,
+           c.creator_id AS actor_id, 'created'::text AS action,
+           '{}'::jsonb AS details, c.created_at
+    FROM children c
+    UNION ALL
+    SELECT c.id, a.id, a.actor_type, a.actor_id, a.action,
+           jsonb_strip_nulls(jsonb_build_object(
+               'from', a.details->>'from', 'to', a.details->>'to',
+               'from_id', a.details->>'from_id', 'to_id', a.details->>'to_id',
+               'to_type', a.details->>'to_type', 'kind', a.details->>'kind',
+               'from_agent_id', a.details->>'from_agent_id',
+               'to_agent_id', a.details->>'to_agent_id',
+               'handoff_to_type', a.details->>'handoff_to_type',
+               'handoff_to_id', a.details->>'handoff_to_id'
+           )), a.created_at
+    FROM children c
+    CROSS JOIN LATERAL (
+        SELECT l.id, l.actor_id, COALESCE(l.actor_type, '') AS actor_type, l.action, l.details, l.created_at
+        FROM activity_log l
+        WHERE l.workspace_id = @workspace_id AND l.issue_id = c.id
+          AND l.action IN ('status_changed', 'assignee_changed', 'squad_handoff', 'task_reassigned')
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT @event_limit
+    ) a
+    UNION ALL
+    SELECT c.id, t.id, 'agent', t.agent_id, e.action, '{}'::jsonb, e.at
+    FROM children c
+    CROSS JOIN LATERAL (
+        SELECT q.id, q.agent_id, q.started_at, q.completed_at, q.status
+        FROM agent_task_queue q
+        WHERE q.issue_id = c.id
+          AND (q.started_at IS NOT NULL OR q.completed_at IS NOT NULL)
+        ORDER BY GREATEST(q.started_at, q.completed_at) DESC, q.id DESC
+        LIMIT @event_limit
+    ) t
+    JOIN agent ag ON ag.id = t.agent_id AND ag.workspace_id = @workspace_id
+    CROSS JOIN LATERAL (VALUES
+        ('task_started', t.started_at),
+        ('task_' || t.status, CASE WHEN t.status IN ('completed', 'failed', 'cancelled') THEN t.completed_at END)
+    ) e(action, at)
+    WHERE e.at IS NOT NULL
+)
+SELECT issue_id, source_id, actor_type, actor_id, action, details, created_at
+FROM milestones
+ORDER BY created_at DESC, source_id DESC, action ASC
+LIMIT @event_limit;

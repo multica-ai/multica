@@ -360,6 +360,7 @@ function useIssueCreateMutation<TVariables>(
       // Invalidate parent's children query so sub-issues list updates immediately
       if (newIssue.parent_issue_id) {
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newIssue.parent_issue_id) });
+        qc.invalidateQueries({ queryKey: issueKeys.childActivity(wsId, newIssue.parent_issue_id) });
         qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
       }
       if (isAgentOrSquadAssignee(newIssue.assignee_type)) {
@@ -631,6 +632,10 @@ export function useUpdateIssue() {
         qc.invalidateQueries({
           queryKey: issueKeys.children(wsId, ctx.parentId),
         });
+        if (vars.parent_issue_id !== undefined || vars.status !== undefined ||
+            vars.assignee_id !== undefined || vars.project_id !== undefined) {
+          qc.invalidateQueries({ queryKey: issueKeys.childActivity(wsId, ctx.parentId) });
+        }
         qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
       }
       // Invalidate new parent's children cache when parent_issue_id changed
@@ -639,6 +644,7 @@ export function useUpdateIssue() {
         qc.invalidateQueries({
           queryKey: issueKeys.children(wsId, newParentId),
         });
+        qc.invalidateQueries({ queryKey: issueKeys.childActivity(wsId, newParentId) });
         qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
       }
       // Invalidate the batched-children cache only when the parent link
