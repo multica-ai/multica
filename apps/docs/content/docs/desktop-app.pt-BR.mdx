@@ -105,6 +105,14 @@ O Desktop também exibe um ícone do daemon local na barra de menus do macOS e n
 
 O Desktop pede confirmação antes de sair, inclusive ao fechar a última janela no Windows e no Linux. Por padrão, o daemon continua ativo. A parada automática interrompe as execuções e suspende o gerenciamento dos ambientes. Os serviços podem continuar ativos. Com o dispositivo ocioso, você pode escolher **Não perguntar quando ocioso** para dispensar as próximas confirmações nesse estado. Com execuções ou ambientes ativos ou estado desconhecido, o Desktop sempre pede confirmação e adia a instalação automática no Windows.
 
+### Iniciar ao fazer login e iniciar oculto
+
+Abra **Configurações → Geral** (em **Este dispositivo**) para ativar **Iniciar ao fazer login** (desativado por padrão):
+
+- **Iniciar ao fazer login**: abre o app para desktop automaticamente ao entrar no sistema. O daemon integrado continua seguindo **Configurações → Daemon**.
+- **Iniciar oculto**: disponível quando a inicialização automática está ativada. Inicia em segundo plano na bandeja do sistema ou na barra de menus; no Linux sem bandeja do sistema, a janela inicia minimizada na barra de tarefas.
+- **Avisos do sistema**: se o macOS exigir aprovação em Itens de Início ou se a opção estiver desativada no Windows ou Linux, uma mensagem curta orienta como restaurar.
+
 ### Armazenamento local
 
 Abra **Configurações → Armazenamento** para inspecionar o espaço em disco usado pelos workspaces locais neste dispositivo e o limite de limpeza automática. Clique em **Free up space** para ver o que as [regras de limpeza do daemon](/daemon-runtimes#cleanup) vão remover. A limpeza ignora execuções ativas, mas os diretórios expirados ainda podem conter alterações sem commit ou commits não enviados. Faça um backup antes de confirmar.

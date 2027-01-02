@@ -105,6 +105,14 @@ Desktop also shows a local daemon icon in the macOS menu bar and in the Windows 
 
 Desktop asks before quitting. On Windows and Linux this includes closing the last window. By default the daemon keeps working in the background. With **Auto-stop on quit** enabled, quitting interrupts active runs and pauses environment management, though services may keep running. When this device is idle, you can choose **Don’t ask when idle** to skip future idle prompts. Active runs, active environments and unknown activity always trigger confirmation and defer automatic installation on Windows.
 
+### Launch at login and start hidden
+
+Open **Settings → General** (under **This device**) to opt in to launching the desktop app when you sign in to your computer (off by default):
+
+- **Launch at login**: Opens the desktop app automatically when you sign in. The built-in daemon still follows **Settings → Daemon → Auto-start on launch**.
+- **Start hidden at login**: Available once **Launch at login** is enabled. Starts in the background inside the system tray or menu bar without stealing focus; on Linux desktop environments without a system tray host, it falls back to starting minimized to the taskbar so the window stays reachable.
+- **System permission notices**: If macOS requires approval in System Settings Login Items, or if launch at login is disabled in Windows or Linux system settings, the page shows a short notice with guidance.
+
 ### Local storage
 
 Open **Settings → Storage** to inspect disk space used by local workspaces on this device and the automatic cleanup quota. Click **Free up space** to preview what the [daemon cleanup rules](/daemon-runtimes#cleanup) would remove. Active runs are skipped, but expired directories can still contain uncommitted changes or unpushed commits. Save that work before confirming.
