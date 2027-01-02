@@ -16,6 +16,8 @@ describe("paths.workspace() shape", () => {
     const expectedSegments: Array<[string, string]> = [
       ["usage", "usage"],
       ["issues", "issues"],
+      ["views", "views"],
+      ["workflows", "workflows"],
       ["projects", "projects"],
       ["autopilots", "autopilots"],
       ["agents", "agents"],

@@ -547,16 +547,17 @@ export function isV1SettingsPath(
 
 /**
  * Routes grouped under the Issues section in Multica 1.0:
- * All issues, My issues, and Saved views.
+ * All issues, My issues, Saved views, and Workflows.
  */
 export function isV1IssuesPath(
   pathname: string,
-  paths: Pick<WorkspacePaths, "issues" | "myIssues" | "views">,
+  paths: Pick<WorkspacePaths, "issues" | "myIssues" | "views" | "workflows">,
 ): boolean {
   return (
     pathWithin(pathname, paths.issues()) ||
     pathWithin(pathname, paths.myIssues()) ||
-    pathWithin(pathname, paths.views())
+    pathWithin(pathname, paths.views()) ||
+    pathWithin(pathname, paths.workflows())
   );
 }
 

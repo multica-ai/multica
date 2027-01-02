@@ -97,6 +97,15 @@ Removing a column may ask you to choose a new status for issues already in it. O
 
 To delete a workflow, first switch the projects using it to another workflow. Issues keep their current status.
 
+## View running workflows
+
+Open **Work → Workflows** (or choose **Go → Workflows** in the desktop app) to see how live issues move across a workflow's steps.
+
+- Switch between the **Overview** view (stage progress bars, live running counts, and blockers across all workflows) and the **Board** view (step-by-step live issues and agent execution state).
+- Switch between workflows from the header dropdown, with search by name, description, linked project, or step handler.
+- Inspect each step's handler, instructions, and live issues in one column, and toggle **Show fallbacks** to include exception statuses such as Blocked and Cancelled.
+- Filter directly to blocked items when a workflow has stalled work, or click **Start here** / **Enter at step** to open the new-issue dialog pre-filled with that step and linked project.
+
 ## Related guides
 
 - [Projects](/projects) — organize the issues that follow a workflow.

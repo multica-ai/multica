@@ -15,7 +15,8 @@
     "apps": "Apps",
     "settings": "Paramètres",
     "views": "Vues",
-    "docs": "Documents"
+    "docs": "Documents",
+    "workflows": "Workflows"
   },
   "tab": {
     "issue": "Tâche",

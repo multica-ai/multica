@@ -488,4 +488,10 @@ describe("ViewsSection built-in All issues view", () => {
       expect.objectContaining({ query: expect.objectContaining({ scope: { kind: "workspace" } }) }),
     );
   });
+
+  it("links to the workspace Workflows board below All views", () => {
+    renderSection();
+    const link = screen.getByRole("link", { name: "Workflows" });
+    expect(link).toHaveAttribute("href", "/acme/workflows");
+  });
 });

@@ -13,7 +13,8 @@ import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-
 import { issueViewPreferenceOptions } from "@multica/core/issue-views/preferences";
 import { V1_SIDEBAR_PREFS_SCOPE } from "@multica/core/navigation";
 import { inboxListOptions } from "@multica/core/inbox/queries";
-import { fetchIssueByRef, prefetchIssuePage } from "@multica/core/issues/queries";
+import { issueWorkflowListOptions } from "@multica/core/issue-workflows/queries";
+import { fetchIssueByRef, issueListOptions, prefetchIssuePage } from "@multica/core/issues/queries";
 import { useAuthStore } from "@multica/core/auth";
 import { useIsGuest } from "@multica/core/permissions";
 import { paths, useCurrentWorkspace, useWorkspaceSlug } from "@multica/core/paths";
@@ -38,6 +39,15 @@ type WarmRoute = (qc: QueryClient, wsId: string, userId: string | null) => void;
 // its page just prefetches the wrong keys, so keep them in step.
 // prefetchQuery honours each query's staleTime, so a warm cache costs nothing.
 const ROUTES = {
+  workflows: (qc, wsId) => {
+    void qc.prefetchQuery(issueWorkflowListOptions(wsId));
+    void qc.prefetchQuery(projectListOptions(wsId));
+    void qc.prefetchQuery(issueListOptions(wsId));
+    void qc.prefetchQuery(agentTaskSnapshotOptions(wsId));
+    void qc.prefetchQuery(agentListOptions(wsId));
+    void qc.prefetchQuery(memberListOptions(wsId));
+    void qc.prefetchQuery(squadListOptions(wsId));
+  },
   agents: (qc, wsId) => {
     void qc.prefetchQuery(agentListOptions(wsId));
     void qc.prefetchQuery(runtimeListOptions(wsId));

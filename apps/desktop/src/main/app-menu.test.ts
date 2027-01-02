@@ -111,6 +111,7 @@ describe("buildApplicationMenuTemplate", () => {
     const settings = all.find((i) => i.accelerator === "CmdOrCtrl+,");
     const palette = all.find((i) => i.accelerator === "CmdOrCtrl+K");
     const sidebar = all.find((i) => i.accelerator === "CmdOrCtrl+B");
+    const workflows = all.find((i) => i.label === "Workflows");
     const updates = all.find((i) => i.label === "Check for Updates…");
 
     expect(newTab).toBeDefined();
@@ -119,6 +120,7 @@ describe("buildApplicationMenuTemplate", () => {
     expect(settings).toBeDefined();
     expect(palette?.registerAccelerator).toBe(false);
     expect(sidebar?.registerAccelerator).toBe(false);
+    expect(workflows).toBeDefined();
     expect(updates).toBeDefined();
 
     newTab?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
@@ -126,14 +128,26 @@ describe("buildApplicationMenuTemplate", () => {
     newWindow?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     settings?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     palette?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    workflows?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     updates?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
 
     expect(opts.onCommand).toHaveBeenCalledWith("new-tab");
     expect(opts.onCommand).toHaveBeenCalledWith("reopen-closed-tab");
     expect(opts.onCommand).toHaveBeenCalledWith("open-command-palette");
+    expect(opts.onCommand).toHaveBeenCalledWith("go-workflows");
     expect(opts.onNewWindow).toHaveBeenCalledTimes(1);
     expect(opts.onOpenSettings).toHaveBeenCalledTimes(1);
     expect(opts.onCheckForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it("localizes Workflows in the zh-Hans Go menu", () => {
+    const template = buildApplicationMenuTemplate(
+      makeOptions({ platform: "darwin", locale: "zh-Hans" }),
+    );
+    const goMenu = template.find((i) => i.label === "前往");
+    expect(Array.isArray(goMenu?.submenu)).toBe(true);
+    const goItems = goMenu?.submenu as MenuItemConstructorOptions[];
+    expect(goItems.some((i) => i.label === "工作流")).toBe(true);
   });
 
   it("switches Check for Updates to Restart to Update when a package is downloaded", () => {

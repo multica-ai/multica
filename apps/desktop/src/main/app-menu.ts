@@ -49,6 +49,7 @@ export interface AppMenuCopy {
   myIssues: string;
   allIssues: string;
   projects: string;
+  workflows: string;
   agents: string;
   runtimes: string;
   localDaemonMonitor: string;
@@ -107,6 +108,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "My Issues",
     allIssues: "All Issues",
     projects: "Projects",
+    workflows: "Workflows",
     agents: "Agents",
     runtimes: "Local Runtimes",
     localDaemonMonitor: "Local Daemon Monitor…",
@@ -163,6 +165,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "我的 Issues",
     allIssues: "所有 Issues",
     projects: "项目",
+    workflows: "工作流",
     agents: "智能体",
     runtimes: "本地运行时",
     localDaemonMonitor: "本地 Daemon 监控…",
@@ -219,6 +222,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "我的 Issues",
     allIssues: "所有 Issues",
     projects: "專案",
+    workflows: "工作流",
     agents: "智能體",
     runtimes: "本機執行環境",
     localDaemonMonitor: "本機 Daemon 監控…",
@@ -275,6 +279,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "自分の Issues",
     allIssues: "すべての Issues",
     projects: "プロジェクト",
+    workflows: "ワークフロー",
     agents: "エージェント",
     runtimes: "ローカルランタイム",
     localDaemonMonitor: "ローカル Daemon モニター…",
@@ -331,6 +336,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "내 Issues",
     allIssues: "모든 Issues",
     projects: "프로젝트",
+    workflows: "워크플로",
     agents: "에이전트",
     runtimes: "로컬 런타임",
     localDaemonMonitor: "로컬 Daemon 모니터…",
@@ -387,6 +393,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "Mes issues",
     allIssues: "Toutes les issues",
     projects: "Projets",
+    workflows: "Workflows",
     agents: "Agents",
     runtimes: "Runtimes locaux",
     localDaemonMonitor: "Moniteur Daemon local…",
@@ -443,6 +450,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "Mis issues",
     allIssues: "Todas las issues",
     projects: "Proyectos",
+    workflows: "Flujos de trabajo",
     agents: "Agentes",
     runtimes: "Entornos locales",
     localDaemonMonitor: "Monitor de Daemon local…",
@@ -499,6 +507,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "Мои задачи",
     allIssues: "Все задачи",
     projects: "Проекты",
+    workflows: "Рабочие процессы",
     agents: "Агенты",
     runtimes: "Локальные рантаймы",
     localDaemonMonitor: "Монитор локального Daemon…",
@@ -555,6 +564,7 @@ const APP_MENU_COPY: Record<DialogLocale, AppMenuCopy> = {
     myIssues: "Minhas tarefas",
     allIssues: "Todas as tarefas",
     projects: "Projetos",
+    workflows: "Fluxos de trabalho",
     agents: "Agentes",
     runtimes: "Runtimes locais",
     localDaemonMonitor: "Monitor do Daemon local…",
@@ -804,6 +814,7 @@ export function buildApplicationMenuTemplate(
     { label: copy.myIssues, click: () => onCommand("go-my-issues") },
     { label: copy.allIssues, click: () => onCommand("go-issues") },
     { label: copy.projects, click: () => onCommand("go-projects") },
+    { label: copy.workflows, click: () => onCommand("go-workflows") },
     { label: copy.agents, click: () => onCommand("go-agents") },
     { label: copy.runtimes, click: () => onCommand("go-runtimes") },
     { type: "separator" },

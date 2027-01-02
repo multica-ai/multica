@@ -55,6 +55,7 @@ import {
   TriangleAlert,
   User,
   Users,
+  Workflow,
   X,
   Zap,
   type IconComponent,
@@ -1209,6 +1210,7 @@ function V1WorkspaceSidebarContent({
   const onAllAgents = pathname === p.agents() || pathname === p.squads();
   const onAllProjects = pathname === p.projects();
   const onAllViews = pathname === p.views();
+  const onWorkflows = isPathWithin(pathname, p.workflows());
 
   const isBuiltinViewActive = (key: BuiltinViewKey): boolean => {
     if (effectiveActivePinnedRoute) return false;
@@ -1698,6 +1700,26 @@ function V1WorkspaceSidebarContent({
                     <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{t(($) => $.panels.work.all_views)}</span>
+                </AppLink>
+              </li>
+            ) : null}
+            {!guest ? (
+              <li>
+                <AppLink
+                  href={p.workflows()}
+                  data-mc="nav-item"
+                  aria-current={onWorkflows ? "page" : undefined}
+                  className={cn(
+                    "flex h-[26px] items-center gap-2 rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                    onWorkflows
+                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                      : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                  )}
+                >
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <Workflow className="size-3.5 shrink-0" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{t(($) => $.nav.workflows)}</span>
                 </AppLink>
               </li>
             ) : null}

@@ -495,6 +495,9 @@ function DesktopAppMenuBridge({
         case "go-projects":
           nav.push(p.projects());
           return;
+        case "go-workflows":
+          if (!isGuest) nav.push(p.workflows());
+          return;
         case "go-agents":
           if (!isGuest) nav.push(p.agents());
           return;
