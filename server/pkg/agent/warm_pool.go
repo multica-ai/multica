@@ -32,7 +32,37 @@ const (
 // return false always launch cold and must use cold per-task preparation even
 // when the daemon has a warm pool enabled.
 func SupportsWarmPool(provider string) bool {
-	return provider == "claude" || provider == "codex"
+	return provider == "claude" || provider == "codex" || provider == "cursor" || provider == "antigravity"
+}
+
+func releaseSessionMCPBinding(binding *SessionMCPBinding) {
+	if binding == nil {
+		return
+	}
+	if binding.Unbind != nil {
+		binding.Unbind()
+	}
+	if binding.Finish != nil {
+		binding.Finish(false, "")
+	}
+}
+
+func wrapSessionCleanup(sess *Session, cleanup func()) *Session {
+	if sess == nil || cleanup == nil {
+		return sess
+	}
+	resCh := make(chan Result, 1)
+	go func() {
+		defer close(resCh)
+		res, ok := <-sess.Result
+		cleanup()
+		if ok {
+			resCh <- res
+		}
+	}()
+	wrapped := *sess
+	wrapped.Result = resCh
+	return &wrapped
 }
 
 type warmPoolKey struct {

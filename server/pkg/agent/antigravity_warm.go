@@ -257,15 +257,17 @@ func (b *antigravityBackend) executeWarmAntigravity(ctx context.Context, execPat
 		}
 	}
 
-	proc, warmHit, err := b.acquireWarmAntigravity(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmAntigravity(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process): it
 		// holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		return nil, turnErr
 	}
@@ -279,18 +281,35 @@ func (b *antigravityBackend) executeWarmAntigravity(ctx context.Context, execPat
 	}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		// Never park a steering-enabled process whose hook relay failed to
 		// bind: its fingerprint claims supplement=true, so parking it would
 		// starve every follow-up turn of steering until the idle TTL expires.
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive() &&
 			(!opts.EnableTaskSupplement || proc.hookRelay != nil)
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("antigravity", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("antigravity finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -305,8 +324,9 @@ func (b *antigravityBackend) executeWarmAntigravity(ctx context.Context, execPat
 
 // acquireWarmAntigravity checks out the process parked for
 // opts.ResumeSessionID, refreshing its task-env overlay with this turn's
-// credentials, or spawns a fresh pooled process.
-func (b *antigravityBackend) acquireWarmAntigravity(execPath string, opts ExecOptions) (*antigravityWarmProcess, bool, error) {
+// credentials and binding the daemon session MCP slot, or spawns a fresh
+// pooled process with an isolated slot.
+func (b *antigravityBackend) acquireWarmAntigravity(execPath string, opts ExecOptions) (*antigravityWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap := antigravityWarmEnvSliceToMap(buildEnv(b.cfg.Env))
 	fingerprint := antigravityWarmFingerprint(execPath, opts, envMap)
 
@@ -315,9 +335,26 @@ func (b *antigravityBackend) acquireWarmAntigravity(execPath string, opts ExecOp
 			if proc, ok := acquired.(*antigravityWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm antigravity: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("antigravity", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("antigravity warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("antigravity", opts.ResumeSessionID)
+					} else {
+						hitOpts := opts
+						hitOpts.McpConfig = binding.McpConfig
+						return proc, binding, hitOpts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -327,11 +364,24 @@ func (b *antigravityBackend) acquireWarmAntigravity(execPath string, opts ExecOp
 		}
 	}
 
-	proc, err := b.spawnWarmAntigravity(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = antigravityWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmAntigravity(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // antigravityWarmEnvSliceToMap keeps the last assignment of duplicated keys,
@@ -525,25 +575,10 @@ func (b *antigravityBackend) spawnWarmAntigravity(execPath string, opts ExecOpti
 		return nil, fmt.Errorf("antigravity working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-antigravity-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("antigravity", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm antigravity session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm antigravity temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm antigravity task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	var hookRelay *antigravityWarmHookRelay
 	var hookRelayErr error
@@ -705,6 +740,7 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := true
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -784,9 +820,11 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 				p.cfg.Logger.Warn("antigravity returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
 			}
+			resumeLanded = !changed
 			sessionID = p.storeSessionID(resolved)
 			sessionResult = loaded
 		} else {
+			resumeLanded = false
 			created, err := p.client.request(setupCtx, "session/new", map[string]any{
 				"cwd":        p.protocolCwd,
 				"mcpServers": mcpServers,
@@ -894,6 +932,8 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 	// goroutine clears the bridge when the result is decided; turnMu plus one
 	// turn at a time per process keep turns ordered.
 
+	turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
+
 	turnOwned = true
 	go func() {
 		defer cancelTurn()
@@ -918,7 +958,7 @@ func (p *antigravityWarmProcess) runTurn(ctx context.Context, prompt string, opt
 		go func() {
 			_, err := p.client.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt}},
 			}, func() { p.promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()

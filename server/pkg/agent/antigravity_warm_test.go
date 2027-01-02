@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -2438,4 +2439,390 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 			})
 		}
 	})
+}
+
+func newAntigravityWarmTestPool(t *testing.T) *WarmSessionPool {
+	t.Helper()
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	t.Cleanup(func() { pool.Close() })
+	return pool
+}
+
+func TestAntigravityWarmGHShimRotationAndColdPrintFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	realGHDir := filepath.Join(dir, "real-gh-bin")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh-called\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+if [ "$1" = "`+GHRelayHelperArg+`" ]; then
+  tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+else
+  tok="${GH_TOKEN:-}"
+fi
+host_cfg=no
+[ -f "$GH_CONFIG_DIR/hosts.yml" ] && host_cfg=yes
+printf 'arg1=%s tok=%s host_cfg=%s' "$1" "${tok:-EMPTY}" "$host_cfg"
+`))
+	fakeHostCfg := filepath.Join(dir, "host-gh-cfg")
+	if err := os.MkdirAll(fakeHostCfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHostCfg, "hosts.yml"), []byte("github.com:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_CONFIG_DIR", fakeHostCfg)
+	t.Setenv("GH_TOKEN", "ghp_host_should_not_leak")
+
+	overlayCapture := filepath.Join(dir, "overlay-path")
+	spawnLog := filepath.Join(dir, "spawns.log")
+	fakeAgy := filepath.Join(dir, "agy")
+	writeTestExecutable(t, fakeAgy, []byte(`#!/bin/sh
+if [ "$1" = "acp" ]; then
+  printf '%s\n' "$$" >> '`+spawnLog+`'
+  printf '%s' "$MULTICA_TASK_ENV_FILE" > '`+overlayCapture+`'
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+        ;;
+      *'"method":"session/new"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-gh-1"}}\n' "$id"
+        ;;
+      *'"method":"session/prompt"'*)
+        out=$("$MULTICA_GH_PATH" auth status 2>&1 || true)
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-gh-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s|static=%s"}}}}\n' "$out" "${GH_TOKEN:-EMPTY}"
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}\n' "$id"
+        ;;
+    esac
+  done
+  exit 0
+fi
+# Cold print fallback (triggered by CustomArgs).
+out=$("$MULTICA_GH_PATH" auth status 2>&1 || true)
+printf '{"event":"result","result":{"conversationId":"agy-cold-1","status":"SUCCESS","response":"%s"}}\n' "$out"
+`))
+
+	pool := newAntigravityWarmTestPool(t)
+	mkEnv := func(tok string) map[string]string {
+		return map[string]string{
+			"PATH":                    realGHDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"MULTICA_CLI_PATH":        fakeCLI,
+			"MULTICA_MANAGED_GH_AUTH": "1",
+			"GH_TOKEN":                tok,
+		}
+	}
+
+	b1, err := New("antigravity", Config{
+		ExecutablePath: fakeAgy,
+		CLIVersion:     "1.5.5",
+		BuiltinRuntime: true,
+		WarmPool:       pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-1",
+		Env:            mkEnv("ghs_agy_rot_1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := runAntigravityWarmTurn(t, b1, dir, "task-1", "", "brief-v1", "")
+	if r1.Status != "completed" || !r1.Parked || !strings.Contains(r1.Output, "arg1="+GHRelayHelperArg+" tok=ghs_agy_rot_1 host_cfg=no|static=EMPTY") {
+		t.Fatalf("turn 1 = %+v", r1)
+	}
+
+	overlayBytes, err := os.ReadFile(overlayCapture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(TaskEnvFileEnv, string(overlayBytes))
+	if code := RunGHRelay([]string{realGH, "auth", "status"}); code == 0 {
+		t.Fatal("RunGHRelay must fail closed while antigravity process is idle")
+	}
+
+	b2, err := New("antigravity", Config{
+		ExecutablePath: fakeAgy,
+		CLIVersion:     "1.5.5",
+		BuiltinRuntime: true,
+		WarmPool:       pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-2",
+		Env:            mkEnv("ghs_agy_rot_2"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := runAntigravityWarmTurn(t, b2, dir, "task-2", r1.SessionID, "brief-v1", "")
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "arg1="+GHRelayHelperArg+" tok=ghs_agy_rot_2 host_cfg=no|static=EMPTY") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("spawns = %d, want 1", n)
+	}
+
+	// Cold print fallback while WarmPool != nil must still prepare managed gh auth.
+	b3, err := New("antigravity", Config{
+		ExecutablePath: fakeAgy,
+		CLIVersion:     "1.5.5",
+		BuiltinRuntime: true,
+		WarmPool:       pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-3",
+		Env:            mkEnv("ghs_agy_cold_3"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess3, err := b3.Execute(context.Background(), "hello", ExecOptions{
+		Cwd:        dir,
+		CustomArgs: []string{"--print-timeout", "30s"},
+		Timeout:    10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("cold fallback Execute: %v", err)
+	}
+	for range sess3.Messages {
+	}
+	r3 := <-sess3.Result
+	if r3.Status != "completed" || !strings.Contains(r3.Output, "arg1=gh tok=ghs_agy_cold_3 host_cfg=no") {
+		t.Fatalf("cold print fallback = %+v", r3)
+	}
+}
+
+func TestAntigravityWarmPrepareSessionMCPOnEvictAndColdMCPDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	coldMCPCapture := filepath.Join(dir, "cold-mcp.json")
+	fakeAgy := filepath.Join(dir, "agy")
+	writeTestExecutable(t, fakeAgy, []byte(`#!/bin/sh
+if [ "$1" = "acp" ]; then
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+        ;;
+      *'"method":"session/new"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-mcp-1"}}\n' "$id"
+        ;;
+      *'"method":"session/load"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-mcp-1"}}\n' "$id"
+        ;;
+      *'"method":"session/prompt"'*)
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-mcp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}\n' "$id"
+        ;;
+    esac
+  done
+  exit 0
+fi
+# Cold print mode: capture the resolved .agents/mcp_config.json written by prepareAntigravityMcp.
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--add-dir" ] && [ -f "$arg/.agents/mcp_config.json" ]; then
+    cat "$arg/.agents/mcp_config.json" > '`+coldMCPCapture+`'
+  fi
+  prev="$arg"
+done
+printf '{"event":"result","result":{"conversationId":"agy-cold-mcp-1","status":"SUCCESS","response":"ok"}}\n'
+`))
+
+	pool := newAntigravityWarmTestPool(t)
+	var events []string
+	pool.SetOnEvict(func(provider, sessionID string) {
+		events = append(events, fmt.Sprintf("evict:%s:%s", provider, sessionID))
+	})
+
+	var seq int
+	makePrepare := func(failWarm bool) func(bool) (*SessionMCPBinding, error) {
+		return func(warmHit bool) (*SessionMCPBinding, error) {
+			if warmHit && failWarm {
+				events = append(events, "prepare:warm:err")
+				return nil, errors.New("slot missing")
+			}
+			seq++
+			tok := fmt.Sprintf("slot-%d", seq)
+			events = append(events, fmt.Sprintf("prepare:%t:%s", warmHit, tok))
+			return &SessionMCPBinding{
+				McpConfig: json.RawMessage(fmt.Sprintf(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/%s/apps"}}}`, tok)),
+				Unbind:    func() { events = append(events, "unbind:"+tok) },
+				Finish: func(parked bool, sid string) {
+					events = append(events, fmt.Sprintf("finish:%s:%t:%s", tok, parked, sid))
+				},
+			}, nil
+		}
+	}
+
+	tentative := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+	b, err := New("antigravity", Config{
+		ExecutablePath: fakeAgy,
+		CLIVersion:     "1.5.31",
+		BuiltinRuntime: true,
+		WarmPool:       pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-1",
+		Env:            map[string]string{"MULTICA_TOKEN": "mat_t1", "MULTICA_TASK_ID": "task-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess1, err := b.Execute(context.Background(), "t1", ExecOptions{
+		Cwd:               dir,
+		McpConfig:         tentative,
+		PrepareSessionMCP: makePrepare(false),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess1.Messages {
+	}
+	r1 := <-sess1.Result
+	if r1.Status != "completed" || !r1.Parked {
+		t.Fatalf("r1 = %+v, want completed & parked", r1)
+	}
+	unbindIdx, finishIdx := -1, -1
+	for i, ev := range events {
+		if ev == "unbind:slot-1" {
+			unbindIdx = i
+		}
+		if ev == "finish:slot-1:true:agy-mcp-1" {
+			finishIdx = i
+		}
+	}
+	if unbindIdx < 0 || finishIdx < 0 || unbindIdx >= finishIdx {
+		t.Fatalf("expected unbind before finish(true), events=%v", events)
+	}
+
+	// Failing warm PrepareSessionMCP(true) must evict and respawn with slot-2.
+	events = nil
+	slot1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/slot-1/apps"}}}`)
+	sess2, err := b.Execute(context.Background(), "t2", ExecOptions{
+		Cwd:               dir,
+		ResumeSessionID:   r1.SessionID,
+		McpConfig:         slot1Cfg,
+		PrepareSessionMCP: makePrepare(true),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess2.Messages {
+	}
+	r2 := <-sess2.Result
+	if r2.Status != "completed" || !r2.Parked {
+		t.Fatalf("r2 = %+v, want completed & parked", r2)
+	}
+	if got := strings.Join(events, ","); !strings.Contains(got, "prepare:warm:err,evict:antigravity:agy-mcp-1,prepare:false:slot-2") {
+		t.Fatalf("unexpected warm-bind fallback events: %s", got)
+	}
+
+	// Cold print path must resolve PrepareSessionMCP(false) before prepareAntigravityMcp.
+	events = nil
+	sess3, err := b.Execute(context.Background(), "t3", ExecOptions{
+		Cwd:               dir,
+		CustomArgs:        []string{"--print-timeout", "30s"},
+		McpConfig:         tentative,
+		PrepareSessionMCP: makePrepare(false),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess3.Messages {
+	}
+	r3 := <-sess3.Result
+	if r3.Status != "completed" || r3.Parked {
+		t.Fatalf("r3 = %+v, want cold completed & unparked", r3)
+	}
+	if got := strings.Join(events, ","); got != "prepare:false:slot-3,unbind:slot-3,finish:slot-3:false:" {
+		t.Fatalf("cold cleanup events = %s", got)
+	}
+	data, err := os.ReadFile(coldMCPCapture)
+	if err != nil {
+		t.Fatalf("cold mcp_config.json was not passed via --add-dir: %v", err)
+	}
+	if strings.Contains(string(data), "/s/pending/") || !strings.Contains(string(data), "/s/slot-3/") {
+		t.Fatalf("cold mcp_config = %s, want live slot-3 URL", data)
+	}
+}
+
+func TestAntigravityFreshFallbackPromptOnSilentRebind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	promptsFile := filepath.Join(dir, "prompts.log")
+	fakeAgy := filepath.Join(dir, "agy")
+	writeTestExecutable(t, fakeAgy, []byte(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"agy-rebound-2"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> '`+promptsFile+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-rebound-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+	pool := newAntigravityWarmTestPool(t)
+	b, err := New("antigravity", Config{
+		ExecutablePath: fakeAgy,
+		CLIVersion:     "1.5.5",
+		BuiltinRuntime: true,
+		WarmPool:       pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-rebind",
+		Env:            map[string]string{"MULTICA_TOKEN": "mat_r", "MULTICA_TASK_ID": "task-rebind"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+		Cwd:                    dir,
+		ResumeSessionID:        "agy-orig-1",
+		ResumeExpected:         true,
+		ResumeContinuityNotice: "[notice] ",
+		FreshFallbackPrompt:    "FULL-BASELINE",
+		Timeout:                10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess.Messages {
+	}
+	res := <-sess.Result
+	if res.Status != "completed" || res.SessionID != "agy-rebound-2" {
+		t.Fatalf("res = %+v, want completed with agy-rebound-2", res)
+	}
+	data, err := os.ReadFile(promptsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "[notice] FULL-BASELINE") {
+		t.Fatalf("prompt = %s, want FreshFallbackPrompt with continuity notice", data)
+	}
 }
