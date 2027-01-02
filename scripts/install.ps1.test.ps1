@@ -709,6 +709,48 @@ foreach ($case in $cliCases) {
     }
 }
 
+# 8. Stop mode must attempt both operations and report native failures.
+$stopRunner = Join-Path $cliRoot "stop-case.ps1"
+@'
+param($InstallerPath, $WorkDir, [int]$DockerCode, [int]$DaemonCode)
+$env:MULTICA_MODE = "stop"
+$env:MULTICA_INSTALL_DIR = $WorkDir
+function docker {
+    Write-Host "docker $args"
+    $global:LASTEXITCODE = $DockerCode
+}
+function multica {
+    Write-Host "multica $args"
+    $global:LASTEXITCODE = $DaemonCode
+}
+try {
+    Invoke-Expression (Get-Content -Raw -LiteralPath $InstallerPath)
+} catch {
+    Write-Host $_
+    exit 1
+}
+'@ | Set-Content -Path $stopRunner -Encoding UTF8
+
+New-Item -ItemType File -Path (Join-Path $cliRoot "docker-compose.selfhost.yml") | Out-Null
+foreach ($case in @(
+    @{ Docker = 0; Daemon = 0 }
+    @{ Docker = 7; Daemon = 0 }
+    @{ Docker = 0; Daemon = 9 }
+    @{ Docker = 7; Daemon = 9 }
+)) {
+    $output = & $PowerShellPath -NoProfile -File $stopRunner $InstallerPath $cliRoot $case.Docker $case.Daemon 2>&1 | Out-String
+    $exitCode = $LASTEXITCODE
+    if (($exitCode -ne 0) -ne ($case.Docker -ne 0 -or $case.Daemon -ne 0) -or
+        $output -notmatch "docker compose -f docker-compose\.selfhost\.yml down" -or
+        $output -notmatch "multica daemon stop" -or
+        ($case.Docker -ne 0 -and $output -notmatch "docker compose down exited with code 7") -or
+        ($case.Daemon -ne 0 -and $output -notmatch "multica daemon stop exited with code 9") -or
+        ($output -match "Docker services stopped") -ne ($case.Docker -eq 0) -or
+        ($output -match "Daemon stopped") -ne ($case.Daemon -eq 0)) {
+        Fail-Test "stop (docker=$($case.Docker), daemon=$($case.Daemon)) exited ${exitCode}: $output"
+    }
+}
+
 Remove-Item $cliRoot -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $runnerScript -Force -ErrorAction SilentlyContinue
 Write-Host "install.ps1 tests passed" -ForegroundColor Green
