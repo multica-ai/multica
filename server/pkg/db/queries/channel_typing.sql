@@ -121,3 +121,20 @@ UPDATE channel_typing_reaction SET add_finished = true, cleanup_required = true,
 
 -- name: ListRequestedChannelTypingReactions :many
 SELECT id FROM channel_typing_reaction WHERE id = ANY(@ids::uuid[]) AND cleanup_required;
+
+-- name: ListEndedChannelInputs :many
+-- Which of these messages from a chat platform no run is working on or about to:
+-- their run ended, they were settled without one, or they are gone. A message no
+-- run has picked up two minutes on is not waiting for one either (a crash took
+-- the timer that would have started it). A retry works on the first run's input.
+SELECT input.id::uuid AS id FROM unnest(@ids::uuid[]) AS input(id)
+WHERE NOT EXISTS (
+ SELECT 1 FROM chat_message m
+ JOIN chat_session s ON s.id = m.chat_session_id
+ WHERE m.id = input.id AND s.status = 'active' AND NOT m.channel_typing_settled
+  AND ((m.task_id IS NULL AND m.created_at > now() - interval '2 minutes') OR EXISTS (
+   SELECT 1 FROM agent_task_queue t WHERE t.chat_session_id = s.id
+    AND (t.id = m.task_id OR t.chat_input_task_id = m.task_id)
+    AND t.status IN ('queued','dispatched','running','waiting_local_directory','deferred')
+  ))
+);

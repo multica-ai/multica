@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -32,6 +33,15 @@ const typingEmoji = "eyes"
 // stamp "processing" badges onto long-finished conversations. Mirrors Feishu.
 const typingIndicatorMaxAge = 2 * time.Minute
 
+const (
+	// typingReconcileInterval is how often a process looks for reactions of its
+	// own whose run has ended without it hearing.
+	typingReconcileInterval = 10 * time.Second
+	// typingRemoveAttempts is how many times a reaction that Slack refuses to
+	// remove is tried before it is given up.
+	typingRemoveAttempts = 5
+)
+
 // reactionAPI is the minimal Slack reaction surface the indicator needs.
 // *slack.Client satisfies it directly; tests inject a fake.
 type reactionAPI interface {
@@ -57,17 +67,25 @@ type reactionAPI interface {
 // between add and clear and a snapshot cannot, so it is used only when the row
 // is gone. It holds the same encrypted blob the database holds; the bot token
 // is still decrypted only for the life of the clear.
+//
+// InputID is the chat message the reaction stands for, which says when its run
+// has ended.
 type typingState struct {
 	ChannelID      string
 	MessageTS      string
+	InputID        pgtype.UUID
 	InstallationID pgtype.UUID
 	configSnapshot []byte
+	attempts       int
 }
 
-// TypingIndicatorQueries is the narrow DB surface the manager needs to resolve
-// an installation's bot token when clearing a reaction. *db.Queries satisfies it.
+// TypingIndicatorQueries is the narrow DB surface the manager needs to find the
+// message a run answers, to learn that a run has ended, and to resolve an
+// installation's bot token when clearing a reaction. *db.Queries satisfies it.
 type TypingIndicatorQueries interface {
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
+	ListEndedChannelInputs(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error)
 }
 
 // TypingIndicatorManager owns the "processing" reaction lifecycle for inbound
@@ -75,11 +93,17 @@ type TypingIndicatorQueries interface {
 // it however the agent's run ends — EventChatDone, EventTaskFailed or
 // EventTaskCancelled.
 //
-// It mirrors lark.TypingIndicatorManager: state is held in memory keyed by
-// chat_session_id, the bot token is re-resolved from the DB on clear (only the
-// installation id is held in the map between add and clear, never the token),
-// and every failure is logged and swallowed — the indicator is best-effort and
-// must never block or fail a real reply.
+// State is held in memory keyed by chat_session_id, and only by the process that
+// added the reaction. The end of the run may reach another replica, or this
+// process after a restart, so neither relies on that state alone: the event
+// also names the run, whose delivery row names the message it answers
+// (clearTrigger), and Run asks the database about the reactions this process
+// still holds.
+//
+// The bot token is re-resolved from the DB on clear (only the installation id is
+// held in the map between add and clear, never the token), and every failure is
+// logged and swallowed — the indicator is best-effort and must never block or
+// fail a real reply.
 type TypingIndicatorManager struct {
 	q       TypingIndicatorQueries
 	decrypt Decrypter
@@ -108,9 +132,10 @@ func NewTypingIndicatorManager(q TypingIndicatorQueries, decrypt Decrypter, logg
 
 // Add reacts to the just-ingested message and records the state under the chat
 // session. inst is the resolved installation row whose Config blob carries the
-// encrypted bot token. It is synchronous — the Router calls it in a detached,
-// time-bounded goroutine. Errors are logged and swallowed.
-func (m *TypingIndicatorManager) Add(ctx context.Context, inst db.ChannelInstallation, sessionID pgtype.UUID, channelID, messageTS string) {
+// encrypted bot token; inputID is the message as stored. It is synchronous — the
+// Router calls it in a detached, time-bounded goroutine. Errors are logged and
+// swallowed.
+func (m *TypingIndicatorManager) Add(ctx context.Context, inst db.ChannelInstallation, sessionID, inputID pgtype.UUID, channelID, messageTS string) {
 	if channelID == "" || messageTS == "" {
 		return
 	}
@@ -132,7 +157,7 @@ func (m *TypingIndicatorManager) Add(ctx context.Context, inst db.ChannelInstall
 	}
 	key := util.UUIDToString(sessionID)
 	m.mu.Lock()
-	m.states[key] = append(m.states[key], typingState{ChannelID: channelID, MessageTS: messageTS, InstallationID: inst.ID, configSnapshot: inst.Config})
+	m.states[key] = append(m.states[key], typingState{ChannelID: channelID, MessageTS: messageTS, InputID: inputID, InstallationID: inst.ID, configSnapshot: inst.Config})
 	m.mu.Unlock()
 }
 
@@ -148,12 +173,111 @@ func (m *TypingIndicatorManager) Add(ctx context.Context, inst db.ChannelInstall
 // broadcast after that transaction commits. A binding lookup would miss, and
 // since the state has already been taken here, there would be nothing left to
 // clear from. Installation rows survive the session.
-func (m *TypingIndicatorManager) Clear(ctx context.Context, sessionID pgtype.UUID) {
+//
+// It returns the reactions it held.
+func (m *TypingIndicatorManager) Clear(ctx context.Context, sessionID pgtype.UUID) []typingState {
 	key := util.UUIDToString(sessionID)
 	m.mu.Lock()
 	states := m.states[key]
 	delete(m.states, key)
 	m.mu.Unlock()
+	m.remove(ctx, key, states)
+	return states
+}
+
+// clearTrigger removes the reaction from the message a run answers when this
+// process does not hold it: another replica added it, or this one did before a
+// restart. A run started by several messages names only one of them; the replica
+// that added the others removes them (Run).
+func (m *TypingIndicatorManager) clearTrigger(ctx context.Context, e events.Event, sessionID pgtype.UUID, cleared []typingState) {
+	taskID, ok := chatDoneTaskID(e)
+	if !ok {
+		return
+	}
+	delivery, err := m.q.GetChannelTaskDelivery(ctx, taskID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			m.log.Warn("slack typing indicator: lookup task delivery failed", "task_id", util.UUIDToString(taskID), "err", err)
+		}
+		return
+	}
+	if delivery.ChannelType != string(TypeSlack) || delivery.ChannelMessageID.String == "" {
+		return
+	}
+	channelID, _ := outboundTarget(slackBindingFromTaskDelivery(delivery))
+	for _, s := range cleared {
+		if s.ChannelID == channelID && s.MessageTS == delivery.ChannelMessageID.String {
+			return
+		}
+	}
+	m.remove(ctx, util.UUIDToString(sessionID), []typingState{{
+		ChannelID: channelID, MessageTS: delivery.ChannelMessageID.String, InstallationID: delivery.InstallationID,
+	}})
+}
+
+// Run removes the reactions this process added whose run ended without it
+// hearing: on another replica, or while the reaction was still being added. It
+// also tries again the ones Slack did not remove.
+func (m *TypingIndicatorManager) Run(ctx context.Context) {
+	ticker := time.NewTicker(typingReconcileInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.reconcile(ctx)
+		}
+	}
+}
+
+func (m *TypingIndicatorManager) reconcile(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, typingReconcileInterval)
+	defer cancel()
+	var held []pgtype.UUID
+	m.mu.RLock()
+	for _, states := range m.states {
+		for _, s := range states {
+			if s.InputID.Valid {
+				held = append(held, s.InputID)
+			}
+		}
+	}
+	m.mu.RUnlock()
+	if len(held) == 0 {
+		return
+	}
+	ended, err := m.q.ListEndedChannelInputs(ctx, held)
+	if err != nil {
+		m.log.Warn("slack typing indicator: look up ended runs failed", "err", err)
+		return
+	}
+	due := make(map[string][]typingState)
+	m.mu.Lock()
+	for key, states := range m.states {
+		var keep []typingState
+		for _, s := range states {
+			if slices.Contains(ended, s.InputID) {
+				due[key] = append(due[key], s)
+			} else {
+				keep = append(keep, s)
+			}
+		}
+		if len(keep) == 0 {
+			delete(m.states, key)
+		} else {
+			m.states[key] = keep
+		}
+	}
+	m.mu.Unlock()
+	for key, states := range due {
+		m.remove(ctx, key, states)
+	}
+}
+
+// remove takes the reactions off their messages. One that Slack did not remove
+// goes back to the map for Run to try again, a limited number of times.
+func (m *TypingIndicatorManager) remove(ctx context.Context, key string, states []typingState) {
 	if len(states) == 0 {
 		return
 	}
@@ -176,14 +300,27 @@ func (m *TypingIndicatorManager) Clear(ctx context.Context, sessionID pgtype.UUI
 			}
 			apis[instKey] = api
 		}
-		if api == nil {
-			continue
-		}
-		if err := api.RemoveReactionContext(ctx, typingEmoji, slack.NewRefToMessage(s.ChannelID, s.MessageTS)); err != nil {
+		if api != nil {
+			err := api.RemoveReactionContext(ctx, typingEmoji, slack.NewRefToMessage(s.ChannelID, s.MessageTS))
+			if err == nil || reactionGone(err) {
+				continue
+			}
 			m.log.Warn("slack typing indicator: remove reaction failed",
 				"chat_session_id", key, "message_ts", s.MessageTS, "err", err)
 		}
+		if s.attempts++; s.InputID.Valid && s.attempts < typingRemoveAttempts {
+			m.mu.Lock()
+			m.states[key] = append(m.states[key], s)
+			m.mu.Unlock()
+		}
 	}
+}
+
+// reactionGone reports whether Slack refused because there is nothing to remove:
+// another replica was first, the reaction was never added, or the message was
+// deleted.
+func reactionGone(err error) bool {
+	return err.Error() == "no_reaction" || err.Error() == "message_not_found"
 }
 
 // apiForInstallation loads an installation row and turns its encrypted config
@@ -233,13 +370,9 @@ func (m *TypingIndicatorManager) apiForInstallation(ctx context.Context, id pgty
 // Archiving an agent also publishes task:cancelled for its chat tasks after
 // commit, so these reactions are cleared through the same subscription.
 //
-// An ending during Add can still clear
-// nothing: Add records its state only after the Slack call returns, so Clear
-// finds an empty map, and the reaction lands after it with nothing left to take
-// it off. The Router adds on a detached goroutine, so a cancelled or very fast
-// run gets there first. This predates task:cancelled — chat-done and task-failed
-// race the add the same way — and closing it needs a per-session generation the
-// add can check when its call returns, which is its own change.
+// An ending during Add clears nothing here: Add records its state only after the
+// Slack call returns. Run finds that reaction, as it does the ones whose event
+// went to another replica.
 //
 // Call once at boot against a fresh bus; register it before the outbound
 // subscriber so the reaction clears ahead of the reply on EventChatDone (bus
@@ -260,7 +393,7 @@ func (m *TypingIndicatorManager) handleEvent(e events.Event) {
 	// HTTP request cannot wedge the publish call site.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	m.Clear(ctx, sessionID)
+	m.clearTrigger(ctx, e, sessionID, m.Clear(ctx, sessionID))
 }
 
 // chatSessionIDFromEvent recovers the chat session id from a task-lifecycle
