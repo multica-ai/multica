@@ -641,7 +641,9 @@ function CostByBlock({
     () => [...usage, ...byAgentRows],
     [usage, byAgentRows],
   );
-  const pricing = usePricingSnapshot(pricingSubjects);
+  const pricing = usePricingSnapshot(pricingSubjects, {
+    includeBareModels: true,
+  });
 
   const wsId = useWorkspaceId();
   const { data: agents = [] } = useQuery(agentListOptions(wsId));

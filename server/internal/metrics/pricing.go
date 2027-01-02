@@ -214,32 +214,12 @@ var modelPrices = map[string]ModelPrice{
 	// a guessed rate (same convention as xAI's `grok-composer-*`).
 }
 
-// claudeVersionEnd terminates a Claude family rule: at most one normalized
-// suffix (date snapshot, `-latest`, or context tag), and then the END of the
-// id. Appending it keeps a rule from swallowing a later SKU in the same family
-// — without it `claude-fable-5` also matches `claude-fable-5-1`, whose cache
-// reads are a quarter of Fable 5's, so those reads bill at 4x.
-//
-// (Only the suffixes: the Claude rules are still substring matches, so a
-// malformed PREFIX is out of scope here.) The trailing `$` is what keeps a
-// rule from matching arbitrary trailing text (`claude-fable-5-1-latest-preview`,
-// `claude-fable-5-1[1m]junk`), which is the silent tier-borrowing this constant
-// exists to prevent. The bracket form requires a complete tag for the same
-// reason.
-//
-// A date snapshot carrying a context tag (`claude-fable-5-20260401[1m]`) is
-// covered by the tag-stripping retry in PriceForModelAlias, so it does not
-// need a combined alternative here.
-//
-// Anything else — another version digit, a `-preview`-style qualifier — is a
-// distinct SKU at an unknown rate and stays unmapped until it gets a row of
-// its own.
-const claudeVersionEnd = `(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest|\[[^\]]+\])?$`
-
-// dateOrLatestEnd admits an optional trailing date snapshot or `-latest` tag on
-// anchored rules without matching arbitrary version or preview suffixes.
-const dateOrLatestEnd = `(?:-20\d{2}-\d{2}-\d{2}|-20\d{6}|-latest)?$`
-
+// All rules in modelAliasRules match the complete normalized model id (anchored
+// at the end with `$`). Trailing context tags (`[1m]`) and date/`-latest`
+// snapshots (`-2026-01-01`, `-20260101`, `-latest`) are stripped once in
+// PriceForModelAlias so every row handles them uniformly and unknown suffixes
+// (`-preview`, `-fast`, stacked `-latest-latest`) stay unmapped instead of
+// borrowing a base model's rate.
 var modelAliasRules = []struct {
 	re       *regexp.Regexp
 	priceKey string
@@ -261,61 +241,54 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)gpt-5\.6-sol$`), "openai:gpt-5.6-sol"},
 	{regexp.MustCompile(`(^|/|:)gpt-5\.6-terra$`), "openai:gpt-5.6-terra"},
 	{regexp.MustCompile(`(^|/|:)gpt-5\.6-luna$`), "openai:gpt-5.6-luna"},
-	{regexp.MustCompile(`(^|/|:)gpt-5[.-]5` + dateOrLatestEnd), "openai:gpt-5.5"},
-	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4($|-2026-03-05|-xhigh)`), "openai:gpt-5.4"},
-	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4-mini($|[^a-z0-9])`), "openai:gpt-5.4-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-5[.-]5$`), "openai:gpt-5.5"},
+	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4(?:-xhigh)?$`), "openai:gpt-5.4"},
+	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4-mini$`), "openai:gpt-5.4-mini"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]3-codex$`), "openai:gpt-5.3-codex"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]2-codex$`), "openai:gpt-5.2-codex"},
-	{regexp.MustCompile(`(^|/|:)gpt-5-codex` + dateOrLatestEnd), "openai:gpt-5-codex"},
-	{regexp.MustCompile(`(^|/|:)gpt-5-mini` + dateOrLatestEnd), "openai:gpt-5-mini"},
-	{regexp.MustCompile(`(^|/|:)gpt-5-nano` + dateOrLatestEnd), "openai:gpt-5-nano"},
-	{regexp.MustCompile(`(^|/|:)gpt-5` + dateOrLatestEnd), "openai:gpt-5"},
-	{regexp.MustCompile(`(^|/|:)o3-mini` + dateOrLatestEnd), "openai:o3-mini"},
-	{regexp.MustCompile(`(^|/|:)o3` + dateOrLatestEnd), "openai:o3"},
-	{regexp.MustCompile(`(^|/|:)o4-mini` + dateOrLatestEnd), "openai:o4-mini"},
-	{regexp.MustCompile(`(^|/|:)gpt-4o-mini` + dateOrLatestEnd), "openai:gpt-4o-mini"},
-	{regexp.MustCompile(`(^|/|:)gpt-4o` + dateOrLatestEnd), "openai:gpt-4o"},
-	// Sonnet 5.5 and 5.6 halve Sonnet 5's cache-read rate. End every rule at
-	// its own version so later SKUs cannot inherit a tier.
-	{regexp.MustCompile(`claude-sonnet-5[-.]6` + claudeVersionEnd), "anthropic:claude-sonnet-5-6"},
-	{regexp.MustCompile(`claude-sonnet-5[-.]5` + claudeVersionEnd), "anthropic:claude-sonnet-5-5"},
-	{regexp.MustCompile(`(?:claude-sonnet-5|claude-5-sonnet)` + claudeVersionEnd), "anthropic:claude-sonnet-5"},
-	{regexp.MustCompile(`claude-haiku-5[-.]5` + claudeVersionEnd), "anthropic:claude-haiku-5-5"},
-	// Fable 5.1 shares Fable 5's $10 / $50 and $12.50 cache write but prices
-	// cache reads at 0.025x input ($0.25) instead of the standard 0.1x, so it
-	// needs its own row, and both rules end at their own version
-	// (claudeVersionEnd) so neither can swallow the other's ids.
-	{regexp.MustCompile(`claude-fable-5[-.]2` + claudeVersionEnd), "anthropic:claude-fable-5-2"},
-	{regexp.MustCompile(`claude-fable-5[-.]1` + claudeVersionEnd), "anthropic:claude-fable-5-1"},
-	{regexp.MustCompile(`claude-fable-5` + claudeVersionEnd), "anthropic:claude-fable-5"},
-	// Opus 5.5 and 5.6 are cheaper than Opus 5 ($4 / $20) and price cache
-	// reads at 0.05x input, so they need separate rows. Every rule ends at its
-	// own version (claudeVersionEnd), the same as the Fable rules above, so the
-	// Opus 5 rule cannot swallow a later minor and bill it at Opus 5 rates.
-	{regexp.MustCompile(`claude-opus-5[-.]6` + claudeVersionEnd), "anthropic:claude-opus-5-6"},
-	{regexp.MustCompile(`claude-opus-5[-.]5` + claudeVersionEnd), "anthropic:claude-opus-5-5"},
-	{regexp.MustCompile(`claude-opus-5` + claudeVersionEnd), "anthropic:claude-opus-5"},
-	{regexp.MustCompile(`claude-opus-4[-.]8`), "anthropic:claude-opus-4.8"},
-	{regexp.MustCompile(`claude-opus-4[-.]7`), "anthropic:claude-opus-4.7"},
-	{regexp.MustCompile(`claude-opus-4[-.]6`), "anthropic:claude-opus-4.6"},
-	{regexp.MustCompile(`claude-opus-4[-.]5`), "anthropic:claude-opus-4.5"},
-	{regexp.MustCompile(`claude-opus-4[-.]1` + claudeVersionEnd), "anthropic:claude-opus-4.1"},
-	{regexp.MustCompile(`claude-opus-4` + claudeVersionEnd), "anthropic:claude-opus-4"},
-	{regexp.MustCompile(`claude-sonnet-4[-.]6|claude-4[-.]6-sonnet`), "anthropic:claude-sonnet-4.6"},
-	{regexp.MustCompile(`claude-sonnet-4[-.]5|claude-4[-.]5-sonnet`), "anthropic:claude-sonnet-4.5"},
-	{regexp.MustCompile(`(?:claude-sonnet-4|claude-4-sonnet)` + claudeVersionEnd), "anthropic:claude-sonnet-4"},
-	{regexp.MustCompile(`claude-haiku-4[-.]5`), "anthropic:claude-haiku-4.5"},
-	{regexp.MustCompile(`(?:claude-haiku-3[-.]5|claude-3[-.]5-haiku)` + claudeVersionEnd), "anthropic:claude-haiku-3.5"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-codex$`), "openai:gpt-5-codex"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-mini$`), "openai:gpt-5-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-nano$`), "openai:gpt-5-nano"},
+	{regexp.MustCompile(`(^|/|:)gpt-5$`), "openai:gpt-5"},
+	{regexp.MustCompile(`(^|/|:)o3-mini$`), "openai:o3-mini"},
+	{regexp.MustCompile(`(^|/|:)o3$`), "openai:o3"},
+	{regexp.MustCompile(`(^|/|:)o4-mini$`), "openai:o4-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-4o-mini$`), "openai:gpt-4o-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-4o$`), "openai:gpt-4o"},
+	// Sonnet 5.5 and 5.6 halve Sonnet 5's cache-read rate. Every Claude rule
+	// is anchored at both ends so later minors, `-fast`, or `-preview` variants
+	// never inherit another tier's rate.
+	{regexp.MustCompile(`(^|/|:)claude-sonnet-5[-.]6$`), "anthropic:claude-sonnet-5-6"},
+	{regexp.MustCompile(`(^|/|:)claude-sonnet-5[-.]5$`), "anthropic:claude-sonnet-5-5"},
+	{regexp.MustCompile(`(^|/|:)(?:claude-sonnet-5|claude-5-sonnet)$`), "anthropic:claude-sonnet-5"},
+	{regexp.MustCompile(`(^|/|:)claude-haiku-5[-.]5$`), "anthropic:claude-haiku-5-5"},
+	{regexp.MustCompile(`(^|/|:)claude-fable-5[-.]2$`), "anthropic:claude-fable-5-2"},
+	{regexp.MustCompile(`(^|/|:)claude-fable-5[-.]1$`), "anthropic:claude-fable-5-1"},
+	{regexp.MustCompile(`(^|/|:)claude-fable-5$`), "anthropic:claude-fable-5"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-5[-.]6$`), "anthropic:claude-opus-5-6"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-5[-.]5$`), "anthropic:claude-opus-5-5"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-5$`), "anthropic:claude-opus-5"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4[-.]8$`), "anthropic:claude-opus-4.8"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4[-.]7$`), "anthropic:claude-opus-4.7"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4[-.]6$`), "anthropic:claude-opus-4.6"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4[-.]5$`), "anthropic:claude-opus-4.5"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4[-.]1$`), "anthropic:claude-opus-4.1"},
+	{regexp.MustCompile(`(^|/|:)claude-opus-4$`), "anthropic:claude-opus-4"},
+	{regexp.MustCompile(`(^|/|:)(?:claude-sonnet-4[-.]6|claude-4[-.]6-sonnet)$`), "anthropic:claude-sonnet-4.6"},
+	{regexp.MustCompile(`(^|/|:)(?:claude-sonnet-4[-.]5|claude-4[-.]5-sonnet)$`), "anthropic:claude-sonnet-4.5"},
+	{regexp.MustCompile(`(^|/|:)(?:claude-sonnet-4|claude-4-sonnet)$`), "anthropic:claude-sonnet-4"},
+	{regexp.MustCompile(`(^|/|:)claude-haiku-4[-.]5$`), "anthropic:claude-haiku-4.5"},
+	{regexp.MustCompile(`(^|/|:)(?:claude-haiku-3[-.]5|claude-3[-.]5-haiku)$`), "anthropic:claude-haiku-3.5"},
 	// The official Flash name and retired v4 aliases serve V4.1-Flash-1017.
 	// Preserve chat/reasoner's existing Flash routing. Only known spellings
 	// and the 1017 snapshot resolve.
 	{regexp.MustCompile(`(^|/|:)deepseek-(?:flash|v4-flash(?:-vision-exp)?|v4\.1-flash(?:-1017)?|chat|reasoner)$`), "deepseek:v4.1-flash"},
-	{regexp.MustCompile(`deepseek-v4-pro`), "deepseek:v4-pro"},
+	{regexp.MustCompile(`(^|/|:)deepseek-v4-pro$`), "deepseek:v4-pro"},
 	{regexp.MustCompile(`(^|/|:)minimax-m4$`), "minimax:m4"},
 	{regexp.MustCompile(`(^|/|:)minimax-m3\.1-flash$`), "minimax:m3.1-flash"},
 	{regexp.MustCompile(`(^|/|:)minimax-m3$`), "minimax:m3"},
-	{regexp.MustCompile(`minimax-m2[.]7.*highspeed|highspeed.*minimax-m2[.]7`), "minimax:m2.7-highspeed"},
-	{regexp.MustCompile(`minimax-m2[.]7`), "minimax:m2.7"},
+	{regexp.MustCompile(`(^|/|:)minimax-m2\.7-highspeed$`), "minimax:m2.7-highspeed"},
+	{regexp.MustCompile(`(^|/|:)minimax-m2\.7$`), "minimax:m2.7"},
 	// Each Gemini SKU is exact: an image/audio/preview variant must never
 	// inherit the nearest text model rate. Known efforts normalize below.
 	{regexp.MustCompile(`(^|/|:)gemini-4-neon$`), "google:gemini-4-neon"},
@@ -357,38 +330,36 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)grok-4\.20-0309-reasoning$`), "xai:grok-4.20-0309-reasoning"},
 	{regexp.MustCompile(`(^|/|:)grok-4\.20-0309-non-reasoning$`), "xai:grok-4.20-0309-non-reasoning"},
 	// Alibaba Qwen. All rules are anchored so unknown suffixed variants
-	// (`qwen3.7-plus-extra`, `qwen3.8-max-preview-extra`) stay unmapped;
-	// an optional complete bracket tag `[…]` with at least one character
-	// inside is admitted, so empty tags like `qwen3.7-plus[]` stay unmapped.
+	// (`qwen3.7-plus-extra`, `qwen3.8-max-preview-extra`) stay unmapped.
 	// qwen3.8-max stays anchored so `qwen3.8-max-preview` (and its `[1m]`
 	// variant) never borrows the GA tier.
-	{regexp.MustCompile(`(^|/|:)qwen3[.-]7-plus(\[[^\]]+\])?$`), "alibaba:qwen3.7-plus"},
-	{regexp.MustCompile(`(^|/|:)qwen3[.-]6-flash(\[[^\]]+\])?$`), "alibaba:qwen3.6-flash"},
-	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max(\[[^\]]+\])?$`), "alibaba:qwen3.8-max"},
-	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max-preview(\[[^\]]+\])?$`), "alibaba:qwen3.8-max-preview"},
+	{regexp.MustCompile(`(^|/|:)qwen3[.-]7-plus$`), "alibaba:qwen3.7-plus"},
+	{regexp.MustCompile(`(^|/|:)qwen3[.-]6-flash$`), "alibaba:qwen3.6-flash"},
+	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max$`), "alibaba:qwen3.8-max"},
+	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max-preview$`), "alibaba:qwen3.8-max-preview"},
 	// Kimi K2.6 / K3 / K3.1 Pro. Anchored so the distinct CodeBuddy SKU
 	// `kimi-k3-1` stays unmapped; `kimi-code/k3` and `kimi-code/k3.1-pro`
 	// resolve via the `/k3` forms (scoped to Kimi in PriceForRuntimeModel).
-	{regexp.MustCompile(`(^|/|:)kimi-k2\.6` + dateOrLatestEnd), "moonshotai:kimi-k2.6"},
+	{regexp.MustCompile(`(^|/|:)kimi-k2\.6$`), "moonshotai:kimi-k2.6"},
 	{regexp.MustCompile(`(^|/|:)kimi-k3$`), "moonshotai:kimi-k3"},
-	{regexp.MustCompile(`(^|/|:)k3$`), "moonshotai:kimi-k3"},
+	{regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*k3$`), "moonshotai:kimi-k3"},
 	{regexp.MustCompile(`(^|/|:)kimi-k3\.1-pro$`), "moonshotai:kimi-k3.1-pro"},
-	{regexp.MustCompile(`(^|/|:)k3\.1-pro$`), "moonshotai:kimi-k3.1-pro"},
+	{regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*k3\.1-pro$`), "moonshotai:kimi-k3.1-pro"},
 	// Zhipu GLM. Anchored so unknown suffixed variants stay unmapped.
 	{regexp.MustCompile(`(^|/|:)glm-5\.3$`), "zai:glm-5.3"},
 	{regexp.MustCompile(`(^|/|:)glm-5\.3-flash$`), "zai:glm-5.3-flash"},
-	{regexp.MustCompile(`(^|/|:)glm-5\.1` + dateOrLatestEnd), "zai:glm-5.1"},
-	{regexp.MustCompile(`(^|/|:)glm-5-turbo` + dateOrLatestEnd), "zai:glm-5-turbo"},
-	{regexp.MustCompile(`(^|/|:)glm-5` + dateOrLatestEnd), "zai:glm-5"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.7-flashx` + dateOrLatestEnd), "zai:glm-4.7-flashx"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.7-flash` + dateOrLatestEnd), "zai:glm-4.7-flash"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.7` + dateOrLatestEnd), "zai:glm-4.7"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.6` + dateOrLatestEnd), "zai:glm-4.6"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.5-x` + dateOrLatestEnd), "zai:glm-4.5-x"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.5-airx` + dateOrLatestEnd), "zai:glm-4.5-airx"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.5-air` + dateOrLatestEnd), "zai:glm-4.5-air"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.5-flash` + dateOrLatestEnd), "zai:glm-4.5-flash"},
-	{regexp.MustCompile(`(^|/|:)glm-4\.5` + dateOrLatestEnd), "zai:glm-4.5"},
+	{regexp.MustCompile(`(^|/|:)glm-5\.1$`), "zai:glm-5.1"},
+	{regexp.MustCompile(`(^|/|:)glm-5-turbo$`), "zai:glm-5-turbo"},
+	{regexp.MustCompile(`(^|/|:)glm-5$`), "zai:glm-5"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7-flashx$`), "zai:glm-4.7-flashx"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7-flash$`), "zai:glm-4.7-flash"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7$`), "zai:glm-4.7"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.6$`), "zai:glm-4.6"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-x$`), "zai:glm-4.5-x"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-airx$`), "zai:glm-4.5-airx"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-air$`), "zai:glm-4.5-air"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-flash$`), "zai:glm-4.5-flash"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5$`), "zai:glm-4.5"},
 	// Volcengine Ark `ark-code-latest` is deliberately absent: it is a
 	// console-switchable rolling alias across model families, not a stable
 	// model identity, so it stays unmapped.
@@ -398,7 +369,39 @@ var modelAliasRules = []struct {
 // `[1m]` Claude Code appends to the model id. A complete bracket tag with at
 // least one character inside, anchored at the end — empty tags (`model[]`)
 // and non-tag trailing brackets (`model[`) stay unmapped.
-var contextTagRe = regexp.MustCompile(`\[[^\]]+\]$`)
+var contextTagRe = regexp.MustCompile(`\[[^\[\]]+\]$`)
+
+// dateOrLatestSuffixRe matches a single trailing date snapshot (`-2026-01-01`
+// or `-20260101`) or `-latest` tag.
+var dateOrLatestSuffixRe = regexp.MustCompile(`(?:-20\d{2}-\d{2}-\d{2}|-20\d{6}|-latest)$`)
+
+// stripOneContextTag removes at most one trailing `[…]` context tag. If a
+// second tag remains immediately before it (`model[1m][2m]`), valid is false so
+// doubly-tagged ids stay unmapped.
+func stripOneContextTag(model string) (stripped string, changed bool, valid bool) {
+	stripped = contextTagRe.ReplaceAllString(model, "")
+	if stripped == model {
+		return model, false, true
+	}
+	if contextTagRe.MatchString(stripped) {
+		return "", false, false
+	}
+	return stripped, true, true
+}
+
+// stripOneDateOrLatest removes at most one trailing date snapshot or `-latest`
+// tag. If a second date/`-latest` suffix remains immediately before it
+// (`gpt-5.5-latest-latest`), valid is false so stacked suffixes stay unmapped.
+func stripOneDateOrLatest(model string) (stripped string, changed bool, valid bool) {
+	stripped = dateOrLatestSuffixRe.ReplaceAllString(model, "")
+	if stripped == model {
+		return model, false, true
+	}
+	if dateOrLatestSuffixRe.MatchString(stripped) {
+		return "", false, false
+	}
+	return stripped, true, true
+}
 
 // Antigravity reports a display label or an effort-suffixed model ID. Effort
 // selects reasoning, not a different SKU. Only strip known effort spellings;
@@ -428,6 +431,7 @@ var antigravityClaudeEffortRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(c
 // stays unmapped: it splits a turn between a planner and an executor model,
 // so no single rate fits its aggregated usage.
 var antigravityGPTOSS120BRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*gpt-oss(?:-120b(?:-(?:low|medium|high))?| 120b(?: \((?:low|medium|high)\))?)$`)
+var antigravityGPTOSS120BExactRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*gpt-oss-120b$`)
 
 var antigravityGPTOSS120BPrice = ModelPrice{Provider: "google", Model: "gpt-oss-120b", InputPerM: 0.09, CacheReadPerM: 0.09, CacheWritePerM: 0.09, OutputPerM: 0.36}
 
@@ -452,43 +456,51 @@ func PriceForModelAlias(model string) (ModelPrice, bool) {
 	if price, ok := matchModelAlias(model); ok {
 		return price, true
 	}
-	// The raw id did not resolve: a harness-appended context-window tag
-	// (`kimi-k3[1m]`, `grok-4.5[1m]`) is the same SKU at the same tier, so
-	// retry against the bare id. The anchored Codex / Grok / Kimi rules end at
-	// `$`, so without this a bracketed variant would take the unpriced branch
-	// in RecordLLMUsage. Only ever turns a miss into a hit — the raw form is
-	// tried first, so an explicit bracketed rule still wins.
-	//
-	// Exactly ONE tag: stripping a single trailing tag must not re-strip a
-	// second one. Retrying a doubly-tagged id would peel `[2m]` off
-	// `claude-fable-5[1m][2m]` and let the leftover `[1m]` satisfy a rule
-	// that already, correctly, rejected the raw form. A second tag means the
-	// id is not a shape we recognise.
-	if stripped := contextTagRe.ReplaceAllString(model, ""); stripped != model {
-		if contextTagRe.MatchString(stripped) {
-			return ModelPrice{}, false
+	// Strip at most one trailing context-window tag (`[1m]`), then at most one
+	// trailing date snapshot (`-2026-01-01`, `-20260101`) or `-latest` tag, and
+	// retry against the complete model name. Stacked tags (`[1m][2m]`) or
+	// stacked date/`-latest` suffixes (`gpt-5.5-latest-latest`) stay unmapped.
+	s, tagStripped, ok := stripOneContextTag(model)
+	if !ok {
+		return ModelPrice{}, false
+	}
+	if tagStripped {
+		if price, hit := matchModelAlias(s); hit {
+			return price, true
 		}
-		return matchModelAlias(stripped)
+	}
+	s, dateStripped, ok := stripOneDateOrLatest(s)
+	if !ok {
+		return ModelPrice{}, false
+	}
+	if dateStripped {
+		return matchModelAlias(s)
 	}
 	return ModelPrice{}, false
 }
 
 // priceForAntigravityModel prices usage reported by the Antigravity runtime:
 // after the general resolver misses, retry the Claude effort/display forms,
-// then GPT-OSS 120B. One trailing context tag is the same SKU; the `$` anchor
-// rejects a second.
+// then GPT-OSS 120B. One trailing context tag is the same SKU; stacked tags or
+// effort+date forms (`claude-opus-5-5-high-latest`) stay unmapped.
 func priceForAntigravityModel(model string) (ModelPrice, bool) {
 	if price, ok := PriceForModelAlias(model); ok {
 		return price, true
 	}
-	s := contextTagRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(model)), "")
+	s, _, ok := stripOneContextTag(strings.ToLower(strings.TrimSpace(model)))
+	if !ok {
+		return ModelPrice{}, false
+	}
 	if m := antigravityClaudeDisplayRe.FindStringSubmatch(s); m != nil {
-		return PriceForModelAlias("claude-" + m[1] + "-" + strings.ReplaceAll(m[2], ".", "-"))
+		return matchModelAlias("claude-" + m[1] + "-" + strings.ReplaceAll(m[2], ".", "-"))
 	}
 	if m := antigravityClaudeEffortRe.FindStringSubmatch(s); m != nil {
-		return PriceForModelAlias(strings.ReplaceAll(m[1], ".", "-"))
+		return matchModelAlias(strings.ReplaceAll(m[1], ".", "-"))
 	}
 	if antigravityGPTOSS120BRe.MatchString(s) {
+		return antigravityGPTOSS120BPrice, true
+	}
+	if stripped, changed, valid := stripOneDateOrLatest(s); valid && changed && antigravityGPTOSS120BExactRe.MatchString(stripped) {
 		return antigravityGPTOSS120BPrice, true
 	}
 	return ModelPrice{}, false

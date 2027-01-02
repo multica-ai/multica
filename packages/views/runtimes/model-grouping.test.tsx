@@ -104,7 +104,7 @@ describe("modelGroupingKey with real QueryClient cache", () => {
 
     const { result } = renderHook(
       () => {
-        const pricing = usePricingSnapshot(rows);
+        const pricing = usePricingSnapshot(rows, { includeBareModels: true });
         return {
           pricing,
           grouped: aggregateCostByModel(rows),

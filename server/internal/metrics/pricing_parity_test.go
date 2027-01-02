@@ -226,24 +226,49 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"", "cursor", 3, 15, 0.5, 0},
 	}
 
+	// Every key from the old web table must resolve both as-is and with one
+	// trailing date / `-latest` suffix and/or one `[1m]` context tag, with the
+	// exact rates pinned from the old web table above.
+	suffixes := []string{
+		"",
+		"-latest",
+		"-2026-01-01",
+		"-20260101",
+		"[1m]",
+		"-latest[1m]",
+		"-2026-01-01[1m]",
+		"-20260101[1m]",
+	}
+
 	for _, tc := range rows {
-		got, ok := PriceForRuntimeModel(tc.provider, tc.model)
-		if !ok {
-			t.Errorf("PriceForRuntimeModel(%q, %q) did not resolve", tc.provider, tc.model)
-			continue
-		}
-		if got.InputPerM != tc.input || got.OutputPerM != tc.output || got.CacheReadPerM != tc.cacheRead || got.CacheWritePerM != tc.cacheWrite {
-			t.Errorf("PriceForRuntimeModel(%q, %q) = {in:%v out:%v cr:%v cw:%v}, want {in:%v out:%v cr:%v cw:%v}",
-				tc.provider, tc.model,
-				got.InputPerM, got.OutputPerM, got.CacheReadPerM, got.CacheWritePerM,
-				tc.input, tc.output, tc.cacheRead, tc.cacheWrite)
-		}
-		// Provider-qualified model ids must also resolve when provider is empty.
-		if tc.provider != "" {
-			qualified := tc.provider + "/" + tc.model
-			qGot, qOK := PriceForRuntimeModel("", qualified)
-			if !qOK || qGot != got {
-				t.Errorf("PriceForRuntimeModel(\"\", %q) = (%+v, %v), want (%+v, true)", qualified, qGot, qOK, got)
+		for _, suffix := range suffixes {
+			modelWithSuffix := tc.model + suffix
+			got, ok := PriceForRuntimeModel(tc.provider, modelWithSuffix)
+			if !ok {
+				t.Errorf("PriceForRuntimeModel(%q, %q) did not resolve", tc.provider, modelWithSuffix)
+				continue
+			}
+			if got.InputPerM != tc.input || got.OutputPerM != tc.output || got.CacheReadPerM != tc.cacheRead || got.CacheWritePerM != tc.cacheWrite {
+				t.Errorf("PriceForRuntimeModel(%q, %q) = {in:%v out:%v cr:%v cw:%v}, want {in:%v out:%v cr:%v cw:%v}",
+					tc.provider, modelWithSuffix,
+					got.InputPerM, got.OutputPerM, got.CacheReadPerM, got.CacheWritePerM,
+					tc.input, tc.output, tc.cacheRead, tc.cacheWrite)
+			}
+			// Provider-qualified model ids must also resolve when provider is empty,
+			// and explicit `cursor/…` ids must resolve even when reported by another
+			// provider (e.g. `opencode`).
+			if tc.provider != "" {
+				qualified := tc.provider + "/" + modelWithSuffix
+				qGot, qOK := PriceForRuntimeModel("", qualified)
+				if !qOK || qGot != got {
+					t.Errorf("PriceForRuntimeModel(\"\", %q) = (%+v, %v), want (%+v, true)", qualified, qGot, qOK, got)
+				}
+				if tc.provider == "cursor" {
+					oGot, oOK := PriceForRuntimeModel("opencode", qualified)
+					if !oOK || oGot != got {
+						t.Errorf("PriceForRuntimeModel(\"opencode\", %q) = (%+v, %v), want (%+v, true)", qualified, oGot, oOK, got)
+					}
+				}
 			}
 		}
 	}
@@ -265,6 +290,7 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"", "us.anthropic.claude-sonnet-4-5-20250929-v1:0[1m]", 3, 15, 0.3, 3.75},
 		{"", "eu.anthropic.claude-sonnet-5-v1:0[1m]", 2, 10, 0.2, 2.5},
 		{"", "custom:bedrock/global.anthropic.claude-opus-4-6-v1:0", 5, 25, 0.5, 6.25},
+		{"codex", "gpt-5.6-sol-2026-01-01", 5, 30, 0.5, 6.25},
 		{"", "gpt-5.5-latest", 5, 30, 0.5, 5},
 		{"", "gpt-5.5-2026-08-01", 5, 30, 0.5, 5},
 		{"", "gpt-5-2025-08-07", 1.25, 10, 0.125, 1.25},
@@ -278,9 +304,19 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"kimi", "kimi-code/k3", 3, 15, 0.3, 3},
 		{"kimi", "kimi-code/k3.1-pro", 2, 10, 0.2, 2},
 		{"cursor", "cursor/auto", 1.25, 6, 0.25, 0},
+		{"opencode", "cursor/auto", 1.25, 6, 0.25, 0},
+		{"cursor", "qwen3.8-max", 2, 6, 0.17, 2.5},
+		{"cursor", "qwen3.8-max-latest", 2, 6, 0.17, 2.5},
+		{"cursor", "qwen3.8-max-preview", 0, 0, 0, 0},
+		{"cursor", "claude-opus-4-8-20260101-thinking", 5, 25, 0.5, 6.25},
+		{"cursor", "claude-opus-4-8-20260101-fast", 10, 50, 1, 12.5},
+		{"cursor", "us.anthropic.claude-sonnet-4-6-20260101-v1:0", 3, 15, 0.3, 3.75},
+		{"cursor", "Gemini 3.6 Flash (High)", 1.5, 7.5, 0.15, 0},
+		{"cursor", "google/Gemini 3.6 Flash (High)", 1.5, 7.5, 0.15, 0},
 		{"cursor", "google/gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
 		{"cursor", "google/gemini-3.6-flash-high", 1.5, 7.5, 0.15, 0},
 		{"cursor", "cursor/google/gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
+		{"cursor", "claude-opus-4-8-fast", 10, 50, 1, 12.5},
 		{"cursor", "claude-opus-4-8[context=1m,effort=high,fast=true]", 10, 50, 1, 12.5},
 		{"antigravity", "Claude Opus 5.5 (Thinking)", 4, 20, 0.2, 5},
 		{"antigravity", "GPT-OSS 120B (Medium)", 0.09, 0.36, 0.09, 0.09},
@@ -299,7 +335,8 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		}
 	}
 
-	// Negative parity cases: generic / unknown SKUs must stay unmapped.
+	// Negative parity cases: generic / unknown SKUs, stacked suffixes, and
+	// unsupported variants must stay unmapped rather than borrow a base rate.
 	unmapped := []struct {
 		provider string
 		model    string
@@ -308,16 +345,46 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"acme", "auto"},
 		{"", "k3"},
 		{"acme", "k3"},
+		{"codex", "k3-latest"},
+		{"", "k3-latest"},
 		{"cursor", "k3"},
 		{"cursor", "k3-high"},
+		{"cursor", "k3-latest"},
 		{"", "cursor/k3"},
 		{"antigravity", "k3"},
+		{"antigravity", "k3-latest"},
 		{"", "k3.1-pro"},
 		{"acme", "k3.1-pro"},
+		{"codex", "k3.1-pro-latest[1m]"},
 		{"cursor", "k3.1-pro"},
 		{"antigravity", "k3.1-pro"},
 		{"", "antigravity/k3.1-pro"},
+		{"", "gpt-5.5-latest-latest"},
+		{"codex", "gpt-5.5-latest-latest"},
+		{"codex", "gpt-5.6-sol-2026-01-01-latest"},
+		{"cursor", "gpt-5.5-latest-latest"},
+		{"antigravity", "claude-opus-5-5-high-latest"},
+		{"antigravity", "gpt-oss-120b-medium-latest"},
+		{"antigravity", "gpt-oss-120b-latest-latest"},
+		{"claude", "claude-opus-4-8-fast"},
+		{"claude", "claude-opus-4-7-fast"},
+		{"claude", "claude-opus-4-6-fast"},
+		{"claude", "claude-opus-4-5-fast"},
+		{"claude", "claude-sonnet-4-6-preview"},
+		{"claude", "claude-sonnet-4-5-preview"},
+		{"claude", "claude-haiku-4-5-preview"},
+		{"claude", "claude-fable-5[1m]-latest"},
+		{"codex", "gpt-5.4-mini-preview"},
+		{"codex", "gpt-5.4-preview"},
+		{"codex", "gpt-5.4-xhigh-extra"},
+		{"opencode", "deepseek-v4-pro-preview"},
+		{"opencode", "minimax-m2.7-preview"},
+		{"opencode", "minimax-m2.7-highspeed-preview"},
 		{"cursor", "google/gemini-3.6-flash-fast"},
+		{"cursor", "Gemini 3.6 Flash (High)[fast=true]"},
+		{"cursor", "qwen3.8-max-fast"},
+		{"cursor", "claude-opus-4-8[]"},
+		{"cursor", "claude-opus-4-8[1m][2m]"},
 		{"kimi", "kimi-for-coding"},
 		{"kimi", "kimi-code/kimi-for-coding"},
 		{"", "kimi-k3-1"},
@@ -332,7 +399,16 @@ func TestPriceForRuntimeModelParity(t *testing.T) {
 		{"", "us.amazon.nova-pro-v1:0"},
 		{"", "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123def456"},
 		{"", "claude-fable-5[1m][2m]"},
+		{"", "gpt-5.5[1m[2m]"},
+		{"cursor", "claude-opus-4-8[1m[2m]"},
 		{"", "gpt-oss-120b"},
+		{"opencode", "custom.foo/k3"},
+		{"opencode", "custom.foo/k3-latest"},
+		{"opencode", "custom.foo/k3[1m]"},
+		{"opencode", "custom.foo/k3-latest[1m]"},
+		{"cursor", "custom.foo/k3-latest"},
+		{"kimi", "custom.foo/k3-latest"},
+		{"cursor", "claude-opus-4-8-20260101-high-20260102"},
 	}
 	for _, tc := range unmapped {
 		if got, ok := PriceForRuntimeModel(tc.provider, tc.model); ok {

@@ -109,18 +109,54 @@ describe("server-pricing (TanStack Query)", () => {
     expect(lookupServerPrice("cursor", "unknown-model", qc)).toEqual({
       state: "unpriced",
     });
+    // Bare ("", model) pairs are not requested unless `includeBareModels` is enabled.
     expect(lookupServerPrice("", "claude-sonnet-4-6", qc)).toEqual({
-      state: "priced",
-      tier: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      state: "pending",
     });
     expect(getUsagePricesMock).toHaveBeenCalledTimes(1);
     expect(getUsagePricesMock).toHaveBeenCalledWith([
-      { provider: "", model: "claude-sonnet-4-6" },
-      { provider: "", model: "unknown-model" },
       { provider: "claude", model: "claude-sonnet-4-6" },
       { provider: "cursor", model: "unknown-model" },
     ]);
     expect(result.current.serverSignature).toContain("success:");
+  });
+
+  it("only fetches bare model pairs when includeBareModels is enabled", async () => {
+    getUsagePricesMock.mockResolvedValueOnce({
+      prices: [
+        {
+          provider: "",
+          model: "claude-sonnet-4-6",
+          price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+        },
+        {
+          provider: "claude",
+          model: "claude-sonnet-4-6",
+          price: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+        },
+      ],
+    });
+
+    const qc = createTestQueryClient();
+    renderHook(
+      () =>
+        usePricingSnapshot([{ provider: "claude", model: "claude-sonnet-4-6" }], {
+          includeBareModels: true,
+        }),
+      { wrapper: makeWrapper(qc) },
+    );
+
+    await waitFor(() => {
+      expect(lookupServerPrice("", "claude-sonnet-4-6", qc)).toEqual({
+        state: "priced",
+        tier: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      });
+    });
+
+    expect(getUsagePricesMock).toHaveBeenCalledWith([
+      { provider: "", model: "claude-sonnet-4-6" },
+      { provider: "claude", model: "claude-sonnet-4-6" },
+    ]);
   });
 
   it("splits batches exceeding 200 pairs and exceeding the 128 KiB JSON body cap", async () => {
@@ -151,11 +187,10 @@ describe("server-pricing (TanStack Query)", () => {
       });
     });
 
-    // 205 provider-qualified subjects produce 410 pairs (205 qualified + 205 bare).
-    expect(getUsagePricesMock).toHaveBeenCalledTimes(3);
+    // 205 provider-qualified subjects split into 200 + 5.
+    expect(getUsagePricesMock).toHaveBeenCalledTimes(2);
     expect(getUsagePricesMock.mock.calls[0]?.[0]).toHaveLength(200);
-    expect(getUsagePricesMock.mock.calls[1]?.[0]).toHaveLength(200);
-    expect(getUsagePricesMock.mock.calls[2]?.[0]).toHaveLength(10);
+    expect(getUsagePricesMock.mock.calls[1]?.[0]).toHaveLength(5);
 
     // Byte-cap splitting with escaped quotes (each quote doubles in JSON).
     getUsagePricesMock.mockClear();
@@ -483,7 +518,7 @@ describe("server-pricing (TanStack Query)", () => {
       const sizes = getUsagePricesMock.mock.calls.map((c) => (c[0] as unknown[]).length);
       const noPoll = status === 400 || status === 401 || status === 403;
       expect(hook.result.current.state).toBe(noPoll ? "failed" : "priced");
-      expect(sizes).toEqual(noPoll ? [24] : [24, 24]);
+      expect(sizes).toEqual(noPoll ? [12] : [12, 12]);
       hook.unmount();
     }
   });
@@ -517,7 +552,7 @@ describe("server-pricing (TanStack Query)", () => {
     );
 
     const sizes = getUsagePricesMock.mock.calls.map((c) => (c[0] as unknown[]).length);
-    expect(sizes).toEqual([24, 24]);
+    expect(sizes).toEqual([12, 12]);
   });
 
   it("cancels queued batch entries when unmounted and cleared before flush", async () => {
@@ -551,7 +586,6 @@ describe("server-pricing (TanStack Query)", () => {
 
     expect(getUsagePricesMock).toHaveBeenCalledTimes(1);
     expect(getUsagePricesMock).toHaveBeenCalledWith([
-      { provider: "", model: "new-model" },
       { provider: "codex", model: "new-model" },
     ]);
   });

@@ -480,8 +480,19 @@ export function lookupServerPrice(
   return { state: "pending" };
 }
 
+export interface PricingSnapshotOptions {
+  /**
+   * Also fetch the bare `("", model)` pair for provider-qualified subjects so
+   * views that group rows by model (`modelGroupingKey` / `aggregateCostByModel`)
+   * can determine on a cold cache whether a model resolves without a provider
+   * qualifier. Defaults to `false` so other views don't double their lookups.
+   */
+  includeBareModels?: boolean;
+}
+
 function collectUniquePricingPairs(
   subjects: readonly PricingSubject[] | null | undefined,
+  includeBareModels = false,
 ): Array<{ provider: string; model: string }> {
   if (!subjects || subjects.length === 0) return [];
   const seen = new Map<string, { provider: string; model: string }>();
@@ -497,10 +508,7 @@ function collectUniquePricingPairs(
     const normProvider = normalizeProvider(subject.provider);
     if (!isValidPair(normProvider, normModel)) continue;
     addPair(normProvider, normModel);
-    // Also fetch the bare ("", model) pair so `modelGroupingKey` /
-    // `isSelfResolvingId(model)` can determine on a cold cache whether a model
-    // prices on its own without a provider qualifier.
-    if (normProvider) {
+    if (includeBareModels && normProvider) {
       addPair("", normModel);
     }
   }
@@ -518,6 +526,7 @@ function collectUniquePricingPairs(
  */
 export function usePricingSnapshot(
   subjects?: readonly PricingSubject[] | null,
+  options?: PricingSnapshotOptions,
 ): {
   serverSignature: string;
   customPricings: ReturnType<typeof useCustomPricingStore.getState>["pricings"];
@@ -541,7 +550,8 @@ export function usePricingSnapshot(
     getTestResolverVersion,
   );
 
-  const rawPairs = collectUniquePricingPairs(subjects);
+  const includeBareModels = options?.includeBareModels === true;
+  const rawPairs = collectUniquePricingPairs(subjects, includeBareModels);
   const pairsKey = rawPairs.map((p) => `${p.provider}\0${p.model}`).join("\x01");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `pairsKey` structurally captures `rawPairs`
   const pairs = useMemo(() => rawPairs, [pairsKey]);
