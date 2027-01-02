@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -191,6 +192,38 @@ func TestWorkspaceLinkArchivedProjectIsReadOnly(t *testing.T) {
 				t.Fatalf("archived link was not listed: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+type inspectLinkBodyReader func([]byte) (int, error)
+
+func (r inspectLinkBodyReader) Read(p []byte) (int, error) { return r(p) }
+
+func TestWorkspaceLinkDecodesPatchBeforeLock(t *testing.T) {
+	ws := dbfx.Workspace(t, "Link body", "link-body-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	id := dbfx.Insert(t, "workspace_link", testutil.Cols{
+		"workspace_id": ws,
+		"name":         "Dashboard",
+		"url_template": "https://example.com/dashboard",
+	})
+	req := newRequest(http.MethodPatch, "/api/links/"+id, nil).WithContext(t.Context())
+	req.Header.Set("X-Workspace-ID", ws)
+	req = withURLParam(req, "id", id)
+	body := strings.NewReader(`{"name":"New dashboard"}`)
+	read := false
+	req.Body = io.NopCloser(inspectLinkBodyReader(func(p []byte) (int, error) {
+		if !read {
+			read = true
+			if _, err := testPool.Exec(t.Context(), "SELECT id FROM workspace_link WHERE id=$1 FOR UPDATE NOWAIT", id); err != nil {
+				t.Errorf("PATCH had already acquired the link lock before reading the body: %v", err)
+			}
+		}
+		return body.Read(p)
+	}))
+	testutil.Call(t, testHandler.UpdateWorkspaceLink, req).Want(http.StatusOK)
+	if !read {
+		t.Fatal("PATCH body reader was not exercised")
 	}
 }
 

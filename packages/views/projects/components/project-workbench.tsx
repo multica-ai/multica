@@ -49,7 +49,7 @@ import {
   ResizablePanelGroup,
 } from "@multica/ui/components/ui/resizable";
 import { toast } from "sonner";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
@@ -379,7 +379,7 @@ export function ProjectWorkbench({
   const wsId = useWorkspaceId();
   const router = useNavigation();
   const workspace = useCurrentWorkspace();
-  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const { role, isLoading: roleLoading, isError: roleError } = useCurrentMember(wsId);
   const canReadLinks = Boolean(workspace && role && role !== "guest");
   const projectLinkQuery = useQuery({ ...linkListOptions(wsId, project.id), enabled: canReadLinks });
   const workspaceLinkQuery = useQuery({ ...linkListOptions(wsId), enabled: canReadLinks });
@@ -409,18 +409,23 @@ export function ProjectWorkbench({
   const [savedTab, setRightTab] = useState<WorkbenchRightTab>(
     () => (requestedPanel === "overview" ? "overview" : readSavedWorkbenchTab(project.id)),
   );
+  // With no project links, keep the native split pane even if the workspace
+  // has links of its own. Those are still available from the board menu.
   const activeLink = isWorkbenchLinkTab(savedTab) && projectLinks.length
     ? availableLinks.find((link) => savedTab === `link:${link.id}` && link.openMode === "embed")
     : undefined;
   // Never render a stale destination. While the catalog loads the native
   // tasks pane remains usable; after a definitive miss the preference resets.
   const rightTab = isWorkbenchLinkTab(savedTab) && !activeLink ? "issues" : savedTab;
+  const catalogSettled = (query: { isSuccess: boolean; error: Error | null }) =>
+    query.isSuccess || (query.error !== null && query.error instanceof ApiError && [403, 404].includes(query.error.status));
+  const linksSettled = catalogSettled(projectLinkQuery) && catalogSettled(workspaceLinkQuery);
   useEffect(() => {
-    if (!isWorkbenchLinkTab(savedTab) || activeLink || roleLoading) return;
-    if (canReadLinks && (!projectLinkQuery.isFetched || !workspaceLinkQuery.isFetched)) return;
+    if (!isWorkbenchLinkTab(savedTab) || activeLink || roleLoading || roleError) return;
+    if (canReadLinks && !linksSettled) return;
     setRightTab("issues");
     saveWorkbenchTab(project.id, "issues");
-  }, [activeLink, canReadLinks, project.id, projectLinkQuery.isFetched, roleLoading, savedTab, workspaceLinkQuery.isFetched]);
+  }, [activeLink, canReadLinks, linksSettled, project.id, roleError, roleLoading, savedTab]);
   const [expanded, setExpanded] = useState<boolean>(initialExpanded);
   const [chatActivityOpen, setChatActivityOpen] = useState<boolean>(
     () => !initialExpanded && requestedPanel === "activity",

@@ -6,6 +6,7 @@ import type { WorkspaceLink } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { EmbeddedLinkPage, LINK_SANDBOX } from "./embedded-link-page";
+import { EmbeddedLinkPanel } from "./components/embedded-link-panel";
 import { LinksBar } from "./components/links-bar";
 import { LinkEditor } from "./components/link-editor";
 import { LinksSection } from "./components/links-section";
@@ -86,6 +87,16 @@ beforeEach(() => {
 });
 
 describe("embedded links", () => {
+  it("loads a new iframe when a trusted-session policy is revoked", async () => {
+    const workspace = { id: "ws", slug: "acme" };
+    const view = renderWithI18n(<EmbeddedLinkPanel link={{ ...link, allowSameOrigin: true }} workspace={workspace} />);
+    const trusted = await screen.findByTitle("Docs");
+    view.rerender(<EmbeddedLinkPanel link={{ ...link, allowSameOrigin: false }} workspace={workspace} />);
+    const restricted = await screen.findByTitle("Docs");
+    expect(restricted).not.toBe(trusted);
+    expect(restricted.getAttribute("sandbox")).toBe(LINK_SANDBOX);
+  });
+
   it.each([false, true])("uses the explicit sandbox policy (session=%s)", async (allowSameOrigin) => {
     state.list.mockResolvedValue([{ ...link, allowSameOrigin }]);
     render(<EmbeddedLinkPage id="link" />);

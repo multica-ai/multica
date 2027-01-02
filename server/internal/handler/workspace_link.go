@@ -382,19 +382,6 @@ func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Serialize the full read-merge-validate-write flow, as for project resources
-	// (#9238), so a partial PATCH cannot overwrite another writer's changes.
-	tx, err := h.TxStarter.Begin(r.Context())
-	if err != nil {
-		writeLinkDBError(w, err)
-		return
-	}
-	defer tx.Rollback(r.Context())
-	qtx := h.Queries.WithTx(tx)
-	l, ok := lockWorkspaceLinkForWrite(w, r, qtx, ws, scope)
-	if !ok {
-		return
-	}
 	var req struct {
 		Name            *string `json:"name"`
 		Icon            *string `json:"icon"`
@@ -406,6 +393,19 @@ func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	// Never wait for request-body I/O while holding a transaction. Lock the
+	// current row only for the read-merge-validate-write operation (#9238).
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeLinkDBError(w, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	l, ok := lockWorkspaceLinkForWrite(w, r, qtx, ws, scope)
+	if !ok {
 		return
 	}
 	if req.Name != nil {

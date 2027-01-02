@@ -60,6 +60,7 @@ export function EmbeddedLinkPanel({ link, workspace, page, trailing }: {
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">{header}</header>
       )}
       <iframe
+        key={link.allowSameOrigin === true ? "trusted-session" : "isolated-session"}
         title={link.name}
         src={url}
         sandbox={LINK_SANDBOX + (link.allowSameOrigin === true ? " allow-same-origin" : "")}
