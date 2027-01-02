@@ -358,6 +358,7 @@ The table lists the variables that custom runtimes can use today. It is intentio
 | `MULTICA_SERVER_URL` | Multica server URL selected by the daemon | **Integration contract** |
 | `MULTICA_TASK_CONFIG_ROOT` | Private task-local Multica CLI configuration root | Informational |
 | `MULTICA_TASK_WORKSPACES_ROOT` | Root of the daemon-managed task workspaces | Informational |
+| `MULTICA_WORKDIR` | Absolute path of the directory the run starts in; unlike `PWD` it does not change when the agent `cd`s, and `--content-file` / `--attachment` also accept files under it. Not set for `in_place` runs in a project's local directory | Informational |
 | `MULTICA_AGENT_NAME` | Display name of the assigned agent | Informational |
 | `MULTICA_DAEMON_PORT` | Local daemon health/API port used by task-only commands such as `multica repo checkout` | Informational |
 | `MULTICA_TASK_SLOT` | Slot in the daemon-wide concurrency pool; useful for slot-indexed resources such as GPUs | Informational |

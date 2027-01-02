@@ -358,6 +358,7 @@ Multica는 데몬 사용자의 `hooks.json`(최대 32 MiB)을 작업별 `CODEX_H
 | `MULTICA_SERVER_URL` | 데몬이 선택한 Multica 서버 URL | **연동 계약** |
 | `MULTICA_TASK_CONFIG_ROOT` | 비공개 작업 로컬 Multica CLI 설정 루트 | 참고 정보 |
 | `MULTICA_TASK_WORKSPACES_ROOT` | 데몬이 관리하는 작업 워크스페이스의 루트 | 참고 정보 |
+| `MULTICA_WORKDIR` | 실행이 시작된 디렉터리의 절대 경로. `PWD`와 달리 에이전트가 `cd`해도 바뀌지 않으며, `--content-file` / `--attachment`는 그 아래의 파일도 허용합니다. 프로젝트의 로컬 디렉터리에서 `in_place` 모드로 실행할 때는 설정되지 않습니다 | 참고 정보 |
 | `MULTICA_AGENT_NAME` | 할당된 에이전트의 표시 이름 | 참고 정보 |
 | `MULTICA_DAEMON_PORT` | `multica repo checkout` 같은 작업 전용 명령이 사용하는 로컬 데몬 상태/API 포트 | 참고 정보 |
 | `MULTICA_TASK_SLOT` | 데몬 전체 동시 실행 풀의 슬롯. GPU 같은 슬롯 번호 기반 리소스에 사용 가능 | 참고 정보 |

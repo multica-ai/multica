@@ -578,12 +578,13 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 		AgentID:     "agent-test",
 		WorkspaceID: "workspace-test",
 	}
-	env := taskMulticaEnvironment(task, "codex", "agent-name", fakeToken, taskRoot, workspacesRoot, "https://task.example", 19514, 3, "/task/tmp")
+	env := taskMulticaEnvironment(task, "codex", "agent-name", fakeToken, taskRoot, workspacesRoot, "/task/workdir", "https://task.example", 19514, 3, "/task/tmp")
 
 	want := map[string]string{
 		"MULTICA_TOKEN":                fakeToken,
 		"MULTICA_TASK_CONFIG_ROOT":     taskRoot,
 		"MULTICA_TASK_WORKSPACES_ROOT": workspacesRoot,
+		"MULTICA_WORKDIR":              "/task/workdir",
 		"MULTICA_SERVER_URL":           "https://task.example",
 		"MULTICA_DAEMON_PORT":          "19514",
 		"MULTICA_WORKSPACE_ID":         "workspace-test",
@@ -607,6 +608,7 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 	layerCustomEnvAndHermesHome(env, map[string]string{
 		"MULTICA_TASK_CONFIG_ROOT":     "/owner/config",
 		"MULTICA_TASK_WORKSPACES_ROOT": "/owner/multica_workspaces",
+		"MULTICA_WORKDIR":              "/owner/elsewhere",
 		"MULTICA_TOKEN":                "mul_owner_sentinel",
 	}, "", nil)
 	if env["MULTICA_TASK_CONFIG_ROOT"] != taskRoot {
@@ -615,8 +617,33 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 	if env[TaskWorkspacesRootEnv] != workspacesRoot {
 		t.Fatalf("custom env replaced task workspaces root: %q", env[TaskWorkspacesRootEnv])
 	}
+	if env[TaskWorkdirEnv] != "/task/workdir" {
+		t.Fatalf("custom env replaced task workdir: %q", env[TaskWorkdirEnv])
+	}
 	if env["MULTICA_TOKEN"] != fakeToken {
 		t.Fatal("custom env replaced task-scoped token")
+	}
+}
+
+// An in-place local directory is shared with other tasks, so the run must not
+// tell the CLI file guard to trust it beyond the cwd.
+func TestTaskWorkdirNotExportedForInPlaceLocalDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  execenv.Environment
+		want string
+	}{
+		{"managed workdir", execenv.Environment{WorkDir: "/task/workdir"}, "/task/workdir"},
+		{"isolated worktree", execenv.Environment{WorkDir: "/task/worktree", LocalWorktree: &execenv.LocalWorktree{}}, "/task/worktree"},
+		{"in place", execenv.Environment{WorkDir: "/user/project", LocalDirectory: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", exportedTaskWorkdir(&tc.env), "", 0, 0, "/task/tmp")
+			got, set := env[TaskWorkdirEnv]
+			if got != tc.want || set != (tc.want != "") {
+				t.Errorf("%s = %q (set %v), want %q", TaskWorkdirEnv, got, set, tc.want)
+			}
+		})
 	}
 }
 
@@ -631,7 +658,7 @@ func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 		seen[name] = true
 	}
 	env := taskMulticaEnvironment(Task{ID: "task-test", AgentID: "agent-test", WorkspaceID: "workspace-test", QuickCreatePrompt: "create work"},
-		"hermes", "agent-name", "mat_fixture", "/task/config", "/task/workspaces", "https://task.example", 19514, 3, "/task/tmp")
+		"hermes", "agent-name", "mat_fixture", "/task/config", "/task/workspaces", "/task/workdir", "https://task.example", 19514, 3, "/task/tmp")
 	for name := range env {
 		if strings.HasPrefix(name, "MULTICA_") && !seen[name] {
 			t.Errorf("daemon injects %s but Hermes tool subprocesses will drop it", name)
@@ -642,7 +669,7 @@ func TestHermesTaskEnvPassthroughCoversTaskEnvironment(t *testing.T) {
 func TestTaskMulticaEnvironmentForwardsCABundle(t *testing.T) {
 	t.Setenv("MULTICA_CA_BUNDLE", "/etc/multica/ca.pem")
 	for _, provider := range []string{"claude", "codex", "hermes"} {
-		env := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", 0, 0, "/task/tmp")
+		env := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", "", 0, 0, "/task/tmp")
 		if got := env["MULTICA_CA_BUNDLE"]; got != "/etc/multica/ca.pem" {
 			t.Errorf("%s: MULTICA_CA_BUNDLE = %q, want the daemon's bundle", provider, got)
 		}
@@ -652,7 +679,7 @@ func TestTaskMulticaEnvironmentForwardsCABundle(t *testing.T) {
 	}
 
 	t.Setenv("MULTICA_CA_BUNDLE", "")
-	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", "", 0, 0, "/task/tmp")
 	if _, ok := env["MULTICA_CA_BUNDLE"]; ok {
 		t.Error("MULTICA_CA_BUNDLE injected although the daemon has none")
 	}
@@ -662,7 +689,7 @@ func TestTaskMulticaEnvironmentTempPolicy(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TMPDIR", "")
 	for _, provider := range []string{"claude", "codex", "pi", "opencode", "cursor"} {
 		t.Run(provider, func(t *testing.T) {
-			env := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", 0, 0, "/task/tmp")
+			env := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", "", 0, 0, "/task/tmp")
 			if env["TMPDIR"] != "/task/tmp" {
 				t.Fatalf("TMPDIR = %q, want private task temp", env["TMPDIR"])
 			}
@@ -692,7 +719,7 @@ func TestTaskMulticaEnvironmentTempPolicy(t *testing.T) {
 
 func TestTaskMulticaEnvironmentRespectsClaudeTempOverride(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TMPDIR", "/user/claude-temp")
-	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", "", 0, 0, "/task/tmp")
 	if _, overridden := env["CLAUDE_CODE_TMPDIR"]; overridden {
 		t.Fatal("inherited user CLAUDE_CODE_TMPDIR must remain authoritative")
 	}
@@ -700,7 +727,7 @@ func TestTaskMulticaEnvironmentRespectsClaudeTempOverride(t *testing.T) {
 	for _, key := range []string{"CLAUDE_CODE_TMPDIR", "claude_code_tmpdir"} {
 		for _, value := range []string{"/custom/claude-temp", ""} {
 			custom := map[string]string{key: value}
-			env = taskMulticaEnvironment(Task{Agent: &AgentData{CustomEnv: custom}}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+			env = taskMulticaEnvironment(Task{Agent: &AgentData{CustomEnv: custom}}, "claude", "", "", "", "", "", "", 0, 0, "/task/tmp")
 			layerCustomEnvAndHermesHome(env, custom, "", nil)
 			if env[key] != value {
 				t.Fatalf("custom %s = %q, want user's %q", key, env[key], value)

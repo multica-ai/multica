@@ -225,6 +225,17 @@ func TestFindLocalPathLinksReportsMissingWorkdirPaths(t *testing.T) {
 	}
 }
 
+// A run that cd'd into a checkout must not publish links into the rest of its
+// task workdir either, including to a file that was never written.
+func TestFindLocalPathLinksReportsTaskWorkdirFromCheckout(t *testing.T) {
+	taskWorkdir, _ := withTaskWorkdirCheckout(t)
+	target := filepath.Join(taskWorkdir, "artifacts", "report.md")
+	got := targets(findLocalPathLinks("see [the report](<" + target + ">)"))
+	if len(got) != 1 || got[0] != target {
+		t.Errorf("a path inside the task workdir should be reported, got %v", got)
+	}
+}
+
 func TestGuardLocalPathLinksOnlyFiresInAgentContext(t *testing.T) {
 	workdir := withWorkdir(t)
 	shot := filepath.Join(workdir, "shot.png")

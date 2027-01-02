@@ -90,8 +90,8 @@ func findLocalPathLinks(body string) []localPathLinkFinding {
 // THIS machine:
 //
 //  1. A `file://` URL. Unresolvable for any reader by construction.
-//  2. An absolute path inside the current working directory — the task workdir,
-//     which is per-task and private.
+//  2. An absolute path inside the current working directory or the exported
+//     task workdir, which is per-task and private.
 //  3. An absolute path that names a file existing on this machine right now.
 //
 // Everything else is allowed through, and the omissions are the point. A bare

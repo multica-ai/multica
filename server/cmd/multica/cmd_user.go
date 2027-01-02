@@ -58,8 +58,8 @@ func init() {
 
 	userProfileUpdateCmd.Flags().String("description", "", "New profile description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	userProfileUpdateCmd.Flags().Bool("description-stdin", false, "Read description from stdin (preserves multi-line content verbatim)")
-	userProfileUpdateCmd.Flags().String("description-file", "", "Read description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
-	userProfileUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file to read a path outside the current working directory. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
+	userProfileUpdateCmd.Flags().String("description-file", "", "Read description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
+	userProfileUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file to read a path outside the current working directory and $MULTICA_WORKDIR. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
 	userProfileUpdateCmd.Flags().Bool("clear", false, "Clear the profile description (equivalent to --description \"\")")
 	userProfileUpdateCmd.Flags().String("output", "table", "Output format: table or json")
 }

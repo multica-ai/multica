@@ -219,7 +219,20 @@ func clampTaskMessageFlushInterval(next, current time.Duration) time.Duration {
 	return min(max(next, minTaskMessageFlushInterval), maxTaskMessageFlushInterval)
 }
 
-func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
+// exportedTaskWorkdir returns the workdir a run may address, and the CLI file
+// guard may trust, after the agent cds away from it. An in-place local
+// directory is the user's own folder, which other tasks can write to, so it is
+// not exported and the guard keeps judging those runs by their cwd alone. The
+// value only depends on the cwd, which the warm pool fingerprint already covers.
+func exportedTaskWorkdir(env *execenv.Environment) string {
+	if env.LocalDirectory {
+		return ""
+	}
+	return env.WorkDir
+}
+
+// workDir is exported as TaskWorkdirEnv when non-empty; see exportedTaskWorkdir.
+func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, workDir, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
 		"MULTICA_TOKEN":        token,
 		cli.TaskConfigRootEnv:  configRoot,
@@ -234,6 +247,9 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+	}
+	if workDir != "" {
+		env[TaskWorkdirEnv] = workDir
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -10904,7 +10920,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Error("task auth token invalid; refusing to start agent", "error", err)
 		return TaskResult{}, err
 	}
-	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, exportedTaskWorkdir(env), d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
 	if d.goCacheDir != "" {
 		// custom_env is layered on later, so an agent that sets its own
 		// GOCACHE keeps it.

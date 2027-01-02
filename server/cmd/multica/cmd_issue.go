@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -98,7 +99,8 @@ func resolveTextFlag(cmd *cobra.Command, flagName string) (string, bool, error) 
 }
 
 // ensureFileFlagWithinWorkdir fails closed when a --<name>-file path resolves
-// outside the current working directory, unless --allow-external-file is set.
+// outside the current working directory and the exported task workdir, unless
+// --allow-external-file is set.
 //
 // Agent task workdirs are isolated per profile and per task; machine-shared
 // scratch paths like /tmp are not. MUL-4252 traced a cross-environment context
@@ -125,13 +127,37 @@ func ensureFileFlagWithinWorkdir(cmd *cobra.Command, fileFlag, flagName, filePat
 				fileFlag, filePath, flagName)
 		}
 		return fmt.Errorf(
-			"--%s path %q resolves outside the current working directory; "+
+			"--%s path %q resolves outside the current working directory%s; "+
 				"write agent temp files inside the run workdir (e.g. ./%s.md) rather than machine-shared "+
 				"paths like /tmp, where another run's stale file can be read by mistake. "+
 				"Pass --allow-external-file to override.",
-			fileFlag, filePath, flagName)
+			fileFlag, filePath, taskWorkdirGuardNote(), flagName)
 	}
 	return nil
+}
+
+// taskWorkdirGuardNote names the second root fileWithinWorkingDir accepted, so
+// a rejection inside an agent run says where a file may also live.
+func taskWorkdirGuardNote() string {
+	if root := taskWorkdirRoot(); root != "" {
+		return " and the task workdir in $" + daemon.TaskWorkdirEnv + " (" + root + ")"
+	}
+	return ""
+}
+
+// taskWorkdirRoot is the task workdir the daemon exported for this agent run,
+// or "" when there is none. A process without task identity may have inherited
+// a stale value, and a relative value would resolve against the very cwd it is
+// meant to be independent of, so neither counts. The daemon exports nothing for
+// runs that edit a user's local directory in place: that directory is shared.
+func taskWorkdirRoot() string {
+	if !inAgentExecutionContext() {
+		return ""
+	}
+	if root := strings.TrimSpace(os.Getenv(daemon.TaskWorkdirEnv)); filepath.IsAbs(root) {
+		return root
+	}
+	return ""
 }
 
 // pathExists reports whether filePath names something on disk. It exists to
@@ -147,7 +173,8 @@ func pathExists(filePath string) bool {
 }
 
 // fileWithinWorkingDir reports whether filePath resolves to a location inside
-// the process working directory. Both sides are canonicalized the same way, so
+// the process working directory, or inside the task workdir of an agent run
+// (see taskWorkdirRoot). Both sides are canonicalized the same way, so
 // aliased roots (e.g. macOS /tmp -> /private/tmp), symlinks planted inside the
 // workdir, and directory junctions pointing out of it all fail closed. A path
 // that does not exist yet is resolved as far as it exists, so the caller's
@@ -164,7 +191,23 @@ func fileWithinWorkingDir(filePath string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	base, err := util.ResolveSymlinksBestEffort(cwd)
+	within, err := fileWithinDir(cwd, filePath)
+	if within || err != nil {
+		return within, err
+	}
+	// An agent run keeps its files in the task workdir while it cds into a
+	// checkout below it. That directory is as private to the run as the cwd it
+	// started in, not the machine-shared path this guard exists to refuse.
+	if root := taskWorkdirRoot(); root != "" {
+		return fileWithinDir(root, filePath)
+	}
+	return false, nil
+}
+
+// fileWithinDir reports whether filePath resolves inside dir; see
+// fileWithinWorkingDir for how both sides are canonicalized.
+func fileWithinDir(dir, filePath string) (bool, error) {
+	base, err := util.ResolveSymlinksBestEffort(dir)
 	if err != nil {
 		// The workdir's own resolution cannot be determined (an unobservable
 		// drive, a reparse point no query can name). Comparing a candidate
@@ -765,8 +808,8 @@ func init() {
 	issueCreateCmd.Flags().String("title", "", "Issue title (required)")
 	issueCreateCmd.Flags().String("description", "", "Issue description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueCreateCmd.Flags().Bool("description-stdin", false, "Read issue description from stdin (preserves multi-line content verbatim)")
-	issueCreateCmd.Flags().String("description-file", "", "Read issue description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
-	issueCreateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
+	issueCreateCmd.Flags().String("description-file", "", "Read issue description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
+	issueCreateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory and $MULTICA_WORKDIR. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCreateCmd.Flags().String("status", "", "Issue status")
 	issueCreateCmd.Flags().String("priority", "", "Issue priority")
 	issueCreateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (saved atomically on supported servers)")
@@ -790,9 +833,9 @@ func init() {
 	issueUpdateCmd.Flags().String("title", "", "New title")
 	issueUpdateCmd.Flags().String("description", "", "New description (preserves literal text. Use --description-stdin or --description-file for multi-line input)")
 	issueUpdateCmd.Flags().Bool("description-stdin", false, "Read new description from stdin (preserves multi-line content verbatim)")
-	issueUpdateCmd.Flags().String("description-file", "", "Read new description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
+	issueUpdateCmd.Flags().String("description-file", "", "Read new description from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
 	issueUpdateCmd.Flags().Int64("description-base-revision", 0, "The description_revision `N` from multica issue get that your new description was written from. Changes made since then are merged in when live description editing is on and the update changes nothing else (no other field flags or --attachment), and the update is refused only where both changed the same paragraphs; otherwise the update is refused if the description changed at all. Without it the description is replaced as given.")
-	issueUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
+	issueUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory and $MULTICA_WORKDIR. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
 	issueUpdateCmd.Flags().StringArray("attachment", nil, "Local file path to attach (one literal path per flag; repeat --attachment for multiple files); references are appended to the end of the description, except where the description already links the same path (e.g. ![shot](./a.png)), which is rewritten to the uploaded file in place")
 	issueUpdateCmd.Flags().String("status", "", "New status")
 	issueUpdateCmd.Flags().String("priority", "", "New priority")
@@ -879,8 +922,8 @@ func init() {
 	// issue comment add
 	issueCommentAddCmd.Flags().String("content", "", "Comment content (preserves literal text. Use --content-stdin or --content-file for multi-line input)")
 	issueCommentAddCmd.Flags().Bool("content-stdin", false, "Read comment content from stdin (preserves multi-line content verbatim)")
-	issueCommentAddCmd.Flags().String("content-file", "", "Read comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
-	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
+	issueCommentAddCmd.Flags().String("content-file", "", "Read comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
+	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory and $MULTICA_WORKDIR. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment, or under the --parent listed for each thread when it answers several; omitting --parent to post a top-level comment is rejected")
 	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a fenced html or mermaid code block in the content instead")
 	issueCommentAddCmd.Flags().StringArray("action", nil, "Attach a one-click built-in issue action below the comment (repeatable, up to 3; agent runs only). Formats: status=<key>, duplicate=<issue-id>, assign=<name|id|none>, priority=<urgent|high|medium|low|none>, resolve")
@@ -892,8 +935,8 @@ func init() {
 	// issue comment update
 	issueCommentUpdateCmd.Flags().String("content", "", "New comment content (preserves literal text. Use --content-stdin or --content-file for multi-line input)")
 	issueCommentUpdateCmd.Flags().Bool("content-stdin", false, "Read new comment content from stdin (preserves multi-line content verbatim)")
-	issueCommentUpdateCmd.Flags().String("content-file", "", "Read new comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
-	issueCommentUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --content-file to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
+	issueCommentUpdateCmd.Flags().String("content-file", "", "Read new comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory (or $MULTICA_WORKDIR when an agent run sets it) unless --allow-external-file is set.")
+	issueCommentUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --content-file to read a path outside the current working directory and $MULTICA_WORKDIR. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCommentUpdateCmd.Flags().Int64("expected-revision", 0, "Current positive comment revision from issue comment list <issue-id> --thread <comment-id> --full --output json (required; prevents overwriting a concurrent edit)")
 	issueCommentUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -1745,11 +1788,11 @@ func ensureAttachmentWithinWorkdir(cmd *cobra.Command, filePath string) error {
 				filePath)
 		}
 		return fmt.Errorf(
-			"--attachment path %q resolves outside the current working directory; "+
+			"--attachment path %q resolves outside the current working directory%s; "+
 				"attach files generated inside the run workdir rather than machine-shared "+
 				"paths like /tmp, where another run's stale file can be attached by mistake. "+
 				"Pass --allow-external-file to override.",
-			filePath)
+			filePath, taskWorkdirGuardNote())
 	}
 	return nil
 }

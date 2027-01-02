@@ -55,3 +55,16 @@ func TestMuseAppTaskPromptPowerShellContext(t *testing.T) {
 		t.Fatalf("missing quoted PowerShell context: %s", prompt)
 	}
 }
+
+// The CLI prefix carries the daemon's task workdir. When the daemon exports none
+// (an in-place local directory), the request's cwd must not stand in for it.
+func TestMuseAppTaskPromptCarriesOnlyExportedWorkdir(t *testing.T) {
+	env := map[string]string{"MULTICA_CLI_PATH": "/bin/multica", "MULTICA_WORKDIR": "/task/workdir"}
+	if prompt := museappTaskPrompt("task", env, ExecOptions{Cwd: "/task/workdir"}, "linux"); !strings.Contains(prompt, "'MULTICA_WORKDIR=/task/workdir'") {
+		t.Fatalf("CLI prefix lacks the task workdir: %s", prompt)
+	}
+	delete(env, "MULTICA_WORKDIR")
+	if prompt := museappTaskPrompt("task", env, ExecOptions{Cwd: "/user/project"}, "linux"); strings.Contains(prompt, "MULTICA_WORKDIR") {
+		t.Fatalf("CLI prefix invented a task workdir: %s", prompt)
+	}
+}
