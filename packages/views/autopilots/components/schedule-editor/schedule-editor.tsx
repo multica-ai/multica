@@ -13,6 +13,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Clock, Pencil } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import {
   InputGroup,
@@ -30,8 +31,15 @@ import {
   SelectItem,
 } from "@multica/ui/components/ui/select";
 import { TimeInput } from "@multica/ui/components/ui/time-input";
-import { cronPreviewOptions } from "@multica/core/autopilots/queries";
+import { cronPreviewOptions, holidayCalendarStatusOptions } from "@multica/core/autopilots/queries";
+import type { CronPreviewCalendar } from "@multica/core/types/autopilot";
 import { ApiError } from "@multica/core/api";
+import { useChineseHolidayCalendarEnabled } from "../../../common/use-chinese-holiday-calendar";
+import {
+  HolidayDataStatusRow,
+  calendarCoverageFrom,
+} from "../../../common/holiday-calendar-status/holiday-calendar-status";
+import { formatCoverageDate } from "../../../common/holiday-calendar-status/calendar-coverage";
 import { isImeComposing } from "@multica/core/utils";
 import { timezoneOptions } from "../../../common/timezone-select";
 import { useDebouncedValue } from "../../../common/use-debounced-value";
@@ -45,7 +53,8 @@ import {
   cronFields,
   extractTimezonePrefix,
   hasTimezonePrefix,
-  parseCron,
+  parseCalendarSchedule,
+  scheduleExclusions,
   toCron,
 } from "./cron-mapping";
 import { classifyScheduleRejection } from "./validate";
@@ -132,7 +141,7 @@ function ScheduleField({
       disabled={disabled}
       className={cn("flex min-w-0 flex-col gap-1.5 border-0 p-0", disabled && "opacity-60")}
     >
-      <p className="text-caption font-medium text-muted-foreground">{label}</p>
+      <legend className="text-caption font-medium text-muted-foreground">{label}</legend>
       {/* flex gap, not space-y: Base UI's Select appends a hidden fixed-position
           form input after the trigger, which space-y counts as the last child —
           handing its 8px to the visible control and inflating the block. */}
@@ -245,7 +254,23 @@ export function ScheduleEditor({
   const formatCountdown = useFormatCountdown();
   const now = useNowTicker();
   const advanced = value.raw !== null;
-  const locked = disabled === true;
+  const exclusions = scheduleExclusions(value);
+  const hasExclusions = exclusions.exclude_holidays || exclusions.exclude_swap_workdays;
+  const holidayCalendarEnabled = useChineseHolidayCalendarEnabled();
+  const initialCalendarKindRef = useRef<"workday" | "holiday" | null>(
+    value.days.kind === "workday" || value.days.kind === "holiday"
+      ? value.days.kind
+      : null,
+  );
+  const initialHasExclusionsRef = useRef(hasExclusions);
+  const showWeeklyExclusions =
+    holidayCalendarEnabled || hasExclusions || initialHasExclusionsRef.current;
+  const unsupportedExclusions = hasExclusions && advanced;
+  const locked = disabled === true || unsupportedExclusions;
+  const emptyWeek = value.raw === null && value.days.kind === "weekly" && value.days.daysOfWeek.length === 0;
+  const weekErrorId = useId();
+  const exclusionAnchor = useRef(exclusions);
+  if (value.days.kind === "weekly") exclusionAnchor.current = exclusions;
 
   // The cron text mirrors the structured model except while the user is
   // typing in the cron input, where the draft wins until it is applied.
@@ -305,6 +330,18 @@ export function ScheduleEditor({
   if (value.days.kind === "weekly") daysOfWeekAnchorRef.current = value.days.daysOfWeek;
   if (value.days.kind === "monthly") dayOfMonthAnchorRef.current = value.days.dayOfMonth;
 
+  // Calendar day patterns read one shared workspace-level coverage query,
+  // fetched only while a calendar pattern or weekly exclusion is active.
+  const calendarKind =
+    value.days.kind === "workday" || value.days.kind === "holiday" ? value.days.kind : hasExclusions ? "weekly" : null;
+  const holidayCalendar = useQuery(
+    holidayCalendarStatusOptions(wsId, { enabled: calendarKind !== null }),
+  );
+  const calendarCoverage = calendarCoverageFrom(holidayCalendar);
+  const calendarStaleFrom =
+    calendarKind !== null && calendarCoverage.state === "stale" ? calendarCoverage.coverageEnd : null;
+  const calendarUnavailable = calendarKind !== null && calendarCoverage.state === "unavailable";
+
   // Focus the field a mode switch just revealed, so the user can type straight
   // away: the time toggle swaps in a fresh control, and picking "Day of month"
   // brings up the day box. The flag is set at the switch, read by the mounting
@@ -350,7 +387,7 @@ export function ScheduleEditor({
       return true;
     }
     pendingTzPromotionRef.current = null;
-    const parsed = parseCron(next, value.timezone);
+    const parsed = parseCalendarSchedule(next, value.timezone, calendarKind, exclusions);
     // An expression beyond the model keeps the structured schedule underneath
     // it. parseCron has no previous config to work from and hands back the
     // 09:00 defaults with the text in `raw`; letting those defaults land would
@@ -366,7 +403,7 @@ export function ScheduleEditor({
   };
   const setDays = (days: DayPattern) => {
     setCronDraft(null);
-    onChange({ ...value, days, raw: null });
+    onChange({ ...value, days, raw: null, ...(days.kind === "weekly" ? exclusionAnchor.current : { exclude_holidays: false, exclude_swap_workdays: false }) });
   };
   // Timezone is orthogonal to the expression, so it stays editable — and
   // `raw` stays untouched — in advanced-only mode.
@@ -379,19 +416,22 @@ export function ScheduleEditor({
   const previewExpr = useDebouncedValue(committedCron, PREVIEW_DEBOUNCE_MS);
   const preview = useQuery(
     cronPreviewOptions(wsId, previewExpr, value.timezone, {
-      enabled: previewExpr.trim().length > 0,
+      enabled: !emptyWeek && previewExpr.trim().length > 0 && previewExpr === committedCron,
+      calendar: calendarKind === "weekly" ? "none" : calendarKind ?? undefined,
+      ...exclusions,
     }),
   );
   const { refetch } = preview;
   // `null` means the response could not be read (schema drift) — distinct from
   // an empty list, which means the expression genuinely never fires.
-  const nextRuns = preview.data?.next_runs ?? null;
+  const nextRuns = calendarKind !== null && preview.data?.calendar?.kind !== calendarKind
+    ? null : preview.data?.next_runs ?? null;
 
   // Only a 400 means "this input is invalid" — a transport or server failure
   // must not be painted as the user's cron being wrong. The server tags which
   // input it rejected, because the cron and the timezone are fixed in
   // different controls.
-  const previewIsCurrent = previewExpr === committedCron;
+  const previewIsCurrent = !emptyWeek && previewExpr === committedCron;
   const liveRejection =
     previewIsCurrent && preview.error instanceof ApiError && preview.error.status === 400
       ? preview.error
@@ -404,12 +444,28 @@ export function ScheduleEditor({
   // and the prefix comes off the cron box. On a rejection nothing happens: the
   // text stays as typed, under the server's own error.
   const promoted = pendingTzPromotionRef.current;
+  const { exclude_holidays, exclude_swap_workdays } = exclusions;
   useEffect(() => {
     if (promoted === null || promoted !== committedCron) return;
     if (!previewIsCurrent || !preview.isSuccess) return;
     pendingTzPromotionRef.current = null;
-    onChange(parseCron(promoted, value.timezone));
-  }, [promoted, committedCron, previewIsCurrent, preview.isSuccess, value.timezone, onChange]);
+    onChange(
+      parseCalendarSchedule(promoted, value.timezone, calendarKind, {
+        exclude_holidays,
+        exclude_swap_workdays,
+      }),
+    );
+  }, [
+    promoted,
+    committedCron,
+    previewIsCurrent,
+    preview.isSuccess,
+    value.timezone,
+    calendarKind,
+    exclude_holidays,
+    exclude_swap_workdays,
+    onChange,
+  ]);
   // The server's last verdict outlives the request that produced it, but only
   // for the exact input it judged — the expression AND the timezone, since the
   // server rejects either. While that input is re-queried (a retry, a refetch
@@ -425,7 +481,7 @@ export function ScheduleEditor({
   // so its `refetch` and the data in hand — actually belongs to. Anything
   // reasoning about the user's input takes the committed one; anything reasoning
   // about the request takes the queried one.
-  const committedKey = `${committedCron} ${value.timezone}`;
+  const committedKey = `${committedCron} ${value.timezone} ${calendarKind} ${hasExclusions ? JSON.stringify(exclusions) : ""}`;
   const verdictRef = useRef<{
     key: string;
     rejection: ApiError | null;
@@ -457,13 +513,14 @@ export function ScheduleEditor({
   // is never presented as this schedule's answer.
   const previewIsSettled = previewIsCurrent && preview.isSuccess && nextRuns !== null;
   const serverAccepted = verdict?.accepted === true;
-  const shownPreviewRef = useRef<{ runs: string[]; timezone: string } | null>(null);
+  const shownPreviewRef = useRef<{ runs: string[]; timezone: string; calendar: CronPreviewCalendar | null } | null>(null);
   if (
     previewIsSettled &&
     (shownPreviewRef.current?.runs !== nextRuns ||
-      shownPreviewRef.current.timezone !== value.timezone)
+      shownPreviewRef.current.timezone !== value.timezone ||
+      shownPreviewRef.current.calendar !== (preview.data?.calendar ?? null))
   ) {
-    shownPreviewRef.current = { runs: nextRuns, timezone: value.timezone };
+    shownPreviewRef.current = { runs: nextRuns, timezone: value.timezone, calendar: preview.data?.calendar ?? null };
   }
   const shownPreview = shownPreviewRef.current;
   // Formatted once per preview, not per render: every keystroke in the cron box
@@ -479,6 +536,18 @@ export function ScheduleEditor({
       at: Date.parse(iso),
     }));
   }, [shownPreview, i18n.language]);
+
+  // Runs, badges and skips share one server response; never infer a holiday
+  // from a weekday or show an unfiltered response as a calendar preview.
+  const annotations = shownPreview?.calendar?.kind === calendarKind ? shownPreview.calendar : null;
+  const previewRows = shownRuns.map((run) => ({
+    ...run,
+    badge: annotations?.items.find((item) => item.at === run.iso)?.badge ?? null,
+  }));
+  const previewHasBadges = previewRows.some((row) => row.badge !== null);
+  const skippedDays = previewIsSettled
+    ? annotations?.skipped[calendarKind === "workday" ? "offday" : "swap_workday"] ?? 0 : 0;
+
   const previewIsPending = !previewIsSettled;
   // Busy/dimming only makes sense over the list: the unavailable message never
   // settles, and dimming it forever would read as a permanent loading state.
@@ -486,7 +555,12 @@ export function ScheduleEditor({
     cronErrorDetail === null &&
     !previewUnavailable &&
     shownPreview !== null &&
-    shownPreview.runs.length > 0;
+    previewRows.length > 0;
+  // Workday schedules keep running Mon-Fri when calendar data is unavailable,
+  // so dim the list as an estimate; holiday schedules stop running altogether.
+  const workdayCalendarDim =
+    value.days.kind === "workday" && calendarUnavailable && !previewUnavailable;
+  const holidayCalendarUnavailable = value.days.kind === "holiday" && calendarUnavailable;
 
   // A malformed timestamp must degrade to "no countdown", never to NaN, so every
   // value is checked before it becomes a Date (see the list below).
@@ -503,7 +577,7 @@ export function ScheduleEditor({
   // `firstRunMs` all belong to that, and naming the committed one would mark the
   // new expression as refreshed while the data in hand is still the previous
   // expression's, swallowing the refresh it is owed once its preview arrives.
-  const queriedKey = `${previewExpr} ${value.timezone}`;
+  const queriedKey = `${previewExpr} ${value.timezone} ${calendarKind} ${hasExclusions ? JSON.stringify(exclusions) : ""}`;
   const refetchedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (Number.isNaN(firstRunMs) || firstRunMs > now.getTime()) return;
@@ -520,8 +594,8 @@ export function ScheduleEditor({
   // rejection text is the one it already had (a cached 400 for the query this
   // edit lands on arrives with no null in between).
   useEffect(() => {
-    onValidityChange?.(cronErrorDetail === null);
-  }, [cronErrorDetail, committedCron, value.timezone, onValidityChange]);
+    onValidityChange?.(cronErrorDetail === null && !emptyWeek);
+  }, [cronErrorDetail, emptyWeek, committedCron, value.timezone, onValidityChange]);
 
   const timezones = useMemo(() => timezoneOptions(value.timezone), [value.timezone]);
 
@@ -530,9 +604,27 @@ export function ScheduleEditor({
   const dayKindLabel = (kind: DayPattern["kind"]): string => {
     if (kind === "every") return t(($) => $.schedule_editor.days_every);
     if (kind === "weekly") return t(($) => $.schedule_editor.days_weekly);
-    return t(($) => $.schedule_editor.days_monthly);
+    if (kind === "monthly") return t(($) => $.schedule_editor.days_monthly);
+    if (kind === "workday") return t(($) => $.schedule_editor.days_workday);
+    return t(($) => $.schedule_editor.days_holiday);
   };
-  const dayKindItems = (["every", "weekly", "monthly"] as const).map((kind) => ({
+  const dayKinds: DayPattern["kind"][] = ["every", "weekly", "monthly"];
+  if (holidayCalendarEnabled) {
+    dayKinds.push("workday", "holiday");
+  } else {
+    const retainedCalendarKind =
+      value.days.kind === "workday" || value.days.kind === "holiday"
+        ? value.days.kind
+        : initialCalendarKindRef.current;
+    if (retainedCalendarKind !== null) {
+      dayKinds.push(retainedCalendarKind);
+    }
+  }
+  const dayKindAriaLabel: Partial<Record<DayPattern["kind"], string>> = {
+    workday: t(($) => $.schedule_editor.a11y.day_pattern_workday),
+    holiday: t(($) => $.schedule_editor.a11y.day_pattern_holiday),
+  };
+  const dayKindItems = dayKinds.map((kind) => ({
     value: kind,
     label: dayKindLabel(kind),
   }));
@@ -595,11 +687,14 @@ export function ScheduleEditor({
               if (v === "every") setDays({ kind: "every" });
               else if (v === "weekly")
                 setDays({ kind: "weekly", daysOfWeek: daysOfWeekAnchorRef.current });
-              else {
+              else if (v === "monthly") {
                 // Only monthly reveals a field to type into; the day box takes the
                 // caret so the day can be set without a second click.
                 focusDayFieldRef.current = true;
                 setDays({ kind: "monthly", dayOfMonth: dayOfMonthAnchorRef.current });
+              } else {
+                // Calendar patterns carry no value of their own.
+                setDays({ kind: v });
               }
             }}
           >
@@ -611,7 +706,11 @@ export function ScheduleEditor({
             </SelectTrigger>
             <SelectContent>
               {dayKindItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
+                <SelectItem
+                  key={item.value}
+                  value={item.value}
+                  aria-label={dayKindAriaLabel[item.value]}
+                >
                   {item.label}
                 </SelectItem>
               ))}
@@ -630,7 +729,7 @@ export function ScheduleEditor({
           )}
         </div>
         {value.days.kind === "weekly" && (
-          <div className="flex w-full gap-0.5">
+          <div data-schedule-weekdays role="group" aria-label={t(($) => $.schedule_editor.days_weekly)} aria-describedby={emptyWeek ? weekErrorId : undefined} aria-invalid={emptyWeek} className="flex w-full gap-0.5">
             {DAY_KEYS.map((dayKey, i) => {
               const days = value.days;
               const selected = days.kind === "weekly" && days.daysOfWeek.includes(i);
@@ -645,14 +744,17 @@ export function ScheduleEditor({
                     if (days.kind !== "weekly") return;
                     setDays({
                       kind: "weekly",
-                      daysOfWeek: toggleDay(days.daysOfWeek, i),
+                      daysOfWeek:
+                        showWeeklyExclusions && days.daysOfWeek.includes(i)
+                          ? days.daysOfWeek.filter((d) => d !== i)
+                          : toggleDay(days.daysOfWeek, i),
                     });
                   }}
                   // flex-1 + min-w-0: the seven chips split the row evenly, so
                   // both states share one box model and label width can't
                   // change a chip's size.
                   className={cn(
-                    "inline-flex h-6.5 min-w-0 flex-1 items-center justify-center rounded-md",
+                    "inline-flex min-h-8 min-w-0 flex-1 items-center justify-center rounded-md",
                     "text-micro font-medium leading-none transition-colors",
                     selected
                       ? "bg-foreground text-background"
@@ -665,6 +767,21 @@ export function ScheduleEditor({
             })}
           </div>
         )}
+        {emptyWeek && <p id={weekErrorId} role="alert" className="text-caption text-destructive">{t(($) => $.schedule_editor.exclusions.empty_week)}</p>}
+        {showWeeklyExclusions && value.days.kind === "weekly" && (
+          <fieldset className="mt-2 min-w-0 rounded-md bg-muted/40 p-3" disabled={locked || advanced}>
+            <legend className="text-caption font-medium">{t(($) => $.schedule_editor.exclusions.label)}</legend>
+            <label className="flex min-h-8 cursor-pointer items-start gap-2 py-1">
+              <Checkbox className="mt-0.5" checked={exclusions.exclude_holidays} disabled={locked || advanced} onCheckedChange={(checked) => onChange({ ...value, exclude_holidays: checked })} />
+              <span className="min-w-0 text-caption">{t(($) => $.schedule_editor.exclusions.holidays)}<span className="mt-0.5 block break-keep text-muted-foreground">{t(($) => $.schedule_editor.exclusions.holidays_hint)}</span></span>
+            </label>
+            <label className="flex min-h-8 cursor-pointer items-start gap-2 py-1">
+              <Checkbox className="mt-0.5" checked={exclusions.exclude_swap_workdays} disabled={locked || advanced} onCheckedChange={(checked) => onChange({ ...value, exclude_swap_workdays: checked })} />
+              <span className="min-w-0 text-caption">{t(($) => $.schedule_editor.exclusions.swaps)}<span className="mt-0.5 block break-keep text-muted-foreground">{t(($) => $.schedule_editor.exclusions.swaps_hint)}</span></span>
+            </label>
+            <p className="mt-2 text-caption text-muted-foreground">{t(($) => $.schedule_editor.exclusions.hint)}</p>
+          </fieldset>
+        )}
         {value.days.kind === "monthly" && value.days.dayOfMonth >= 29 && (
           <p className="text-caption text-muted-foreground">
             {t(($) => $.schedule_editor.monthly_short_month_hint, {
@@ -672,8 +789,39 @@ export function ScheduleEditor({
             })}
           </p>
         )}
+        {value.days.kind === "workday" && (
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.schedule_editor.workday_hint)}
+          </p>
+        )}
+        {value.days.kind === "holiday" && (
+          <p className="text-caption text-muted-foreground">
+            {t(($) => $.schedule_editor.holiday_hint)}
+          </p>
+        )}
+        {calendarKind === "weekly" && calendarCoverage.state === "unavailable" && (
+          <button
+            type="button"
+            className="min-h-8 text-left text-caption underline"
+            onClick={() => void holidayCalendar.refetch()}
+          >
+            {t(($) => $.schedule_editor.exclusions.retry)}
+          </button>
+        )}
+        {calendarKind !== null && (
+          <HolidayDataStatusRow
+            coverage={calendarCoverage}
+            kind={calendarKind}
+            locale={i18n.language}
+          />
+        )}
       </ScheduleField>
 
+      {unsupportedExclusions && (
+        <p role="status" className="text-caption text-muted-foreground">
+          {t(($) => $.schedule_editor.exclusions.unsupported)}
+        </p>
+      )}
       <ScheduleField label={t(($) => $.schedule_editor.timezone_label)} disabled={locked}>
         {/* The fieldset already disables the trigger; disabled:opacity-100 keeps
             the control from dimming a second time on top of it. */}
@@ -684,6 +832,7 @@ export function ScheduleEditor({
           ariaLabel={t(($) => $.schedule_editor.a11y.timezone)}
           className="disabled:opacity-100"
         />
+        {hasExclusions && <p className="text-caption text-muted-foreground">{t(($) => $.schedule_editor.exclusions.timezone_hint)}</p>}
       </ScheduleField>
 
       {/* The cron text, the plain-language readback and the server preview are
@@ -727,7 +876,7 @@ export function ScheduleEditor({
                 autoFocus={cronEditing}
                 aria-label={t(($) => $.schedule_editor.cron_toggle)}
                 value={cronText}
-                disabled={locked}
+                disabled={locked || hasExclusions}
                 onChange={(e) => setCronDraft(e.target.value)}
                 onBlur={() => {
                   // The mode after the draft lands, not the one being left: an
@@ -759,7 +908,7 @@ export function ScheduleEditor({
             // text for the field, instead of opening a second copy underneath.
             <button
               type="button"
-              disabled={locked}
+              disabled={locked || hasExclusions}
               onClick={() => setCronEditing(true)}
               // The pencil is decoration; this is the name a screen reader hears.
               aria-label={t(($) => $.schedule_editor.cron_click_to_edit)}
@@ -771,12 +920,18 @@ export function ScheduleEditor({
                   full wire form appears when the field opens, as the fixed
                   segment above the fields. */}
               <span className="min-w-0 truncate font-mono">{cronText}</span>
+              {calendarKind !== null && (
+                <span className="shrink-0 whitespace-nowrap rounded-xs border border-border bg-muted px-1 text-micro text-muted-foreground">
+                  {hasExclusions ? t(($) => $.schedule_editor.exclusions.badge) : t(($) => $.schedule_editor.cron_holiday_badge)}
+                </span>
+              )}
               <Pencil aria-hidden className="h-3 w-3 shrink-0 opacity-60" />
             </button>
           )}
           {/* One note under the expression, never a stack of them: a rejection is
               what the user must act on, the advanced notice explains why the
               controls are off, and the syntax hint is the fallback. */}
+          {hasExclusions && <p>{t(($) => $.schedule_editor.exclusions.cron_hint)}</p>}
           {cronErrorDetail !== null ? (
             // The rejection names the field it belongs to (aria-describedby) and
             // announces itself: without it, the only feedback a screen-reader
@@ -819,24 +974,37 @@ export function ScheduleEditor({
             answer is current. */}
         {cronErrorDetail === null && (
         <div
-          aria-busy={previewShowsList ? previewIsPending : undefined}
+          aria-busy={hasExclusions ? previewIsPending : previewShowsList ? previewIsPending || workdayCalendarDim : undefined}
           className={cn(
             "mt-3 min-h-14 border-t border-border/60 pt-3 transition-opacity",
-            previewShowsList && previewIsPending && "opacity-50",
+            previewShowsList && (previewIsPending || workdayCalendarDim) && "opacity-50",
           )}
         >
           <p className="mb-1.5 font-medium text-foreground">
             {t(($) => $.schedule_editor.next_runs_label)}
           </p>
-          {previewUnavailable ? (
-            <p>{t(($) => $.schedule_editor.preview_unavailable)}</p>
-          ) : shownPreview !== null && shownPreview.runs.length > 0 ? (
+          {emptyWeek ? (
+            <p>{t(($) => $.schedule_editor.exclusions.empty_week)}</p>
+          ) : previewUnavailable ? (
+            <div><p>{t(($) => $.schedule_editor.preview_unavailable)}</p><button type="button" onClick={() => void refetch()} className="min-h-8 underline">{t(($) => $.schedule_editor.exclusions.retry)}</button></div>
+          ) : holidayCalendarUnavailable ? (
+            <p>{t(($) => $.schedule_editor.preview.holiday_unavailable)}</p>
+          ) : hasExclusions && !previewIsSettled ? (
+            <p role="status">{t(($) => $.schedule_editor.exclusions.loading)}</p>
+          ) : previewRows.length > 0 ? (
             // A grid, not per-row flex: the localized dates are not fixed-width,
             // so only a shared column can line the countdowns up with each
-            // other. max-content sizes that column to the widest date.
-            <ul className="grid grid-cols-[max-content_max-content] gap-x-5 gap-y-1">
-              {shownRuns.map(({ iso, label, at }) => (
-                // contents: the row's two cells belong to the grid above,
+            // other. The badge column exists only when a badge is on screen.
+            <ul
+              className={cn(
+                "grid gap-x-5 gap-y-1",
+                previewHasBadges
+                  ? "grid-cols-[minmax(0,1fr)_auto_auto]"
+                  : "grid-cols-[minmax(0,1fr)_auto]",
+              )}
+            >
+              {previewRows.map(({ iso, label, at, badge }) => (
+                // contents: the row's cells belong to the grid above,
                 // not to a box of their own.
                 <li key={iso} className="contents">
                   {/* Dark date, dim countdown: the icon column is gone — the
@@ -852,13 +1020,51 @@ export function ScheduleEditor({
                           countdown: formatCountdown(new Date(at), now),
                         })}
                   </span>
+                  {previewHasBadges && (
+                    <span>
+                      {badge !== null && (
+                        <span className={cn("whitespace-nowrap rounded-xs px-1 text-micro font-medium", badge === "swap" ? "bg-info/10 text-info" : badge === "holiday" ? "bg-success/10 text-success" : "bg-warning/10 text-warning")}>
+                          {badge === "swap" ? t(($) => $.schedule_editor.preview.adjusted_badge) : badge === "holiday" ? t(($) => $.schedule_editor.preview.holiday_badge) : t(($) => $.schedule_editor.preview.pending_badge)}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
           ) : previewIsSettled ? (
             // An empty list from a readable response: valid syntax, never fires.
-            <p>{t(($) => $.schedule_editor.no_upcoming_runs)}</p>
+            <p>{hasExclusions && (calendarUnavailable || calendarStaleFrom !== null) ? t(($) => $.schedule_editor.exclusions.no_confirmed_runs) : t(($) => $.schedule_editor.no_upcoming_runs)}</p>
           ) : null}
+          {hasExclusions && previewIsSettled && previewRows.length > 0 && annotations && (
+            <p className="mt-1 text-micro">{t(($) => $.schedule_editor.exclusions.skipped, { holidays: annotations.skipped.offday ?? 0, swaps: annotations.skipped.swap_workday ?? 0 })}</p>
+          )}
+          {calendarKind !== "weekly" && skippedDays > 0 && !calendarUnavailable && (
+            <p className="mt-1.5 text-micro text-muted-foreground">
+              {calendarKind === "workday"
+                ? t(($) => $.schedule_editor.preview.holiday_skip_note, { count: skippedDays })
+                : t(($) => $.schedule_editor.preview.workday_skip_note, { count: skippedDays })}
+            </p>
+          )}
+          {calendarKind !== "weekly" && calendarStaleFrom !== null &&
+            !previewUnavailable &&
+            !holidayCalendarUnavailable &&
+            shownPreview !== null && (
+              <p
+                className={cn(
+                  "mt-1.5 text-micro",
+                  value.days.kind === "holiday" ? "text-warning" : "text-muted-foreground",
+                )}
+              >
+                {value.days.kind === "holiday"
+                  ? t(($) => $.schedule_editor.preview.holiday_stale_note, {
+                      date: formatCoverageDate(calendarStaleFrom, i18n.language, 1),
+                    })
+                  : t(($) => $.schedule_editor.preview.pending_note, {
+                      date: formatCoverageDate(calendarStaleFrom, i18n.language, 1),
+                    })}
+              </p>
+            )}
         </div>
         )}
       </div>

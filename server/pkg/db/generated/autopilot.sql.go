@@ -498,37 +498,43 @@ func (q *Queries) CreateAutopilotTask(ctx context.Context, arg CreateAutopilotTa
 
 const createAutopilotTrigger = `-- name: CreateAutopilotTrigger :one
 INSERT INTO autopilot_trigger (
-    autopilot_id, kind, enabled, cron_expression, timezone,
+    autopilot_id, kind, enabled, cron_expression, timezone, calendar, exclude_holidays, exclude_swap_workdays,
     next_run_at, webhook_token, label, provider, event_filters,
     published_by_type, published_by_id,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, $3, $4, $5,
-    $6, $7, $8,
-    COALESCE($9::text, 'generic'),
-    $10,
-    $11, $12,
-    $13, $14
+    COALESCE($6::text, 'none'),
+    COALESCE($7::boolean, false),
+    COALESCE($8::boolean, false),
+    $9, $10, $11,
+    COALESCE($12::text, 'generic'),
+    $13,
+    $14, $15,
+    $16, $17
 WHERE EXISTS (SELECT 1 FROM autopilot WHERE autopilot.id = $1 FOR KEY SHARE)
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
+RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays
 `
 
 type CreateAutopilotTriggerParams struct {
-	AutopilotID     pgtype.UUID        `json:"autopilot_id"`
-	Kind            string             `json:"kind"`
-	Enabled         bool               `json:"enabled"`
-	CronExpression  pgtype.Text        `json:"cron_expression"`
-	Timezone        pgtype.Text        `json:"timezone"`
-	NextRunAt       pgtype.Timestamptz `json:"next_run_at"`
-	WebhookToken    pgtype.Text        `json:"webhook_token"`
-	Label           pgtype.Text        `json:"label"`
-	Provider        pgtype.Text        `json:"provider"`
-	EventFilters    []byte             `json:"event_filters"`
-	PublishedByType pgtype.Text        `json:"published_by_type"`
-	PublishedByID   pgtype.UUID        `json:"published_by_id"`
-	CreatedByType   pgtype.Text        `json:"created_by_type"`
-	CreatedByID     pgtype.UUID        `json:"created_by_id"`
+	AutopilotID         pgtype.UUID        `json:"autopilot_id"`
+	Kind                string             `json:"kind"`
+	Enabled             bool               `json:"enabled"`
+	CronExpression      pgtype.Text        `json:"cron_expression"`
+	Timezone            pgtype.Text        `json:"timezone"`
+	Calendar            pgtype.Text        `json:"calendar"`
+	ExcludeHolidays     pgtype.Bool        `json:"exclude_holidays"`
+	ExcludeSwapWorkdays pgtype.Bool        `json:"exclude_swap_workdays"`
+	NextRunAt           pgtype.Timestamptz `json:"next_run_at"`
+	WebhookToken        pgtype.Text        `json:"webhook_token"`
+	Label               pgtype.Text        `json:"label"`
+	Provider            pgtype.Text        `json:"provider"`
+	EventFilters        []byte             `json:"event_filters"`
+	PublishedByType     pgtype.Text        `json:"published_by_type"`
+	PublishedByID       pgtype.UUID        `json:"published_by_id"`
+	CreatedByType       pgtype.Text        `json:"created_by_type"`
+	CreatedByID         pgtype.UUID        `json:"created_by_id"`
 }
 
 // Takes FOR KEY SHARE on the autopilot, the lock the dropped autopilot_id
@@ -542,6 +548,9 @@ func (q *Queries) CreateAutopilotTrigger(ctx context.Context, arg CreateAutopilo
 		arg.Enabled,
 		arg.CronExpression,
 		arg.Timezone,
+		arg.Calendar,
+		arg.ExcludeHolidays,
+		arg.ExcludeSwapWorkdays,
 		arg.NextRunAt,
 		arg.WebhookToken,
 		arg.Label,
@@ -574,6 +583,9 @@ func (q *Queries) CreateAutopilotTrigger(ctx context.Context, arg CreateAutopilo
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
@@ -1194,7 +1206,7 @@ func (q *Queries) GetAutopilotTaskByRun(ctx context.Context, autopilotRunID pgty
 }
 
 const getAutopilotTrigger = `-- name: GetAutopilotTrigger :one
-SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at FROM autopilot_trigger
+SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays FROM autopilot_trigger
 WHERE id = $1
 `
 
@@ -1222,12 +1234,15 @@ func (q *Queries) GetAutopilotTrigger(ctx context.Context, id pgtype.UUID) (Auto
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
 
 const getAutopilotTriggerForAutopilot = `-- name: GetAutopilotTriggerForAutopilot :one
-SELECT t.id, t.autopilot_id, t.kind, t.enabled, t.cron_expression, t.timezone, t.next_run_at, t.webhook_token, t.label, t.last_fired_at, t.created_at, t.updated_at, t.provider, t.signing_secret, t.event_filters, t.published_by_type, t.published_by_id, t.created_by_type, t.created_by_id, t.schedule_changed_at FROM autopilot_trigger t
+SELECT t.id, t.autopilot_id, t.kind, t.enabled, t.cron_expression, t.timezone, t.next_run_at, t.webhook_token, t.label, t.last_fired_at, t.created_at, t.updated_at, t.provider, t.signing_secret, t.event_filters, t.published_by_type, t.published_by_id, t.created_by_type, t.created_by_id, t.schedule_changed_at, t.calendar, t.exclude_holidays, t.exclude_swap_workdays FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.id = $1 AND t.autopilot_id = $2 AND a.workspace_id = $3
 `
@@ -1270,6 +1285,9 @@ func (q *Queries) GetAutopilotTriggerForAutopilot(ctx context.Context, arg GetAu
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
@@ -1402,7 +1420,7 @@ func (q *Queries) GetLatestAutopilotTaskByRun(ctx context.Context, autopilotRunI
 }
 
 const getWebhookTriggerByToken = `-- name: GetWebhookTriggerByToken :one
-SELECT t.id, t.autopilot_id, t.kind, t.enabled, t.cron_expression, t.timezone, t.next_run_at, t.webhook_token, t.label, t.last_fired_at, t.created_at, t.updated_at, t.provider, t.signing_secret, t.event_filters, t.published_by_type, t.published_by_id, t.created_by_type, t.created_by_id, t.schedule_changed_at, a.workspace_id AS autopilot_workspace_id
+SELECT t.id, t.autopilot_id, t.kind, t.enabled, t.cron_expression, t.timezone, t.next_run_at, t.webhook_token, t.label, t.last_fired_at, t.created_at, t.updated_at, t.provider, t.signing_secret, t.event_filters, t.published_by_type, t.published_by_id, t.created_by_type, t.created_by_id, t.schedule_changed_at, t.calendar, t.exclude_holidays, t.exclude_swap_workdays, a.workspace_id AS autopilot_workspace_id
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.kind = 'webhook'
@@ -1430,6 +1448,9 @@ type GetWebhookTriggerByTokenRow struct {
 	CreatedByType        pgtype.Text        `json:"created_by_type"`
 	CreatedByID          pgtype.UUID        `json:"created_by_id"`
 	ScheduleChangedAt    pgtype.Timestamptz `json:"schedule_changed_at"`
+	Calendar             string             `json:"calendar"`
+	ExcludeHolidays      bool               `json:"exclude_holidays"`
+	ExcludeSwapWorkdays  bool               `json:"exclude_swap_workdays"`
 	AutopilotWorkspaceID pgtype.UUID        `json:"autopilot_workspace_id"`
 }
 
@@ -1462,6 +1483,9 @@ func (q *Queries) GetWebhookTriggerByToken(ctx context.Context, webhookToken pgt
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 		&i.AutopilotWorkspaceID,
 	)
 	return i, err
@@ -1830,7 +1854,7 @@ func (q *Queries) ListAutopilotSubscribersForAutopilots(ctx context.Context, dol
 
 const listAutopilotTriggers = `-- name: ListAutopilotTriggers :many
 
-SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at FROM autopilot_trigger
+SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays FROM autopilot_trigger
 WHERE autopilot_id = $1
 ORDER BY created_at ASC
 `
@@ -1868,6 +1892,9 @@ func (q *Queries) ListAutopilotTriggers(ctx context.Context, autopilotID pgtype.
 			&i.CreatedByType,
 			&i.CreatedByID,
 			&i.ScheduleChangedAt,
+			&i.Calendar,
+			&i.ExcludeHolidays,
+			&i.ExcludeSwapWorkdays,
 		); err != nil {
 			return nil, err
 		}
@@ -2014,7 +2041,7 @@ func (q *Queries) ListEnabledAutopilotSchedules(ctx context.Context, autopilotId
 
 const listSchedulableAutopilotTriggers = `-- name: ListSchedulableAutopilotTriggers :many
 
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.calendar, t.exclude_holidays, t.exclude_swap_workdays, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 JOIN workspace w ON w.id = a.workspace_id
@@ -2027,15 +2054,18 @@ ORDER BY t.id
 `
 
 type ListSchedulableAutopilotTriggersRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	AutopilotID       pgtype.UUID        `json:"autopilot_id"`
-	CronExpression    pgtype.Text        `json:"cron_expression"`
-	Timezone          pgtype.Text        `json:"timezone"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	LastFiredAt       pgtype.Timestamptz `json:"last_fired_at"`
-	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
-	QuietHours        []byte             `json:"quiet_hours"`
-	WorkspaceSettings []byte             `json:"workspace_settings"`
+	ID                  pgtype.UUID        `json:"id"`
+	AutopilotID         pgtype.UUID        `json:"autopilot_id"`
+	CronExpression      pgtype.Text        `json:"cron_expression"`
+	Timezone            pgtype.Text        `json:"timezone"`
+	Calendar            string             `json:"calendar"`
+	ExcludeHolidays     bool               `json:"exclude_holidays"`
+	ExcludeSwapWorkdays bool               `json:"exclude_swap_workdays"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	LastFiredAt         pgtype.Timestamptz `json:"last_fired_at"`
+	ScheduleChangedAt   pgtype.Timestamptz `json:"schedule_changed_at"`
+	QuietHours          []byte             `json:"quiet_hours"`
+	WorkspaceSettings   []byte             `json:"workspace_settings"`
 }
 
 // =====================
@@ -2075,6 +2105,9 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 			&i.AutopilotID,
 			&i.CronExpression,
 			&i.Timezone,
+			&i.Calendar,
+			&i.ExcludeHolidays,
+			&i.ExcludeSwapWorkdays,
 			&i.CreatedAt,
 			&i.LastFiredAt,
 			&i.ScheduleChangedAt,
@@ -2092,7 +2125,7 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 }
 
 const listScheduleTriggersForAutopilots = `-- name: ListScheduleTriggersForAutopilots :many
-SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone, calendar, exclude_holidays, exclude_swap_workdays
 FROM autopilot_trigger
 WHERE autopilot_id = ANY($1::uuid[])
   AND kind = 'schedule'
@@ -2101,9 +2134,12 @@ ORDER BY id
 `
 
 type ListScheduleTriggersForAutopilotsRow struct {
-	ID             pgtype.UUID `json:"id"`
-	CronExpression string      `json:"cron_expression"`
-	Timezone       string      `json:"timezone"`
+	ID                  pgtype.UUID `json:"id"`
+	CronExpression      string      `json:"cron_expression"`
+	Timezone            string      `json:"timezone"`
+	Calendar            string      `json:"calendar"`
+	ExcludeHolidays     bool        `json:"exclude_holidays"`
+	ExcludeSwapWorkdays bool        `json:"exclude_swap_workdays"`
 }
 
 // Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
@@ -2118,7 +2154,14 @@ func (q *Queries) ListScheduleTriggersForAutopilots(ctx context.Context, autopil
 	items := []ListScheduleTriggersForAutopilotsRow{}
 	for rows.Next() {
 		var i ListScheduleTriggersForAutopilotsRow
-		if err := rows.Scan(&i.ID, &i.CronExpression, &i.Timezone); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.CronExpression,
+			&i.Timezone,
+			&i.Calendar,
+			&i.ExcludeHolidays,
+			&i.ExcludeSwapWorkdays,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2170,7 +2213,7 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 }
 
 const lockAutopilotTriggerForUpdate = `-- name: LockAutopilotTriggerForUpdate :one
-SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at FROM autopilot_trigger
+SELECT id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays FROM autopilot_trigger
 WHERE id = $1 AND autopilot_id = $2
 FOR NO KEY UPDATE
 `
@@ -2204,6 +2247,9 @@ func (q *Queries) LockAutopilotTriggerForUpdate(ctx context.Context, arg LockAut
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
@@ -2608,7 +2654,7 @@ SET webhook_token = $2,
     updated_at = now()
 WHERE id = $1
   AND kind = 'webhook'
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
+RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays
 `
 
 type RotateAutopilotTriggerWebhookTokenParams struct {
@@ -2643,6 +2689,9 @@ func (q *Queries) RotateAutopilotTriggerWebhookToken(ctx context.Context, arg Ro
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
@@ -2824,7 +2873,7 @@ SET signing_secret = $2,
     updated_at = now()
 WHERE id = $1
   AND kind = 'webhook'
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
+RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays
 `
 
 type SetAutopilotTriggerSigningSecretParams struct {
@@ -2861,6 +2910,9 @@ func (q *Queries) SetAutopilotTriggerSigningSecret(ctx context.Context, arg SetA
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }
@@ -3593,6 +3645,9 @@ UPDATE autopilot_trigger SET
     enabled = COALESCE($2::boolean, enabled),
     cron_expression = COALESCE($3, cron_expression),
     timezone = COALESCE($4, timezone),
+    calendar = COALESCE($5, calendar),
+    exclude_holidays = COALESCE($6, exclude_holidays),
+    exclude_swap_workdays = COALESCE($7, exclude_swap_workdays),
     -- Only schedule edits invalidate history. Renames, publisher changes
     -- and the scheduler's own next_run_at writes must allow normal catch-up.
     -- A timezone change counts only while the column is the effective zone:
@@ -3603,6 +3658,9 @@ UPDATE autopilot_trigger SET
     schedule_changed_at = CASE
       WHEN kind = 'schedule' AND (
         cron_expression IS DISTINCT FROM COALESCE($3, cron_expression)
+        OR calendar IS DISTINCT FROM COALESCE($5, calendar)
+        OR exclude_holidays IS DISTINCT FROM COALESCE($6, exclude_holidays)
+        OR exclude_swap_workdays IS DISTINCT FROM COALESCE($7, exclude_swap_workdays)
         OR (
           (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
             OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
@@ -3612,22 +3670,25 @@ UPDATE autopilot_trigger SET
       ) THEN clock_timestamp()
       ELSE schedule_changed_at
     END,
-    next_run_at = $5,
-    label = COALESCE($6, label),
-    event_filters = COALESCE($7, event_filters),
+    next_run_at = $8,
+    label = COALESCE($9, label),
+    event_filters = COALESCE($10, event_filters),
     updated_at = now()
 WHERE id = $1
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at
+RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id, schedule_changed_at, calendar, exclude_holidays, exclude_swap_workdays
 `
 
 type UpdateAutopilotTriggerParams struct {
-	ID             pgtype.UUID        `json:"id"`
-	Enabled        pgtype.Bool        `json:"enabled"`
-	CronExpression pgtype.Text        `json:"cron_expression"`
-	Timezone       pgtype.Text        `json:"timezone"`
-	NextRunAt      pgtype.Timestamptz `json:"next_run_at"`
-	Label          pgtype.Text        `json:"label"`
-	EventFilters   []byte             `json:"event_filters"`
+	ID                  pgtype.UUID        `json:"id"`
+	Enabled             pgtype.Bool        `json:"enabled"`
+	CronExpression      pgtype.Text        `json:"cron_expression"`
+	Timezone            pgtype.Text        `json:"timezone"`
+	Calendar            pgtype.Text        `json:"calendar"`
+	ExcludeHolidays     pgtype.Bool        `json:"exclude_holidays"`
+	ExcludeSwapWorkdays pgtype.Bool        `json:"exclude_swap_workdays"`
+	NextRunAt           pgtype.Timestamptz `json:"next_run_at"`
+	Label               pgtype.Text        `json:"label"`
+	EventFilters        []byte             `json:"event_filters"`
 }
 
 func (q *Queries) UpdateAutopilotTrigger(ctx context.Context, arg UpdateAutopilotTriggerParams) (AutopilotTrigger, error) {
@@ -3636,6 +3697,9 @@ func (q *Queries) UpdateAutopilotTrigger(ctx context.Context, arg UpdateAutopilo
 		arg.Enabled,
 		arg.CronExpression,
 		arg.Timezone,
+		arg.Calendar,
+		arg.ExcludeHolidays,
+		arg.ExcludeSwapWorkdays,
 		arg.NextRunAt,
 		arg.Label,
 		arg.EventFilters,
@@ -3662,6 +3726,9 @@ func (q *Queries) UpdateAutopilotTrigger(ctx context.Context, arg UpdateAutopilo
 		&i.CreatedByType,
 		&i.CreatedByID,
 		&i.ScheduleChangedAt,
+		&i.Calendar,
+		&i.ExcludeHolidays,
+		&i.ExcludeSwapWorkdays,
 	)
 	return i, err
 }

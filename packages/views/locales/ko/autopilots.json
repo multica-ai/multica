@@ -451,7 +451,9 @@
       "time_every_hours_window": "{{interval}}시간마다",
       "time_every_minute": "매분",
       "time_every_minutes": "{{interval}}분마다",
-      "window": "{{from}}–{{to}}"
+      "window": "{{from}}–{{to}}",
+      "days_workday": "평일(대체 포함)",
+      "days_holiday": "휴일(대체 포함)"
     },
     "countdown": {
       "days_hours": "{{days}}일 {{hours}}시간 {{minutes}}분",
@@ -479,8 +481,51 @@
         "thu": "목요일",
         "fri": "금요일",
         "sat": "토요일"
-      }
-    }
+      },
+      "day_pattern_workday": "평일(대체 포함) — 법정 공휴일 달력을 따릅니다",
+      "day_pattern_holiday": "휴일(대체 포함) — 공휴일 지정의 쉬는 날에만 실행합니다",
+      "holiday_data_status": "공휴일 데이터 커버리지"
+    },
+    "days_workday": "평일(대체 포함)",
+    "days_holiday": "휴일(대체 포함)",
+    "workday_hint": "법정 공휴일에는 실행하지 않고, 대체 출근 주말에는 실행합니다.",
+    "holiday_hint": "법정 공휴일과 연휴 휴일에만 실행하며, 대체 출근 주말에는 실행하지 않습니다.",
+    "cron_holiday_badge": "⊕ 공휴일 달력",
+    "preview": {
+      "adjusted_badge": "대체",
+      "holiday_badge": "휴일",
+      "pending_badge": "미정",
+      "holiday_skip_note": "미리보기 기간 중 법정 공휴일 {{count}}일을 건너뜁니다.",
+      "workday_skip_note": "미리보기 기간 중 대체 출근일 {{count}}일을 건너뜁니다.",
+      "pending_note": "{{date}}부터 월요일~금요일 추정으로 표시되며, 발표 후 자동으로 보정됩니다.",
+      "holiday_stale_note": "{{date}}부터 실행되지 않으며, 발표 후 미리보기가 재개됩니다.",
+      "holiday_unavailable": "공휴일 데이터를 사용할 수 없어 미리볼 수 없습니다. 복구 후 자동으로 보정됩니다."
+    },
+    "exclusions": {
+      "label": "제외할 날짜 (선택)",
+      "holidays": "공휴일 제외",
+      "holidays_hint": "대체 휴일을 포함한 공휴일 달력의 휴일입니다. 일반 주말은 포함하지 않습니다.",
+      "swaps": "대체 근무일 제외",
+      "swaps_hint": "공휴일 일정에 따라 근무일로 변경된 날짜입니다.",
+      "hint": "선택한 요일에서만 제외하며 다른 날짜를 추가하지 않습니다.",
+      "badge": "날짜 제외",
+      "cron_hint": "Cron에는 제외 조건이 포함되지 않습니다. 편집 전에 두 제외 옵션을 해제하세요.",
+      "empty_week": "요일을 하나 이상 선택하세요.",
+      "loading": "달력과 실행 예정 불러오는 중...",
+      "unavailable": "알 수 없는 날짜에는 실행하지 않습니다. 지원 기간에는 정상 실행하며 데이터 복구 후 향후 실행을 재개합니다.",
+      "retry": "재시도",
+      "unsupported": "사용자 지정 Cron 표현식은 제외 날짜 규칙과 함께 편집할 수 없습니다.",
+      "skipped": "창 시작부터 마지막 표시 실행까지: 휴일 {{holidays}}일, 대체 근무일 {{swaps}}일 제외(날짜 기준 중복 제거).",
+      "timezone_hint": "요일과 날짜는 이 시간대를 기준으로 합니다. 달력 지역: 중국.",
+      "no_confirmed_runs": "확인된 실행 예정이 없습니다. 알 수 없는 날짜에는 실행하지 않습니다."
+    },
+    "holiday_data_ok": "중국 공휴일 데이터는 {{date}}까지 갱신되어 있습니다.",
+    "holiday_data_expiring": "공휴일 데이터가 {{date}}에 만료됩니다. 내년 발표를 확인해 주세요.",
+    "holiday_data_stale_title": "{{year}}년 공휴일 지정이 아직 발표되지 않았습니다.",
+    "holiday_data_stale_detail_workday": "{{date}}부터 월요일~금요일 기준으로 실행됩니다(대체·공휴일 미반영). 발표 후 자동으로 갱신됩니다.",
+    "holiday_data_stale_detail_holiday": "{{date}}부터 실행되지 않습니다. 발표 후 자동으로 재개됩니다.",
+    "holiday_data_unavailable_workday": "공휴일 데이터를 가져올 수 없어 미리보기가 부정확할 수 있습니다.",
+    "holiday_data_unavailable_holiday": "공휴일 데이터를 가져올 수 없어 복구될 때까지 실행되지 않습니다."
   },
   "agent_picker": {
     "filter_placeholder": "에이전트 또는 스쿼드 필터...",

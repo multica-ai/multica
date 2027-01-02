@@ -77,6 +77,8 @@ export function describeSchedule(t: AutopilotsT, config: ScheduleConfig): string
 
   clauses.push(describeDays(t, config.days));
 
+  if (config.exclude_holidays) clauses.push(t(($) => $.schedule_editor.exclusions.holidays));
+  if (config.exclude_swap_workdays) clauses.push(t(($) => $.schedule_editor.exclusions.swaps));
   return clauses.join(" · ");
 }
 
@@ -88,6 +90,10 @@ function describeDays(t: AutopilotsT, days: ScheduleConfig["days"]): string {
       return formatDayList(t, days.daysOfWeek);
     case "monthly":
       return t(($) => $.schedule_editor.describe.days_monthly, { day: days.dayOfMonth });
+    case "workday":
+      return t(($) => $.schedule_editor.describe.days_workday);
+    case "holiday":
+      return t(($) => $.schedule_editor.describe.days_holiday);
   }
 }
 

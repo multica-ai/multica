@@ -92,3 +92,18 @@ describe("describeScheduleCompact", () => {
     expect(describeScheduleCompact(en, parseCron("0 9 1-3 2 *", TZ))).toBeNull();
   });
 });
+
+describe("describeSchedule — calendar day patterns", () => {
+  const cases: Array<["en" | "zh-Hans", "workday" | "holiday", string]> = [
+    ["en", "workday", "At 09:00 · Workdays (incl. adjusted)"],
+    ["en", "holiday", "At 09:00 · Holidays (incl. adjusted)"],
+    ["zh-Hans", "workday", "09:00 · 工作日（含调休）"],
+    ["zh-Hans", "holiday", "09:00 · 节假日（含调休）"],
+  ];
+  it.each(cases)("%s/%s → %s", (locale, kind, expected) => {
+    const t = fixedT(locale, locale === "en" ? enAutopilots : zhAutopilots);
+    expect(
+      describeSchedule(t, { ...getDefaultScheduleConfig(TZ), days: { kind } }),
+    ).toBe(expected);
+  });
+});

@@ -444,6 +444,47 @@ describe("parseCron — advanced-only fallback", () => {
   });
 });
 
+describe("cronFields — calendar day patterns", () => {
+  const base = getDefaultScheduleConfig(TZ);
+
+  it("serializes workday as the Monday–Friday skeleton", () => {
+    const fields = cronFields({
+      ...base,
+      time: { kind: "at", time: "09:00" },
+      days: { kind: "workday" },
+    });
+    expect(fields).toBe("0 9 * * 1-5");
+    expect(fields).not.toContain("Holiday");
+  });
+
+  it("serializes holiday as the everyday skeleton", () => {
+    expect(
+      cronFields({
+        ...base,
+        time: { kind: "at", time: "09:00" },
+        days: { kind: "holiday" },
+      }),
+    ).toBe("0 9 * * *");
+  });
+
+  it("reads the workday skeleton back as plain weekly — the skeleton alone is not the calendar", () => {
+    const parsed = parseCron("0 9 * * 1-5", TZ);
+    expect(parsed.days).toEqual({ kind: "weekly", daysOfWeek: [1, 2, 3, 4, 5] });
+  });
+});
+
+describe("calendar identity round trips independently of cron", () => {
+  it.each(["workday", "holiday"] as const)("keeps %s when the wire cron has five fields", async (kind) => {
+    const { parseCalendarSchedule, scheduleCalendar } = await import("./cron-mapping");
+    const expression = kind === "workday" ? "0 9 * * 1-5" : "0 9 * * *";
+    const config = parseCalendarSchedule(expression, "Asia/Shanghai", kind);
+    expect(toCron(config)).toBe(expression);
+    expect(scheduleCalendar(config)).toBe(kind);
+    expect(parseCalendarSchedule(toCron(config), config.timezone, kind)).toEqual(config);
+    expect(scheduleCalendar(parseCalendarSchedule(expression, "Asia/Shanghai", "none"))).toBe("none");
+  });
+});
+
 describe("cronFields — the five-field serialization", () => {
   const base = getDefaultScheduleConfig(TZ);
 
@@ -635,14 +676,14 @@ describe("cronFields — the five-field serialization", () => {
     expect(cronFields({ ...base, raw: "0 9 1,15 * *" })).toBe("0 9 1,15 * *");
   });
 
-  it("serialises weekly with no days to Monday as a safety fallback", () => {
+  it("does not serialize an empty weekly draft as a runnable schedule", () => {
     expect(
       cronFields({
         ...base,
         time: { kind: "at", time: "09:00" },
         days: { kind: "weekly", daysOfWeek: [] },
       }),
-    ).toBe("0 9 * * 1");
+    ).toBe("");
   });
 });
 
@@ -892,5 +933,46 @@ describe("parseCron — timezone prefix extraction", () => {
     const p = parseCron(expr, TZ);
     expect(p.raw).toBe(expr);
     expect(p.timezone).toBe(TZ);
+  });
+});
+
+describe("cronFields — calendar day patterns", () => {
+  const base = getDefaultScheduleConfig(TZ);
+
+  it("serializes workday as the Monday–Friday skeleton", () => {
+    const fields = cronFields({
+      ...base,
+      time: { kind: "at", time: "09:00" },
+      days: { kind: "workday" },
+    });
+    expect(fields).toBe("0 9 * * 1-5");
+    expect(fields).not.toContain("Holiday");
+  });
+
+  it("serializes holiday as the everyday skeleton", () => {
+    expect(
+      cronFields({
+        ...base,
+        time: { kind: "at", time: "09:00" },
+        days: { kind: "holiday" },
+      }),
+    ).toBe("0 9 * * *");
+  });
+
+  it("reads the workday skeleton back as plain weekly — the skeleton alone is not the calendar", () => {
+    const parsed = parseCron("0 9 * * 1-5", TZ);
+    expect(parsed.days).toEqual({ kind: "weekly", daysOfWeek: [1, 2, 3, 4, 5] });
+  });
+});
+
+describe("calendar identity round trips independently of cron", () => {
+  it.each(["workday", "holiday"] as const)("keeps %s when the wire cron has five fields", async (kind) => {
+    const { parseCalendarSchedule, scheduleCalendar } = await import("./cron-mapping");
+    const expression = kind === "workday" ? "0 9 * * 1-5" : "0 9 * * *";
+    const config = parseCalendarSchedule(expression, "Asia/Shanghai", kind);
+    expect(toCron(config)).toBe(expression);
+    expect(scheduleCalendar(config)).toBe(kind);
+    expect(parseCalendarSchedule(toCron(config), config.timezone, kind)).toEqual(config);
+    expect(scheduleCalendar(parseCalendarSchedule(expression, "Asia/Shanghai", "none"))).toBe("none");
   });
 });

@@ -9,7 +9,7 @@ WITH base AS MATERIALIZED (
   source.name AS filter_agent_name,
   CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id=w.workspace_id
    WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND fa.id=ANY(@agent_ids::uuid[])) THEN w.filter_task_id END AS filter_task_id,
-  w.interval_seconds,w.cron_expression,w.timezone,
+  w.interval_seconds,w.cron_expression,w.timezone,w.calendar,
   w.next_fire_at,w.enabled,w.revision,w.disabled_at,w.last_task_id,w.last_error,w.created_at,
   w.expires_at,w.expiry_seconds,w.on_timeout,w.timed_out_at,
   w.condition,w.max_fires,w.fire_count,w.paused_reason,
@@ -46,7 +46,7 @@ LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
  SELECT w.id,w.issue_id,p.title,ws.issue_prefix||'-'||p.number,
   COALESCE(ta.id,leader.id),COALESCE(ta.name,leader.name,''),w.kind,w.mode,w.event_types,NULL::text,
   NULL::uuid,''::text,NULL::uuid,NULL::text,NULL::uuid,
-  NULL::bigint,NULL::text,w.timezone,
+  NULL::bigint,NULL::text,w.timezone,NULL::text,
   NULL::timestamptz,w.enabled,w.revision,w.disabled_at,w.last_task_id,w.last_error,w.created_at,
   NULL::timestamptz,NULL::bigint,NULL::text,NULL::timestamptz,
   w.condition,w.max_fires,w.fire_count,w.paused_reason,

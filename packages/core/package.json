@@ -27,6 +27,7 @@
     "./config": "./config/index.ts",
     "./account-deletion": "./account-deletion/index.ts",
     "./auth": "./auth/index.ts",
+    "./auth/empty-store": "./auth/empty-store.ts",
     "./two-factor": "./two-factor/index.ts",
     "./channel-binding": "./channel-binding/index.ts",
     "./run-verification": "./run-verification/index.ts",

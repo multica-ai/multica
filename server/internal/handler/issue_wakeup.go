@@ -119,6 +119,10 @@ func wakeupError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrWakeupConflict):
 		writeError(w, 409, err.Error())
+	case errors.Is(err, service.ErrWakeupCalendarUnavailable):
+		// Holiday rule whose arrangement holds no covered occurrence; the code
+		// lets the UI point at the calendar status row.
+		writeErrorCode(w, 400, "wakeup_calendar_unavailable", err.Error())
 	case errors.Is(err, service.ErrWakeupInput):
 		writeError(w, 400, err.Error())
 	case errors.Is(err, service.ErrWakeupAgentNotInvocable):

@@ -7,6 +7,8 @@ import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
+  Calendar,
+  CalendarX,
   ChevronDown,
   CircleDashed,
   CircleDot,
@@ -21,6 +23,7 @@ import {
   Zap,
   type IconComponent,
 } from "@multica/ui/icons";
+import { holidayCalendarStatusOptions } from "@multica/core/autopilots/queries";
 import { childIssuesOptions, issueDetailOptions, useCreateIssueWakeup } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { labelListOptions } from "@multica/core/labels/queries";
@@ -54,7 +57,13 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
+import { TimeInput } from "@multica/ui/components/ui/time-input";
+import { useChineseHolidayCalendarEnabled } from "../../common/use-chinese-holiday-calendar";
 import { ActorAvatar } from "../../common/actor-avatar";
+import {
+  HolidayDataStatusRow,
+  calendarCoverageFrom,
+} from "../../common/holiday-calendar-status/holiday-calendar-status";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { useT } from "../../i18n";
@@ -83,6 +92,13 @@ import {
 
 const pillClass =
   "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border border-surface-border bg-surface px-2 text-label outline-none hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring data-popup-open:bg-accent [&_svg]:shrink-0";
+
+/** The recurrences whose firing day the Chinese statutory holiday calendar
+ *  decides. Each sends a `calendar` marker on the rule; the cron text stays a
+ *  plain skeleton. */
+function isCalendarRecurrence(recurrence: WakeupRecurrence): recurrence is "workday" | "holiday" {
+  return recurrence === "workday" || recurrence === "holiday";
+}
 
 /**
  * Lets a member add a wakeup from the issue sidebar. It creates the same rule
@@ -253,6 +269,13 @@ export function WakeupCreateForm({
           <ConditionMenu value={draft.condition} onChange={(condition) => update({ condition })} />
           <ConditionParams draft={draft} workspaceId={workspaceId} issueId={issueId} update={update} onBusy={onBusy} />
         </div>
+        {draft.condition === "recurring" && isCalendarRecurrence(draft.recurrence) && (
+          <>
+            {/* Grid spacer: the note aligns with the pills, not the label. */}
+            <span />
+            <RecurrenceCalendarNote recurrence={draft.recurrence} workspaceId={workspaceId} />
+          </>
+        )}
         <span className="text-label text-muted-foreground">{t(($) => $.wakeups.create.wake)}</span>
         <div className="flex min-w-0 items-center gap-1.5">
           <AgentChoice
@@ -521,16 +544,17 @@ function ConditionParams({
       );
     case "recurring":
       return (
-        <PillMenu
-          label={t(($) => $.wakeups.create.cond_recurring)}
-          value={draft.recurrence}
-          options={[
-            { value: "hourly", label: t(($) => $.wakeups.create.hourly) },
-            { value: "daily", label: t(($) => $.wakeups.create.daily) },
-            { value: "weekdays", label: t(($) => $.wakeups.create.weekdays) },
-          ]}
-          onChange={(recurrence) => update({ recurrence: recurrence as WakeupRecurrence })}
-        />
+        <>
+          <RecurrenceMenu value={draft.recurrence} onChange={(recurrence) => update({ recurrence })} />
+          {/* Hourly is an interval from creation time, not a fixed time. Every
+              other form shares one time field, so switching keeps the time. */}
+          {draft.recurrence !== "hourly" && (
+            <RecurrenceTimePill
+              value={draft.recurrenceTime}
+              onChange={(recurrenceTime) => update({ recurrenceTime })}
+            />
+          )}
+        </>
       );
     case "reply":
       return <ActorChoice workspaceId={workspaceId} value={draft.replyActor} onChange={(replyActor) => update({ replyActor })} />;
@@ -576,6 +600,136 @@ function ConditionParams({
     default:
       return null;
   }
+}
+
+/** Recurrence choices. When Chinese holiday calendar is enabled in account
+ *  preferences, Weekdays is replaced by the statutory Workday option and
+ *  Holiday is added; when disabled, existing calendar selections stay readable
+ *  without exposing new calendar choices. */
+function RecurrenceMenu({
+  value,
+  onChange,
+}: {
+  value: WakeupRecurrence;
+  onChange: (value: WakeupRecurrence) => void;
+}) {
+  const { t } = useT("issues");
+  const { t: tAutopilots } = useT("autopilots");
+  const holidayCalendarEnabled = useChineseHolidayCalendarEnabled();
+  const calendarOptions: { value: WakeupRecurrence; icon: IconComponent; label: string; hint?: string }[] = [
+    {
+      value: "workday",
+      icon: Calendar,
+      label: tAutopilots(($) => $.schedule_editor.describe.days_workday),
+      hint: tAutopilots(($) => $.schedule_editor.workday_hint),
+    },
+    {
+      value: "holiday",
+      icon: CalendarX,
+      label: tAutopilots(($) => $.schedule_editor.describe.days_holiday),
+      hint: tAutopilots(($) => $.schedule_editor.holiday_hint),
+    },
+  ];
+  const weekdayOption: { value: WakeupRecurrence; icon: IconComponent; label: string; hint?: string } = {
+    value: "weekdays",
+    icon: RefreshCw,
+    label: t(($) => $.wakeups.create.weekdays),
+  };
+  const options: { value: WakeupRecurrence; icon: IconComponent; label: string; hint?: string }[] = [
+    { value: "hourly", icon: RefreshCw, label: t(($) => $.wakeups.create.hourly) },
+    { value: "daily", icon: RefreshCw, label: t(($) => $.wakeups.create.daily) },
+    ...(holidayCalendarEnabled
+      ? [
+          ...(value === "weekdays" ? [weekdayOption] : []),
+          ...calendarOptions,
+        ]
+      : [
+          weekdayOption,
+          ...calendarOptions.filter((option) => option.value === value),
+        ]),
+  ];
+  const current = options.find((option) => option.value === value);
+  const CurrentIcon = current?.icon ?? RefreshCw;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<button type="button" className={pillClass} aria-label={`${t(($) => $.wakeups.create.recurrence)}: ${current?.label ?? ""}`} />}>
+        <CurrentIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate">{current?.label}</span>
+        <ChevronDown className="size-3 text-muted-foreground" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-64">
+        <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChange(next as WakeupRecurrence)}>
+          {options.map((option) => {
+            const Icon = option.icon;
+            return (
+              <DropdownMenuRadioItem key={option.value} value={option.value} className="items-start gap-2 py-1.5 data-[checked]:font-medium">
+                <span className="flex h-5 shrink-0 items-center">
+                  <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                </span>
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span>{option.label}</span>
+                  {option.hint && <span className="break-keep text-caption text-muted-foreground">{option.hint}</span>}
+                </span>
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Fixed-time recurrences' HH:MM editor, dressed as a pill. Uses the shared
+ *  TimeInput component for arrow-stepping, typing windows, and clamping. */
+function RecurrenceTimePill({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (time: string) => void;
+}) {
+  const { t } = useT("issues");
+  return (
+    <span
+      role="group"
+      aria-label={t(($) => $.wakeups.create.recurrence_time, { time: value })}
+      className="inline-flex h-7 max-w-full min-w-0 items-center rounded-md border border-surface-border bg-surface outline-none focus-within:outline-2 focus-within:outline-solid focus-within:outline-offset-2 focus-within:outline-ring"
+    >
+      <TimeInput
+        value={value}
+        onChange={onChange}
+        showIcon={false}
+        hourLabel={t(($) => $.wakeups.create.recurrence_time_hour)}
+        minuteLabel={t(($) => $.wakeups.create.recurrence_time_minute)}
+        className="h-7 gap-0 rounded-md border-0 bg-transparent px-1.5 text-label shadow-none hover:bg-transparent focus-within:border-transparent focus-within:ring-0 dark:bg-transparent"
+      />
+    </span>
+  );
+}
+
+/** Rule hint and holiday-data coverage row for calendar recurrences. Mounted
+ *  only when a calendar recurrence is selected, so ordinary frequencies never
+ *  request the calendar status endpoint. */
+function RecurrenceCalendarNote({
+  recurrence,
+  workspaceId,
+}: {
+  recurrence: "workday" | "holiday";
+  workspaceId: string;
+}) {
+  const { t, i18n } = useT("autopilots");
+  const holidayCalendar = useQuery(holidayCalendarStatusOptions(workspaceId));
+  const coverage = calendarCoverageFrom(holidayCalendar);
+  return (
+    <div className="min-w-0 space-y-1">
+      <p className="break-keep text-caption text-muted-foreground">
+        {recurrence === "workday"
+          ? t(($) => $.schedule_editor.workday_hint)
+          : t(($) => $.schedule_editor.holiday_hint)}
+      </p>
+      <HolidayDataStatusRow coverage={coverage} kind={recurrence} locale={i18n.language} />
+    </div>
+  );
 }
 
 function PillMenu({

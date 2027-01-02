@@ -218,6 +218,11 @@
     "auto_open_in_desktop": {
       "title": "Abrir links automaticamente no desktop",
       "hint": "Abre automaticamente no Multica Desktop links de tarefas, chats, projetos e documentos abertos fora do navegador. Salvo neste navegador."
+    },
+    "chinese_holiday_calendar": {
+      "title": "Calendário de feriados da China",
+      "hint": "Mostrar opções de dias úteis, feriados e dias compensatórios oficiais da China nos agendamentos de autopilot e reativações de tarefas. Os agendamentos existentes continuam sendo executados quando desativado.",
+      "sync_failed": "Não foi possível salvar sua preferência de calendário de feriados da China."
     }
   },
   "appearance": {

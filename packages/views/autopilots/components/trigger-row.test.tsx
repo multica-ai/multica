@@ -24,6 +24,11 @@ vi.mock("@multica/core/autopilots/queries", () => ({
     queryFn: async () => ({ next_runs: ["2126-07-14T01:00:00Z"] }),
     retry: false,
   }),
+  holidayCalendarStatusOptions: (wsId: string) => ({
+    queryKey: ["holiday-calendar", wsId],
+    queryFn: async () => ({ available: false }),
+    enabled: false,
+  }),
 }));
 
 vi.mock("@multica/core/autopilots/mutations", () => ({

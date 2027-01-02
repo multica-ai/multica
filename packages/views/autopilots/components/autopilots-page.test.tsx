@@ -26,6 +26,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
     listAutopilots: vi.fn(),
     getAutopilotQuotaUsage: vi.fn(),
     getWorkspaceSubscriptionSummary: vi.fn(),
+    getAutopilot: vi.fn(),
     updateWorkspace: vi.fn(),
     listProjects: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
@@ -33,8 +34,8 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   },
 }));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (selector: (s: { user: { id: string } | null }) => unknown) =>
-    selector({ user: { id: "user-admin" } }),
+  useAuthStore: (selector: (s: { user: { id: string; chinese_holiday_calendar: boolean } | null }) => unknown) =>
+    selector({ user: { id: "user-admin", chinese_holiday_calendar: false } }),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
@@ -148,6 +149,11 @@ beforeEach(() => {
     ],
     total: 4,
   });
+  vi.mocked(api.getAutopilot).mockReset().mockResolvedValue({
+    autopilot: autopilot("a1", "Daily sync", "active"),
+    triggers: [],
+    collaborators: [],
+  } as unknown as Awaited<ReturnType<typeof api.getAutopilot>>);
 });
 
 describe("AutopilotsPage", () => {
@@ -463,5 +469,51 @@ describe("AutopilotsPage", () => {
     } finally {
       mockV1Enabled.current = false;
     }
+  });
+
+  it("keeps schedule summary and date-exclusions badge visible when preference is off", async () => {
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [autopilot("a1", "Holiday aware sync", "active")],
+      total: 1,
+    });
+    vi.mocked(api.getAutopilot).mockResolvedValue({
+      autopilot: autopilot("a1", "Holiday aware sync", "active"),
+      triggers: [
+        {
+          id: "t1",
+          kind: "schedule",
+          enabled: true,
+          cron_expression: "0 9 * * 1,3,5",
+          timezone: "Asia/Shanghai",
+          calendar: "none",
+          exclude_holidays: true,
+          exclude_swap_workdays: true,
+        },
+        {
+          id: "t2",
+          kind: "schedule",
+          enabled: true,
+          cron_expression: "0 9 * * 1-5",
+          timezone: "Asia/Shanghai",
+          calendar: "workday",
+          exclude_holidays: false,
+          exclude_swap_workdays: false,
+        },
+      ],
+      collaborators: [],
+    } as unknown as Awaited<ReturnType<typeof api.getAutopilot>>);
+
+    mount();
+
+    expect(await screen.findByText("Date exclusions")).toBeVisible();
+    const triggerCell = screen.getByText("Schedule").closest("[title]");
+    expect(triggerCell).toHaveAttribute(
+      "title",
+      expect.stringContaining("Exclude holidays"),
+    );
+    expect(triggerCell).toHaveAttribute(
+      "title",
+      expect.stringContaining("Workdays"),
+    );
   });
 });

@@ -128,11 +128,18 @@ func AutopilotScheduleDispatchJob(
 }
 
 // autopilotTriggerConfig is the per-tick view of one trigger that the
-// planner hook needs (cron + timezone + bootstrap floor).
+// planner hook needs (cron + timezone + calendar + bootstrap floor).
 type autopilotTriggerConfig struct {
-	TriggerID         string
-	CronExpression    string
-	Timezone          string
+	TriggerID      string
+	CronExpression string
+	Timezone       string
+	// Calendar is autopilot_trigger.calendar ("none", "workday" or
+	// "holiday"). With a non-none kind the planner filters candidate
+	// occurrences through the holiday arrangement, so a statutory holiday
+	// plans no dispatch while an adjusted working weekend plans one even
+	// though the stored cron's day-of-week text would never produce it.
+	Calendar          string
+	Exclusions        service.WeeklyExclusions
 	CreatedAt         time.Time
 	ScheduleChangedAt time.Time
 	// LastFiredAt is autopilot_trigger.last_fired_at; zero if the
@@ -200,6 +207,12 @@ func autopilotScopes(
 			if r.Timezone.Valid && r.Timezone.String != "" {
 				tz = r.Timezone.String
 			}
+			// Treat any unknown or empty calendar value as none so a drifted
+			// row degrades to the plain cron instead of disappearing.
+			calendar := "none"
+			if service.IsValidCalendarKind(r.Calendar) && r.Calendar != "none" {
+				calendar = r.Calendar
+			}
 			cron := ""
 			if r.CronExpression.Valid {
 				cron = r.CronExpression.String
@@ -222,11 +235,13 @@ func autopilotScopes(
 			wsQuiet := service.ParseWorkspaceAutomationSettings(r.WorkspaceSettings).QuietHours
 			effQuiet, _ := service.ResolveEffectiveQuietHours(r.QuietHours, wsQuiet)
 			next[id] = autopilotTriggerConfig{
-				ScheduleChangedAt: changedAt,
 				TriggerID:         id,
 				CronExpression:    cron,
 				Timezone:          tz,
+				Calendar:          calendar,
+				Exclusions:        service.WeeklyExclusions{ExcludeHolidays: r.ExcludeHolidays, ExcludeSwapWorkdays: r.ExcludeSwapWorkdays},
 				CreatedAt:         createdAt,
+				ScheduleChangedAt: changedAt,
 				LastFiredAt:       lastFiredAt,
 				QuietHours:        effQuiet,
 			}
@@ -261,6 +276,10 @@ func autopilotScopes(
 func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration) func(
 	ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo,
 ) ([]time.Time, error) {
+	// Embedded calendar updates take effect on restart. Never replay dates
+	// predating this scheduler instance when new exclusions depend on that
+	// data.
+	startedAt := time.Now()
 	return func(ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo) ([]time.Time, error) {
 		cfg, ok := cache.get(scope.ID)
 		if !ok {
@@ -330,7 +349,13 @@ func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration)
 			rawAfter = windowFloor.Add(-time.Nanosecond)
 		}
 
-		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, rawAfter, dueBy)
+		if cfg.Exclusions.Enabled() && after.Before(startedAt) {
+			after = startedAt
+		}
+		if rawAfter.Before(after) {
+			rawAfter = after
+		}
+		occs, err := planOccurrencesForTrigger(cfg, rawAfter, dueBy)
 		if err != nil {
 			return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
 		}
@@ -358,7 +383,13 @@ func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration)
 					if after.After(searchAfter) {
 						searchAfter = after
 					}
-					firstOcc, err := service.NextOccurrenceAfterUTC(cfg.CronExpression, cfg.Timezone, searchAfter)
+					var firstOcc time.Time
+					var err error
+					if cfg.Calendar != service.CalendarNone || cfg.Exclusions.Enabled() {
+						firstOcc, err = service.NextOccurrenceWithCalendar(cfg.CronExpression, cfg.Timezone, cfg.Calendar, searchAfter, cfg.Exclusions)
+					} else {
+						firstOcc, err = service.NextOccurrenceAfterUTC(cfg.CronExpression, cfg.Timezone, searchAfter)
+					}
 					if err != nil {
 						return nil, fmt.Errorf("autopilot plans: quiet deferral eval for trigger %s: %w", scope.ID, err)
 					}
@@ -395,6 +426,29 @@ func autopilotScheduleOffset(triggerID, cronExpr string, jitter time.Duration) t
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
 	return now.Sub(planTime) > maxAutopilotScheduleLateness
+}
+
+// planOccurrencesForTrigger enumerates the occurrences a trigger may plan in
+// (after, now]. Triggers without a calendar filter use the plain cron
+// enumeration; calendar-filtered ones run the same half-open window through
+// the holiday arrangement, so a statutory holiday produces no plan and an
+// adjusted working weekend produces one regardless of the stored dow text.
+func planOccurrencesForTrigger(
+	cfg autopilotTriggerConfig, after, now time.Time,
+) ([]time.Time, error) {
+	if (cfg.Calendar == "" || cfg.Calendar == service.CalendarNone) && !cfg.Exclusions.Enabled() {
+		return service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, after, now)
+	}
+	occs, err := service.CalendarOccurrencesUntil(
+		cfg.CronExpression, cfg.Timezone, normalizeStoredCalendar(cfg.Calendar), after, now, cfg.Exclusions)
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]time.Time, 0, len(occs))
+	for _, occ := range occs {
+		plans = append(plans, occ.At)
+	}
+	return plans, nil
 }
 
 // autopilotHandler dispatches one (trigger, planTime) attempt and
@@ -476,7 +530,7 @@ func autopilotHandler(
 			return HandlerResult{}, fmt.Errorf("dispatch for plan: %w", err)
 		}
 
-		if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, in.PlanTime, time.Now(), effQuiet); ok {
+		if next, ok := advancedNextRunWithCalendarAndQuietHours(trigger.CronExpression.String, tz, normalizeStoredCalendar(trigger.Calendar), in.PlanTime, time.Now(), effQuiet, service.WeeklyExclusions{ExcludeHolidays: trigger.ExcludeHolidays, ExcludeSwapWorkdays: trigger.ExcludeSwapWorkdays}); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
 			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
@@ -504,17 +558,29 @@ func autopilotHandler(
 // just fired — even when this app instance's clock lags the DB clock that
 // judged the plan due. Without that floor a sub-second-late local clock
 // could recompute the same slot and the next_run_at staleness bug
-// (MUL-3749) would reappear at the top-of-period boundary. Returns
-// ok=false when the cron/timezone fail to parse, signalling the caller to
-// fall back to a last_fired_at-only bump.
-func advancedNextRun(cronExpr, timezone string, planTime, now time.Time) (time.Time, bool) {
+// (MUL-3749) would reappear at the top-of-period boundary. Calendar-filtered
+// triggers evaluate through the arrangement so the column never points at a
+// day the dispatcher would skip. Returns ok=false when the cron/timezone
+// fail to parse or nothing runs ahead (the holiday kind past coverage),
+// signalling the caller to fall back to a last_fired_at-only bump.
+func advancedNextRun(cronExpr, timezone, calendar string, planTime, now time.Time, exclusions ...service.WeeklyExclusions) (time.Time, bool) {
 	anchor := now
 	if planTime.After(anchor) {
 		anchor = planTime
 	}
-	next, err := service.NextOccurrenceAfterUTC(cronExpr, timezone, anchor)
+	var next time.Time
+	var err error
+	if (calendar == "" || calendar == service.CalendarNone) && (len(exclusions) == 0 || !exclusions[0].Enabled()) {
+		next, err = service.NextOccurrenceAfterUTC(cronExpr, timezone, anchor)
+	} else {
+		next, err = service.NextOccurrenceWithCalendar(cronExpr, timezone, normalizeStoredCalendar(calendar), anchor, exclusions...)
+	}
 	if err != nil {
 		return time.Time{}, false
+	}
+	if next.IsZero() {
+		// New exclusion rules must clear the display after their last covered run.
+		return time.Time{}, len(exclusions) > 0 && exclusions[0].Enabled()
 	}
 	return next, true
 }
@@ -523,15 +589,27 @@ func advancedNextRun(cronExpr, timezone string, planTime, now time.Time) (time.T
 // max(now, planTime) using the same quiet-hours deferral rule as the scheduler
 // (any occurrence inside quiet hours defers to the end of that quiet window).
 func advancedNextRunWithQuietHours(cronExpr, timezone string, planTime, now time.Time, quietHours service.CheckinQuietHours) (time.Time, bool) {
-	anchor := now
-	if planTime.After(anchor) {
-		anchor = planTime
+	return advancedNextRunWithCalendarAndQuietHours(cronExpr, timezone, service.CalendarNone, planTime, now, quietHours)
+}
+
+// advancedNextRunWithCalendarAndQuietHours composes calendar/exclusion filtering
+// with quiet-hours deferral when advancing a trigger's display-only next_run_at.
+func advancedNextRunWithCalendarAndQuietHours(cronExpr, timezone, calendar string, planTime, now time.Time, quietHours service.CheckinQuietHours, exclusions ...service.WeeklyExclusions) (time.Time, bool) {
+	next, ok := advancedNextRun(cronExpr, timezone, calendar, planTime, now, exclusions...)
+	if !ok || next.IsZero() || !quietHours.Enabled {
+		return next, ok
 	}
-	next, err := service.NextAutopilotRunAtUTC(cronExpr, timezone, anchor, quietHours)
-	if err != nil {
-		return time.Time{}, false
+	return quietHours.Next(next), true
+}
+
+// normalizeStoredCalendar maps a stored calendar value onto the known kinds;
+// empty or drifted values read as none so the display advance degrades to
+// the plain cron instead of stalling.
+func normalizeStoredCalendar(calendar string) string {
+	if service.IsValidCalendarKind(calendar) && calendar != "none" {
+		return calendar
 	}
-	return next, true
+	return service.CalendarNone
 }
 
 // parseScopeUUID converts a scope.ID string back into pgtype.UUID.

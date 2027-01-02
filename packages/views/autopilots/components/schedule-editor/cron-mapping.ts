@@ -487,6 +487,8 @@ export function parseCron(expr: string, timezone: string): ScheduleConfig {
  *  verbatim — the embedded zone wins server-side, which is what the text says. */
 export function toCron(config: ScheduleConfig): string {
   const fields = cronFields(config);
+  // Calendar endpoints validate exactly five fields; timezone travels separately.
+  if ((scheduleCalendar(config) !== "none" || config.exclude_holidays || config.exclude_swap_workdays) && !hasTimezonePrefix(fields)) return fields;
   if (hasTimezonePrefix(fields)) return fields;
   // Leading/trailing whitespace would not survive the prefix — robfig (and
   // parseCron) trim the text after the zone, so prefixing would silently edit
@@ -512,9 +514,14 @@ export function cronFields(config: ScheduleConfig): string {
   if (config.days.kind === "monthly") {
     dom = String(config.days.dayOfMonth);
   } else if (config.days.kind === "weekly") {
-    // The editor keeps at least one day selected; serialize defensively to
-    // Monday rather than emit an empty field.
-    dow = config.days.daysOfWeek.length > 0 ? dowFieldFromDays(config.days.daysOfWeek) : "1";
+    // An empty draft is invalid; never turn it into a runnable fallback.
+    if (config.days.daysOfWeek.length === 0) return "";
+    dow = dowFieldFromDays(config.days.daysOfWeek);
+  } else if (config.days.kind === "workday") {
+    // Calendar patterns carry only the run-day skeleton (workday = Mon-Fri,
+    // holiday = every day); the calendar kind itself rides in the trigger's
+    // structured config so plain "1-5" stays mapped to ordinary weekly.
+    dow = "1-5";
   }
 
   const { time } = config;
@@ -548,4 +555,24 @@ export function cronFields(config: ScheduleConfig): string {
     }
   }
   return `${minuteField} ${hourField} ${dom} * ${dow}`;
+}
+
+/** Calendar identity is independent of cron: holiday and daily share fields. */
+export function scheduleCalendar(config: ScheduleConfig): "none" | "workday" | "holiday" {
+  return config.days.kind === "workday" || config.days.kind === "holiday" ? config.days.kind : "none";
+}
+
+export function parseCalendarSchedule(expression: string, timezone: string, calendar?: string | null, exclusions?: Pick<ScheduleConfig, "exclude_holidays" | "exclude_swap_workdays">): ScheduleConfig {
+  const config = { ...parseCron(expression, timezone), ...exclusions };
+  return calendar === "workday" || calendar === "holiday"
+    ? { ...config, days: { kind: calendar } }
+    : config;
+}
+
+/** Every schedule write explicitly acknowledges both flags (including clearing them). */
+export function scheduleExclusions(config: Pick<ScheduleConfig, "exclude_holidays" | "exclude_swap_workdays">) {
+  return {
+    exclude_holidays: config.exclude_holidays === true,
+    exclude_swap_workdays: config.exclude_swap_workdays === true,
+  };
 }

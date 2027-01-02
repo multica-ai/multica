@@ -9,6 +9,9 @@ type AuthStoreInstance = ReturnType<typeof CreateAuthStoreFn>;
 /** Module-level singleton — set once at app boot via `registerAuthStore()`. */
 let _store: AuthStoreInstance | null = null;
 
+/** Internal symbol queried by optional auth consumers in headless test trees. */
+const UNINITIALIZED_AUTH_STORE = Symbol.for("multica.authStore.uninitialized");
+
 /**
  * Register the auth store instance created by the app.
  * Must be called at boot before any component renders.
@@ -32,6 +35,7 @@ export const useAuthStore: AuthStoreInstance = new Proxy(
       return (_store as unknown as (...a: unknown[]) => unknown)(...args);
     },
     get(_target, prop) {
+      if (prop === UNINITIALIZED_AUTH_STORE) return _store === null;
       // Allow property inspection (HMR/React Refresh) before registration
       if (!_store) return undefined;
       return Reflect.get(_store, prop);
