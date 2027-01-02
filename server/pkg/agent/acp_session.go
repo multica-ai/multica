@@ -253,8 +253,10 @@ func acpTurnPromptWithFallback(prompt string, opts ExecOptions, resumeLanded boo
 		return prompt
 	}
 	base := prompt
-	if opts.FreshFallbackPrompt != "" {
-		base = opts.FreshFallbackPrompt
+	if opts.FreshFallbackPrompt != nil {
+		if fallback, _ := opts.FreshFallbackPrompt(); fallback != "" {
+			base = fallback
+		}
 	}
 	if opts.ResumeContinuityNotice != "" {
 		return opts.ResumeContinuityNotice + base

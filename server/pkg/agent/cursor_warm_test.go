@@ -1860,7 +1860,7 @@ func TestCursorFreshFallbackPromptOnSessionLostAndSilentRebind(t *testing.T) {
 			ResumeSessionID:        "ses-acp-lost",
 			ResumeExpected:         true,
 			ResumeContinuityNotice: "[notice]",
-			FreshFallbackPrompt:    "FULL-BASELINE prompt",
+			FreshFallbackPrompt:    func() (string, *SkillInvocation) { return "FULL-BASELINE prompt", nil },
 			Timeout:                10 * time.Second,
 		})
 		if err != nil {
@@ -1913,7 +1913,7 @@ done
 			ResumeSessionID:        "ses-orig-1",
 			ResumeExpected:         true,
 			ResumeContinuityNotice: "[notice] ",
-			FreshFallbackPrompt:    "FULL-BASELINE",
+			FreshFallbackPrompt:    func() (string, *SkillInvocation) { return "FULL-BASELINE", nil },
 			Timeout:                10 * time.Second,
 		})
 		if err != nil {

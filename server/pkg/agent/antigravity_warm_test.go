@@ -2806,7 +2806,7 @@ done
 		ResumeSessionID:        "agy-orig-1",
 		ResumeExpected:         true,
 		ResumeContinuityNotice: "[notice] ",
-		FreshFallbackPrompt:    "FULL-BASELINE",
+		FreshFallbackPrompt:    func() (string, *SkillInvocation) { return "FULL-BASELINE", nil },
 		Timeout:                10 * time.Second,
 	})
 	if err != nil {

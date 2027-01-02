@@ -281,10 +281,13 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 				freshOpts.ResumeSessionID = ""
 				freshOpts.ResumeExpected = false
 				freshOpts.ResumeContinuityNotice = ""
-				freshOpts.FreshFallbackPrompt = ""
+				freshOpts.FreshFallbackPrompt = nil
 				freshPrompt := prompt
-				if opts.FreshFallbackPrompt != "" {
-					freshPrompt = opts.FreshFallbackPrompt
+				if opts.FreshFallbackPrompt != nil {
+					if fallback, skill := opts.FreshFallbackPrompt(); fallback != "" {
+						freshPrompt = fallback
+						freshOpts.SkillInvocation = skill
+					}
 				}
 				if opts.ResumeContinuityNotice != "" {
 					freshPrompt = opts.ResumeContinuityNotice + "\n\n" + freshPrompt
