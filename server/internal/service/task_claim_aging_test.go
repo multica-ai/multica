@@ -215,6 +215,7 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		`CREATE TABLE agent_task_queue (LIKE public.agent_task_queue INCLUDING ALL)`,
 		`CREATE TABLE issue_wakeup (LIKE public.issue_wakeup INCLUDING ALL)`,
 		`CREATE TABLE agent_user_runtime_config (LIKE public.agent_user_runtime_config INCLUDING ALL)`,
+		`CREATE TABLE member (LIKE public.member INCLUDING ALL)`,
 		`INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, status, visibility)
 		 SELECT ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid, ('00000000-0000-0000-0003-' || lpad(to_hex(g), 12, '0'))::uuid, 'runtime', 'local', 'claude', 'online', 'private'
 		 FROM generate_series(0, 22) g`,
@@ -231,7 +232,7 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at)
 		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex(k), 12, '0'))::uuid, '` + runtimeID(0) + `', 'queued', 2, now() - k * interval '1 minute'
 		 FROM generate_series(0, 1) k`,
-		`ANALYZE agent_runtime, agent, agent_task_queue, issue_wakeup, agent_user_runtime_config`,
+		`ANALYZE agent_runtime, agent, agent_task_queue, issue_wakeup, agent_user_runtime_config, member`,
 	} {
 		if _, err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)

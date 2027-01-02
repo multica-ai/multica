@@ -127,6 +127,26 @@ func TestRunPrincipalsFallsBackToAccountableUser(t *testing.T) {
 	if got[0] != p1Member {
 		t.Fatalf("originator must win over accountable: %v", got)
 	}
+	if len(got) != 2 {
+		t.Fatalf("without execution_member_user_id want 2 principals, got %v", got)
+	}
+	execMember := nonMember
+	got = RunPrincipals(db.AgentTaskQueue{
+		OriginatorUserID:  p1Member,
+		AccountableUserID: owner,
+		Context:           []byte(`{"execution_member_user_id":"00000000-0000-0000-0000-000000000003"}`),
+	}, owner)
+	if len(got) != 3 || got[2] != execMember {
+		t.Fatalf("execution_member_user_id must be included in principals: %v", got)
+	}
+	got = RunPrincipals(db.AgentTaskQueue{
+		OriginatorUserID:  p1Member,
+		AccountableUserID: owner,
+		Context:           []byte(`{"execution_member_user_id":"00000000-0000-0000-0000-000000000002"}`),
+	}, owner)
+	if len(got) != 2 {
+		t.Fatalf("duplicate execution_member_user_id should not be appended: %v", got)
+	}
 }
 
 func TestGuestSeesOnlyItsProjects(t *testing.T) {

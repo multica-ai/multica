@@ -2807,7 +2807,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 				continue
 			}
 			switch res.reason {
-			case ReasonAgentRuntimeRequired, ReasonRuntimeUnusable, ReasonRuntimeProfileMissing, ReasonRuntimeAccessDenied:
+			case ReasonAgentRuntimeRequired, ReasonRuntimeUnusable, ReasonRuntimeProfileMissing, ReasonRuntimeAccessDenied, ReasonProjectAccessBlocked:
 				coveredAgents[agentID] = struct{}{}
 				outcomes = append(outcomes, CommentTriggerOutcome{
 					TargetType: "agent",
@@ -3106,7 +3106,8 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				if err != nil {
 					slog.Warn("register planned comment failed",
 						"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "error", err)
-					return DispatchBlocked, ReasonInternalError, true
+					reason, retry := commentDeliveryEnqueueFailure(err)
+					return DispatchBlocked, reason, retry
 				}
 				if registered {
 					return DispatchDeferred, ReasonDeferred, false
@@ -3465,6 +3466,10 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 				requiredRuntimeID = src.RuntimeID
 				params.RequiredRuntimeID = requiredRuntimeID
 			}
+			var defaultOwner pgtype.UUID
+			if !sourceTaskID.Valid && h.TaskService != nil {
+				defaultOwner = h.TaskService.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+			}
 			// Continuing an authorized task keeps its machine, catalog snapshot,
 			// and execution attribution. An explicit personal selection may move it,
 			// while an explicit source-task continuation only folds into a non-shared
@@ -3482,11 +3487,27 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 					if fresh.RuntimeID != requiredRuntimeID {
 						return service.ErrCommentDeliveryChanged
 					}
+				} else if defaultOwner.Valid {
+					if ownerErr := service.ValidateIssueSmartRuntimeOwner(ctx, q, issue, defaultOwner); ownerErr != nil {
+						return ownerErr
+					}
 				}
 				params.HeadSha = currentHead
 				var writeErr error
 				row, writeErr = q.MergeCommentIntoPendingTask(ctx, params)
-				return writeErr
+				if writeErr != nil {
+					return writeErr
+				}
+				execOwner := service.TaskContextExecutionMember(row)
+				if !execOwner.Valid {
+					execOwner = row.OriginatorUserID
+				}
+				if execOwner.Valid {
+					if ownerErr := service.ValidateIssueSmartRuntimeOwner(ctx, q, issue, execOwner); ownerErr != nil {
+						return ownerErr
+					}
+				}
+				return nil
 			})
 			if err != nil {
 				if isNotFound(err) {
@@ -3635,8 +3656,17 @@ func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue
 	if trigger.Agent.ShareRuntime {
 		targetRuntimeID = trigger.Agent.RuntimeID
 	}
+	var defaultOwner pgtype.UUID
+	if !trigger.Agent.ShareRuntime && !runtimeOriginatorOverride.Valid && !runtimeSourceTaskID.Valid && h.TaskService != nil {
+		defaultOwner = h.TaskService.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+	}
 	var row db.RegisterPlannedCommentForActiveTaskRow
 	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, targetRuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+		if defaultOwner.Valid {
+			if ownerErr := service.ValidateIssueSmartRuntimeOwner(ctx, q, issue, defaultOwner); ownerErr != nil {
+				return ownerErr
+			}
+		}
 		params.HeadSha = currentHead
 		var writeErr error
 		row, writeErr = q.RegisterPlannedCommentForActiveTask(ctx, params)

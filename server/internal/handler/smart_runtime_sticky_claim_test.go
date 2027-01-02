@@ -202,7 +202,7 @@ func TestSmartRuntimeContinuationPinsLatestRunMachine(t *testing.T) {
 	agentID := dbfx.Agent(t, "pin-review-agent", "", testutil.Cols{
 		"share_runtime": false, "recommended_cli": "codex", "owner_id": templateOwner,
 	})
-	issueID := dbfx.Issue(t, "Pin continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
+	issueID := dbfx.Issue(t, "Pin continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID, "creator_id": runOwner})
 
 	// The run: claimed and delivered on machine A.
 	sourceID := dbfx.Task(t, agentID, testutil.Cols{
@@ -254,7 +254,7 @@ func TestSmartRuntimeContinuationScopesToTargetAgent(t *testing.T) {
 	reviewID := dbfx.Agent(t, "review-helper", "", testutil.Cols{
 		"share_runtime": false, "recommended_cli": "claude", "owner_id": templateOwner,
 	})
-	issueID := dbfx.Issue(t, "Scoped continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": studioID})
+	issueID := dbfx.Issue(t, "Scoped continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": studioID, "creator_id": runOwner})
 
 	// Studio Helper ran on the Codex machine, then Review Helper ran on the
 	// Claude machine — the newest run on this issue belongs to the OTHER agent.
@@ -300,7 +300,7 @@ func TestSmartRuntimeContinuationAdoptsRunSnapshot(t *testing.T) {
 	agentID := dbfx.Agent(t, "snapshot-review-agent", "", testutil.Cols{
 		"share_runtime": false, "recommended_cli": "codex", "owner_id": templateOwner,
 	})
-	issueID := dbfx.Issue(t, "Snapshot continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
+	issueID := dbfx.Issue(t, "Snapshot continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID, "creator_id": runOwner})
 
 	// The run: Codex machine, gpt-5.4.
 	dbfx.Task(t, agentID, testutil.Cols{
@@ -349,7 +349,7 @@ func TestSmartRuntimeContinuationMatchesFrontendSort(t *testing.T) {
 	agentID := dbfx.Agent(t, "sort-review-agent", "", testutil.Cols{
 		"share_runtime": false, "recommended_cli": "codex", "owner_id": templateOwner,
 	})
-	issueID := dbfx.Issue(t, "Sort continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
+	issueID := dbfx.Issue(t, "Sort continuation", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID, "creator_id": runOwner})
 
 	// Thread 1: enqueued first, claimed (started) last — the popover's pick.
 	dbfx.Task(t, agentID, testutil.Cols{
@@ -483,5 +483,44 @@ func TestSmartRuntimeContinuationHonorsExplicitSource(t *testing.T) {
 	_, err = testHandler.TaskService.EnqueueCommentTaskWithStickySource(ctx, issue, parseUUID(agentID), pgtype.UUID{}, pgtype.UUID{}, parseUUID(undispatchedID), service.OriginNamed)
 	if err == nil {
 		t.Fatal("a stale pick must be refused, not silently re-resolved")
+	}
+}
+
+// A plain follow-up stays on the issue creator's smart runtime even after
+// another member ran a one-shot task on the same issue.
+func TestSmartRuntimeContinuationStaysOnCreatorAfterOtherMemberRun(t *testing.T) {
+	ctx := t.Context()
+	creator := dbfx.User(t, "Creator Owner", "creator-keep@example.test")
+	dbfx.Member(t, testWorkspaceID, creator, "member")
+	other := dbfx.User(t, "Other Member", "other-oneshot@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	creatorMachine := dbfx.Runtime(t, "Creator Codex machine", testutil.Cols{"provider": "codex", "owner_id": creator})
+	otherMachine := dbfx.Runtime(t, "Other Codex machine", testutil.Cols{"provider": "codex", "owner_id": other})
+	agentID := dbfx.Agent(t, "creator-keep-agent", "", testutil.Cols{
+		"share_runtime": false, "recommended_cli": "codex", "owner_id": creator,
+	})
+	issueID := dbfx.Issue(t, "Keep creator runtime", testutil.Cols{
+		"assignee_type": "agent", "assignee_id": agentID, "creator_id": creator,
+	})
+
+	dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": otherMachine, "issue_id": issueID, "status": "completed",
+		"originator_user_id": other, "accountable_user_id": other,
+		"runtime_config_source": "recommended_match", "dispatched_at": testutil.Raw("now()"),
+	})
+
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := testHandler.TaskService.EnqueueTaskForMention(ctx, issue, parseUUID(agentID), pgtype.UUID{}, service.OriginNamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if util.UUIDToString(task.RuntimeID) != creatorMachine {
+		t.Fatalf("continuation runtime = %s, want creator machine %s", util.UUIDToString(task.RuntimeID), creatorMachine)
+	}
+	if claimed, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(creatorMachine)); err != nil || claimed == nil || claimed.ID != task.ID {
+		t.Fatalf("creator machine failed to claim continuation (task=%v, err=%v)", claimed != nil, err)
 	}
 }

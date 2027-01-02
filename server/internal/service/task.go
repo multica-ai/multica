@@ -881,6 +881,36 @@ func (s *TaskService) EnqueueCommentTaskWithStickySource(ctx context.Context, is
 // for a continuation (deleted, never dispatched, or switched strategies).
 var ErrStickySourceUnavailable = errors.New("the selected run is no longer available; re-open the @ menu and pick the current task again")
 
+// ValidateIssueSmartRuntimeOwner verifies that ownerUserID (the member whose
+// smart runtime will execute a run on issue) is still an active non-guest
+// workspace member with access to issue.ProjectID.
+func ValidateIssueSmartRuntimeOwner(ctx context.Context, q *db.Queries, issue db.Issue, ownerUserID pgtype.UUID) error {
+	if !ownerUserID.Valid {
+		return nil
+	}
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      ownerUserID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return newRuntimeConfigResolutionError(RuntimeConfigResolutionNoUserRuntime, nil)
+		}
+		return fmt.Errorf("verify smart runtime owner membership: %w", err)
+	}
+	if projectaccess.IsGuestRole(member.Role) {
+		return ErrProjectAccessDenied
+	}
+	hidden, err := projectaccess.ForMember(ctx, q, member)
+	if err != nil {
+		return fmt.Errorf("resolve smart runtime owner project access: %w", err)
+	}
+	if !hidden.CanSeeProject(issue.ProjectID) {
+		return ErrProjectAccessDenied
+	}
+	return nil
+}
+
 // ValidateStickyContinuationSourceOwner resolves the human runtime owner of
 // an explicitly selected sticky continuation source task and verifies that
 // owner is still an active non-guest workspace member with access to the
@@ -893,25 +923,8 @@ func ValidateStickyContinuationSourceOwner(ctx context.Context, q *db.Queries, i
 	if !ownerUserID.Valid {
 		return pgtype.UUID{}, nil
 	}
-	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID:      ownerUserID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return pgtype.UUID{}, newRuntimeConfigResolutionError(RuntimeConfigResolutionNoUserRuntime, nil)
-		}
-		return pgtype.UUID{}, fmt.Errorf("verify sticky runtime owner membership: %w", err)
-	}
-	if projectaccess.IsGuestRole(member.Role) {
-		return pgtype.UUID{}, ErrProjectAccessDenied
-	}
-	hidden, err := projectaccess.ForMember(ctx, q, member)
-	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("resolve sticky runtime owner project access: %w", err)
-	}
-	if !hidden.CanSeeProject(issue.ProjectID) {
-		return pgtype.UUID{}, ErrProjectAccessDenied
+	if err := ValidateIssueSmartRuntimeOwner(ctx, q, issue, ownerUserID); err != nil {
+		return pgtype.UUID{}, err
 	}
 	return ownerUserID, nil
 }
@@ -2101,6 +2114,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
 		stickyInheritance = stickyInheritanceMarker(taskID, src.RuntimeID, src.SourceTaskID)
 	} else {
+		if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, runtimeOriginatorUserID); err != nil {
+				return db.AgentTaskQueue{}, err
+			}
+		}
 		effective, err = s.resolveTaskRuntimeConfig(ctx, agent, runtimeOriginatorUserID, allowRuntimeOffline)
 		if err != nil {
 			return db.AgentTaskQueue{}, err
@@ -2191,6 +2209,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, effective.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+				if ownerErr := ValidateIssueSmartRuntimeOwner(ctx, q, issue, runtimeOriginatorUserID); ownerErr != nil {
+					return ownerErr
+				}
+			}
 			createParams.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, createParams); writeErr != nil {
@@ -2405,6 +2428,11 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		adoptStickySnapshot(&effective, src.SourceTaskID, src.RuntimeID, src.RuntimeName, src.EffectiveModel, src.EffectiveThinkingLevel, src.EffectiveServiceTier, src.EffectiveRuntimeConfig, src.EffectiveMaxConcurrentTasks, src.RuntimeConfigSource)
 		stickyInheritance = stickyInheritanceMarker(mentionTaskID, src.RuntimeID, src.SourceTaskID)
 	} else {
+		if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, runtimeOriginatorUserID); err != nil {
+				return db.AgentTaskQueue{}, err
+			}
+		}
 		effective, err = s.resolveTaskRuntimeConfig(ctx, agent, runtimeOriginatorUserID, allowRuntimeOffline)
 		if err != nil {
 			return db.AgentTaskQueue{}, err
@@ -2470,6 +2498,11 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, effective.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if !agent.ShareRuntime && runtimeOriginatorUserID.Valid {
+				if ownerErr := ValidateIssueSmartRuntimeOwner(ctx, q, issue, runtimeOriginatorUserID); ownerErr != nil {
+					return ownerErr
+				}
+			}
 			params.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
@@ -7609,7 +7642,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 	}
 	if err := guardAutoRetry(ctx, qtx, parent); err != nil {
-		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) {
+		_, _, isResolution := RuntimeConfigResolutionFromError(err)
+		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) || errors.Is(err, ErrProjectAccessDenied) || isResolution {
 			slog.Info("task auto-retry skipped: issue does not run",
 				"parent_task_id", util.UUIDToString(parent.ID),
 				"issue_id", util.UUIDToString(parent.IssueID),
@@ -7875,13 +7909,23 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 	// so a since-reassigned issue can't be used to re-fire a private agent the
 	// operator may only view. A block fails closed: no prior task is cancelled,
 	// no new task is created.
-	if canInvoke != nil {
-		targetAgent, err := s.Queries.GetAgent(ctx, agentID)
-		if err != nil {
-			return nil, fmt.Errorf("load target agent: %w", err)
+	targetAgent, err := s.Queries.GetAgent(ctx, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("load target agent: %w", err)
+	}
+	if canInvoke != nil && !canInvoke(targetAgent) {
+		return nil, ErrRerunInvokeNotAllowed
+	}
+	if !targetAgent.ShareRuntime {
+		rerunSubject := s.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+		if !rerunSubject.Valid {
+			rerunSubject = s.latestIssueTaskRuntimeOriginator(ctx, issue.ID)
 		}
-		if !canInvoke(targetAgent) {
-			return nil, ErrRerunInvokeNotAllowed
+		if !rerunSubject.Valid {
+			rerunSubject = actorUserID
+		}
+		if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, issue, rerunSubject); err != nil {
+			return nil, err
 		}
 	}
 
@@ -8973,6 +9017,14 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		var executionMemberUserID pgtype.UUID
 		if !target.agent.ShareRuntime && runtimeSubject.Valid && runtimeSubject != originator {
 			executionMemberUserID = runtimeSubject
+		}
+		if !target.agent.ShareRuntime && runtimeSubject.Valid {
+			if err := ValidateIssueSmartRuntimeOwner(ctx, s.Queries, target.issue, runtimeSubject); err != nil {
+				if errors.Is(err, ErrProjectAccessDenied) {
+					return delegatedFailureRecoveryCovered, nil
+				}
+				return delegatedFailureRecoveryCovered, err
+			}
 		}
 		effective, err := s.resolveTaskRuntimeConfig(ctx, target.agent, runtimeSubject, allowRuntimeOffline)
 		if err != nil {

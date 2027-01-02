@@ -598,3 +598,111 @@ func TestDepartedMemberFailsClosedStickyScopingAndPrivateClaim(t *testing.T) {
 		t.Fatalf("departed member resolution = (%v, %v, %v), want no_user_runtime", status, isRes, resolveErr)
 	}
 }
+
+func TestRevokedPrivateProjectRuntimeOwnerSkipsRecoveryAndAutoRetry(t *testing.T) {
+	pool := sharedTestPool(t)
+	ctx := context.Background()
+	q := db.New(pool)
+	fx := seedRuntimeOwnerTestFixture(t, pool)
+	svc := NewTaskService(q, pool, nil, events.New())
+	svc.TxStarter = pool
+
+	var projectID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO project (workspace_id, title, visibility, lead_type, lead_id, creator_type, creator_id)
+		VALUES ($1, 'ro private revoke proj', 'private', 'member', $2, 'member', $2)
+		RETURNING id
+	`, fx.workspaceID, fx.creatorID).Scan(&projectID); err != nil {
+		t.Fatalf("seed private project: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupROTestRows(t, context.Background(), pool, "ro private project", `DELETE FROM project WHERE id = $1`, projectID)
+	})
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO project_member (workspace_id, project_id, user_id, added_by)
+		VALUES ($1, $2, $3, $3)
+	`, fx.workspaceID, projectID, fx.creatorID); err != nil {
+		t.Fatalf("add creator to private project: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE issue SET project_id = $2 WHERE id = $1`, fx.issue.ID, projectID); err != nil {
+		t.Fatalf("attach issue to private project: %v", err)
+	}
+	issue, err := q.GetIssue(ctx, fx.issue.ID)
+	if err != nil {
+		t.Fatalf("reload issue: %v", err)
+	}
+	agent, err := q.GetAgent(ctx, fx.smartAgentA)
+	if err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+
+	// Seed a failed task whose execution/override member is collabID (NOT in private project).
+	var sourceTaskID, failedTaskID, recoveryCommentID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, trigger_comment_id,
+			originator_user_id, accountable_user_id, runtime_config_source, completed_at
+		) VALUES ($1, $2, $3, 'completed', 0, $4, $5, $5, 'user_override', now())
+		RETURNING id
+	`, fx.smartAgentA, fx.creatorRuntimeID, issue.ID, fx.seedCommentID, fx.creatorID).Scan(&sourceTaskID); err != nil {
+		t.Fatalf("seed source task: %v", err)
+	}
+	sourceTask, err := q.GetAgentTask(ctx, util.MustParseUUID(sourceTaskID))
+	if err != nil {
+		t.Fatalf("load source task: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, trigger_comment_id,
+			originator_user_id, accountable_user_id, runtime_config_source,
+			failure_reason, attempt, max_attempts, context
+		) VALUES (
+			$1, $2, $3, 'failed', 0, $4, $5::uuid, $5::uuid, 'user_override',
+			'provider_network', 1, 3,
+			jsonb_build_object('execution_member_user_id', $6::text, 'runtime_override_user_id', $6::text)
+		) RETURNING id
+	`, fx.smartAgentA, fx.collabRuntimeID, issue.ID, fx.collabCommentID, fx.creatorID, fx.collabID).Scan(&failedTaskID); err != nil {
+		t.Fatalf("seed failed task: %v", err)
+	}
+	failedTask, err := q.GetAgentTask(ctx, util.MustParseUUID(failedTaskID))
+	if err != nil {
+		t.Fatalf("load failed task: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content)
+		VALUES ($1, $2, 'system', $3, 'recovery after revoke') RETURNING id
+	`, issue.ID, fx.workspaceID, fx.smartAgentA).Scan(&recoveryCommentID); err != nil {
+		t.Fatalf("seed recovery comment: %v", err)
+	}
+	recoveryComment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		ID:          util.MustParseUUID(recoveryCommentID),
+		WorkspaceID: fx.workspaceID,
+	})
+	if err != nil {
+		t.Fatalf("load recovery comment: %v", err)
+	}
+
+	// 1. Delegated failure recovery refuses to enqueue for revoked runtime owner.
+	outcome, err := svc.dispatchDelegatedFailureRecovery(ctx, &delegatedFailureRecoveryTarget{
+		failed:  failedTask,
+		source:  sourceTask,
+		issue:   issue,
+		agent:   agent,
+		comment: recoveryComment,
+	}, pgtype.UUID{})
+	if err != nil {
+		t.Fatalf("dispatchDelegatedFailureRecovery returned error: %v", err)
+	}
+	if outcome != delegatedFailureRecoveryCovered {
+		t.Fatalf("recovery outcome = %v, want covered (skipped)", outcome)
+	}
+
+	// 2. MaybeRetryFailedTask refuses to create retry for revoked execution member.
+	retryChild, err := svc.MaybeRetryFailedTask(ctx, failedTask)
+	if err != nil {
+		t.Fatalf("MaybeRetryFailedTask returned error: %v", err)
+	}
+	if retryChild != nil {
+		t.Fatalf("expected no retry task for revoked runtime owner, got %s", util.UUIDToString(retryChild.ID))
+	}
+}

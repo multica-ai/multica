@@ -1071,9 +1071,12 @@ func TestSmartRuntimeStaleSourcePickRejectedWhenOtherMemberQueued(t *testing.T) 
 		if w := completeTaskAsUser(t, other, claimedB.ID, "done"); w.Code != http.StatusOK {
 			t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
 		}
-		followUp := claimTaskByRuntimeAsUser(t, other, runtimeB)
+		if extraB := claimTaskByRuntimeAsUser(t, other, runtimeB); extraB != nil {
+			t.Fatalf("member B unexpectedly claimed creator's follow-up task %s (trigger=%v)", extraB.ID, extraB.TriggerCommentID)
+		}
+		followUp := claimTaskByRuntimeAsUser(t, testUserID, runtimeA)
 		if followUp == nil {
-			t.Fatal("expected valid sibling follow-up to be delivered after completion")
+			t.Fatal("expected valid sibling follow-up to be delivered on issue creator's runtime after completion")
 		}
 		if followUp.TriggerCommentID == nil || *followUp.TriggerCommentID != validFollowUp.ID {
 			t.Fatalf("follow-up trigger=%v, want %s", followUp.TriggerCommentID, validFollowUp.ID)

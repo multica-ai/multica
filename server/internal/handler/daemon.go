@@ -6258,6 +6258,10 @@ func (h *Handler) markStickyRuntimeInheritance(ctx context.Context, issue db.Iss
 			"comment_id", uuidToString(commentID), "error", err)
 		return
 	}
+	followUp, err := qtx.GetAgentTask(ctx, followUpID)
+	if err != nil || followUp.RuntimeID != sourceTask.RuntimeID {
+		return
+	}
 	if _, err := qtx.MarkTaskStickyRuntimeInheritance(ctx, db.MarkTaskStickyRuntimeInheritanceParams{
 		TaskID:       followUpID,
 		SourceTaskID: sourceTask.ID,

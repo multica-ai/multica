@@ -21,6 +21,7 @@ package projectaccess
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -214,11 +215,39 @@ func ForPrincipals(ctx context.Context, q Querier, workspaceID pgtype.UUID, prin
 
 // RunPrincipals returns the humans that bound an agent run's access: the
 // run's originator (falling back to its accountable user, which is how
-// owner_fallback and autopilot runs record their human) and the agent owner.
+// owner_fallback and autopilot runs record their human), the agent owner, and
+// any distinct execution_member_user_id stamped for a smart-runtime run.
 func RunPrincipals(task db.AgentTaskQueue, agentOwnerID pgtype.UUID) []pgtype.UUID {
 	originator := task.OriginatorUserID
 	if !originator.Valid {
 		originator = task.AccountableUserID
 	}
-	return []pgtype.UUID{originator, agentOwnerID}
+	principals := []pgtype.UUID{originator, agentOwnerID}
+	if execMember := taskContextExecutionMember(task.Context); execMember.Valid && execMember != originator && execMember != agentOwnerID {
+		principals = append(principals, execMember)
+	}
+	return principals
+}
+
+func taskContextExecutionMember(raw []byte) pgtype.UUID {
+	if len(raw) == 0 {
+		return pgtype.UUID{}
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(raw, &payload) != nil {
+		return pgtype.UUID{}
+	}
+	field, ok := payload["execution_member_user_id"]
+	if !ok || len(field) == 0 {
+		return pgtype.UUID{}
+	}
+	var value string
+	if json.Unmarshal(field, &value) != nil || value == "" {
+		return pgtype.UUID{}
+	}
+	var id pgtype.UUID
+	if err := id.Scan(value); err != nil || !id.Valid {
+		return pgtype.UUID{}
+	}
+	return id
 }

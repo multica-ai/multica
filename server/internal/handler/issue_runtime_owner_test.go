@@ -483,3 +483,204 @@ func TestResetNullRuntimeOwnerToDefaultAdvancesUpdatedAt(t *testing.T) {
 		t.Fatal("expected explicit NULL -> default reset to advance runtime_owner_updated_at")
 	}
 }
+
+func TestRevokedPrivateProjectDefaultRuntimeOwnerBlockedAcrossAllPaths(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+
+	alice := createRuntimeLocalSkillTestMember(t, "member")
+	aliceRuntime := createRuntimeLocalSkillTestRuntime(t, alice)
+	bob := createRuntimeLocalSkillTestMember(t, "member")
+	bobRuntime := createRuntimeLocalSkillTestRuntime(t, bob)
+	agentID := seedRuntimeOwnerSmartAgent(t, alice, nil, "Private Revoke Agent")
+	seedRuntimeOwnerUserConfig(t, agentID, alice, aliceRuntime)
+	seedRuntimeOwnerUserConfig(t, agentID, bob, bobRuntime)
+
+	var projectID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO project (workspace_id, title, visibility, lead_type, lead_id, creator_type, creator_id)
+		VALUES ($1, 'private runtime revoke proj', 'private', 'member', $2, 'member', $2)
+		RETURNING id
+	`, testWorkspaceID, alice).Scan(&projectID); err != nil {
+		t.Fatalf("seed private project: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1`, projectID)
+	})
+	for _, memberID := range []string{alice, bob} {
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO project_member (workspace_id, project_id, user_id, added_by)
+			VALUES ($1, $2, $3, $4)
+		`, testWorkspaceID, projectID, memberID, alice); err != nil {
+			t.Fatalf("add %s to private project: %v", memberID, err)
+		}
+	}
+
+	assertBlockedOutcome := func(t *testing.T, label string, outcomes []CommentTriggerOutcome) {
+		t.Helper()
+		for _, o := range outcomes {
+			if o.TargetID == agentID && o.Status == DispatchBlocked && o.ReasonCode == ReasonProjectAccessBlocked && o.Source == commentTriggerSourceIssueAssignee {
+				return
+			}
+		}
+		t.Fatalf("%s: expected blocked/%s issue_assignee outcome, got %+v", label, ReasonProjectAccessBlocked, outcomes)
+	}
+
+	// Case 1: no prior task history — Bob sets runtime_owner_user_id="me", then Alice removes Bob from project.
+	issueNoHist := seedRuntimeOwnerIssue(t, alice, agentID, "todo")
+	if _, err := testPool.Exec(ctx, `UPDATE issue SET project_id = $2 WHERE id = $1`, issueNoHist, projectID); err != nil {
+		t.Fatalf("attach no-history issue to private project: %v", err)
+	}
+	setBobReq := newRequestAsUser(bob, http.MethodPut, "/api/issues/"+issueNoHist, map[string]any{
+		"runtime_owner_user_id": "me",
+	})
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(setBobReq, "id", issueNoHist)).Want(http.StatusOK)
+
+	// Case 2: with prior completed Bob history + open question.
+	issueWithHist := seedRuntimeOwnerIssue(t, alice, agentID, "todo")
+	if _, err := testPool.Exec(ctx, `UPDATE issue SET project_id = $2 WHERE id = $1`, issueWithHist, projectID); err != nil {
+		t.Fatalf("attach history issue to private project: %v", err)
+	}
+	setBobHistReq := newRequestAsUser(bob, http.MethodPut, "/api/issues/"+issueWithHist, map[string]any{
+		"runtime_owner_user_id": "me",
+	})
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(setBobHistReq, "id", issueWithHist)).Want(http.StatusOK)
+	histTrigger := dbfx.Comment(t, issueWithHist, "initial comment")
+	var priorBobTaskID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, trigger_comment_id,
+			originator_user_id, accountable_user_id, runtime_config_source,
+			dispatched_at, completed_at
+		) VALUES ($1, $2, $3, 'completed', 0, $4, $5, $5, 'user_override', now(), now())
+		RETURNING id
+	`, agentID, bobRuntime, issueWithHist, histTrigger, bob).Scan(&priorBobTaskID); err != nil {
+		t.Fatalf("seed prior bob task: %v", err)
+	}
+	question := postAgentComment(t, issueWithHist, agentID, priorBobTaskID, exportQuestionBody(histTrigger))
+
+	// Case 3: pre-existing queued task on Bob's machine and pending obligation.
+	issueQueued := seedRuntimeOwnerIssue(t, alice, agentID, "todo")
+	if _, err := testPool.Exec(ctx, `UPDATE issue SET project_id = $2 WHERE id = $1`, issueQueued, projectID); err != nil {
+		t.Fatalf("attach queued issue to private project: %v", err)
+	}
+	setBobQueuedReq := newRequestAsUser(bob, http.MethodPut, "/api/issues/"+issueQueued, map[string]any{
+		"runtime_owner_user_id": "me",
+	})
+	testutil.Call(t, testHandler.UpdateIssue, withURLParam(setBobQueuedReq, "id", issueQueued)).Want(http.StatusOK)
+	queuedTrigger := dbfx.Comment(t, issueQueued, "before revoke")
+	var preQueuedTaskID string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, issue_id, status, priority, trigger_comment_id,
+			originator_user_id, accountable_user_id, runtime_config_source, context
+		) VALUES (
+			$1, $2, $3, 'queued', 0, $4, $5::uuid, $5::uuid, 'user_override',
+			jsonb_build_object('execution_member_user_id', $6::text)
+		) RETURNING id
+	`, agentID, bobRuntime, issueQueued, queuedTrigger, alice, bob).Scan(&preQueuedTaskID); err != nil {
+		t.Fatalf("seed pre-existing bob queued task: %v", err)
+	}
+	replayComment := dbfx.Comment(t, issueQueued, "pending replay after revoke")
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO comment_delivery_obligation (
+			workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content,
+			input_updated_at, actor_type, actor_id, originator_user_id, next_attempt_at
+		) VALUES (
+			$1, $2, $3, $4, 1, 'pending replay after revoke',
+			(SELECT updated_at FROM comment WHERE id = $3), 'member', $5, $5, now() - interval '1 second'
+		)
+	`, testWorkspaceID, issueQueued, replayComment, agentID, alice); err != nil {
+		t.Fatalf("seed pending obligation: %v", err)
+	}
+
+	// Alice removes Bob from the private project; Bob stays in the workspace.
+	if _, err := testPool.Exec(ctx, `
+		DELETE FROM project_member WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3
+	`, testWorkspaceID, projectID, bob); err != nil {
+		t.Fatalf("remove bob from private project: %v", err)
+	}
+
+	// Plain comment without history -> 201 with blocked outcome, 0 tasks queued.
+	var noHistComment CommentResponse
+	noHistReq := newRequestAsUser(alice, http.MethodPost, "/api/issues/"+issueNoHist+"/comments", map[string]any{
+		"content": "plain comment without history",
+	})
+	testutil.Call(t, testHandler.CreateComment, withURLParam(noHistReq, "id", issueNoHist)).Want(http.StatusCreated).JSON(&noHistComment)
+	assertBlockedOutcome(t, "no-history plain comment", noHistComment.TriggerOutcomes)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issueNoHist); n != 0 {
+		t.Fatalf("no-history issue queued %d tasks after revoke, want 0", n)
+	}
+
+	// Plain comment with prior history -> 201 with blocked outcome, 0 new tasks queued.
+	var withHistComment CommentResponse
+	withHistReq := newRequestAsUser(alice, http.MethodPost, "/api/issues/"+issueWithHist+"/comments", map[string]any{
+		"content": "plain comment with history",
+	})
+	testutil.Call(t, testHandler.CreateComment, withURLParam(withHistReq, "id", issueWithHist)).Want(http.StatusCreated).JSON(&withHistComment)
+	assertBlockedOutcome(t, "with-history plain comment", withHistComment.TriggerOutcomes)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, issueWithHist, priorBobTaskID); n != 0 {
+		t.Fatalf("history issue queued %d new tasks after revoke, want 0", n)
+	}
+
+	// Question answer -> 403 project_access_blocked, question remains unanswered, 0 new tasks.
+	qResp := answerQuestionAsMember(t, alice, question.ID, []map[string]any{
+		{"question_id": "scope", "option_ids": []string{"filtered"}},
+	}).Want(http.StatusForbidden)
+	if !strings.Contains(qResp.Body.String(), string(ReasonProjectAccessBlocked)) {
+		t.Fatalf("question answer body = %s, want %s", qResp.Body.String(), ReasonProjectAccessBlocked)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id = $1 AND question_answered_at IS NULL`, question.ID); n != 1 {
+		t.Fatal("refused question answer must leave question open")
+	}
+
+	// Rerun -> 403 project_access_blocked, 0 new tasks.
+	rerunReq := newRequestAsUser(alice, http.MethodPost, "/api/issues/"+issueWithHist+"/rerun", map[string]any{})
+	rerunResp := testutil.Call(t, testHandler.RerunIssue, withURLParam(rerunReq, "id", issueWithHist)).Want(http.StatusForbidden)
+	if !strings.Contains(rerunResp.Body.String(), string(ReasonProjectAccessBlocked)) {
+		t.Fatalf("rerun body = %s, want %s", rerunResp.Body.String(), ReasonProjectAccessBlocked)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, issueWithHist, priorBobTaskID); n != 0 {
+		t.Fatalf("rerun created tasks after revoke: %d", n)
+	}
+
+	// Plain comment on issue with pre-existing queued Bob task must NOT merge into it.
+	var queuedFollowup CommentResponse
+	queuedCommentReq := newRequestAsUser(alice, http.MethodPost, "/api/issues/"+issueQueued+"/comments", map[string]any{
+		"content": "should not merge into bob queued task",
+	})
+	testutil.Call(t, testHandler.CreateComment, withURLParam(queuedCommentReq, "id", issueQueued)).Want(http.StatusCreated).JSON(&queuedFollowup)
+	assertBlockedOutcome(t, "pre-queued merge plain comment", queuedFollowup.TriggerOutcomes)
+	var preQueuedTrigger string
+	if err := testPool.QueryRow(ctx, `SELECT trigger_comment_id::text FROM agent_task_queue WHERE id = $1`, preQueuedTaskID).Scan(&preQueuedTrigger); err != nil {
+		t.Fatalf("read pre-queued trigger: %v", err)
+	}
+	if preQueuedTrigger != queuedTrigger {
+		t.Fatalf("unauthorized comment merged into bob queued task: trigger=%s, want %s", preQueuedTrigger, queuedTrigger)
+	}
+
+	// Drain replay obligation -> terminally refused, 0 new tasks.
+	if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+		t.Fatalf("drain obligations: %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id = $1`, replayComment); n != 0 {
+		t.Fatalf("expected revoked replay obligation settled, still has %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, issueQueued, preQueuedTaskID); n != 0 {
+		t.Fatalf("drain queued %d tasks after revoke, want 0", n)
+	}
+
+	// Claim on Bob's runtime must refuse delivery of pre-existing queued task (error_project_access_revoked).
+	if claimed := claimTaskByRuntimeAsUser(t, bob, bobRuntime); claimed != nil {
+		t.Fatalf("bob runtime must not claim revoked private-project task %s", claimed.ID)
+	}
+	var preQueuedStatus, preQueuedReason string
+	if err := testPool.QueryRow(ctx, `SELECT status, COALESCE(failure_reason, '') FROM agent_task_queue WHERE id = $1`, preQueuedTaskID).Scan(&preQueuedStatus, &preQueuedReason); err != nil {
+		t.Fatalf("read pre-queued final status: %v", err)
+	}
+	if preQueuedStatus == "running" || preQueuedStatus == "dispatched" {
+		t.Fatalf("revoked pre-queued task unexpectedly advanced to %s (reason=%s)", preQueuedStatus, preQueuedReason)
+	}
+}
