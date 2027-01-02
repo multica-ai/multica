@@ -334,28 +334,34 @@ func TestApplyACPEffortOptionStaleStateDefersToRuntime(t *testing.T) {
 func TestApplyACPEffortOptionSurvivesUnconfirmedApply(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		reply string
-		err   error
+		name       string
+		reply      string
+		err        error
+		wantReason string
 	}{
 		{
-			name:  "backend confirms a different level",
-			reply: `{"configOptions":[{"id":"effort","currentValue":"auto","options":[{"value":"auto"},{"value":"max"}]}]}`,
+			name:       "backend confirms a different level",
+			reply:      `{"configOptions":[{"id":"effort","currentValue":"auto","options":[{"value":"auto"},{"value":"max"}]}]}`,
+			wantReason: `the runtime confirmed "auto" instead`,
 		},
 		{
 			name:  "backend echoes no currentValue",
 			reply: `{"ok":true}`,
 		},
 		{
-			name: "request itself fails",
-			err:  errors.New("boom"),
+			name:       "request itself fails",
+			err:        errors.New("boom"),
+			wantReason: "the runtime rejected the thinking level",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			request, calls := recordingACPRequest(tc.reply, tc.err)
-			applyACPEffortOption(context.Background(), request, "reasonix", discardLogger(),
+			reason := applyACPEffortOption(context.Background(), request, "reasonix", discardLogger(),
 				"ses-1", json.RawMessage(reasonixEffortSessionResult), "max", true)
+			if reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", reason, tc.wantReason)
+			}
 			if len(*calls) != 1 {
 				t.Fatalf("calls = %+v, want the attempt to still have been made", *calls)
 			}

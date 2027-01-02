@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 )
@@ -300,14 +301,12 @@ func probeACPModelEffort(ctx context.Context, request acpRequestFn, sessionResul
 type acpRequestFn func(ctx context.Context, method string, params any) (json.RawMessage, error)
 
 // applyACPEffortOption pushes a persisted thinking level onto a live ACP
-// session using the selector that session advertised.
+// session using the selector that session advertised. It returns a reason
+// for the transcript only when the level was skipped, rejected or confirmed
+// at a different value. A missing read-back alone is inconclusive.
 //
-// A configuration failure never blocks the task: the prompt goes out either
-// way and the warnings are the only record that the level shown in the UI may
-// not be the level in effect. Which level that is depends on how it failed —
-// on a request error the session keeps what it had (the CLI's own setting on a
-// fresh session, the previous turn's level on a resumed one); on an
-// unconfirmed reply it sits at whatever the backend reports.
+// A configuration failure never blocks the prompt. On a request error the
+// session keeps the CLI default or, on resume, the previous turn's level.
 //
 // The read-back is worth doing but it is NOT proof the level took effect. It
 // confirms one thing only: that the session's own configOptions now report the
@@ -337,9 +336,9 @@ func applyACPEffortOption(
 	sessionResult json.RawMessage,
 	level string,
 	stateIsCurrent bool,
-) {
+) string {
 	if level == "" {
-		return
+		return ""
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -356,7 +355,7 @@ func applyACPEffortOption(
 			"backend", backend,
 			"requested_level", level,
 		)
-		return
+		return "the session does not advertise thinking-level control"
 	}
 	if stateIsCurrent && !option.supports(level) {
 		// Sending an unadvertised token invites a hard error from the backend
@@ -370,7 +369,7 @@ func applyACPEffortOption(
 			"requested_level", level,
 			"advertised_levels", strings.Join(option.values(), ","),
 		)
-		return
+		return "the selected model does not support this thinking level"
 	}
 
 	result, err := request(ctx, "session/set_config_option", map[string]any{
@@ -386,7 +385,7 @@ func applyACPEffortOption(
 			"effective_level", "unchanged",
 			"error", err,
 		)
-		return
+		return "the runtime rejected the thinking level"
 	}
 
 	effectiveLevel, confirmed := acpConfigOptionCurrentValue(result, option.ConfigID)
@@ -400,11 +399,15 @@ func applyACPEffortOption(
 			"requested_level", level,
 			"effective_level", effectiveLevel,
 		)
-		return
+		if confirmed {
+			return fmt.Sprintf("the runtime confirmed %q instead", effectiveLevel)
+		}
+		return ""
 	}
 	logger.Info("session reasoning effort confirmed",
 		"backend", backend,
 		"config_id", option.ConfigID,
 		"level", effectiveLevel,
 	)
+	return ""
 }

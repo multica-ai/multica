@@ -123,44 +123,45 @@ func TestMcodeModelSelectionIsSupported(t *testing.T) {
 
 func TestMcodeAppliesModelThroughConfigOption(t *testing.T) {
 	t.Parallel()
-	bin, requestsFile, _ := writeFakeMcodeACP(t, false)
-	backend, err := New("mcode", Config{
-		ExecutablePath: bin,
-		Logger:         slog.Default(),
-	})
-	if err != nil {
-		t.Fatalf("New(mcode): %v", err)
-	}
-	const model = "m:minimax:MiniMax-M4:v:thinking"
-	session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
-		Cwd:   t.TempDir(),
-		Model: model,
-	})
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	for range session.Messages {
-	}
-	result := <-session.Result
-	if result.Status != "completed" {
-		t.Fatalf("result = %+v", result)
-	}
-	requests, err := os.ReadFile(requestsFile)
-	if err != nil {
-		t.Fatalf("read requests: %v", err)
-	}
-	raw := string(requests)
-	optionAt := strings.Index(raw, `"method":"session/set_config_option"`)
-	if optionAt < 0 {
-		t.Fatalf("model was not applied through the config option:\n%s", raw)
-	}
-	for _, want := range []string{`"configId":"model"`, `"value":"` + model + `"`} {
-		if !strings.Contains(raw, want) {
-			t.Fatalf("requests missing %s:\n%s", want, raw)
-		}
-	}
-	if promptAt := strings.Index(raw, `"method":"session/prompt"`); promptAt < optionAt {
-		t.Fatalf("model must be applied before the prompt:\n%s", raw)
+	for _, tc := range []struct {
+		model  string
+		resume string
+	}{
+		{"m:minimax:MiniMax-M4:v:thinking", ""},
+		{"m:minimax:MiniMax-M4:u", "s"},
+		{"example", "s"},
+		{"minimax/MiniMax-M4", ""},
+		{"custom_provider:example/group~leader", "mcode-session-new"},
+		{"custom_provider:example/org/model#thinking", ""},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			t.Parallel()
+			bin, requestsFile, _ := writeFakeMcodeACP(t, true)
+			backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(t.Context(), "ship it", ExecOptions{
+				Cwd: t.TempDir(), Model: tc.model, ResumeSessionID: tc.resume,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			if result := <-session.Result; result.Status != "completed" {
+				t.Fatalf("result = %+v", result)
+			}
+			requests, err := os.ReadFile(requestsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setup, _, ok := strings.Cut(string(requests), `"method":"session/prompt"`)
+			if !ok || !strings.Contains(setup, `"method":"session/set_config_option"`) ||
+				!strings.Contains(setup, `"configId":"model"`) || !strings.Contains(setup, `"value":"`+tc.model+`"`) {
+				t.Fatalf("expected the full model ID before the prompt:\n%s", requests)
+			}
+		})
 	}
 }
 
@@ -182,6 +183,10 @@ while IFS= read -r line; do
       ;;
     *'"method":"session/set_config_option"'*)
       printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32602,"message":"Invalid params: Invalid model config value: bogus"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mcode-session-new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn"}}\n' "$id"
       ;;
     *)
       printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
@@ -236,6 +241,32 @@ func TestMcodeRejectedModelStopsBeforePrompt(t *testing.T) {
 	}
 }
 
+func TestMcodeRejectedBareNameKeepsSessionModel(t *testing.T) {
+	t.Parallel()
+	bin, requestsFile := writeFakeMcodeACPRejectingModel(t)
+	backend, err := New("mcode", Config{ExecutablePath: bin, Logger: discardLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(t.Context(), "test", ExecOptions{Cwd: t.TempDir(), Model: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	if result := <-session.Result; result.Status != "completed" {
+		t.Fatalf("rejected unverified name blocked the prompt: %+v", result)
+	}
+	requests, err := os.ReadFile(requestsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, _, prompted := strings.Cut(string(requests), `"method":"session/prompt"`)
+	if !prompted || !strings.Contains(setup, `"value":"auto"`) {
+		t.Fatalf("expected a model attempt followed by a prompt:\n%s", requests)
+	}
+}
+
 func TestMcodeDiscoversModelsFromConfigOption(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "mcode")
@@ -244,7 +275,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"session/new"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"},{"value":"m:minimax:MiniMax-M3.1-Flash:v:thinking","name":"M3.1-Flash"}]}]}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s","configOptions":[{"type":"select","id":"model","category":"model","currentValue":"m:minimax:MiniMax-M4:v:thinking","options":[{"value":"m:minimax:MiniMax-M4:v:thinking","name":"M4"},{"value":"minimax/MiniMax-M3.1-Flash","name":"M3.1-Flash"},{"value":"custom_provider:example/org/model#fast","name":"Custom"}]}]}}\n' "$id"
       ;;
     *)
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -257,8 +288,8 @@ done
 	if err != nil {
 		t.Fatalf("discoverMcodeModels: %v", err)
 	}
-	if len(models) != 2 {
-		t.Fatalf("models = %+v, want both advertised entries", models)
+	if len(models) != 3 {
+		t.Fatalf("models = %+v, want all advertised entries", models)
 	}
 	if models[0].ID != "m:minimax:MiniMax-M4:v:thinking" || !models[0].Default {
 		t.Fatalf("first model = %+v, want the advertised current value marked default", models[0])
@@ -798,6 +829,49 @@ func TestMcodeForeignModelUsesCLIDefault(t *testing.T) {
 	}
 }
 
+func TestMcodeSessionCatalog(t *testing.T) {
+	t.Parallel()
+	session := json.RawMessage(`{"models":{
+        "currentModelId":"minimax/MiniMax-M4",
+        "availableModels":[
+            {"modelId":"minimax/MiniMax-M4"},
+            {"modelId":"custom_provider:example/MiniMax-M4"},
+            {"modelId":"minimax/MiniMax-M3#none-thinking"},
+            {"modelId":"minimax/MiniMax-M3#thinking"},
+            {"modelId":"minimax/single"},
+            {"modelId":"custom_provider:one/shared#fast"},
+            {"modelId":"custom_provider:two/shared#slow"},
+            {"modelId":"m:minimax:legacy:v:thinking"},
+            {"modelId":"m:custom_provider%3Agw:org%2Flegacy:u"},
+            {"modelId":"custom_provider:example/minimax/X#fast"},
+            {"modelId":"custom_provider:example/gateway/org/model#fast"},
+            {"modelId":"gateway/org/model#fast"}
+        ]
+    }}`)
+	if got := mcodeSessionModel(session); got != "minimax/MiniMax-M4" {
+		t.Fatalf("current model = %q", got)
+	}
+	for pick, want := range map[string]string{
+		"gateway/org/model#fast":   "gateway/org/model#fast",
+		"org/model#fast":           "gateway/org/model#fast",
+		"MiniMax-M3":               "minimax/MiniMax-M3",
+		"MiniMax-M3#thinking":      "minimax/MiniMax-M3#thinking",
+		"MiniMax-M3#invalid":       "minimax/MiniMax-M3#invalid",
+		"single#thinking":          "minimax/single#thinking",
+		"shared#fast":              "",
+		"legacy":                   "m:minimax:legacy:v:thinking",
+		"org/legacy":               "m:custom_provider%3Agw:org%2Flegacy:u",
+		"minimax/X#fast":           "minimax/X#fast",
+		"m:minimax:MiniMax-M4:u":   "m:minimax:MiniMax-M4:u",
+		"MiniMax-M4":               "",
+		"unrelated/org/model#fast": "",
+	} {
+		if got, _ := resolveMcodeModel(session, pick); got != want {
+			t.Errorf("resolveMcodeModel(%q) = %q, want %q", pick, got, want)
+		}
+	}
+}
+
 func TestLooksLikeMcodeModelID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -807,6 +881,14 @@ func TestLooksLikeMcodeModelID(t *testing.T) {
 		{"m:minimax:MiniMax-M4:v:thinking", true},
 		{"m:minimax:MiniMax-M4:v:", true},
 		{"m:custom_provider%3Aminimax-coding:MiniMax-M3:v:thinking", true},
+		{"minimax/MiniMax-M4", true},
+		{"minimax_api/MiniMax-M3#none-thinking", true},
+		{"custom_provider:example/group~worker", true},
+		{"custom_provider:example/org/model#thinking", true},
+		{"custom_provider:/model", false},
+		{"minimax/", false},
+		{"minimax/#thinking", false},
+		{"minimax/MiniMax-M4#", false},
 		{"claude-opus-5", false},
 		{"gpt-5.6-sol", false},
 		{"multica-anthropic/claude/claude-opus-5", false},
@@ -1018,8 +1100,8 @@ func TestMcodeWithoutNegotiatedSupplementExposesNoCallbacks(t *testing.T) {
 
 // writeFakeMcodeACPWithUsage reports token usage on session/prompt. newModel is
 // the model session/new reports ("" reports none); switchedModel is the model a
-// switch echoes back ("" echoes no config options).
-func writeFakeMcodeACPWithUsage(t *testing.T, newModel, switchedModel string) string {
+// switch echoes back. turnModel optionally overrides the session model for usage.
+func writeFakeMcodeACPWithUsage(t *testing.T, newModel, switchedModel, turnModel string) string {
 	t.Helper()
 	newOptions := ""
 	if newModel != "" {
@@ -1028,6 +1110,10 @@ func writeFakeMcodeACPWithUsage(t *testing.T, newModel, switchedModel string) st
 	switched := `{}`
 	if switchedModel != "" {
 		switched = fmt.Sprintf(`{"configOptions":[{"id":"model","category":"model","currentValue":"%s","options":[]}]}`, switchedModel)
+	}
+	meta := ""
+	if turnModel != "" {
+		meta = fmt.Sprintf(`,"_meta":{"minimax-code/turn":{"model":{"providerId":"minimax","modelId":"%s"}}}`, turnModel)
 	}
 	bin := filepath.Join(t.TempDir(), "mcode")
 	script := fmt.Sprintf(`#!/bin/sh
@@ -1045,14 +1131,14 @@ while IFS= read -r line; do
       ;;
     *'"method":"session/prompt"'*)
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
-      printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":30}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":30}%s}}\n' "$id"
       ;;
     *)
       printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
       ;;
   esac
 done
-`, newOptions, switched)
+`, newOptions, switched, meta)
 	writeTestExecutable(t, bin, []byte(script))
 	return bin
 }
@@ -1067,9 +1153,13 @@ func TestMcodeUsageRecordsConfirmedModel(t *testing.T) {
 		name          string
 		newModel      string
 		switchedModel string
+		turnModel     string
 		pick          string
 		want          string
 	}{
+		{name: "turn reports replacement", newModel: "minimax/MiniMax-M4", turnModel: "MiniMax-M3", want: "MiniMax-M3"},
+		{name: "canonical default", newModel: "minimax/MiniMax-M4", want: "MiniMax-M4"},
+		{name: "canonical custom switch", newModel: "minimax/MiniMax-M4", pick: "custom_provider:example/group~leader", switchedModel: "custom_provider:example/group~leader", want: "group~leader"},
 		{name: "cli default reported by session", newModel: m4, want: "MiniMax-M4"},
 		{name: "switch confirmed by echoed config", newModel: m4, switchedModel: m3, pick: m3, want: "MiniMax-M3"},
 		{name: "switch accepted without echo", pick: m3, want: "MiniMax-M3"},
@@ -1080,7 +1170,7 @@ func TestMcodeUsageRecordsConfirmedModel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			bin := writeFakeMcodeACPWithUsage(t, tc.newModel, tc.switchedModel)
+			bin := writeFakeMcodeACPWithUsage(t, tc.newModel, tc.switchedModel, tc.turnModel)
 			backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
 			if err != nil {
 				t.Fatalf("New(mcode): %v", err)
@@ -1115,13 +1205,21 @@ func TestMcodeUsageRecordsConfirmedModel(t *testing.T) {
 func TestMcodeUsageModel(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"m:minimax:MiniMax-M4:v:thinking": "MiniMax-M4",
-		"m:minimax:MiniMax-M4:v:":         "MiniMax-M4",
-		"m:custom:MiniMax-M3.1-Flash:v:":  "MiniMax-M3.1-Flash",
-		"m:minimax::v:thinking":           "unknown",
-		"m:minimax:MiniMax-M4":            "unknown",
-		"MiniMax-M4":                      "unknown",
-		"":                                "unknown",
+		"minimax/MiniMax-M4":                     "MiniMax-M4",
+		"minimax/MiniMax-M3#none-thinking":       "MiniMax-M3",
+		"custom_provider:example/group~leader":   "group~leader",
+		"custom_provider:example/org/model#fast": "org/model",
+		"minimax/":                               "unknown",
+		"minimax/#thinking":                      "unknown",
+		"m:minimax:MiniMax-M4:v:thinking":        "MiniMax-M4",
+		"m:minimax:MiniMax-M4:v:":                "MiniMax-M4",
+		"m:minimax:MiniMax-M4:u":                 "MiniMax-M4",
+		"m:custom_provider%3Agw:org%2Fmodel:u":   "org/model",
+		"m:custom:MiniMax-M3.1-Flash:v:":         "MiniMax-M3.1-Flash",
+		"m:minimax::v:thinking":                  "unknown",
+		"m:minimax:MiniMax-M4":                   "unknown",
+		"MiniMax-M4":                             "unknown",
+		"":                                       "unknown",
 	} {
 		if got := mcodeUsageModel(in); got != want {
 			t.Errorf("mcodeUsageModel(%q) = %q, want %q", in, got, want)
