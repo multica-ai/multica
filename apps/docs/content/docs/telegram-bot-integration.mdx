@@ -154,6 +154,7 @@ Binding links use `MULTICA_APP_URL`, falling back to `FRONTEND_ORIGIN`. The resu
 - **Bot cannot be verified**: first check server connectivity and proxy settings. Generate a new token only when Telegram itself rejects the current one.
 - **Webhook conflict**: remove the Bot's existing webhook before connecting it. Telegram does not allow `getUpdates` while a webhook is active.
 - **409 polling conflict**: another Multica instance or process is polling the same Bot. Stop the other consumer or use a separate Bot per environment.
+- **Not receiving messages**: an agent's **Messaging** section shows this when Telegram rejects the token or another program takes the Bot's messages. For a rejected token, disconnect the Bot and connect it again with the current one. After you stop the other program or remove the webhook, the status returns to **Connected** within about five minutes.
 - **No group reply**: confirm the Bot is in the group and the message @-mentions it or replies to its message.
 - **Binding link expired**: send the Bot another private message and use the newest link.
 - **Bot does not run**: check whether the agent is archived and whether its [runtime](/daemon-runtimes) is online.

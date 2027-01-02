@@ -329,6 +329,43 @@ describe("agent messaging channels", () => {
     ).toBeNull();
   });
 
+  it.each([
+    ["token_rejected", /current token from @BotFather/],
+    ["conflict", /Stop that program, or remove the bot's webhook/],
+    ["future_issue", null],
+  ])("shows a Telegram bot that receives nothing: %s", async (issue, hint) => {
+    vi.mocked(api.listTelegramInstallations).mockResolvedValue(
+      listing([{ ...active, receive_issue: issue }]) as never,
+    );
+    show(<AgentChannelsSection agent={agent} />);
+    expect(
+      await screen.findByText("Not receiving messages"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Connected")).toBeNull();
+    if (hint) expect(screen.getByRole("status")).toHaveTextContent(hint);
+    else expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps the Telegram fix to those who can manage the bot, and drops it once the bot receives", async () => {
+    state.role = "member";
+    vi.mocked(api.listTelegramInstallations).mockResolvedValue(
+      listing([
+        { ...active, agent_id: otherAgent.id, receive_issue: "conflict" },
+      ]) as never,
+    );
+    const { qc } = show(<AgentChannelsSection agent={otherAgent} />);
+    expect(
+      await screen.findByText("Not receiving messages"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+    qc.setQueryData(
+      ["telegram", "ws-1", "installations"],
+      listing([{ ...active, agent_id: otherAgent.id, receive_issue: "" }]),
+    );
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.queryByText("Not receiving messages")).toBeNull();
+  });
+
   it("updates Lark from waiting to connected when inbound evidence arrives", async () => {
     vi.mocked(api.listLarkInstallations).mockResolvedValue(
       listing([{ ...active, app_id: "cli_mika" }]) as never,

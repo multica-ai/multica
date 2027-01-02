@@ -154,6 +154,7 @@ Os links de vínculo usam `MULTICA_APP_URL`, recorrendo a `FRONTEND_ORIGIN`. O e
 - **Não foi possível verificar o bot**: verifique primeiro a conectividade do servidor e as configurações de proxy. Gere um novo token somente quando o próprio Telegram rejeitar o atual.
 - **Conflito de webhook**: remova o webhook existente do bot antes de conectá-lo. O Telegram não permite `getUpdates` enquanto um webhook estiver ativo.
 - **Conflito de polling 409**: outra instância ou processo do Multica está fazendo polling no mesmo bot. Interrompa o outro consumidor ou use um bot separado por ambiente.
+- **Não recebe mensagens**: a seção **Mensageria** do agente mostra isso quando o Telegram rejeita o token ou outro programa recebe as mensagens do bot. Se o token foi rejeitado, desconecte o bot e conecte-o novamente com o token atual. Depois de parar o outro programa ou remover o webhook, o status volta a **Conectado** em cerca de cinco minutos.
 - **Sem resposta no grupo**: confirme se o bot está no grupo e se a mensagem o menciona com `@` ou responde a uma mensagem dele.
 - **Link de vínculo expirado**: envie outra mensagem privada ao bot e use o link mais recente.
 - **O bot não executa**: verifique se o agente está arquivado e se o [runtime](/daemon-runtimes) dele está online.

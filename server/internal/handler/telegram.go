@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -28,6 +29,9 @@ type TelegramInstallationResponse struct {
 	InstalledAt     string `json:"installed_at"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	// ReceiveIssue is why the bot receives no messages, one of
+	// telegram.ReceiveIssue*, or empty while it does.
+	ReceiveIssue string `json:"receive_issue"`
 }
 
 func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstallationResponse {
@@ -43,6 +47,7 @@ func telegramInstallationToResponse(row db.ChannelInstallation) TelegramInstalla
 		InstalledAt:     row.InstalledAt.Time.UTC().Format(time.RFC3339),
 		CreatedAt:       row.CreatedAt.Time.UTC().Format(time.RFC3339),
 		UpdatedAt:       row.UpdatedAt.Time.UTC().Format(time.RFC3339),
+		ReceiveIssue:    info.ReceiveIssue,
 	}
 }
 
@@ -68,9 +73,18 @@ func (h *Handler) ListTelegramInstallations(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to list telegram installations")
 		return
 	}
+	// Why a bot receives nothing says what was done with its token. That is
+	// for those who can connect and disconnect it (see the router); other
+	// members learn only that it receives nothing.
+	member, _ := middleware.MemberFromContext(r.Context())
+	canManage := roleAllowed(member.Role, "owner", "admin")
 	out := make([]TelegramInstallationResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, telegramInstallationToResponse(row))
+		resp := telegramInstallationToResponse(row)
+		if !canManage && resp.ReceiveIssue != "" {
+			resp.ReceiveIssue = telegram.ReceiveIssueUnspecified
+		}
+		out = append(out, resp)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":     out,
