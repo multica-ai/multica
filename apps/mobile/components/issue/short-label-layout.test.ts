@@ -28,13 +28,18 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("react-native", () => ({
   FlatList: "FlatList",
-  Platform: { select: (obj: Record<string, unknown>) => obj.ios ?? obj.default },
+  KeyboardAvoidingView: "KeyboardAvoidingView",
+  Platform: { OS: "ios", select: (obj: Record<string, unknown>) => obj.ios ?? obj.default },
   Pressable: "Pressable",
+  ScrollView: "ScrollView",
   Text: "Text",
+  TextInput: "TextInput",
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
   View: "View",
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 vi.mock("expo-router", () => ({
   router: { replace: vi.fn() },

@@ -1,10 +1,8 @@
 /**
  * Long-press handler for a chat message bubble. Exposes `onLongPress`
- * (drives a native iOS ActionSheetIOS) and `isPressed` (drives the
- * caller's highlight ring while the sheet is on screen).
- *
- * Uses native `ActionSheetIOS.showActionSheetWithOptions`: zero custom
- * layout, zero animation, zero overflow math, zero new deps.
+ * (drives a native iOS ActionSheetIOS, or the Android sheet host) and
+ * `isPressed` (drives the caller's highlight ring while the sheet is on
+ * screen).
  *
  * Item set (v1, conditional):
  *   Copy · Select Text · Cancel
@@ -14,7 +12,7 @@
  * we have only 2 callers (chat + comments), below the 3-caller threshold for shared primitives.
  */
 import { useCallback, useState } from "react";
-import { ActionSheetIOS } from "react-native";
+import { showActionSheet } from "@/lib/action-sheet";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import type { ChatMessage } from "@multica/core/types";
@@ -53,7 +51,7 @@ export function useChatMessageLongPress(
 
     const cancelButtonIndex = options.length - 1;
 
-    ActionSheetIOS.showActionSheetWithOptions(
+    showActionSheet(
       { options, cancelButtonIndex },
       (i) => {
         setIsPressed(false);

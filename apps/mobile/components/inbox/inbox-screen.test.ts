@@ -11,7 +11,7 @@ vi.mock("react", async (importOriginal) => ({
   useCallback: (callback: unknown) => callback,
 }));
 vi.mock("react-native", () => ({
-  ActionSheetIOS: {}, Alert: {}, FlatList: "FlatList", View: "View",
+  ActionSheetIOS: {}, Alert: {}, FlatList: "FlatList", Platform: { OS: "ios" }, View: "View",
 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("@expo/vector-icons", () => ({ Ionicons: "Ionicons" }));

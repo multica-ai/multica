@@ -17,12 +17,14 @@
  * Mobile is the iOS-native equivalent of shadcn's `CommandDialog` — search
  * input from the native UISearchController (registered by the parent
  * route via `useNativeSearchBar`), groups via uppercase section labels,
- * empty state inline.
+ * empty state inline. Android formSheets do not render that native search
+ * bar, so this body draws its own search field in the list header.
  */
 import { useEffect, useMemo, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, Platform, Pressable, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
+import { TextField } from "@/components/ui/text-field";
 import { useColorScheme } from "nativewind";
 import type {
   Agent,
@@ -77,6 +79,12 @@ interface Props {
 export function MentionPickerBody({ query, mode = "comment" }: Props) {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { t } = useT("issues");
+  const [androidQuery, setAndroidQuery] = useState("");
+  const effectiveQuery = Platform.OS === "android" ? androidQuery : query;
+  const searchPlaceholder =
+    mode === "chat"
+      ? t("picker.reference_issue")
+      : t("picker.search_people_issues");
   // Rows are icon-only here too — colour is what names a custom status.
   const catalog = useIssueStatuses();
   // A guest (MUL-9420) mentions people only, so it skips the agent and squad
@@ -100,7 +108,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
       ),
     [agents],
   );
-  const listRef = useScrollToTopOnChange(query);
+  const listRef = useScrollToTopOnChange(effectiveQuery);
   const { colorScheme } = useColorScheme();
   const checkColor =
     colorScheme === "dark" ? THEME.dark.primary : THEME.light.primary;
@@ -116,11 +124,11 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
     issues: [],
   });
   const issueResults = useMemo(
-    () => searchResult.query === query.trim() ? searchResult.issues : [],
-    [searchResult, query],
+    () => searchResult.query === effectiveQuery.trim() ? searchResult.issues : [],
+    [searchResult, effectiveQuery],
   );
   useEffect(() => {
-    const trimmed = query.trim();
+    const trimmed = effectiveQuery.trim();
     if (!trimmed) return;
     const ac = new AbortController();
     const timer = setTimeout(() => {
@@ -142,7 +150,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
       ac.abort();
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [effectiveQuery]);
 
   const isSelectedKey = (type: MentionTargetType, id: string) =>
     selected.some((m) => m.type === type && m.id === id);
@@ -166,7 +174,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
     // for context"), so it stays for both modes.
     if (mode === "comment") {
       const candidates = commentMentionCandidates({
-        query,
+        query: effectiveQuery,
         members,
         agents,
         squads,
@@ -202,7 +210,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
       }
     }
     return out;
-  }, [mode, members, agents, squads, guest, issueResults, query, t]);
+  }, [mode, members, agents, squads, guest, issueResults, effectiveQuery, t]);
 
   const pick = (row: Row) => {
     let chip: MentionChipDraft | null = null;
@@ -228,7 +236,36 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
 
   // FlatList returned as the route's direct child so RNSScreenContentWrapper
   // can find it as a direct subview and apply the iOS formSheet header
-  // offset. See react-native-screens#3634.
+  // offset. See react-native-screens#3634. Android formSheets also drop
+  // sibling chrome around that list, so the search field lives in
+  // ListHeaderComponent.
+  const androidSearch =
+    Platform.OS === "android" ? (
+      <View className="border-b border-border px-4 pb-3 pt-2">
+        <View className="flex-row items-center gap-2">
+          <Ionicons
+            name="search"
+            size={18}
+            color={
+              colorScheme === "dark"
+                ? THEME.dark.mutedForeground
+                : THEME.light.mutedForeground
+            }
+          />
+          <TextField
+            value={androidQuery}
+            onChangeText={setAndroidQuery}
+            placeholder={searchPlaceholder}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoFocus
+            returnKeyType="search"
+            className="flex-1"
+          />
+        </View>
+      </View>
+    ) : null;
+
   return (
     <FlatList
       ref={listRef}
@@ -237,6 +274,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
+      ListHeaderComponent={androidSearch}
       keyExtractor={(row, idx) => {
         if (row.kind === "section") return `section:${row.label}:${idx}`;
         if (row.kind === "all") return "all";

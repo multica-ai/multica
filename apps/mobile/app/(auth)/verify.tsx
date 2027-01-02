@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -73,11 +74,12 @@ export default function Verify() {
 
   return (
     <SafeAreaView className="flex-1 bg-background">
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <View className="flex-1 justify-center px-6 gap-6">
+      <KeyboardAvoidingView className="flex-1" behavior="padding">
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="flex-grow justify-center px-6 gap-6 py-6"
+          keyboardShouldPersistTaps="handled"
+        >
           <View className="items-center gap-3">
             <MulticaLogo size={30} />
             <View className="gap-1 items-center">
@@ -143,7 +145,7 @@ export default function Verify() {
               <Text>{t("verify.change_email")}</Text>
             </Button>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

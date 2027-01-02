@@ -19,6 +19,24 @@ vi.mock("@/data/workspace-store", () => ({
 
 // The server counts a request against the workspace's rate limit by its id
 // (MUL-11336); a per-call slug for another workspace does not carry it along.
+describe("client OS header", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    api.setOptions({ clientOS: undefined });
+  });
+
+  it("reports the configured client OS", async () => {
+    api.setOptions({ clientOS: "android" });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json([]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await api.listAgents();
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers["X-Client-OS"]).toBe("android");
+  });
+});
+
 describe("workspace headers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

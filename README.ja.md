@@ -328,7 +328,7 @@ make dev
 ドキュメントをリアルタイムで共同編集する場合は、共同編集サービスも起動する [`make up`](CONTRIBUTING.md#environments) を使ってください。
 
 ワークフロー全体、ワークツリーへの対応、テスト、トラブルシューティングについては、[CONTRIBUTING.md](CONTRIBUTING.md) を
-ご覧ください。iOS クライアントは [`apps/mobile/`](apps/mobile/) にあり、その
+ご覧ください。iOS / Android クライアントは [`apps/mobile/`](apps/mobile/) にあり、その
 [README](apps/mobile/README.md) に、自分のデバイスへのビルド方法が記載されています。
 
 平日はほぼ毎日リリースしているため、`main` は速いペースで更新されます。こまめにプルしてください。

@@ -12,7 +12,6 @@
  */
 import { useState } from "react";
 import {
-  ActionSheetIOS,
   Alert,
   ActivityIndicator,
   Pressable,
@@ -29,6 +28,7 @@ import { useAuthStore } from "@/data/auth-store";
 import { api } from "@/data/api";
 import type { FileAsset } from "@/data/api";
 import { useT } from "@/lib/i18n";
+import { showActionSheet } from "@/lib/action-sheet";
 import { isStorageLimitReached } from "@/lib/upload-error";
 import { resolveAttachmentUrl } from "@/lib/attachment-url";
 
@@ -81,7 +81,7 @@ export default function ProfileSettingsScreen() {
             : t("common:actions.cancel"),
     );
 
-    ActionSheetIOS.showActionSheetWithOptions(
+    showActionSheet(
       {
         options: visibleOptions,
         cancelButtonIndex: cancelIndex,

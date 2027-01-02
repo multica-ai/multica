@@ -1,6 +1,6 @@
-# Multica Mobile (iOS)
+# Multica Mobile
 
-Expo + React Native iOS client for Multica. Independent from web/desktop — shares types and pure utilities from `@multica/core/`. See [`AGENTS.md`](./AGENTS.md) for mobile architecture and development rules; `package.json` records the current dependency versions.
+Expo + React Native client for Multica on iOS and Android. Independent from web/desktop — shares types and pure utilities from `@multica/core/`. See [`AGENTS.md`](./AGENTS.md) for mobile architecture and development rules; `package.json` records the current dependency versions.
 
 ## Just want to use it on your phone? (no development)
 
@@ -49,8 +49,15 @@ Everything below is for app developers — you can ignore the rest if you only w
 | `pnpm ios:mobile:device:staging:release` | Full rebuild + install on **USB iPhone**, Release (standalone) | staging |
 | `pnpm ios:mobile:device:prod` | Full rebuild + install on **USB iPhone**, Debug | production |
 | `pnpm ios:mobile:device:prod:release` | Full rebuild + install on **USB iPhone**, Release (standalone) | production |
+| `pnpm android:mobile` | Full rebuild + install on **Android emulator**, Debug | local |
+| `pnpm android:mobile:staging` | Full rebuild + install on **Android emulator**, Debug | staging |
+| `pnpm android:mobile:prod` | Full rebuild + install on **Android emulator**, Debug | production |
+| `pnpm android:mobile:device` | Full rebuild + install on **USB Android device**, Debug | local |
+| `pnpm android:mobile:device:prod` | Full rebuild + install on **USB Android device**, Debug | production |
+| `pnpm android:mobile:device:prod:release` | Full rebuild + install on **USB Android device**, Release (standalone) | production |
+| `pnpm android:mobile:apk:prod` | Build a standalone production APK without installing | production |
 
-`dev:*` runs Metro only — assumes the matching variant is already installed. `ios:mobile*` does a full native rebuild + install.
+`dev:*` runs Metro only — assumes the matching variant is already installed. `ios:mobile*` and `android:mobile*` do a full native rebuild + install.
 
 Bundle id and display name switch on `APP_ENV` (see `app.config.ts`), so Dev / Staging / Production variants can coexist on the same device or simulator.
 
@@ -155,3 +162,13 @@ Edit `EXPO_PUBLIC_API_URL` in `.env.staging`, `.env.production.local`, or `.env.
 - For an installed **Release build**: re-run the `ios:mobile:device:staging:release` command — the value is baked into the embedded bundle at build time.
 
 For local backend testing, use your Mac's LAN IP (`ipconfig getifaddr en0`), not `localhost`.
+
+## Android
+
+Android builds need a JDK, the Android SDK (`ANDROID_HOME`), and NDK `28.2.13676358`. The app pins that NDK because React Native 0.86.3's prebuilt `libfbjni.so` crashes on launch with Expo SDK 57's default NDK 27 `libc++_shared.so`. Debug installs use the same Metro flow as iOS after `pnpm android:mobile` or `pnpm android:mobile:device`. For a standalone APK:
+
+```bash
+pnpm android:mobile:apk:prod
+```
+
+The generated `android/` directory is gitignored. `scripts/android-run.sh` re-runs `expo prebuild -p android` before `expo run:android`, matching the iOS wrapper.

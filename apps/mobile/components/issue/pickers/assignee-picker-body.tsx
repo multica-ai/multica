@@ -10,12 +10,24 @@
  * `app/(app)/[workspace]/_layout.tsx` (assignee Stack.Screen sets
  * `headerShown: true` + `title`); the route file wires
  * `headerSearchBarOptions.onChangeText` to a local `query` state and passes
- * it in as the `query` prop. This body is just a FlatList — no chrome.
+ * it in as the `query` prop. Android formSheets do not render that native
+ * header or search bar, so this body draws an iOS-like title and a bottom
+ * search field.
  */
-import { useMemo } from "react";
-import { FlatList, Pressable, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
 import { useColorScheme } from "nativewind";
 import type {
   Agent,
@@ -34,6 +46,7 @@ import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 import { useT } from "@/lib/i18n";
+import { MOBILE_PLACEHOLDER_COLOR } from "@/components/ui/input-tokens";
 
 const AVATAR_SIZE = 36;
 
@@ -67,6 +80,10 @@ function isRowSelected(value: AssigneeValue, row: Row): boolean {
 export function AssigneePickerBody({ value, query, onChange }: Props) {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { t } = useT("issues");
+  const { t: tNav } = useT("navigation");
+  const insets = useSafeAreaInsets();
+  const [androidQuery, setAndroidQuery] = useState("");
+  const effectiveQuery = Platform.OS === "android" ? androidQuery : query;
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
@@ -79,7 +96,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       ),
     [agents],
   );
-  const listRef = useScrollToTopOnChange(query);
+  const listRef = useScrollToTopOnChange(effectiveQuery);
   const { colorScheme } = useColorScheme();
   // Tint color for the checkmark accessory. Project uses a monochrome
   // shadcn palette where `primary` is the canonical tint (near-black light /
@@ -89,7 +106,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
     colorScheme === "dark" ? THEME.dark.primary : THEME.light.primary;
 
   const rows = useMemo<Row[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = effectiveQuery.trim().toLowerCase();
     const matchName = (name: string) => !q || name.toLowerCase().includes(q);
 
     const memberRows: Row[] = [...members]
@@ -121,7 +138,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       ...agentRows.filter((r) => !isRowSelected(value, r)),
       ...squadRows.filter((r) => !isRowSelected(value, r)),
     ];
-  }, [members, agents, squads, query, value]);
+  }, [members, agents, squads, effectiveQuery, value]);
 
   const isSelected = (row: Row) => isRowSelected(value, row);
 
@@ -134,10 +151,157 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
     else onChange({ type: "squad", id: row.squad.id });
   };
 
-  // FlatList is returned as the route's direct child so RNSScreenContentWrapper
-  // can find it as a direct subview and apply the iOS formSheet header offset.
-  // See react-native-screens#3634 — wrapping in a parent <View> hides the list
-  // from the native search and the rows render at y=0, overlapping the header.
+  const muted =
+    colorScheme === "dark"
+      ? THEME.dark.mutedForeground
+      : THEME.light.mutedForeground;
+
+  const androidSearch = (
+    <View
+      className="border-t border-border bg-background px-4 pt-2"
+      style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+    >
+      <View className="h-10 flex-row items-center gap-2 rounded-full bg-secondary px-3">
+        <Ionicons name="search" size={18} color={muted} />
+        <TextInput
+          value={androidQuery}
+          onChangeText={setAndroidQuery}
+          placeholder={t("picker.search_people")}
+          placeholderTextColor={MOBILE_PLACEHOLDER_COLOR}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          className="flex-1 text-base text-foreground"
+          style={{
+            fontSize: 16,
+            includeFontPadding: false,
+            textAlignVertical: "center",
+            paddingVertical: 0,
+          }}
+        />
+      </View>
+    </View>
+  );
+
+  const rowKey = (row: Row) => {
+    if (row.kind === "unassigned") return "unassigned";
+    if (row.kind === "member") return `m:${row.member.user_id}`;
+    if (row.kind === "agent") return `a:${row.agent.id}`;
+    return `s:${row.squad.id}`;
+  };
+
+  const renderRow = (item: Row) => {
+    const needsRuntime =
+      (item.kind === "agent" && !isAgentRuntimeBound(item.agent)) ||
+      (item.kind === "squad" && !runnableAgentIds.has(item.squad.leader_id));
+    return (
+      <Pressable
+        disabled={needsRuntime}
+        onPress={() => select(item)}
+        className={cn(
+          "flex-row items-center gap-3 px-4 py-3 active:bg-secondary",
+          needsRuntime && "opacity-50",
+        )}
+      >
+        {item.kind === "unassigned" ? (
+          <View
+            className="rounded-full border border-dashed border-muted-foreground/40 items-center justify-center"
+            style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
+          >
+            <Text className="text-sm text-muted-foreground">∅</Text>
+          </View>
+        ) : item.kind === "member" ? (
+          <ActorAvatar
+            type="member"
+            id={item.member.user_id}
+            size={AVATAR_SIZE}
+          />
+        ) : item.kind === "agent" ? (
+          <ActorAvatar type="agent" id={item.agent.id} size={AVATAR_SIZE} />
+        ) : (
+          <ActorAvatar type="squad" id={item.squad.id} size={AVATAR_SIZE} />
+        )}
+        <Text className="flex-1 min-w-0 text-base text-foreground">
+          {item.kind === "unassigned"
+            ? t("picker.unassigned")
+            : item.kind === "member"
+              ? item.member.name
+              : item.kind === "agent"
+                ? item.agent.name
+                : item.squad.name}
+        </Text>
+        {/* Right-aligned secondary label. Mirrors Apple's
+            UITableViewCellStyleValue1 / UIListContentConfiguration.valueCell
+            pattern used throughout iOS Settings — type tag in lighter font on
+            the same row. Members carry no tag (they're the default actor). */}
+        {item.kind === "agent" ? (
+          <Text
+            className="text-sm text-muted-foreground shrink-0"
+            numberOfLines={1}
+          >
+            {isAgentRuntimeBound(item.agent)
+              ? t("picker.agent")
+              : t("picker.needs_runtime")}
+          </Text>
+        ) : item.kind === "squad" ? (
+          <Text
+            className="text-sm text-muted-foreground shrink-0"
+            numberOfLines={1}
+          >
+            {needsRuntime
+              ? t("picker.leader_needs_runtime")
+              : t("picker.squad")}
+          </Text>
+        ) : null}
+        {isSelected(item) ? (
+          <Ionicons name="checkmark" size={20} color={checkColor} />
+        ) : null}
+      </Pressable>
+    );
+  };
+
+  const empty = (
+    <View className="px-3 py-8 items-center">
+      <Text className="text-sm text-muted-foreground">
+        {t("picker.no_matches")}
+      </Text>
+    </View>
+  );
+
+  // FlatList is returned as the route's direct child on iOS so
+  // RNSScreenContentWrapper can find it as a direct subview and apply the
+  // formSheet header offset. See react-native-screens#3634 — wrapping in a
+  // parent <View> hides the list from the native search and the rows render
+  // at y=0, overlapping the header. Android formSheets drop that native
+  // header and search bar, so Android draws its own title and bottom search
+  // inside the same formSheet. Pin the body height: a flex-1 column is
+  // measured with an unbounded height, which pushes the search bar off the
+  // sheet even though the sheet itself stays at the 0.6 detent.
+  const { height: windowHeight } = useWindowDimensions();
+  if (Platform.OS === "android") {
+    return (
+      <KeyboardAvoidingView
+        className="bg-background"
+        behavior="padding"
+        style={{ height: Math.round(windowHeight * 0.58), overflow: "hidden" }}
+      >
+        <View className="items-center px-4 pb-2 pt-3">
+          <Text className="text-base font-semibold text-foreground">
+            {tNav("routes.assignee")}
+          </Text>
+        </View>
+        <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+          {rows.length === 0
+            ? empty
+            : rows.map((row) => (
+                <View key={rowKey(row)}>{renderRow(row)}</View>
+              ))}
+        </ScrollView>
+        {androidSearch}
+      </KeyboardAvoidingView>
+    );
+  }
+
   return (
     <FlatList
       ref={listRef}
@@ -146,89 +310,9 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
-      keyExtractor={(row) => {
-        if (row.kind === "unassigned") return "unassigned";
-        if (row.kind === "member") return `m:${row.member.user_id}`;
-        if (row.kind === "agent") return `a:${row.agent.id}`;
-        return `s:${row.squad.id}`;
-      }}
-      renderItem={({ item }) => {
-        const needsRuntime =
-          (item.kind === "agent" && !isAgentRuntimeBound(item.agent)) ||
-          (item.kind === "squad" &&
-            !runnableAgentIds.has(item.squad.leader_id));
-        return (
-          <Pressable
-          disabled={needsRuntime}
-          onPress={() => select(item)}
-          className={cn(
-            "flex-row items-center gap-3 px-4 py-3 active:bg-secondary",
-            needsRuntime && "opacity-50",
-          )}
-        >
-          {item.kind === "unassigned" ? (
-            <View
-              className="rounded-full border border-dashed border-muted-foreground/40 items-center justify-center"
-              style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
-            >
-              <Text className="text-sm text-muted-foreground">∅</Text>
-            </View>
-          ) : item.kind === "member" ? (
-            <ActorAvatar
-              type="member"
-              id={item.member.user_id}
-              size={AVATAR_SIZE}
-            />
-          ) : item.kind === "agent" ? (
-            <ActorAvatar type="agent" id={item.agent.id} size={AVATAR_SIZE} />
-          ) : (
-            <ActorAvatar type="squad" id={item.squad.id} size={AVATAR_SIZE} />
-          )}
-          <Text className="flex-1 min-w-0 text-base text-foreground">
-            {item.kind === "unassigned"
-              ? t("picker.unassigned")
-              : item.kind === "member"
-                ? item.member.name
-                : item.kind === "agent"
-                  ? item.agent.name
-                  : item.squad.name}
-          </Text>
-          {/* Right-aligned secondary label. Mirrors Apple's
-              UITableViewCellStyleValue1 / UIListContentConfiguration.valueCell
-              pattern used throughout iOS Settings — type tag in lighter font on
-              the same row. Members carry no tag (they're the default actor). */}
-          {item.kind === "agent" ? (
-            <Text
-              className="text-sm text-muted-foreground shrink-0"
-              numberOfLines={1}
-            >
-              {isAgentRuntimeBound(item.agent)
-                ? t("picker.agent")
-                : t("picker.needs_runtime")}
-            </Text>
-          ) : item.kind === "squad" ? (
-            <Text
-              className="text-sm text-muted-foreground shrink-0"
-              numberOfLines={1}
-            >
-              {needsRuntime
-                ? t("picker.leader_needs_runtime")
-                : t("picker.squad")}
-            </Text>
-          ) : null}
-          {isSelected(item) ? (
-            <Ionicons name="checkmark" size={20} color={checkColor} />
-          ) : null}
-          </Pressable>
-        );
-      }}
-      ListEmptyComponent={
-        <View className="px-3 py-8 items-center">
-          <Text className="text-sm text-muted-foreground">
-            {t("picker.no_matches")}
-          </Text>
-        </View>
-      }
+      keyExtractor={rowKey}
+      renderItem={({ item }) => renderRow(item)}
+      ListEmptyComponent={empty}
     />
   );
 }

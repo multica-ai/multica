@@ -343,8 +343,8 @@ e o aplicativo web. Para editar documentos em conjunto em tempo real, use [`make
 que também inicia o serviço de colaboração.
 
 Consulte [CONTRIBUTING.md](CONTRIBUTING.md) para ver o fluxo completo, suporte a worktrees, testes e
-solução de problemas. O cliente iOS fica em [`apps/mobile/`](apps/mobile/) — o
-[guia para iPhone](https://multica.ai/docs/pt-BR/mobile-app#instalando-no-seu-iphone) explica como compilá-lo para o seu próprio dispositivo.
+solução de problemas. Os clientes iOS e Android ficam em [`apps/mobile/`](apps/mobile/) — o
+[guia do aplicativo mobile](https://multica.ai/docs/pt-BR/mobile-app) explica como compilá-los para o seu próprio dispositivo.
 
 Publicamos novas versões na maioria dos dias úteis, então a `main` avança rápido — faça pull com
 frequência.

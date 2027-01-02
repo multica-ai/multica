@@ -22,6 +22,7 @@ vi.mock("react-native", () => ({
       return { remove: vi.fn() };
     },
   },
+  Platform: { OS: "ios" },
 }));
 vi.mock("@react-native-community/netinfo", () => ({
   default: { addEventListener: () => vi.fn() },

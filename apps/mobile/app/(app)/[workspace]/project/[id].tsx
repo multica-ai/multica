@@ -16,7 +16,6 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import {
-  ActionSheetIOS,
   ActivityIndicator,
   Alert,
   Linking,
@@ -69,6 +68,7 @@ import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n";
+import { showActionSheet } from "@/lib/action-sheet";
 
 type ProjectViewMode = "chat" | "details";
 type LeadPickerMode = "activate" | "swap" | null;
@@ -250,7 +250,7 @@ export default function ProjectDetail() {
                 : t("common:actions.delete"),
     );
     const destructiveIndex = actions.indexOf("delete");
-    ActionSheetIOS.showActionSheetWithOptions(
+    showActionSheet(
       {
         options,
         cancelButtonIndex: 0,

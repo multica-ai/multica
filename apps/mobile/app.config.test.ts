@@ -45,6 +45,10 @@ describe("iOS scene lifecycle configuration", () => {
       "expo-build-properties",
       { ios: { buildReactNativeFromSource: true, enableSceneSupport: true } },
     ]);
+    expect(config.plugins).toContainEqual([
+      "./plugins/with-android-ndk",
+      { ndkVersion: "28.2.13676358" },
+    ]);
   });
 
   it.each([
@@ -61,5 +65,36 @@ describe("iOS scene lifecycle configuration", () => {
     const config = createConfig({ config: {} } as ConfigContext);
     expect(config.ios).toMatchObject({ bundleIdentifier, appleTeamId: "ABCDE12345" });
     expect(config.scheme).toBe("multica");
+  });
+
+  it.each([
+    ["development", "ai.multica.mobile.dev"],
+    ["staging", "ai.multica.mobile.staging"],
+    ["production", "ai.multica.mobile"],
+  ])("sets default Android package for %s", (env, pkg) => {
+    vi.stubEnv("APP_ENV", env);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_DEV", undefined);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_STAGING", undefined);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_PROD", undefined);
+
+    const config = createConfig({ config: {} } as ConfigContext);
+    expect(config.android).toMatchObject({
+      package: pkg,
+      softwareKeyboardLayoutMode: "resize",
+    });
+  });
+
+  it.each([
+    ["development", "com.example.multica.dev"],
+    ["staging", "com.example.multica.staging"],
+    ["production", "com.example.multica"],
+  ])("preserves Android package overrides for %s", (env, pkg) => {
+    vi.stubEnv("APP_ENV", env);
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_DEV", "com.example.multica.dev");
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_STAGING", "com.example.multica.staging");
+    vi.stubEnv("EXPO_ANDROID_PACKAGE_PROD", "com.example.multica");
+
+    const config = createConfig({ config: {} } as ConfigContext);
+    expect(config.android?.package).toBe(pkg);
   });
 });
