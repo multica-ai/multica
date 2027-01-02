@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -159,5 +160,40 @@ func TestWorkspaceOrderSkipsUnknownRoleMembership(t *testing.T) {
 	}
 	if !reflect.DeepEqual(actual, order) {
 		t.Fatalf("order = %v, want %v", actual, order)
+	}
+}
+
+// A token bound to one workspace lists only that workspace, so it can never
+// submit the complete order. It is refused outright instead of being told to
+// reload, and the saved order stays as it was.
+func TestWorkspaceOrderRefusesWorkspaceBoundPAT(t *testing.T) {
+	suffix := uuid.NewString()
+	user := dbfx.User(t, "Bound order user", "bound-order-"+suffix+"@example.test")
+	first := dbfx.Workspace(t, "Bound A", "bound-a-"+suffix)
+	second := dbfx.Workspace(t, "Bound B", "bound-b-"+suffix)
+	dbfx.Member(t, first, user, "member")
+	dbfx.Member(t, second, user, "member")
+
+	save := func(boundTo string, order []string, status int) {
+		t.Helper()
+		req := newRequestAs(user, http.MethodPut, "/api/workspaces/order", map[string]any{"workspace_ids": order})
+		req = req.WithContext(middleware.WithPersonalAccessToken(req.Context(), middleware.PATAuth{
+			UserID: user, TokenPrefix: "mul_test", WorkspaceID: boundTo,
+		}))
+		testutil.Call(t, testHandler.SetWorkspaceOrder, req).Want(status)
+	}
+	position := func(id string) int {
+		t.Helper()
+		var got int
+		dbfx.QueryRow(t, `SELECT workspace_position FROM member WHERE workspace_id = $1 AND user_id = $2`, id, user).Scan(&got)
+		return got
+	}
+
+	// An unbound token acts for the whole account, like signing in.
+	save("", []string{second, first}, http.StatusNoContent)
+	save(first, []string{first}, http.StatusForbidden)
+	save(first, []string{first, second}, http.StatusForbidden)
+	if position(second) != 0 || position(first) != 1 {
+		t.Fatalf("positions = %d, %d after refused saves, want 0, 1", position(second), position(first))
 	}
 }

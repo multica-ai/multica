@@ -6,11 +6,18 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // SetWorkspaceOrder replaces only the caller's personal workspace positions.
+// The order covers every workspace of the account, so a token bound to one
+// workspace is refused; the router refuses agent runs for the same reason.
 func (h *Handler) SetWorkspaceOrder(w http.ResponseWriter, r *http.Request) {
+	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
+		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot change the order of all your workspaces")
+		return
+	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 test("preferences reorder by keyboard and pointer follows the workspace switcher", async ({ page }, testInfo) => {
   const client = new TestApiClient();
@@ -19,10 +20,7 @@ test("preferences reorder by keyboard and pointer follows the workspace switcher
     await thirdOwner.addMemberByEmail(`workspace-order-${run}@localhost`);
     await client.markUserOnboarded();
 
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, client.getToken());
+    await signIn(page, client.getToken());
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`/${first.slug}/settings?tab=preferences&section=workspaces`, { waitUntil: "domcontentloaded" });
     const list = page.getByRole("list", { name: "Other workspaces" });
@@ -75,6 +73,7 @@ test("preferences reorder by keyboard and pointer follows the workspace switcher
     await page.screenshot({ path: testInfo.outputPath("workspace-order-switcher.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(rows).toHaveCount(3, { timeout: 30000 });
     await expect(rows.nth(0)).toContainText("Beacon");
     await expect(rows.nth(1)).toContainText("Cedar");
     await expect(rows.nth(2)).toContainText("Atlas");

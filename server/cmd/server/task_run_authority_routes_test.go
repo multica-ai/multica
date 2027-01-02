@@ -342,6 +342,11 @@ func TestEveryAccountRouteRefusesRunsTheOwnerDidNotStart(t *testing.T) {
 		t.Error("a run another person triggered pinned an item for its runtime owner")
 	}
 
+	// The workspace order covers the whole account, and a run sees only its own
+	// workspace, so not even the owner's own run may replace it.
+	f.want(t, "owner-triggered run saving the workspace order",
+		f.call(t, f.byOwner, http.MethodPut, "/api/workspaces/order", map[string]any{"workspace_ids": []string{db.WorkspaceID}}), http.StatusForbidden)
+
 	// Control: the owner's own run passes the same gate.
 	f.want(t, "owner-triggered run reading notification preferences",
 		f.call(t, f.byOwner, http.MethodGet, "/api/notification-preferences", nil), http.StatusOK)
