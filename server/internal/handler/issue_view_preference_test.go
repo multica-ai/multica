@@ -260,3 +260,118 @@ func TestIssueViewPreferenceMergesOnlyChangedKeys(t *testing.T) {
 		t.Fatalf("expected an unchanged document, got %v", doc)
 	}
 }
+
+func TestRuntimeQuotaPreferenceRoundTripAndIsolation(t *testing.T) {
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(),
+			`DELETE FROM issue_view_preference WHERE workspace_id = $1`, testWorkspaceID)
+	})
+
+	getAs := func(userID string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := newRequest("GET", "/api/issue-view-preferences?scope_type=runtime_quota", nil)
+		req.Header.Set("X-User-ID", userID)
+		testHandler.GetIssueViewPreference(w, req)
+		return w
+	}
+	putAs := func(userID string, prefs map[string]any, changedKeys []string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := map[string]any{
+			"scope_type": "runtime_quota",
+			"prefs":      prefs,
+		}
+		if changedKeys != nil {
+			body["changed_keys"] = changedKeys
+		}
+		req := newRequest("PUT", "/api/issue-view-preferences", body)
+		req.Header.Set("X-User-ID", userID)
+		testHandler.PutIssueViewPreference(w, req)
+		return w
+	}
+
+	// Empty document before any write, keyed by user ID.
+	w := getAs(testUserID)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get(empty): expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var got IssueViewPreferenceResponse
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decode get(empty): %v", err)
+	}
+	if string(got.Prefs) != "{}" {
+		t.Fatalf("expected empty prefs doc, got %s", got.Prefs)
+	}
+	if got.ScopeID == nil || *got.ScopeID != testUserID {
+		t.Fatalf("runtime_quota scope must be keyed by user ID, got %v", got.ScopeID)
+	}
+
+	// Round-trip hidden_runtime_ids with changed_keys.
+	w = putAs(testUserID, map[string]any{"hidden_runtime_ids": []string{"rt-1", "rt-2"}}, []string{"hidden_runtime_ids"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("put: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	w = getAs(testUserID)
+	got = IssueViewPreferenceResponse{}
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decode get: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(got.Prefs, &doc); err != nil {
+		t.Fatalf("unmarshal prefs: %v", err)
+	}
+	if ids, _ := doc["hidden_runtime_ids"].([]any); len(ids) != 2 || ids[0] != "rt-1" || ids[1] != "rt-2" {
+		t.Fatalf("round-trip lost hidden_runtime_ids: %s", got.Prefs)
+	}
+
+	// Another workspace member sees an empty document and stores independently.
+	otherID := createSecondWorkspaceMember(t)
+	w = getAs(otherID)
+	got = IssueViewPreferenceResponse{}
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decode other get: %v", err)
+	}
+	if string(got.Prefs) != "{}" {
+		t.Fatalf("another member must not inherit my runtime_quota prefs, got %s", got.Prefs)
+	}
+	w = putAs(otherID, map[string]any{"hidden_runtime_ids": []string{"rt-other"}}, []string{"hidden_runtime_ids"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("other put: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	w = getAs(testUserID)
+	got = IssueViewPreferenceResponse{}
+	_ = json.NewDecoder(w.Body).Decode(&got)
+	doc = nil
+	_ = json.Unmarshal(got.Prefs, &doc)
+	if ids, _ := doc["hidden_runtime_ids"].([]any); len(ids) != 2 || ids[0] != "rt-1" || ids[1] != "rt-2" {
+		t.Fatalf("other member write affected testUserID prefs: %s", got.Prefs)
+	}
+
+	// Clearing the list succeeds cleanly.
+	w = putAs(testUserID, map[string]any{"hidden_runtime_ids": []string{}}, []string{"hidden_runtime_ids"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("clear put: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	w = getAs(testUserID)
+	got = IssueViewPreferenceResponse{}
+	_ = json.NewDecoder(w.Body).Decode(&got)
+	doc = nil
+	_ = json.Unmarshal(got.Prefs, &doc)
+	if ids, ok := doc["hidden_runtime_ids"].([]any); !ok || len(ids) != 0 {
+		t.Fatalf("expected empty hidden_runtime_ids after clear, got %s", got.Prefs)
+	}
+
+	// Guests cannot read or write runtime_quota preferences.
+	guestID := dbfx.User(t, "QuotaGuest", "quota-guest@example.org")
+	dbfx.Member(t, testWorkspaceID, guestID, "guest")
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM issue_view_preference WHERE user_id = $1`, guestID)
+	})
+	if w = getAs(guestID); w.Code != http.StatusForbidden {
+		t.Fatalf("guest get: expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+	if w = putAs(guestID, map[string]any{"hidden_runtime_ids": []string{"rt-1"}}, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("guest put: expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+}

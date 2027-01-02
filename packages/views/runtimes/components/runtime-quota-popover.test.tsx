@@ -2,8 +2,9 @@
 
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import type { AgentRuntime, RuntimeRateLimits } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
@@ -16,6 +17,8 @@ const TEST_RESOURCES = { en: { common: enCommon, runtimes: enRuntimes } };
 const mocks = vi.hoisted(() => ({
   listRuntimes: vi.fn(),
   listRuntimeRateLimits: vi.fn(),
+  getIssueViewPreference: vi.fn(),
+  putIssueViewPreference: vi.fn(),
   push: vi.fn(),
   userId: "user-me" as string | null,
   role: "member" as "owner" | "admin" | "member" | "guest" | null,
@@ -25,6 +28,8 @@ vi.mock("@multica/core/api", () => ({
   api: {
     listRuntimes: mocks.listRuntimes,
     listRuntimeRateLimits: mocks.listRuntimeRateLimits,
+    getIssueViewPreference: mocks.getIssueViewPreference,
+    putIssueViewPreference: mocks.putIssueViewPreference,
   },
 }));
 
@@ -50,7 +55,11 @@ vi.mock("../../common/use-viewing-timezone", () => ({
   useViewingTimezone: () => "UTC",
 }));
 
-import { RuntimeQuotaStatus } from "./runtime-quota-popover";
+import {
+  RuntimeQuotaStatus,
+  applyRuntimeQuotaVisibility,
+  partitionRuntimeQuotas,
+} from "./runtime-quota-popover";
 
 const NOW = Date.parse("2026-12-18T02:00:00Z");
 
@@ -112,7 +121,10 @@ function Wrapper({ children }: { children: ReactNode }) {
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
-          <NavigationProvider value={nav}>{children}</NavigationProvider>
+          <NavigationProvider value={nav}>
+            {children}
+            <Toaster />
+          </NavigationProvider>
         </I18nProvider>
       </TooltipProvider>
     </QueryClientProvider>
@@ -124,6 +136,22 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   mocks.listRuntimes.mockReset();
   mocks.listRuntimeRateLimits.mockReset();
+  let storedPref = {
+    scope_type: "runtime_quota",
+    scope_id: "user-me",
+    prefs: { hidden: [], order: [], hidden_runtime_ids: [] as string[] },
+    updated_at: "2026-12-18T01:00:00Z",
+  };
+  mocks.getIssueViewPreference.mockReset().mockImplementation(async () => storedPref);
+  mocks.putIssueViewPreference.mockReset().mockImplementation(async (data: { prefs: Record<string, unknown> }) => {
+    storedPref = {
+      scope_type: "runtime_quota",
+      scope_id: "user-me",
+      prefs: { hidden: [], order: [], hidden_runtime_ids: [], ...data.prefs },
+      updated_at: "2026-12-18T02:00:00Z",
+    };
+    return storedPref;
+  });
   mocks.push.mockReset();
   mocks.userId = "user-me";
   mocks.role = "member";
@@ -141,7 +169,8 @@ describe("RuntimeQuotaStatus", () => {
 
     const { container } = render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
     await vi.waitFor(() => expect(mocks.listRuntimeRateLimits).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+    expect(container.querySelector('[data-slot="runtime-quota-trigger"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Runtime quota" })).not.toBeInTheDocument();
   });
 
   it("stays a quiet monochrome icon button with zero proactive alert text even when a bucket hits its limit", async () => {
@@ -347,5 +376,302 @@ describe("RuntimeQuotaStatus", () => {
     render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
     expect(mocks.listRuntimes).not.toHaveBeenCalled();
     expect(mocks.listRuntimeRateLimits).not.toHaveBeenCalled();
+  });
+
+  it("hides and restores a runtime with sibling button, touch visibility, aria-live announcement, and focus handoff", async () => {
+    const winAgy = makeRuntime({
+      id: "rt-ag-win",
+      daemon_id: "d-win",
+      name: "Antigravity (Win)",
+      provider: "antigravity",
+    });
+    const macAgy = makeRuntime({
+      id: "rt-ag-mac",
+      daemon_id: "d-mac",
+      name: "Antigravity (Mac)",
+      provider: "antigravity",
+    });
+    mocks.listRuntimes.mockResolvedValue([winAgy, macAgy]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-ag-win": makeSnapshot(20),
+        "rt-ag-mac": makeSnapshot(25),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+
+    const hideButtons = await screen.findAllByRole("button", {
+      name: "Hide this runtime's quota",
+    });
+    expect(hideButtons).toHaveLength(2);
+    // Keep hide button visible on touch devices without hover capability.
+    expect(hideButtons[0]).toHaveClass("[@media(hover:none)]:opacity-100");
+    // Ensure hide button is a sibling of the navigation button, never nested.
+    expect(hideButtons[0]!.closest("button")).toBe(hideButtons[0]);
+    expect(hideButtons[0]!.parentElement?.querySelectorAll("button")).toHaveLength(2);
+
+    fireEvent.click(hideButtons[0]!);
+
+    const toggle = await screen.findByRole("button", { name: "1 hidden" });
+    expect(screen.getByText("1 online")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).not.toHaveAttribute("aria-controls");
+    expect(toggle.querySelector("svg")).not.toHaveClass("rotate-90");
+    expect(toggle).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent(/Hidden "Antigravity/);
+    expect(mocks.putIssueViewPreference).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope_type: "runtime_quota",
+        prefs: { hidden_runtime_ids: [hideButtons[0]!.dataset.runtimeId] },
+        changed_keys: ["hidden_runtime_ids"],
+      }),
+      undefined,
+    );
+
+    // Expand hidden section and restore the single hidden runtime.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const controlledId = toggle.getAttribute("aria-controls");
+    expect(controlledId).toBeTruthy();
+    expect(document.getElementById(controlledId!)).toBeInTheDocument();
+    expect(toggle.querySelector("svg")).toHaveClass("rotate-90");
+    const restoreBtn = await screen.findByRole("button", { name: "Show" });
+    fireEvent.click(restoreBtn);
+
+    await waitFor(() => expect(screen.getByText("2 online")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /hidden/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/Restored "Antigravity/);
+  });
+
+  it("auto-switches tabs when hiding the last visible online entry, hides empty group headers, and allows hiding shared runtimes", async () => {
+    const myOnline = makeRuntime({
+      id: "rt-mine-on",
+      daemon_id: "d-1",
+      name: "Claude Code (Mac)",
+      provider: "claude",
+    });
+    const shared = makeRuntime({
+      id: "rt-shared",
+      daemon_id: "d-2",
+      name: "Codex (Alex)",
+      provider: "codex",
+      owner_id: "user-alex",
+      visibility: "public",
+    });
+    mocks.listRuntimes.mockResolvedValue([myOnline, shared]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-mine-on": makeSnapshot(30),
+        "rt-shared": makeSnapshot(50),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+    expect(await screen.findByRole("tab", { name: /My online/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide this runtime's quota" }));
+
+    // Automatically falls back to the single-header view showing only Shared.
+    await waitFor(() => expect(screen.queryByRole("tab")).not.toBeInTheDocument());
+    expect(screen.queryByText("My offline runtimes")).not.toBeInTheDocument();
+    expect(screen.getByText("Shared with workspace")).toBeInTheDocument();
+    expect(screen.queryByText(/online/i)).not.toBeInTheDocument();
+
+    // Non-owner can hide the shared runtime too, reaching the anti-deadlock empty state.
+    fireEvent.click(screen.getByRole("button", { name: "Hide this runtime's quota" }));
+    expect(await screen.findByText("All runtimes hidden")).toBeInTheDocument();
+    expect(
+      screen.getByText("Quota checks and task scheduling are unaffected"),
+    ).toBeInTheDocument();
+    // Trigger remains mounted to prevent lockout.
+    expect(screen.getByRole("button", { name: "Runtime quota" })).toBeInTheDocument();
+
+    const restoreAllBtn = screen.getByRole("button", { name: "Show all" });
+    expect(restoreAllBtn).toHaveFocus();
+    fireEvent.click(restoreAllBtn);
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /My online/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("tab", { name: /Others/i })).toBeInTheDocument();
+  });
+
+  it("ignores stale or inaccessible runtime IDs when counting hidden entries", async () => {
+    const rt = makeRuntime({ id: "rt-live", name: "Claude Code (Mac)", provider: "claude" });
+    mocks.listRuntimes.mockResolvedValue([rt]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: { "rt-live": makeSnapshot(20) },
+    });
+    mocks.getIssueViewPreference.mockResolvedValue({
+      scope_type: "runtime_quota",
+      scope_id: "user-me",
+      prefs: { hidden: [], order: [], hidden_runtime_ids: ["rt-deleted", "rt-no-access"] },
+      updated_at: "2026-12-18T01:00:00Z",
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+
+    expect(await screen.findByText("1 online")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /hidden/i })).not.toBeInTheDocument();
+
+    const partitioned = partitionRuntimeQuotas(
+      [rt],
+      { "rt-live": makeSnapshot(20) },
+      "user-me",
+      NOW,
+    );
+    const filtered = applyRuntimeQuotaVisibility(
+      partitioned,
+      new Set(["rt-deleted", "rt-no-access"]),
+    );
+    expect(filtered.hiddenEntries).toHaveLength(0);
+    expect(filtered.visibleCount).toBe(1);
+    expect(filtered.totalBeforeHide).toBe(1);
+  });
+
+  it("rolls back UI and shows dedicated save-failed toast when hiding fails", async () => {
+    const rt = makeRuntime({ id: "rt-live", name: "Claude Code (Mac)", provider: "claude" });
+    mocks.listRuntimes.mockResolvedValue([rt]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: { "rt-live": makeSnapshot(20) },
+    });
+    mocks.putIssueViewPreference.mockRejectedValueOnce(new Error("network"));
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+    const popover = await screen.findByRole("dialog");
+    await within(popover).findByText("80% left");
+
+    fireEvent.click(within(popover).getByRole("button", { name: "Hide this runtime's quota" }));
+
+    expect(await screen.findByText("Couldn't save. Please try again.")).toBeInTheDocument();
+    await waitFor(() => expect(within(popover).getByText("80% left")).toBeInTheDocument());
+    expect(within(popover).queryByText("All runtimes hidden")).not.toBeInTheDocument();
+  });
+
+  it("switches to the restored entry's tab and focuses its hide button on cross-tab restore", async () => {
+    const myOnline = makeRuntime({
+      id: "rt-mine-on",
+      daemon_id: "d-1",
+      name: "Claude Code (Mac)",
+      provider: "claude",
+    });
+    const shared = makeRuntime({
+      id: "rt-shared",
+      daemon_id: "d-2",
+      name: "Codex (Alex)",
+      provider: "codex",
+      owner_id: "user-alex",
+      visibility: "public",
+    });
+    let storedPref = {
+      scope_type: "runtime_quota",
+      scope_id: "user-me",
+      prefs: { hidden: [], order: [], hidden_runtime_ids: ["rt-shared"] },
+      updated_at: "2026-12-18T01:00:00Z",
+    };
+    mocks.getIssueViewPreference.mockImplementation(async () => storedPref);
+    mocks.putIssueViewPreference.mockImplementation(async (data: { prefs: Record<string, unknown> }) => {
+      storedPref = {
+        scope_type: "runtime_quota",
+        scope_id: "user-me",
+        prefs: { hidden: [], order: [], hidden_runtime_ids: [], ...data.prefs },
+        updated_at: "2026-12-18T02:00:00Z",
+      };
+      return storedPref;
+    });
+    mocks.listRuntimes.mockResolvedValue([myOnline, shared]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-mine-on": makeSnapshot(30),
+        "rt-shared": makeSnapshot(50),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+    const popover = await screen.findByRole("dialog");
+
+    // Expand the hidden footer row while still on the My online view.
+    const toggle = await within(popover).findByRole("button", { name: "1 hidden" });
+    fireEvent.click(toggle);
+    fireEvent.click(await within(popover).findByRole("button", { name: "Show" }));
+
+    await waitFor(() =>
+      expect(within(popover).getByRole("tab", { name: /Others/i })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      ),
+    );
+    await waitFor(() => {
+      const restoredHideBtn = popover.querySelector<HTMLElement>(
+        '[data-action="hide-runtime-quota"][data-runtime-id="rt-shared"]',
+      );
+      expect(restoredHideBtn).toBeInTheDocument();
+      expect(restoredHideBtn).toHaveFocus();
+    });
+  });
+
+  it("restores focus to the card's hide button when a failed hide rolls back and unmounts the hidden toggle", async () => {
+    const first = makeRuntime({
+      id: "rt-1",
+      daemon_id: "d-1",
+      name: "Claude Code (Mac)",
+      provider: "claude",
+    });
+    const second = makeRuntime({
+      id: "rt-2",
+      daemon_id: "d-2",
+      name: "Codex (Mac)",
+      provider: "codex",
+    });
+    let rejectPut!: (err: Error) => void;
+    mocks.putIssueViewPreference.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPut = reject;
+        }),
+    );
+    mocks.listRuntimes.mockResolvedValue([first, second]);
+    mocks.listRuntimeRateLimits.mockResolvedValue({
+      rate_limits: {
+        "rt-1": makeSnapshot(20),
+        "rt-2": makeSnapshot(30),
+      },
+    });
+
+    render(<RuntimeQuotaStatus wsId="ws-1" />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Runtime quota" }));
+    const popover = await screen.findByRole("dialog");
+
+    const targetHideBtn = await waitFor(() => {
+      const btn = popover.querySelector<HTMLElement>(
+        '[data-action="hide-runtime-quota"][data-runtime-id="rt-1"]',
+      );
+      expect(btn).toBeInTheDocument();
+      return btn!;
+    });
+    fireEvent.click(targetHideBtn);
+
+    const toggle = await within(popover).findByRole("button", { name: "1 hidden" });
+    expect(toggle).toHaveFocus();
+
+    rejectPut(new Error("network"));
+
+    expect(await screen.findByText("Couldn't save. Please try again.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(popover).queryByRole("button", { name: "1 hidden" })).not.toBeInTheDocument(),
+    );
+    await waitFor(() => {
+      const restoredBtn = popover.querySelector<HTMLElement>(
+        '[data-action="hide-runtime-quota"][data-runtime-id="rt-1"]',
+      );
+      expect(document.activeElement).not.toBe(document.body);
+      expect(restoredBtn).toHaveFocus();
+    });
   });
 });

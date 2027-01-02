@@ -728,6 +728,18 @@
     "short_session_hours": "{{hours}} 小时",
     "partial_limit": "部分触顶",
     "synced_ago": "{{ago}}同步",
-    "verdict_ahead_short": "超出节奏 · 约 {{duration}}后用完"
+    "verdict_ahead_short": "超出节奏 · 约 {{duration}}后用完",
+    "hide_runtime": "隐藏此运行时的额度",
+    "hidden_group_other": "已隐藏 {{count}} 个",
+    "restore": "恢复显示",
+    "restore_all": "全部恢复",
+    "hidden_empty_title": "已隐藏全部运行时",
+    "hidden_empty_hint": "不影响额度检测与任务调度",
+    "hide_in_panel": "在额度面板中隐藏",
+    "show_in_panel": "在额度面板中显示",
+    "hidden_announce": "已隐藏 \"{{name}}\"",
+    "restored_announce": "已恢复 \"{{name}}\"",
+    "restored_all_announce": "已恢复全部运行时",
+    "save_failed": "保存失败，请重试"
   }
 }

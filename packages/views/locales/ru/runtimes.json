@@ -779,6 +779,21 @@
     "short_session_hours": "{{hours}} ч",
     "partial_limit": "Частичный лимит",
     "synced_ago": "Синхр. {{ago}}",
-    "verdict_ahead_short": "Быстрый расход · хватит на ~{{duration}}"
+    "verdict_ahead_short": "Быстрый расход · хватит на ~{{duration}}",
+    "hide_runtime": "Скрыть квоту этой среды",
+    "hidden_group_one": "Скрыто: {{count}}",
+    "hidden_group_few": "Скрыто: {{count}}",
+    "hidden_group_many": "Скрыто: {{count}}",
+    "hidden_group_other": "Скрыто: {{count}}",
+    "restore": "Показать",
+    "restore_all": "Показать все",
+    "hidden_empty_title": "Все среды скрыты",
+    "hidden_empty_hint": "Проверка квот и выполнение задач продолжаются без изменений",
+    "hide_in_panel": "Скрыть в панели квот",
+    "show_in_panel": "Показать в панели квот",
+    "hidden_announce": "Скрыто: \"{{name}}\"",
+    "restored_announce": "Восстановлено: \"{{name}}\"",
+    "restored_all_announce": "Все среды восстановлены",
+    "save_failed": "Не удалось сохранить. Попробуйте еще раз."
   }
 }

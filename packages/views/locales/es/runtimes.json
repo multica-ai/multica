@@ -745,6 +745,19 @@
     "short_session_hours": "{{hours}} h",
     "partial_limit": "Límite parcial",
     "synced_ago": "Sincronizado {{ago}}",
-    "verdict_ahead_short": "Por encima del ritmo · se agota en ~{{duration}}"
+    "verdict_ahead_short": "Por encima del ritmo · se agota en ~{{duration}}",
+    "hide_runtime": "Ocultar cuota de este entorno",
+    "hidden_group_one": "{{count}} oculto",
+    "hidden_group_other": "{{count}} ocultos",
+    "restore": "Mostrar",
+    "restore_all": "Mostrar todos",
+    "hidden_empty_title": "Todos los entornos están ocultos",
+    "hidden_empty_hint": "La comprobación de cuotas y la programación de tareas no se ven afectadas",
+    "hide_in_panel": "Ocultar en el panel de cuotas",
+    "show_in_panel": "Mostrar en el panel de cuotas",
+    "hidden_announce": "\"{{name}}\" oculto",
+    "restored_announce": "\"{{name}}\" restaurado",
+    "restored_all_announce": "Todos los entornos restaurados",
+    "save_failed": "No se pudo guardar. Inténtalo de nuevo."
   }
 }

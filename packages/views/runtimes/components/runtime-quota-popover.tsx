@@ -1,20 +1,28 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Gauge } from "@multica/ui/icons";
+import { toast } from "sonner";
+import { useReducedMotion } from "@multica/core/appearance";
+import { ChevronRight, EyeOff, Gauge } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
+  RUNTIME_QUOTA_SAVE_FAILED_TOAST_ID,
   deriveRuntimeHealth,
   runtimeListOptions,
+  useRuntimeQuotaActions,
+  useRuntimeQuotaPrefs,
   workspaceRuntimeRateLimitsOptions,
 } from "@multica/core/runtimes";
 import {
@@ -27,6 +35,7 @@ import {
 } from "@multica/core/runtimes/rate-limits";
 import type { AgentRuntime, RuntimeRateLimits } from "@multica/core/types";
 import { useT, useTimeAgo } from "../../i18n";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { RAIL_ICON_BUTTON_CLASS } from "../../layout/rail-styles";
 import { useNavigation } from "../../navigation";
 import { ProviderLogo } from "./provider-logo";
@@ -59,6 +68,63 @@ export interface PartitionedRuntimeQuotas {
   myOnline: RuntimeQuotaEntry[];
   myOffline: RuntimeQuotaEntry[];
   shared: RuntimeQuotaEntry[];
+}
+
+export interface FilteredRuntimeQuotas {
+  visible: PartitionedRuntimeQuotas;
+  hiddenEntries: RuntimeQuotaEntry[];
+  totalBeforeHide: number;
+  visibleOthersCount: number;
+  visibleCount: number;
+}
+
+export function runtimeQuotaEntryDisplayName(
+  entry: Pick<RuntimeQuotaEntry, "label" | "machine">,
+): string {
+  return entry.machine ? `${entry.label} · ${entry.machine}` : entry.label;
+}
+
+/**
+ * Splits partitioned quota entries into visible buckets and the matching
+ * hidden entries list. IDs that no longer exist in `partitioned` (deleted or
+ * inaccessible runtimes) are silently ignored and excluded from `hiddenEntries`.
+ */
+export function applyRuntimeQuotaVisibility(
+  partitioned: PartitionedRuntimeQuotas,
+  hiddenIds: ReadonlySet<string>,
+): FilteredRuntimeQuotas {
+  const myOnline: RuntimeQuotaEntry[] = [];
+  const myOffline: RuntimeQuotaEntry[] = [];
+  const shared: RuntimeQuotaEntry[] = [];
+  const hiddenEntries: RuntimeQuotaEntry[] = [];
+
+  for (const entry of partitioned.myOnline) {
+    if (hiddenIds.has(entry.runtime.id)) hiddenEntries.push(entry);
+    else myOnline.push(entry);
+  }
+  for (const entry of partitioned.myOffline) {
+    if (hiddenIds.has(entry.runtime.id)) hiddenEntries.push(entry);
+    else myOffline.push(entry);
+  }
+  for (const entry of partitioned.shared) {
+    if (hiddenIds.has(entry.runtime.id)) hiddenEntries.push(entry);
+    else shared.push(entry);
+  }
+
+  const totalBeforeHide =
+    partitioned.myOnline.length +
+    partitioned.myOffline.length +
+    partitioned.shared.length;
+  const visibleOthersCount = myOffline.length + shared.length;
+  const visibleCount = myOnline.length + visibleOthersCount;
+
+  return {
+    visible: { myOnline, myOffline, shared },
+    hiddenEntries,
+    totalBeforeHide,
+    visibleOthersCount,
+    visibleCount,
+  };
 }
 
 const POPOVER_BAR_FILL: Record<RateLimitTone, string> = {
@@ -254,30 +320,33 @@ function PopoverRuntimeCard({
   entry,
   muted,
   onOpen,
+  onHide,
 }: {
   entry: RuntimeQuotaEntry;
   muted?: boolean;
   onOpen: (runtime: AgentRuntime) => void;
+  onHide: (entry: RuntimeQuotaEntry) => void;
 }) {
   const text = useRateLimitText();
   const credits = entry.rateLimits.credits;
   const showCredits = hasActiveRateLimitCredits(credits);
+  const hideLabel = text.t(($) => $.rate_limits.hide_runtime);
 
   return (
-    <div className="space-y-2.5 px-4 py-3">
-      <button
-        type="button"
-        onClick={() => onOpen(entry.runtime)}
-        className="group flex w-full cursor-pointer items-center justify-between gap-2 text-left outline-none focus-visible:underline"
-      >
-        <div className="flex min-w-0 items-center gap-2">
+    <div className="group/quota-card space-y-2.5 px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpen(entry.runtime)}
+          className="group/link flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:underline"
+        >
           <ProviderLogo
             provider={entry.runtime.provider}
             className={cn("size-3.5 shrink-0", muted && "opacity-55 saturate-50")}
           />
           <span
             className={cn(
-              "truncate text-label font-medium group-hover:underline",
+              "truncate text-label font-medium group-hover/link:underline",
               muted ? "text-muted-foreground" : "text-foreground",
             )}
           >
@@ -288,12 +357,25 @@ function PopoverRuntimeCard({
               · {entry.machine}
             </span>
           )}
-        </div>
-        <ChevronRight
-          aria-hidden="true"
-          className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-        />
-      </button>
+          <ChevronRight
+            aria-hidden="true"
+            className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/link:opacity-100"
+          />
+        </button>
+
+        <TooltipHint label={hideLabel} side="top">
+          <button
+            type="button"
+            data-action="hide-runtime-quota"
+            data-runtime-id={entry.runtime.id}
+            aria-label={hideLabel}
+            onClick={() => onHide(entry)}
+            className="inline-flex size-[22px] shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 ease-ui-out outline-none hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/quota-card:opacity-100 group-focus-within/quota-card:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+          >
+            <EyeOff aria-hidden="true" className="size-3.5" />
+          </button>
+        </TooltipHint>
+      </div>
 
       <div className="space-y-2.5 pl-[22px]">
         {entry.views.map((view, idx) => (
@@ -316,6 +398,93 @@ function PopoverRuntimeCard({
       </div>
     </div>
   );
+}
+
+function PopoverRuntimeCardMotionItem({
+  entry,
+  muted,
+  onOpen,
+  onHide,
+}: {
+  entry: RuntimeQuotaEntry;
+  muted?: boolean;
+  onOpen: (runtime: AgentRuntime) => void;
+  onHide: (entry: RuntimeQuotaEntry) => void;
+}) {
+  const isPresent = useIsPresent();
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      aria-hidden={!isPresent || undefined}
+      inert={!isPresent}
+      initial={false}
+      exit={{
+        opacity: 0,
+        height: 0,
+        overflow: "hidden",
+        transition: {
+          duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+          ease: UI_EASE_OUT,
+        },
+      }}
+      className={cn(!isPresent && "pointer-events-none")}
+    >
+      <PopoverRuntimeCard
+        entry={entry}
+        muted={muted}
+        onOpen={onOpen}
+        onHide={onHide}
+      />
+    </motion.div>
+  );
+}
+
+type PendingFocus =
+  | {
+      kind: "hide";
+      runtimeId: string;
+      action: "toggle-hidden-runtime-quotas" | "restore-all-runtime-quotas";
+    }
+  | { kind: "restore"; runtimeId: string }
+  | { kind: "restore-all" }
+  | { kind: "hide-rollback"; runtimeId: string };
+
+function resolveActiveQuotaTab(
+  showTabs: boolean,
+  visibleMyOnlineCount: number,
+  selectedTab: QuotaTab | null,
+): QuotaTab {
+  if (!showTabs) {
+    return visibleMyOnlineCount > 0 ? "my_online" : "others";
+  }
+  return selectedTab === "others" ? "others" : "my_online";
+}
+
+function findByDataAction(
+  root: HTMLElement | null,
+  action: string,
+): HTMLElement | null {
+  if (!root) return null;
+  for (const el of root.querySelectorAll<HTMLElement>("[data-action]")) {
+    if (el.dataset.action === action) return el;
+  }
+  return null;
+}
+
+function findHideButton(
+  root: HTMLElement | null,
+  runtimeId: string,
+): HTMLElement | null {
+  if (!root) return null;
+  for (const el of root.querySelectorAll<HTMLElement>("[data-action]")) {
+    if (
+      el.dataset.action === "hide-runtime-quota" &&
+      el.dataset.runtimeId === runtimeId
+    ) {
+      return el;
+    }
+  }
+  return null;
 }
 
 /**
@@ -347,8 +516,20 @@ export function RuntimeQuotaStatus({
   const { userId, role, isLoading: roleLoading } = useCurrentMember(wsId);
   const canReadRuntimes = role !== null && role !== "guest";
   const now = useMinuteTick();
+  const hiddenListId = useId();
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<PendingFocus | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
   const [open, setOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<QuotaTab | null>(null);
+  const [hiddenExpanded, setHiddenExpanded] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+
+  const requestFocus = (pending: PendingFocus) => {
+    pendingFocusRef.current = pending;
+    setFocusTick((tick) => tick + 1);
+  };
 
   const { data: runtimes = [], isLoading: runtimesLoading } = useQuery({
     ...runtimeListOptions(wsId),
@@ -358,7 +539,25 @@ export function RuntimeQuotaStatus({
     ...workspaceRuntimeRateLimitsOptions(wsId),
     enabled: canReadRuntimes,
   });
+  const { hiddenSet } = useRuntimeQuotaPrefs(wsId, {
+    enabled: canReadRuntimes,
+  });
+  const { hideRuntime, restoreRuntime, restoreAll } = useRuntimeQuotaActions(
+    wsId,
+    {
+      enabled: canReadRuntimes,
+      onSaveFailed: () => {
+        toast.error(t(($) => $.rate_limits.save_failed), {
+          id: RUNTIME_QUOTA_SAVE_FAILED_TOAST_ID,
+        });
+      },
+    },
+  );
 
+  const hiddenKey = useMemo(
+    () => [...hiddenSet].sort().join(","),
+    [hiddenSet],
+  );
   const partitioned = useMemo(
     () =>
       partitionRuntimeQuotas(
@@ -369,30 +568,130 @@ export function RuntimeQuotaStatus({
       ),
     [runtimes, rateLimitsResp, userId, now],
   );
+  const filtered = useMemo(
+    () => applyRuntimeQuotaVisibility(partitioned, hiddenSet),
+    [partitioned, hiddenSet],
+  );
 
-  const othersCount = partitioned.myOffline.length + partitioned.shared.length;
-  const totalCount = partitioned.myOnline.length + othersCount;
+  const showTabs =
+    filtered.visible.myOnline.length > 0 && filtered.visibleOthersCount > 0;
+  const activeTab = resolveActiveQuotaTab(
+    showTabs,
+    filtered.visible.myOnline.length,
+    selectedTab,
+  );
+
+  // Depend on hiddenKey (not filtered, which changes every minute tick) so a
+  // stale focus request can never steal focus during an unrelated re-render.
+  useEffect(() => {
+    if (!open || !pendingFocusRef.current) return;
+    const pending = pendingFocusRef.current;
+    const root = popoverRef.current;
+    if (!root) return;
+
+    if (pending.kind === "hide" && !hiddenSet.has(pending.runtimeId)) return;
+    if (
+      (pending.kind === "restore" || pending.kind === "hide-rollback") &&
+      hiddenSet.has(pending.runtimeId)
+    ) {
+      return;
+    }
+    if (pending.kind === "restore-all" && hiddenSet.size > 0) return;
+
+    pendingFocusRef.current = null;
+    let target: HTMLElement | null = null;
+    if (pending.kind === "hide") {
+      target = findByDataAction(root, pending.action);
+    } else if (pending.kind === "restore") {
+      target =
+        findHideButton(root, pending.runtimeId) ??
+        findByDataAction(root, "toggle-hidden-runtime-quotas") ??
+        root.querySelector<HTMLElement>(
+          '[role="tab"], [data-action="hide-runtime-quota"]',
+        );
+    } else if (pending.kind === "restore-all") {
+      target = root.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"], [data-action="hide-runtime-quota"]',
+      );
+    } else if (!root.contains(document.activeElement)) {
+      target =
+        findHideButton(root, pending.runtimeId) ??
+        root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+        triggerRef.current;
+    }
+    target?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, hiddenKey, activeTab, hiddenExpanded, focusTick]);
+
   if (roleLoading || runtimesLoading || limitsLoading) return pendingSlot ?? null;
-  if (totalCount === 0) return null;
-
-  const showTabs = partitioned.myOnline.length > 0 && othersCount > 0;
-  const activeTab: QuotaTab = !showTabs
-    ? partitioned.myOnline.length > 0
-      ? "my_online"
-      : "others"
-    : selectedTab === "others"
-      ? "others"
-      : "my_online";
+  // Keep the trigger visible when snapshots exist even if every entry is hidden,
+  // preventing a deadlock where users cannot restore hidden runtimes.
+  if (filtered.totalBeforeHide === 0) return null;
 
   const visibleEntries =
     activeTab === "my_online"
-      ? partitioned.myOnline
-      : [...partitioned.myOffline, ...partitioned.shared];
+      ? filtered.visible.myOnline
+      : [...filtered.visible.myOffline, ...filtered.visible.shared];
   const syncedAt = latestObservedAt(visibleEntries);
+  const allHidden =
+    filtered.visibleCount === 0 && filtered.hiddenEntries.length > 0;
 
   const openRuntime = (runtime: AgentRuntime) => {
     setOpen(false);
     push(wsPaths.runtimeSettings(runtimeMachineId(runtime), runtime.id));
+  };
+
+  const handleHide = (entry: RuntimeQuotaEntry) => {
+    const willHaveVisible = filtered.visibleCount > 1;
+    requestFocus({
+      kind: "hide",
+      runtimeId: entry.runtime.id,
+      action: willHaveVisible
+        ? "toggle-hidden-runtime-quotas"
+        : "restore-all-runtime-quotas",
+    });
+    setAnnouncement(
+      t(($) => $.rate_limits.hidden_announce, {
+        name: runtimeQuotaEntryDisplayName(entry),
+      }),
+    );
+    void hideRuntime(entry.runtime.id).then((ok) => {
+      if (!ok) {
+        requestFocus({ kind: "hide-rollback", runtimeId: entry.runtime.id });
+      }
+    });
+  };
+
+  const handleRestore = (entry: RuntimeQuotaEntry) => {
+    const targetTab: QuotaTab =
+      entry.isMine && entry.online ? "my_online" : "others";
+    setSelectedTab(targetTab);
+    requestFocus({ kind: "restore", runtimeId: entry.runtime.id });
+    setAnnouncement(
+      t(($) => $.rate_limits.restored_announce, {
+        name: runtimeQuotaEntryDisplayName(entry),
+      }),
+    );
+    void restoreRuntime(entry.runtime.id).then((ok) => {
+      if (
+        !ok &&
+        pendingFocusRef.current?.kind === "restore" &&
+        pendingFocusRef.current.runtimeId === entry.runtime.id
+      ) {
+        pendingFocusRef.current = null;
+      }
+    });
+  };
+
+  const handleRestoreAll = () => {
+    setHiddenExpanded(false);
+    requestFocus({ kind: "restore-all" });
+    setAnnouncement(t(($) => $.rate_limits.restored_all_announce));
+    void restoreAll().then((ok) => {
+      if (!ok && pendingFocusRef.current?.kind === "restore-all") {
+        pendingFocusRef.current = null;
+      }
+    });
   };
 
   const triggerLabel = t(($) => $.rate_limits.rail_trigger);
@@ -402,11 +701,17 @@ export function RuntimeQuotaStatus({
       open={open}
       onOpenChange={setOpen}
       onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) setSelectedTab(null);
+        if (!isOpen) {
+          setSelectedTab(null);
+          setHiddenExpanded(false);
+          setAnnouncement("");
+          pendingFocusRef.current = null;
+        }
       }}
     >
       <TooltipHint label={triggerLabel} side={variant === "v1-inline" ? "top" : "right"} delay={tooltipDelay}>
         <PopoverTrigger
+          ref={triggerRef}
           data-slot="runtime-quota-trigger"
           aria-label={triggerLabel}
           className={
@@ -420,12 +725,17 @@ export function RuntimeQuotaStatus({
       </TooltipHint>
 
       <PopoverContent
+        ref={popoverRef}
         side="right"
         align="end"
         sideOffset={8}
         className="w-[368px] max-w-[calc(100vw-4rem)] gap-0 overflow-hidden p-0"
         data-slot="runtime-quota-popover"
       >
+        <div className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </div>
+
         {showTabs ? (
           <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
             <div role="tablist" className="flex items-center gap-1">
@@ -443,7 +753,7 @@ export function RuntimeQuotaStatus({
               >
                 <span>{t(($) => $.rate_limits.tab_my_online)}</span>
                 <span className="text-micro text-muted-foreground tabular-nums">
-                  {partitioned.myOnline.length}
+                  {filtered.visible.myOnline.length}
                 </span>
               </button>
 
@@ -461,7 +771,7 @@ export function RuntimeQuotaStatus({
               >
                 <span>{t(($) => $.rate_limits.tab_others)}</span>
                 <span className="text-micro text-muted-foreground tabular-nums">
-                  {othersCount}
+                  {filtered.visibleOthersCount}
                 </span>
               </button>
             </div>
@@ -471,10 +781,10 @@ export function RuntimeQuotaStatus({
             <span className="text-label font-medium text-foreground">
               {triggerLabel}
             </span>
-            {partitioned.myOnline.length > 0 && (
+            {filtered.visible.myOnline.length > 0 && (
               <span className="text-micro text-muted-foreground tabular-nums">
                 {t(($) => $.rate_limits.online_count, {
-                  count: partitioned.myOnline.length,
+                  count: filtered.visible.myOnline.length,
                 })}
               </span>
             )}
@@ -482,53 +792,143 @@ export function RuntimeQuotaStatus({
         )}
 
         <div className="max-h-[420px] overflow-y-auto">
-          {activeTab === "my_online" ? (
-            <div className="divide-y divide-border/50">
-              {partitioned.myOnline.map((entry) => (
-                <PopoverRuntimeCard
-                  key={entry.runtime.id}
-                  entry={entry}
-                  onOpen={openRuntime}
+          {!allHidden &&
+            (activeTab === "my_online" ? (
+              <div className="divide-y divide-border/50">
+                <AnimatePresence initial={false} presenceAffectsLayout={false}>
+                  {filtered.visible.myOnline.map((entry) => (
+                    <PopoverRuntimeCardMotionItem
+                      key={entry.runtime.id}
+                      entry={entry}
+                      onOpen={openRuntime}
+                      onHide={handleHide}
+                    />
+                  ))}
+                </AnimatePresence>
+              </div>
+            ) : (
+              <div>
+                {filtered.visible.myOffline.length > 0 && (
+                  <div>
+                    <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
+                      {t(($) => $.rate_limits.group_my_offline)}
+                    </div>
+                    <div className="divide-y divide-border/50">
+                      <AnimatePresence initial={false} presenceAffectsLayout={false}>
+                        {filtered.visible.myOffline.map((entry) => (
+                          <PopoverRuntimeCardMotionItem
+                            key={entry.runtime.id}
+                            entry={entry}
+                            muted
+                            onOpen={openRuntime}
+                            onHide={handleHide}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )}
+                {filtered.visible.shared.length > 0 && (
+                  <div
+                    className={cn(
+                      filtered.visible.myOffline.length > 0 &&
+                        "border-t border-border/60",
+                    )}
+                  >
+                    <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
+                      {t(($) => $.rate_limits.group_shared)}
+                    </div>
+                    <div className="divide-y divide-border/50">
+                      <AnimatePresence initial={false} presenceAffectsLayout={false}>
+                        {filtered.visible.shared.map((entry) => (
+                          <PopoverRuntimeCardMotionItem
+                            key={entry.runtime.id}
+                            entry={entry}
+                            onOpen={openRuntime}
+                            onHide={handleHide}
+                          />
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+
+          {filtered.hiddenEntries.length > 0 &&
+            (allHidden ? (
+              <div className="bg-surface/35">
+                <div className="px-4 pt-5 pb-4 text-center">
+                  <p className="text-label font-medium text-foreground">
+                    {t(($) => $.rate_limits.hidden_empty_title)}
+                  </p>
+                  <p className="mt-1 mb-3 text-caption text-muted-foreground">
+                    {t(($) => $.rate_limits.hidden_empty_hint)}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-action="restore-all-runtime-quotas"
+                    onClick={handleRestoreAll}
+                  >
+                    {t(($) => $.rate_limits.restore_all)}
+                  </Button>
+                </div>
+                <HiddenRuntimeList
+                  id={hiddenListId}
+                  className="border-t border-border/60"
+                  entries={filtered.hiddenEntries}
+                  onRestore={handleRestore}
                 />
-              ))}
-            </div>
-          ) : (
-            <div>
-              {partitioned.myOffline.length > 0 && (
-                <div>
-                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
-                    {t(($) => $.rate_limits.group_my_offline)}
-                  </div>
-                  <div className="divide-y divide-border/50">
-                    {partitioned.myOffline.map((entry) => (
-                      <PopoverRuntimeCard
-                        key={entry.runtime.id}
-                        entry={entry}
-                        muted
-                        onOpen={openRuntime}
-                      />
-                    ))}
-                  </div>
+              </div>
+            ) : (
+              <div className="border-t border-border/70 bg-surface/35">
+                <div className="flex items-center justify-between gap-2 pl-4 pr-2">
+                  <button
+                    type="button"
+                    data-action="toggle-hidden-runtime-quotas"
+                    aria-expanded={hiddenExpanded}
+                    aria-controls={hiddenExpanded ? hiddenListId : undefined}
+                    onClick={() => setHiddenExpanded((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-2 px-1 text-caption text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span>
+                      {t(($) => $.rate_limits.hidden_group, {
+                        count: filtered.hiddenEntries.length,
+                      })}
+                    </span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+                        hiddenExpanded && "rotate-90",
+                      )}
+                    />
+                  </button>
+                  {hiddenExpanded && (
+                    <button
+                      type="button"
+                      data-action="restore-all-runtime-quotas"
+                      onClick={handleRestoreAll}
+                      className="cursor-pointer rounded-sm px-1.5 py-1 text-caption text-foreground transition-colors outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {t(($) => $.rate_limits.restore_all)}
+                    </button>
+                  )}
                 </div>
-              )}
-              {partitioned.shared.length > 0 && (
-                <div className={cn(partitioned.myOffline.length > 0 && "border-t border-border/60")}>
-                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
-                    {t(($) => $.rate_limits.group_shared)}
-                  </div>
-                  <div className="divide-y divide-border/50">
-                    {partitioned.shared.map((entry) => (
-                      <PopoverRuntimeCard
-                        key={entry.runtime.id}
-                        entry={entry}
-                        onOpen={openRuntime}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+                <PanelDisclosure
+                  open={hiddenExpanded}
+                  id={hiddenListId}
+                  className="border-t border-border/60"
+                >
+                  <HiddenRuntimeList
+                    entries={filtered.hiddenEntries}
+                    onRestore={handleRestore}
+                  />
+                </PanelDisclosure>
+              </div>
+            ))}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-4 py-2">
@@ -549,5 +949,59 @@ export function RuntimeQuotaStatus({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function HiddenRuntimeList({
+  id,
+  className,
+  entries,
+  onRestore,
+}: {
+  id?: string;
+  className?: string;
+  entries: readonly RuntimeQuotaEntry[];
+  onRestore: (entry: RuntimeQuotaEntry) => void;
+}) {
+  return (
+    <div id={id} className={cn("divide-y divide-border/45", className)}>
+      {entries.map((entry) => (
+        <HiddenRuntimeRow
+          key={entry.runtime.id}
+          entry={entry}
+          onRestore={onRestore}
+        />
+      ))}
+    </div>
+  );
+}
+
+function HiddenRuntimeRow({
+  entry,
+  onRestore,
+}: {
+  entry: RuntimeQuotaEntry;
+  onRestore: (entry: RuntimeQuotaEntry) => void;
+}) {
+  const { t } = useT("runtimes");
+  return (
+    <div className="flex items-center gap-2 px-4 py-2 text-caption text-muted-foreground">
+      <ProviderLogo
+        provider={entry.runtime.provider}
+        className="size-3.5 shrink-0 opacity-55 saturate-50"
+      />
+      <span className="min-w-0 flex-1 truncate">
+        {runtimeQuotaEntryDisplayName(entry)}
+      </span>
+      <button
+        type="button"
+        data-action="restore-runtime-quota"
+        data-runtime-id={entry.runtime.id}
+        onClick={() => onRestore(entry)}
+        className="shrink-0 cursor-pointer rounded-sm px-1.5 py-0.5 text-caption text-foreground transition-colors outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {t(($) => $.rate_limits.restore)}
+      </button>
+    </div>
   );
 }

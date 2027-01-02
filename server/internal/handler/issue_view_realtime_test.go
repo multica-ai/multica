@@ -120,3 +120,31 @@ func TestIssueViewPreferenceChangedIsPrivateToItsOwner(t *testing.T) {
 		t.Fatalf("event = type %q workspace %q private to %q payload %v", e.Type, e.WorkspaceID, e.MemberPrivateUserID, payload)
 	}
 }
+
+func TestRuntimeQuotaPreferenceChangedIsPrivateToItsOwner(t *testing.T) {
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(),
+			`DELETE FROM issue_view_preference WHERE workspace_id = $1`, testWorkspaceID)
+	})
+	h, got := handlerRecordingIssueViewEvents(t)
+
+	w := httptest.NewRecorder()
+	h.PutIssueViewPreference(w, newRequest("PUT", "/api/issue-view-preferences", map[string]any{
+		"scope_type":   "runtime_quota",
+		"prefs":        map[string]any{"hidden_runtime_ids": []string{"rt-1"}},
+		"changed_keys": []string{"hidden_runtime_ids"},
+	}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("put: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	if len(*got) != 1 {
+		t.Fatalf("published %d events, want 1: %+v", len(*got), *got)
+	}
+	e := (*got)[0]
+	payload, _ := e.Payload.(map[string]any)
+	if e.Type != protocol.EventIssueViewPreferenceChanged || e.WorkspaceID != testWorkspaceID ||
+		e.MemberPrivateUserID != testUserID || payload["scope_type"] != "runtime_quota" {
+		t.Fatalf("event = type %q workspace %q private to %q payload %v", e.Type, e.WorkspaceID, e.MemberPrivateUserID, payload)
+	}
+}

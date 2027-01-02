@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Gauge } from "@multica/ui/icons";
+import { Eye, EyeOff, Gauge } from "@multica/ui/icons";
+import { toast } from "sonner";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   Tooltip,
@@ -15,7 +16,13 @@ import type {
   RuntimeRateLimits,
   RuntimeRateLimitWindow,
 } from "@multica/core/types";
+import { useCurrentMember } from "@multica/core/permissions";
 import { runtimeRateLimitsOptions } from "@multica/core/runtimes/queries";
+import {
+  RUNTIME_QUOTA_SAVE_FAILED_TOAST_ID,
+  useRuntimeQuotaActions,
+  useRuntimeQuotaPrefs,
+} from "@multica/core/runtimes";
 import {
   describeRateLimitWindow,
   hasActiveRateLimitCredits,
@@ -29,7 +36,12 @@ import {
 } from "@multica/core/runtimes/rate-limits";
 import { useT, useTimeAgo } from "../../i18n";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
-import { ObjectSection, ObjectSectionCard, ObjectSectionEmpty } from "../../layout/object-page";
+import {
+  ObjectSection,
+  ObjectSectionAction,
+  ObjectSectionCard,
+  ObjectSectionEmpty,
+} from "../../layout/object-page";
 import { CollectionEmptyValue } from "../../layout/collection-list";
 
 // Runtime rate limits (MUL-9427 / MUL-11840): the plan windows of the account
@@ -307,11 +319,50 @@ function WindowRow({ view }: { view: RateLimitWindowView }) {
 export function RateLimitSection({ runtime, children }: { runtime: AgentRuntime; children?: React.ReactNode }) {
   const { t } = useT("runtimes");
   const { data, isLoading } = useQuery(runtimeRateLimitsOptions(runtime.id));
+  const wsId = runtime.workspace_id;
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const canManageQuotaPrefs =
+    Boolean(wsId) && !roleLoading && role !== null && role !== "guest";
+  const { hiddenSet } = useRuntimeQuotaPrefs(wsId, {
+    enabled: canManageQuotaPrefs,
+  });
+  const { hideRuntime, restoreRuntime } = useRuntimeQuotaActions(wsId, {
+    enabled: canManageQuotaPrefs,
+    onSaveFailed: () => {
+      toast.error(t(($) => $.rate_limits.save_failed), {
+        id: RUNTIME_QUOTA_SAVE_FAILED_TOAST_ID,
+      });
+    },
+  });
+  const rateLimits = data?.rate_limits ?? null;
+  const hasQuotaData = Boolean(
+    rateLimits &&
+      (rateLimits.windows.length > 0 ||
+        hasActiveRateLimitCredits(rateLimits.credits)),
+  );
+  const isHidden = hiddenSet.has(runtime.id);
+  const toggleAction =
+    !isLoading && canManageQuotaPrefs && (hasQuotaData || isHidden) ? (
+      <ObjectSectionAction
+        type="button"
+        icon={isHidden ? Eye : EyeOff}
+        onClick={() =>
+          void (isHidden
+            ? restoreRuntime(runtime.id)
+            : hideRuntime(runtime.id))
+        }
+      >
+        {isHidden
+          ? t(($) => $.rate_limits.show_in_panel)
+          : t(($) => $.rate_limits.hide_in_panel)}
+      </ObjectSectionAction>
+    ) : null;
+
   return (
     <>
-      <ObjectSection title={t(($) => $.rate_limits.title)}>
+      <ObjectSection title={t(($) => $.rate_limits.title)} action={toggleAction}>
         {isLoading ? <Skeleton className="h-32 w-full rounded-lg" /> : (
-          <RateLimitBody rateLimits={data?.rate_limits ?? null} />
+          <RateLimitBody rateLimits={rateLimits} />
         )}
       </ObjectSection>
       {!isLoading && children}

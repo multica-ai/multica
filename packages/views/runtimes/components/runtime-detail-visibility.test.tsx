@@ -95,6 +95,18 @@ vi.mock("@multica/core/runtimes", async () => ({
     queryKey: ["runtime-profiles", wsId],
   }),
   parseRuntimeProfileBoundConflict: () => null,
+  RUNTIME_QUOTA_SAVE_FAILED_TOAST_ID: "runtime-quota-pref-save-failed",
+  useRuntimeQuotaPrefs: () => ({
+    hiddenRuntimeIds: [],
+    hiddenSet: new Set<string>(),
+    isLoading: false,
+    isSuccess: true,
+  }),
+  useRuntimeQuotaActions: () => ({
+    hideRuntime: vi.fn(),
+    restoreRuntime: vi.fn(),
+    restoreAll: vi.fn(),
+  }),
   useDeleteRuntimeProfile: () => ({
     mutate: vi.fn(),
     isPending: false,

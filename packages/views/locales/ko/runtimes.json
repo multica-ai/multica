@@ -728,6 +728,18 @@
     "short_session_hours": "{{hours}}시간",
     "partial_limit": "일부 한도",
     "synced_ago": "{{ago}} 동기화",
-    "verdict_ahead_short": "속도 초과 · 약 {{duration}} 후 소진"
+    "verdict_ahead_short": "속도 초과 · 약 {{duration}} 후 소진",
+    "hide_runtime": "이 런타임 잔여량 숨기기",
+    "hidden_group_other": "숨김 {{count}}개",
+    "restore": "다시 표시",
+    "restore_all": "모두 표시",
+    "hidden_empty_title": "모든 런타임이 숨겨져 있습니다",
+    "hidden_empty_hint": "잔여량 확인 및 작업 실행에는 영향을 주지 않습니다",
+    "hide_in_panel": "잔여량 패널에서 숨기기",
+    "show_in_panel": "잔여량 패널에 표시",
+    "hidden_announce": "\"{{name}}\" 숨김",
+    "restored_announce": "\"{{name}}\" 다시 표시함",
+    "restored_all_announce": "모든 런타임을 다시 표시했습니다",
+    "save_failed": "저장하지 못했습니다. 다시 시도해 주세요."
   }
 }

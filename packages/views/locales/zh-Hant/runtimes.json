@@ -728,6 +728,18 @@
     "short_session_hours": "{{hours}} 小時",
     "partial_limit": "部分達上限",
     "synced_ago": "{{ago}}同步",
-    "verdict_ahead_short": "超出節奏 · 約 {{duration}}後用完"
+    "verdict_ahead_short": "超出節奏 · 約 {{duration}}後用完",
+    "hide_runtime": "隱藏此執行環境的額度",
+    "hidden_group_other": "已隱藏 {{count}} 個",
+    "restore": "恢復顯示",
+    "restore_all": "全部恢復",
+    "hidden_empty_title": "已隱藏全部執行環境",
+    "hidden_empty_hint": "不影響額度檢測與任務排程",
+    "hide_in_panel": "在額度面板中隱藏",
+    "show_in_panel": "在額度面板中顯示",
+    "hidden_announce": "已隱藏「{{name}}」",
+    "restored_announce": "已恢復「{{name}}」",
+    "restored_all_announce": "已恢復全部執行環境",
+    "save_failed": "儲存失敗，請重試"
   }
 }

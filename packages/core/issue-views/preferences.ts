@@ -14,7 +14,16 @@ import type { IssueViewScope } from "./queries";
  */
 export type IssueViewPreferenceScope =
   | IssueViewScope
-  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page" | "v1_sidebar" | "v1_projects"; scope_id?: null };
+  | {
+      scope_type:
+        | "sidebar"
+        | "sidebar_projects"
+        | "projects_page"
+        | "v1_sidebar"
+        | "v1_projects"
+        | "runtime_quota";
+      scope_id?: null;
+    };
 
 export interface ViewBarPrefs {
   hidden: string[];
@@ -64,7 +73,11 @@ function changedPreferenceKeys(base: IssueViewPreferenceDoc, next: IssueViewPref
  * promise resolves once that write has settled, saved or rolled back; it never
  * rejects.
  */
-export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPreferenceScope) {
+export function useUpdateIssueViewPreference(
+  wsId: string,
+  scope: IssueViewPreferenceScope,
+  options?: { onError?: () => void; skipOptimistic?: boolean },
+) {
   const queryClient = useQueryClient();
   const routeSlug = useWorkspaceSlug();
   const queryKey = issueViewPrefKeys.scope(wsId, scope);
@@ -79,6 +92,7 @@ export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPrefe
     mutationFn: ({ prefs, changedKeys, workspaceSlug }: PreferenceWrite) =>
       api.putIssueViewPreference({ ...scope, prefs, changed_keys: changedKeys }, workspaceSlug),
     onMutate: async ({ prefs, workspaceId }) => {
+      if (options?.skipOptimistic) return { previous: undefined };
       const key = issueViewPrefKeys.scope(workspaceId, scope);
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<IssueViewPreference>(key);
@@ -93,11 +107,18 @@ export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPrefe
       return { previous };
     },
     onError: (_err, { workspaceId }, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(issueViewPrefKeys.scope(workspaceId, scope), context.previous);
+      if (!options?.skipOptimistic) {
+        const key = issueViewPrefKeys.scope(workspaceId, scope);
+        if (context?.previous !== undefined) {
+          queryClient.setQueryData(key, context.previous);
+        } else {
+          void queryClient.resetQueries({ queryKey: key, exact: true });
+        }
       }
+      options?.onError?.();
     },
     onSettled: (_data, _err, { workspaceId }) => {
+      if (options?.skipOptimistic) return;
       const key = issueViewPrefKeys.scope(workspaceId, scope);
       // A later write still queued refetches when it settles; refetching now
       // could paint this older document over its optimistic one.
@@ -125,13 +146,18 @@ export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPrefe
 }
 
 /** Calls `onFailed` each time a preference write fails and its change is undone. */
-export function useIssueViewPreferenceSaveFailed(onFailed: () => void): void {
+export function useIssueViewPreferenceSaveFailed(
+  onFailed: (scopeType?: string) => void,
+): void {
   const queryClient = useQueryClient();
   useEffect(
     () =>
       queryClient.getMutationCache().subscribe((event) => {
         if (event.type !== "updated" || event.action.type !== "error") return;
-        if (event.mutation.options.mutationKey?.[0] === PREFS_KEY) onFailed();
+        const key = event.mutation.options.mutationKey;
+        if (key?.[0] === PREFS_KEY) {
+          onFailed(typeof key[2] === "string" ? key[2] : undefined);
+        }
       }),
     [queryClient, onFailed],
   );
