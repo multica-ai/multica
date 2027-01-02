@@ -169,7 +169,9 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-Antigravity、CodeBuddy、Kimi CLI、Oh-My-Pi、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 和 Oh-My-Pi 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：如果 `~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器與你在 Multica 中配置的伺服器同名，這次執行會使用 Antigravity 自己的條目，包括其中的命令和憑證，並在執行紀錄裡寫明是哪個伺服器、在哪些檔案裡。要改用 Multica 的伺服器，在 Multica 中改名，或從列出的每個檔案中刪除該條目。如果同名的是 Multica 自己為執行新增的伺服器，執行會在 Antigravity 啟動前失敗。表外的其他工具只收到 AI 代理的配置。
+Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：如果 `~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器與你在 Multica 中配置的伺服器同名，這次執行會使用 Antigravity 自己的條目，包括其中的命令和憑證，並在執行紀錄裡寫明是哪個伺服器、在哪些檔案裡。要改用 Multica 的伺服器，在 Multica 中改名，或從列出的每個檔案中刪除該條目。如果同名的是 Multica 自己為執行新增的伺服器，執行會在 Antigravity 啟動前失敗。
+
+Oh-My-Pi 也會自己載入使用者級配置。Multica 把 AI 代理的伺服器寫入執行工作目錄下的專案級 `.omp/mcp.json`，Oh-My-Pi [對同名伺服器只保留一個條目](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md#discovery-and-precedence)，預設優先使用專案級條目。如果在 Oh-My-Pi 中關閉專案配置（`mcp.enableProjectConfig: false`），它不會載入 Multica 下發的伺服器，同名的使用者級條目可能會生效。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"（Antigravity 為"名稱衝突"）。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
 
