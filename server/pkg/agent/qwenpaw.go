@@ -231,12 +231,8 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			}
 			result, err := c.request(runCtx, "session/load", loadParams)
 			if err != nil {
-				finalStatus = "failed"
-				finalError = fmt.Sprintf("qwenpaw session/load failed: %v", err)
-				if isACPSessionNotFound(err) {
-					sessionID = ""
-					resumeRejected = true
-				}
+				finalStatus, finalError, resumeRejected = classifyACPResumeFailureBy(
+					runCtx, "qwenpaw", "session/load", err, timeout, b.cfg.Logger, isACPSessionUnrestorable)
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
 				return
 			}

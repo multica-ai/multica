@@ -39,6 +39,12 @@ func isACPResumeRejected(err error) bool {
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
+	// The runtime does not implement the resume RPC, so no recorded id can ever
+	// be restored there (GH #14435). JSON-RPC reserves this code for exactly
+	// that, which makes it the one code that decides without any wording.
+	if isACPMethodNotFound(err) {
+		return true
+	}
 	// No isACPSessionErrorCode gate here, unlike isACPSessionNotFound, and that
 	// is a deliberate narrowing of what this fix depends on. The reported
 	// qodercli frame is invalid_params (-32602) — inside the accepted set — but
@@ -177,6 +183,23 @@ func setupFailureWithholdsSessionID(opts ExecOptions) bool {
 // survives, and the next turn resumes, gets the same rejection with no cancel
 // in flight, and self-heals then.
 func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err error, timeout time.Duration, logger *slog.Logger) (status, errText string, rejected bool) {
+	return classifyACPResumeFailureBy(runCtx, backend, rpc, err, timeout, logger, func(err error) bool {
+		return isACPResumeRejected(err) || isHermesResumeNotFound(backend, rpc, err)
+	})
+}
+
+// isACPSessionUnrestorable is the narrow counterpart of isACPResumeRejected:
+// the runtime does not know the session, or does not implement the resume RPC.
+// Backends that never matched the wider wording use it, because that wording
+// also covers an expired login ("Session expired, please login again"), which
+// must keep the session so the conversation continues after signing in.
+func isACPSessionUnrestorable(err error) bool {
+	return isACPSessionNotFound(err) || isACPMethodNotFound(err)
+}
+
+// classifyACPResumeFailureBy is classifyACPResumeFailure with the caller's own
+// test for a rejected resume.
+func classifyACPResumeFailureBy(runCtx context.Context, backend, rpc string, err error, timeout time.Duration, logger *slog.Logger, isRejected func(error) bool) (status, errText string, rejected bool) {
 	switch runCtx.Err() {
 	case context.DeadlineExceeded:
 		if timeout > 0 {
@@ -187,7 +210,13 @@ func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err e
 		return "aborted", "execution cancelled", false
 	}
 	errText = fmt.Sprintf("%s %s failed: %v", backend, rpc, err)
-	if !isACPResumeRejected(err) && !isHermesResumeNotFound(backend, rpc, err) {
+	// Some backends also route initialize, session/new and model selection
+	// through here for the cancel and timeout wording. No resume is in flight
+	// there, so none of those errors can reject one.
+	if rpc != "session/resume" && rpc != "session/load" {
+		return "failed", errText, false
+	}
+	if !isRejected(err) {
 		return "failed", errText, false
 	}
 	if logger != nil {

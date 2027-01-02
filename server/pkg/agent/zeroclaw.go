@@ -432,17 +432,8 @@ func (b *zeroclawBackend) Execute(ctx context.Context, prompt string, opts ExecO
 				"sessionId": opts.ResumeSessionID,
 			})
 			if err != nil {
-				if isACPSessionNotFound(err) {
-					b.cfg.Logger.Warn("zeroclaw resumed session not found; the daemon will retry fresh",
-						"backend", "zeroclaw",
-						"requested_session", opts.ResumeSessionID,
-					)
-					resumeRejected = true
-					resCh <- Result{Status: "failed", Error: fmt.Sprintf("zeroclaw session/resume failed: %v", err), DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
-					return
-				}
-				finalStatus = "failed"
-				finalError = fmt.Sprintf("zeroclaw session/resume failed: %v", err)
+				finalStatus, finalError, resumeRejected = classifyACPResumeFailureBy(
+					runCtx, "zeroclaw", "session/resume", err, timeout, b.cfg.Logger, isACPSessionUnrestorable)
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
 				return
 			}

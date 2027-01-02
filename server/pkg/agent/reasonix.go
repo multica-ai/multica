@@ -301,7 +301,7 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 			})
 			if err != nil {
 				finalStatus, finalError = reasonixRequestFailure(runCtx, timeout, fmt.Sprintf("reasonix session/resume failed: %v", err))
-				if finalStatus == "failed" && isACPSessionNotFound(err) {
+				if finalStatus == "failed" && isACPSessionUnrestorable(err) {
 					resumeRejected = true
 					finalError = fmt.Sprintf("reasonix session/resume rejected the saved session: %v", err)
 				} else if finalStatus == "failed" && isReasonixSessionLeaseConflict(err) {

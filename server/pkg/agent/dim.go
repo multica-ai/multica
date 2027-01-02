@@ -438,25 +438,8 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 			}
 			err := loadErr
 			if err != nil {
-				if isACPSessionNotFound(err) {
-					b.cfg.Logger.Warn("dim resumed session not found; the daemon will retry fresh",
-						"backend", "dim",
-						"requested_session", opts.ResumeSessionID,
-					)
-					resumeRejected = true
-					resCh <- Result{Status: "failed", Error: fmt.Sprintf("dim session/load: %v", err), DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
-					return
-				}
-				if runCtx.Err() == context.DeadlineExceeded {
-					finalStatus = "timeout"
-					finalError = fmt.Sprintf("dim timed out during session/load: %v", timeout)
-				} else if runCtx.Err() == context.Canceled {
-					finalStatus = "aborted"
-					finalError = fmt.Sprintf("dim aborted: %v", err)
-				} else {
-					finalStatus = "failed"
-					finalError = fmt.Sprintf("dim session/load failed: %v", err)
-				}
+				finalStatus, finalError, resumeRejected = classifyACPResumeFailureBy(
+					runCtx, "dim", "session/load", err, timeout, b.cfg.Logger, isACPSessionUnrestorable)
 				resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds(), ResumeRejected: resumeRejected}
 				return
 			}

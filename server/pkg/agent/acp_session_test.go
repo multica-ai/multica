@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -184,6 +186,20 @@ func TestIsACPResumeRejected(t *testing.T) {
 			want: true,
 		},
 		{
+			// GH #14435: a runtime without the RPC can never restore any id, so
+			// the code decides on its own.
+			name: "resume method not implemented",
+			err:  &acpRPCError{Method: "session/resume", Code: -32601, Message: "Method not found"},
+			want: true,
+		},
+		{
+			// The words alone prove nothing: only the code says that the RPC
+			// itself is missing.
+			name: "method not found wording under another code",
+			err:  &acpRPCError{Method: "session/load", Code: -32603, Message: "Internal error", Data: "Method not found"},
+			want: false,
+		},
+		{
 			name: "plain error is never a rejection",
 			err:  fmt.Errorf("session/resume: Invalid session identifier (code=-32602)"),
 			want: false,
@@ -306,6 +322,16 @@ func TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections(t *testing.T) 
 		}
 	})
 
+	t.Run("only a resume RPC can reject a resume", func(t *testing.T) {
+		t.Parallel()
+		missing := &acpRPCError{Method: "session/new", Code: -32601, Message: "Method not found"}
+		for _, rpc := range []string{"initialize", "authenticate", "session/new", "model selection"} {
+			if _, _, rejected := classifyACPResumeFailure(context.Background(), "devin", rpc, missing, time.Minute, nil); rejected {
+				t.Errorf("%s failure reported a rejected resume", rpc)
+			}
+		}
+	})
+
 	t.Run("non-rejection keeps the pointer", func(t *testing.T) {
 		t.Parallel()
 		netErr := &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: "upstream provider returned HTTP 429"}
@@ -333,7 +359,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"authMethods":[{"id":"xai.api_key","name":"API key"}],"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"authMethods":[{"id":"xai.api_key","name":"API key"}],"agentInfo":{"name":"fake","version":"1.0.0"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}}\n' "$id"
       ;;
     *'"method":"authenticate"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
@@ -361,31 +387,54 @@ done
 func TestACPBackendsReportRejectedResume(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
+	type resumeCase struct {
 		agentType string
 		binary    string
 		rpc       string
 		env       map[string]string
-		// frame overrides the JSON-RPC error object the fake runtime returns.
-		frame string
-	}{
+		// frame overrides the JSON-RPC error object the fake runtime returns;
+		// variant names the subtest when it is set.
+		frame   string
+		variant string
+	}
+	// Grok refuses to reach session/load without a credential; supply one
+	// through Config so the test does not depend on ambient env.
+	grokEnv := map[string]string{"XAI_API_KEY": "test-only-key"}
+	cases := []resumeCase{
 		{agentType: "qoder", binary: "qodercli", rpc: "session/resume"},
 		{agentType: "hermes", binary: "hermes", rpc: "session/resume"},
 		// Hermes' gateway adapter: the only evidence is the structured token in
 		// `data`, which must survive handleResponse's object-to-JSON rendering.
-		{agentType: "hermes", binary: "hermes", rpc: "session/resume", frame: `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`},
+		{agentType: "hermes", binary: "hermes", rpc: "session/resume", frame: `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`, variant: "structured-data"},
 		{agentType: "kimi", binary: "kimi", rpc: "session/resume"},
 		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
 		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
-		// Grok refuses to reach session/load without a credential; supply one
-		// through Config so the test does not depend on ambient env.
-		{agentType: "grok", binary: "grok", rpc: "session/load", env: map[string]string{"XAI_API_KEY": "test-only-key"}},
+		{agentType: "grok", binary: "grok", rpc: "session/load", env: grokEnv},
+	}
+	// GH #14435: a custom runtime can put any ACP agent behind these backends,
+	// including one that does not implement the resume RPC at all.
+	for _, tc := range []resumeCase{
+		{agentType: "qoder", binary: "qodercli", rpc: "session/resume"},
+		{agentType: "hermes", binary: "hermes", rpc: "session/resume"},
+		{agentType: "kimi", binary: "kimi", rpc: "session/resume"},
+		{agentType: "reasonix", binary: "reasonix", rpc: "session/resume"},
+		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
+		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
+		{agentType: "qwenpaw", binary: "qwenpaw", rpc: "session/load"},
+		{agentType: "dim", binary: "dim", rpc: "session/load"},
+		{agentType: "mcode", binary: "mcode", rpc: "session/load"},
+		{agentType: "zeroclaw", binary: "zeroclaw", rpc: "session/resume"},
+		{agentType: "devin", binary: "devin", rpc: "session/load"},
+		{agentType: "grok", binary: "grok", rpc: "session/load", env: grokEnv},
+	} {
+		tc.frame, tc.variant = `{"code":-32601,"message":"Method not found"}`, "method-not-found"
+		cases = append(cases, tc)
 	}
 
 	for _, tc := range cases {
 		name := tc.agentType
-		if tc.frame != "" {
-			name += "/structured-data"
+		if tc.variant != "" {
+			name += "/" + tc.variant
 		}
 		frame := tc.frame
 		if frame == "" {
@@ -432,5 +481,113 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 				t.Fatal("timeout waiting for result")
 			}
 		})
+	}
+}
+
+// TestACPBackendsKeepSessionOnExpiredLogin covers the backends that match only
+// the narrow wording. A login problem keeps the session, so the conversation
+// continues once the user has signed in again.
+func TestACPBackendsKeepSessionOnExpiredLogin(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ agentType, rpc string }{
+		{"qwenpaw", "session/load"},
+		{"dim", "session/load"},
+		{"mcode", "session/load"},
+		{"zeroclaw", "session/resume"},
+		{"reasonix", "session/resume"},
+	} {
+		for _, f := range []struct {
+			name, frame string
+			rejected    bool
+		}{
+			{"expired login", `{"code":-32000,"message":"Session expired, please login again"}`, false},
+			{"invalid token", `{"code":-32000,"message":"Invalid session token"}`, false},
+			{"session gone", `{"code":-32000,"message":"Session not found"}`, true},
+		} {
+			t.Run(tc.agentType+"/"+f.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				fakePath := filepath.Join(dir, tc.agentType)
+				writeTestExecutable(t, fakePath, []byte(fakeACPRejectedResumeScript(tc.rpc, f.frame)))
+				backend, err := New(tc.agentType, Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := backend.Execute(t.Context(), "prompt-ignored", ExecOptions{Cwd: dir, Timeout: time.Minute, ResumeSessionID: "ses_prior"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range session.Messages {
+				}
+				if result := <-session.Result; result.Status != "failed" || result.ResumeRejected != f.rejected {
+					t.Fatalf("status=%q rejected=%v error=%q, want failed with rejected=%v", result.Status, result.ResumeRejected, result.Error, f.rejected)
+				}
+			})
+		}
+	}
+}
+
+// TestACPBackendsKeepSessionWhenResumeIsInterrupted holds the resume RPC open
+// until the run is cancelled or times out. Neither says anything about the
+// recorded session, and a "failed" status would let the daemon start the task
+// again after a cancel.
+func TestACPBackendsKeepSessionWhenResumeIsInterrupted(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ agentType, rpc string }{
+		{"qwenpaw", "session/load"},
+		{"dim", "session/load"},
+		{"mcode", "session/load"},
+		{"zeroclaw", "session/resume"},
+		{"reasonix", "session/resume"},
+	} {
+		for _, want := range []string{"aborted", "timeout"} {
+			t.Run(tc.agentType+"/"+want, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				reached := filepath.Join(dir, "reached")
+				fakePath := filepath.Join(dir, tc.agentType)
+				script := strings.Replace(fakeACPRejectedResumeScript(tc.rpc, "{}"),
+					`*'"method":"`+tc.rpc+`"'*)`, `*'"method":"`+tc.rpc+`"'*) : > "$RESUME_REACHED"; continue`, 1)
+				writeTestExecutable(t, fakePath, []byte(script))
+				backend, err := New(tc.agentType, Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Env: map[string]string{"RESUME_REACHED": reached}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				timeout := time.Minute
+				if want == "timeout" {
+					timeout = 8 * time.Second
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Cwd: dir, Timeout: timeout, ResumeSessionID: "ses_live"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() {
+					for range session.Messages {
+					}
+				}()
+				for {
+					if _, err := os.Stat(reached); err == nil {
+						break
+					}
+					select {
+					case result := <-session.Result:
+						t.Fatalf("run ended before %s: %+v", tc.rpc, result)
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+				if want == "aborted" {
+					cancel()
+				}
+				if result := <-session.Result; result.Status != want || result.ResumeRejected {
+					t.Fatalf("status=%q rejected=%v error=%q, want %s and the session kept", result.Status, result.ResumeRejected, result.Error, want)
+				}
+			})
+		}
 	}
 }

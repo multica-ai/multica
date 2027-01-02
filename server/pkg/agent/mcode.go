@@ -339,7 +339,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			})
 			if loadErr != nil {
 				finalStatus, finalError = mcodeRequestFailure(runCtx, opts.Timeout, "session/load", loadErr)
-				if finalStatus == "failed" && isACPSessionNotFound(loadErr) {
+				if finalStatus == "failed" && isACPSessionUnrestorable(loadErr) {
 					resumeRejected = true
 				}
 				resCh <- Result{
